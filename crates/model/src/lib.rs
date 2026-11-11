@@ -1,6 +1,7 @@
 //! The document model. Names no node type.
 
 mod doc;
+mod grid;
 mod node;
 mod op;
 pub mod pmap;
@@ -10,11 +11,12 @@ mod txn;
 mod types;
 
 pub use doc::{Document, Range, Slot};
+pub use grid::{GridBody, Line, Region, cell_child_id, cell_id};
 pub use node::{Body, Child, MergeRecord, Node};
 pub use op::{AnchorPos, Op, PropEdit};
 pub use text::{DelSet, RUN_CAP, TextRun};
 pub use txn::{AllowAll, Commit, CommitBody, Policy, Txn};
 pub use types::{
-    Anchor, AttrKey, AttrValue, Fail, KindId, NodeId, NodePos, OpId, Outcome, PropChange, PropKey, Props,
-    RangeId, RangeKind, Shape, Side, TextProps,
+    Anchor, AttrKey, AttrValue, Axis, Fail, KindId, LineId, NodeId, NodePos, OpId, Outcome, PropChange,
+    PropKey, Props, RangeId, RangeKind, RegionId, Shape, Side, TextProps,
 };

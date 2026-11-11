@@ -22,6 +22,21 @@ impl ActorId {
     pub const fn get(self) -> u64 {
         self.0
     }
+
+    /// True for ids computed from other ids rather than issued to a session.
+    pub const fn is_derived(self) -> bool {
+        self.0 & DERIVED != 0
+    }
+}
+
+const DERIVED: u64 = 1 << 63;
+
+const fn mix(mut x: u64) -> u64 {
+    x ^= x >> 30;
+    x = x.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x ^= x >> 27;
+    x = x.wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^ (x >> 31)
 }
 
 /// Identity of one element: a character, node, line, range or operation.
@@ -72,6 +87,19 @@ impl ElemId {
             Some(counter) => Self::new(self.actor, counter),
             None => Err(IdError::CounterTooLarge),
         }
+    }
+
+    /// An id that is the same wherever it is computed from the same `parts` and `salt`.
+    pub fn derived(parts: &[Self], salt: u64) -> Self {
+        let mut a = 0x243f_6a88_85a3_08d3 ^ salt;
+        let mut b = 0x1319_8a2e_0370_7344u64;
+        for part in parts {
+            for word in [part.actor.0, part.counter] {
+                a = mix(a ^ word);
+                b = mix(b.wrapping_add(a) ^ word.rotate_left(32));
+            }
+        }
+        Self { actor: ActorId(a | DERIVED), counter: b & MAX_COUNTER }
     }
 
     /// Bijective `UUIDv8` form of the 112 bits.
@@ -161,6 +189,28 @@ mod tests {
                 prop_assert_eq!(id.to_uuid(), raw);
             }
         }
+    }
+
+    #[test]
+    fn derived_ids_are_stable_and_distinct() {
+        let part = |a, c| ElemId::new(ActorId::new(a), c).unwrap();
+        let grid = part(3, 9);
+        let mut seen = std::collections::BTreeSet::new();
+        for row in 0..60 {
+            for col in 0..60 {
+                for salt in 0..2 {
+                    let id = ElemId::derived(&[grid, part(1, row), part(2, col)], salt);
+                    assert!(id.actor().is_derived());
+                    assert_eq!(id, ElemId::derived(&[grid, part(1, row), part(2, col)], salt));
+                    assert!(seen.insert(id), "collision at {row},{col},{salt}");
+                }
+            }
+        }
+        assert_ne!(
+            ElemId::derived(&[part(1, 2), part(3, 4)], 0),
+            ElemId::derived(&[part(3, 4), part(1, 2)], 0)
+        );
+        assert!(!ActorId::new(7).is_derived());
     }
 
     #[test]

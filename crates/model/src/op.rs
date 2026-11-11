@@ -5,13 +5,14 @@ use std::sync::Arc;
 
 use ed_base::{ElemId, IdRange, IdRangeSet, OrderKey};
 
-use crate::doc::{Document, NodeLoc, Range, RunLoc};
+use crate::doc::{Document, LineLoc, NodeLoc, Range, RunLoc};
+use crate::grid::{GridBody, Line, Region, cell_child_id, cell_id, overlaps};
 use crate::node::{Body, Child, MergeRecord, Node, child_index, run_index};
 use crate::seq::{Bias, Seq};
 use crate::text::{DelSet, RUN_CAP, TextRun, VisibleUtf16};
 use crate::types::{
-    Anchor, AttrKey, AttrValue, Fail, KindId, NodeId, NodePos, OpId, Outcome, PropChange, Props, RangeId,
-    RangeKind, Shape, Side, TextProps,
+    Anchor, AttrKey, AttrValue, Axis, Fail, KindId, LineId, NodeId, NodePos, OpId, Outcome, PropChange,
+    Props, RangeId, RangeKind, RegionId, Shape, Side, TextProps,
 };
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -78,6 +79,29 @@ pub enum Op {
         id: RangeId,
         data: Option<AttrValue>,
     },
+    /// A new row or column after line `after`, or first when `after` is `None`.
+    InsertLine {
+        axis: Axis,
+        id: LineId,
+        grid: NodeId,
+        after: Option<LineId>,
+    },
+    /// Merge the cells between two corners. Refused if it overlaps a live region.
+    SetRegion {
+        id: RegionId,
+        grid: NodeId,
+        r1: LineId,
+        c1: LineId,
+        r2: LineId,
+        c2: LineId,
+    },
+    /// Create the cell at (row, column) with its first text block, if it does not exist yet. Their ids are
+    /// [`cell_id`](crate::cell_id) and [`cell_child_id`](crate::cell_child_id).
+    Materialise {
+        grid: NodeId,
+        row: LineId,
+        col: LineId,
+    },
     /// Register write: the last one applied wins.
     SetAttr {
         op: OpId,
@@ -130,6 +154,13 @@ fn inline(node: &Node) -> Result<&Seq<TextRun>, Fail> {
     }
 }
 
+fn grid_of(node: &Node) -> Result<&GridBody, Fail> {
+    match &node.body {
+        Body::Grid(grid) => Ok(grid),
+        _ => Err(Fail::Invalid),
+    }
+}
+
 fn blocks(node: &Node) -> Result<&Seq<Child>, Fail> {
     match &node.body {
         Body::Blocks(children) => Ok(children),
@@ -166,6 +197,11 @@ impl Document {
                 next.put_range(*id, *kind, *start, *end, data.clone())?
             }
             Op::SetRangeData { op, id, data } => next.set_range_data(*op, *id, data.clone())?,
+            Op::InsertLine { axis, id, grid, after } => next.insert_line(*axis, *id, *grid, *after)?,
+            Op::SetRegion { id, grid, r1, c1, r2, c2 } => {
+                next.set_region(*id, *grid, [*r1, *c1, *r2, *c2])?
+            }
+            Op::Materialise { grid, row, col } => next.materialise(*grid, *row, *col)?,
         };
         Ok((next, outcome, edits))
     }
@@ -266,6 +302,20 @@ impl Document {
         })
     }
 
+    /// The live rows and live columns a region covers now, in order.
+    pub fn region_lines(&self, id: RegionId) -> Option<(Vec<LineId>, Vec<LineId>)> {
+        let node = self.fetch(*self.regions.get(&id)?).ok()?;
+        let Body::Grid(grid) = &node.body else {
+            return None;
+        };
+        let extent = self.region_extent(grid, grid.regions.get(&id)?)?;
+        let live = |lines: &Seq<Line>, (low, high): (usize, usize)| -> Vec<LineId> {
+            let count = high.saturating_sub(low).saturating_add(1);
+            lines.iter_from(low).take(count).filter(|line| line.is_live()).map(|line| line.id).collect()
+        };
+        Some((live(&grid.rows, extent.rows), live(&grid.cols, extent.cols)))
+    }
+
     /// The text container an anchor points into now, following merges.
     pub fn anchor_container(&self, anchor: &Anchor) -> Option<NodeId> {
         self.resolve(anchor).ok().map(|place| place.container)
@@ -349,7 +399,7 @@ impl Document {
         if existing == count {
             return Ok(Outcome::NoOp);
         }
-        if existing > 0 || self.taken(actor, start, end) {
+        if existing > 0 || self.taken(actor, start, end) || actor.is_derived() {
             return Err(Fail::Invalid);
         }
         let place = self.resolve(at)?;
@@ -418,7 +468,7 @@ impl Document {
         let previous = index.checked_sub(1).and_then(|i| children.get(i)).map(|child| &child.0.key);
         let key = OrderKey::between(previous, children.get(index).map(|child| &child.0.key));
         let node = make(key.clone());
-        self.nodes = self.nodes.insert(node.id, NodeLoc { parent: Some(parent), key });
+        self.nodes = self.nodes.insert(node.id, NodeLoc { parent: Some(parent), key, cell: None });
         let children = children.insert(index, Child(Arc::new(node))).map_err(|_| Fail::Invalid)?;
         self.replace(parent, Node { body: Body::Blocks(children), ..(*holder).clone() })
     }
@@ -435,7 +485,10 @@ impl Document {
         if self.nodes.contains_key(&id) {
             return Ok(Outcome::NoOp);
         }
-        if self.locate_char(id).is_some() || self.ranges.contains_key(&id) {
+        if self.locate_char(id).is_some() || self.ranges.contains_key(&id) || self.is_line_or_region(id) {
+            return Err(Fail::Invalid);
+        }
+        if id.actor().is_derived() {
             return Err(Fail::Invalid);
         }
         let (parent, after) = self.node_pos(pos)?;
@@ -453,7 +506,14 @@ impl Document {
 
     /// True if any id of `actor` in `[start, end)` is already a node or a range.
     fn taken(&self, actor: ed_base::ActorId, start: u64, end: u64) -> bool {
-        !self.nodes_in(actor, start, end).is_empty() || !self.ranges_in(actor, start, end).is_empty()
+        let within = |id: &ElemId| id.actor() == actor && id.counter() < end;
+        let Ok(from) = ElemId::new(actor, start) else {
+            return false;
+        };
+        !self.nodes_in(actor, start, end).is_empty()
+            || !self.ranges_in(actor, start, end).is_empty()
+            || self.lines.iter_from(&from).next().is_some_and(|(id, _)| within(id))
+            || self.regions.iter_from(&from).next().is_some_and(|(id, _)| within(id))
     }
 
     fn put_range(
@@ -467,7 +527,10 @@ impl Document {
         if self.ranges.contains_key(&id) {
             return Ok(Outcome::NoOp);
         }
-        if self.nodes.contains_key(&id) || self.locate_char(id).is_some() {
+        if self.nodes.contains_key(&id) || self.locate_char(id).is_some() || self.is_line_or_region(id) {
+            return Err(Fail::Invalid);
+        }
+        if id.actor().is_derived() {
             return Err(Fail::Invalid);
         }
         for anchor in [start, end] {
@@ -491,23 +554,38 @@ impl Document {
     fn set_deleted(&mut self, op: OpId, elems: &IdRangeSet, deleted: bool) -> Result<Outcome, Fail> {
         let mut nodes = Vec::new();
         let mut ranges = Vec::new();
+        let mut lines = Vec::new();
+        let mut regions = Vec::new();
         for range in elems.iter() {
             let found = self.nodes_in(range.actor, range.start, range.end);
             let found_ranges = self.ranges_in(range.actor, range.start, range.end);
+            let within = |id: &ElemId| id.actor() == range.actor && id.counter() < range.end;
+            let from = ElemId::new(range.actor, range.start).map_err(|_| Fail::Invalid)?;
+            let found_lines: Vec<LineId> =
+                self.lines.iter_from(&from).map(|(id, _)| *id).take_while(within).collect();
+            let found_regions: Vec<RegionId> =
+                self.regions.iter_from(&from).map(|(id, _)| *id).take_while(within).collect();
             let chars =
                 self.runs_in(range.actor, range.start, range.end).iter().fold(0u64, |total, (first, loc)| {
                     let (low, high) = overlap(*first, loc.len, range.start, range.end);
                     total.saturating_add(high.saturating_sub(low))
                 });
-            let others = found.len().saturating_add(found_ranges.len());
+            let others = found
+                .len()
+                .saturating_add(found_ranges.len())
+                .saturating_add(found_lines.len())
+                .saturating_add(found_regions.len());
             let covered = chars.saturating_add(u64::try_from(others).map_err(|_| Fail::Invalid)?);
             if covered != range.len() {
                 return Err(Fail::Dependency);
             }
             nodes.extend(found);
             ranges.extend(found_ranges);
+            lines.extend(found_lines);
+            regions.extend(found_regions);
         }
-        if nodes.contains(&self.root.id) {
+        let is_cell = |id: &NodeId| self.nodes.get(id).is_some_and(|loc| loc.cell.is_some());
+        if nodes.contains(&self.root.id) || nodes.iter().any(is_cell) {
             return Err(Fail::Invalid);
         }
         let change = |set: &DelSet| if deleted { set.with(op) } else { set.without(op) };
@@ -525,6 +603,170 @@ impl Document {
                 self.ranges = self.ranges.insert(id, changed);
             }
         }
+        for id in lines {
+            let loc = self.lines.get(&id).ok_or(Fail::Invalid)?.clone();
+            let node = self.fetch(loc.grid)?;
+            let grid = grid_of(&node)?;
+            let index = grid.line_index(loc.axis, &loc.key).ok_or(Fail::Invalid)?;
+            let changed = grid
+                .lines(loc.axis)
+                .update(index, |line| Line { del: change(&line.del), ..line.clone() })
+                .map_err(|_| Fail::Invalid)?;
+            self.replace(
+                loc.grid,
+                Node { body: Body::Grid(grid.with_lines(loc.axis, changed)), ..(*node).clone() },
+            )?;
+        }
+        for id in regions {
+            let holder = *self.regions.get(&id).ok_or(Fail::Invalid)?;
+            let node = self.fetch(holder)?;
+            let grid = grid_of(&node)?;
+            let region = grid.regions.get(&id).ok_or(Fail::Invalid)?;
+            let changed = Region { del: change(&region.del), ..region.clone() };
+            let came_back = !region.is_live() && changed.is_live();
+            if came_back && self.overlaps_live(grid, &changed, Some(id))? {
+                return Err(Fail::Invalid);
+            }
+            let body = Body::Grid(grid.with_regions(grid.regions.insert(id, changed)));
+            self.replace(holder, Node { body, ..(*node).clone() })?;
+        }
+        Ok(Outcome::Applied)
+    }
+
+    fn is_line_or_region(&self, id: ElemId) -> bool {
+        self.lines.contains_key(&id) || self.regions.contains_key(&id)
+    }
+
+    /// The location of `line` if it is a line of `grid` on `axis`.
+    fn line_in(&self, line: LineId, grid: NodeId, axis: Axis) -> Result<LineLoc, Fail> {
+        let loc = self.lines.get(&line).ok_or(Fail::Dependency)?;
+        if loc.grid != grid || loc.axis != axis {
+            return Err(Fail::Invalid);
+        }
+        Ok(loc.clone())
+    }
+
+    fn overlaps_live(
+        &self,
+        grid: &GridBody,
+        region: &Region,
+        except: Option<RegionId>,
+    ) -> Result<bool, Fail> {
+        let extent = self.region_extent(grid, region).ok_or(Fail::Invalid)?;
+        for (id, other) in grid.regions() {
+            if other.is_live() && Some(id) != except {
+                let taken = self.region_extent(grid, other).ok_or(Fail::Invalid)?;
+                if overlaps(&extent, &taken) {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    fn insert_line(
+        &mut self,
+        axis: Axis,
+        id: LineId,
+        grid_id: NodeId,
+        after: Option<LineId>,
+    ) -> Result<Outcome, Fail> {
+        if id.actor().is_derived() {
+            return Err(Fail::Invalid);
+        }
+        if self.lines.contains_key(&id) {
+            return Ok(Outcome::NoOp);
+        }
+        let other =
+            self.nodes.contains_key(&id) || self.locate_char(id).is_some() || self.ranges.contains_key(&id);
+        if other || self.regions.contains_key(&id) {
+            return Err(Fail::Invalid);
+        }
+        let node = self.fetch(grid_id)?;
+        let grid = grid_of(&node)?;
+        let lines = grid.lines(axis);
+        let index = match after {
+            None => 0,
+            Some(line) => {
+                let loc = self.line_in(line, grid_id, axis)?;
+                grid.line_index(axis, &loc.key).ok_or(Fail::Invalid)?.saturating_add(1)
+            }
+        };
+        let previous = index.checked_sub(1).and_then(|i| lines.get(i)).map(|line| &line.key);
+        let key = OrderKey::between(previous, lines.get(index).map(|line| &line.key));
+        let line = Line { id, key: key.clone(), del: DelSet::default() };
+        let lines = lines.insert(index, line).map_err(|_| Fail::Invalid)?;
+        self.lines = self.lines.insert(id, LineLoc { grid: grid_id, axis, key });
+        self.replace(grid_id, Node { body: Body::Grid(grid.with_lines(axis, lines)), ..(*node).clone() })?;
+        Ok(Outcome::Applied)
+    }
+
+    fn set_region(
+        &mut self,
+        id: RegionId,
+        grid_id: NodeId,
+        [r1, c1, r2, c2]: [LineId; 4],
+    ) -> Result<Outcome, Fail> {
+        if id.actor().is_derived() {
+            return Err(Fail::Invalid);
+        }
+        if self.regions.contains_key(&id) {
+            return Ok(Outcome::NoOp);
+        }
+        let other =
+            self.nodes.contains_key(&id) || self.locate_char(id).is_some() || self.ranges.contains_key(&id);
+        if other || self.lines.contains_key(&id) {
+            return Err(Fail::Invalid);
+        }
+        let node = self.fetch(grid_id)?;
+        let grid = grid_of(&node)?;
+        for (line, axis) in [(r1, Axis::Row), (r2, Axis::Row), (c1, Axis::Col), (c2, Axis::Col)] {
+            self.line_in(line, grid_id, axis)?;
+        }
+        let region = Region { r1, c1, r2, c2, del: DelSet::default() };
+        if self.overlaps_live(grid, &region, None)? {
+            return Err(Fail::Invalid);
+        }
+        self.regions = self.regions.insert(id, grid_id);
+        let body = Body::Grid(grid.with_regions(grid.regions.insert(id, region)));
+        self.replace(grid_id, Node { body, ..(*node).clone() })?;
+        Ok(Outcome::Applied)
+    }
+
+    fn materialise(&mut self, grid_id: NodeId, row: LineId, col: LineId) -> Result<Outcome, Fail> {
+        let node = self.fetch(grid_id)?;
+        let grid = grid_of(&node)?;
+        self.line_in(row, grid_id, Axis::Row)?;
+        self.line_in(col, grid_id, Axis::Col)?;
+        if grid.cell(row, col).is_some() {
+            return Ok(Outcome::NoOp);
+        }
+        let (cell, child) = (cell_id(grid_id, row, col), cell_child_id(grid_id, row, col));
+        let blank = |id, key: OrderKey, kind, body| Node {
+            id,
+            key,
+            kind,
+            attrs: Arc::new(BTreeMap::new()),
+            del: DelSet::default(),
+            merged: None,
+            body,
+        };
+        let child_key = OrderKey::between(None, None);
+        let text = blank(child, child_key.clone(), grid.child_kind, Body::Inline(Seq::new()));
+        let holder = blank(
+            cell,
+            OrderKey::default(),
+            grid.cell_kind,
+            Body::Blocks(Seq::single(Child(Arc::new(text)))),
+        );
+        self.nodes = self
+            .nodes
+            .insert(cell, NodeLoc { parent: Some(grid_id), key: OrderKey::default(), cell: Some((row, col)) })
+            .insert(child, NodeLoc { parent: Some(cell), key: child_key, cell: None });
+        self.replace(
+            grid_id,
+            Node { body: Body::Grid(grid.with_cell(row, col, Arc::new(holder))), ..(*node).clone() },
+        )?;
         Ok(Outcome::Applied)
     }
 
@@ -571,10 +813,13 @@ impl Document {
 
     /// The node after `id` in document order, deleted ones included.
     fn preorder_next(&self, id: NodeId) -> Result<Option<NodeId>, Fail> {
-        if let Body::Blocks(children) = &self.fetch(id)?.body
-            && let Some(first) = children.first()
-        {
-            return Ok(Some(first.0.id));
+        let first = match &self.fetch(id)?.body {
+            Body::Blocks(children) => children.first().map(|child| child.0.id),
+            Body::Grid(grid) => grid.cells_in_order().first().map(|cell| cell.id),
+            _ => None,
+        };
+        if first.is_some() {
+            return Ok(first);
         }
         let mut current = id;
         for _ in 0..=self.nodes.len() {
@@ -583,10 +828,17 @@ impl Document {
                 return Ok(None);
             };
             let holder = self.fetch(parent)?;
-            let siblings = blocks(&holder)?;
-            let index = child_index(siblings, &loc.key).ok_or(Fail::Invalid)?;
-            if let Some(next) = siblings.get(index.saturating_add(1)) {
-                return Ok(Some(next.0.id));
+            let next = if let Body::Grid(grid) = &holder.body {
+                let cells = grid.cells_in_order();
+                let index = cells.iter().position(|cell| cell.id == current).ok_or(Fail::Invalid)?;
+                cells.get(index.saturating_add(1)).map(|cell| cell.id)
+            } else {
+                let siblings = blocks(&holder)?;
+                let index = child_index(siblings, &loc.key).ok_or(Fail::Invalid)?;
+                siblings.get(index.saturating_add(1)).map(|child| child.0.id)
+            };
+            if next.is_some() {
+                return Ok(next);
             }
             current = parent;
         }
@@ -678,7 +930,10 @@ impl Document {
     }
 
     fn split(&mut self, at: &Anchor, new_id: NodeId) -> Result<Outcome, Fail> {
-        if self.locate_char(new_id).is_some() || self.ranges.contains_key(&new_id) {
+        if self.locate_char(new_id).is_some()
+            || self.ranges.contains_key(&new_id)
+            || self.is_line_or_region(new_id)
+        {
             return Err(Fail::Invalid);
         }
         let reused = if self.nodes.contains_key(&new_id) {
@@ -687,6 +942,8 @@ impl Document {
                 return Ok(Outcome::NoOp);
             }
             Some(existing)
+        } else if new_id.actor().is_derived() {
+            return Err(Fail::Invalid);
         } else {
             None
         };
@@ -779,6 +1036,9 @@ impl Document {
     fn move_node(&mut self, id: NodeId, pos: NodePos) -> Result<Outcome, Fail> {
         let loc = self.nodes.get(&id).ok_or(Fail::Dependency)?.clone();
         let old_parent = loc.parent.ok_or(Fail::Invalid)?;
+        if loc.cell.is_some() {
+            return Err(Fail::Invalid);
+        }
         let (target, after) = self.node_pos(pos)?;
         if pos == NodePos::After(id) {
             return Ok(Outcome::NoOp);

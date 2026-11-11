@@ -18,8 +18,8 @@ use std::sync::Arc;
 
 use ed_base::{ActorId, ElemId, IdRange, IdRangeSet};
 use ed_model::{
-    Anchor, AttrKey, AttrValue, Body, Document, Fail, KindId, Node, NodePos, Op, Outcome, PropChange,
-    PropKey, Props, RangeKind, Shape, Side, TextProps,
+    Anchor, AttrKey, AttrValue, Axis, Body, Document, Fail, KindId, Node, NodePos, Op, Outcome, PropChange,
+    PropKey, Props, RangeKind, Shape, Side, TextProps, cell_child_id, cell_id,
 };
 use proptest::prelude::*;
 use proptest::sample::Index;
@@ -49,6 +49,50 @@ struct ONode {
     del: BTreeSet<Id>,
     merged: Option<(Id, Id, Anchor)>,
     attrs: BTreeMap<u32, (Option<AttrValue>, Id)>,
+    grid: OGrid,
+    cell_of: Option<(Id, Id)>,
+}
+
+type OLine = (Id, BTreeSet<Id>);
+
+#[derive(Clone, Debug, Default)]
+struct OGrid {
+    rows: Vec<OLine>,
+    cols: Vec<OLine>,
+    cells: BTreeMap<(Id, Id), Id>,
+    regions: BTreeMap<Id, ([Id; 4], BTreeSet<Id>)>,
+}
+
+impl OGrid {
+    fn lines(&mut self, row: bool) -> &mut Vec<OLine> {
+        if row { &mut self.rows } else { &mut self.cols }
+    }
+
+    /// Inclusive index ranges (rows, columns) of a region.
+    fn extent(&self, [r1, c1, r2, c2]: [Id; 4]) -> [(usize, usize); 2] {
+        let at = |lines: &[OLine], id: Id| lines.iter().position(|(line, _)| *line == id).unwrap();
+        let (a, b) = (at(&self.rows, r1), at(&self.rows, r2));
+        let (c, d) = (at(&self.cols, c1), at(&self.cols, c2));
+        [(a.min(b), a.max(b)), (c.min(d), c.max(d))]
+    }
+
+    fn live_regions_overlap(&self) -> bool {
+        let live: Vec<[(usize, usize); 2]> = self
+            .regions
+            .values()
+            .filter(|(_, del)| del.is_empty())
+            .map(|(corners, _)| self.extent(*corners))
+            .collect();
+        let cross = |x: (usize, usize), y: (usize, usize)| x.0 <= y.1 && y.0 <= x.1;
+        live.iter()
+            .enumerate()
+            .any(|(i, a)| live[i + 1..].iter().any(|b| cross(a[0], b[0]) && cross(a[1], b[1])))
+    }
+
+    fn shown(&self, row: Id, col: Id) -> bool {
+        let live = |lines: &[OLine], id: Id| lines.iter().any(|(line, del)| *line == id && del.is_empty());
+        live(&self.rows, row) && live(&self.cols, col)
+    }
 }
 
 impl ONode {
@@ -62,6 +106,8 @@ impl ONode {
             del: BTreeSet::new(),
             merged: None,
             attrs: BTreeMap::new(),
+            grid: OGrid::default(),
+            cell_of: None,
         }
     }
 
@@ -77,6 +123,8 @@ struct Oracle {
     nodes: BTreeMap<Id, ONode>,
     home: BTreeMap<Id, Id>,
     ranges: BTreeMap<Id, ORange>,
+    lines: BTreeMap<Id, (Id, bool)>,
+    region_home: BTreeMap<Id, Id>,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -115,6 +163,8 @@ impl Oracle {
             nodes: BTreeMap::from([(root, ONode::new(0, Shape::Blocks, None))]),
             home: BTreeMap::new(),
             ranges: BTreeMap::new(),
+            lines: BTreeMap::new(),
+            region_home: BTreeMap::new(),
         }
     }
 
@@ -176,9 +226,7 @@ impl Oracle {
                 if existing == ids.len() {
                     return Ok(Outcome::NoOp);
                 }
-                if existing > 0
-                    || ids.iter().any(|i| self.nodes.contains_key(i) || self.ranges.contains_key(i))
-                {
+                if existing > 0 || ids.iter().any(|i| self.other(i, 1)) || id0.actor().is_derived() {
                     return Err(Fail::Invalid);
                 }
                 let (b, at) = self.resolve(*at)?;
@@ -249,7 +297,7 @@ impl Oracle {
                 if self.nodes.contains_key(id) {
                     return Ok(Outcome::NoOp);
                 }
-                if self.home.contains_key(id) || self.ranges.contains_key(id) {
+                if self.other(id, 0) || id.actor().is_derived() {
                     return Err(Fail::Invalid);
                 }
                 let (parent, after) = self.place(*pos)?;
@@ -262,12 +310,13 @@ impl Oracle {
             Op::Delete { op, elems } => self.set_deleted(*op, elems, true)?,
             Op::Restore { op, elems } => self.set_deleted(*op, elems, false)?,
             Op::Split { at, new_id } => {
-                if self.home.contains_key(new_id) || self.ranges.contains_key(new_id) {
+                if self.other(new_id, 0) {
                     return Err(Fail::Invalid);
                 }
                 let reuse = match self.nodes.get(new_id) {
                     Some(n) if n.merged.is_some() => true,
                     Some(_) => return Ok(Outcome::NoOp),
+                    None if new_id.actor().is_derived() => return Err(Fail::Invalid),
                     None => false,
                 };
                 let (b, at) = self.resolve(*at)?;
@@ -327,6 +376,9 @@ impl Oracle {
             Op::Move { node, pos } => {
                 let n = self.nodes.get(node).ok_or(Fail::Dependency)?;
                 n.parent.ok_or(Fail::Invalid)?;
+                if n.cell_of.is_some() {
+                    return Err(Fail::Invalid);
+                }
                 let (parent, after) = self.place(*pos)?;
                 if after == Some(*node) {
                     return Ok(Outcome::NoOp);
@@ -348,11 +400,73 @@ impl Oracle {
                 let n = self.nodes.get_mut(node).ok_or(Fail::Dependency)?;
                 n.attrs.insert(key.0, (value.clone(), *op));
             }
+            Op::InsertLine { axis, id, grid, after } => {
+                let row = *axis == Axis::Row;
+                if id.actor().is_derived() {
+                    return Err(Fail::Invalid);
+                }
+                if self.lines.contains_key(id) {
+                    return Ok(Outcome::NoOp);
+                }
+                if self.other(id, 3) {
+                    return Err(Fail::Invalid);
+                }
+                self.grid(*grid)?;
+                if let Some(line) = after {
+                    self.line_in(*line, *grid, row)?;
+                }
+                let lines = self.nodes.get_mut(grid).unwrap().grid.lines(row);
+                let at = after.map_or(0, |line| lines.iter().position(|(l, _)| *l == line).unwrap() + 1);
+                lines.insert(at, (*id, BTreeSet::new()));
+                self.lines.insert(*id, (*grid, row));
+                self.order_cells(*grid);
+            }
+            Op::SetRegion { id, grid, r1, c1, r2, c2 } => {
+                if id.actor().is_derived() {
+                    return Err(Fail::Invalid);
+                }
+                if self.region_home.contains_key(id) {
+                    return Ok(Outcome::NoOp);
+                }
+                if self.other(id, 4) {
+                    return Err(Fail::Invalid);
+                }
+                self.grid(*grid)?;
+                for (line, row) in [(r1, true), (r2, true), (c1, false), (c2, false)] {
+                    self.line_in(*line, *grid, row)?;
+                }
+                let g = &mut self.nodes.get_mut(grid).unwrap().grid;
+                g.regions.insert(*id, ([*r1, *c1, *r2, *c2], BTreeSet::new()));
+                if g.live_regions_overlap() {
+                    return Err(Fail::Invalid);
+                }
+                self.region_home.insert(*id, *grid);
+            }
+            Op::Materialise { grid, row, col } => {
+                let Shape::Grid { cell: cell_kind, child: child_kind } =
+                    self.nodes.get(grid).ok_or(Fail::Dependency)?.shape
+                else {
+                    return Err(Fail::Invalid);
+                };
+                self.line_in(*row, *grid, true)?;
+                self.line_in(*col, *grid, false)?;
+                if self.nodes[grid].grid.cells.contains_key(&(*row, *col)) {
+                    return Ok(Outcome::NoOp);
+                }
+                let (cell, child) = (cell_id(*grid, *row, *col), cell_child_id(*grid, *row, *col));
+                let mut holder = ONode::new(cell_kind.0, Shape::Blocks, Some(*grid));
+                holder.children = vec![child];
+                holder.cell_of = Some((*row, *col));
+                self.nodes.insert(cell, holder);
+                self.nodes.insert(child, ONode::new(child_kind.0, Shape::Inline, Some(cell)));
+                self.nodes.get_mut(grid).unwrap().grid.cells.insert((*row, *col), cell);
+                self.order_cells(*grid);
+            }
             Op::PutRange { id, kind, start, end, data } => {
                 if self.ranges.contains_key(id) {
                     return Ok(Outcome::NoOp);
                 }
-                if self.nodes.contains_key(id) || self.home.contains_key(id) {
+                if self.other(id, 2) || id.actor().is_derived() {
                     return Err(Fail::Invalid);
                 }
                 for anchor in [start, end] {
@@ -380,6 +494,39 @@ impl Oracle {
         Ok(Outcome::Applied)
     }
 
+    /// True if `id` already names something that is not a `mine`.
+    fn other(&self, id: &Id, mine: u8) -> bool {
+        let kinds = [
+            self.nodes.contains_key(id),
+            self.home.contains_key(id),
+            self.ranges.contains_key(id),
+            self.lines.contains_key(id),
+            self.region_home.contains_key(id),
+        ];
+        kinds.iter().enumerate().any(|(kind, is)| *is && kind != usize::from(mine))
+    }
+
+    fn grid(&self, id: Id) -> Result<&OGrid, Fail> {
+        let node = self.nodes.get(&id).ok_or(Fail::Dependency)?;
+        if matches!(node.shape, Shape::Grid { .. }) { Ok(&node.grid) } else { Err(Fail::Invalid) }
+    }
+
+    fn line_in(&self, line: Id, grid: Id, row: bool) -> Result<(), Fail> {
+        let found = self.lines.get(&line).ok_or(Fail::Dependency)?;
+        if *found == (grid, row) { Ok(()) } else { Err(Fail::Invalid) }
+    }
+
+    /// Keep a grid's children equal to its cells, row by row.
+    fn order_cells(&mut self, grid: Id) {
+        let node = self.nodes.get_mut(&grid).unwrap();
+        let g = &node.grid;
+        node.children = g
+            .rows
+            .iter()
+            .flat_map(|(row, _)| g.cols.iter().filter_map(|(col, _)| g.cells.get(&(*row, *col)).copied()))
+            .collect();
+    }
+
     fn preorder(&self, n: Id, out: &mut Vec<Id>) {
         out.push(n);
         for child in &self.nodes[&n].children {
@@ -390,29 +537,37 @@ impl Oracle {
     fn set_deleted(&mut self, op: Id, elems: &IdRangeSet, deleted: bool) -> Result<(), Fail> {
         let ranges = ids_of(elems);
         for range in &ranges {
-            let known = |i: &Id| {
-                self.home.contains_key(i) || self.nodes.contains_key(i) || self.ranges.contains_key(i)
-            };
-            if range.iter().any(|i| !known(i)) {
+            if range.iter().any(|i| !self.other(i, 9)) {
                 return Err(Fail::Dependency);
             }
         }
-        if ranges.iter().flatten().any(|i| *i == self.root) {
+        let is_cell = |i: &Id| self.nodes.get(i).is_some_and(|n| n.cell_of.is_some());
+        if ranges.iter().flatten().any(|i| *i == self.root || is_cell(i)) {
             return Err(Fail::Invalid);
         }
+        let mut touched = BTreeSet::new();
         for i in ranges.iter().flatten() {
-            let set = match self.home.get(i) {
-                Some(b) => {
-                    &mut self.nodes.get_mut(b).unwrap().text.iter_mut().find(|c| c.id == *i).unwrap().del
-                }
-                None if self.ranges.contains_key(i) => &mut self.ranges.get_mut(i).unwrap().del,
-                None => &mut self.nodes.get_mut(i).unwrap().del,
+            let set = if let Some(b) = self.home.get(i) {
+                &mut self.nodes.get_mut(b).unwrap().text.iter_mut().find(|c| c.id == *i).unwrap().del
+            } else if self.ranges.contains_key(i) {
+                &mut self.ranges.get_mut(i).unwrap().del
+            } else if let Some((grid, row)) = self.lines.get(i).copied() {
+                let lines = self.nodes.get_mut(&grid).unwrap().grid.lines(row);
+                &mut lines.iter_mut().find(|(line, _)| line == i).unwrap().1
+            } else if let Some(grid) = self.region_home.get(i).copied() {
+                touched.insert(grid);
+                &mut self.nodes.get_mut(&grid).unwrap().grid.regions.get_mut(i).unwrap().1
+            } else {
+                &mut self.nodes.get_mut(i).unwrap().del
             };
             if deleted {
                 set.insert(op);
             } else {
                 set.remove(&op);
             }
+        }
+        if touched.iter().any(|grid| self.nodes[grid].grid.live_regions_overlap()) {
+            return Err(Fail::Invalid);
         }
         Ok(())
     }
@@ -432,6 +587,18 @@ impl Oracle {
                 .map(|c| (c.id, c.c, c.del.iter().copied().collect(), c.props.clone().into_iter().collect()))
                 .collect(),
             children: node.children.iter().map(|c| self.dump(*c)).collect(),
+            lines: [(true, &node.grid.rows), (false, &node.grid.cols)]
+                .into_iter()
+                .flat_map(|(row, lines)| {
+                    lines.iter().map(move |(id, del)| (row, *id, del.iter().copied().collect()))
+                })
+                .collect(),
+            regions: node
+                .grid
+                .regions
+                .iter()
+                .map(|(id, (corners, del))| (*id, *corners, del.iter().copied().collect()))
+                .collect(),
         }
     }
 
@@ -444,7 +611,12 @@ impl Oracle {
             sum[2] += c.c.len_utf16() as u64;
         }
         for child in &node.children {
-            let below = self.totals(*child);
+            let mut below = self.totals(*child);
+            if let Some((row, col)) = self.nodes[child].cell_of
+                && !node.grid.shown(row, col)
+            {
+                below[..3].fill(0);
+            }
             for (total, part) in sum.iter_mut().zip(below) {
                 *total += part;
             }
@@ -470,6 +642,8 @@ struct Dump {
     attrs: Vec<(u32, Option<AttrValue>, Id)>,
     text: Vec<(Id, char, Vec<Id>, Vec<(u32, AttrValue)>)>,
     children: Vec<Dump>,
+    lines: Vec<(bool, Id, Vec<Id>)>,
+    regions: Vec<(Id, [Id; 4], Vec<Id>)>,
 }
 
 fn dump_real(node: &Node) -> Dump {
@@ -482,9 +656,29 @@ fn dump_real(node: &Node) -> Dump {
         attrs: node.attrs().map(|(k, v, w)| (k.0, v.cloned(), w)).collect(),
         text: vec![],
         children: vec![],
+        lines: vec![],
+        regions: vec![],
     };
     match node.body() {
         Body::Leaf => {}
+        Body::Grid(grid) => {
+            dump.shape = Shape::Grid { cell: grid.cell_kind(), child: grid.child_kind() };
+            for (row, lines) in [(true, grid.rows().collect::<Vec<_>>()), (false, grid.cols().collect())] {
+                dump.lines
+                    .extend(lines.iter().map(|line| (row, line.id(), line.deleted_by().iter().collect())));
+            }
+            dump.regions = grid
+                .regions()
+                .map(|(id, region)| {
+                    (id, [region.r1, region.c1, region.r2, region.c2], region.deleted_by().iter().collect())
+                })
+                .collect();
+            for row in grid.rows() {
+                for col in grid.cols() {
+                    dump.children.extend(grid.cell(row.id(), col.id()).map(|cell| dump_real(cell)));
+                }
+            }
+        }
         Body::Blocks(children) => {
             dump.shape = Shape::Blocks;
             dump.children = children.iter().map(|c| dump_real(c.node())).collect();
@@ -521,7 +715,7 @@ struct Step {
 }
 
 fn step() -> impl Strategy<Value = Step> {
-    (0..29u8, 1..4u8, any::<Index>(), any::<Index>(), any::<Index>(), any::<bool>(), "[ab م😀]{1,5}")
+    (0..37u8, 1..4u8, any::<Index>(), any::<Index>(), any::<Index>(), any::<bool>(), "[ab م😀]{1,5}")
         .prop_map(|(what, actor, a, b, c, flag, text)| Step { what, actor, a, b, c, flag, text })
 }
 
@@ -614,7 +808,9 @@ impl Gen {
                 Op::InsertText { id0, at, text: Arc::from(step.text.as_str()), props }
             }
             7 | 8 => {
-                let shape = [Shape::Inline, Shape::Inline, Shape::Blocks, Shape::Leaf][step.a.index(4)];
+                let grid = Shape::Grid { cell: KindId(7), child: KindId(8) };
+                let shape =
+                    [Shape::Inline, Shape::Inline, Shape::Blocks, Shape::Leaf, grid, grid][step.a.index(6)];
                 Op::InsertNode {
                     id: self.fresh(step.actor, 1),
                     kind: KindId(step.a.index(3) as u32),
@@ -630,6 +826,10 @@ impl Gen {
                     }
                     if step.c.index(7) == 5 {
                         elems.insert_id(Gen::pick(&ranges, pick).unwrap_or(oracle.root));
+                    } else if step.c.index(7) == 6 {
+                        let mut structure: Vec<Id> = oracle.lines.keys().copied().collect();
+                        structure.extend(oracle.region_home.keys());
+                        elems.insert_id(Gen::pick(&structure, pick).unwrap_or(oracle.root));
                     } else if step.c.index(4) == 0 {
                         elems.insert_id(Gen::pick(&nodes, pick).unwrap_or(oracle.root));
                     } else if let Some(c) = Gen::pick(&chars, pick) {
@@ -687,6 +887,46 @@ impl Gen {
                     spans.push((self.anchor(oracle, &other), self.anchor(oracle, step)));
                 }
                 Op::SetProps { spans, changes: prop_changes(step) }
+            }
+            29 | 30 => {
+                let grids: Vec<Id> = oracle
+                    .nodes
+                    .iter()
+                    .filter(|(_, n)| matches!(n.shape, Shape::Grid { .. }))
+                    .map(|(i, _)| *i)
+                    .collect();
+                let grid =
+                    if step.c.index(9) == 0 { Gen::pick(&nodes, step.a) } else { Gen::pick(&grids, step.a) };
+                let all_lines: Vec<Id> = oracle.lines.keys().copied().collect();
+                let after = if step.c.index(3) == 0 { None } else { Gen::pick(&all_lines, step.b) };
+                Op::InsertLine {
+                    axis: if step.flag { Axis::Row } else { Axis::Col },
+                    id: self.fresh(step.actor, 1),
+                    grid: grid.unwrap_or(oracle.root),
+                    after,
+                }
+            }
+            31..=34 => {
+                let grids: Vec<(Id, &ONode)> = oracle
+                    .nodes
+                    .iter()
+                    .filter(|(_, n)| !n.grid.rows.is_empty() && !n.grid.cols.is_empty())
+                    .map(|(i, n)| (*i, n))
+                    .collect();
+                if grids.is_empty() {
+                    return Op::Materialise { grid: oracle.root, row: id(9, 9), col: id(9, 9) };
+                }
+                let (grid, node) = grids[step.a.index(grids.len())];
+                let rows: Vec<Id> = node.grid.rows.iter().map(|(l, _)| *l).collect();
+                let cols: Vec<Id> = node.grid.cols.iter().map(|(l, _)| *l).collect();
+                let (row, col) = (Gen::pick(&rows, step.b).unwrap(), Gen::pick(&cols, step.c).unwrap());
+                if step.what == 31 {
+                    let (r2, c2) = (Gen::pick(&rows, step.c).unwrap(), Gen::pick(&cols, step.b).unwrap());
+                    let c1 = if step.b.index(11) == 0 { row } else { col };
+                    Op::SetRegion { id: self.fresh(step.actor, 1), grid, r1: row, c1, r2, c2 }
+                } else {
+                    Op::Materialise { grid, row, col }
+                }
             }
             25 => {
                 let other = Step { a: step.b, c: step.a, flag: !step.flag, ..step.clone() };
@@ -854,4 +1094,180 @@ fn an_id_names_one_thing_only() {
         end: Anchor::Elem(first, Side::After),
         data: None,
     });
+}
+
+#[test]
+fn derived_ids_cannot_be_claimed() {
+    let root = id(0, 0);
+    let (block, first) = (id(1, 1), id(1, 2));
+    let grid = id(1, 5);
+    let forged = cell_id(grid, id(1, 6), id(1, 7));
+    let doc = Document::new(root, KindId(0))
+        .apply_all(&[
+            Op::InsertNode { id: block, kind: KindId(1), shape: Shape::Inline, pos: NodePos::FirstIn(root) },
+            Op::InsertText {
+                id0: first,
+                at: Anchor::Start(block),
+                text: Arc::from("ab"),
+                props: TextProps::Inherit,
+            },
+            Op::InsertNode {
+                id: grid,
+                kind: KindId(2),
+                shape: Shape::Grid { cell: KindId(3), child: KindId(1) },
+                pos: NodePos::After(block),
+            },
+        ])
+        .unwrap();
+    let at = Anchor::Elem(first, Side::After);
+    for op in [
+        Op::InsertNode { id: forged, kind: KindId(1), shape: Shape::Inline, pos: NodePos::After(block) },
+        Op::InsertText { id0: forged, at, text: Arc::from("x"), props: TextProps::Inherit },
+        Op::Split { at, new_id: forged },
+        Op::PutRange { id: forged, kind: RangeKind(0), start: at, end: at, data: None },
+        Op::InsertLine { axis: Axis::Row, id: forged, grid, after: None },
+        Op::SetRegion { id: forged, grid, r1: forged, c1: forged, r2: forged, c2: forged },
+    ] {
+        assert_eq!(doc.apply(&op).map(|(_, outcome)| outcome), Err(Fail::Invalid), "{op:?}");
+    }
+}
+
+/// A 2×2 grid after a text block; every cell exists and holds its own letter.
+fn table() -> (Document, Id, [Id; 2], [Id; 2]) {
+    let root = id(0, 0);
+    let (block, grid) = (id(0, 1), id(0, 2));
+    let (rows, cols) = ([id(0, 10), id(0, 11)], [id(0, 20), id(0, 21)]);
+    let mut ops = vec![
+        Op::InsertNode { id: block, kind: KindId(1), shape: Shape::Inline, pos: NodePos::FirstIn(root) },
+        Op::InsertNode {
+            id: grid,
+            kind: KindId(2),
+            shape: Shape::Grid { cell: KindId(3), child: KindId(1) },
+            pos: NodePos::After(block),
+        },
+        Op::InsertLine { axis: Axis::Row, id: rows[0], grid, after: None },
+        Op::InsertLine { axis: Axis::Row, id: rows[1], grid, after: Some(rows[0]) },
+        Op::InsertLine { axis: Axis::Col, id: cols[0], grid, after: None },
+        Op::InsertLine { axis: Axis::Col, id: cols[1], grid, after: Some(cols[0]) },
+    ];
+    let mut counter = 100;
+    for (r, row) in rows.iter().enumerate() {
+        for (c, col) in cols.iter().enumerate() {
+            ops.push(Op::Materialise { grid, row: *row, col: *col });
+            let letter = ["a", "b", "c", "d"][r * 2 + c];
+            let at = Anchor::Start(cell_child_id(grid, *row, *col));
+            ops.push(Op::InsertText {
+                id0: id(0, counter),
+                at,
+                text: Arc::from(letter),
+                props: TextProps::Inherit,
+            });
+            counter += 1;
+        }
+    }
+    (Document::new(root, KindId(0)).apply_all(&ops).unwrap(), grid, rows, cols)
+}
+
+/// Visible text of each visible cell, row by row; `|` between cells, `/` between rows.
+fn cells_text(doc: &Document, grid: Id) -> String {
+    let node = doc.node(grid).unwrap();
+    let Body::Grid(body) = node.body() else { panic!("not a grid") };
+    let mut rows = Vec::new();
+    for row in body.rows().filter(|line| line.is_live()) {
+        let mut cells = Vec::new();
+        for col in body.cols().filter(|line| line.is_live()) {
+            let text = body.cell(row.id(), col.id()).map_or(String::new(), |cell| {
+                let Body::Blocks(children) = cell.body() else { panic!("a cell holds blocks") };
+                let mut out = String::new();
+                for child in children.iter().filter(|child| child.node().is_live()) {
+                    if let Body::Inline(runs) = child.node().body() {
+                        out.extend(runs.iter().filter(|run| run.is_live()).map(ed_model::TextRun::text));
+                    }
+                }
+                out
+            });
+            cells.push(text);
+        }
+        rows.push(cells.join("|"));
+    }
+    rows.join("/")
+}
+
+fn both_orders(doc: &Document, a: &[Op], b: &[Op]) -> Document {
+    let first = doc.apply_all(a).unwrap().apply_all(b).unwrap();
+    let second = doc.apply_all(b).unwrap().apply_all(a).unwrap();
+    first.check().unwrap();
+    assert_eq!(first.dump(), second.dump());
+    first
+}
+
+#[test]
+fn a_new_row_and_a_new_column_keep_the_table_rectangular() {
+    let (doc, grid, rows, cols) = table();
+    assert_eq!(cells_text(&doc, grid), "a|b/c|d");
+    let row = [Op::InsertLine { axis: Axis::Row, id: id(1, 1), grid, after: Some(rows[0]) }];
+    let col = [Op::InsertLine { axis: Axis::Col, id: id(2, 1), grid, after: Some(cols[0]) }];
+    let after = both_orders(&doc, &row, &col);
+    assert_eq!(cells_text(&after, grid), "a||b/||/c||d");
+    let corner = [
+        Op::Materialise { grid, row: id(1, 1), col: id(2, 1) },
+        Op::InsertText {
+            id0: id(1, 2),
+            at: Anchor::Start(cell_child_id(grid, id(1, 1), id(2, 1))),
+            text: Arc::from("X"),
+            props: TextProps::Inherit,
+        },
+    ];
+    assert_eq!(cells_text(&after.apply_all(&corner).unwrap(), grid), "a||b/|X|/c||d");
+}
+
+#[test]
+fn text_typed_into_a_deleted_column_returns_with_it() {
+    let (doc, grid, rows, cols) = table();
+    let mut elems = IdRangeSet::new();
+    elems.insert_id(cols[1]);
+    let delete = [Op::Delete { op: id(1, 1), elems: elems.clone() }];
+    let b_text = Anchor::Elem(id(0, 101), Side::After);
+    let typing =
+        [Op::InsertText { id0: id(2, 1), at: b_text, text: Arc::from("X"), props: TextProps::Inherit }];
+    let after = both_orders(&doc, &delete, &typing);
+    assert_eq!(cells_text(&after, grid), "a/c");
+    let restored = after.apply(&Op::Restore { op: id(1, 1), elems }).unwrap().0;
+    assert_eq!(cells_text(&restored, grid), "a|bX/c|d");
+    assert_eq!(doc.container_of(id(0, 101)), Some(cell_child_id(grid, rows[0], cols[1])));
+}
+
+#[test]
+fn a_row_inserted_inside_a_merged_region_is_part_of_it() {
+    let (doc, grid, rows, cols) = table();
+    let region = id(1, 1);
+    let merge = [Op::SetRegion { id: region, grid, r1: rows[0], c1: cols[0], r2: rows[1], c2: cols[0] }];
+    let insert = [Op::InsertLine { axis: Axis::Row, id: id(2, 1), grid, after: Some(rows[0]) }];
+    let after = both_orders(&doc, &merge, &insert);
+    assert_eq!(after.region_lines(region), Some((vec![rows[0], id(2, 1), rows[1]], vec![cols[0]])));
+    let mut gone = IdRangeSet::new();
+    gone.insert_id(id(2, 1));
+    let without = after.apply(&Op::Delete { op: id(4, 1), elems: gone }).unwrap().0;
+    assert_eq!(without.region_lines(region), Some((vec![rows[0], rows[1]], vec![cols[0]])));
+    let clash = Op::SetRegion { id: id(3, 1), grid, r1: id(2, 1), c1: cols[0], r2: id(2, 1), c2: cols[1] };
+    assert_eq!(after.apply(&clash).map(|(_, outcome)| outcome), Err(Fail::Invalid));
+    let beside = Op::SetRegion { id: id(3, 1), grid, r1: rows[0], c1: cols[1], r2: id(2, 1), c2: cols[1] };
+    assert_eq!(after.apply(&beside).map(|(_, outcome)| outcome), Ok(Outcome::Applied));
+}
+
+#[test]
+fn a_formatting_span_across_cells_follows_row_order() {
+    let (doc, grid, rows, cols) = table();
+    let key = PropKey::new(0, true);
+    let span = (Anchor::Elem(id(0, 101), Side::Before), Anchor::Elem(id(0, 102), Side::After));
+    let op = Op::SetProps { spans: vec![span], changes: vec![(key, Some(AttrValue::Bool(true)))] };
+    let after = doc.apply(&op).unwrap().0;
+    let marked: Vec<bool> = (100..104)
+        .map(|counter| {
+            let range = IdRange { actor: ActorId::new(0), start: counter, end: counter + 1 };
+            after.char_props(range)[0].1.get(key).is_some()
+        })
+        .collect();
+    assert_eq!(marked, [false, true, true, false], "b (row 1, column 2) to c (row 2, column 1)");
+    assert_eq!(after.parent_of(cell_id(grid, rows[0], cols[0])), Some(grid));
 }

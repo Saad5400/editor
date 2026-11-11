@@ -3,16 +3,50 @@ use std::sync::Arc;
 
 use ed_base::{ActorId, ElemId, OrderKey};
 
+use crate::grid::{Extent, GridBody, Region};
 use crate::node::{Body, Child, Node, child_index};
 use crate::pmap::PMap;
 use crate::seq::Seq;
 use crate::text::DelSet;
-use crate::types::{Anchor, AttrValue, Fail, KindId, NodeId, OpId, RangeId, RangeKind};
+use crate::types::{
+    Anchor, AttrValue, Axis, Fail, KindId, LineId, NodeId, OpId, RangeId, RangeKind, RegionId,
+};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct NodeLoc {
     pub(crate) parent: Option<NodeId>,
     pub(crate) key: OrderKey,
+    /// Set for a cell node: its row and column in the parent grid.
+    pub(crate) cell: Option<(LineId, LineId)>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) struct LineLoc {
+    pub(crate) grid: NodeId,
+    pub(crate) axis: Axis,
+    pub(crate) key: OrderKey,
+}
+
+/// A node to check, with the parent and cell position its index entry must name.
+type Visit = (Arc<Node>, Option<NodeId>, Option<(LineId, LineId)>);
+
+/// One step down the tree: a child by order key, or a cell by its lines.
+enum Step {
+    Key(OrderKey),
+    Cell(LineId, LineId),
+}
+
+fn step_into(node: &Node, step: &Step) -> Result<(Arc<Node>, usize), Fail> {
+    match (&node.body, step) {
+        (Body::Blocks(children), Step::Key(key)) => {
+            let index = child_index(children, key).ok_or(Fail::Invalid)?;
+            Ok((Arc::clone(&children.get(index).ok_or(Fail::Invalid)?.0), index))
+        }
+        (Body::Grid(grid), Step::Cell(row, col)) => {
+            Ok((Arc::clone(grid.cell(*row, *col).ok_or(Fail::Invalid)?), 0))
+        }
+        _ => Err(Fail::Invalid),
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -72,6 +106,10 @@ pub struct Document {
     pub(crate) runs: PMap<(ActorId, u64), RunLoc>,
     /// Anchored ranges: comments, locks, bookmarks and the like.
     pub(crate) ranges: PMap<RangeId, Range>,
+    /// Every grid line: its grid, axis and order key.
+    pub(crate) lines: PMap<LineId, LineLoc>,
+    /// Every grid region and the grid that holds it.
+    pub(crate) regions: PMap<RegionId, NodeId>,
 }
 
 impl Document {
@@ -89,9 +127,11 @@ impl Document {
         };
         Self {
             root: Arc::new(node),
-            nodes: PMap::new().insert(root, NodeLoc { parent: None, key }),
+            nodes: PMap::new().insert(root, NodeLoc { parent: None, key, cell: None }),
             runs: PMap::new(),
             ranges: PMap::new(),
+            lines: PMap::new(),
+            regions: PMap::new(),
         }
     }
 
@@ -132,6 +172,17 @@ impl Document {
             .collect()
     }
 
+    /// The index ranges (rows, columns) a region covers now, each inclusive.
+    pub(crate) fn region_extent(&self, grid: &GridBody, region: &Region) -> Option<Extent> {
+        let at = |line: LineId, axis: Axis| {
+            let loc = self.lines.get(&line).filter(|loc| loc.axis == axis)?;
+            grid.line_index(axis, &loc.key)
+        };
+        let (r1, r2) = (at(region.r1, Axis::Row)?, at(region.r2, Axis::Row)?);
+        let (c1, c2) = (at(region.c1, Axis::Col)?, at(region.c2, Axis::Col)?);
+        Some(Extent { rows: (r1.min(r2), r1.max(r2)), cols: (c1.min(c2), c1.max(c2)) })
+    }
+
     pub fn parent_of(&self, id: NodeId) -> Option<NodeId> {
         self.nodes.get(&id)?.parent
     }
@@ -156,59 +207,56 @@ impl Document {
         Some(Slot { parent, prev, prev_live })
     }
 
-    /// Order keys from the root's child down to `id`; empty for the root.
-    fn chain(&self, id: NodeId) -> Result<Vec<OrderKey>, Fail> {
+    /// Steps from the root down to `id`; empty for the root.
+    fn chain(&self, id: NodeId) -> Result<Vec<Step>, Fail> {
         let limit = self.nodes.len();
-        let mut keys = Vec::new();
+        let mut steps = Vec::new();
         let mut current = id;
         loop {
             let loc = self.nodes.get(&current).ok_or(Fail::Dependency)?;
             let Some(parent) = loc.parent else {
                 break;
             };
-            if keys.len() > limit {
+            if steps.len() > limit {
                 return Err(Fail::Invalid);
             }
-            keys.push(loc.key.clone());
+            steps.push(match loc.cell {
+                Some((row, col)) => Step::Cell(row, col),
+                None => Step::Key(loc.key.clone()),
+            });
             current = parent;
         }
-        keys.reverse();
-        Ok(keys)
+        steps.reverse();
+        Ok(steps)
     }
 
     pub(crate) fn fetch(&self, id: NodeId) -> Result<Arc<Node>, Fail> {
         let mut node = Arc::clone(&self.root);
-        for key in self.chain(id)? {
-            let Body::Blocks(children) = &node.body else {
-                return Err(Fail::Invalid);
-            };
-            let index = child_index(children, &key).ok_or(Fail::Invalid)?;
-            let child = Arc::clone(&children.get(index).ok_or(Fail::Invalid)?.0);
-            node = child;
+        for step in self.chain(id)? {
+            node = step_into(&node, &step)?.0;
         }
         Ok(node)
     }
 
     /// Put `replacement` where node `id` is, copying only the path from the root.
     pub(crate) fn replace(&mut self, id: NodeId, replacement: Node) -> Result<(), Fail> {
-        let mut path: Vec<(Arc<Node>, usize)> = Vec::new();
+        let mut path: Vec<(Arc<Node>, Step, usize)> = Vec::new();
         let mut node = Arc::clone(&self.root);
-        for key in self.chain(id)? {
-            let Body::Blocks(children) = &node.body else {
-                return Err(Fail::Invalid);
-            };
-            let index = child_index(children, &key).ok_or(Fail::Invalid)?;
-            let child = Arc::clone(&children.get(index).ok_or(Fail::Invalid)?.0);
-            path.push((node, index));
+        for step in self.chain(id)? {
+            let (child, index) = step_into(&node, &step)?;
+            path.push((node, step, index));
             node = child;
         }
         let mut rebuilt = Arc::new(replacement);
-        while let Some((parent, index)) = path.pop() {
-            let Body::Blocks(children) = &parent.body else {
-                return Err(Fail::Invalid);
+        while let Some((parent, step, index)) = path.pop() {
+            let body = match (&parent.body, step) {
+                (Body::Blocks(children), Step::Key(_)) => {
+                    Body::Blocks(children.update(index, |_| Child(rebuilt)).map_err(|_| Fail::Invalid)?)
+                }
+                (Body::Grid(grid), Step::Cell(row, col)) => Body::Grid(grid.with_cell(row, col, rebuilt)),
+                _ => return Err(Fail::Invalid),
             };
-            let children = children.update(index, |_| Child(rebuilt)).map_err(|_| Fail::Invalid)?;
-            rebuilt = Arc::new(Node { body: Body::Blocks(children), ..(*parent).clone() });
+            rebuilt = Arc::new(Node { body, ..(*parent).clone() });
         }
         self.root = rebuilt;
         Ok(())
@@ -279,6 +327,33 @@ impl Document {
                     children.reverse();
                     stack.extend(children);
                 }
+                Body::Grid(grid) => {
+                    for (axis, lines) in [("row", &grid.rows), ("col", &grid.cols)] {
+                        for line in lines {
+                            let _ = write!(out, "{:depth$} {axis} {}", "", line.id);
+                            for op in line.del.iter() {
+                                let _ = write!(out, " del={op}");
+                            }
+                            out.push('\n');
+                        }
+                    }
+                    for (id, region) in grid.regions() {
+                        let _ = write!(
+                            out,
+                            "{:depth$} region {id} {} {} {} {}",
+                            "", region.r1, region.c1, region.r2, region.c2
+                        );
+                        for op in region.del.iter() {
+                            let _ = write!(out, " del={op}");
+                        }
+                        out.push('\n');
+                    }
+                    let below = depth.saturating_add(1);
+                    let mut cells: Vec<(Arc<Node>, usize)> =
+                        grid.cells_in_order().into_iter().map(|cell| (cell, below)).collect();
+                    cells.reverse();
+                    stack.extend(cells);
+                }
                 Body::Inline(runs) => {
                     for run in runs {
                         for (offset, c) in run.text.chars().enumerate() {
@@ -307,16 +382,64 @@ impl Document {
         out
     }
 
+    /// Grid part of [`Document::check`]: counts lines and regions into `seen` and queues the cells.
+    fn check_grid(
+        &self,
+        node: &Node,
+        grid: &GridBody,
+        seen: &mut (usize, usize),
+        stack: &mut Vec<Visit>,
+    ) -> Result<(), String> {
+        for (axis, lines) in [(Axis::Row, &grid.rows), (Axis::Col, &grid.cols)] {
+            lines.check().map_err(|e| format!("lines of {}: {e}", node.id))?;
+            let mut previous: Option<&OrderKey> = None;
+            for line in lines {
+                seen.0 = seen.0.saturating_add(1);
+                let expected = LineLoc { grid: node.id, axis, key: line.key.clone() };
+                if previous.is_some_and(|key| *key >= line.key) || self.lines.get(&line.id) != Some(&expected)
+                {
+                    return Err(format!("line {} of {} is out of order or not indexed", line.id, node.id));
+                }
+                previous = Some(&line.key);
+            }
+        }
+        let mut live = Vec::new();
+        for (id, region) in grid.regions() {
+            seen.1 = seen.1.saturating_add(1);
+            if self.regions.get(&id) != Some(&node.id) {
+                return Err(format!("region {id} is not indexed"));
+            }
+            let extent = self
+                .region_extent(grid, region)
+                .ok_or_else(|| format!("region {id} names a missing line"))?;
+            if region.is_live() {
+                if live.iter().any(|other| crate::grid::overlaps(other, &extent)) {
+                    return Err(format!("region {id} overlaps another live region"));
+                }
+                live.push(extent);
+            }
+        }
+        for ((row, col), child) in grid.cells.iter() {
+            if child.0.id != crate::grid::cell_id(node.id, *row, *col) {
+                return Err(format!("cell {} has the wrong id", child.0.id));
+            }
+            stack.push((Arc::clone(&child.0), Some(node.id), Some((*row, *col))));
+        }
+        Ok(())
+    }
+
     /// Structural invariants; `Err` names the first violation.
     #[doc(hidden)]
     pub fn check(&self) -> Result<(), String> {
         let mut seen_nodes = 0usize;
         let mut seen_runs = 0usize;
-        let mut stack: Vec<(Arc<Node>, Option<NodeId>)> = vec![(Arc::clone(&self.root), None)];
-        while let Some((node, parent)) = stack.pop() {
+        let mut seen_lines = 0usize;
+        let mut seen_regions = 0usize;
+        let mut stack: Vec<Visit> = vec![(Arc::clone(&self.root), None, None)];
+        while let Some((node, parent, cell)) = stack.pop() {
             seen_nodes = seen_nodes.saturating_add(1);
             let loc = self.nodes.get(&node.id).ok_or_else(|| format!("node {} is not indexed", node.id))?;
-            if loc.parent != parent || loc.key != node.key {
+            if loc.parent != parent || loc.key != node.key || loc.cell != cell {
                 return Err(format!("node {} is indexed under the wrong parent or key", node.id));
             }
             if self.locate_char(node.id).is_some() {
@@ -340,8 +463,13 @@ impl Document {
                             return Err(format!("children of {} are out of key order", node.id));
                         }
                         previous = Some(&child.0.key);
-                        stack.push((Arc::clone(&child.0), Some(node.id)));
+                        stack.push((Arc::clone(&child.0), Some(node.id), None));
                     }
+                }
+                Body::Grid(grid) => {
+                    let mut seen = (seen_lines, seen_regions);
+                    self.check_grid(&node, grid, &mut seen, &mut stack)?;
+                    (seen_lines, seen_regions) = seen;
                 }
                 Body::Inline(runs) => {
                     runs.check().map_err(|e| format!("runs of {}: {e}", node.id))?;
@@ -364,6 +492,9 @@ impl Document {
                     }
                 }
             }
+        }
+        if seen_lines != self.lines.len() || seen_regions != self.regions.len() {
+            return Err("line or region index does not match the tree".to_owned());
         }
         if seen_nodes != self.nodes.len() || seen_runs != self.runs.len() {
             return Err(format!(

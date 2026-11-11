@@ -6,7 +6,7 @@ Updated 2026-11-11. Stage numbers are those of the methodology.
 
 | Part of study file 10 | State | Proved by |
 | --- | --- | --- |
-| §3.1 tree, text runs, tombstones in place | built, without grids, inline atoms, stories, parts | `crates/model/tests/oracle.rs` |
+| §3.1 tree, text runs, tombstones in place, grids | built. Grids: rows and columns with ids, cells by (row, column) created on first write with derived ids, regions for merged cells. Missing: inline atoms, stories, parts, line attributes, `MoveLine`; grid totals are recomputed over all cells on each change inside the grid | `crates/model/tests/oracle.rs` and six table tests, 13 planted bugs caught |
 | §3.2 ids, UUID form | built; `ext_ids`, fork, derived ids missing | `crates/base` property tests |
 | §3.3 element index with order keys | built | `Document::check`, called after every operation in the tests |
 | §3.4 anchors | `Elem` and `Start` anchors; `anchor_at` and `anchor_offset` convert to and from UTF-16 offsets in a text container. Missing: whole-story `Pos`, selection | oracle test, 5 planted bugs caught |
@@ -19,7 +19,7 @@ Updated 2026-11-11. Stage numbers are those of the methodology.
 | §3.12 suggestions, §3.14 compaction, §3.15 history, §3.16 locks | not started | — |
 
 Invariants of §4 that hold under test today: 1, 2, 3, 5 (through the reference model), 6 (within one container), 8, 9, 10, 12, 13, 14, 17,
-18, 19, 21, 23, 24, 25 (two cases), 26.
+18, 19, 20, 21, 22, 23, 24, 25 (two cases), 26.
 
 ## Measured
 
@@ -54,6 +54,11 @@ pessimistic), one machine, informational:
     undo-all cannot be made exact.
 - Splitting a deleted block creates a live block holding the tail. This is the same in both commit orders. A
   command that deletes a block must therefore also delete its characters by id.
+
+- Derived ids use 111 bits of an in-house mixing function. It is not a vetted hash; replace it before anything
+  outside tests depends on it being collision-free against a hostile client.
+- Restoring a merged-cell region that would overlap a live one is refused, so undo of "unmerge" can fail when
+  someone merged overlapping cells in between. The study did not cover this.
 
 ## Stage 0 — still open
 

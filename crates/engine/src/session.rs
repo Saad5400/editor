@@ -86,7 +86,11 @@ fn record(view: &Document, ops: &[Op]) -> Result<Vec<Did>, (Fail, usize)> {
                     old: range.data.clone(),
                     old_writer: range.data_writer,
                 }),
-                Op::InsertNode { id, .. } | Op::PutRange { id, .. } => {
+                Op::Materialise { .. } => None,
+                Op::InsertNode { id, .. }
+                | Op::PutRange { id, .. }
+                | Op::InsertLine { id, .. }
+                | Op::SetRegion { id, .. } => {
                     Some(Did::Visibility { op: None, elems: range_of(*id, 1), deleted: false })
                 }
                 Op::Delete { op, elems } => {

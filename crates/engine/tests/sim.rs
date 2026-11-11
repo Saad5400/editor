@@ -17,8 +17,8 @@ use std::sync::Arc;
 use ed_base::{ActorId, ElemId, IdRange, IdRangeSet};
 use ed_engine::{Received, Replica, Session};
 use ed_model::{
-    AllowAll, Anchor, AttrKey, AttrValue, Body, CommitBody, Document, KindId, Node, NodePos, Op, Policy,
-    PropKey, RangeKind, Shape, Side, TextProps, Txn,
+    AllowAll, Anchor, AttrKey, AttrValue, Axis, Body, CommitBody, Document, KindId, Node, NodePos, Op,
+    Policy, PropKey, RangeKind, Shape, Side, TextProps, Txn,
 };
 use ed_sync::Sequencer;
 use proptest::prelude::*;
@@ -41,6 +41,21 @@ struct Scan {
     chars: Vec<Id>,
     /// Characters a reader can see.
     shown: Vec<Id>,
+    /// Every grid with its rows and columns.
+    grids: Vec<(Id, Vec<Id>, Vec<Id>)>,
+}
+
+/// The cells of a grid that exist, row by row, each with whether its row and column are both live.
+fn cells(grid: &ed_model::GridBody) -> Vec<(&Node, bool)> {
+    let mut found = Vec::new();
+    for row in grid.rows() {
+        for col in grid.cols() {
+            if let Some(cell) = grid.cell(row.id(), col.id()) {
+                found.push((&**cell, row.is_live() && col.is_live()));
+            }
+        }
+    }
+    found
 }
 
 fn scan(node: &Node, live: bool, out: &mut Scan) {
@@ -49,6 +64,14 @@ fn scan(node: &Node, live: bool, out: &mut Scan) {
     match node.body() {
         Body::Leaf => {}
         Body::Blocks(children) => children.iter().for_each(|child| scan(child.node(), live, out)),
+        Body::Grid(grid) => {
+            let rows: Vec<Id> = grid.rows().map(ed_model::Line::id).collect();
+            let cols: Vec<Id> = grid.cols().map(ed_model::Line::id).collect();
+            for (cell, shown) in cells(grid) {
+                scan(cell, live && shown, out);
+            }
+            out.grids.push((node.id(), rows, cols));
+        }
         Body::Inline(runs) => {
             for run in runs {
                 let ids = (0..run.len()).map(|k| ElemId::new(run.actor(), run.start() + k).unwrap());
@@ -69,6 +92,9 @@ fn visible(node: &Node, out: &mut Vec<String>) {
     match node.body() {
         Body::Leaf => {}
         Body::Blocks(children) => children.iter().for_each(|child| visible(child.node(), out)),
+        Body::Grid(grid) => {
+            cells(grid).into_iter().filter(|(_, shown)| *shown).for_each(|(cell, _)| visible(cell, out));
+        }
         Body::Inline(runs) => {
             out.push(runs.iter().filter(|run| run.is_live()).map(ed_model::TextRun::text).collect());
         }
@@ -203,10 +229,56 @@ fn edit(client: &mut Client, step: &Step) -> Vec<Op> {
                 },
             ]
         }
-        8 => vec![Op::InsertNode { id: client.fresh(1), kind: KindId(1), shape: Shape::Blocks, pos }],
+        8 => {
+            let grid_shape = Shape::Grid { cell: KindId(5), child: KindId(1) };
+            let existing = (!seen.grids.is_empty()).then(|| &seen.grids[step.a.index(seen.grids.len())]);
+            match existing {
+                Some((grid, rows, cols)) if !step.flag => {
+                    let (axis, lines) =
+                        if step.c.index(2) == 0 { (Axis::Row, rows) } else { (Axis::Col, cols) };
+                    let line = client.fresh(1);
+                    let (row, col) = match axis {
+                        Axis::Row => (line, pick(cols, step.b).unwrap()),
+                        Axis::Col => (pick(rows, step.b).unwrap(), line),
+                    };
+                    let typed = client.fresh(1);
+                    vec![
+                        Op::InsertLine { axis, id: line, grid: *grid, after: pick(lines, step.c) },
+                        Op::Materialise { grid: *grid, row, col },
+                        Op::InsertText {
+                            id0: typed,
+                            at: Anchor::Start(ed_model::cell_child_id(*grid, row, col)),
+                            text: Arc::from("t"),
+                            props: TextProps::Inherit,
+                        },
+                    ]
+                }
+                Some((grid, rows, cols)) if step.c.index(2) == 0 => vec![Op::SetRegion {
+                    id: client.fresh(1),
+                    grid: *grid,
+                    r1: pick(rows, step.a).unwrap(),
+                    c1: pick(cols, step.b).unwrap(),
+                    r2: pick(rows, step.c).unwrap(),
+                    c2: pick(cols, step.a).unwrap(),
+                }],
+                _ => {
+                    let (grid, row, col) = (client.fresh(1), client.fresh(1), client.fresh(1));
+                    vec![
+                        Op::InsertNode { id: grid, kind: KindId(4), shape: grid_shape, pos },
+                        Op::InsertLine { axis: Axis::Row, id: row, grid, after: None },
+                        Op::InsertLine { axis: Axis::Col, id: col, grid, after: None },
+                        Op::Materialise { grid, row, col },
+                    ]
+                }
+            }
+        }
         9 | 10 => {
             let mut elems = IdRangeSet::new();
-            if step.c.index(5) == 0 {
+            let lines: Vec<Id> =
+                seen.grids.iter().flat_map(|(_, rows, cols)| rows.iter().chain(cols).copied()).collect();
+            if step.c.index(5) == 4 && !lines.is_empty() {
+                elems.insert_id(pick(&lines, step.b).unwrap());
+            } else if step.c.index(5) == 0 {
                 elems.insert_id(target);
             } else if let Some(c) = pick(&seen.chars, step.a) {
                 elems.insert(IdRange {
@@ -521,6 +593,10 @@ fn undoing_a_merge_restores_the_same_block_in_its_slot() {
 }
 
 /// What a reader sees: live nodes with their ids, kinds, set attributes and live characters with ids.
+fn shown_node(node: &Node, depth: usize, out: &mut String) {
+    shown(node, depth, out);
+}
+
 fn shown(node: &Node, depth: usize, out: &mut String) {
     use std::fmt::Write as _;
     if !node.is_live() {
@@ -536,6 +612,29 @@ fn shown(node: &Node, depth: usize, out: &mut String) {
     match node.body() {
         Body::Leaf => {}
         Body::Blocks(children) => children.iter().for_each(|child| shown(child.node(), depth + 1, out)),
+        Body::Grid(grid) => {
+            let live = |lines: Vec<&ed_model::Line>| -> Vec<String> {
+                lines.into_iter().filter(|line| line.is_live()).map(|line| line.id().to_string()).collect()
+            };
+            let _ = writeln!(
+                out,
+                "{:depth$} rows {:?} cols {:?}",
+                "",
+                live(grid.rows().collect()),
+                live(grid.cols().collect())
+            );
+            for (id, region) in grid.regions().filter(|(_, region)| region.is_live()) {
+                let _ = writeln!(
+                    out,
+                    "{:depth$} region {id} {} {} {} {}",
+                    "", region.r1, region.c1, region.r2, region.c2
+                );
+            }
+            cells(grid)
+                .into_iter()
+                .filter(|(_, shown)| *shown)
+                .for_each(|(cell, _)| shown_node(cell, depth + 1, out));
+        }
         Body::Inline(runs) => {
             for run in runs.iter().filter(|run| run.is_live()) {
                 let props: Vec<String> =
@@ -710,6 +809,9 @@ fn marked(node: &Node, out: &mut Vec<String>) {
     match node.body() {
         Body::Leaf => {}
         Body::Blocks(children) => children.iter().for_each(|child| marked(child.node(), out)),
+        Body::Grid(grid) => {
+            cells(grid).into_iter().filter(|(_, shown)| *shown).for_each(|(cell, _)| marked(cell, out));
+        }
         Body::Inline(runs) => {
             let has =
                 |run: &&ed_model::TextRun| run.is_live() && run.props().get(PropKey::new(0, true)).is_some();

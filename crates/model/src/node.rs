@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use ed_base::OrderKey;
 
+use crate::grid::GridBody;
 use crate::seq::{Bias, Dimension, Item, Seq, Summary};
 use crate::text::{ByKey, DelSet, TextRun};
 use crate::types::{Anchor, AttrKey, AttrValue, KindId, NodeId, OpId, Shape};
@@ -33,6 +34,7 @@ pub enum Body {
     Leaf,
     Blocks(Seq<Child>),
     Inline(Seq<TextRun>),
+    Grid(GridBody),
 }
 
 impl Body {
@@ -41,6 +43,7 @@ impl Body {
             Shape::Leaf => Self::Leaf,
             Shape::Blocks => Self::Blocks(Seq::new()),
             Shape::Inline => Self::Inline(Seq::new()),
+            Shape::Grid { cell, child } => Self::Grid(GridBody::empty(cell, child)),
         }
     }
 }
@@ -103,6 +106,13 @@ impl Node {
                 summary.total_chars = below.total_chars;
                 summary.visible_chars = below.visible_chars;
                 summary.visible_utf16 = below.visible_utf16;
+            }
+            Body::Grid(grid) => {
+                summary.total_nodes = summary.total_nodes.saturating_add(grid.below.total_nodes);
+                summary.total_chars = grid.below.total_chars;
+                summary.visible_nodes = grid.below.visible_nodes;
+                summary.visible_chars = grid.below.visible_chars;
+                summary.visible_utf16 = grid.below.visible_utf16;
             }
         }
         if self.is_live() {

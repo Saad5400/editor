@@ -108,6 +108,20 @@ pub enum Shape {
     Leaf,
     Blocks,
     Inline,
+    /// Rows and columns; each cell is a `cell` node holding blocks, created with one `child` text block.
+    Grid {
+        cell: KindId,
+        child: KindId,
+    },
+}
+
+pub type LineId = ElemId;
+pub type RegionId = ElemId;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Axis {
+    Row,
+    Col,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
