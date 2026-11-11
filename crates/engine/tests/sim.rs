@@ -18,7 +18,7 @@ use ed_base::{ActorId, ElemId, IdRange, IdRangeSet};
 use ed_engine::{Received, Replica, Session};
 use ed_model::{
     AllowAll, Anchor, AttrKey, AttrValue, Body, CommitBody, Document, KindId, Node, NodePos, Op, Policy,
-    Shape, Side, Txn,
+    PropKey, Shape, Side, TextProps, Txn,
 };
 use ed_sync::Sequencer;
 use proptest::prelude::*;
@@ -181,7 +181,12 @@ fn edit(client: &mut Client, step: &Step) -> Vec<Op> {
             let n = step.text.chars().count() as u64;
             let id0 = client.fresh(n);
             client.last_typed = Some(id0.offset(n - 1).unwrap());
-            vec![Op::InsertText { id0, at: anchor, text: Arc::from(step.text.as_str()) }]
+            vec![Op::InsertText {
+                id0,
+                at: anchor,
+                text: Arc::from(step.text.as_str()),
+                props: TextProps::Inherit,
+            }]
         }
         6 | 7 => {
             let node = client.fresh(1);
@@ -190,7 +195,12 @@ fn edit(client: &mut Client, step: &Step) -> Vec<Op> {
             let kind = KindId(step.a.index(3) as u32);
             vec![
                 Op::InsertNode { id: node, kind, shape: Shape::Inline, pos },
-                Op::InsertText { id0: first, at: Anchor::Start(node), text: Arc::from("n") },
+                Op::InsertText {
+                    id0: first,
+                    at: Anchor::Start(node),
+                    text: Arc::from("n"),
+                    props: TextProps::Inherit,
+                },
             ]
         }
         8 => vec![Op::InsertNode { id: client.fresh(1), kind: KindId(1), shape: Shape::Blocks, pos }],
@@ -215,7 +225,13 @@ fn edit(client: &mut Client, step: &Step) -> Vec<Op> {
             let new_id = client.fresh(1);
             vec![Op::Split { at: anchor, new_id }]
         }
-        14 | 15 => vec![Op::Merge { op: client.fresh(1), right: target }],
+        14 => vec![Op::Merge { op: client.fresh(1), right: target }],
+        15 => {
+            let key = PropKey::new(step.b.index(2) as u32, step.flag);
+            let value = (step.c.index(3) > 0).then(|| AttrValue::Int(step.c.index(3) as i64));
+            let end = pick(&seen.chars, step.b).map_or(anchor, |c| Anchor::Elem(c, Side::After));
+            vec![Op::SetProps { spans: vec![(anchor, end)], changes: vec![(key, value)] }]
+        }
         16 => vec![Op::Move { node: pick(&seen.nodes, step.a).unwrap_or(root), pos }],
         _ => vec![Op::SetAttr {
             op: client.fresh(1),
@@ -236,14 +252,24 @@ fn seeded() -> Document {
                 shape: Shape::Inline,
                 pos: NodePos::FirstIn(root),
             },
-            Op::InsertText { id0: id(0, 10), at: Anchor::Start(id(0, 1)), text: Arc::from("abcd") },
+            Op::InsertText {
+                id0: id(0, 10),
+                at: Anchor::Start(id(0, 1)),
+                text: Arc::from("abcd"),
+                props: TextProps::Inherit,
+            },
             Op::InsertNode {
                 id: id(0, 2),
                 kind: KindId(1),
                 shape: Shape::Inline,
                 pos: NodePos::After(id(0, 1)),
             },
-            Op::InsertText { id0: id(0, 20), at: Anchor::Start(id(0, 2)), text: Arc::from("efgh") },
+            Op::InsertText {
+                id0: id(0, 20),
+                at: Anchor::Start(id(0, 2)),
+                text: Arc::from("efgh"),
+                props: TextProps::Inherit,
+            },
         ])
         .unwrap()
 }
@@ -344,7 +370,7 @@ fn commute(base: &Document, a: &[Op], b: &[Op]) -> Vec<String> {
 }
 
 fn typed(counter: u64, at: Anchor, text: &str) -> Op {
-    Op::InsertText { id0: id(2, counter), at, text: Arc::from(text) }
+    Op::InsertText { id0: id(2, counter), at, text: Arc::from(text), props: TextProps::Inherit }
 }
 
 const P1: (u64, u64) = (0, 1);
@@ -414,6 +440,7 @@ fn runs_typed_at_one_gap_never_interleave() {
                     Anchor::Elem(id(actor, k), Side::After)
                 },
                 text: Arc::from(letter),
+                props: TextProps::Inherit,
             })
             .collect()
     };
@@ -491,9 +518,11 @@ fn shown(node: &Node, depth: usize, out: &mut String) {
         Body::Blocks(children) => children.iter().for_each(|child| shown(child.node(), depth + 1, out)),
         Body::Inline(runs) => {
             for run in runs.iter().filter(|run| run.is_live()) {
+                let props: Vec<String> =
+                    run.props().iter().map(|(k, v)| format!(" p{}={v:?}", k.raw())).collect();
                 for (k, c) in run.text().chars().enumerate() {
-                    let _ =
-                        writeln!(out, "{:depth$} {}:{} {c:?}", "", run.actor().get(), run.start() + k as u64);
+                    let at = run.start() + k as u64;
+                    let _ = writeln!(out, "{:depth$} {}:{at} {c:?}{}", "", run.actor().get(), props.concat());
                 }
             }
         }
@@ -630,6 +659,7 @@ fn a_new_edit_clears_redo() {
             id0: typed_id,
             at: Anchor::Elem(ch(13), Side::After),
             text: Arc::from("X"),
+            props: TextProps::Inherit,
         }])
         .unwrap();
     a.session.undo().unwrap();
@@ -640,9 +670,78 @@ fn a_new_edit_clears_redo() {
             id0: other,
             at: Anchor::Elem(ch(13), Side::After),
             text: Arc::from("Y"),
+            props: TextProps::Inherit,
         }])
         .unwrap();
     assert!(!a.session.can_redo());
     assert!(a.session.redo().is_none());
     assert_eq!(text_of(a.view()), ["abcdY", "efgh"]);
+}
+
+/// The live characters that carry property 0, per live text container.
+fn marked(node: &Node, out: &mut Vec<String>) {
+    if !node.is_live() {
+        return;
+    }
+    match node.body() {
+        Body::Leaf => {}
+        Body::Blocks(children) => children.iter().for_each(|child| marked(child.node(), out)),
+        Body::Inline(runs) => {
+            let has =
+                |run: &&ed_model::TextRun| run.is_live() && run.props().get(PropKey::new(0, true)).is_some();
+            out.push(runs.iter().filter(has).map(ed_model::TextRun::text).collect());
+        }
+    }
+}
+
+#[test]
+fn formatting_across_a_concurrent_merge_covers_the_selection_and_text_typed_inside() {
+    let base = seeded();
+    let bold = vec![(PropKey::new(0, true), Some(AttrValue::Bool(true)))];
+    let span = (Anchor::Elem(ch(11), Side::Before), Anchor::Elem(ch(21), Side::After));
+    let format = [Op::SetProps { spans: vec![span], changes: bold }];
+    let merge = [Op::Merge { op: id(1, 1), right: id(P2.0, P2.1) }];
+    let typing = [typed(1, Anchor::Elem(ch(12), Side::After), "X")];
+    let orders: [[&[Op]; 3]; 6] = [
+        [&format, &merge, &typing],
+        [&format, &typing, &merge],
+        [&merge, &format, &typing],
+        [&merge, &typing, &format],
+        [&typing, &format, &merge],
+        [&typing, &merge, &format],
+    ];
+    for order in orders {
+        let doc = after(&base, &order);
+        assert_eq!(text_of(&doc), ["abcXdefgh"]);
+        let mut bolded = Vec::new();
+        marked(doc.root(), &mut bolded);
+        assert_eq!(bolded, ["bcXdef"]);
+    }
+}
+
+#[test]
+fn undo_of_formatting_leaves_a_later_change_by_someone_else() {
+    let base = seeded();
+    let mut server = Sequencer::new(base.clone(), Arc::new(AllowAll));
+    let mut a = Client::new(1, &base);
+    let mut b = Client::new(2, &base);
+    let key = PropKey::new(0, true);
+    let set = |from: u64, to: u64, value: i64| Op::SetProps {
+        spans: vec![(Anchor::Elem(ch(from), Side::Before), Anchor::Elem(ch(to), Side::After))],
+        changes: vec![(key, Some(AttrValue::Int(value)))],
+    };
+    server.submit(&a.session.edit(vec![set(10, 13, 1)]).unwrap());
+    b.session.replica_mut().receive(server.log_since(0)).unwrap();
+    server.submit(&b.session.edit(vec![set(12, 13, 2)]).unwrap());
+    a.session.replica_mut().receive(server.log_since(0)).unwrap();
+    server.submit(&a.session.undo().unwrap());
+    let value = |server: &Sequencer, counter: u64| {
+        let range = IdRange { actor: ActorId::new(0), start: counter, end: counter + 1 };
+        server.state().char_props(range)[0].1.get(key).cloned()
+    };
+    assert_eq!([value(&server, 10), value(&server, 11)], [None, None]);
+    assert_eq!([value(&server, 12), value(&server, 13)], [Some(AttrValue::Int(2)), Some(AttrValue::Int(2))]);
+    server.submit(&a.session.redo().unwrap());
+    assert_eq!([value(&server, 10), value(&server, 11)], [Some(AttrValue::Int(1)), Some(AttrValue::Int(1))]);
+    assert_eq!([value(&server, 12), value(&server, 13)], [Some(AttrValue::Int(2)), Some(AttrValue::Int(2))]);
 }

@@ -9,7 +9,10 @@ use crate::doc::{Document, NodeLoc, RunLoc};
 use crate::node::{Body, Child, MergeRecord, Node, child_index, run_index};
 use crate::seq::Seq;
 use crate::text::{DelSet, RUN_CAP, TextRun};
-use crate::types::{Anchor, AttrKey, AttrValue, Fail, KindId, NodeId, NodePos, OpId, Outcome, Shape, Side};
+use crate::types::{
+    Anchor, AttrKey, AttrValue, Fail, KindId, NodeId, NodePos, OpId, Outcome, PropChange, Props, Shape, Side,
+    TextProps,
+};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Op {
@@ -18,6 +21,7 @@ pub enum Op {
         id0: ElemId,
         at: Anchor,
         text: Arc<str>,
+        props: TextProps,
     },
     /// An empty node.
     InsertNode {
@@ -50,6 +54,16 @@ pub enum Op {
         node: NodeId,
         pos: NodePos,
     },
+    /// Change the properties of every character now between each pair of anchors, deleted ones included.
+    SetProps {
+        spans: Vec<(Anchor, Anchor)>,
+        changes: Vec<PropChange>,
+    },
+    /// Change the properties of exactly these characters.
+    SetPropsOn {
+        elems: IdRangeSet,
+        changes: Vec<PropChange>,
+    },
     /// Register write: the last one applied wins.
     SetAttr {
         op: OpId,
@@ -69,6 +83,20 @@ fn overlap(first: u64, len: u64, start: u64, end: u64) -> (u64, u64) {
     let low = start.max(first).saturating_sub(first);
     let high = end.min(first.saturating_add(len)).saturating_sub(first);
     (low, high.max(low))
+}
+
+/// A run whose properties an operation changed, and what they were before.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PropEdit {
+    pub range: IdRange,
+    pub old: Props,
+}
+
+fn note(run: &TextRun, changes: &[PropChange], edits: &mut Vec<PropEdit>) {
+    if run.props.with(changes) != run.props {
+        let range = IdRange { actor: run.actor, start: run.start, end: run.start.saturating_add(run.len()) };
+        edits.push(PropEdit { range, old: run.props.clone() });
+    }
 }
 
 fn inline(node: &Node) -> Result<&Seq<TextRun>, Fail> {
@@ -92,18 +120,26 @@ fn with_runs(node: &Node, runs: Seq<TextRun>) -> Node {
 impl Document {
     /// The document after `op`, or the reason it was refused. `self` is never changed.
     pub fn apply(&self, op: &Op) -> Result<(Self, Outcome), Fail> {
+        self.apply_recording(op).map(|(next, outcome, _)| (next, outcome))
+    }
+
+    /// Like [`Document::apply`], and also reports every run whose properties changed, with what they were.
+    pub fn apply_recording(&self, op: &Op) -> Result<(Self, Outcome, Vec<PropEdit>), Fail> {
+        let mut edits = Vec::new();
         let mut next = self.clone();
         let outcome = match op {
-            Op::InsertText { id0, at, text } => next.insert_text(*id0, at, text)?,
+            Op::InsertText { id0, at, text, props } => next.insert_text(*id0, at, text, props)?,
             Op::InsertNode { id, kind, shape, pos } => next.insert_node(*id, *kind, *shape, *pos)?,
             Op::Delete { op, elems } => next.set_deleted(*op, elems, true)?,
             Op::Restore { op, elems } => next.set_deleted(*op, elems, false)?,
             Op::Split { at, new_id } => next.split(at, *new_id)?,
             Op::Merge { op, right } => next.merge(*op, *right)?,
             Op::Move { node, pos } => next.move_node(*node, *pos)?,
+            Op::SetProps { spans, changes } => next.set_props(spans, changes, &mut edits)?,
+            Op::SetPropsOn { elems, changes } => next.set_props_on(elems, changes, &mut edits)?,
             Op::SetAttr { op, node, key, value } => next.set_attr(*op, *node, *key, value.clone())?,
         };
-        Ok((next, outcome))
+        Ok((next, outcome, edits))
     }
 
     /// All of `ops` or none of them.
@@ -113,6 +149,29 @@ impl Document {
             next = next.apply(op)?.0;
         }
         Ok(next)
+    }
+
+    /// The properties of the characters in `range`, as maximal pieces in id order. Unknown ids are skipped.
+    pub fn char_props(&self, range: IdRange) -> Vec<(IdRange, Props)> {
+        let mut found = Vec::new();
+        for (first, loc) in self.runs_in(range.actor, range.start, range.end) {
+            let (low, high) = overlap(first, loc.len, range.start, range.end);
+            let Ok(node) = self.fetch(loc.container) else {
+                continue;
+            };
+            let Body::Inline(runs) = &node.body else {
+                continue;
+            };
+            if let Some(run) = run_index(runs, &loc.key).and_then(|index| runs.get(index)) {
+                let piece = IdRange {
+                    actor: range.actor,
+                    start: first.saturating_add(low),
+                    end: first.saturating_add(high),
+                };
+                found.push((piece, run.props.clone()));
+            }
+        }
+        found
     }
 
     /// The text container an anchor points into now, following merges.
@@ -177,7 +236,13 @@ impl Document {
         Ok((runs, after))
     }
 
-    fn insert_text(&mut self, id0: ElemId, at: &Anchor, text: &Arc<str>) -> Result<Outcome, Fail> {
+    fn insert_text(
+        &mut self,
+        id0: ElemId,
+        at: &Anchor,
+        text: &Arc<str>,
+        props: &TextProps,
+    ) -> Result<Outcome, Fail> {
         let count = u64::try_from(text.chars().count()).map_err(|_| Fail::Invalid)?;
         if count == 0 {
             return Ok(Outcome::NoOp);
@@ -198,25 +263,34 @@ impl Document {
         let place = self.resolve(at)?;
         let node = self.fetch(place.container)?;
         let runs = inline(&node)?;
-        if let Some((key, offset)) = &place.run
-            && let Some(index) = run_index(runs, key)
-            && let Some(run) = runs.get(index)
-            && *offset == run.len()
+        let (runs, index) = self.cut(runs, place.container, place.run.as_ref())?;
+        let before = index.checked_sub(1);
+        let props = match props {
+            TextProps::Set(props) => props.clone(),
+            TextProps::Inherit => {
+                let left = before
+                    .and_then(|last| (0..=last).rev().filter_map(|i| runs.get(i)).find(|run| run.is_live()));
+                let neighbour = left.or_else(|| runs.iter_from(index).find(|run| run.is_live()));
+                neighbour.map(|run| run.props.inherited()).unwrap_or_default()
+            }
+        };
+        if let Some(last) = before
+            && let Some(run) = runs.get(last)
             && run.actor == actor
             && run.start.saturating_add(run.len()) == start
             && run.del.is_empty()
+            && run.props == props
             && run.len().saturating_add(count) <= RUN_CAP
         {
             let grown = run.extended(text);
             self.index_run(place.container, &grown);
-            let runs = runs.update(index, |_| grown).map_err(|_| Fail::Invalid)?;
+            let runs = runs.update(last, |_| grown).map_err(|_| Fail::Invalid)?;
             self.replace(place.container, with_runs(&node, runs))?;
             return Ok(Outcome::Applied);
         }
-        let (runs, index) = self.cut(runs, place.container, place.run.as_ref())?;
-        let previous = index.checked_sub(1).and_then(|i| runs.get(i)).map(|run| &run.key);
+        let previous = before.and_then(|i| runs.get(i)).map(|run| &run.key);
         let key = OrderKey::between(previous, runs.get(index).map(|run| &run.key));
-        let run = TextRun::new(key, actor, start, Arc::clone(text), DelSet::default());
+        let run = TextRun::new(key, actor, start, Arc::clone(text), DelSet::default(), props);
         self.index_run(place.container, &run);
         let runs = runs.insert(index, run).map_err(|_| Fail::Invalid)?;
         self.replace(place.container, with_runs(&node, runs))?;
@@ -304,8 +378,9 @@ impl Document {
             return Err(Fail::Invalid);
         }
         let change = |set: &DelSet| if deleted { set.with(op) } else { set.without(op) };
+        let change_run = |run: &TextRun| run.with_del(change(&run.del));
         for range in elems.iter() {
-            self.mark_chars(range, &change)?;
+            self.mark_chars(range, &mut |run| change_run(run))?;
         }
         for id in nodes {
             let node = self.fetch(id)?;
@@ -314,16 +389,145 @@ impl Document {
         Ok(Outcome::Applied)
     }
 
-    fn mark_chars(&mut self, range: IdRange, change: &dyn Fn(&DelSet) -> DelSet) -> Result<(), Fail> {
+    fn mark_chars(
+        &mut self,
+        range: IdRange,
+        change: &mut dyn FnMut(&TextRun) -> TextRun,
+    ) -> Result<(), Fail> {
         for (first, loc) in self.runs_in(range.actor, range.start, range.end) {
             let (low, high) = overlap(first, loc.len, range.start, range.end);
             let node = self.fetch(loc.container)?;
             let (runs, _) = self.cut(inline(&node)?, loc.container, Some(&(loc.key.clone(), high)))?;
             let (runs, index) = self.cut(&runs, loc.container, Some(&(loc.key.clone(), low)))?;
-            let runs = runs.update(index, |run| run.with_del(change(&run.del))).map_err(|_| Fail::Invalid)?;
+            let runs = runs.update(index, |run| change(run)).map_err(|_| Fail::Invalid)?;
             self.replace(loc.container, with_runs(&node, runs))?;
         }
         Ok(())
+    }
+
+    fn set_props_on(
+        &mut self,
+        elems: &IdRangeSet,
+        changes: &[PropChange],
+        edits: &mut Vec<PropEdit>,
+    ) -> Result<Outcome, Fail> {
+        for range in elems.iter() {
+            let chars =
+                self.runs_in(range.actor, range.start, range.end).iter().fold(0u64, |total, (first, loc)| {
+                    let (low, high) = overlap(*first, loc.len, range.start, range.end);
+                    total.saturating_add(high.saturating_sub(low))
+                });
+            if chars != range.len() {
+                return Err(Fail::Dependency);
+            }
+        }
+        for range in elems.iter() {
+            self.mark_chars(range, &mut |run: &TextRun| {
+                note(run, changes, edits);
+                run.with_props(changes)
+            })?;
+        }
+        Ok(Outcome::Applied)
+    }
+
+    /// The node after `id` in document order, deleted ones included.
+    fn preorder_next(&self, id: NodeId) -> Result<Option<NodeId>, Fail> {
+        if let Body::Blocks(children) = &self.fetch(id)?.body
+            && let Some(first) = children.first()
+        {
+            return Ok(Some(first.0.id));
+        }
+        let mut current = id;
+        for _ in 0..=self.nodes.len() {
+            let loc = self.nodes.get(&current).ok_or(Fail::Dependency)?;
+            let Some(parent) = loc.parent else {
+                return Ok(None);
+            };
+            let holder = self.fetch(parent)?;
+            let siblings = blocks(&holder)?;
+            let index = child_index(siblings, &loc.key).ok_or(Fail::Invalid)?;
+            if let Some(next) = siblings.get(index.saturating_add(1)) {
+                return Ok(Some(next.0.id));
+            }
+            current = parent;
+        }
+        Err(Fail::Invalid)
+    }
+
+    /// Change the runs of `container` between two anchors; `None` is the container's start or end.
+    fn mark_span(
+        &mut self,
+        container: NodeId,
+        from: Option<&Anchor>,
+        to: Option<&Anchor>,
+        changes: &[PropChange],
+        edits: &mut Vec<PropEdit>,
+    ) -> Result<(), Fail> {
+        let node = self.fetch(container)?;
+        let mut runs = inline(&node)?.clone();
+        let mut bounds = [0usize, 0usize];
+        for _ in 0..2 {
+            for (slot, anchor) in bounds.iter_mut().zip([from, to]) {
+                let Some(anchor) = anchor else {
+                    continue;
+                };
+                let place = self.resolve(anchor)?;
+                let (cut, index) = self.cut(&runs, container, place.run.as_ref())?;
+                runs = cut;
+                *slot = index;
+            }
+        }
+        let [low, high] = bounds;
+        let high = if to.is_none() { runs.len() } else { high };
+        for index in low.min(high)..low.max(high) {
+            if let Some(run) = runs.get(index) {
+                note(run, changes, edits);
+            }
+            runs = runs.update(index, |run| run.with_props(changes)).map_err(|_| Fail::Invalid)?;
+        }
+        self.replace(container, with_runs(&node, runs))
+    }
+
+    fn set_props(
+        &mut self,
+        spans: &[(Anchor, Anchor)],
+        changes: &[PropChange],
+        edits: &mut Vec<PropEdit>,
+    ) -> Result<Outcome, Fail> {
+        for (from, to) in spans {
+            let (start, end) = (self.resolve(from)?.container, self.resolve(to)?.container);
+            if start == end {
+                self.mark_span(start, Some(from), Some(to), changes, edits)?;
+                continue;
+            }
+            let mut between = Vec::new();
+            let mut current = start;
+            let mut reached = false;
+            for _ in 0..=self.nodes.len() {
+                match self.preorder_next(current)? {
+                    Some(next) if next == end => {
+                        reached = true;
+                        break;
+                    }
+                    Some(next) => {
+                        between.push(next);
+                        current = next;
+                    }
+                    None => break,
+                }
+            }
+            if !reached {
+                continue;
+            }
+            self.mark_span(start, Some(from), None, changes, edits)?;
+            for id in between {
+                if matches!(self.fetch(id)?.body, Body::Inline(_)) {
+                    self.mark_span(id, None, None, changes, edits)?;
+                }
+            }
+            self.mark_span(end, None, Some(to), changes, edits)?;
+        }
+        Ok(Outcome::Applied)
     }
 
     fn nothing_live_between(&self, parent: NodeId, low: &OrderKey, high: &OrderKey) -> Result<bool, Fail> {

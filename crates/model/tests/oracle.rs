@@ -7,6 +7,8 @@
     clippy::arithmetic_side_effects,
     clippy::too_many_lines,
     clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::type_complexity,
     clippy::single_match_else,
     reason = "test code"
 )]
@@ -16,7 +18,8 @@ use std::sync::Arc;
 
 use ed_base::{ActorId, ElemId, IdRange, IdRangeSet};
 use ed_model::{
-    Anchor, AttrKey, AttrValue, Body, Document, Fail, KindId, Node, NodePos, Op, Outcome, Shape, Side,
+    Anchor, AttrKey, AttrValue, Body, Document, Fail, KindId, Node, NodePos, Op, Outcome, PropChange,
+    PropKey, Props, Shape, Side, TextProps,
 };
 use proptest::prelude::*;
 use proptest::sample::Index;
@@ -33,6 +36,7 @@ struct Ch {
     id: Id,
     c: char,
     del: BTreeSet<Id>,
+    props: BTreeMap<u32, AttrValue>,
 }
 
 #[derive(Clone, Debug)]
@@ -80,6 +84,17 @@ fn id(actor: u64, counter: u64) -> Id {
 
 fn ids_of(elems: &IdRangeSet) -> Vec<Vec<Id>> {
     elems.iter().map(|r| (r.start..r.end).map(|c| ElemId::new(r.actor, c).unwrap()).collect()).collect()
+}
+
+fn change_props(chars: &mut [Ch], changes: &[PropChange]) {
+    for c in chars {
+        for (key, value) in changes {
+            match value {
+                Some(value) => c.props.insert(key.raw(), value.clone()),
+                None => c.props.remove(&key.raw()),
+            };
+        }
+    }
 }
 
 impl Oracle {
@@ -140,7 +155,7 @@ impl Oracle {
 
     fn apply(&mut self, op: &Op) -> Result<Outcome, Fail> {
         match op {
-            Op::InsertText { id0, at, text } => {
+            Op::InsertText { id0, at, text, props } => {
                 let ids: Vec<Id> = (0..text.chars().count() as u64).map(|k| id0.offset(k).unwrap()).collect();
                 if ids.is_empty() {
                     return Ok(Outcome::NoOp);
@@ -153,15 +168,68 @@ impl Oracle {
                     return Err(Fail::Invalid);
                 }
                 let (b, at) = self.resolve(*at)?;
+                let text_now = &self.nodes[&b].text;
+                let props: BTreeMap<u32, AttrValue> = match props {
+                    TextProps::Set(props) => props.iter().map(|(k, v)| (k.raw(), v.clone())).collect(),
+                    TextProps::Inherit => text_now[..at]
+                        .iter()
+                        .rev()
+                        .find(|c| c.del.is_empty())
+                        .or_else(|| text_now[at..].iter().find(|c| c.del.is_empty()))
+                        .map(|c| {
+                            c.props
+                                .iter()
+                                .filter(|(k, _)| **k >> 31 == 0)
+                                .map(|(k, v)| (*k, v.clone()))
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                };
                 let chars: Vec<Ch> = ids
                     .iter()
                     .zip(text.chars())
-                    .map(|(i, c)| Ch { id: *i, c, del: BTreeSet::new() })
+                    .map(|(i, c)| Ch { id: *i, c, del: BTreeSet::new(), props: props.clone() })
                     .collect();
                 for i in &ids {
                     self.home.insert(*i, b);
                 }
                 self.nodes.get_mut(&b).unwrap().text.splice(at..at, chars);
+            }
+            Op::SetProps { spans, changes } => {
+                for (from, to) in spans {
+                    let (b1, i1) = self.resolve(*from)?;
+                    let (b2, i2) = self.resolve(*to)?;
+                    if b1 == b2 {
+                        change_props(
+                            &mut self.nodes.get_mut(&b1).unwrap().text[i1.min(i2)..i1.max(i2)],
+                            changes,
+                        );
+                        continue;
+                    }
+                    let mut order = Vec::new();
+                    self.preorder(self.root, &mut order);
+                    let p1 = order.iter().position(|n| *n == b1).unwrap();
+                    let p2 = order.iter().position(|n| *n == b2).unwrap();
+                    if p1 > p2 {
+                        continue;
+                    }
+                    for n in &order[p1..=p2] {
+                        let text = &mut self.nodes.get_mut(n).unwrap().text;
+                        let low = if *n == b1 { i1 } else { 0 };
+                        let high = if *n == b2 { i2 } else { text.len() };
+                        change_props(&mut text[low..high], changes);
+                    }
+                }
+            }
+            Op::SetPropsOn { elems, changes } => {
+                let ids: Vec<Id> = ids_of(elems).into_iter().flatten().collect();
+                if ids.iter().any(|i| !self.home.contains_key(i)) {
+                    return Err(Fail::Dependency);
+                }
+                for i in ids {
+                    let text = &mut self.nodes.get_mut(&self.home[&i]).unwrap().text;
+                    change_props(std::slice::from_mut(text.iter_mut().find(|c| c.id == i).unwrap()), changes);
+                }
             }
             Op::InsertNode { id, kind, shape, pos } => {
                 if self.nodes.contains_key(id) {
@@ -270,6 +338,13 @@ impl Oracle {
         Ok(Outcome::Applied)
     }
 
+    fn preorder(&self, n: Id, out: &mut Vec<Id>) {
+        out.push(n);
+        for child in &self.nodes[&n].children {
+            self.preorder(*child, out);
+        }
+    }
+
     fn set_deleted(&mut self, op: Id, elems: &IdRangeSet, deleted: bool) -> Result<(), Fail> {
         let ranges = ids_of(elems);
         for range in &ranges {
@@ -305,7 +380,11 @@ impl Oracle {
             del: node.del.iter().copied().collect(),
             merged: node.merged,
             attrs: node.attrs.iter().map(|(k, (v, w))| (*k, v.clone(), *w)).collect(),
-            text: node.text.iter().map(|c| (c.id, c.c, c.del.iter().copied().collect())).collect(),
+            text: node
+                .text
+                .iter()
+                .map(|c| (c.id, c.c, c.del.iter().copied().collect(), c.props.clone().into_iter().collect()))
+                .collect(),
             children: node.children.iter().map(|c| self.dump(*c)).collect(),
         }
     }
@@ -343,7 +422,7 @@ struct Dump {
     del: Vec<Id>,
     merged: Option<(Id, Id, Anchor)>,
     attrs: Vec<(u32, Option<AttrValue>, Id)>,
-    text: Vec<(Id, char, Vec<Id>)>,
+    text: Vec<(Id, char, Vec<Id>, Vec<(u32, AttrValue)>)>,
     children: Vec<Dump>,
 }
 
@@ -368,11 +447,14 @@ fn dump_real(node: &Node) -> Dump {
             dump.shape = Shape::Inline;
             for run in runs {
                 let del: Vec<Id> = run.deleted_by().iter().collect();
+                let props: Vec<(u32, AttrValue)> =
+                    run.props().iter().map(|(k, v)| (k.raw(), v.clone())).collect();
                 for (k, c) in run.text().chars().enumerate() {
                     dump.text.push((
                         ElemId::new(run.actor(), run.start() + k as u64).unwrap(),
                         c,
                         del.clone(),
+                        props.clone(),
                     ));
                 }
             }
@@ -393,8 +475,15 @@ struct Step {
 }
 
 fn step() -> impl Strategy<Value = Step> {
-    (0..22u8, 1..4u8, any::<Index>(), any::<Index>(), any::<Index>(), any::<bool>(), "[ab م😀]{1,5}")
+    (0..27u8, 1..4u8, any::<Index>(), any::<Index>(), any::<Index>(), any::<bool>(), "[ab م😀]{1,5}")
         .prop_map(|(what, actor, a, b, c, flag, text)| Step { what, actor, a, b, c, flag, text })
+}
+
+/// Property 0 is inherited by typed text, property 1 is not.
+fn prop_changes(step: &Step) -> Vec<PropChange> {
+    let key = PropKey::new(step.c.index(2) as u32, step.c.index(2) == 0);
+    let value = step.flag.then(|| AttrValue::Int(step.a.index(3) as i64));
+    vec![(key, value)]
 }
 
 struct Gen {
@@ -470,7 +559,12 @@ impl Gen {
                 let n = step.text.chars().count() as u64;
                 let id0 = self.fresh(step.actor, n);
                 self.last_typed.insert(step.actor, id0.offset(n - 1).unwrap());
-                Op::InsertText { id0, at, text: Arc::from(step.text.as_str()) }
+                let props = if step.b.index(5) == 0 {
+                    TextProps::Set(Props::default().with(&prop_changes(step)))
+                } else {
+                    TextProps::Inherit
+                };
+                Op::InsertText { id0, at, text: Arc::from(step.text.as_str()), props }
             }
             7 | 8 => {
                 let shape = [Shape::Inline, Shape::Inline, Shape::Blocks, Shape::Leaf][step.a.index(4)];
@@ -537,6 +631,28 @@ impl Gen {
                 ][step.c.index(3)]
                 .clone(),
             },
+            22 | 23 => {
+                let other = Step { a: step.b, c: step.a, flag: !step.flag, ..step.clone() };
+                let mut spans = vec![(self.anchor(oracle, step), self.anchor(oracle, &other))];
+                if step.b.index(3) == 0 {
+                    spans.push((self.anchor(oracle, &other), self.anchor(oracle, step)));
+                }
+                Op::SetProps { spans, changes: prop_changes(step) }
+            }
+            24 => {
+                let mut elems = IdRangeSet::new();
+                for pick in [step.a, step.b] {
+                    if let Some(c) = Gen::pick(&chars, pick) {
+                        let len = 1 + step.c.index(4) as u64;
+                        elems.insert(IdRange {
+                            actor: c.actor(),
+                            start: c.counter(),
+                            end: c.counter() + len,
+                        });
+                    }
+                }
+                Op::SetPropsOn { elems, changes: prop_changes(step) }
+            }
             _ => match Gen::pick(&(0..self.history.len()).collect::<Vec<_>>(), step.a) {
                 Some(i) => self.history[i].clone(),
                 None => Op::Merge { op: id(9, 9), right: id(9, 9) },

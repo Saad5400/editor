@@ -241,6 +241,9 @@ impl Document {
                             for op in run.del.iter() {
                                 let _ = write!(out, " del={op}");
                             }
+                            for (key, value) in run.props.iter() {
+                                let _ = write!(out, " p{}={value:?}", key.raw());
+                            }
                             out.push('\n');
                         }
                     }

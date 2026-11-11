@@ -3,13 +3,19 @@
 use std::collections::BTreeMap;
 
 use ed_base::{ElemId, IdRange, IdRangeSet};
-use ed_model::{AttrKey, AttrValue, Document, Fail, NodeId, NodePos, Op, OpId, Outcome, Slot, Txn};
+use ed_model::{
+    AttrKey, AttrValue, Document, Fail, NodeId, NodePos, Op, OpId, Outcome, PropChange, PropEdit, Slot, Txn,
+};
 
 use crate::replica::Replica;
 
 /// One thing a transaction did, by id. Undo and redo are built from these against the current view.
 #[derive(Clone, Debug)]
 enum Did {
+    /// Property changes: each write is what was set and the runs it changed, with their properties before.
+    Props {
+        writes: Vec<(Vec<PropChange>, Vec<PropEdit>)>,
+    },
     /// `elems` were inserted (`op` is `None`), or `op` was added to or removed from their deletion sets.
     Visibility {
         op: Option<OpId>,
@@ -39,6 +45,12 @@ enum Did {
     },
 }
 
+fn range_set(range: IdRange) -> IdRangeSet {
+    let mut elems = IdRangeSet::new();
+    elems.insert(range);
+    elems
+}
+
 fn range_of(first: ElemId, len: u64) -> IdRangeSet {
     let mut elems = IdRangeSet::new();
     elems.insert(IdRange {
@@ -54,7 +66,7 @@ fn record(view: &Document, ops: &[Op]) -> Result<Vec<Did>, (Fail, usize)> {
     let mut dids = Vec::new();
     let mut state = view.clone();
     for (index, op) in ops.iter().enumerate() {
-        let (next, outcome) = state.apply(op).map_err(|fail| (fail, index))?;
+        let (next, outcome, edits) = state.apply_recording(op).map_err(|fail| (fail, index))?;
         if outcome == Outcome::Applied {
             dids.extend(match op {
                 Op::InsertText { id0, text, .. } => {
@@ -74,6 +86,9 @@ fn record(view: &Document, ops: &[Op]) -> Result<Vec<Did>, (Fail, usize)> {
                     state.anchor_container(at).map(|from| Did::Split { new_id: *new_id, from })
                 }
                 Op::Merge { right, .. } => Some(Did::Merge { right: *right }),
+                Op::SetProps { changes, .. } | Op::SetPropsOn { changes, .. } => {
+                    (!edits.is_empty()).then(|| Did::Props { writes: vec![(changes.clone(), edits)] })
+                }
                 Op::Move { node, .. } => match (state.slot_of(*node), next.slot_of(*node)) {
                     (Some(from), Some(placed)) => Some(Did::Move { node: *node, from, placed }),
                     _ => None,
@@ -196,6 +211,42 @@ impl Session {
             _ => None,
         };
         match did {
+            Did::Props { writes } => {
+                let mut buckets: Vec<(PropChange, IdRangeSet)> = Vec::new();
+                for (changes, edits) in writes.iter().rev() {
+                    for (key, written) in changes {
+                        for edit in edits {
+                            let old = edit.old.get(*key).cloned();
+                            if old == *written {
+                                continue;
+                            }
+                            let back = (*key, old);
+                            let still_ours = state
+                                .char_props(edit.range)
+                                .into_iter()
+                                .filter(|(_, props)| props.get(*key) == written.as_ref());
+                            for (piece, _) in still_ours {
+                                match buckets.iter_mut().find(|(change, _)| *change == back) {
+                                    Some((_, elems)) => elems.insert(piece),
+                                    None => buckets.push((back.clone(), range_set(piece))),
+                                }
+                            }
+                        }
+                    }
+                }
+                let mut next = state.clone();
+                let mut ops = Vec::new();
+                let mut undone = Vec::new();
+                for (change, elems) in buckets {
+                    let op = Op::SetPropsOn { elems, changes: vec![change.clone()] };
+                    if let Ok((after, Outcome::Applied, edits)) = next.apply_recording(&op) {
+                        next = after;
+                        ops.push(op);
+                        undone.push((vec![change], edits));
+                    }
+                }
+                (!ops.is_empty()).then_some((ops, next, Did::Props { writes: undone }))
+            }
             Did::Visibility { op, elems, deleted } => {
                 let (op, restore) = match (op, deleted) {
                     (None, false) => (self.fresh(1)?, false),

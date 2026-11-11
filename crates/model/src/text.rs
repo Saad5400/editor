@@ -4,7 +4,7 @@ use std::sync::Arc;
 use ed_base::{ActorId, ElemId, OrderKey};
 
 use crate::seq::{Dimension, Item, Summary};
-use crate::types::OpId;
+use crate::types::{OpId, PropChange, Props};
 
 /// Longest run that typing extends in place, in characters.
 pub const RUN_CAP: u64 = 256;
@@ -46,6 +46,7 @@ pub struct TextRun {
     pub(crate) start: u64,
     pub(crate) text: Arc<str>,
     pub(crate) del: DelSet,
+    pub(crate) props: Props,
     chars: u64,
     utf16: u64,
 }
@@ -55,10 +56,17 @@ fn count(n: usize) -> u64 {
 }
 
 impl TextRun {
-    pub(crate) fn new(key: OrderKey, actor: ActorId, start: u64, text: Arc<str>, del: DelSet) -> Self {
+    pub(crate) fn new(
+        key: OrderKey,
+        actor: ActorId,
+        start: u64,
+        text: Arc<str>,
+        del: DelSet,
+        props: Props,
+    ) -> Self {
         let chars = count(text.chars().count());
         let utf16 = count(text.encode_utf16().count());
-        Self { key, actor, start, text, del, chars, utf16 }
+        Self { key, actor, start, text, del, props, chars, utf16 }
     }
 
     /// Number of characters, which is also the number of ids.
@@ -91,6 +99,14 @@ impl TextRun {
         self.del.is_empty()
     }
 
+    pub fn props(&self) -> &Props {
+        &self.props
+    }
+
+    pub(crate) fn with_props(&self, changes: &[PropChange]) -> Self {
+        Self { props: self.props.with(changes), ..self.clone() }
+    }
+
     pub(crate) fn id_at(&self, offset: u64) -> Option<ElemId> {
         ElemId::new(self.actor, self.start.checked_add(offset)?).ok()
     }
@@ -108,8 +124,22 @@ impl TextRun {
         let (left, right) = self.text.split_at_checked(byte)?;
         let right_start = self.start.checked_add(offset)?;
         Some((
-            Self::new(self.key.clone(), self.actor, self.start, Arc::from(left), self.del.clone()),
-            Self::new(right_key, self.actor, right_start, Arc::from(right), self.del.clone()),
+            Self::new(
+                self.key.clone(),
+                self.actor,
+                self.start,
+                Arc::from(left),
+                self.del.clone(),
+                self.props.clone(),
+            ),
+            Self::new(
+                right_key,
+                self.actor,
+                right_start,
+                Arc::from(right),
+                self.del.clone(),
+                self.props.clone(),
+            ),
         ))
     }
 
@@ -117,7 +147,14 @@ impl TextRun {
         let mut text = String::with_capacity(self.text.len().saturating_add(more.len()));
         text.push_str(&self.text);
         text.push_str(more);
-        Self::new(self.key.clone(), self.actor, self.start, Arc::from(text), self.del.clone())
+        Self::new(
+            self.key.clone(),
+            self.actor,
+            self.start,
+            Arc::from(text),
+            self.del.clone(),
+            self.props.clone(),
+        )
     }
 
     pub(crate) fn with_del(&self, del: DelSet) -> Self {

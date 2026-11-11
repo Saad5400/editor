@@ -11,7 +11,10 @@ mod types;
 
 pub use doc::{Document, Slot};
 pub use node::{Body, Child, MergeRecord, Node};
-pub use op::Op;
+pub use op::{Op, PropEdit};
 pub use text::{DelSet, RUN_CAP, TextRun};
 pub use txn::{AllowAll, Commit, CommitBody, Policy, Txn};
-pub use types::{Anchor, AttrKey, AttrValue, Fail, KindId, NodeId, NodePos, OpId, Outcome, Shape, Side};
+pub use types::{
+    Anchor, AttrKey, AttrValue, Fail, KindId, NodeId, NodePos, OpId, Outcome, PropChange, PropKey, Props,
+    Shape, Side, TextProps,
+};

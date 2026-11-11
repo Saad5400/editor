@@ -10,15 +10,15 @@ Updated 2026-11-11. Stage numbers are those of the methodology.
 | §3.2 ids, UUID form | built; `ext_ids`, fork, derived ids missing | `crates/base` property tests |
 | §3.3 element index with order keys | built | `Document::check`, called after every operation in the tests |
 | §3.4 anchors | `Elem` and `Start` resolve inside `apply`; no public `anchor_at`, no `Pos` | oracle test |
-| §3.6 operations | `InsertText`, `InsertNode`, `Delete`, `Restore`, `Split`, `Merge`, `Move`, `SetAttr`. Missing: `SetProps`, `SetPropsOn`, `SetKind`, grid operations, ranges, parts, suggestions, `Exec` | oracle test, 18 planted bugs caught |
+| §3.6 operations | `InsertText`, `InsertNode`, `Delete`, `Restore`, `Split`, `Merge`, `Move`, `SetAttr`. `SetProps`, `SetPropsOn`, text properties with inheritance. Missing: `SetKind`, grid operations, ranges, parts, suggestions, `Exec` | oracle test, 29 planted bugs caught |
 | §3.7 split, merge, tombstoned blocks | built | oracle test, `undoing_a_merge_restores_the_same_block_in_its_slot` |
 | §3.8 server commit | atomic commit, refusal records, idempotent resubmit, policy hook. Missing: `Exec`, commit-time normalising, hashes, horizon, durable log | `crates/engine/tests/sim.rs` |
 | §3.9–3.10 client replica, echo rule | built. Missing: derived change set, offline queue, `Reset` | `replicas_converge`, 8 planted bugs caught |
-| §3.11 undo and redo by id | built in `ed-engine::Session` (moves to a history plugin once `ed-api` exists). Missing: grouping, IME, undo floor, selection, purge fallback | `undo_everything_then_redo_everything` and four targeted tests, 9 planted bugs caught |
+| §3.11 undo and redo by id | built in `ed-engine::Session` (moves to a history plugin once `ed-api` exists). Missing: grouping, IME, undo floor, selection, purge fallback | `undo_everything_then_redo_everything` and targeted tests, 14 of 15 planted bugs caught (the survivor only skips a redundant write) |
 | §3.12 suggestions, §3.13 ranges, §3.14 compaction, §3.15 history, §3.16 locks | not started | — |
 
 Invariants of §4 that hold under test today: 1, 2, 3, 5 (through the reference model), 8, 9, 10, 12, 13, 14, 17,
-18, 21, 23, 24, 25 (one case), 26.
+18, 19, 21, 23, 24, 25 (two cases), 26.
 
 ## Findings that correct the study
 
