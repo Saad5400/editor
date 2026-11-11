@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["bindings/server", "bindings/wasm", "crates/api", "crates/base", "crates/display", "crates/engine", "crates/inline", "crates/layout", "crates/model", "crates/pdf", "crates/sync", "crates/text", "plugins/document", "plugins/editing", "plugins/heading", "plugins/image", "plugins/list", "plugins/marks", "plugins/paragraph", "plugins/table", "products/clm", "products/clm/server", "products/clm/wasm-editor", "tools/testkit", "tools/xtask"]
+members = ["bindings/server", "bindings/wasm", "crates/api", "crates/base", "crates/display", "crates/engine", "crates/inline", "crates/layout", "crates/model", "crates/pdf", "crates/sync", "crates/text", "plugins/document", "plugins/editing", "plugins/heading", "plugins/image", "plugins/list", "plugins/marks", "plugins/paragraph", "plugins/table", "products/clm", "products/clm/import", "products/clm/server", "products/clm/wasm-editor", "tools/testkit", "tools/xtask"]
 
 [workspace.package]
 version = "0.0.0"
@@ -32,6 +32,7 @@ ed-plugin-marks = { path = "plugins/marks" }
 ed-plugin-paragraph = { path = "plugins/paragraph" }
 ed-plugin-table = { path = "plugins/table" }
 ed-product-clm = { path = "products/clm" }
+ed-clm-import = { path = "products/clm/import" }
 blake3 = { version = "1", default-features = false }
 harfrust = "=0.15.0"
 krilla = { version = "=0.8.2", default-features = false, features = ["raster-images"] }

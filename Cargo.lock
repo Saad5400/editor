@@ -302,6 +302,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ed-clm-import"
+version = "0.0.0"
+dependencies = [
+ "ed-api",
+ "ed-product-clm",
+ "ed-testkit",
+ "serde_json",
+]
+
+[[package]]
 name = "ed-clm-server"
 version = "0.0.0"
 dependencies = [

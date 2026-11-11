@@ -24,7 +24,7 @@ fn word(text: &str) -> AttrValue {
 
 fn main() {
     // Without a file name the file is made and measured, not written.
-    let out = std::env::args().nth(1);
+    let out = std::env::args().nth(1).filter(|name| !name.starts_with("--"));
     let registry = Arc::new(Registry::build(&plugins()).unwrap());
     let replica = Replica::new(ActorId::new(7), blank().unwrap(), 0, Arc::new(AllowAll));
     let inch = Au::points(72);

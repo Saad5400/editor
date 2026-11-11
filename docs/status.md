@@ -101,6 +101,17 @@ the order of mixed text, alignment and the rules under and through text.
 | --- | --- | --- |
 | Rooms and transport (ADR 0013) | built: `ed-bind-server` (one room per document over the sequencer and its store; actor numbers; commit repair by the plugins' normalisers; WebSocket connections), `products/clm/server`, `shell/sync.js`. Missing: who may come in, coming back after being cut off, the others' carets, closing idle rooms | `bindings/server/tests/rooms.rs` (3 tests, one over real sockets); `cargo xtask sync-test`, 11 checks with two browser pages |
 
+## Moving the old documents
+
+| Part | State | Proved by |
+| --- | --- | --- |
+| Import (ADR 0014) | built for what this editor has a like of: text and looks, titles, lists, tables, pictures; the rest is left out and counted. Missing: variables and clauses, a run over the stored contracts | `products/clm/import/tests/import.rs` (5 tests, on samples written by hand) |
+
+Planted bugs in the import (`tools/mutants/import.py`, 38): all caught. The first round caught 33; the
+five that got through led to sharper samples: a block that says its direction against its letters, text
+that starts with digits, a colour of three digits, a row longer than the first, and a cell with nothing
+in it.
+
 ## Stage 3 — the browser
 
 | Part | State | Proved by |

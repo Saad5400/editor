@@ -42,6 +42,7 @@ const LAYERS: &[(&str, &[&str], &[&str])] = &[
         ],
         &[],
     ),
+    ("ed-clm-import", &["ed-api", "ed-product-clm"], &["serde_json"]),
     ("ed-clm-server", &["ed-bind-server", "ed-product-clm"], &[]),
     ("ed-clm-wasm", &["ed-bind-wasm", "ed-product-clm"], &["wasm-bindgen"]),
     ("xtask", &[], &["serde_json"]),
