@@ -49,7 +49,14 @@ pub struct Para {
     pub rows: Vec<Row>,
     paints: Vec<Paint>,
     pub height: Au,
+    /// The block's lines start at the right.
+    pub rtl: bool,
+    /// The room left empty before the text of the first line, from the edge where lines start.
+    pub lead: Au,
 }
+
+/// The room between a label and the text it stands beside.
+pub const LABEL_GAP: Au = Au::points(6);
 
 /// The room indents always leave for text, or the whole box if it is narrower.
 const KEPT: Au = Au::points(36);
@@ -148,7 +155,8 @@ impl Para {
             top = top.plus(row.height);
             rows.push(row);
         }
-        Self { text: Arc::from(text), shaped, rows, paints, height: top }
+        let (rtl, lead) = (setting.rtl, setting.lead(true));
+        Self { text: Arc::from(text), shaped, rows, paints, height: top, rtl, lead }
     }
 
     /// A byte offset of the text as an offset in UTF-16 units.
@@ -265,6 +273,20 @@ impl Para {
         }
     }
 
+    /// Draw a label beside the first line of this text: on that line's baseline, ending a little before
+    /// the edge the line's text starts from, whatever the line's alignment. `at` is the node's box.
+    pub fn paint_label(&self, label: &Self, at: Rect, list: &mut List) {
+        let (Some(first), Some(row)) = (self.rows.first(), label.rows.first()) else {
+            return;
+        };
+        let x = if self.rtl {
+            at.x.plus(at.width).minus(self.lead).plus(LABEL_GAP)
+        } else {
+            at.x.plus(self.lead).minus(LABEL_GAP).minus(row.line.width)
+        };
+        label.paint_row(row, x, at.y.plus(first.baseline), list);
+    }
+
     fn paint_row(&self, row: &Row, x: Au, baseline: Au, list: &mut List) {
         // Glyphs that follow one another in one font and one look make one item.
         let mut run: Option<(usize, usize, Vec<GlyphAt>)> = None;
@@ -355,6 +377,8 @@ impl Prepared for Ready {
 pub struct TextPiece {
     pub para: Arc<Para>,
     pub rows: Range<usize>,
+    /// What the node is labelled with, set as one line, on the piece that has the node's first line.
+    pub label: Option<Arc<Para>>,
 }
 
 impl Payload for TextPiece {
@@ -363,6 +387,9 @@ impl Payload for TextPiece {
     }
 
     fn paint(&self, at: Rect, list: &mut List) {
+        if let Some(label) = &self.label {
+            self.para.paint_label(label, at, list);
+        }
         self.para.paint(&self.rows, at, list);
     }
 

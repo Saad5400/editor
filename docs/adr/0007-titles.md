@@ -33,4 +33,4 @@ All in `products/clm/tests/pages.rs` and `bindings/wasm/tests/session.rs`.
 ## Not built yet
 
 A command over several picked blocks at once (every block command acts on the caret's block), numbered
-titles, an outline, a title's level changed by a key, styles a user defines.
+titles (lists are in ADR 0008), an outline, a title's level changed by a key, styles a user defines.

@@ -70,6 +70,7 @@ cluster one unit wide.
 | Finding text on pages (study 03 §3.3.4, 02 §3.2) | built: `ed_layout::hit`, `caret`, `cover` over a page through `Payload`; `Paginator::caret` and `pages_of`. | five tests in `products/clm/tests/pages.rs`, one against the toy table |
 | The view (study 03 §3.3.4) | built: `ed-engine::View` joins an editor and its pages: clicks, caret moves by sign, word, line end, line up and down, document end, with or without picking; the marks of caret and picked text per page. Moves by a page, word and block picking by repeated clicks, a look carried by the caret and the look shown to a toolbar came with the bridge (ADR 0006) | six tests in `products/clm/tests/pages.rs`, one against the toy table |
 | Titles (ADR 0007) | built: `plugins/heading`, six levels, kept with what follows; an empty block split off a title is a paragraph (`Registrar::followed_by`). Missing: numbered titles, an outline, block commands over several picked blocks | five tests in `products/clm/tests/pages.rs`, one through the bridge, three checks in the browser |
+| Lists (ADR 0008) | built: `plugins/list` (signs, numbers, Latin and Arabic letters, Roman numbers, numbers of every level as in 2.1.3; levels; a number to start again from) over labels in `ed-layout` (`Registrar::labels`, `Cx::label`), which cost no shaping when they change. Missing: digit policies, user-defined styles, numbered titles, typing a list by its first sign | nine tests in `products/clm/tests/pages.rs`, one in `crates/engine/tests/layout.rs`, the random test, seven checks in the browser |
 | First real plugins (study 06 §3.1) | built: `plugins/paragraph` (the node and the settings of any block of text), `plugins/document` (the root), `plugins/marks` (bold, italic, underline, strike, font, size, colour), `plugins/editing` (typing, line break, erasing both ways, new block, text picked across blocks), named as a set in `products/clm`. Each depends on `ed-api` only. Missing: every other plugin; the tests still bring their own way to put a caret by block number | `the_set_of_plugins_builds`, `commands_refuse_what_they_cannot_mean`, the `LAYERS` check |
 
 Planted bugs (`tools/mutants/pages_real.py`, 58): all caught. The first round caught 46 of 54; the eight
@@ -117,6 +118,11 @@ The bridge list was run again after that and stands at 54 of 56.
 Planted bugs in titles and in the kind that follows a kind (`tools/mutants/heading.py`, 23): all caught.
 The first round caught 19; the four that got through led to three new tests (a title's bold font, a
 block of another kind, what the paragraph after a title keeps).
+
+Planted bugs in lists and labels (`tools/mutants/lists.py`, 55): all caught. The first round caught 37;
+the eighteen that got through led to four new tests (a label that depends on later blocks, kept right on
+earlier pages; stored values that make no sense; labels inside blocks inside blocks; a page break at a
+split) and sharper checks in three, and showed one line that did nothing, which was removed.
 
 Measured in Chromium on this machine, 3,000 paragraphs on 273 pages, at two device pixels per pixel: a
 typed letter with the page drawn again takes about 3 ms; the first one after a jump to another part of

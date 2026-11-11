@@ -38,7 +38,7 @@ compiled-in plugin crate. It will replace the Tiptap editor in CLM.
 | `crates/sync` | `ed-sync` | sequencer: orders transactions into a log, records refusals, attaches state hashes, repairs commits; durable store, checkpoints, saved versions |
 | `crates/engine` | `ed-engine` | replica: confirmed state, pending transactions, view, echo rule, reset; session: ids, undo and redo, suggestion mode; editor: runs plugin commands; view: an editor with its pages, clicks, caret moves, marks of caret and picked text |
 | `bindings/wasm` | `ed-bind-wasm` | the editor as the browser holds it: a session taking requests as bytes and giving replies, pages, marks, glyph shapes and an outbox as bytes; `export!` wraps it for a product |
-| `plugins/paragraph`, `plugins/document`, `plugins/heading`, `plugins/marks`, `plugins/editing` | `ed-plugin-*` | the real plugins; each depends on `ed-api` only, and on the paragraph plugin where it uses its names |
+| `plugins/paragraph`, `plugins/document`, `plugins/heading`, `plugins/list`, `plugins/marks`, `plugins/editing` | `ed-plugin-*` | the real plugins; each depends on `ed-api` only, and on the paragraph plugin where it uses its names |
 | `products/clm` | `ed-product-clm` | the one place the set of plugins is named; its tests run the real plugins with real fonts |
 | `products/clm/wasm-editor` | `ed-clm-wasm` | the contract editor built for the browser: one line, the only crate that may use `wasm-bindgen` |
 | `shell` | — | the browser side, plain JavaScript modules: `wire.js` (requests, replies, lists), `editor.js` (pages on canvases, keys, mouse, clipboard), `index.html` (a page to try it on); `shell/pkg` is build output |

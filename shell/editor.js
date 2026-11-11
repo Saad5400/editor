@@ -379,6 +379,15 @@ export class EditorView {
         if (this.composing || event.isComposing) {
             return;
         }
+        if (event.key === 'Tab' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+            // In a list the key moves the item a level; elsewhere it is a tab in the text.
+            event.preventDefault();
+            const moved = this.send(new Request().run(event.shiftKey ? 'outdent-list' : 'indent-list'), true);
+            if (!moved.results[0].changed && !event.shiftKey) {
+                this.insert('\t');
+            }
+            return;
+        }
         const request = this.key(event);
         if (request) {
             event.preventDefault();

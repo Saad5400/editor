@@ -9,11 +9,19 @@ use ed_api::{Name, Plugin, kind_id};
 pub use ed_plugin_document as document;
 pub use ed_plugin_editing as editing;
 pub use ed_plugin_heading as heading;
+pub use ed_plugin_list as list;
 pub use ed_plugin_marks as marks;
 pub use ed_plugin_paragraph as paragraph;
 
 pub fn plugins() -> Vec<Arc<dyn Plugin>> {
-    vec![document::plugin(), paragraph::plugin(), heading::plugin(), marks::plugin(), editing::plugin()]
+    vec![
+        document::plugin(),
+        paragraph::plugin(),
+        heading::plugin(),
+        list::plugin(),
+        marks::plugin(),
+        editing::plugin(),
+    ]
 }
 
 /// The actor whose ids an empty document is made of. No user is given this number.

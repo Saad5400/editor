@@ -5,7 +5,7 @@ use std::sync::Arc;
 use ed_base::{Au, Size};
 use ed_layout::{Appeal, BlockLayout, Cx, Fragment, Outcome, Prepared, Rest, Rules, Space, Token};
 use ed_model::{Body, Node};
-use ed_text::{Span, Style};
+use ed_text::{Base, Span, Style};
 
 use crate::fonts::Fonts;
 use crate::para::{Paint, Para, Ready, TextPiece};
@@ -98,6 +98,22 @@ impl TextBlock {
     }
 }
 
+impl TextBlock {
+    /// A label as one line of text in the look the node's text starts from, read in the node's direction.
+    fn label(&self, node: &Node, text: &str, rtl: bool, cx: &Cx<'_>) -> Para {
+        let start = self.styles.node_text(node, &self.text);
+        let mut looks = Looks {
+            fonts: cx.resources.get::<Fonts>(),
+            made: Vec::new(),
+            spans: Vec::new(),
+            paints: Vec::new(),
+        };
+        looks.push(&start, text.len());
+        let block = BlockStyle { base: if rtl { Base::Rtl } else { Base::Ltr }, ..BlockStyle::default() };
+        Para::build(text, &looks.spans, looks.paints, &block, Au(i32::MAX), sane(start.size))
+    }
+}
+
 impl BlockLayout for TextBlock {
     fn rules(&self, node: &Node) -> Rules {
         self.styles.block(node, self.block).rules
@@ -139,13 +155,15 @@ impl BlockLayout for TextBlock {
         }
         let rows = first..first.saturating_add(take);
         let more = rows.end < total;
+        let text = cx.label(node.id()).filter(|_| first == 0).cloned();
+        let label = text.map(|text| Arc::new(self.label(node, &text, para.rtl, cx)));
         let fragment = Arc::new(Fragment {
             node: node.id(),
             size: Size { inline: space.inline, block: para.span(&rows) },
             children: Vec::new(),
             continues: first > 0,
             more,
-            payload: Some(Arc::new(TextPiece { para: Arc::clone(para), rows: rows.clone() })),
+            payload: Some(Arc::new(TextPiece { para: Arc::clone(para), rows: rows.clone(), label })),
         });
         let rest =
             more.then(|| Rest { token: Token::new(node.id(), None, count(rows.end), Vec::new()), appeal });

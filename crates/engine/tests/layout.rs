@@ -1048,3 +1048,27 @@ fn moving_down_stays_in_the_column_under_the_caret() {
     assert_eq!((edge(true), edge(false)), (Some(order[0]), Some(under)));
     assert_eq!(ed_layout::text_nodes(&pages[0], &geometry).len(), order.len());
 }
+
+#[test]
+fn labels_are_worked_out_for_the_blocks_inside_blocks_too() {
+    let mut world = World::new(13, sheet(300, 200));
+    world.write(&["a", "a"]);
+    let table = world.names.add_table.clone();
+    assert!(world.run(&table, &Args::new()));
+    let mut layouts = ed_layout::Layouts::new();
+    assert_eq!(layouts.labels(world.doc()).len(), 0);
+    // Every block of text is labelled with its place among its siblings.
+    layouts.label(Arc::new(|children| {
+        let label = |(at, child): (usize, &Arc<ed_model::Node>)| {
+            matches!(child.body(), ed_model::Body::Inline(_)).then(|| Arc::from(at.to_string()))
+        };
+        children.iter().enumerate().map(label).collect()
+    }));
+    let labels = layouts.labels(world.doc());
+    let blocks = text_blocks(world.doc());
+    assert!(blocks.len() > 3, "the table brought blocks of its own");
+    for block in &blocks {
+        assert!(labels.contains_key(block), "{block:?} has no label");
+    }
+    assert_eq!(labels.len(), blocks.len());
+}

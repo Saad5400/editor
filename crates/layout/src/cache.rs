@@ -13,8 +13,8 @@ struct Entry {
     hash: u128,
     inline: Au,
     prepared: Arc<dyn Prepared>,
-    /// The node placed whole, once that has been asked for.
-    whole: Option<Arc<Fragment>>,
+    /// The node placed whole under one label, once that has been asked for.
+    whole: Option<(Option<Arc<str>>, Arc<Fragment>)>,
 }
 
 /// At most this many widths are remembered for one node.
@@ -28,9 +28,10 @@ pub(crate) struct Cache {
 pub(crate) type Hit = (Arc<dyn Prepared>, Option<Arc<Fragment>>);
 
 impl Cache {
-    pub(crate) fn get(&self, node: NodeId, hash: u128, inline: Au) -> Option<Hit> {
+    pub(crate) fn get(&self, node: NodeId, hash: u128, inline: Au, label: Option<&Arc<str>>) -> Option<Hit> {
         let entry = self.by_node.get(&node)?.iter().find(|e| e.hash == hash && e.inline == inline)?;
-        Some((Arc::clone(&entry.prepared), entry.whole.as_ref().map(Arc::clone)))
+        let whole = entry.whole.as_ref().filter(|(under, _)| under.as_ref() == label);
+        Some((Arc::clone(&entry.prepared), whole.map(|(_, fragment)| Arc::clone(fragment))))
     }
 
     pub(crate) fn put(&mut self, node: NodeId, hash: u128, inline: Au, prepared: Arc<dyn Prepared>) {
@@ -42,11 +43,18 @@ impl Cache {
         entries.push(Entry { hash, inline, prepared, whole: None });
     }
 
-    pub(crate) fn set_whole(&mut self, node: NodeId, hash: u128, inline: Au, whole: &Arc<Fragment>) {
+    pub(crate) fn set_whole(
+        &mut self,
+        node: NodeId,
+        hash: u128,
+        inline: Au,
+        label: Option<Arc<str>>,
+        whole: &Arc<Fragment>,
+    ) {
         let found = self.by_node.get_mut(&node);
         let entry = found.and_then(|e| e.iter_mut().find(|e| e.hash == hash && e.inline == inline));
         if let Some(entry) = entry {
-            entry.whole = Some(Arc::clone(whole));
+            entry.whole = Some((label, Arc::clone(whole)));
         }
     }
 

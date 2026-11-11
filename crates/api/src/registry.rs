@@ -82,11 +82,14 @@ struct Build {
     ranges: BTreeMap<RangeKind, (Name, Name)>,
     root: Option<(Name, Name)>,
     followers: Vec<(Name, Name, Name)>,
+    unsplit: Vec<Name>,
+    firsts: Vec<(Name, Arc<CommandFn>)>,
     commands: BTreeMap<Name, (Name, Arc<CommandFn>)>,
     filters: Vec<Hook<FilterFn>>,
     normalisers: Vec<Hook<NormaliseFn>>,
     states: Vec<(Name, Arc<StateInit>)>,
     layouts: BTreeMap<KindId, (Name, Name, Laid)>,
+    labellers: Vec<Arc<ed_layout::LabelFn>>,
     styles: Styles,
 }
 
@@ -147,6 +150,24 @@ impl Registrar<'_> {
     /// paragraph after a title.
     pub fn followed_by(&mut self, name: &Name, next: &Name) {
         self.build.followers.push((self.plugin.clone(), name.clone(), next.clone()));
+    }
+
+    /// An attribute that belongs to the first half only when a block is split in two.
+    pub fn stays_at_split(&mut self, attr: &Name) {
+        self.build.unsplit.push(attr.clone());
+    }
+
+    /// A first chance at another plugin's command, by its name: `run` is tried before the command and
+    /// the command runs only if `run` had nothing to do. It must change nothing when it has nothing to
+    /// do. Several run in the order they were given; one for a command nobody brings is never run.
+    pub fn before<F>(&mut self, command: &Name, run: F)
+    where
+        F: Fn(&mut crate::Tx<'_>, &crate::Args) -> Result<crate::Applied, crate::CommandError>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.build.firsts.push((command.clone(), Arc::new(run)));
     }
 
     /// Declare the kind of the document's root node. One plugin does this.
@@ -234,6 +255,16 @@ impl Registrar<'_> {
         block: BlockStyle,
     ) -> Result<(), RegisterError> {
         self.laid(name, Laid::Text(text, block))
+    }
+
+    /// What the children of a node are labelled with, where that depends on the children before: the
+    /// number of a list item. The function is handed the shown children of one node in order and answers
+    /// with a label or none for each. It reads nodes, never pages.
+    pub fn labels<F>(&mut self, label: F)
+    where
+        F: Fn(&[Arc<ed_model::Node>]) -> Vec<Option<Arc<str>>> + Send + Sync + 'static,
+    {
+        self.build.labellers.push(Arc::new(label));
     }
 
     /// What properties of text do to its look. Runs for every stretch of text with one set of properties.
@@ -390,6 +421,7 @@ impl Build {
             }
             schema.root = Some(kind);
         }
+        schema.unsplit = self.unsplit.iter().map(crate::name::attr_key).collect();
         for (owner, name, next) in &self.followers {
             for name in [name, next] {
                 if !self.nodes.contains_key(&kind_id(name)) {
@@ -455,6 +487,25 @@ impl Registry {
                 }
             };
             layouts.insert(*kind, model);
+        }
+        for labeller in build.labellers.drain(..) {
+            layouts.label(labeller);
+        }
+        for (name, (_, command)) in &mut build.commands {
+            let firsts: Vec<Arc<CommandFn>> =
+                build.firsts.iter().filter(|(of, _)| of == name).map(|(_, run)| Arc::clone(run)).collect();
+            if firsts.is_empty() {
+                continue;
+            }
+            let base = Arc::clone(command);
+            *command = Arc::new(move |tx: &mut crate::Tx<'_>, args: &crate::Args| {
+                for first in &firsts {
+                    if first(tx, args)? == crate::Applied::Yes {
+                        return Ok(crate::Applied::Yes);
+                    }
+                }
+                base(tx, args)
+            });
         }
         // Stable sorts: within a stage, plugin order and then registration order decide.
         build.filters.sort_by_key(|hook| hook.stage);

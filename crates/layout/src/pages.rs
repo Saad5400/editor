@@ -7,7 +7,7 @@ use ed_model::{Body, Document, NodeId};
 
 use crate::cache::Cache;
 use crate::fragment::Fragment;
-use crate::layout::{Cx, Layouts, Model, Outcome, Paged, Policy, Space, Stats};
+use crate::layout::{Cx, Labels, Layouts, Model, Outcome, Paged, Policy, Space, Stats};
 use crate::resources::Resources;
 use crate::token::{Part, Token};
 use ed_base::{Au, Size};
@@ -77,6 +77,8 @@ pub struct Paginator {
     resources: Resources,
     cache: Cache,
     doc: Option<Document>,
+    /// What the nodes of `doc` are labelled with.
+    labels: Labels,
     pages: Vec<Page>,
     tail: Option<Tail>,
     done: bool,
@@ -102,6 +104,7 @@ impl Paginator {
             resources: Resources::default(),
             cache: Cache::default(),
             doc: None,
+            labels: Labels::new(),
             pages: Vec::new(),
             tail: None,
             done: false,
@@ -198,11 +201,37 @@ impl Paginator {
     /// Take a new version of the document. Pages that cannot have changed stay; call [`Paginator::run`]
     /// for the others.
     pub fn update(&mut self, doc: &Document) {
+        // A label that is no longer what a page shows: the first page any such node is on, by the pages
+        // and the document as they still are.
+        let labels = self.layouts.labels(doc);
+        let relabelled = if labels == self.labels {
+            None
+        } else {
+            let differs = |(node, label): (&NodeId, &Arc<str>), other: &Labels| {
+                (other.get(node) != Some(label)).then_some(*node)
+            };
+            let gone = self.labels.iter().filter_map(|entry| differs(entry, &labels));
+            let come = labels.iter().filter_map(|entry| differs(entry, &self.labels));
+            // A node the old document did not have is in the stretch that changed anyway.
+            let known = |node: &NodeId| self.doc.as_ref().is_some_and(|old| old.node(*node).is_some());
+            gone.chain(come).filter(known).map(|node| self.pages_of(node).start).min()
+        };
+        self.labels = labels;
         let Some(old) = self.doc.replace(doc.clone()) else {
             self.forget_pages();
             return;
         };
-        let Some(changed) = doc.changed_since(&old) else {
+        self.changed(doc, &old);
+        // From there on every page is made again; what the nodes are inside has not changed and is kept.
+        if let Some(first) = relabelled {
+            self.pages.truncate(first);
+            self.tail = None;
+        }
+    }
+
+    /// Keep the pages a change from `old` to `doc` cannot have touched.
+    fn changed(&mut self, doc: &Document, old: &Document) {
+        let Some(changed) = doc.changed_since(old) else {
             return;
         };
         // A page that looked no further than the nodes before the change is still right.
@@ -329,6 +358,7 @@ impl Paginator {
             doc,
             policy: &self.policy,
             resources: &self.resources,
+            labels: &self.labels,
             layouts: &self.layouts,
             cache: &mut self.cache,
             stats: &mut self.stats,

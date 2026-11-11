@@ -158,6 +158,7 @@ pub struct Schema {
     pub(crate) props: BTreeMap<PropKey, ValueRule>,
     pub(crate) ranges: BTreeMap<RangeKind, (Name, Name)>,
     pub(crate) followers: BTreeMap<KindId, KindId>,
+    pub(crate) unsplit: BTreeSet<AttrKey>,
 }
 
 fn same_shape(shape: Shape, body: &Body) -> bool {
@@ -180,6 +181,12 @@ impl Schema {
     /// The kind of an empty block split off the end of a block of `kind`, when it is not `kind` itself.
     pub fn follower(&self, kind: KindId) -> Option<KindId> {
         self.followers.get(&kind).copied()
+    }
+
+    /// Whether an attribute belongs to the first half only when a block is split in two: a page break
+    /// before the block, the number a list starts again from.
+    pub fn stays_at_split(&self, key: AttrKey) -> bool {
+        self.unsplit.contains(&key)
     }
 
     /// Whether a node of `kind` may carry this value of an attribute. One nobody registered may be

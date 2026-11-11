@@ -5,7 +5,7 @@ use core::fmt;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use ed_model::{Document, KindId, Node};
+use ed_model::{Body, Document, KindId, Node, NodeId};
 
 use crate::cache::Cache;
 use crate::flow;
@@ -152,10 +152,28 @@ impl fmt::Debug for Model {
     }
 }
 
+/// Says what the children of one node are labelled with, where a label depends on the children before:
+/// the number of a list item. It is handed the shown children in order and answers with one label or
+/// none for each.
+pub type LabelFn = dyn Fn(&[Arc<Node>]) -> Vec<Option<Arc<str>>> + Send + Sync;
+
+/// The label of every node that has one.
+pub type Labels = BTreeMap<NodeId, Arc<str>>;
+
 /// The layout of every kind of node that has one.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct Layouts {
     by_kind: BTreeMap<KindId, Model>,
+    labellers: Vec<Arc<LabelFn>>,
+}
+
+impl fmt::Debug for Layouts {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Layouts")
+            .field("by_kind", &self.by_kind)
+            .field("labellers", &self.labellers.len())
+            .finish()
+    }
 }
 
 impl Layouts {
@@ -174,6 +192,48 @@ impl Layouts {
 
     pub fn get(&self, kind: KindId) -> Option<&Model> {
         self.by_kind.get(&kind)
+    }
+
+    /// Add a say in what nodes are labelled with. Where two give a node a label, the first one's stands.
+    pub fn label(&mut self, labeller: Arc<LabelFn>) {
+        self.labellers.push(labeller);
+    }
+
+    /// The labels of a whole document. Costs nothing when nobody labels anything.
+    pub fn labels(&self, doc: &Document) -> Labels {
+        let mut labels = Labels::new();
+        if self.labellers.is_empty() {
+            return labels;
+        }
+        let mut waiting: Vec<Arc<Node>> = vec![Arc::clone(doc.root())];
+        while let Some(node) = waiting.pop() {
+            match node.body() {
+                Body::Leaf | Body::Inline(_) => {}
+                Body::Blocks(children) => {
+                    let shown: Vec<Arc<Node>> = children
+                        .iter()
+                        .map(|child| Arc::clone(child.node()))
+                        .filter(|child| child.is_live())
+                        .collect();
+                    for labeller in &self.labellers {
+                        for (child, label) in shown.iter().zip(labeller(&shown)) {
+                            if let Some(label) = label {
+                                labels.entry(child.id()).or_insert(label);
+                            }
+                        }
+                    }
+                    waiting.extend(shown);
+                }
+                Body::Grid(grid) => {
+                    for row in grid.rows().filter(|row| row.is_live()) {
+                        for col in grid.cols().filter(|col| col.is_live()) {
+                            waiting.extend(grid.cell(row.id(), col.id()).map(Arc::clone));
+                        }
+                    }
+                }
+            }
+        }
+        labels
     }
 
     pub fn rules(&self, node: &Node) -> Rules {
@@ -203,6 +263,7 @@ pub struct Cx<'a> {
     pub policy: &'a Policy,
     /// What layouts read besides the document: fonts and the like.
     pub resources: &'a Resources,
+    pub(crate) labels: &'a Labels,
     pub(crate) layouts: &'a Layouts,
     pub(crate) cache: &'a mut Cache,
     pub(crate) stats: &'a mut Stats,
@@ -231,6 +292,12 @@ impl fmt::Debug for Placeholder {
 }
 
 impl Cx<'_> {
+    /// What a node is labelled with: the number of a list item. Not part of what `prepare` may read: a
+    /// label changes when other nodes do, and only the cheap step is done again then.
+    pub fn label(&self, node: NodeId) -> Option<&Arc<str>> {
+        self.labels.get(&node)
+    }
+
     /// Lay out any node: one part for this page, or the whole of it when `space` has no page.
     pub fn place(&mut self, node: &Arc<Node>, space: &Space, resume: Option<&Token>) -> Outcome {
         self.node(node, space, resume, None)
@@ -271,7 +338,8 @@ impl Cx<'_> {
         resume: Option<&Token>,
     ) -> Outcome {
         let (id, hash) = (node.id(), node.content_hash());
-        let (prepared, whole) = if let Some(hit) = self.cache.get(id, hash, space.inline) {
+        let label = self.labels.get(&id).cloned();
+        let (prepared, whole) = if let Some(hit) = self.cache.get(id, hash, space.inline, label.as_ref()) {
             hit
         } else {
             let prepared = layout.prepare(node, space.inline, self);
@@ -293,7 +361,7 @@ impl Cx<'_> {
         let measure = Space { inline: space.inline, page: None };
         let outcome = layout.fragment(node, &*prepared, &measure, None, self);
         if let Outcome::Placed { fragment, rest: None } = &outcome {
-            self.cache.set_whole(id, hash, space.inline, fragment);
+            self.cache.set_whole(id, hash, space.inline, label, fragment);
         }
         outcome
     }

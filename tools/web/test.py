@@ -185,6 +185,35 @@ def main():
         check('the button of the title is lit', page.evaluate(
             "document.querySelector('button[data-level=\"1\"]').classList.contains('on')"))
         check('the look says it is a title', page.evaluate('window.editor.look().kind') == 'heading')
+        # A numbered list: the label is drawn left of where the text starts, and Tab moves an item in.
+        page.keyboard.press('Control+End')
+        page.keyboard.press('Enter')
+        page.evaluate("window.editor.run('set-direction', { value: 'ltr' })")
+        page.click('button[data-kind="decimal"]')
+        page.keyboard.type('first item')
+        page.keyboard.press('Enter')
+        page.keyboard.type('second item')
+        last = state()['pages'] - 1
+        look = page.evaluate('window.editor.look()')
+        check('the block is an item of a numbered list', look['attrs'].get('list') == 'decimal', look)
+        check('its button is lit', page.evaluate(
+            "document.querySelector('button[data-kind=\"decimal\"]').classList.contains('on')"))
+        before = state()['caret']['x']
+        page.keyboard.press('Tab')
+        deeper = page.evaluate('window.editor.look()')
+        check('the tab key moves the item a level in', deeper['attrs'].get('list-level') == 1, deeper)
+        check('and its text with it', state()['caret']['x'] == before + 24 * 64, (before, state()))
+        page.keyboard.press('Shift+Tab')
+        check('with shift it comes back', 'list-level' not in page.evaluate('window.editor.look()')['attrs'])
+        page.keyboard.press('Enter')
+        page.keyboard.press('Enter')
+        check('a new block asked for in an empty item ends the list',
+              'list' not in page.evaluate('window.editor.look()')['attrs'])
+        page.keyboard.press('Tab')
+        page.keyboard.press('Shift+ArrowLeft')
+        check('outside a list the tab key writes a tab', picked() == '\t', picked())
+        if SHOTS:
+            page.screenshot(path=f'{SHOTS}/list.png')
         check('the browser reported no errors', not errors, errors)
         browser.close()
     print(f'web-test: {checks} checks passed in a browser')

@@ -12,8 +12,8 @@ mod token;
 pub use ed_base::{Au, Size};
 pub use fragment::{Fragment, Payload, Placed, Step, Stepped};
 pub use layout::{
-    Appeal, BlockLayout, Cx, Flow, Keep, Layouts, Model, Outcome, Paged, Policy, Prepared, Rest, Rules,
-    Space, Stats,
+    Appeal, BlockLayout, Cx, Flow, Keep, LabelFn, Labels, Layouts, Model, Outcome, Paged, Policy, Prepared,
+    Rest, Rules, Space, Stats,
 };
 pub use pages::{Geometry, Page, Paginator};
 pub use paint::{Hit, caret, cover, hit, line_edge, line_step, paint, step, text_nodes};

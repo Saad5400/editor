@@ -1,0 +1,276 @@
+//! Lists: any block of text can be an item, marked with a sign or numbered after the items before it.
+//!
+//! An item is not a node of its own and items are not nested: a block carries the kind of list it is in
+//! and how deep, as contracts written in a word processor do. The numbers are worked out from the blocks
+//! in order and stored nowhere.
+
+use std::sync::Arc;
+
+use ed_api::base::Au;
+use ed_api::model::{AttrKey, AttrValue, Body, Document, Node, NodeId};
+use ed_api::{
+    Applied, Args, AttrSpec, CommandError, Name, Plugin, RegisterError, Registrar, Scope, Tx, ValueType,
+    attr_key,
+};
+use ed_plugin_editing as editing;
+use ed_plugin_paragraph as paragraph;
+
+pub const ID: &str = "list";
+/// The kind of list a block is an item of: one of [`KINDS`].
+pub const LIST: &str = "list";
+/// How deep the item is, from 0.
+pub const LEVEL: &str = "list-level";
+/// The number this item has, the items after it counting on from there.
+pub const START: &str = "list-start";
+
+pub const BULLET: &str = "bullet";
+pub const DECIMAL: &str = "decimal";
+pub const ALPHA: &str = "alpha";
+pub const ROMAN: &str = "roman";
+/// The Arabic letters in their old order: أ ب ج د.
+pub const ABJAD: &str = "abjad";
+/// The numbers of every level down to the item's own: 2.1.3.
+pub const LEGAL: &str = "legal";
+pub const KINDS: [&str; 6] = [BULLET, DECIMAL, ALPHA, ROMAN, ABJAD, LEGAL];
+
+/// Make the caret's block an item of the list `kind`, or a plain block again if it is one already.
+pub const TOGGLE_LIST: &str = "toggle-list";
+pub const INDENT_LIST: &str = "indent-list";
+/// One level up; at the top level the block leaves the list.
+pub const OUTDENT_LIST: &str = "outdent-list";
+/// Start counting again at `value` from the caret's item; with no value, count on from the item before.
+pub const SET_LIST_START: &str = "set-list-start";
+
+/// The deepest level, counted from 0.
+pub const DEEPEST: i64 = 8;
+/// The room each level takes at the start of an item's lines; its label stands in that room.
+pub const STEP: Au = Au::points(24);
+const LETTERS: &str = "abcdefghijklmnopqrstuvwxyz";
+const ABJAD_LETTERS: &str = "أبجدهوزحطيكلمنسعفصقرشتثخذضظغ";
+const ROMANS: [(u64, &str); 13] = [
+    (1000, "m"),
+    (900, "cm"),
+    (500, "d"),
+    (400, "cd"),
+    (100, "c"),
+    (90, "xc"),
+    (50, "l"),
+    (40, "xl"),
+    (10, "x"),
+    (9, "ix"),
+    (5, "v"),
+    (4, "iv"),
+    (1, "i"),
+];
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct List;
+
+pub fn plugin() -> Arc<dyn Plugin> {
+    Arc::new(List)
+}
+
+fn key(name: &str) -> AttrKey {
+    attr_key(&Name::new(name))
+}
+
+/// The kind of list a node is an item of, if it is one this plugin knows.
+fn kind(node: &Node) -> Option<&'static str> {
+    let AttrValue::Str(found) = node.attr(key(LIST))? else {
+        return None;
+    };
+    KINDS.into_iter().find(|kind| *kind == &**found)
+}
+
+/// An item's level, whatever is stored: a value out of range counts as the nearest level.
+fn level(node: &Node) -> usize {
+    match node.attr(key(LEVEL)) {
+        Some(AttrValue::Int(level)) => usize::try_from((*level).clamp(0, DEEPEST)).unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// A count written with the signs of an alphabet: a, b … z, aa, ab.
+fn lettered(mut n: u64, letters: &str) -> String {
+    let signs: Vec<char> = letters.chars().collect();
+    let base = u64::try_from(signs.len()).unwrap_or(1).max(1);
+    let mut out: Vec<char> = Vec::new();
+    while n > 0 {
+        let digit = n.saturating_sub(1).rem_euclid(base);
+        out.extend(usize::try_from(digit).ok().and_then(|digit| signs.get(digit)).copied());
+        n = n.saturating_sub(1).div_euclid(base);
+    }
+    out.iter().rev().collect()
+}
+
+fn roman(mut n: u64) -> String {
+    let mut out = String::new();
+    for (value, sign) in ROMANS {
+        while n >= value && out.len() < 64 {
+            out.push_str(sign);
+            n = n.saturating_sub(value);
+        }
+    }
+    out
+}
+
+/// What the items among the children of one node are labelled with.
+fn labels(children: &[Arc<Node>]) -> Vec<Option<Arc<str>>> {
+    let mut counts = [0u64; 9];
+    let label = |node: &Arc<Node>| -> Option<Arc<str>> {
+        let kind = kind(node)?;
+        let level = level(node);
+        for deeper in counts.iter_mut().skip(level.saturating_add(1)) {
+            *deeper = 0;
+        }
+        if kind == BULLET {
+            return Some(Arc::from(if level.is_multiple_of(2) { "•" } else { "–" }));
+        }
+        let count = counts.get_mut(level)?;
+        *count = match node.attr(key(START)) {
+            Some(AttrValue::Int(start)) => u64::try_from((*start).max(1)).unwrap_or(1),
+            _ => count.saturating_add(1),
+        };
+        let n = *count;
+        let text = match kind {
+            ALPHA => format!("{}.", lettered(n, LETTERS)),
+            ABJAD => format!("{}.", lettered(n, ABJAD_LETTERS)),
+            ROMAN => format!("{}.", roman(n)),
+            LEGAL if level > 0 => {
+                // A level that was skipped counts as its first item.
+                let parts: Vec<String> =
+                    counts.iter().take(level.saturating_add(1)).map(|n| (*n).max(1).to_string()).collect();
+                parts.join(".")
+            }
+            _ => format!("{n}."),
+        };
+        Some(Arc::from(text))
+    };
+    children.iter().map(label).collect()
+}
+
+/// The caret's block, if it holds text.
+fn block(tx: &Tx<'_>) -> Option<Arc<Node>> {
+    let (node, _) = tx.head()?;
+    tx.doc().node(node).filter(|node| matches!(node.body(), Body::Inline(_)))
+}
+
+/// The shown block before a node among its siblings.
+fn before(doc: &Document, node: NodeId) -> Option<Arc<Node>> {
+    let holder = doc.node(doc.parent_of(node)?)?;
+    let Body::Blocks(children) = holder.body() else {
+        return None;
+    };
+    let shown: Vec<&Arc<Node>> =
+        children.iter().map(ed_api::model::Child::node).filter(|child| child.is_live()).collect();
+    let at = shown.iter().position(|child| child.id() == node)?;
+    shown.get(at.checked_sub(1)?).map(|found| Arc::clone(found))
+}
+
+/// Take a block out of its list.
+fn leave(tx: &mut Tx<'_>, node: NodeId) -> Result<(), CommandError> {
+    for name in [LIST, LEVEL, START] {
+        tx.set_attr(node, key(name), None)?;
+    }
+    Ok(())
+}
+
+fn toggle(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let asked = args.str("kind")?;
+    let Some(asked) = KINDS.into_iter().find(|kind| *kind == asked) else {
+        return Err(CommandError::BadArg(Arc::from("kind")));
+    };
+    let Some(node) = block(tx) else {
+        return Ok(Applied::NotApplicable);
+    };
+    if kind(&node) == Some(asked) {
+        leave(tx, node.id())?;
+        return Ok(Applied::Yes);
+    }
+    // A block that joins no list before it starts one, counting from one.
+    let joins = before(tx.doc(), node.id()).is_some_and(|left| kind(&left).is_some());
+    if kind(&node).is_none() && !joins {
+        tx.set_attr(node.id(), key(START), Some(AttrValue::Int(1)))?;
+    }
+    tx.set_attr(node.id(), key(LIST), Some(AttrValue::Str(Arc::from(asked))))?;
+    Ok(Applied::Yes)
+}
+
+/// Move the caret's item `by` levels; `None` if it is not an item.
+fn shift(tx: &mut Tx<'_>, by: i64) -> Result<Applied, CommandError> {
+    let Some(node) = block(tx).filter(|node| kind(node).is_some()) else {
+        return Ok(Applied::NotApplicable);
+    };
+    let now = i64::try_from(level(&node)).unwrap_or(0);
+    let next = now.saturating_add(by);
+    if next < 0 {
+        leave(tx, node.id())?;
+        return Ok(Applied::Yes);
+    }
+    if next > DEEPEST {
+        return Ok(Applied::NotApplicable);
+    }
+    tx.set_attr(node.id(), key(LEVEL), (next > 0).then_some(AttrValue::Int(next)))?;
+    Ok(Applied::Yes)
+}
+
+/// The caret's item, if nothing is picked and the caret is at the item's start and `empty` or not.
+fn at_start(tx: &Tx<'_>, empty: bool) -> Option<Arc<Node>> {
+    let (node, from, to) = tx.span()?;
+    let found = block(tx).filter(|found| found.id() == node && kind(found).is_some())?;
+    let fits = from == 0 && to == 0 && (!empty || tx.doc().text_len(node) == Some(0));
+    fits.then_some(found)
+}
+
+impl Plugin for List {
+    fn id(&self) -> Name {
+        Name::new(ID)
+    }
+
+    fn requires(&self) -> Vec<Name> {
+        vec![Name::new(paragraph::ID)]
+    }
+
+    fn register(&self, r: &mut Registrar<'_>) -> Result<(), RegisterError> {
+        let on = || Scope::Only(vec![Name::new(paragraph::TEXT_BLOCK)]);
+        r.attr(AttrSpec { name: Name::new(LIST), value: ValueType::Str, on: on() })?;
+        for name in [LEVEL, START] {
+            r.attr(AttrSpec { name: Name::new(name), value: ValueType::Int, on: on() })?;
+        }
+        r.stays_at_split(&Name::new(START));
+        // An item's lines start one step further in for each level, after the block's own indent.
+        r.block_style(|node, style| {
+            if kind(node).is_some() {
+                let steps = i32::try_from(level(node)).unwrap_or(0).saturating_add(1);
+                style.indent_start = style.indent_start.plus(Au(STEP.0.saturating_mul(steps)));
+            }
+        });
+        r.labels(labels);
+        r.command(&Name::new(TOGGLE_LIST), toggle)?;
+        r.command(&Name::new(INDENT_LIST), |tx, _| shift(tx, 1))?;
+        r.command(&Name::new(OUTDENT_LIST), |tx, _| shift(tx, -1))?;
+        r.command(&Name::new(SET_LIST_START), |tx, args| {
+            let value = match args.get("value") {
+                None | Some(AttrValue::Null) => None,
+                Some(AttrValue::Int(value)) if *value >= 1 => Some(AttrValue::Int(*value)),
+                Some(_) => return Err(CommandError::BadArg(Arc::from("value"))),
+            };
+            let Some(node) = block(tx).filter(|node| kind(node).is_some()) else {
+                return Ok(Applied::NotApplicable);
+            };
+            tx.set_attr(node.id(), key(START), value)?;
+            Ok(Applied::Yes)
+        })?;
+        // A new block asked for in an empty item ends the list there instead: one level up, then out.
+        r.before(&Name::new(editing::SPLIT_BLOCK), |tx, _| match at_start(tx, true) {
+            Some(_) => shift(tx, -1),
+            None => Ok(Applied::NotApplicable),
+        });
+        // Erasing backwards at the start of an item takes its label away before anything else.
+        r.before(&Name::new(editing::DELETE_BACKWARD), |tx, _| match at_start(tx, false) {
+            Some(node) => leave(tx, node.id()).map(|()| Applied::Yes),
+            None => Ok(Applied::NotApplicable),
+        });
+        Ok(())
+    }
+}

@@ -188,6 +188,8 @@ impl Plugin for Paragraph {
         for name in FLAGS {
             r.attr(AttrSpec { name: Name::new(name), value: ValueType::Bool, on: on() })?;
         }
+        // A page break before a block is before its first half.
+        r.stays_at_split(&Name::new(PAGE_BREAK));
         r.block_style(set);
         r.command(&Name::new(SET_ALIGN), |tx, args| set_word(tx, args, ALIGN, &["start", "center", "end"]))?;
         r.command(&Name::new(SET_DIRECTION), |tx, args| set_word(tx, args, DIRECTION, &["ltr", "rtl"]))?;

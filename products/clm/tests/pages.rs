@@ -23,7 +23,7 @@ use ed_display::{Color, Item, List};
 use ed_engine::{Editor, Motion, Ran, Replica, View};
 use ed_layout::{Fragment, Geometry, Hit, Page, Paginator, Policy, Resources, Step as Go, paint};
 use ed_model::{AllowAll, AttrValue, Document, Fail, NodeId, NodePos, Op, Shape, Side};
-use ed_product_clm::{document, editing, heading, marks, paragraph, plugins};
+use ed_product_clm::{document, editing, heading, list, marks, paragraph, plugins};
 use ed_testkit::{Toy, text_blocks};
 use ed_text::{Base, Break, Font, Span, Style, next_line, shape};
 use proptest::prelude::*;
@@ -162,6 +162,17 @@ fn tools() -> Arc<dyn Plugin> {
             tx.set_kind(block, kind_id(&Name::new(QUOTE)))?;
             Ok(Applied::Yes)
         })?;
+        // A block with the odd attribute is labelled with how many blocks come after it, unless that
+        // is a multiple of three: a label that changes, goes and comes when something later does. A
+        // label another plugin gave stands.
+        r.labels(|children| {
+            let odd = attr_key(&Name::new(ODD));
+            let label = |(at, child): (usize, &Arc<ed_model::Node>)| {
+                let more = children.len() - at - 1;
+                child.attr(odd).filter(|_| more % 3 != 0).map(|_| Arc::from(format!("{more} more")))
+            };
+            children.iter().enumerate().map(label).collect()
+        });
         // An attribute no plugin registered, as a document from a newer build would have.
         r.command(&Name::new(ODD), |tx, _| {
             let (block, _) = tx.head().ok_or(Fail::Invalid)?;
@@ -425,7 +436,7 @@ const MIXED: &str = "يلتزم الطرف الثاني (Second Party) بسدا�
 fn the_set_of_plugins_builds() {
     let registry = Registry::build(&plugins()).unwrap();
     let names: Vec<&str> = registry.plugins().iter().map(Name::as_str).collect();
-    assert_eq!(names, [paragraph::ID, document::ID, heading::ID, marks::ID, editing::ID]);
+    assert_eq!(names, [paragraph::ID, document::ID, heading::ID, list::ID, marks::ID, editing::ID]);
 }
 
 #[test]
@@ -1877,7 +1888,7 @@ fn step() -> impl Strategy<Value = Step> {
             .prop_map(|(block, at, to_block, to, which)| Step::Key { block, at, to_block, to, which }),
         2 => (index(), index(), index(), 0u8..7, any::<u8>())
             .prop_map(|(block, from, to, what, value)| Step::Look { block, from, to, what, value }),
-        2 => (index(), 0u8..7, any::<u8>()).prop_map(|(block, what, value)| Step::Setting { block, what, value }),
+        3 => (index(), 0u8..10, any::<u8>()).prop_map(|(block, what, value)| Step::Setting { block, what, value }),
         1 => (0u8..4).prop_map(Step::Pages),
     ]
 }
@@ -1977,6 +1988,13 @@ impl World {
                     }
                     4 => (paragraph::SET_LINE_HEIGHT, Args::new().with("exact", int(64 * (4 + value % 40)))),
                     5 => (heading::SET_HEADING, Args::new().with("level", int(value % 7))),
+                    6 => {
+                        let kind = list::KINDS[value as usize % list::KINDS.len()];
+                        (list::TOGGLE_LIST, Args::new().with("kind", word(kind)))
+                    }
+                    7 => ([list::INDENT_LIST, list::OUTDENT_LIST][value as usize % 2], Args::new()),
+                    8 if value % 3 == 0 => (list::SET_LIST_START, Args::new()),
+                    8 => (list::SET_LIST_START, Args::new().with("value", int(1 + value % 40))),
                     _ => {
                         let name = [paragraph::KEEP_NEXT, paragraph::KEEP_LINES, paragraph::PAGE_BREAK];
                         (paragraph::SET_KEEP, Args::new().with(name[value as usize % 3], flag))
@@ -2187,4 +2205,376 @@ fn the_kind_that_follows_a_kind_is_one_somebody_registered_and_the_first_word_st
     assert_eq!(registry.schema().follower(title), Some(plain));
     assert_eq!(registry.schema().follower(plain), Some(title));
     assert_eq!(registry.schema().follower(kind_id(&Name::new(document::NODE))), None);
+}
+
+impl World {
+    /// What each block of text is labelled with; nothing for a block without a label.
+    fn labels(&self) -> Vec<String> {
+        let labels = self.registry.layouts().labels(self.doc());
+        let label = |block: &NodeId| labels.get(block).map_or(String::new(), ToString::to_string);
+        text_blocks(self.doc()).iter().map(label).collect()
+    }
+
+    fn list(&mut self, block: usize, kind: &str) {
+        self.caret(block, 0);
+        self.run(list::TOGGLE_LIST, &Args::new().with("kind", word(kind)));
+    }
+
+    fn start_at(&mut self, block: usize, value: Option<i64>) {
+        self.caret(block, 0);
+        let args = value.map_or(Args::new(), |value| Args::new().with("value", int(value)));
+        self.run(list::SET_LIST_START, &args);
+    }
+}
+
+#[test]
+fn items_are_numbered_after_the_items_before_them() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["a", "b", "c", "plain", "d", "e"]);
+    for block in 0..3 {
+        world.list(block, list::DECIMAL);
+    }
+    assert_eq!(world.labels(), ["1.", "2.", "3.", "", "", ""]);
+    // A block made an item after one that is none starts a list of its own; the next one joins it.
+    world.list(4, list::DECIMAL);
+    world.list(5, list::DECIMAL);
+    assert_eq!(world.labels(), ["1.", "2.", "3.", "", "1.", "2."]);
+    // Told to count on, it counts on past the plain block; told a number, it starts there.
+    world.start_at(4, None);
+    assert_eq!(world.labels(), ["1.", "2.", "3.", "", "4.", "5."]);
+    world.start_at(1, Some(7));
+    assert_eq!(world.labels(), ["1.", "7.", "8.", "", "9.", "10."]);
+    world.start_at(1, None);
+    // A deeper item counts within the item above it and starts again under the next one.
+    world.caret(1, 0);
+    world.run(list::INDENT_LIST, &Args::new());
+    world.caret(4, 0);
+    world.run(list::INDENT_LIST, &Args::new());
+    assert_eq!(world.labels(), ["1.", "1.", "2.", "", "1.", "3."]);
+    // Signs do not count, and say how deep they are.
+    world.list(2, list::BULLET);
+    world.list(4, list::BULLET);
+    assert_eq!(world.labels(), ["1.", "1.", "•", "", "–", "2."]);
+    // Chosen again, the kind is taken away, with the level.
+    world.list(4, list::BULLET);
+    world.list(1, list::DECIMAL);
+    assert_eq!(world.labels(), ["1.", "", "•", "", "", "2."]);
+    let node = world.doc().node(world.block(1)).unwrap();
+    assert_eq!(node.attrs().filter(|(_, value, _)| value.is_some()).count(), 0);
+    // A change of kind keeps the count where it was; leaving the list forgets where it started.
+    world.start_at(5, Some(5));
+    world.list(5, list::ALPHA);
+    assert_eq!(world.labels()[5], "e.");
+    world.list(5, list::ALPHA);
+    let node = world.doc().node(world.block(5)).unwrap();
+    assert_eq!(node.attrs().filter(|(_, value, _)| value.is_some()).count(), 0);
+    // An item that is deleted is not counted.
+    world.list(1, list::DECIMAL);
+    world.list(2, list::DECIMAL);
+    assert_eq!(world.labels()[..3], ["1.", "2.", "3."]);
+    world.caret(1, 0);
+    world.run(DROP, &Args::new());
+    assert_eq!(world.labels()[..2], ["1.", "2."]);
+    // Where two plugins label a block, the first to register is heard.
+    world.caret(0, 0);
+    world.run(ODD, &Args::new());
+    world.caret(2, 0);
+    world.run(ODD, &Args::new());
+    assert_eq!(world.labels(), ["1.", "2.", "2 more", "", ""]);
+    world.settle();
+}
+
+#[test]
+fn what_is_stored_for_a_list_is_read_as_the_nearest_thing_that_makes_sense() {
+    let mut world = World::new(sheet(400, 2000));
+    world.write(&["a", "b", "c", "d"]);
+    let mut doc = world.doc().clone();
+    let blocks = text_blocks(&doc);
+    let mut counter = 700;
+    let mut set = |block: usize, name: &str, value: AttrValue| {
+        counter += 1;
+        let key = attr_key(&Name::new(name));
+        let op = Op::SetAttr { op: id(7, counter), node: blocks[block], key, value: Some(value) };
+        doc = doc.apply(&op).unwrap().0;
+    };
+    // A kind nobody knows is no list; a level past the deepest is the deepest; a start below one is one.
+    set(0, list::LIST, word("spiral"));
+    set(0, list::LEVEL, int(3));
+    set(1, list::LIST, word(list::LEGAL));
+    set(1, list::LEVEL, int(i64::MAX));
+    set(1, list::START, int(-5));
+    set(2, list::LIST, int(4));
+    set(3, list::LIST, word(list::DECIMAL));
+    set(3, list::START, int(-5));
+    let labels = world.registry.layouts().labels(&doc);
+    assert_eq!(labels.len(), 2);
+    assert_eq!(&*labels[&blocks[3]], "1.");
+    assert_eq!(&*labels[&blocks[1]], "1.1.1.1.1.1.1.1.1");
+    let mut pages = Paginator::new(Arc::clone(world.registry.layouts()), Policy::default(), sheet(400, 2000));
+    pages.set_resources(Resources::new().with(book()));
+    pages.update(&doc);
+    assert!(pages.run(usize::MAX));
+    let found = pieces(&pages.pages()[0], &sheet(400, 2000));
+    let leads: Vec<Au> = found.iter().map(|piece| piece.text.para.lead).collect();
+    assert_eq!(leads, [Au::ZERO, list::STEP.times(9), Au::ZERO, list::STEP]);
+}
+
+#[test]
+fn a_label_that_depends_on_later_blocks_is_kept_right_on_earlier_pages() {
+    let mut world = World::new(sheet(260, 20 + 4 * 16));
+    world.write(&["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]);
+    let before = world.settle();
+    assert!(before.len() >= 3);
+    // One labelled block on the first page and one on the second.
+    world.caret(1, 0);
+    world.run(ODD, &Args::new());
+    world.caret(5, 0);
+    world.run(ODD, &Args::new());
+    world.settle();
+    assert_eq!((world.labels()[1].as_str(), world.labels()[5].as_str()), ("8 more", "4 more"));
+    // A block added at the very end changes both labels, on pages the change itself never touched.
+    world.caret(9, 1);
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    // The first of them only goes: the test's labels leave out a count that is a multiple of three.
+    assert_eq!((world.labels()[1].as_str(), world.labels()[5].as_str()), ("", "5 more"));
+    world.settle();
+    // And with the new block gone again it only comes back.
+    world.caret(9, 0);
+    world.run(DROP, &Args::new());
+    assert_eq!((world.labels()[1].as_str(), world.labels()[5].as_str()), ("8 more", "4 more"));
+    world.settle();
+    world.caret(8, 0);
+    world.type_text("x");
+    let stats = world.pages.stats();
+    world.settle();
+    world.caret(8, 0);
+    world.type_text("y");
+    world.settle();
+    let after = world.pages.stats();
+    assert!(after.reused > stats.reused, "blocks that did not change are placed as they were kept");
+}
+
+#[test]
+fn numbers_are_written_in_the_way_of_their_list() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["a", "b", "c", "d"]);
+    let mut written = |kind: &str, start: i64| {
+        for block in 0..4 {
+            let node = world.doc().node(world.block(block)).unwrap();
+            let now = node.attr(attr_key(&Name::new(list::LIST))).cloned();
+            if now != Some(word(kind)) {
+                world.list(block, kind);
+            }
+        }
+        world.start_at(0, Some(start));
+        world.labels().join(" ")
+    };
+    assert_eq!(written(list::ALPHA, 25), "y. z. aa. ab.");
+    assert_eq!(written(list::ROMAN, 8), "viii. ix. x. xi.");
+    assert_eq!(written(list::ROMAN, 1994), "mcmxciv. mcmxcv. mcmxcvi. mcmxcvii.");
+    assert_eq!(written(list::ABJAD, 1), "أ. ب. ج. د.");
+    assert_eq!(written(list::ABJAD, 27), "ظ. غ. أأ. أب.");
+    assert_eq!(written(list::DECIMAL, 99), "99. 100. 101. 102.");
+    // The numbers of every level down to the item's own.
+    assert_eq!(written(list::LEGAL, 2), "2. 3. 4. 5.");
+    for (block, levels) in [(1, 1), (2, 2), (3, 1)] {
+        world.caret(block, 0);
+        for _ in 0..levels {
+            world.run(list::INDENT_LIST, &Args::new());
+        }
+    }
+    assert_eq!(world.labels().join(" "), "2. 2.1 2.1.1 2.2");
+    // An item two levels down with none between counts the missing level as its first.
+    world.caret(1, 0);
+    world.run(list::OUTDENT_LIST, &Args::new());
+    assert_eq!(world.labels().join(" "), "2. 3. 3.1.1 3.1");
+    // Nothing is deeper than the deepest level, and a list it is not in has no levels to move by.
+    world.caret(2, 0);
+    for _ in 0..10 {
+        let _ = world.try_run(list::INDENT_LIST, &Args::new());
+    }
+    assert_eq!(world.try_run(list::INDENT_LIST, &Args::new()), Ok(Ran::NotApplicable));
+    assert_eq!(world.labels()[2], "3.1.1.1.1.1.1.1.1");
+    world.caret(0, 0);
+    world.run(list::OUTDENT_LIST, &Args::new());
+    assert_eq!(world.try_run(list::OUTDENT_LIST, &Args::new()), Ok(Ran::NotApplicable));
+    assert_eq!(
+        world.try_run(list::SET_LIST_START, &Args::new().with("value", int(3))),
+        Ok(Ran::NotApplicable)
+    );
+    let bad = world.try_run(list::TOGGLE_LIST, &Args::new().with("kind", word("spiral")));
+    assert_eq!(bad, Err(CommandError::BadArg(Arc::from("kind"))));
+    world.caret(1, 0);
+    let bad = world.try_run(list::SET_LIST_START, &Args::new().with("value", int(0)));
+    assert_eq!(bad, Err(CommandError::BadArg(Arc::from("value"))));
+    world.settle();
+}
+
+#[test]
+fn a_label_stands_before_the_first_line_of_its_item_on_the_side_lines_start() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&[LATIN, ARABIC]);
+    let geometry = world.pages.geometry();
+    let before: Vec<Au> =
+        pieces(&world.settle()[0], &geometry).iter().map(|piece| piece.text.para.rows[0].x).collect();
+    world.list(0, list::DECIMAL);
+    world.list(1, list::DECIMAL);
+    world.caret(1, 0);
+    world.run(list::INDENT_LIST, &Args::new());
+    let pages = world.settle();
+    let found = pieces(&pages[0], &geometry);
+    let (latin, arabic) = (&found[0], &found[1]);
+    // One step in for the first level and two for the second, on the side the lines start.
+    assert_eq!(latin.text.para.rows[0].x, before[0].plus(list::STEP));
+    assert_eq!(latin.text.para.lead, list::STEP);
+    assert_eq!(arabic.text.para.lead, list::STEP.times(2));
+    assert!(arabic.text.para.rtl && !latin.text.para.rtl);
+    // What is drawn first for each block is its label: one run of two glyphs, on the first line's
+    // baseline, ending a gap before the text on the left and starting a gap after it on the right.
+    let list = paint(&pages[0], &geometry);
+    let runs: Vec<(Au, Au, usize)> = list
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Glyphs { x, y, glyphs, .. } => Some((*x, *y, glyphs.len())),
+            Item::Fill { .. } => None,
+        })
+        .collect();
+    let label = latin.text.label.as_ref().unwrap();
+    let width = label.rows[0].line.width;
+    assert_eq!(&*label.text, "1.");
+    let gap = ed_api::inline::LABEL_GAP;
+    assert_eq!(
+        runs[0],
+        (latin.x.plus(list::STEP).minus(gap).minus(width), latin.y.plus(latin.text.para.rows[0].baseline), 2)
+    );
+    let second = arabic.text.label.as_ref().unwrap();
+    assert_eq!(&*second.text, "1.");
+    let right = arabic.x.plus(pt(240)).minus(list::STEP.times(2)).plus(gap);
+    let at = runs.iter().position(|run| run.0 == right).expect("a label right of the Arabic text");
+    assert_eq!(runs[at].1, arabic.y.plus(arabic.text.para.rows[0].baseline));
+    // In a block read from the right the full stop is drawn left of the number.
+    assert!(second.rtl && second.rows[0].line.seen.len() == 2);
+    // The label keeps to where the first line starts, whatever the later lines do, after the block's
+    // own indent; and it is set in the look the block's text starts from: large and bold in a title.
+    world.caret(0, 0);
+    let ten = int(i64::from(pt(10).0));
+    let indents = Args::new().with(paragraph::INDENT_START, ten.clone()).with(paragraph::FIRST_LINE, ten);
+    world.run(paragraph::SET_INDENT, &indents.with(paragraph::HANGING, int(i64::from(pt(30).0))));
+    world.run(heading::SET_HEADING, &Args::new().with("level", int(1)));
+    let pages = world.settle();
+    let found = pieces(&pages[0], &geometry);
+    assert_eq!(found[0].text.para.lead, list::STEP.plus(pt(20)));
+    let label = found[0].text.label.as_ref().unwrap();
+    assert_eq!(label.shaped.items[0].size, pt(20));
+    let runs = glyph_runs(&paint(&pages[0], &geometry));
+    assert_eq!(runs[0].1, pt(20), "the label is drawn first, in the title's size");
+}
+
+#[test]
+fn only_the_first_part_of_an_item_has_its_label_and_a_new_number_costs_no_shaping() {
+    let mut world = World::new(sheet(260, 20 + 6 * 16));
+    world.write(&[LATIN, LATIN, LATIN, LATIN]);
+    for block in 0..4 {
+        world.list(block, list::DECIMAL);
+    }
+    let pages = world.settle();
+    assert!(pages.len() > 2);
+    let geometry = world.pages.geometry();
+    let mut labelled = Vec::new();
+    for page in &pages {
+        for piece in pieces(page, &geometry) {
+            assert_eq!(piece.text.label.is_some(), piece.text.rows.start == 0);
+            labelled.extend(piece.text.label.as_ref().map(|label| label.text.to_string()));
+        }
+    }
+    assert_eq!(labelled, ["1.", "2.", "3.", "4."]);
+    // The first item leaves its list: every other item has a new number, and none is shaped again.
+    let before = world.pages.stats();
+    world.list(0, list::DECIMAL);
+    assert_eq!(world.labels(), ["", "1.", "2.", "3."]);
+    let pages = world.settle();
+    let after = world.pages.stats();
+    assert_eq!(after.prepared - before.prepared, 1, "only the block that changed is prepared again");
+    let shown: Vec<String> = pages
+        .iter()
+        .flat_map(|page| pieces(page, &geometry))
+        .filter_map(|piece| piece.text.label.as_ref().map(|label| label.text.to_string()))
+        .collect();
+    assert_eq!(shown, ["1.", "2.", "3."]);
+}
+
+#[test]
+fn keys_in_a_list_end_it_take_the_label_away_and_carry_it_on() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["one", "two"]);
+    world.list(0, list::DECIMAL);
+    world.list(1, list::DECIMAL);
+    world.start_at(0, Some(5));
+    // A new block in the middle or at the end of an item is the next item; the number to start from
+    // stays with the first half.
+    world.caret(0, 3);
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    assert_eq!(
+        (world.texts(), world.labels()),
+        (vec!["one".into(), String::new(), "two".into()], vec!["5.".into(), "6.".into(), "7.".to_owned()])
+    );
+    // At the start of an item with text a new block is made as anywhere: an empty item above it.
+    world.caret(2, 0);
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    assert_eq!(world.texts(), ["one", "", "", "two"]);
+    world.caret(2, 0);
+    world.run(DROP, &Args::new());
+    world.caret(1, 0);
+    // Asked for again in the empty item it leaves the list instead, and no block is made.
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    assert_eq!(
+        (world.texts().len(), world.labels()),
+        (3, vec!["5.".to_owned(), String::new(), "6.".to_owned()])
+    );
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    assert_eq!(world.texts().len(), 4, "outside a list an empty block splits as ever");
+    // A deeper empty item goes up a level first.
+    world.list(2, list::DECIMAL);
+    world.run(list::INDENT_LIST, &Args::new());
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    assert_eq!((world.texts().len(), world.labels()[2].as_str()), (4, "1."));
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    assert_eq!((world.texts().len(), world.labels()[2].as_str()), (4, ""));
+    // Erasing backwards at the start of an item takes its label away and leaves its text; again, it
+    // joins the block before.
+    world.caret(3, 0);
+    world.run(editing::DELETE_BACKWARD, &Args::new());
+    assert_eq!((world.texts()[3].as_str(), world.labels()[3].as_str()), ("two", ""));
+    world.caret(0, 2);
+    world.run(editing::DELETE_BACKWARD, &Args::new());
+    assert_eq!(
+        (world.texts()[0].as_str(), world.labels()[0].as_str()),
+        ("oe", "5."),
+        "inside an item it erases"
+    );
+    world.pick(0, 0, 1);
+    world.run(editing::DELETE_BACKWARD, &Args::new());
+    assert_eq!(
+        (world.texts()[0].as_str(), world.labels()[0].as_str()),
+        ("e", "5."),
+        "with text picked it erases"
+    );
+    world.settle();
+}
+
+#[test]
+fn a_page_break_before_a_block_stays_with_its_first_half() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["first", "second half"]);
+    world.caret(1, 0);
+    world.run(paragraph::SET_KEEP, &Args::new().with(paragraph::PAGE_BREAK, AttrValue::Bool(true)));
+    world.run(paragraph::SET_ALIGN, &Args::new().with("value", word("center")));
+    assert_eq!(world.settle().len(), 2);
+    world.caret(1, 6);
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    assert_eq!(world.settle().len(), 2, "one break, not two");
+    let last = world.doc().node(world.block(2)).unwrap();
+    let kept: Vec<_> = last.attrs().filter(|(_, value, _)| value.is_some()).map(|(key, ..)| key).collect();
+    assert_eq!(kept, [attr_key(&Name::new(paragraph::ALIGN))]);
 }

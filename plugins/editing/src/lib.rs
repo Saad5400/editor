@@ -236,6 +236,13 @@ impl Plugin for Editing {
             let look = tx.doc().inherited_at(node, at).unwrap_or_default().with(tx.carried());
             let new = tx.split(node, at)?;
             tx.place_caret(new, 0)?;
+            let schema = tx.schema();
+            let stay: Vec<_> = tx.doc().node(new).map_or_else(Vec::new, |made| {
+                made.attrs().filter(|(key, ..)| schema.stays_at_split(*key)).map(|(key, ..)| key).collect()
+            });
+            for key in stay {
+                tx.set_attr(new, key, None)?;
+            }
             if tx.doc().text_len(new) == Some(0) {
                 follow(tx, node, new)?;
                 tx.carry(look.iter().map(|(key, value)| (key, Some(value.clone()))).collect());
