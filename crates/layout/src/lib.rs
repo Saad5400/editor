@@ -16,6 +16,6 @@ pub use layout::{
     Space, Stats,
 };
 pub use pages::{Geometry, Page, Paginator};
-pub use paint::paint;
+pub use paint::{Hit, caret, cover, hit, paint};
 pub use resources::Resources;
 pub use token::{Part, Token};

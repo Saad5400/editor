@@ -19,7 +19,12 @@ const LAYERS: &[(&str, &[&str], &[&str])] = &[
     ("ed-plugin-paragraph", &["ed-api"], &[]),
     ("ed-plugin-document", &["ed-api", "ed-plugin-paragraph"], &[]),
     ("ed-plugin-marks", &["ed-api"], &[]),
-    ("ed-product-clm", &["ed-api", "ed-plugin-document", "ed-plugin-marks", "ed-plugin-paragraph"], &[]),
+    ("ed-plugin-editing", &["ed-api"], &[]),
+    (
+        "ed-product-clm",
+        &["ed-api", "ed-plugin-document", "ed-plugin-editing", "ed-plugin-marks", "ed-plugin-paragraph"],
+        &[],
+    ),
     ("xtask", &[], &["serde_json"]),
 ];
 

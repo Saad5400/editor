@@ -1,6 +1,6 @@
 //! Lines cut from a shaped paragraph, put in the order they are seen, and asked where a caret stands.
 
-use ed_base::Au;
+use ed_base::{Affinity, Au};
 
 use crate::shape::{Cluster, Glyph, Item, Shaped};
 
@@ -82,16 +82,6 @@ pub fn next_line(shaped: &Shaped, start: usize, width: Au) -> LineEnd {
         }
     }
     LineEnd { end: shaped.clusters.len(), width: taken, kind: Break::End }
-}
-
-/// Which of the two characters at an offset a caret belongs to. It matters where a line ends and where
-/// the direction of the text turns: there one offset has two places.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Affinity {
-    /// With the character before the offset.
-    Before,
-    /// With the character after the offset.
-    After,
 }
 
 /// A cluster as it is seen on a line.

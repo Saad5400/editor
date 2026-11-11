@@ -67,13 +67,19 @@ cluster one unit wide.
 | --- | --- | --- |
 | Text nodes in real lines (study 02 §3.11; ADR 0005) | built: `ed-inline::TextBlock`. The node's visible text and its properties go to `ed-text`; lines are broken at the width with indents; pages take lines by their real heights with widows and orphans. Looks and settings are said by plugins (`Registrar::text_style`, `block_style`, `node_text_style`). Fonts by family with fallbacks, handed to layout as a resource. Missing: justification, tab stops, inline objects, re-breaking only the lines an edit touched | `products/clm/tests/pages.rs` (24 tests), the lines compared with the text engine asked directly |
 | Display list (study 02 §3 painting, 06 §3.9) | built: `ed-display` (glyph runs and filled boxes in sheet coordinates, a digest, a byte form of 32-bit words) and `ed_layout::paint`. Missing: a cache per page, sending only what changed, images, borders, selection and caret | `crates/display/tests/wire.rs`; `the_drawing_of_a_fixed_document_is_fixed` |
-| First real plugins (study 06 §3.1) | built: `plugins/paragraph` (the node and the settings of any block of text), `plugins/document` (the root), `plugins/marks` (bold, italic, underline, strike, font, size, colour), named as a set in `products/clm`. Each depends on `ed-api` only. Missing: every other plugin; the editing commands (the tests bring their own typing, erasing and splitting) | `the_set_of_plugins_builds`, `commands_refuse_what_they_cannot_mean`, the `LAYERS` check |
+| Finding text on pages (study 03 §3.3.4, 02 §3.2) | built: `ed_layout::hit`, `caret`, `cover` over a page through `Payload`; `Paginator::caret` and `pages_of`. Missing: caret movement by keys, drawing the caret and what is picked | five tests in `products/clm/tests/pages.rs`, one against the toy table |
+| First real plugins (study 06 §3.1) | built: `plugins/paragraph` (the node and the settings of any block of text), `plugins/document` (the root), `plugins/marks` (bold, italic, underline, strike, font, size, colour), `plugins/editing` (typing, line break, erasing both ways, new block, text picked across blocks), named as a set in `products/clm`. Each depends on `ed-api` only. Missing: every other plugin; the tests still bring their own way to put a caret by block number | `the_set_of_plugins_builds`, `commands_refuse_what_they_cannot_mean`, the `LAYERS` check |
 
 Planted bugs (`tools/mutants/pages_real.py`, 58): all caught. The first round caught 46 of 54; the eight
 that got through led to seven new tests and to three corrections: indents larger than the box put text
 outside it, a line could be asked to have no height (and then any number of lines fit on a page), and a
 plugin could hand the text engine a size of nothing or below. The random test (3,000 documents, written
 and set at random, with layouts left half done) found nothing further.
+
+Planted bugs in finding text and in the writing commands (`tools/mutants/find_edit.py`, 47): all caught.
+The first round caught 39; the eight that got through showed that no test had a paragraph over two pages
+where carets and clicks were checked, and led to that test, to four smaller ones, and to one change: a
+point where two boxes meet now belongs to the lower one, as it already did between two lines.
 
 `tools/draw/draw.py` turns the bytes of a page into a picture; looked at once by eye for Arabic joining,
 the order of mixed text, alignment and the rules under and through text.

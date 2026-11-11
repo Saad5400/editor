@@ -34,3 +34,13 @@ pub struct Size {
     pub inline: Au,
     pub block: Au,
 }
+
+/// Which of the two characters at an offset a caret belongs to. It matters where a line ends and where
+/// the direction of the text turns: there one offset has two places.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Affinity {
+    /// With the character before the offset.
+    Before,
+    /// With the character after the offset.
+    After,
+}

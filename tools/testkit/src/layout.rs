@@ -3,6 +3,7 @@
 use core::any::Any;
 use std::sync::Arc;
 
+use ed_api::base::Affinity;
 use ed_api::display::{Color, Item, List, Rect};
 use ed_api::layout::{
     Appeal, Au, BlockLayout, Cx, Fragment, Outcome, Paged, Part, Payload, Placed, Prepared, Rest, Rules,
@@ -59,6 +60,16 @@ impl Payload for LinePiece {
     /// Its box, filled.
     fn paint(&self, at: Rect, list: &mut List) {
         list.push(Item::Fill { rect: at, color: Color(self.first_line) });
+    }
+
+    /// The first character of the piece, wherever in its box the point is.
+    fn hit(&self, _: Rect, _: Au, _: Au) -> Option<(u64, Affinity)> {
+        Some((u64::from(self.chars.0), Affinity::After))
+    }
+
+    /// The whole box, for any character of the piece.
+    fn caret(&self, at: Rect, offset: u64, _: Affinity) -> Option<Rect> {
+        (u64::from(self.chars.0)..=u64::from(self.chars.1)).contains(&offset).then_some(at)
     }
 }
 

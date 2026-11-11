@@ -4,7 +4,7 @@ use core::any::Any;
 use core::ops::Range;
 use std::sync::Arc;
 
-use ed_base::Au;
+use ed_base::{Affinity, Au};
 use ed_display::{Color, GlyphAt, Item, List, Rect};
 use ed_layout::{Payload, Prepared};
 use ed_text::{Break, Line, Shaped, Span, ends_line, next_line, shape};
@@ -151,6 +151,50 @@ impl Para {
         Self { text: Arc::from(text), shaped, rows, paints, height: top }
     }
 
+    /// A byte offset of the text as an offset in UTF-16 units.
+    pub fn units(&self, byte: usize) -> u64 {
+        let before = self.text.get(..byte).unwrap_or(&self.text);
+        u64::try_from(before.encode_utf16().count()).unwrap_or(u64::MAX)
+    }
+
+    /// An offset in UTF-16 units as a byte offset. `None` past the end or inside a character.
+    pub fn byte(&self, units: u64) -> Option<usize> {
+        let mut passed = 0u64;
+        for (at, c) in self.text.char_indices() {
+            if passed >= units {
+                return (passed == units).then_some(at);
+            }
+            passed = passed.saturating_add(u64::try_from(c.len_utf16()).unwrap_or(2));
+        }
+        (passed == units).then_some(self.text.len())
+    }
+
+    /// The bytes of the text a row holds.
+    fn bytes(&self, row: &Row) -> (usize, usize) {
+        let clusters = &self.shaped.clusters;
+        let start = clusters.get(row.line.start).map_or(self.text.len(), |cluster| cluster.start);
+        let last = row.line.end.checked_sub(1).filter(|last| *last >= row.line.start);
+        let end = last.and_then(|last| clusters.get(last)).map_or(start, |cluster| cluster.end);
+        (start, end)
+    }
+
+    /// The row a caret at a byte offset stands on. Where one line ends and the next begins the side
+    /// decides; a line with nothing on it holds the offset it stands at.
+    pub fn row_of(&self, byte: usize, affinity: Affinity) -> Option<usize> {
+        let holds = |row: &Row, side: Affinity| {
+            let (start, end) = self.bytes(row);
+            match side {
+                _ if start == end => byte == start,
+                Affinity::After => start <= byte && byte < end,
+                Affinity::Before => start < byte && byte <= end,
+            }
+        };
+        let other = if affinity == Affinity::After { Affinity::Before } else { Affinity::After };
+        let empty = self.rows.iter().position(|row| row.line.start == row.line.end && holds(row, affinity));
+        let exact = || self.rows.iter().position(|row| holds(row, affinity));
+        empty.or_else(exact).or_else(|| self.rows.iter().position(|row| holds(row, other)))
+    }
+
     fn paint_at(&self, byte: usize) -> usize {
         self.paints.partition_point(|paint| paint.end <= byte).min(self.paints.len().saturating_sub(1))
     }
@@ -271,5 +315,68 @@ impl Payload for TextPiece {
 
     fn paint(&self, at: Rect, list: &mut List) {
         self.para.paint(&self.rows, at, list);
+    }
+
+    fn hit(&self, at: Rect, x: Au, y: Au) -> Option<(u64, Affinity)> {
+        let para = &self.para;
+        let rows = para.rows.get(self.rows.clone())?;
+        let down = y.minus(at.y).plus(rows.first()?.top);
+        // The line at that height; the first or the last for a point above or below them all: `down` is
+        // never above the first.
+        let row = rows.iter().rfind(|row| row.top <= down)?;
+        let along = Au(x.0.saturating_sub(at.x.0).saturating_sub(row.x.0));
+        let (byte, affinity) = row.line.hit(&para.shaped, along);
+        Some((para.units(byte), affinity))
+    }
+
+    fn caret(&self, at: Rect, offset: u64, affinity: Affinity) -> Option<Rect> {
+        let para = &self.para;
+        let byte = para.byte(offset)?;
+        let index = para.row_of(byte, affinity)?;
+        let row = para.rows.get(index).filter(|_| self.rows.contains(&index))?;
+        let first_top = para.rows.get(self.rows.start)?.top;
+        // An empty line has its caret where its text would start.
+        let along = row.line.caret(&para.shaped, byte, affinity).unwrap_or(Au::ZERO);
+        Some(Rect {
+            x: Au(at.x.0.saturating_add(row.x.0).saturating_add(along.0)),
+            y: at.y.plus(row.top.minus(first_top)),
+            width: Au::ZERO,
+            height: row.height,
+        })
+    }
+
+    fn cover(&self, at: Rect, from: u64, to: u64, boxes: &mut Vec<Rect>) {
+        let para = &self.para;
+        let (Some(from), Some(to)) = (para.byte(from), para.byte(to)) else {
+            return;
+        };
+        let first_top = para.rows.get(self.rows.start).map_or(Au::ZERO, |row| row.top);
+        for row in para.rows.get(self.rows.clone()).unwrap_or(&[]) {
+            let y = at.y.plus(row.top.minus(first_top));
+            let origin = at.x.0.saturating_add(row.x.0);
+            let mut last: Option<Rect> = None;
+            for seen in &row.line.seen {
+                let Some(cluster) = para.shaped.clusters.get(seen.cluster) else { continue };
+                let (low, high) = (cluster.start.max(from), cluster.end.min(to));
+                if low >= high {
+                    continue;
+                }
+                // The part of the cluster that is covered, between the carets at its two ends.
+                let edge = |byte: usize, side: Affinity| row.line.caret(&para.shaped, byte, side);
+                let (Some(a), Some(b)) = (edge(low, Affinity::After), edge(high, Affinity::Before)) else {
+                    continue;
+                };
+                let (left, right) =
+                    (Au(origin.saturating_add(a.min(b).0)), Au(origin.saturating_add(a.max(b).0)));
+                match &mut last {
+                    Some(grown) if grown.x.plus(grown.width) == left => grown.width = right.minus(grown.x),
+                    _ => {
+                        boxes.extend(last.take());
+                        last = Some(Rect { x: left, y, width: right.minus(left), height: row.height });
+                    }
+                }
+            }
+            boxes.extend(last);
+        }
     }
 }

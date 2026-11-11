@@ -158,6 +158,36 @@ impl Paginator {
         self.forget_pages();
     }
 
+    /// The pages, among those made, that may hold part of a node: found from how far each page looked,
+    /// without going through them all.
+    pub fn pages_of(&self, node: NodeId) -> core::ops::Range<usize> {
+        let Some(doc) = &self.doc else {
+            return 0..0;
+        };
+        // A node inside something that is not a list of blocks is looked for where that thing is.
+        let mut holder = Some(node);
+        let mut ordinal = None;
+        while let (None, Some(id)) = (ordinal, holder) {
+            ordinal = ordinal_of(doc, id);
+            holder = doc.parent_of(id);
+        }
+        let Some(ordinal) = ordinal else {
+            return 0..0;
+        };
+        let from = self.pages.partition_point(|page| page.examined < ordinal);
+        let more = self.pages.iter().skip(from).take_while(|page| page.first <= ordinal).count();
+        from..from.saturating_add(more)
+    }
+
+    /// The page a caret in a node's text is on, and where it stands there. `None` while that page is not
+    /// made.
+    pub fn caret(&self, at: crate::paint::Hit) -> Option<(usize, ed_display::Rect)> {
+        self.pages_of(at.node).find_map(|number| {
+            let found = crate::paint::caret(self.pages.get(number)?, &self.geometry, at)?;
+            Some((number, found))
+        })
+    }
+
     fn forget_pages(&mut self) {
         self.pages.clear();
         self.tail = None;

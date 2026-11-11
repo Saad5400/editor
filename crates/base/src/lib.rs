@@ -10,4 +10,4 @@ pub use digest::Digest;
 pub use id::{ActorId, ElemId, IdError, MAX_COUNTER};
 pub use order::OrderKey;
 pub use range::{IdRange, IdRangeSet};
-pub use units::{Au, Size};
+pub use units::{Affinity, Au, Size};

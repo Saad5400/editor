@@ -958,3 +958,54 @@ fn a_sheet_that_starts_at_the_right_puts_the_start_of_every_box_at_the_right() {
         assert_eq!(boxes, expected, "rtl: {rtl}");
     }
 }
+
+#[test]
+fn text_inside_a_table_is_found_by_its_place_and_by_a_click() {
+    let geometry = sheet(300, 200);
+    let mut world = World::new(13, geometry);
+    world.write(&["a", "a", "a", "a"]);
+    let table = world.names.add_table.clone();
+    assert!(world.run(&table, &Args::new()));
+    world.caret(4, 0);
+    world.type_text(&[LINE; 8].join(" "));
+    world.caret(5, 0);
+    world.type_text("short");
+    let pages = world.settle();
+    assert!(pages.len() >= 2);
+    let slowly = |at: ed_layout::Hit| {
+        pages
+            .iter()
+            .enumerate()
+            .find_map(|(number, page)| Some((number, ed_layout::caret(page, &geometry, at)?)))
+    };
+    let mut on_pages = Vec::new();
+    for node in text_blocks(world.doc()) {
+        let len = world.doc().text(node).unwrap().chars().count() as u64;
+        for offset in [0, len] {
+            let at = ed_layout::Hit { node, offset, affinity: ed_base::Affinity::After };
+            let (number, found) = world.pages.caret(at).unwrap();
+            assert_eq!(slowly(at), Some((number, found)), "{at:?}");
+            // A click in the middle of that box finds the same node, also beside another cell.
+            let (x, y) = (Au(found.x.0 + found.width.0 / 2), Au(found.y.0 + found.height.0 / 2));
+            assert_eq!(ed_layout::hit(&pages[number], &geometry, x, y).unwrap().node, node);
+            on_pages.push(number);
+        }
+    }
+    assert!(on_pages.contains(&0) && on_pages.iter().any(|number| *number > 0));
+    // A click in the margin goes to the text at that height, in the nearer cell.
+    let cells: Vec<NodeId> = text_blocks(world.doc())[4..6].to_vec();
+    let side = |cell: NodeId| {
+        world
+            .pages
+            .caret(ed_layout::Hit { node: cell, offset: 0, affinity: ed_base::Affinity::After })
+            .unwrap()
+            .1
+    };
+    let (left, right) = (side(cells[0]), side(cells[1]));
+    assert!(left.x < right.x && left.y == right.y);
+    let y = Au(left.y.0 + 64);
+    assert_eq!(ed_layout::hit(&pages[0], &geometry, Au::ZERO, y).unwrap().node, cells[0]);
+    assert_eq!(ed_layout::hit(&pages[0], &geometry, Au::points(299), y).unwrap().node, cells[1]);
+    // A node that is nowhere has no pages.
+    assert_eq!(world.pages.pages_of(id(99, 99)), 0..0);
+}

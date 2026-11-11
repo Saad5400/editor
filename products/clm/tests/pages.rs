@@ -17,12 +17,13 @@ use std::sync::{Arc, OnceLock};
 
 use ed_api::inline::{Fonts, TextPiece};
 use ed_api::{Applied, Args, CommandError, Name, Plugin, Registry, Selection, attr_key, kind_id};
+use ed_base::Affinity;
 use ed_base::{ActorId, Au, ElemId};
 use ed_display::{Color, Item, List};
 use ed_engine::{Editor, Ran, Replica};
-use ed_layout::{Fragment, Geometry, Page, Paginator, Policy, Resources, paint};
-use ed_model::{AllowAll, AttrValue, Document, Fail, NodeId, NodePos, Op, Shape, Side, TextProps};
-use ed_product_clm::{document, marks, paragraph, plugins};
+use ed_layout::{Fragment, Geometry, Hit, Page, Paginator, Policy, Resources, paint};
+use ed_model::{AllowAll, AttrValue, Document, Fail, NodeId, NodePos, Op, Shape, Side};
+use ed_product_clm::{document, editing, marks, paragraph, plugins};
 use ed_testkit::{Toy, text_blocks};
 use ed_text::{Base, Break, Font, Span, Style, next_line, shape};
 use proptest::prelude::*;
@@ -87,9 +88,7 @@ fn sheet(width: i32, height: i32) -> Geometry {
 
 const CARET: &str = "test-caret";
 const PICK: &str = "test-pick";
-const TYPE: &str = "test-type";
-const SPLIT: &str = "test-split";
-const ERASE: &str = "test-erase";
+const ACROSS: &str = "test-pick-across";
 const DROP: &str = "test-drop";
 const RAW_SIZE: &str = "test-raw-size";
 
@@ -114,22 +113,17 @@ fn tools() -> Arc<dyn Plugin> {
             tx.select(Some(Selection { anchor, head }));
             Ok(Applied::Yes)
         })?;
-        r.command(&Name::new(TYPE), |tx, args| {
-            let text = args.str("text")?;
-            let Some((node, from, to)) = tx.span() else {
-                return Ok(Applied::NotApplicable);
+        r.command(&Name::new(ACROSS), |tx, args| {
+            let blocks = text_blocks(tx.doc());
+            let end = |block: &str, offset: &str, side| {
+                let index = usize::try_from(args.int(block)?).map_err(|_| Fail::Invalid)?;
+                let offset = u64::try_from(args.int(offset)?).map_err(|_| Fail::Invalid)?;
+                let node = *blocks.get(index).ok_or(Fail::Invalid)?;
+                tx.doc().anchor_at(node, offset, side).ok_or(CommandError::Fail(Fail::Invalid))
             };
-            tx.delete_text(node, from, to)?;
-            tx.insert_text(node, from, text, TextProps::Inherit)?;
-            tx.place_caret(node, from.saturating_add(text.encode_utf16().count() as u64))?;
-            Ok(Applied::Yes)
-        })?;
-        r.command(&Name::new(ERASE), |tx, _| {
-            let Some((node, from, to)) = tx.span().filter(|(_, from, to)| to > from) else {
-                return Ok(Applied::NotApplicable);
-            };
-            tx.delete_text(node, from, to)?;
-            tx.place_caret(node, from)?;
+            let anchor = end("block", "offset", Side::Before)?;
+            let head = end("to-block", "to-offset", Side::After)?;
+            tx.select(Some(Selection { anchor, head }));
             Ok(Applied::Yes)
         })?;
         r.command(&Name::new(DROP), |tx, _| {
@@ -152,14 +146,6 @@ fn tools() -> Arc<dyn Plugin> {
                 style.size = Au(i32::try_from(*size).unwrap_or(i32::MAX));
             }
         });
-        r.command(&Name::new(SPLIT), |tx, _| {
-            let Some((node, at)) = tx.head() else {
-                return Ok(Applied::NotApplicable);
-            };
-            let new = tx.split(node, at)?;
-            tx.place_caret(new, 0)?;
-            Ok(Applied::Yes)
-        })?;
         Ok(())
     })
 }
@@ -266,7 +252,7 @@ impl World {
     }
 
     fn type_text(&mut self, text: &str) {
-        self.run(TYPE, &Args::new().with("text", word(text)));
+        self.run(editing::INSERT_TEXT, &Args::new().with("text", word(text)));
     }
 
     /// Paragraphs of the given texts, the caret left at the end of the last.
@@ -274,7 +260,7 @@ impl World {
         self.caret(0, 0);
         for (at, paragraph) in paragraphs.iter().enumerate() {
             if at > 0 {
-                self.run(SPLIT, &Args::new());
+                self.run(editing::SPLIT_BLOCK, &Args::new());
             }
             if !paragraph.is_empty() {
                 self.type_text(paragraph);
@@ -297,6 +283,7 @@ impl World {
 
     /// Finish the pages and check them against a layout from nothing, box by box and stroke by stroke.
     fn settle(&mut self) -> Vec<Page> {
+        self.doc().check().unwrap();
         self.pages.update(self.editor.view());
         while !self.pages.run(2) {}
         assert!(!self.pages.gave_up());
@@ -309,7 +296,31 @@ impl World {
             assert_eq!(paint(kept, &geometry), paint(made, &geometry), "page {number} is drawn differently");
         }
         check(self.doc(), made, &geometry);
+        self.check_carets();
         made.to_vec()
+    }
+
+    /// The caret of a place in the text, found by going through every page.
+    fn caret_slowly(&self, at: Hit) -> Option<(usize, ed_display::Rect)> {
+        let geometry = self.pages.geometry();
+        let mut pages = self.pages.pages().iter().enumerate();
+        pages.find_map(|(number, page)| Some((number, ed_layout::caret(page, &geometry, at)?)))
+    }
+
+    /// Every place in the text has a caret on one page; the quick way to it finds the same as the slow one.
+    fn check_carets(&self) {
+        for node in text_blocks(self.doc()) {
+            let len = self.doc().text_len(node).unwrap();
+            for offset in [0, len / 2, len] {
+                for affinity in [Affinity::Before, Affinity::After] {
+                    let at = Hit { node, offset, affinity };
+                    let slow = self.caret_slowly(at);
+                    // An offset may fall inside a character of two units; then it has no caret.
+                    assert!(slow.is_some() || (offset != 0 && offset != len), "no caret for {at:?}");
+                    assert_eq!(self.pages.caret(at), slow, "{at:?}");
+                }
+            }
+        }
     }
 
     fn drawn(&mut self) -> Vec<List> {
@@ -372,7 +383,7 @@ const MIXED: &str = "يلتزم الطرف الثاني (Second Party) بسدا�
 fn the_set_of_plugins_builds() {
     let registry = Registry::build(&plugins()).unwrap();
     let names: Vec<&str> = registry.plugins().iter().map(Name::as_str).collect();
-    assert_eq!(names, [paragraph::ID, document::ID, marks::ID]);
+    assert_eq!(names, [paragraph::ID, document::ID, marks::ID, editing::ID]);
 }
 
 #[test]
@@ -645,7 +656,7 @@ fn erased_text_is_not_laid_out() {
     let before = world.settle();
     let lines = pieces(&before[0], &geometry)[0].text.para.rows.len();
     world.pick(0, 3, LATIN.len() - 5);
-    world.run(ERASE, &Args::new());
+    world.run(editing::DELETE_BACKWARD, &Args::new());
     let after = world.settle();
     let para = &pieces(&after[0], &geometry)[0].text.para;
     assert_eq!(&*para.text, "Thenine.");
@@ -810,6 +821,188 @@ fn a_mark_is_drawn_over_its_letter_and_a_later_part_at_the_top_of_its_page() {
     let list = paint(&pages[1], &geometry);
     let Item::Glyphs { y, .. } = &list.items[0] else { panic!("glyphs expected") };
     assert_eq!(*y, pt(10).plus(row.baseline));
+}
+
+#[test]
+fn every_place_in_the_text_has_a_caret_and_a_click_there_finds_it() {
+    let mut world = World::new(sheet(260, 20 + 7 * 16));
+    let long = format!("{LATIN} {LATIN} {LATIN}");
+    world.write(&[&long, ARABIC, MIXED, "", "ab\ncd\n", &long.replace("The", "هذا")]);
+    world.settle();
+    let geometry = world.pages.geometry();
+    let parts = |node: NodeId| {
+        let all = world.pages.pages().iter().flat_map(|page| pieces(page, &geometry));
+        all.filter(|piece| piece.node == node).count()
+    };
+    assert!(parts(world.block(0)) > 1 && parts(world.block(5)) > 1, "paragraphs over several pages");
+    let mut pages_used = std::collections::BTreeSet::new();
+    for node in text_blocks(world.doc()) {
+        let len = world.doc().text_len(node).unwrap();
+        let mut lines = std::collections::BTreeSet::new();
+        for offset in 0..=len {
+            for affinity in [Affinity::Before, Affinity::After] {
+                let at = Hit { node, offset, affinity };
+                let (number, caret) = world.pages.caret(at).unwrap();
+                assert_eq!(world.caret_slowly(at), Some((number, caret)));
+                assert_eq!(caret.width, Au::ZERO);
+                assert!(caret.height > pt(10) && caret.y >= pt(10), "{caret:?}");
+                assert!(caret.y.plus(caret.height) <= geometry.height.minus(pt(10)), "{at:?} {caret:?}");
+                assert!(caret.x > pt(5) && caret.x <= pt(250), "{at:?} {caret:?}");
+                pages_used.insert(number);
+                lines.insert((number, caret.y));
+                // A click on the caret finds a place whose caret is the very same.
+                let page = &world.pages.pages()[number];
+                let middle = caret.y.plus(Au(caret.height.0 / 2));
+                let found = ed_layout::hit(page, &geometry, caret.x, middle).unwrap();
+                assert_eq!(found.node, node);
+                assert_eq!(world.pages.caret(found), Some((number, caret)), "{at:?} clicked gives {found:?}");
+            }
+        }
+        // Carets stand on every line of the node.
+        let rows: usize = world
+            .pages
+            .pages()
+            .iter()
+            .flat_map(|page| pieces(page, &geometry))
+            .filter(|piece| piece.node == node)
+            .map(|piece| piece.text.rows.len())
+            .sum();
+        assert_eq!(lines.len(), rows, "{node:?}");
+    }
+    assert!(pages_used.len() > 1);
+}
+
+#[test]
+fn carets_stand_where_the_direction_of_the_text_puts_them() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&[LATIN, ARABIC, "", "ab\n"]);
+    world.settle();
+    let geometry = world.pages.geometry();
+    let page = world.pages.pages()[0].clone();
+    let found = pieces(&page, &geometry);
+    let caret = |block: usize, offset: u64, affinity| {
+        world.pages.caret(Hit { node: world.block(block), offset, affinity }).unwrap().1
+    };
+    // The start of Latin text is at the left edge, of Arabic text at the right.
+    assert_eq!(caret(0, 0, Affinity::After).x, pt(10));
+    assert_eq!(caret(1, 0, Affinity::After).x, pt(250));
+    assert_eq!(caret(1, 0, Affinity::After).y, found[1].y);
+    // Where a line ends and the next begins, the side of the offset says which line.
+    let para = &found[0].text.para;
+    let wrap = para.units(para.shaped.clusters[para.rows[0].line.end].start);
+    let (upper, lower) = (caret(0, wrap, Affinity::Before), caret(0, wrap, Affinity::After));
+    assert_eq!((upper.y, lower.y), (pt(10), pt(10).plus(para.rows[0].height)));
+    assert_eq!(lower.x, pt(10));
+    assert_eq!(upper.x, pt(10).plus(para.rows[0].line.width));
+    // An empty paragraph has a caret, and so has the empty line after a final line break.
+    let empty = caret(2, 0, Affinity::After);
+    assert_eq!((empty.x, empty.y, empty.height), (pt(10), found[2].y, found[2].fragment.size.block));
+    let last = caret(3, 3, Affinity::Before);
+    assert_eq!((last.x, last.y), (pt(10), found[3].y.plus(found[3].text.para.rows[0].height)));
+    // No caret at a place that is not there: past the end, or inside a character of two units.
+    assert_eq!(world.pages.caret(Hit { node: world.block(3), offset: 4, affinity: Affinity::After }), None);
+    world.caret(2, 0);
+    world.type_text("a\u{1F600}b");
+    world.settle();
+    let places: Vec<bool> = (0..=5)
+        .map(|offset| {
+            world.pages.caret(Hit { node: world.block(2), offset, affinity: Affinity::After }).is_some()
+        })
+        .collect();
+    assert_eq!(places, [true, true, false, true, true, false]);
+}
+
+#[test]
+fn a_click_beside_the_text_goes_to_the_nearest_text() {
+    let mut world = World::new(sheet(260, 20 + 12 * 16));
+    world.write(&[LATIN, ARABIC, LATIN, LATIN]);
+    world.settle();
+    let geometry = world.pages.geometry();
+    let page = world.pages.pages()[0].clone();
+    let found = pieces(&page, &geometry);
+    let click = |x: i32, y: i32| ed_layout::hit(&page, &geometry, pt(x), pt(y)).unwrap();
+    // Above everything: the first line. Left of a Latin line: its start. Right of it: its end.
+    assert_eq!(click(0, 0), Hit { node: found[0].node, offset: 0, affinity: Affinity::After });
+    assert_eq!(click(0, 12).offset, 0);
+    let para = &found[0].text.para;
+    let end = para.units(para.shaped.clusters[para.rows[0].line.end].start);
+    assert_eq!(click(259, 12), Hit { node: found[0].node, offset: end, affinity: Affinity::Before });
+    // Right of an Arabic line is its start.
+    let arabic = found.iter().find(|piece| piece.text.para.shaped.base_level == 1).unwrap();
+    let at = arabic.y.0 / 64 + 3;
+    assert_eq!(click(259, at), Hit { node: arabic.node, offset: 0, affinity: Affinity::After });
+    // Where two paragraphs meet, the point belongs to the lower one.
+    let meet = found[1].y;
+    assert_eq!(ed_layout::hit(&page, &geometry, pt(100), meet).unwrap().node, found[1].node);
+    assert_eq!(ed_layout::hit(&page, &geometry, pt(100), Au(meet.0 - 1)).unwrap().node, found[0].node);
+    // Below the last line of the page: that line, not the next page.
+    let last = found.last().unwrap();
+    let row = &last.text.para.rows[last.text.rows.end - 1];
+    let below = click(0, 10_000);
+    let caret = ed_layout::caret(&page, &geometry, below).unwrap();
+    assert_eq!(below.node, last.node);
+    assert_eq!(caret.y, last.y.plus(last.fragment.size.block).minus(row.height));
+}
+
+#[test]
+fn what_is_picked_is_covered_by_boxes_line_by_line() {
+    let mut world = World::new(sheet(260, 20 + 7 * 16));
+    world.write(&[LATIN, LATIN, MIXED]);
+    world.settle();
+    let geometry = world.pages.geometry();
+    let all: Vec<_> = world.pages.pages().to_vec();
+    let cover = |block: usize, from: u64, to: u64| {
+        let node = world.block(block);
+        all.iter().map(|page| ed_layout::cover(page, &geometry, node, from, to)).collect::<Vec<_>>()
+    };
+    let found = pieces(&all[0], &geometry);
+    let para = Arc::clone(&found[0].text.para);
+    // Inside one line: one box from caret to caret.
+    let one = cover(0, 2, 9);
+    let caret = |offset| {
+        ed_layout::caret(&all[0], &geometry, Hit { node: world.block(0), offset, affinity: Affinity::After })
+            .unwrap()
+    };
+    assert_eq!(one[0].len(), 1);
+    assert_eq!((one[0][0].x, one[0][0].x.plus(one[0][0].width)), (caret(2).x, caret(9).x));
+    assert_eq!((one[0][0].y, one[0][0].height), (pt(10), para.rows[0].height));
+    assert!(one[1..].iter().all(Vec::is_empty));
+    // The whole paragraph: one box a line, each as wide as the line with its white space.
+    let whole = cover(0, 0, LATIN.len() as u64);
+    let widths: Vec<Au> = whole[0].iter().map(|rect| rect.width).collect();
+    assert_eq!(widths, para.rows.iter().map(|row| row.line.width).collect::<Vec<_>>());
+    // Arabic text is covered from the right edge, where it starts.
+    let mut arabic = World::new(sheet(260, 2000));
+    arabic.write(&[ARABIC]);
+    arabic.caret(0, 0);
+    arabic.run(paragraph::SET_INDENT, &Args::new().with(paragraph::INDENT_START, int(i64::from(pt(30).0))));
+    let pages = arabic.settle();
+    let boxes = ed_layout::cover(&pages[0], &geometry, arabic.block(0), 0, 5);
+    assert_eq!(boxes.len(), 1);
+    assert_eq!(boxes[0].x.plus(boxes[0].width), pt(220));
+    // Nothing picked, nothing covered.
+    assert!(cover(0, 5, 5).iter().all(Vec::is_empty));
+    // A paragraph over two pages is covered on both.
+    let second = cover(1, 0, LATIN.len() as u64);
+    assert!(!second[0].is_empty() && !second[1].is_empty());
+    assert_eq!(second[1][0].y, pt(10));
+    // Text of both directions: what is picked may be in two places on one line, and the boxes together are
+    // as wide as the letters picked.
+    let mixed = all
+        .iter()
+        .flat_map(|page| pieces(page, &geometry))
+        .find(|piece| piece.node == world.block(2))
+        .unwrap();
+    let para = Arc::clone(&mixed.text.para);
+    let (from, to) = (10usize, 30usize);
+    let (from_byte, to_byte) = (para.byte(from as u64).unwrap(), para.byte(to as u64).unwrap());
+    let boxes: Vec<_> = cover(2, from as u64, to as u64).concat();
+    let picked =
+        para.shaped.clusters.iter().filter(|cluster| cluster.start >= from_byte && cluster.end <= to_byte);
+    let wide: i32 = picked.map(|cluster| cluster.advance.0).sum();
+    assert_eq!(boxes.iter().map(|rect| rect.width.0).sum::<i32>(), wide);
+    let first_line = boxes.iter().filter(|rect| rect.y == boxes[0].y).count();
+    assert!(first_line >= 2, "{boxes:?}");
 }
 
 #[test]
@@ -988,6 +1181,157 @@ fn a_plugin_that_asks_for_a_senseless_size_gets_a_sane_one() {
     assert!(found[0].text.para.rows.iter().all(|row| row.height == pt(1)));
 }
 
+impl World {
+    fn texts(&self) -> Vec<String> {
+        text_blocks(self.doc()).into_iter().map(|block| self.doc().text(block).unwrap()).collect()
+    }
+
+    fn head(&self) -> (usize, u64) {
+        let at = self.doc().anchor_offset(&self.editor.selection().unwrap().head).unwrap();
+        (text_blocks(self.doc()).iter().position(|block| *block == at.container).unwrap(), at.offset)
+    }
+
+    fn across(&mut self, from: (usize, usize), to: (usize, usize)) {
+        let args = Args::new().with("block", int(from.0 as i64)).with("offset", int(from.1 as i64));
+        self.run(ACROSS, &args.with("to-block", int(to.0 as i64)).with("to-offset", int(to.1 as i64)));
+    }
+
+    fn press(&mut self, name: &str) -> Ran {
+        self.try_run(name, &Args::new()).unwrap()
+    }
+}
+
+#[test]
+fn typing_puts_text_at_the_caret_or_in_place_of_what_is_picked() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["one three"]);
+    world.caret(0, 4);
+    world.type_text("two ");
+    assert_eq!((world.texts(), world.head()), (vec!["one two three".to_owned()], (0, 8)));
+    world.pick(0, 4, 7);
+    world.type_text("ثلاثة");
+    assert_eq!((world.texts(), world.head()), (vec!["one ثلاثة three".to_owned()], (0, 9)));
+    world.press(editing::INSERT_LINE_BREAK);
+    assert_eq!(world.texts(), ["one ثلاثة\n three"]);
+    // What no key types is refused, and nothing changes.
+    for text in ["", "a\u{7}b", "a\rb", "\u{0}"] {
+        let ran = world.try_run(editing::INSERT_TEXT, &Args::new().with("text", word(text)));
+        assert_eq!(ran.err(), Some(CommandError::BadArg(Arc::from("text"))), "{text:?}");
+    }
+    assert_eq!(world.texts(), ["one ثلاثة\n three"]);
+    world.settle();
+}
+
+#[test]
+fn erasing_backwards_takes_a_mark_alone_but_a_joined_sign_whole() {
+    let mut world = World::new(sheet(260, 2000));
+    // A letter with a vowel sign, a letter with an accent, a family of three joined into one sign, a flag.
+    let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+    let flag = "\u{1F1F8}\u{1F1E6}";
+    world.write(&[&format!("كَe\u{301}{family}{flag}")]);
+    let steps = [
+        format!("كَe\u{301}{family}"),
+        "كَe\u{301}".to_owned(),
+        "كَe".to_owned(),
+        "كَ".to_owned(),
+        "ك".to_owned(),
+        String::new(),
+    ];
+    for expected in steps {
+        assert!(matches!(world.press(editing::DELETE_BACKWARD), Ran::Sent(_)));
+        assert_eq!(world.texts(), std::slice::from_ref(&expected));
+        assert_eq!(world.head(), (0, expected.encode_utf16().count() as u64));
+    }
+    // Nothing before the start of the document.
+    assert_eq!(world.press(editing::DELETE_BACKWARD), Ran::NotApplicable);
+    // A selection with nothing in it is a caret: the key erases as it does at a caret.
+    world.type_text("abcdef");
+    world.pick(0, 3, 3);
+    world.press(editing::DELETE_BACKWARD);
+    world.pick(0, 2, 2);
+    world.press(editing::DELETE_FORWARD);
+    assert_eq!(world.texts(), ["abef"]);
+    world.pick(0, 0, 4);
+    world.press(editing::DELETE_FORWARD);
+    // A letter held in its joined form by a joiner goes with the joiner.
+    world.type_text("ه\u{200D}");
+    world.press(editing::DELETE_BACKWARD);
+    assert_eq!(world.texts(), [""]);
+    world.settle();
+}
+
+#[test]
+fn erasing_forwards_takes_a_whole_sign() {
+    let mut world = World::new(sheet(260, 2000));
+    let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+    world.write(&[&format!("كَe\u{301}{family}z")]);
+    world.caret(0, 0);
+    for expected in [format!("e\u{301}{family}z"), format!("{family}z"), "z".to_owned(), String::new()] {
+        world.press(editing::DELETE_FORWARD);
+        assert_eq!((world.texts(), world.head()), (vec![expected], (0, 0)));
+    }
+    assert_eq!(world.press(editing::DELETE_FORWARD), Ran::NotApplicable);
+}
+
+#[test]
+fn blocks_are_split_and_joined_at_the_caret() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["first second"]);
+    world.caret(0, 6);
+    world.press(editing::SPLIT_BLOCK);
+    assert_eq!((world.texts(), world.head()), (vec!["first ".to_owned(), "second".to_owned()], (1, 0)));
+    // Erasing backwards at the start of a block joins it to the one before.
+    world.press(editing::DELETE_BACKWARD);
+    assert_eq!((world.texts(), world.head()), (vec!["first second".to_owned()], (0, 6)));
+    // Split with text picked: the text goes, then the block is split.
+    world.pick(0, 5, 6);
+    world.press(editing::SPLIT_BLOCK);
+    assert_eq!(world.texts(), ["first", "second"]);
+    // Erasing forwards at the end of a block joins the next one to it.
+    world.caret(0, 5);
+    world.press(editing::DELETE_FORWARD);
+    assert_eq!((world.texts(), world.head()), (vec!["firstsecond".to_owned()], (0, 5)));
+    world.settle();
+}
+
+#[test]
+fn what_is_picked_across_blocks_goes_in_one_step() {
+    for backwards in [false, true] {
+        let mut world = World::new(sheet(260, 2000));
+        world.write(&["alpha", "beta", "", "gamma", "delta"]);
+        let before = world.texts();
+        let (from, to) = ((0, 2), (3, 3));
+        if backwards {
+            world.across(to, from);
+        } else {
+            world.across(from, to);
+        }
+        world.type_text("X");
+        assert_eq!((world.texts(), world.head()), (vec!["alXma".to_owned(), "delta".to_owned()], (0, 3)));
+        world.settle();
+        // One step back brings all of it again.
+        assert!(world.editor.undo().is_some());
+        assert_eq!(world.texts(), before);
+        world.settle();
+        // Erased with either key, or by a new block.
+        for (name, expected) in [
+            (editing::DELETE_BACKWARD, vec!["alma", "delta"]),
+            (editing::DELETE_FORWARD, vec!["alma", "delta"]),
+            (editing::SPLIT_BLOCK, vec!["al", "ma", "delta"]),
+        ] {
+            if backwards {
+                world.across(to, from);
+            } else {
+                world.across(from, to);
+            }
+            world.press(name);
+            assert_eq!(world.texts(), expected, "{name}");
+            assert!(world.editor.undo().is_some());
+            assert_eq!(world.texts(), before, "{name}");
+        }
+    }
+}
+
 #[test]
 fn commands_refuse_what_they_cannot_mean() {
     let mut world = World::new(sheet(260, 200));
@@ -1067,6 +1411,9 @@ const WORDS: &[&str] = &[
     "ـ",
     "شهراً",
     "x",
+    "\u{1F468}\u{200D}\u{1F469}",
+    "كَ",
+    "e\u{301}",
     "invoice-date",
     "لا",
     "\n",
@@ -1088,6 +1435,14 @@ enum Step {
         block: Index,
         from: Index,
         to: Index,
+    },
+    /// Press an erase key at a caret, or with text picked over several blocks.
+    Key {
+        block: Index,
+        at: Index,
+        to_block: Index,
+        to: Index,
+        which: u8,
     },
     Look {
         block: Index,
@@ -1112,6 +1467,8 @@ fn step() -> impl Strategy<Value = Step> {
             .prop_map(|(block, at, words)| Step::Type { block, at, words }),
         1 => (index(), index()).prop_map(|(block, at)| Step::Split { block, at }),
         1 => (index(), index(), index()).prop_map(|(block, from, to)| Step::Erase { block, from, to }),
+        2 => (index(), index(), index(), index(), 0u8..6)
+            .prop_map(|(block, at, to_block, to, which)| Step::Key { block, at, to_block, to, which }),
         2 => (index(), index(), index(), 0u8..7, any::<u8>())
             .prop_map(|(block, from, to, what, value)| Step::Look { block, from, to, what, value }),
         2 => (index(), 0u8..6, any::<u8>()).prop_map(|(block, what, value)| Step::Setting { block, what, value }),
@@ -1120,8 +1477,14 @@ fn step() -> impl Strategy<Value = Step> {
 }
 
 impl World {
-    fn len(&self, block: usize) -> usize {
-        self.doc().text_len(self.block(block)).unwrap() as usize
+    /// One of the places of a block where a caret can stand, as an offset in UTF-16 units.
+    fn place(&self, block: usize, pick: Index) -> usize {
+        let text = self.doc().text(self.block(block)).unwrap();
+        let mut places = vec![0];
+        for c in text.chars() {
+            places.push(places.last().unwrap() + c.len_utf16());
+        }
+        places[pick.index(places.len())]
     }
 
     fn apply(&mut self, step: &Step) {
@@ -1129,26 +1492,37 @@ impl World {
         match step {
             Step::Type { block, at, words } => {
                 let block = block.index(blocks);
-                self.caret(block, at.index(self.len(block) + 1));
+                self.caret(block, self.place(block, *at));
                 let text: Vec<&str> = words.iter().map(|word| WORDS[word.index(WORDS.len())]).collect();
                 self.type_text(&text.join(" "));
             }
             Step::Split { block, at } => {
                 let block = block.index(blocks);
-                self.caret(block, at.index(self.len(block) + 1));
-                self.run(SPLIT, &Args::new());
+                self.caret(block, self.place(block, *at));
+                self.run(editing::SPLIT_BLOCK, &Args::new());
             }
             Step::Erase { block, from, to } => {
                 let block = block.index(blocks);
-                let len = self.len(block);
-                let (from, to) = (from.index(len + 1), to.index(len + 1));
+                let (from, to) = (self.place(block, *from), self.place(block, *to));
                 self.pick(block, from.min(to), from.max(to));
-                self.run(ERASE, &Args::new());
+                self.run(editing::DELETE_BACKWARD, &Args::new());
+            }
+            Step::Key { block, at, to_block, to, which } => {
+                let block = block.index(blocks);
+                let at = self.place(block, *at);
+                if *which < 4 {
+                    self.caret(block, at);
+                } else {
+                    let to_block = to_block.index(blocks);
+                    self.across((block, at), (to_block, self.place(to_block, *to)));
+                }
+                let name = [editing::DELETE_BACKWARD, editing::DELETE_FORWARD][usize::from(*which % 2)];
+                // An offset inside a character of two units has no caret; the key then does nothing.
+                let _ = self.try_run(name, &Args::new());
             }
             Step::Look { block, from, to, what, value } => {
                 let block = block.index(blocks);
-                let len = self.len(block);
-                let (from, to) = (from.index(len + 1), to.index(len + 1));
+                let (from, to) = (self.place(block, *from), self.place(block, *to));
                 self.pick(block, from.min(to), from.max(to));
                 let value = i64::from(*value);
                 let (name, args) = match what {

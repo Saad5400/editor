@@ -40,6 +40,17 @@ Status: accepted, 2026-11-11. Source: `editor-study/study/02-layout-and-paginati
     before. `plugins/marks` owns bold, italic, underline, strike, font, size and colour as inheriting
     text properties. `plugins/document` owns the root.
 
+11. Finding text on a page is asked of the fragments, like drawing: `Payload::hit` (the place nearest a
+    point), `Payload::caret` (the box of a place) and `Payload::cover` (boxes over a stretch). A place is
+    a node, an offset in UTF-16 units and a side (`Hit`); the side says which of two lines an offset
+    between them belongs to. A click takes the text at its height, then the nearest sideways.
+    `Paginator::pages_of` finds the pages of a node from how far each page looked, not by going through
+    them.
+12. `plugins/editing` owns writing: typing, a line break, erasing in both directions, a new block. It
+    works on any block of text whatever its kind. Erasing backwards takes the last mark of a letter
+    alone and a sign joined from several characters whole; erasing forwards takes a whole sign. Text
+    picked across blocks side by side in one holder goes in one transaction.
+
 ## Enforced by
 
 | Decision | Enforcing artifact |
@@ -53,6 +64,9 @@ Status: accepted, 2026-11-11. Source: `editor-study/study/02-layout-and-paginati
 | 6 | `line_height_and_spacing_move_what_follows`, `an_empty_paragraph_has_one_line_and_a_final_line_break_adds_one` |
 | 7 | `latin_starts_at_the_left_edge_and_arabic_at_the_right`, `a_sheet_that_starts_at_the_right_is_drawn_from_the_right`, `a_sheet_that_starts_at_the_right_puts_the_start_of_every_box_at_the_right` (toy boxes) |
 | 8 | `crates/display/tests/wire.rs`; `the_drawing_of_a_fixed_document_is_fixed` (a digest per page, the same natively and in 32-bit wasm); `underline_and_strike_are_rules_under_and_through_the_text` |
+
+| 11 | `every_place_in_the_text_has_a_caret_and_a_click_there_finds_it`, `carets_stand_where_the_direction_of_the_text_puts_them`, `a_click_beside_the_text_goes_to_the_nearest_text`, `what_is_picked_is_covered_by_boxes_line_by_line`, `text_inside_a_table_is_found_by_its_place_and_by_a_click` (toy table); the random test compares the quick way to a caret with going through every page |
+| 12 | `typing_puts_text_at_the_caret_or_in_place_of_what_is_picked`, `erasing_backwards_takes_a_mark_alone_but_a_joined_sign_whole`, `erasing_forwards_takes_a_whole_sign`, `blocks_are_split_and_joined_at_the_caret`, `what_is_picked_across_blocks_goes_in_one_step`; the random test writes with these commands |
 
 Tests without a path are in `products/clm/tests/pages.rs`. `tools/draw/draw.py` turns the bytes of a page
 into a picture with the font files, for looking at; it is not a gate.
@@ -69,7 +83,8 @@ into a picture with the font files, for looking at; it is not a gate.
 
 ## Not built yet
 
-Hit testing and caret through pages, selection boxes, justification and kashida, tab stops from the
-paragraph, hyphenation, inline objects, lists, headings, real tables, the editing commands (typing,
-erasing, splitting: tests bring their own), a look carried by a caret with nothing selected, selections
-over several blocks, direction per container, a cache of what a page draws, drawing only what changed.
+Moving the caret by keys (by letter, word, line, page), drawing the caret and what is picked, a look
+carried by a caret with nothing selected, text picked across blocks that are not side by side (into or
+out of a table), justification and kashida, tab stops from the paragraph, hyphenation, inline objects,
+lists, headings, real tables, direction per container, a cache of what a page draws, drawing only what
+changed.
