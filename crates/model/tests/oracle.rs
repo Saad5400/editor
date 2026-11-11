@@ -1271,3 +1271,234 @@ fn a_formatting_span_across_cells_follows_row_order() {
     assert_eq!(marked, [false, true, true, false], "b (row 1, column 2) to c (row 2, column 1)");
     assert_eq!(after.parent_of(cell_id(grid, rows[0], cols[0])), Some(grid));
 }
+
+/// What a reader sees: live structure, live text with ids and properties, live ranges by where they resolve.
+fn seen(doc: &Document) -> String {
+    use std::fmt::Write as _;
+    fn walk(node: &Node, depth: usize, out: &mut String) {
+        if !node.is_live() {
+            return;
+        }
+        let _ = write!(out, "{:depth$}{} kind={}", "", node.id(), node.kind().0);
+        for (key, value, _) in node.attrs() {
+            if let Some(value) = value {
+                let _ = write!(out, " {}={value:?}", key.0);
+            }
+        }
+        out.push('\n');
+        match node.body() {
+            Body::Leaf => {}
+            Body::Blocks(children) => children.iter().for_each(|child| walk(child.node(), depth + 1, out)),
+            Body::Grid(grid) => {
+                let live = |lines: Vec<&ed_model::Line>| -> Vec<String> {
+                    lines
+                        .into_iter()
+                        .filter(|line| line.is_live())
+                        .map(|line| line.id().to_string())
+                        .collect()
+                };
+                let _ = writeln!(
+                    out,
+                    "{:depth$} rows {:?} cols {:?}",
+                    "",
+                    live(grid.rows().collect()),
+                    live(grid.cols().collect())
+                );
+                for (id, region) in grid.regions().filter(|(_, region)| region.is_live()) {
+                    let _ = writeln!(
+                        out,
+                        "{:depth$} region {id} {} {} {} {}",
+                        "", region.r1, region.c1, region.r2, region.c2
+                    );
+                }
+                for row in grid.rows().filter(|line| line.is_live()) {
+                    for col in grid.cols().filter(|line| line.is_live()) {
+                        if let Some(cell) = grid.cell(row.id(), col.id()) {
+                            walk(cell, depth + 1, out);
+                        }
+                    }
+                }
+            }
+            Body::Inline(runs) => {
+                for run in runs.iter().filter(|run| run.is_live()) {
+                    let props: Vec<String> =
+                        run.props().iter().map(|(k, v)| format!(" p{}={v:?}", k.raw())).collect();
+                    for (k, c) in run.text().chars().enumerate() {
+                        let _ = writeln!(
+                            out,
+                            "{:depth$} {}:{} {c:?}{}",
+                            "",
+                            run.actor().get(),
+                            run.start() + k as u64,
+                            props.concat()
+                        );
+                    }
+                }
+            }
+        }
+    }
+    let mut out = String::new();
+    walk(doc.root(), 0, &mut out);
+    out
+}
+
+/// Where each live range resolves: container and offset of both ends.
+fn range_places(doc: &Document) -> Vec<(Id, Option<(Id, u64)>, Option<(Id, u64)>, Option<AttrValue>)> {
+    let place = |anchor: &Anchor| doc.anchor_offset(anchor).map(|pos| (pos.container, pos.offset));
+    doc.ranges()
+        .filter(|(_, range)| range.is_live())
+        .map(|(id, range)| (id, place(&range.start), place(&range.end), range.data.clone()))
+        .collect()
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases(300)))]
+
+    #[test]
+    fn purge_changes_nothing_a_reader_can_see(
+        steps in prop::collection::vec(step(), 1..120),
+        later in prop::collection::vec(step(), 0..40),
+        choice in 0..5u64,
+    ) {
+        let root = id(0, 0);
+        let mut doc = Document::new(root, KindId(0));
+        let mut oracle = Oracle::new(root);
+        let mut generator = Gen { counters: BTreeMap::new(), last_typed: BTreeMap::new(), deletes: vec![], history: vec![] };
+        let mut seq = 0u64;
+        for step in &steps {
+            let op = generator.op(&oracle, step);
+            if let Ok((next, _)) = doc.apply_at(&op, seq + 1) {
+                seq += 1;
+                oracle.apply(&op).unwrap();
+                doc = next;
+                generator.history.push(op);
+            }
+        }
+        let horizon = if choice == 0 { seq + 1 } else { seq * choice / 5 };
+        let gone = |stamp: u64| stamp < horizon;
+        let mut purged = doc.purge_before(horizon).unwrap();
+        purged.check().map_err(TestCaseError::fail)?;
+        prop_assert_eq!(seen(&purged), seen(&doc));
+        let after: BTreeMap<Id, _> = range_places(&purged).into_iter().map(|place| (place.0, place)).collect();
+        for place in range_places(&doc) {
+            if let Some(kept) = after.get(&place.0) {
+                prop_assert_eq!(kept, &place, "a surviving range moved");
+            }
+        }
+        prop_assert_eq!(purged.purge_before(horizon).unwrap().dump(), purged.dump(), "purging twice differs from once");
+        let mut dead_left = 0;
+        let mut stack = vec![Arc::clone(purged.root())];
+        while let Some(node) = stack.pop() {
+            match node.body() {
+                Body::Blocks(children) => stack.extend(children.iter().map(|child| Arc::clone(child.node()))),
+                Body::Inline(runs) => {
+                    dead_left +=
+                        runs.iter().filter(|run| !run.is_live() && run.deleted_by().stamps().all(|(_, at)| gone(at))).count();
+                }
+                _ => {}
+            }
+        }
+        prop_assert_eq!(dead_left, 0, "purgeable text was left behind");
+        if choice == 0 {
+            let mut dead = 0;
+            let mut stack = vec![Arc::clone(purged.root())];
+            while let Some(node) = stack.pop() {
+                match node.body() {
+                    Body::Blocks(children) => stack.extend(children.iter().map(|child| Arc::clone(child.node()))),
+                    Body::Inline(runs) => dead += runs.iter().filter(|run| !run.is_live()).count(),
+                    _ => {}
+                }
+            }
+            prop_assert_eq!(dead, 0, "a horizon past every commit must leave no deleted text");
+        }
+        // Later edits still apply to the purged copy and keep it well formed. They are not compared with
+        // the unpurged copy: an edit that lands next to purged content can come out differently, which is
+        // why every replica purges at the same point of the log.
+        for step in &later {
+            let op = generator.op(&oracle, step);
+            let Ok((next, _)) = purged.apply_at(&op, seq + 1) else { continue };
+            seq += 1;
+            next.check().map_err(|e| TestCaseError::fail(format!("{e} after {op:?}")))?;
+            if oracle.clone().apply(&op).is_ok() {
+                oracle.apply(&op).unwrap();
+            }
+            purged = next;
+            generator.history.push(op);
+        }
+    }
+}
+
+fn two_blocks() -> Document {
+    let root = id(0, 0);
+    let text = |id0: Id, block: Id, text: &str| Op::InsertText {
+        id0,
+        at: Anchor::Start(block),
+        text: Arc::from(text),
+        props: TextProps::Inherit,
+    };
+    Document::new(root, KindId(0))
+        .apply_all(&[
+            Op::InsertNode {
+                id: id(0, 1),
+                kind: KindId(1),
+                shape: Shape::Inline,
+                pos: NodePos::FirstIn(root),
+            },
+            text(id(0, 10), id(0, 1), "ab"),
+            Op::InsertNode {
+                id: id(0, 2),
+                kind: KindId(1),
+                shape: Shape::Inline,
+                pos: NodePos::After(id(0, 1)),
+            },
+            text(id(0, 20), id(0, 2), "cd"),
+        ])
+        .unwrap()
+}
+
+fn chars(actor: u64, start: u64, end: u64) -> IdRangeSet {
+    let mut elems = IdRangeSet::new();
+    elems.insert(IdRange { actor: ActorId::new(actor), start, end });
+    elems
+}
+
+#[test]
+fn text_deleted_twice_survives_until_both_deletions_are_old() {
+    let doc = two_blocks()
+        .apply_at(&Op::Delete { op: id(1, 1), elems: chars(0, 10, 11) }, 3)
+        .unwrap()
+        .0
+        .apply_at(&Op::Delete { op: id(2, 1), elems: chars(0, 10, 11) }, 7)
+        .unwrap()
+        .0;
+    let exists = |doc: &Document| doc.container_of(id(0, 10)).is_some();
+    assert!(exists(&doc.purge_before(3).unwrap()), "nothing is older than commit 3");
+    assert!(exists(&doc.purge_before(7).unwrap()), "the second deletion is not older than commit 7");
+    assert!(!exists(&doc.purge_before(8).unwrap()), "both deletions are older than commit 8");
+    let kept = doc.purge_before(7).unwrap();
+    let back = kept.apply(&Op::Restore { op: id(2, 1), elems: chars(0, 10, 11) }).unwrap().0;
+    assert_eq!(seen(&back), seen(&kept), "still deleted by the first operation");
+}
+
+#[test]
+fn a_merged_block_still_forwards_after_its_join_character_is_purged() {
+    let merged = two_blocks().apply_at(&Op::Merge { op: id(1, 1), right: id(0, 2) }, 5).unwrap().0;
+    assert_eq!(
+        merged.node(id(0, 2)).unwrap().merged().unwrap().boundary,
+        Anchor::Elem(id(0, 20), Side::Before)
+    );
+    let cut = merged.apply_at(&Op::Delete { op: id(1, 2), elems: chars(0, 20, 21) }, 2).unwrap().0;
+    let purged = cut.purge_before(3).unwrap();
+    purged.check().unwrap();
+    assert!(purged.contains_node(id(0, 2)), "the merge itself is newer than the horizon");
+    let typed = Op::InsertText {
+        id0: id(3, 1),
+        at: Anchor::Start(id(0, 2)),
+        text: Arc::from("X"),
+        props: TextProps::Inherit,
+    };
+    let after = purged.apply(&typed).unwrap().0;
+    let Body::Inline(runs) = after.node(id(0, 1)).unwrap().body().clone() else { panic!("a text block") };
+    let text: String = runs.iter().filter(|run| run.is_live()).map(ed_model::TextRun::text).collect();
+    assert_eq!(text, "abXd");
+}

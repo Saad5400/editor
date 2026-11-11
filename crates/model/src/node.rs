@@ -14,6 +14,8 @@ pub struct MergeRecord {
     pub op: OpId,
     pub into: NodeId,
     pub boundary: Anchor,
+    /// The commit number the merge was applied at.
+    pub seq: u64,
 }
 
 pub(crate) type Attrs = Arc<BTreeMap<AttrKey, (Option<AttrValue>, OpId)>>;

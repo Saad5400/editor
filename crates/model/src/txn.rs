@@ -28,6 +28,10 @@ pub enum CommitBody {
         reason: Fail,
         op_index: usize,
     },
+    /// Every replica drops the deleted content whose deletions were all committed before `horizon`.
+    Purge {
+        horizon: u64,
+    },
 }
 
 /// One entry of the server-ordered log.
@@ -62,13 +66,19 @@ impl fmt::Debug for dyn Policy {
 
 impl Document {
     /// Apply a transaction atomically under `policy`; on refusal, the reason and the index of the operation.
-    pub fn apply_txn(&self, actor: ActorId, ops: &[Op], policy: &dyn Policy) -> Result<Self, (Fail, usize)> {
+    pub fn apply_txn(
+        &self,
+        actor: ActorId,
+        ops: &[Op],
+        policy: &dyn Policy,
+        seq: u64,
+    ) -> Result<Self, (Fail, usize)> {
         let mut next = self.clone();
         for (index, op) in ops.iter().enumerate() {
             if !policy.allows(actor, op, &next) {
                 return Err((Fail::Denied, index));
             }
-            next = next.apply(op).map_err(|fail| (fail, index))?.0;
+            next = next.apply_at(op, seq).map_err(|fail| (fail, index))?.0;
         }
         Ok(next)
     }

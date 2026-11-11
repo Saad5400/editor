@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use ed_base::ActorId;
-use ed_model::{Commit, CommitBody, Document, Fail, Op, Policy, Txn};
+use ed_model::{Commit, CommitBody, Document, Fail, Op, Policy, Txn, UNSEQUENCED};
 
 #[derive(Clone, Debug)]
 struct Pending {
@@ -81,7 +81,7 @@ impl Replica {
     /// Apply a local transaction to the view and queue it. The returned transaction is what to send.
     pub fn local(&mut self, ops: Vec<Op>) -> Result<Txn, (Fail, usize)> {
         let ops: Arc<[Op]> = ops.into();
-        self.view = self.view.apply_txn(self.actor, &ops, &*self.policy)?;
+        self.view = self.view.apply_txn(self.actor, &ops, &*self.policy, UNSEQUENCED)?;
         let txn = Txn { actor: self.actor, id: self.next_txn, base_seq: self.seq, ops };
         self.next_txn = self.next_txn.saturating_add(1);
         self.pending.push_back(Pending { txn: txn.clone(), predicted: true });
@@ -92,7 +92,7 @@ impl Replica {
     fn replay(&mut self) {
         let mut view = self.confirmed.clone();
         for pending in &mut self.pending {
-            match view.apply_txn(self.actor, &pending.txn.ops, &*self.policy) {
+            match view.apply_txn(self.actor, &pending.txn.ops, &*self.policy, UNSEQUENCED) {
                 Ok(next) => {
                     view = next;
                     pending.predicted = true;
@@ -108,7 +108,7 @@ impl Replica {
     pub fn replayed_view(&self) -> Document {
         let mut view = self.confirmed.clone();
         for pending in &self.pending {
-            if let Ok(next) = view.apply_txn(self.actor, &pending.txn.ops, &*self.policy) {
+            if let Ok(next) = view.apply_txn(self.actor, &pending.txn.ops, &*self.policy, UNSEQUENCED) {
                 view = next;
             }
         }
@@ -138,11 +138,18 @@ impl Replica {
                 CommitBody::Ops(ops) => {
                     self.confirmed = self
                         .confirmed
-                        .apply_all(ops)
+                        .apply_all_at(ops, commit.seq)
                         .map_err(|_| ReplicaError::Diverged { seq: commit.seq })?;
                     true
                 }
                 CommitBody::Refused { .. } => false,
+                CommitBody::Purge { horizon } => {
+                    self.confirmed = self
+                        .confirmed
+                        .purge_before(*horizon)
+                        .map_err(|_| ReplicaError::Diverged { seq: commit.seq })?;
+                    true
+                }
             };
             self.seq = commit.seq;
             if own {

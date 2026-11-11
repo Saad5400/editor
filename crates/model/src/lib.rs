@@ -5,6 +5,7 @@ mod grid;
 mod node;
 mod op;
 pub mod pmap;
+mod purge;
 pub mod seq;
 mod text;
 mod txn;
@@ -14,7 +15,7 @@ pub use doc::{Document, Range, Slot};
 pub use grid::{GridBody, Line, Region, cell_child_id, cell_id};
 pub use node::{Body, Child, MergeRecord, Node};
 pub use op::{AnchorPos, Op, PropEdit};
-pub use text::{DelSet, RUN_CAP, TextRun};
+pub use text::{DelSet, RUN_CAP, TextRun, UNSEQUENCED};
 pub use txn::{AllowAll, Commit, CommitBody, Policy, Txn};
 pub use types::{
     Anchor, AttrKey, AttrValue, Axis, Fail, KindId, LineId, NodeId, NodePos, OpId, Outcome, PropChange,

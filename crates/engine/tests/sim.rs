@@ -231,7 +231,10 @@ fn edit(client: &mut Client, step: &Step) -> Vec<Op> {
         }
         8 => {
             let grid_shape = Shape::Grid { cell: KindId(5), child: KindId(1) };
-            let existing = (!seen.grids.is_empty()).then(|| &seen.grids[step.a.index(seen.grids.len())]);
+            // A purge can leave a grid with no lines at all; only grids with both kinds are edited.
+            let usable: Vec<&(Id, Vec<Id>, Vec<Id>)> =
+                seen.grids.iter().filter(|(_, rows, cols)| !rows.is_empty() && !cols.is_empty()).collect();
+            let existing = (!usable.is_empty()).then(|| usable[step.a.index(usable.len())]);
             match existing {
                 Some((grid, rows, cols)) if !step.flag => {
                     let (axis, lines) =
@@ -403,10 +406,25 @@ proptest! {
         let mut clients: Vec<Client> = (1..=3u64).map(|actor| Client::new(actor, &base)).collect();
         let mut refused = 0u32;
         let mut had_refusal = [false; 3];
+        let mut purges = 0u32;
         for step in &steps {
             let client = &mut clients[step.client];
             match step.what {
                 0..=19 => client.act(step)?,
+                25 if step.flag && step.c.index(3) == 0 => {
+                    // Purge as far as every client has already received, as the horizon rule requires.
+                    let horizon = clients.iter().map(|client| client.received as u64).min().unwrap_or(0);
+                    let before = server.state().clone();
+                    if server.purge(horizon).is_some() {
+                        purges += 1;
+                        // Ranges on purged text are re-anchored, so compare everything but the range lines.
+                        let content = |doc: &Document| -> String {
+                            shown_doc(doc).lines().filter(|line| !line.starts_with("range ")).collect()
+                        };
+                        prop_assert_eq!(content(server.state()), content(&before), "a purge changed what is shown");
+                        server.state().check().map_err(TestCaseError::fail)?;
+                    }
+                }
                 20..=25 => {
                     if let Some(txn) = client.outbox.pop_front() {
                         let state = server.state().clone();
@@ -415,7 +433,8 @@ proptest! {
                             // Two people merging overlapping cells at once is the one honest edit the
                             // server refuses; what was built on the refused edit then fails with it.
                             let regions = txn.ops.iter().any(|op| matches!(op, Op::SetRegion { .. } | Op::Restore { .. }));
-                            let follows = *reason == Fail::Dependency && had_refusal[step.client];
+                            // After a purge, an edit made before it may name content that is gone.
+                            let follows = *reason == Fail::Dependency && (had_refusal[step.client] || purges > 0);
                             if !regions && !follows {
                                 refused += 1;
                             }

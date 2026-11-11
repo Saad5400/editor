@@ -16,10 +16,11 @@ Updated 2026-11-11. Stage numbers are those of the methodology.
 | §3.9–3.10 client replica, echo rule | built. Missing: derived change set, offline queue, `Reset` | `replicas_converge`, 8 planted bugs caught |
 | §3.11 undo and redo by id | built in `ed-engine::Session` (moves to a history plugin once `ed-api` exists). Missing: grouping, IME, undo floor, selection, purge fallback | `undo_everything_then_redo_everything` and targeted tests, 14 of 15 planted bugs caught (the survivor only skips a redundant write) |
 | §3.13 anchored ranges | built: `PutRange`, `SetRangeData`, delete and restore by id, undo. Ends must be character anchors. Missing: the derived cache of resolved positions, per-kind policy for collapsed ranges | oracle test, `an_id_names_one_thing_only`, `two_changes_to_a_comment_undo_one_at_a_time`, 8 planted bugs caught |
-| §3.12 suggestions, §3.14 compaction, §3.15 history, §3.16 locks | not started | — |
+| §3.14 purge of old deleted content | built: every deletion and merge is stamped with its commit number; `Purge { horizon }` is a log entry every replica applies. Ranges on purged text move to the nearest survivor and are marked detached. Missing: snapshots, durable log, `Reset` for clients behind the horizon, undo of something already purged (it is skipped), region corners block purging of their lines | `purge_changes_nothing_a_reader_can_see`, three targeted tests, purges inside `replicas_converge`; 15 of 16 planted bugs caught (the survivor is a tie rule with no visible effect yet) |
+| §3.12 suggestions, §3.15 history, §3.16 locks | not started | — |
 
 Invariants of §4 that hold under test today: 1, 2, 3, 5 (through the reference model), 6 (within one container), 8, 9, 10, 12, 13, 14, 17,
-18, 19, 20, 21, 22, 23, 24, 25 (two cases), 26.
+18, 19, 20, 21, 22, 23, 24, 25 (two cases), 26, 33 (in the corrected form below).
 
 ## Measured
 
@@ -63,6 +64,14 @@ pessimistic), one machine, informational:
 - An honest client can be refused: two people merging overlapping cells at once. The second merge is refused
   and anything built on it fails with it. The shell must tell that user; the study's "no refusals for honest
   clients" does not hold for regions.
+
+- **Purge cannot be a server-only step.** The study has the server purge at snapshot time while connected
+  clients keep their tombstones. An edit that lands next to purged content (for example an insert at the start
+  of a merged-away block) then comes out differently on the server and on those clients. Purge is now an entry
+  in the log, applied by every replica at the same point, and what is purgeable is decided from commit numbers
+  stored in the state. Invariant 33 as written ("purging does not change the outcome of any later transaction")
+  is false; what holds is: purging changes nothing visible, moves no surviving anchor, and all replicas agree.
+- A block merged into a block that is purged has to be purged with it, whatever the age of the merge.
 
 ## Stage 0 — still open
 

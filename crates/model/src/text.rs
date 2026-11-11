@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use ed_base::{ActorId, ElemId, OrderKey};
@@ -9,9 +9,12 @@ use crate::types::{OpId, PropChange, Props};
 /// Longest run that typing extends in place, in characters.
 pub const RUN_CAP: u64 = 256;
 
-/// The operations that deleted an element. Empty means live.
+/// The stamp of a deletion that is not in the log yet.
+pub const UNSEQUENCED: u64 = u64::MAX;
+
+/// The operations that deleted an element, each with the commit number it was applied at. Empty means live.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub struct DelSet(Option<Arc<BTreeSet<OpId>>>);
+pub struct DelSet(Option<Arc<BTreeMap<OpId, u64>>>);
 
 impl DelSet {
     pub fn is_empty(&self) -> bool {
@@ -19,12 +22,17 @@ impl DelSet {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = OpId> + '_ {
-        self.0.iter().flat_map(|set| set.iter().copied())
+        self.0.iter().flat_map(|set| set.keys().copied())
     }
 
-    pub(crate) fn with(&self, op: OpId) -> Self {
+    /// Each deleting operation with its commit number.
+    pub fn stamps(&self) -> impl Iterator<Item = (OpId, u64)> + '_ {
+        self.0.iter().flat_map(|set| set.iter().map(|(op, seq)| (*op, *seq)))
+    }
+
+    pub(crate) fn with(&self, op: OpId, seq: u64) -> Self {
         let mut set = self.0.as_deref().cloned().unwrap_or_default();
-        set.insert(op);
+        set.insert(op, seq);
         Self(Some(Arc::new(set)))
     }
 

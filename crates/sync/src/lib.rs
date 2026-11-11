@@ -36,19 +36,31 @@ impl Sequencer {
         self.log.get(from..).unwrap_or(&[])
     }
 
+    /// Drop deleted content whose deletions were all committed before `horizon`, as a log entry every
+    /// replica applies. `None` if the state could not be purged, which leaves it untouched.
+    pub fn purge(&mut self, horizon: u64) -> Option<Commit> {
+        let purged = self.state.purge_before(horizon).ok()?;
+        self.state = purged;
+        let seq = self.seq().saturating_add(1);
+        let commit = Commit { seq, actor: ActorId::new(0), txn: 0, body: CommitBody::Purge { horizon } };
+        self.log.push(commit.clone());
+        Some(commit)
+    }
+
     /// Commit a transaction whole, or record its refusal. Resubmitting returns the original commit.
     pub fn submit(&mut self, txn: &Txn) -> Commit {
         if let Some(commit) = self.by_txn.get(&(txn.actor, txn.id)).and_then(|index| self.log.get(*index)) {
             return commit.clone();
         }
-        let body = match self.state.apply_txn(txn.actor, &txn.ops, &*self.policy) {
+        let seq = self.seq().saturating_add(1);
+        let body = match self.state.apply_txn(txn.actor, &txn.ops, &*self.policy, seq) {
             Ok(next) => {
                 self.state = next;
                 CommitBody::Ops(Arc::clone(&txn.ops))
             }
             Err((reason, op_index)) => CommitBody::Refused { reason, op_index },
         };
-        let commit = Commit { seq: self.seq().saturating_add(1), actor: txn.actor, txn: txn.id, body };
+        let commit = Commit { seq, actor: txn.actor, txn: txn.id, body };
         self.by_txn.insert((txn.actor, txn.id), self.log.len());
         self.log.push(commit.clone());
         commit

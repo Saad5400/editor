@@ -9,7 +9,7 @@ use crate::doc::{Document, LineLoc, NodeLoc, Range, RunLoc};
 use crate::grid::{GridBody, Line, Region, cell_child_id, cell_id, overlaps};
 use crate::node::{Body, Child, MergeRecord, Node, child_index, run_index};
 use crate::seq::{Bias, Seq};
-use crate::text::{DelSet, RUN_CAP, TextRun, VisibleUtf16};
+use crate::text::{DelSet, RUN_CAP, TextRun, UNSEQUENCED, VisibleUtf16};
 use crate::types::{
     Anchor, AttrKey, AttrValue, Axis, Fail, KindId, LineId, NodeId, NodePos, OpId, Outcome, PropChange,
     Props, RangeId, RangeKind, RegionId, Shape, Side, TextProps,
@@ -175,7 +175,25 @@ fn with_runs(node: &Node, runs: Seq<TextRun>) -> Node {
 impl Document {
     /// The document after `op`, or the reason it was refused. `self` is never changed.
     pub fn apply(&self, op: &Op) -> Result<(Self, Outcome), Fail> {
-        self.apply_recording(op).map(|(next, outcome, _)| (next, outcome))
+        self.apply_at(op, UNSEQUENCED)
+    }
+
+    /// Apply `op` as part of commit number `seq`, which stamps what it deletes.
+    pub fn apply_at(&self, op: &Op, seq: u64) -> Result<(Self, Outcome), Fail> {
+        let mut stamped = self.clone();
+        stamped.now = seq;
+        let (mut next, outcome, _) = stamped.apply_recording(op)?;
+        next.now = UNSEQUENCED;
+        Ok((next, outcome))
+    }
+
+    /// All of `ops` or none of them, as commit number `seq`.
+    pub fn apply_all_at(&self, ops: &[Op], seq: u64) -> Result<Self, Fail> {
+        let mut next = self.clone();
+        for op in ops {
+            next = next.apply_at(op, seq)?.0;
+        }
+        Ok(next)
     }
 
     /// Like [`Document::apply`], and also reports every run whose properties changed, with what they were.
@@ -539,7 +557,8 @@ impl Document {
             };
             self.locate_char(elem).ok_or(Fail::Dependency)?;
         }
-        let range = Range { kind, start, end, data, data_writer: id, del: DelSet::default() };
+        let range =
+            Range { kind, start, end, data, data_writer: id, detached: false, del: DelSet::default() };
         self.ranges = self.ranges.insert(id, range);
         Ok(Outcome::Applied)
     }
@@ -588,7 +607,8 @@ impl Document {
         if nodes.contains(&self.root.id) || nodes.iter().any(is_cell) {
             return Err(Fail::Invalid);
         }
-        let change = |set: &DelSet| if deleted { set.with(op) } else { set.without(op) };
+        let now = self.now;
+        let change = |set: &DelSet| if deleted { set.with(op, now) } else { set.without(op) };
         let change_run = |run: &TextRun| run.with_del(change(&run.del));
         for range in elems.iter() {
             self.mark_chars(range, &mut |run| change_run(run))?;
@@ -1025,7 +1045,7 @@ impl Document {
         }
         let joined = left_runs.concat(&moved.into_iter().collect());
         self.replace(left.id, with_runs(&left, joined))?;
-        let record = MergeRecord { op, into: left.id, boundary };
+        let record = MergeRecord { op, into: left.id, boundary, seq: self.now };
         self.replace(
             right,
             Node { merged: Some(record), body: Body::Inline(Seq::new()), ..(*right_node).clone() },

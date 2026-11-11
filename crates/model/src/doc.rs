@@ -7,7 +7,7 @@ use crate::grid::{Extent, GridBody, Region};
 use crate::node::{Body, Child, Node, child_index};
 use crate::pmap::PMap;
 use crate::seq::Seq;
-use crate::text::DelSet;
+use crate::text::{DelSet, UNSEQUENCED};
 use crate::types::{
     Anchor, AttrValue, Axis, Fail, KindId, LineId, NodeId, OpId, RangeId, RangeKind, RegionId,
 };
@@ -73,6 +73,8 @@ pub struct Range {
     pub data: Option<AttrValue>,
     /// The operation that last wrote `data`.
     pub data_writer: OpId,
+    /// True once an end was moved off purged text onto its nearest survivor.
+    pub detached: bool,
     pub(crate) del: DelSet,
 }
 
@@ -110,6 +112,8 @@ pub struct Document {
     pub(crate) lines: PMap<LineId, LineLoc>,
     /// Every grid region and the grid that holds it.
     pub(crate) regions: PMap<RegionId, NodeId>,
+    /// The commit number being applied; stamps deletions and merges. Not part of the state.
+    pub(crate) now: u64,
 }
 
 impl Document {
@@ -132,6 +136,7 @@ impl Document {
             ranges: PMap::new(),
             lines: PMap::new(),
             regions: PMap::new(),
+            now: UNSEQUENCED,
         }
     }
 
@@ -312,7 +317,7 @@ impl Document {
                 let _ = write!(out, " del={op}");
             }
             if let Some(merge) = &node.merged {
-                let _ = write!(out, " merged={merge:?}");
+                let _ = write!(out, " merged={}>{}@{:?}", merge.op, merge.into, merge.boundary);
             }
             for (key, (value, writer)) in node.attrs.iter() {
                 let _ = write!(out, " {}={value:?}@{writer}", key.0);
@@ -373,7 +378,7 @@ impl Document {
         }
         for (id, range) in self.ranges.iter() {
             let _ = write!(out, "range {id} kind={} {:?}..{:?}", range.kind.0, range.start, range.end);
-            let _ = write!(out, " data={:?}@{}", range.data, range.data_writer);
+            let _ = write!(out, " data={:?}@{} detached={}", range.data, range.data_writer, range.detached);
             for op in range.del.iter() {
                 let _ = write!(out, " del={op}");
             }
