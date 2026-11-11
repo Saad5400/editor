@@ -401,7 +401,7 @@ impl Writer {
                 "clauseBody" => self.blocks(place, node.get("content"), base)?,
                 "bulletList" | "orderedList" => self.list(place, node, 0, base)?,
                 // A cell holds no table: a table met inside one is written as the blocks of its cells.
-                "table" | "tableRow" if self.in_cell => {
+                "table" | "tableRow" | "parallelRow" if self.in_cell => {
                     self.left_out("a table inside a table (written as the blocks of its cells)");
                     let table = serde_json::json!({ "type": "table", "content": [node] });
                     let inner = if kind == "table" { node } else { &table };
@@ -409,11 +409,39 @@ impl Writer {
                         self.blocks(place, cell.get("content"), base)?;
                     }
                 }
-                "table" => self.table(place, node)?,
+                "table" => {
+                    self.table(place, node)?;
+                }
                 // A row that stands outside any table is a table of one row.
                 "tableRow" => {
                     let table = serde_json::json!({ "type": "table", "content": [node] });
                     self.table(place, &table)?;
+                }
+                // Text set side by side, as a contract in two languages is: a table without lines, or
+                // with one line between its columns. Rows that follow one another are one table.
+                "parallelRow" => {
+                    let run: Vec<&Value> = nodes
+                        .iter()
+                        .skip(at.saturating_sub(1))
+                        .take_while(|node| kind_of(node) == "parallelRow")
+                        .collect();
+                    at = at.saturating_add(run.len()).saturating_sub(1);
+                    let divided = run.iter().any(|row| {
+                        row.get("attrs").and_then(|attrs| attrs.get("divider")).and_then(Value::as_bool)
+                            == Some(true)
+                    });
+                    let rows: Vec<Value> = run
+                        .iter()
+                        .map(|row| {
+                            let cells = row.get("content").cloned().unwrap_or(Value::Array(Vec::new()));
+                            serde_json::json!({ "type": "tableRow", "content": cells })
+                        })
+                        .collect();
+                    let table = serde_json::json!({ "type": "table", "content": rows });
+                    if let Some(grid) = self.table(place, &table)? {
+                        let lines = if divided { table::LINES_BETWEEN } else { table::NO_LINES };
+                        self.set(grid, table::LINES, word(lines))?;
+                    }
                 }
                 "image" => {
                     let id = self.block(place, paragraph::NODE, base)?;
@@ -609,12 +637,13 @@ impl Writer {
         Ok(())
     }
 
-    fn table(&mut self, place: &mut Place, node: &Value) -> Result<(), ImportError> {
-        let rows = rows_of(node);
-        let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
+    fn table(&mut self, place: &mut Place, node: &Value) -> Result<Option<NodeId>, ImportError> {
+        let old_rows = rows_of(node);
+        let rows = placed(&old_rows);
+        let cols = rows.iter().flatten().map(|cell| cell.col.saturating_add(cell.over)).max().unwrap_or(0);
         if rows.is_empty() || cols == 0 {
             self.left_out("node table (without cells)");
-            return Ok(());
+            return Ok(None);
         }
         let grid = self.fresh(1)?;
         let pos = place.after.map_or(NodePos::FirstIn(place.holder), NodePos::After);
@@ -637,25 +666,59 @@ impl Writer {
             }
         }
         let [row_ids, col_ids] = lines;
-        for (old, row_id) in rows.iter().zip(&row_ids) {
-            for (at, col_id) in col_ids.iter().enumerate() {
+        for row_id in &row_ids {
+            for col_id in &col_ids {
                 self.apply(&Op::Materialise { grid, row: *row_id, col: *col_id })?;
-                let Some(cell) = old.get(at) else {
-                    continue;
-                };
-                let spans =
-                    |name: &str| cell.get("attrs").and_then(|attrs| attrs.get(name)).and_then(Value::as_u64);
-                if spans("colspan").unwrap_or(1) > 1 || spans("rowspan").unwrap_or(1) > 1 {
-                    self.left_out("merged cells (each is written as one cell)");
+            }
+        }
+        // A cell that lay over several places is one merged cell; the cells it lies over are there,
+        // and say that they are not shown.
+        for (row, cell) in
+            rows.iter().enumerate().flat_map(|(row, cells)| cells.iter().map(move |cell| (row, cell)))
+        {
+            if cell.over == 1 && cell.down == 1 {
+                continue;
+            }
+            let (last_row, last_col) = (
+                row.saturating_add(cell.down).saturating_sub(1),
+                cell.col.saturating_add(cell.over).saturating_sub(1),
+            );
+            let corners =
+                (row_ids.get(row), col_ids.get(cell.col), row_ids.get(last_row), col_ids.get(last_col));
+            let (Some(r1), Some(c1), Some(r2), Some(c2)) = corners else { continue };
+            let id = self.fresh(1)?;
+            self.apply(&Op::SetRegion { id, grid, r1: *r1, c1: *c1, r2: *r2, c2: *c2 })?;
+            for (under_row, under_row_id) in row_ids.iter().enumerate().skip(row).take(cell.down) {
+                for (under_col, under_col_id) in col_ids.iter().enumerate().skip(cell.col).take(cell.over) {
+                    if (under_row, under_col) != (row, cell.col) {
+                        let under = cell_id(grid, *under_row_id, *under_col_id);
+                        self.set(under, ed_api::HIDDEN, AttrValue::Bool(true))?;
+                    }
+                }
+            }
+        }
+        // Which columns have said how wide they are: the first cell that says so speaks for its column.
+        let mut said = vec![false; cols];
+        for (old, row_id) in rows.iter().zip(&row_ids) {
+            for cell in old {
+                let Some(col_id) = col_ids.get(cell.col) else { continue };
+                let holder = cell_id(grid, *row_id, *col_id);
+                for (under, under_id) in col_ids.iter().enumerate().skip(cell.col).take(cell.over) {
+                    let width = cell.widths.get(under.saturating_sub(cell.col)).copied().flatten();
+                    if let (Some(width), Some(false)) = (width, said.get(under)) {
+                        self.set(cell_id(grid, *row_id, *under_id), table::WIDTH, length(width))?;
+                        if let Some(said) = said.get_mut(under) {
+                            *said = true;
+                        }
+                    }
                 }
                 // The cell's first block is there already; what the old cell held is written after it
                 // and the empty block taken away.
-                let holder = cell_id(grid, *row_id, *col_id);
                 let first = cell_child_id(grid, *row_id, *col_id);
                 let mut inside = Place { holder, after: Some(first) };
                 let before = self.report.blocks;
                 self.in_cell = true;
-                let written = self.blocks(&mut inside, cell.get("content"), &Setting::default());
+                let written = self.blocks(&mut inside, cell.old.get("content"), &Setting::default());
                 self.in_cell = false;
                 written?;
                 if self.report.blocks > before {
@@ -666,8 +729,62 @@ impl Writer {
                 }
             }
         }
-        Ok(())
+        Ok(Some(grid))
     }
+}
+
+/// An old cell and where it stands in the new table.
+struct Cell<'a> {
+    old: &'a Value,
+    /// The column it starts in, and how many columns and rows it lies over.
+    col: usize,
+    over: usize,
+    down: usize,
+    /// How wide each column under it is, where the old cell said.
+    widths: Vec<Option<Au>>,
+}
+
+/// Where each old cell stands. The old editor wrote a cell that lay over several columns or rows once,
+/// and nothing for the places it lay over: the cells after it stand further along, and the cells of the
+/// rows below skip the columns it reached down into. No cell lies over a place another lies over, and
+/// none reaches below the last row.
+fn placed(rows: &[Vec<Value>]) -> Vec<Vec<Cell<'_>>> {
+    // For each column, how many rows from the current one on a cell from above still lies over.
+    let mut taken: Vec<usize> = Vec::new();
+    let mut all = Vec::new();
+    for (at, row) in rows.iter().enumerate() {
+        let mut cells = Vec::new();
+        let mut col = 0usize;
+        for old in row {
+            while taken.get(col).is_some_and(|rows| *rows > 0) {
+                col = col.saturating_add(1);
+            }
+            let attrs = old.get("attrs");
+            let count = |name: &str, most: u64| {
+                let said = attrs.and_then(|attrs| attrs.get(name)).and_then(Value::as_u64).unwrap_or(1);
+                usize::try_from(said.clamp(1, most)).unwrap_or(1)
+            };
+            // Over as many columns as it says, as far as no cell from above is in the way.
+            let free = (col..).take_while(|col| taken.get(*col).is_none_or(|rows| *rows == 0));
+            let over = free.take(count("colspan", 64)).count().max(1);
+            let down = count("rowspan", 1000).min(rows.len().saturating_sub(at));
+            let said = attrs.and_then(|attrs| attrs.get("colwidth")).and_then(Value::as_array);
+            let widths = (0..over).map(|at| pixels(said.and_then(|said| said.get(at)))).collect();
+            cells.push(Cell { old, col, over, down, widths });
+            if taken.len() < col.saturating_add(over) {
+                taken.resize(col.saturating_add(over), 0);
+            }
+            for rows in taken.iter_mut().skip(col).take(over) {
+                *rows = down;
+            }
+            col = col.saturating_add(over);
+        }
+        for rows in &mut taken {
+            *rows = rows.saturating_sub(1);
+        }
+        all.push(cells);
+    }
+    all
 }
 
 fn kind_of(node: &Value) -> &str {
@@ -680,7 +797,7 @@ fn is_inline(kind: &str) -> bool {
 }
 
 fn is_cell(kind: &str) -> bool {
-    matches!(kind, "tableCell" | "tableHeader")
+    matches!(kind, "tableCell" | "tableHeader" | "parallelCell")
 }
 
 /// The rows of an old table, each a list of cells, whatever the table really held: what stands where a
@@ -691,7 +808,7 @@ fn rows_of(table: &Value) -> Vec<Vec<Value>> {
     let cell = |content: Vec<Value>| serde_json::json!({ "type": "tableCell", "content": content });
     let mut rows = Vec::new();
     for child in children(table) {
-        if kind_of(&child) != "tableRow" {
+        if !matches!(kind_of(&child), "tableRow" | "parallelRow") {
             rows.push(vec![cell(vec![child])]);
             continue;
         }

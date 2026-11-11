@@ -6,14 +6,18 @@ use std::sync::Arc;
 
 use ed_api::base::{Au, IdRangeSet};
 use ed_api::layout::{Flow, Model};
-use ed_api::model::{Axis, Body, Document, LineId, Node, NodeId, NodePos, Op, cell_child_id};
+use ed_api::model::{
+    AttrKey, AttrValue, Axis, Body, Document, LineId, Node, NodeId, NodePos, Op, RegionId, TextProps,
+    cell_child_id,
+};
 use ed_api::{
-    Applied, Args, CommandError, Content, Name, NodeSpec, Plugin, RegisterError, Registrar, Tx, kind_id,
+    Applied, Args, AttrSpec, CommandError, Content, HIDDEN, Name, NodeSpec, Plugin, RegisterError, Registrar,
+    Scope, Touched, Tx, ValueType, attr_key, is_hidden, kind_id,
 };
 use ed_plugin_editing as editing;
 use ed_plugin_paragraph as paragraph;
 
-pub use layout::{PAD, PAD_V, RULE, Ruled, TableLayout};
+pub use layout::{Lines, PAD, PAD_V, RULE, Ruled, TableLayout};
 
 pub const ID: &str = "table";
 pub const NODE: &str = "table";
@@ -28,6 +32,26 @@ pub const ADD_COLUMN: &str = "add-column";
 pub const DELETE_ROW: &str = "delete-row";
 pub const DELETE_COLUMN: &str = "delete-column";
 pub const DELETE_TABLE: &str = "delete-table";
+/// Make one cell of the cells that what is picked reaches from and to, across and down; what the
+/// others held goes into it.
+pub const MERGE_CELLS: &str = "merge-cells";
+/// Make the caret's merged cell the cells it lay over again.
+pub const SPLIT_CELL: &str = "split-cell";
+/// Give the caret's column a `width` in 1/64 point; without one it shares the room that is left.
+pub const SET_COLUMN_WIDTH: &str = "set-column-width";
+
+/// Say which lines the caret's table is drawn with: `value` is `none`, `between` (only the lines down
+/// between its columns) or nothing for all of them.
+pub const SET_TABLE_LINES: &str = "set-table-lines";
+/// On a table: `none` or `between`; a table that says nothing is drawn with all its lines.
+pub const LINES: &str = "table-lines";
+pub const NO_LINES: &str = "none";
+pub const LINES_BETWEEN: &str = "between";
+/// On a cell: how wide its column is, in 1/64 point.
+pub const WIDTH: &str = "cell-width";
+/// No column is narrower than this, or said to be wider than the second.
+pub const NARROWEST: Au = Au::points(10);
+const WIDTHS: (i64, i64) = (10 * 64, 2000 * 64);
 
 /// The most rows and columns a new table is made with.
 pub const MOST: (i64, i64) = (100, 20);
@@ -39,6 +63,15 @@ pub fn plugin() -> Arc<dyn Plugin> {
     Arc::new(Table)
 }
 
+/// Which lines a table says it is drawn with; whatever else is stored counts as all of them.
+pub(crate) fn lines_of(node: &Node) -> Lines {
+    match node.attr(key(LINES)) {
+        Some(AttrValue::Str(said)) if &**said == NO_LINES => Lines::None,
+        Some(AttrValue::Str(said)) if &**said == LINES_BETWEEN => Lines::Between,
+        _ => Lines::All,
+    }
+}
+
 /// The shown rows and columns of a table, in order.
 pub(crate) fn lines(node: &Node) -> (Vec<LineId>, Vec<LineId>) {
     let Body::Grid(grid) = node.body() else {
@@ -48,6 +81,104 @@ pub(crate) fn lines(node: &Node) -> (Vec<LineId>, Vec<LineId>) {
         grid.lines(axis).iter().filter(|line| line.is_live()).map(ed_api::model::Line::id).collect()
     };
     (live(Axis::Row), live(Axis::Col))
+}
+
+fn key(name: &str) -> AttrKey {
+    attr_key(&Name::new(name))
+}
+
+/// What stands at a place of a table: the cell that lies there. `row` and `col` are where that cell
+/// starts, `rows` and `cols` how many shown rows and columns it lies over; a cell by itself starts at
+/// its own place and lies over one of each.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Slot {
+    pub(crate) row: usize,
+    pub(crate) col: usize,
+    pub(crate) rows: usize,
+    pub(crate) cols: usize,
+}
+
+/// The shown lines of an axis that lie between two lines, those two included, as places among the
+/// shown ones. The two may be in either order and need not be shown themselves.
+fn between(all: &[LineId], shown: &[LineId], a: LineId, b: LineId) -> Vec<usize> {
+    let at = |line: LineId| all.iter().position(|found| *found == line);
+    let (Some(a), Some(b)) = (at(a), at(b)) else {
+        return Vec::new();
+    };
+    let inside = all.iter().skip(a.min(b)).take(a.abs_diff(b).saturating_add(1));
+    inside.filter_map(|line| shown.iter().position(|found| found == line)).collect()
+}
+
+/// The merged cells of a table that are shown: each one's name, and the shown rows and columns it
+/// lies over.
+fn regions(node: &Node, rows: &[LineId], cols: &[LineId]) -> Vec<(RegionId, Vec<usize>, Vec<usize>)> {
+    let Body::Grid(grid) = node.body() else {
+        return Vec::new();
+    };
+    let all = |axis: Axis| -> Vec<LineId> { grid.lines(axis).iter().map(ed_api::model::Line::id).collect() };
+    let (all_rows, all_cols) = (all(Axis::Row), all(Axis::Col));
+    let mut found = Vec::new();
+    for (id, region) in grid.regions().filter(|(_, region)| region.is_live()) {
+        let over_rows = between(&all_rows, rows, region.r1, region.r2);
+        let over_cols = between(&all_cols, cols, region.c1, region.c2);
+        if !over_rows.is_empty() && !over_cols.is_empty() {
+            found.push((id, over_rows, over_cols));
+        }
+    }
+    found
+}
+
+/// What stands at each shown row and column of a table.
+pub(crate) fn shape(node: &Node, rows: &[LineId], cols: &[LineId]) -> Vec<Vec<Slot>> {
+    let alone = |row: usize| (0..cols.len()).map(|col| Slot { row, col, rows: 1, cols: 1 }).collect();
+    let mut shape: Vec<Vec<Slot>> = (0..rows.len()).map(alone).collect();
+    for (_, over_rows, over_cols) in regions(node, rows, cols) {
+        let (Some(row), Some(col)) = (over_rows.first().copied(), over_cols.first().copied()) else {
+            continue;
+        };
+        let merged = Slot { row, col, rows: over_rows.len(), cols: over_cols.len() };
+        for r in &over_rows {
+            for c in &over_cols {
+                if let Some(slot) = shape.get_mut(*r).and_then(|line| line.get_mut(*c)) {
+                    *slot = merged;
+                }
+            }
+        }
+    }
+    shape
+}
+
+/// How wide each column is in a table that has `inline` to stand in. A column is as wide as the first
+/// of its cells that says a width; the columns that say none share what is left, which is ten points
+/// each at least where the table has that much room. Columns that say more than there is room for are
+/// made narrower together.
+pub(crate) fn widths(node: &Node, rows: &[LineId], cols: &[LineId], inline: Au) -> Vec<Au> {
+    let Body::Grid(grid) = node.body() else {
+        return Vec::new();
+    };
+    let said = |col: &LineId| {
+        rows.iter().find_map(|row| match grid.cell(*row, *col)?.attr(key(WIDTH))? {
+            AttrValue::Int(width) => i32::try_from((*width).clamp(WIDTHS.0, WIDTHS.1)).ok(),
+            _ => None,
+        })
+    };
+    let asked: Vec<Option<i32>> = cols.iter().map(said).collect();
+    let free = i64::try_from(asked.iter().filter(|width| width.is_none()).count()).unwrap_or(i64::MAX);
+    let fixed: i64 = asked.iter().flatten().map(|width| i64::from(*width)).sum();
+    let narrowest = i64::from(NARROWEST.0);
+    let room = i64::from(inline.0.max(0));
+    // What the columns that say a width may have together, leaving the others their least.
+    let most = room.saturating_sub(free.saturating_mul(narrowest)).max(0);
+    let scaled = |width: i32| -> i64 {
+        if fixed <= most {
+            return i64::from(width);
+        }
+        i64::from(width).saturating_mul(most).checked_div(fixed).unwrap_or(0)
+    };
+    let taken: i64 = asked.iter().flatten().map(|width| scaled(*width)).sum();
+    let share = room.saturating_sub(taken).checked_div(free).unwrap_or(0);
+    let au = |width: i64| Au(i32::try_from(width).unwrap_or(i32::MAX));
+    asked.iter().map(|width| width.map_or(au(share), |width| au(scaled(width)))).collect()
 }
 
 /// Where the caret is in a table: the table, and its row and column as places among the shown ones.
@@ -63,6 +194,23 @@ impl Place {
     /// The first block of text of a cell.
     fn text(&self, row: usize, col: usize) -> Option<NodeId> {
         Some(cell_child_id(self.table.id(), *self.rows.get(row)?, *self.cols.get(col)?))
+    }
+
+    fn cell(&self, row: usize, col: usize) -> Option<Arc<Node>> {
+        let Body::Grid(grid) = self.table.body() else {
+            return None;
+        };
+        grid.cell(*self.rows.get(row)?, *self.cols.get(col)?).map(Arc::clone)
+    }
+
+    fn shape(&self) -> Vec<Vec<Slot>> {
+        shape(&self.table, &self.rows, &self.cols)
+    }
+
+    /// The cell that lies at a place.
+    fn slot(&self, row: usize, col: usize) -> Slot {
+        let found = self.shape().get(row).and_then(|line| line.get(col)).copied();
+        found.unwrap_or(Slot { row, col, rows: 1, cols: 1 })
     }
 }
 
@@ -196,8 +344,20 @@ fn step(tx: &mut Tx<'_>, back: bool) -> Result<Applied, CommandError> {
         return Ok(Applied::NotApplicable);
     };
     let (rows, cols) = (at.rows.len(), at.cols.len());
-    let index = at.row.saturating_mul(cols).saturating_add(at.col);
-    let next = if back { index.checked_sub(1) } else { index.checked_add(1) };
+    let shape = at.shape();
+    let shown = |index: usize| {
+        let (row, col) = (index.div_euclid(cols.max(1)), index.rem_euclid(cols.max(1)));
+        shape.get(row).and_then(|line| line.get(col)).is_some_and(|slot| (slot.row, slot.col) == (row, col))
+    };
+    // The next cell that no other lies over; the caret's own place may be inside a cell that starts
+    // before it only if it was put there by hand.
+    let mut next = Some(at.row.saturating_mul(cols).saturating_add(at.col));
+    loop {
+        next = next.and_then(|index| if back { index.checked_sub(1) } else { index.checked_add(1) });
+        if next.is_none_or(|index| index >= rows.saturating_mul(cols) || shown(index)) {
+            break;
+        }
+    }
     let Some(next) = next else {
         return Ok(Applied::Yes);
     };
@@ -215,6 +375,234 @@ fn step(tx: &mut Tx<'_>, back: bool) -> Result<Applied, CommandError> {
         tx.place_caret(target, 0)?;
     }
     Ok(Applied::Yes)
+}
+
+/// Put what a cell holds at the end of another cell, and leave the first with one empty block.
+fn pour(tx: &mut Tx<'_>, from: &Node, into: &Node) -> Result<(), CommandError> {
+    let blocks = |cell: &Node| -> Vec<Arc<Node>> {
+        let Body::Blocks(children) = cell.body() else {
+            return Vec::new();
+        };
+        children.iter().map(|child| Arc::clone(child.node())).filter(|child| child.is_live()).collect()
+    };
+    let Some(mut last) = blocks(into).last().map(|block| block.id()) else {
+        return Ok(());
+    };
+    for (at, block) in blocks(from).iter().enumerate() {
+        let Body::Inline(runs) = block.body() else { continue };
+        let length = tx.doc().text_len(block.id()).unwrap_or(0);
+        if length > 0 {
+            let copy = tx.insert_node(block.kind(), NodePos::After(last))?;
+            last = copy;
+            for (attr, value, _) in block.attrs() {
+                if let Some(value) = value {
+                    tx.set_attr(copy, attr, Some(value.clone()))?;
+                }
+            }
+            let mut end = 0u64;
+            for run in runs.iter().filter(|run| run.is_live()) {
+                tx.insert_text(copy, end, run.text(), TextProps::Set(run.props().clone()))?;
+                end = end.saturating_add(u64::try_from(run.text().encode_utf16().count()).unwrap_or(0));
+            }
+        }
+        // The first block stays, empty: a cell always has a block.
+        if at == 0 {
+            tx.delete_text(block.id(), 0, length)?;
+        } else {
+            tx.delete_node(block.id())?;
+        }
+    }
+    Ok(())
+}
+
+fn merge(tx: &mut Tx<'_>) -> Result<Applied, CommandError> {
+    let spans = tx.spans();
+    let (Some(first), Some(last)) = (spans.first(), spans.last()) else {
+        return Ok(Applied::NotApplicable);
+    };
+    let (Some(from), Some(to)) = (place(tx.doc(), first.0), place(tx.doc(), last.0)) else {
+        return Ok(Applied::NotApplicable);
+    };
+    if from.table.id() != to.table.id() {
+        return Ok(Applied::NotApplicable);
+    }
+    let shape = from.shape();
+    let slots = || shape.iter().flatten();
+    // The rows and columns from one end to the other, widened until no cell lies half inside.
+    let (mut top, mut bottom) = (from.row.min(to.row), from.row.max(to.row));
+    let (mut left, mut right) = (from.col.min(to.col), from.col.max(to.col));
+    loop {
+        let before = (top, bottom, left, right);
+        for slot in slots() {
+            let (last_row, last_col) = (
+                slot.row.saturating_add(slot.rows).saturating_sub(1),
+                slot.col.saturating_add(slot.cols).saturating_sub(1),
+            );
+            if slot.row <= bottom && last_row >= top && slot.col <= right && last_col >= left {
+                (top, bottom) = (top.min(slot.row), bottom.max(last_row));
+                (left, right) = (left.min(slot.col), right.max(last_col));
+            }
+        }
+        if before == (top, bottom, left, right) {
+            break;
+        }
+    }
+    let whole = from.slot(top, left);
+    let one = whole.row.saturating_add(whole.rows) > bottom && whole.col.saturating_add(whole.cols) > right;
+    let (Some(into), false) = (from.cell(top, left), one) else {
+        return Ok(Applied::NotApplicable);
+    };
+    // What the other cells hold goes into the first, in reading order.
+    for row in top..=bottom {
+        for col in left..=right {
+            let starts = from.slot(row, col);
+            let other = (starts.row, starts.col) == (row, col) && (row, col) != (top, left);
+            if let Some(cell) = from.cell(row, col).filter(|_| other) {
+                // What was poured before is in the document the next pouring reads.
+                let into = tx.doc().node(into.id()).unwrap_or_else(|| Arc::clone(&into));
+                pour(tx, &cell, &into)?;
+            }
+        }
+    }
+    // Cells merged before give way to the new one: two merged cells may not lie over one place.
+    let mut gone = IdRangeSet::new();
+    for (id, over_rows, over_cols) in regions(&from.table, &from.rows, &from.cols) {
+        if over_rows.first().is_some_and(|row| (top..=bottom).contains(row))
+            && over_cols.first().is_some_and(|col| (left..=right).contains(col))
+        {
+            gone.insert_id(id);
+        }
+    }
+    if !gone.is_empty() {
+        let op = tx.fresh(1)?;
+        tx.push(Op::Delete { op, elems: gone })?;
+    }
+    let corner =
+        |lines: &[LineId], at: usize| lines.get(at).copied().ok_or(CommandError::BadArg(Arc::from("cells")));
+    let id = tx.fresh(1)?;
+    tx.push(Op::SetRegion {
+        id,
+        grid: from.table.id(),
+        r1: corner(&from.rows, top)?,
+        c1: corner(&from.cols, left)?,
+        r2: corner(&from.rows, bottom)?,
+        c2: corner(&from.cols, right)?,
+    })?;
+    if let Some(target) = from.text(top, left) {
+        tx.place_caret(target, 0)?;
+    }
+    Ok(Applied::Yes)
+}
+
+fn split_cell(tx: &mut Tx<'_>) -> Result<Applied, CommandError> {
+    let Some(at) = here(tx) else {
+        return Ok(Applied::NotApplicable);
+    };
+    let slot = at.slot(at.row, at.col);
+    let merged = regions(&at.table, &at.rows, &at.cols).into_iter().find(|(_, over_rows, over_cols)| {
+        (over_rows.first(), over_cols.first()) == (Some(&slot.row), Some(&slot.col))
+    });
+    // A merged cell that only one cell is left of is a cell like any other.
+    let Some((id, ..)) = merged.filter(|_| slot.rows > 1 || slot.cols > 1) else {
+        return Ok(Applied::NotApplicable);
+    };
+    let mut elems = IdRangeSet::new();
+    elems.insert_id(id);
+    let op = tx.fresh(1)?;
+    tx.push(Op::Delete { op, elems })?;
+    Ok(Applied::Yes)
+}
+
+fn set_width(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let width = match args.get("width") {
+        None | Some(AttrValue::Null) => None,
+        Some(AttrValue::Int(width)) if (WIDTHS.0..=WIDTHS.1).contains(width) => Some(AttrValue::Int(*width)),
+        Some(_) => return Err(CommandError::BadArg(Arc::from("width"))),
+    };
+    let Some(at) = here(tx) else {
+        return Ok(Applied::NotApplicable);
+    };
+    // Every cell of the column says the width, so that the column keeps it whichever rows go.
+    let mut changed = false;
+    for row in 0..at.rows.len() {
+        if let Some(cell) = at.cell(row, at.col).filter(|cell| cell.attr(key(WIDTH)) != width.as_ref()) {
+            tx.set_attr(cell.id(), key(WIDTH), width.clone())?;
+            changed = true;
+        }
+    }
+    Ok(if changed { Applied::Yes } else { Applied::NotApplicable })
+}
+
+fn set_lines(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let value = match args.get("value") {
+        None | Some(AttrValue::Null) => None,
+        Some(AttrValue::Str(said)) if [NO_LINES, LINES_BETWEEN].contains(&&**said) => {
+            Some(AttrValue::Str(Arc::clone(said)))
+        }
+        Some(_) => return Err(CommandError::BadArg(Arc::from("value"))),
+    };
+    let Some(at) = here(tx).filter(|at| at.table.attr(key(LINES)) != value.as_ref()) else {
+        return Ok(Applied::NotApplicable);
+    };
+    tx.set_attr(at.table.id(), key(LINES), value)?;
+    Ok(Applied::Yes)
+}
+
+/// Every table of a document.
+fn tables(doc: &Document) -> Vec<Arc<Node>> {
+    let table_kind = kind_id(&Name::new(NODE));
+    let mut found = Vec::new();
+    let mut waiting: Vec<Arc<Node>> = vec![Arc::clone(doc.root())];
+    while let Some(node) = waiting.pop() {
+        if !node.is_live() {
+            continue;
+        }
+        match node.body() {
+            Body::Blocks(children) => waiting.extend(children.iter().map(|child| Arc::clone(child.node()))),
+            Body::Grid(_) if node.kind() == table_kind => found.push(node),
+            _ => {}
+        }
+    }
+    found
+}
+
+/// A cell another cell lies over says that it is not shown, and no other cell does.
+fn mend(tx: &mut Tx<'_>) -> Result<(), CommandError> {
+    let table_kind = kind_id(&Name::new(NODE));
+    let touched: Vec<Arc<Node>> = match tx.touched() {
+        Touched::All => tables(tx.doc()),
+        Touched::Nodes(nodes) => {
+            // The tables the touched nodes are, or are inside.
+            let mut found: Vec<Arc<Node>> = Vec::new();
+            for node in nodes {
+                let mut at = Some(*node);
+                while let Some(id) = at {
+                    let table = tx.doc().node(id).filter(|node| node.kind() == table_kind);
+                    if let Some(table) =
+                        table.filter(|table| found.iter().all(|seen| seen.id() != table.id()))
+                    {
+                        found.push(table);
+                    }
+                    at = tx.doc().parent_of(id);
+                }
+            }
+            found
+        }
+    };
+    for table in touched {
+        let (rows, cols) = lines(&table);
+        let Body::Grid(grid) = table.body() else { continue };
+        for (r, (row, line)) in rows.iter().zip(shape(&table, &rows, &cols)).enumerate() {
+            for (c, (col, slot)) in cols.iter().zip(line).enumerate() {
+                let Some(cell) = grid.cell(*row, *col) else { continue };
+                let shown = (slot.row, slot.col) == (r, c);
+                if is_hidden(cell) == shown {
+                    tx.set_attr(cell.id(), key(HIDDEN), (!shown).then_some(AttrValue::Bool(true)))?;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 impl Plugin for Table {
@@ -238,6 +626,8 @@ impl Plugin for Table {
         })?;
         let content = Content::Grid { cell: cell.clone(), child: plain.clone() };
         r.node(NodeSpec { name: table.clone(), content, groups: vec![Name::new(paragraph::BLOCK)] })?;
+        let on = Scope::Only(vec![cell.clone()]);
+        r.attr(AttrSpec { name: Name::new(WIDTH), value: ValueType::Int, on })?;
         r.layout(&cell, Model::Flow(Flow { start: PAD, end: PAD }))?;
         r.layout(&table, Model::Block(Arc::new(TableLayout { space: Au::points(6) })))?;
         let (table_kind, plain_kind) = (kind_id(&table), kind_id(&plain));
@@ -292,6 +682,16 @@ impl Plugin for Table {
             Some(at) => delete_table(tx, &at),
             None => Ok(Applied::NotApplicable),
         })?;
+        r.command(&Name::new(MERGE_CELLS), |tx, _| merge(tx))?;
+        r.command(&Name::new(SPLIT_CELL), |tx, _| split_cell(tx))?;
+        r.command(&Name::new(SET_COLUMN_WIDTH), set_width)?;
+        r.attr(AttrSpec {
+            name: Name::new(LINES),
+            value: ValueType::Str,
+            on: Scope::Only(vec![table.clone()]),
+        })?;
+        r.command(&Name::new(SET_TABLE_LINES), set_lines)?;
+        r.normaliser(0, mend);
         // In a table the tab key goes from cell to cell.
         r.before(&Name::new(editing::TAB), |tx, _| step(tx, false));
         r.before(&Name::new(editing::BACK_TAB), |tx, _| step(tx, true));

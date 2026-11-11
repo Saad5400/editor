@@ -190,26 +190,29 @@ fn tables_and_pictures_come_over() {
         cell("tableCell", "e")
     );
     let (doc, report) = made(&json);
-    // Three rows of three cells, as many as the longest row has; a cell nothing was in, or that the old
-    // table did not have, keeps its empty block.
-    let expected = ["a", "b", "", "c", "d1", "d2", "", "e", "", "", "see \u{FFFC}", "\u{FFFC}", ""];
+    // Three rows of three columns, as many as the widest row lies over; a cell nothing was in, or that
+    // the old table did not have, keeps its empty block. The cell that lay over two columns still does:
+    // the cell it lies over is there, and not shown.
+    let expected = ["a", "b", "", "c", "d1", "d2", "e", "", "", "see \u{FFFC}", "\u{FFFC}", ""];
     assert_eq!(texts(&doc), expected);
-    let merged = "merged cells (each is written as one cell)";
     let unfetchable = "node image (an address no picture can be fetched from)";
-    assert_eq!(report.left_out.get(merged), Some(&1));
     assert_eq!(report.left_out.get(unfetchable), Some(&1));
-    assert_eq!(report.left_out.len(), 2);
+    assert_eq!(report.left_out.len(), 1);
     let blocks = text_blocks(&doc);
-    let holder = doc.node(doc.parent_of(doc.parent_of(blocks[0]).unwrap()).unwrap()).unwrap();
+    let cell = |at: usize| doc.parent_of(blocks[at]).unwrap();
+    let holder = doc.node(doc.parent_of(cell(0)).unwrap()).unwrap();
     assert_eq!(holder.kind(), kind_id(&Name::new(table::NODE)));
+    assert_eq!(cell(4), cell(5), "two blocks of one cell");
+    let ed_api::model::Body::Grid(grid) = holder.body() else { panic!("a table") };
+    assert_eq!(grid.regions().count(), 1, "one merged cell");
     // Pixels become points: 200 by 100 pixels are 150 by 75 points; a picture that says no size has one.
     let side = |points: i32| Some(AttrValue::Int(i64::from(Au::points(points).0)));
-    assert_eq!(prop(&doc, blocks[10], 4, image::IMAGE, false), word("/media/1/stamp.png"));
+    assert_eq!(prop(&doc, blocks[9], 4, image::IMAGE, false), word("/media/1/stamp.png"));
     assert_eq!(
-        (prop(&doc, blocks[10], 4, image::WIDTH, false), prop(&doc, blocks[10], 4, image::HEIGHT, false)),
+        (prop(&doc, blocks[9], 4, image::WIDTH, false), prop(&doc, blocks[9], 4, image::HEIGHT, false)),
         (side(150), side(75))
     );
-    assert_eq!(prop(&doc, blocks[11], 0, image::WIDTH, false), side(150));
+    assert_eq!(prop(&doc, blocks[10], 0, image::WIDTH, false), side(150));
 }
 
 #[test]
@@ -509,4 +512,119 @@ fn a_table_that_is_not_built_as_one_keeps_all_its_text() {
     let (doc, report) = made(&format!(r#"{{"type":"doc","content":[{item}]}}"#));
     assert_eq!((texts(&doc), labels(&doc)), (vec!["item".to_owned()], vec!["•".to_owned()]));
     assert!(report.left_out.is_empty());
+}
+
+#[test]
+fn cells_that_lay_over_others_stand_where_they_stood_and_columns_keep_their_widths() {
+    let cell = |attrs: &str, text: &str| {
+        format!(
+            r#"{{"type":"tableCell","attrs":{{{attrs}}},"content":[{{"type":"paragraph","content":[{{"type":"text","text":"{text}"}}]}}]}}"#
+        )
+    };
+    let row = |cells: &[String]| format!(r#"{{"type":"tableRow","content":[{}]}}"#, cells.join(","));
+    // Four columns. The old editor wrote a cell that lay over several places once, and nothing for the
+    // places it lay over.
+    let rows = [
+        row(&[
+            cell(r#""colspan":2,"colwidth":[100,60]"#, "wide"),
+            cell(r#""rowspan":2,"colwidth":[80]"#, "tall"),
+            cell("", "d"),
+        ]),
+        row(&[
+            cell(r#""colwidth":[999]"#, "a"),
+            cell(r#""colspan":3"#, "b"),
+            cell(r#""colwidth":[40]"#, "d2"),
+        ]),
+        row(&[cell(r#""colspan":3,"rowspan":9"#, "block"), cell("", "d3")]),
+        row(&[cell("", "last")]),
+    ];
+    let json = format!(r#"{{"type":"doc","content":[{{"type":"table","content":[{}]}}]}}"#, rows.join(","));
+    let (doc, report) = made(&json);
+    // The cells that are shown, row by row: a cell that reached down or across is written once. A cell
+    // is not let run into one that comes down from above ("b" said three columns and has one), nor
+    // below the last row ("block" said nine rows and has two).
+    let expected = ["wide", "tall", "d", "a", "b", "d2", "block", "d3", "last"];
+    assert_eq!(texts(&doc), expected);
+    let blocks = text_blocks(&doc);
+    let cell_of = |at: usize| doc.parent_of(blocks[at]).unwrap();
+    assert!(report.left_out.is_empty());
+    // Each column is as wide as the first cell that said so: 100, 60, 80 and 40 pixels.
+    let width = |at: usize| attr(&doc, cell_of(at), table::WIDTH);
+    let au = |pixels: i64| Some(AttrValue::Int(pixels * 48));
+    assert_eq!((width(0), width(1), width(5)), (au(100), au(80), au(40)));
+    assert_eq!((width(3), width(4), width(2)), (None, None, None), "said already, or not said");
+    // The second column's width is on the cell the first lies over, which is there and not shown.
+    let table = doc.node(doc.parent_of(cell_of(0)).unwrap()).unwrap();
+    let ed_api::model::Body::Grid(grid) = table.body() else { panic!("a table") };
+    let rows: Vec<_> = grid.rows().map(ed_api::model::Line::id).collect();
+    let cols: Vec<_> = grid.cols().map(ed_api::model::Line::id).collect();
+    assert_eq!((rows.len(), cols.len()), (4, 4));
+    let under = grid.cell(rows[0], cols[1]).unwrap();
+    assert!(ed_api::is_hidden(under));
+    assert_eq!(under.attr(attr_key(&Name::new(table::WIDTH))), au(60).as_ref());
+    let hidden =
+        |r: usize| cols.iter().filter(|col| ed_api::is_hidden(grid.cell(rows[r], **col).unwrap())).count();
+    assert_eq!([hidden(0), hidden(1), hidden(2), hidden(3)], [1, 1, 2, 3]);
+    // Three merged cells, each from its first row and column to its last.
+    let place = |line: ed_api::model::LineId, lines: &[ed_api::model::LineId]| {
+        lines.iter().position(|found| *found == line).unwrap()
+    };
+    let mut merged: Vec<_> = grid
+        .regions()
+        .map(|(_, region)| {
+            (
+                place(region.r1, &rows),
+                place(region.c1, &cols),
+                place(region.r2, &rows),
+                place(region.c2, &cols),
+            )
+        })
+        .collect();
+    merged.sort_unstable();
+    assert_eq!(merged, [(0, 0, 0, 1), (0, 2, 1, 2), (2, 0, 3, 2)]);
+}
+
+#[test]
+fn text_set_side_by_side_comes_over_as_a_table_without_lines() {
+    let cell = |lang: &str, text: &str| {
+        format!(
+            r#"{{"type":"parallelCell","attrs":{{"lang":"{lang}"}},"content":[{{"type":"paragraph","content":[{{"type":"text","text":"{text}"}}]}}]}}"#
+        )
+    };
+    let row = |divider: bool, ar: &str, en: &str| {
+        format!(
+            r#"{{"type":"parallelRow","attrs":{{"divider":{divider}}},"content":[{},{}]}}"#,
+            cell("ar", ar),
+            cell("en", en)
+        )
+    };
+    let para =
+        |text: &str| format!(r#"{{"type":"paragraph","content":[{{"type":"text","text":"{text}"}}]}}"#);
+    // Two rows that follow one another, a paragraph, then one row with a line between its halves.
+    let json = format!(
+        r#"{{"type":"doc","content":[{},{},{},{}]}}"#,
+        row(false, "البند الأول", "Clause one"),
+        row(false, "البند الثاني", "Clause two"),
+        para("between"),
+        row(true, "الختام", "Closing")
+    );
+    let (doc, report) = made(&json);
+    assert_eq!(
+        texts(&doc),
+        ["البند الأول", "Clause one", "البند الثاني", "Clause two", "between", "الختام", "Closing"]
+    );
+    assert!(report.left_out.is_empty(), "{:?}", report.left_out);
+    let blocks = text_blocks(&doc);
+    let table_of = |at: usize| doc.node(doc.parent_of(doc.parent_of(blocks[at]).unwrap()).unwrap()).unwrap();
+    let (first, second) = (table_of(0), table_of(5));
+    assert_eq!(first.kind(), kind_id(&Name::new(table::NODE)));
+    assert_eq!(first.id(), table_of(3).id(), "rows that follow one another are one table");
+    assert_ne!(first.id(), second.id());
+    assert_eq!(attr(&doc, first.id(), table::LINES), word(table::NO_LINES));
+    assert_eq!(attr(&doc, second.id(), table::LINES), word(table::LINES_BETWEEN));
+    // An ordinary table says nothing about its lines.
+    let plain = r#"{"type":"doc","content":[{"type":"table","content":[{"type":"tableRow","content":[{"type":"tableCell"}]}]}]}"#;
+    let (doc, _) = made(plain);
+    let table = doc.parent_of(doc.parent_of(text_blocks(&doc)[0]).unwrap()).unwrap();
+    assert_eq!(attr(&doc, table, table::LINES), None);
 }

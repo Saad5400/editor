@@ -288,8 +288,22 @@ def main():
         page.keyboard.press('Shift+Tab')
         page.keyboard.press('Shift+End')
         check('the tab key goes from cell to cell and back', picked() == 'two', picked())
+        # Two cells of a row made one: the tab key then passes over the cell that is no longer shown.
+        page.keyboard.press('Home')
+        page.keyboard.press('Shift+End')
+        page.keyboard.press('Shift+ArrowRight')
+        page.click('button[data-run="merge-cells"]')
+        page.keyboard.press('Tab')
+        page.keyboard.press('Shift+End')
+        check('cells of a row are merged into one', picked() == 'four', picked())
+        page.keyboard.press('Shift+Tab')
+        page.click('button[data-run="set-column-width"][data-width]')
         ruled = page.evaluate(RULED, state()['pages'] - 1)
         check('the lines of the table are drawn across the text area', ruled > 0.7, ruled)
+        page.click('button[data-run="set-table-lines"][data-value="none"]')
+        bare = page.evaluate(RULED, state()['pages'] - 1)
+        check('a table can be drawn without its lines', bare < 0.3, bare)
+        page.click('button[data-run="set-table-lines"]:not([data-value])')
         if SHOTS:
             page.screenshot(path=f'{SHOTS}/table.png')
         # A picture in a line: fetched by the shell, drawn where the engine says.

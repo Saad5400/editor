@@ -71,7 +71,7 @@ cluster one unit wide.
 | The view (study 03 §3.3.4) | built: `ed-engine::View` joins an editor and its pages: clicks, caret moves by sign, word, line end, line up and down, document end, with or without picking; the marks of caret and picked text per page. Moves by a page, word and block picking by repeated clicks, a look carried by the caret and the look shown to a toolbar came with the bridge (ADR 0006) | six tests in `products/clm/tests/pages.rs`, one against the toy table |
 | Titles (ADR 0007) | built: `plugins/heading`, six levels, kept with what follows; an empty block split off a title is a paragraph (`Registrar::followed_by`). Missing: numbered titles, an outline | five tests in `products/clm/tests/pages.rs`, one through the bridge, three checks in the browser |
 | Lists (ADR 0008) | built: `plugins/list` (signs, numbers, Latin and Arabic letters, Roman numbers, numbers of every level as in 2.1.3; levels; a number to start again from) over labels in `ed-layout` (`Registrar::labels`, `Cx::label`), which cost no shaping when they change. Missing: digit policies, user-defined styles, numbered titles, typing a list by its first sign | nine tests in `products/clm/tests/pages.rs`, one in `crates/engine/tests/layout.rs`, the random test, seven checks in the browser |
-| Tables (ADR 0009) | built: `plugins/table` over the core's grids: equal columns, rows split over pages cell by cell, ruled; rows and columns added and taken away; the tab key from cell to cell (`tab`, `back-tab` in the editing plugin). Missing: column widths, merged cells, repeated header rows | five tests in `products/clm/tests/pages.rs`, the random test, two checks in the browser |
+| Tables (ADR 0009) | built: `plugins/table` over the core's grids: rows split over pages cell by cell, ruled; rows and columns added and taken away; the tab key from cell to cell (`tab`, `back-tab` in the editing plugin); cells merged across and down over the core's regions, with the cells under them not shown (`hidden`, an attribute of the core); columns as wide as they say; a table drawn with all its lines, those between its columns, or none (ADR 0018). Missing: repeated header rows, shading and lines per cell, row heights, widths by dragging | fifteen tests in `products/clm/tests/pages.rs`, the random test, four checks in the browser |
 | Pictures (ADR 0010) | built: `plugins/image`: a picture is one character with three properties; objects in the text engine (`Style::object`); `Item::Image` in the display list, fetched and drawn by the shell. Missing: pictures beside the text, picking and resizing by the mouse, uploading | five tests in `products/clm/tests/pages.rs`, the random test, two checks in the browser |
 | Fields (ADR 0015) | built: `plugins/field`: a field is one character with its name, kind, value, party and box; drawn as a box with a line of text in it (`Shown::Boxed` in the inline layout), or as a picture when a signature was filled with one; reached by name from anywhere. Missing: fields that float over the page or stand on the cover, dates and choices shown their own way, who may fill what, where each field stands told to the application | four tests in `products/clm/tests/pages.rs`, four checks in the browser |
 | Clauses (ADR 0016) | built: `plugins/clause`: a clause is a title of its own kind and the blocks that carry the clause's name; the number before a title is counted, never stored; clauses that are not numbered or were left are not counted; a new line in a title starts the clause's body; unwrap and remove by name or at the caret. Missing: other wordings and the explanation, a hidden title, the body of a clause that was left, the library's panel | two tests in `products/clm/tests/pages.rs`, three checks in the browser |
@@ -108,7 +108,7 @@ the order of mixed text, alignment and the rules under and through text.
 
 | Part | State | Proved by |
 | --- | --- | --- |
-| Import (ADR 0014) | built for what this editor has a like of: text and looks, titles, lists, tables, pictures, fields, clauses, the sheet; tables and text that are not built as the old rules say keep every letter; the rest is left out and counted. Missing: fields that float, merged cells, two columns, PDF pages, the run over production | `products/clm/import/tests/import.rs` (9 tests); the run over 244 local documents |
+| Import (ADR 0014) | built for what this editor has a like of: text and looks, titles, lists, tables, pictures, fields, clauses, the sheet; tables and text that are not built as the old rules say keep every letter; the rest is left out and counted. Missing: fields that float, PDF pages, the run over production | `products/clm/import/tests/import.rs` (11 tests); the run over 244 local documents |
 
 Planted bugs in fields (`tools/mutants/field.py`, 67) and in clauses (`tools/mutants/clause.py`, 69),
 each with what the import makes of the old ones: 61 of 68 and 64 of 69 caught in the first round. The
@@ -123,14 +123,27 @@ samples (a title where a row or a cell should be, a line break in loose text, te
 row, a second table after the first, a document that says no direction). The picture list (32) was
 run again after the inline layout's change: all caught.
 
+Planted bugs in tables after merged cells, column widths and lines that can be left out
+(`tools/mutants/tables.py`, grown from 45 to 115) and in the import after them
+(`tools/mutants/import.py`, 77): 18 got through in the first rounds. They led to four new tests and
+sharper checks in five (a line down that stops and starts again, a merged cell beside a narrow column,
+text in a cell that is not shown, widths stored by hand, a part of a table that starts a page under a
+cell from above, rows under one cell that fit where they are, a page the table itself starts, merging
+that widens twice, cells of two tables, the caret's own merged cell split, lines that stay on the
+page), and one showed a guard that could not matter, which was removed. The random test, given
+merging, splitting and widths among its edits, found in its first hour what no test written by hand
+had: a table whose last rows lie under one cell taller than a page could not be laid out, because a
+row in which no cell starts had nothing to place. It is mended and kept as a test.
+
 A run over stored documents (`cargo run --release -p ed-clm-import --example run -- <file>`, one JSON
 document a line): the 244 contract documents of a local CLM database all come over, sound, within the
 plugins' rules, laid out and with every letter they had, in half a second. The first run found what
 samples written by hand had not: text standing where blocks should, paragraphs where rows should, rows
 outside tables and tables inside cells, whose text was lost without a word; and the page layout, left
-out of 153 documents. Both are mended. Left out now, by how many documents: merged cells (62), fields
-that float (22), PDF pages (14), text in two columns side by side (8), tables inside cells (3).
-Rules across the page, in ten documents, came over once there was a like of them (ADR 0017).
+out of 153 documents. Both are mended. Left out now, by how many documents: fields
+that float (22), PDF pages (14), tables inside cells (3). Rules across the page, in ten documents,
+merged cells, in 62, and text set side by side, in eight, came over once there was a like of them
+(ADR 0017, ADR 0018).
 
 Planted bugs in the import (`tools/mutants/import.py`, 38): all caught. The first round caught 33; the
 five that got through led to sharper samples: a block that says its direction against its letters, text

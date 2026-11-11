@@ -181,7 +181,7 @@ pub fn text_blocks(doc: &Document) -> Vec<NodeId> {
     let mut found = Vec::new();
     let mut stack: Vec<Arc<Node>> = vec![Arc::clone(doc.root())];
     while let Some(node) = stack.pop() {
-        if !node.is_live() {
+        if !node.is_live() || ed_api::is_hidden(&node) {
             continue;
         }
         match node.body() {

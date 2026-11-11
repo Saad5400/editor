@@ -68,6 +68,13 @@
             <button data-run="add-column">عمود جديد</button>
             <button data-run="delete-row">حذف الصف</button>
             <button data-run="delete-column">حذف العمود</button>
+            <button data-run="merge-cells">دمج الخلايا المحددة</button>
+            <button data-run="split-cell">فك دمج الخلية</button>
+            <button data-run="set-column-width" data-width="3840">عرض العمود ٦٠ نقطة</button>
+            <button data-run="set-column-width">عرض العمود تلقائي</button>
+            <button data-run="set-table-lines" data-value="none">جدول بلا خطوط</button>
+            <button data-run="set-table-lines" data-value="between">خطوط بين الأعمدة فقط</button>
+            <button data-run="set-table-lines">جدول بكل خطوطه</button>
             <button data-run="set-highlight" data-int="4293853312">تظليل أصفر</button>
             <button data-run="set-highlight">إزالة التظليل</button>
             <button id="link">رابط</button>
@@ -186,8 +193,8 @@
                     } else if (button.id === 'redo') {
                         view.redo();
                     } else {
-                        const { run, value, int, level, kind, rows, cols } = button.dataset;
-                        const args = rows ? { rows: Number(rows), cols: Number(cols) } : kind ? { kind } : level ? { level: Number(level) } : value ? { value } : int ? { value: Number(int) } : {};
+                        const { run, value, int, level, kind, rows, cols, width } = button.dataset;
+                        const args = width ? { width: Number(width) } : rows ? { rows: Number(rows), cols: Number(cols) } : kind ? { kind } : level ? { level: Number(level) } : value ? { value } : int ? { value: Number(int) } : {};
                         view.run(run, args);
                     }
                     view.focus();

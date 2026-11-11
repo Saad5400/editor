@@ -1,6 +1,8 @@
-//! The layout of a table: columns of equal width, each row as tall as its tallest cell, ruled.
+//! The layout of a table: columns as wide as their cells say or sharing the room that is left, cells
+//! that lie over several columns, each row as tall as its tallest cell, ruled.
 
 use core::any::Any;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use ed_api::base::{Au, Size};
@@ -11,7 +13,7 @@ use ed_api::layout::{
 };
 use ed_api::model::{Body, Node};
 
-use crate::lines;
+use crate::{Slot, lines, shape, widths};
 
 /// The room between a cell's edge and its text, at the sides and above and below.
 pub const PAD: Au = Au::points(5);
@@ -21,9 +23,94 @@ pub const RULE: Au = Au(48);
 
 #[derive(Debug)]
 struct Rows {
-    /// The height of each row's tallest cell, without the room above and below it.
+    /// The height of each row, without the room above and below its cells.
     heights: Vec<Au>,
-    column: Au,
+    /// How wide each column is.
+    widths: Vec<Au>,
+    /// What stands at each row and column: a cell, or the cell that lies over the place.
+    shape: Vec<Vec<Slot>>,
+}
+
+impl Rows {
+    /// From the table's edge to where column `c` starts; for the count of columns, the table's width.
+    fn offset(&self, c: usize) -> Au {
+        self.widths.iter().take(c).fold(Au::ZERO, |all, width| all.plus(*width))
+    }
+
+    /// The width of a cell that starts at column `c` and lies over `span` columns.
+    fn across(&self, c: usize, span: usize) -> Au {
+        self.widths.iter().skip(c).take(span).fold(Au::ZERO, |all, width| all.plus(*width))
+    }
+
+    fn slot(&self, r: usize, c: usize) -> Option<Slot> {
+        self.shape.get(r).and_then(|row| row.get(c)).copied()
+    }
+
+    /// The cell that starts at a row and column, if one does.
+    fn starts(&self, r: usize, c: usize) -> Option<Slot> {
+        self.slot(r, c).filter(|slot| (slot.row, slot.col) == (r, c))
+    }
+
+    /// The height of `count` rows from row `r` on, with the room above and below each.
+    fn down(&self, r: usize, count: usize) -> Au {
+        self.heights.iter().skip(r).take(count).fold(Au::ZERO, |all, height| all.plus(padded(*height)))
+    }
+
+    /// What becomes of row `r` where `room` is left of a page of `full`. Rows that a cell lies over stay
+    /// on one page when they fit on one: a row that fits, with rows after it that a cell of it reaches
+    /// into and that do not, starts the next page. Rows that no page holds together are set as they
+    /// come, the first of them cell by cell, so that the cell over them goes on over the pages.
+    fn fit(&self, r: usize, room: Au, full: Au) -> Fit {
+        let reach = (0..self.widths.len()).filter_map(|c| self.starts(r, c)).map(|slot| slot.rows).max();
+        let together = self.down(r, reach.unwrap_or(1));
+        if reach.is_none() {
+            // A row in which no cell starts has nothing to split or to move.
+            Fit::Whole
+        } else if self.down(r, 1) > room || together > full {
+            Fit::Split
+        } else if together > room {
+            Fit::Next
+        } else {
+            Fit::Whole
+        }
+    }
+
+    /// Where the upright lines of a row stand: where each cell that is in the row starts, and at the
+    /// table's end.
+    fn edges(&self, r: usize) -> Vec<Au> {
+        let starts = |c: &usize| self.slot(r, *c).is_some_and(|slot| slot.col == *c);
+        let mut edges: Vec<Au> = (0..self.widths.len()).filter(starts).map(|c| self.offset(c)).collect();
+        edges.push(self.offset(self.widths.len()));
+        edges
+    }
+
+    /// The stretches of the line above a row: over the cells that start in the row, not through a cell
+    /// that comes down from a row above.
+    fn above(&self, r: usize) -> Vec<(Au, Au)> {
+        let mut stretches: Vec<(Au, Au)> = Vec::new();
+        for c in 0..self.widths.len() {
+            if self.slot(r, c).is_none_or(|slot| slot.row != r) {
+                continue;
+            }
+            let (from, to) = (self.offset(c), self.offset(c.saturating_add(1)));
+            match stretches.last_mut() {
+                Some(last) if last.1 == from => last.1 = to,
+                _ => stretches.push((from, to)),
+            }
+        }
+        stretches
+    }
+}
+
+/// What becomes of a row on a page.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Fit {
+    /// It is set whole.
+    Whole,
+    /// It starts the next page.
+    Next,
+    /// Each of its cells is set as far as it fits.
+    Split,
 }
 
 fn padded(height: Au) -> Au {
@@ -40,14 +127,27 @@ impl Prepared for Rows {
     }
 }
 
-/// The lines of the part of a table on one page: where each row starts, where the last one ends, and
-/// the columns.
+/// The lines of the part of a table on one page.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Ruled {
     /// From the top of the part to the top of each row in it, and last to the bottom of the part.
     pub tops: Vec<Au>,
-    pub columns: usize,
-    pub column: Au,
+    /// For each of those, the stretches of the line across, from the table's edge.
+    pub across: Vec<Vec<(Au, Au)>>,
+    /// For each row of the part, where its upright lines stand, from the table's edge.
+    pub edges: Vec<Vec<Au>>,
+    /// Which of the lines are drawn.
+    pub lines: Lines,
+}
+
+/// Which lines a table is drawn with.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Lines {
+    #[default]
+    All,
+    /// Only the lines down between its columns: text set side by side with a line between.
+    Between,
+    None,
 }
 
 impl Payload for Ruled {
@@ -56,24 +156,51 @@ impl Payload for Ruled {
     }
 
     fn paint(&self, at: Rect, list: &mut List) {
-        let (Some(first), Some(end)) = (self.tops.first(), self.tops.last()) else {
+        if self.lines == Lines::None {
             return;
-        };
-        let width = self.column.times(u32::try_from(self.columns).unwrap_or(0));
-        for top in &self.tops {
-            let rect = Rect { x: at.x, y: at.y.plus(*top), width: width.plus(RULE), height: RULE };
-            list.push(Item::Fill { rect, color: Color::BLACK });
         }
-        for column in 0..=self.columns {
-            let x = at.x.plus(self.column.times(u32::try_from(column).unwrap_or(0)));
-            let rect = Rect { x, y: at.y.plus(*first), width: RULE, height: end.minus(*first).plus(RULE) };
+        let across = if self.lines == Lines::All { &self.across[..] } else { &[] };
+        for (top, stretches) in self.tops.iter().zip(across) {
+            for (from, to) in stretches {
+                let rect = Rect {
+                    x: at.x.plus(*from),
+                    y: at.y.plus(*top),
+                    width: to.minus(*from).plus(RULE),
+                    height: RULE,
+                };
+                list.push(Item::Fill { rect, color: Color::BLACK });
+            }
+        }
+        // An upright line that goes on through the next row is one line, not two.
+        let mut open: BTreeMap<Au, (Au, Au)> = BTreeMap::new();
+        let mut done: Vec<(Au, Au, Au)> = Vec::new();
+        for (row, edges) in self.edges.iter().enumerate() {
+            let (Some(top), Some(bottom)) = (self.tops.get(row), self.tops.get(row.saturating_add(1))) else {
+                break;
+            };
+            let ended: Vec<Au> = open.keys().filter(|x| !edges.contains(x)).copied().collect();
+            for x in ended {
+                if let Some((from, to)) = open.remove(&x) {
+                    done.push((x, from, to));
+                }
+            }
+            // Without the lines around the table, the first and the last line down are not drawn.
+            let around = usize::from(self.lines != Lines::All);
+            let drawn = edges.iter().skip(around).take(edges.len().saturating_sub(around.saturating_mul(2)));
+            for x in drawn {
+                open.entry(*x).and_modify(|(_, to)| *to = *bottom).or_insert((*top, *bottom));
+            }
+        }
+        done.extend(open.into_iter().map(|(x, (from, to))| (x, from, to)));
+        for (x, from, to) in done {
+            let rect =
+                Rect { x: at.x.plus(x), y: at.y.plus(from), width: RULE, height: to.minus(from).plus(RULE) };
             list.push(Item::Fill { rect, color: Color::BLACK });
         }
     }
 }
 
-/// Rows of cells in columns of equal width. A row that does not fit on a page is split, each cell on
-/// its own.
+/// Rows of cells in columns. A row that does not fit on a page is split, each cell on its own.
 #[derive(Debug)]
 pub struct TableLayout {
     /// The room above and below a table.
@@ -85,16 +212,36 @@ struct Piece<'a> {
     inline: Au,
     placed: Vec<Placed>,
     tops: Vec<Au>,
+    across: Vec<Vec<(Au, Au)>>,
+    edges: Vec<Vec<Au>>,
     block: Au,
     continues: bool,
-    columns: usize,
-    column: Au,
+    width: Au,
+    lines: Lines,
 }
 
 impl Piece<'_> {
+    /// A row starts here: the line above it, whole above the first row of a part, and its upright lines.
+    fn rule(&mut self, table: &Rows, r: usize) {
+        let whole = vec![(Au::ZERO, self.width)];
+        self.across.push(if self.tops.is_empty() { whole } else { table.above(r) });
+        self.tops.push(self.block);
+        self.edges.push(table.edges(r));
+    }
+
+    /// End the part before row `r`, which starts the next page.
+    fn stop_before(self, r: usize) -> Outcome {
+        if self.placed.is_empty() {
+            return Outcome::BreakBefore;
+        }
+        let token = Token::new(self.node.id(), None, u64::try_from(r).unwrap_or(u64::MAX), Vec::new());
+        Outcome::Placed { fragment: self.fragment(true), rest: Some(Rest { token, appeal: Appeal::Perfect }) }
+    }
+
     fn fragment(mut self, more: bool) -> Arc<Fragment> {
         self.tops.push(self.block);
-        let ruled = Ruled { tops: self.tops, columns: self.columns, column: self.column };
+        self.across.push(vec![(Au::ZERO, self.width)]);
+        let ruled = Ruled { tops: self.tops, across: self.across, edges: self.edges, lines: self.lines };
         Arc::new(Fragment {
             node: self.node.id(),
             size: Size { inline: self.inline, block: self.block },
@@ -106,10 +253,6 @@ impl Piece<'_> {
     }
 }
 
-fn wide(n: usize) -> u32 {
-    u32::try_from(n).unwrap_or(u32::MAX)
-}
-
 impl BlockLayout for TableLayout {
     fn rules(&self, _: &Node) -> Rules {
         Rules { space_before: self.space, space_after: self.space, ..Rules::default() }
@@ -117,21 +260,37 @@ impl BlockLayout for TableLayout {
 
     fn prepare(&self, node: &Arc<Node>, inline: Au, cx: &mut Cx<'_>) -> Arc<dyn Prepared> {
         let (rows, cols) = lines(node);
-        let column = Au(inline.0.checked_div(i32::try_from(cols.len()).unwrap_or(i32::MAX)).unwrap_or(0));
-        let Body::Grid(grid) = node.body() else {
-            return Arc::new(Rows { heights: Vec::new(), column });
+        let mut table = Rows {
+            heights: vec![Au::ZERO; rows.len()],
+            widths: widths(node, &rows, &cols, inline),
+            shape: shape(node, &rows, &cols),
         };
-        let mut heights = Vec::new();
-        for row in &rows {
-            let mut tallest = Au::ZERO;
-            for col in &cols {
-                if let Some(cell) = grid.cell(*row, *col) {
-                    tallest = tallest.max(cx.measure(cell, column));
+        let Body::Grid(grid) = node.body() else {
+            return Arc::new(table);
+        };
+        // How tall each cell is, and how many rows it lies over.
+        let mut tall: Vec<(usize, usize, Au)> = Vec::new();
+        for (r, row) in rows.iter().enumerate() {
+            for (c, col) in cols.iter().enumerate() {
+                if let (Some(slot), Some(cell)) = (table.starts(r, c), grid.cell(*row, *col)) {
+                    tall.push((r, slot.rows, cx.measure(cell, table.across(c, slot.cols))));
                 }
             }
-            heights.push(tallest);
         }
-        Arc::new(Rows { heights, column })
+        // A row is as tall as the tallest cell that lies in it alone; a cell that lies over several
+        // rows makes the last of them taller if they are not tall enough together.
+        for (r, _, height) in tall.iter().filter(|(_, rows, _)| *rows == 1) {
+            if let Some(row) = table.heights.get_mut(*r) {
+                *row = (*row).max(*height);
+            }
+        }
+        for (r, over, height) in tall.iter().filter(|(_, rows, _)| *rows > 1) {
+            let short = padded(*height).minus(table.down(*r, *over));
+            if let Some(last) = table.heights.get_mut(r.saturating_add(*over).saturating_sub(1)) {
+                *last = last.plus(short);
+            }
+        }
+        Arc::new(table)
     }
 
     fn fragment(
@@ -153,49 +312,63 @@ impl BlockLayout for TableLayout {
             inline: space.inline,
             placed: Vec::new(),
             tops: Vec::new(),
+            across: Vec::new(),
+            edges: Vec::new(),
             block: Au::ZERO,
             continues: resume.is_some(),
-            columns: cols.len(),
-            column: table.column,
+            width: table.offset(cols.len()),
+            lines: crate::lines_of(node),
         };
-        let offset = |c: usize| table.column.times(wide(c));
         for (r, row) in rows.iter().enumerate().skip(first) {
-            let height = padded(table.heights.get(r).copied().unwrap_or(Au::ZERO));
+            // A row in which no cell starts takes no more room than there is: what it stands for was
+            // set with the cell that lies over it.
+            let own = (0..cols.len()).any(|c| table.starts(r, c).is_some());
+            let most = space.page.filter(|_| !own).map_or(Au::MAX, |page| page.left.minus(piece.block));
+            let height = padded(table.heights.get(r).copied().unwrap_or(Au::ZERO)).min(most);
             let parts = state.take();
-            let page = space.page.filter(|page| parts.is_some() || height > page.left.minus(piece.block));
+            let fit = |page: &Paged| table.fit(r, page.left.minus(piece.block), page.full);
+            let first_here = piece.placed.is_empty();
+            let next =
+                |page: &Paged| parts.is_none() && fit(page) == Fit::Next && !(page.at_start && first_here);
+            if space.page.is_some_and(|page| next(&page)) {
+                return piece.stop_before(r);
+            }
+            let page = space.page.filter(|page| parts.is_some() || fit(page) == Fit::Split);
             let top = piece.block.plus(PAD_V);
             let Some(page) = page else {
-                let whole = Space { inline: table.column, page: None };
                 for (c, col) in cols.iter().enumerate() {
-                    let cell = grid.cell(*row, *col);
-                    if let Some(Outcome::Placed { fragment, .. }) =
-                        cell.map(|cell| cx.place(cell, &whole, None))
-                    {
-                        piece.placed.push(Placed { inline: offset(c), block: top, fragment });
+                    let (Some(slot), Some(cell)) = (table.starts(r, c), grid.cell(*row, *col)) else {
+                        continue;
+                    };
+                    let whole = Space { inline: table.across(c, slot.cols), page: None };
+                    if let Outcome::Placed { fragment, .. } = cx.place(cell, &whole, None) {
+                        piece.placed.push(Placed { inline: table.offset(c), block: top, fragment });
                     }
                 }
-                piece.tops.push(piece.block);
+                piece.rule(table, r);
                 piece.block = piece.block.plus(height);
                 continue;
             };
             // The row does not fit, or part of it is on an earlier page: every cell goes on by itself.
             let at_start = page.at_start && piece.placed.is_empty();
             let left = page.left.minus(piece.block).minus(PAD_V).minus(PAD_V);
-            let within =
-                Space { inline: table.column, page: Some(Paged { full: page.full, left, at_start }) };
+            let paged = Paged { full: page.full, left, at_start };
             let (mut next, mut tallest, mut any, mut appeal) = (Vec::new(), Au::ZERO, false, Appeal::Perfect);
             for (c, col) in cols.iter().enumerate() {
                 let part = parts.as_ref().and_then(|parts| parts.get(c)).cloned().unwrap_or(Part::Fresh);
-                let (Some(cell), false) = (grid.cell(*row, *col), part == Part::Done) else {
+                let (Some(slot), Some(cell), false) =
+                    (table.starts(r, c), grid.cell(*row, *col), part == Part::Done)
+                else {
                     next.push(Part::Done);
                     continue;
                 };
                 let token = if let Part::At(token) = &part { Some(&**token) } else { None };
+                let within = Space { inline: table.across(c, slot.cols), page: Some(paged) };
                 match cx.place(cell, &within, token) {
                     Outcome::Placed { fragment, rest } => {
                         any = true;
                         tallest = tallest.max(fragment.size.block);
-                        piece.placed.push(Placed { inline: offset(c), block: top, fragment });
+                        piece.placed.push(Placed { inline: table.offset(c), block: top, fragment });
                         next.push(rest.map_or(Part::Done, |rest| {
                             appeal = appeal.min(rest.appeal);
                             Part::At(rest.token)
@@ -215,7 +388,7 @@ impl BlockLayout for TableLayout {
                     rest: Some(Rest { token, appeal: Appeal::Perfect }),
                 };
             }
-            piece.tops.push(piece.block);
+            piece.rule(table, r);
             piece.block = piece.block.plus(padded(tallest));
             if next.iter().any(|part| *part != Part::Done) {
                 let token = Token::new(node.id(), None, row_number, next);

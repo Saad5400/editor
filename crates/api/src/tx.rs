@@ -252,12 +252,21 @@ pub struct Built {
     pub step: Option<(&'static str, bool)>,
 }
 
+/// The attribute any node may carry to say that it is there but not shown: a cell another cell lies
+/// over. Nothing inside such a node is laid out, and no caret goes into it.
+pub const HIDDEN: &str = "hidden";
+
+/// Whether a node says it is not shown.
+pub fn is_hidden(node: &Node) -> bool {
+    node.attr(crate::attr_key(&crate::Name::new(HIDDEN))) == Some(&AttrValue::Bool(true))
+}
+
 /// Every node that holds text and is shown, in reading order.
 pub fn text_nodes(doc: &Document) -> Vec<NodeId> {
     let mut found = Vec::new();
     let mut waiting: Vec<Arc<Node>> = vec![Arc::clone(doc.root())];
     while let Some(node) = waiting.pop() {
-        if !node.is_live() {
+        if !node.is_live() || is_hidden(&node) {
             continue;
         }
         let before = waiting.len();

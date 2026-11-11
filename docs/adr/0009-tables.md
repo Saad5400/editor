@@ -41,6 +41,6 @@ All in `products/clm/tests/pages.rs`; two checks in `cargo xtask web-test`.
 
 ## Not built yet
 
-Column widths a user sets (the core has no attributes on lines yet), merged cells (the core has
-regions; the layout does not read them), header rows repeated on each page, lines and shading a user
-chooses, alignment of a cell's content up and down, a whole row or column picked, a table inside a cell, a table wider than the page.
+Column widths and merged cells came with ADR 0018. Still not built: header rows repeated on each page,
+lines and shading a user chooses, alignment of a cell's content up and down, a whole row or column
+picked, a table inside a cell, a table wider than the page.

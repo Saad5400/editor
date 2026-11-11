@@ -1962,6 +1962,19 @@ impl World {
                 self.caret(block, self.place(block, *at));
                 self.run(editing::SPLIT_BLOCK, &Args::new());
             }
+            // Cells merged from one block to the next, a merged cell split, a column given a width.
+            Step::Table { block, what: 7, value } if value % 3 != 0 => {
+                let at = block.index(blocks);
+                if value % 3 == 1 {
+                    self.across((at, 0), ((at + 1).min(blocks - 1), 0));
+                    self.try_run(table::MERGE_CELLS, &Args::new()).unwrap();
+                } else {
+                    self.caret(at, 0);
+                    self.try_run(table::SPLIT_CELL, &Args::new()).unwrap();
+                    let width = Args::new().with("width", int(i64::from(pt(10 + i32::from(*value)).0)));
+                    self.try_run(table::SET_COLUMN_WIDTH, &width).unwrap();
+                }
+            }
             Step::Table { block, what, value } => {
                 self.caret(block.index(blocks), 0);
                 let size = |n: u8| int(i64::from(1 + n % 3));
@@ -4319,4 +4332,701 @@ fn a_rule_is_an_empty_paragraph_with_a_line_across_it() {
     let doc = world.doc().apply(&unruled).unwrap().0;
     assert!(!rule::is_rule(&doc.node(world.block(4)).unwrap()));
     assert!(rule::is_rule(&doc.node(world.block(3)).unwrap()));
+}
+
+/// The lines a table is drawn with: those across, then those down.
+fn ruled_both(list: &List) -> (Vec<ed_display::Rect>, Vec<ed_display::Rect>) {
+    let lines = rules(list);
+    let across = lines.iter().filter(|rule| rule.height == table::RULE).copied().collect();
+    let down = lines.iter().filter(|rule| rule.width == table::RULE).copied().collect();
+    (across, down)
+}
+
+#[test]
+fn cells_of_a_row_are_made_one_cell_and_cells_again() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["before"]);
+    world.table(0, 2, 4);
+    world.name_cells();
+    let all = ["before", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9"];
+    assert_eq!(world.texts(), all);
+    let geometry = world.pages.geometry();
+    let before = world.settle();
+    let plain = pieces(&before[0], &geometry);
+    let (column, line) = (pt(60), plain[0].fragment.size.block);
+    // The second and third cell of the first row: one cell over two columns, holding what both held.
+    world.across((3, 1), (2, 1));
+    world.run(table::MERGE_CELLS, &Args::new());
+    assert_eq!((world.texts(), world.head()), (all.map(String::from).to_vec(), (2, 0)));
+    let pages = world.settle();
+    let found = pieces(&pages[0], &geometry);
+    assert_eq!(found[2].fragment.size.inline, column.times(2).minus(table::PAD.times(2)));
+    assert_eq!((found[3].x, found[3].y), (found[2].x, found[2].y.plus(line)), "under what the cell held");
+    assert_eq!(found[4].x, plain[4].x, "the last cell stays where it was");
+    assert_eq!(found[5].y, found[2].y.plus(line.times(2)).plus(table::PAD_V.times(2)), "a taller row");
+    // No line goes down through the cell: the line between the two columns starts at the second row.
+    let (across, down) = ruled_both(&paint(&pages[0], &geometry));
+    assert_eq!((across.len(), down.len()), (3, 5));
+    let top = across[0].y;
+    let starts: Vec<_> = down.iter().map(|rule| (rule.x, rule.y)).collect();
+    let x = |c: u32| pt(10).plus(column.times(c));
+    assert!(starts.contains(&(x(2), across[1].y)) && !starts.contains(&(x(2), top)));
+    for c in [0, 1, 3, 4] {
+        assert!(starts.contains(&(x(c), top)), "column {c}");
+    }
+    let short = down.iter().find(|rule| rule.x == x(2)).unwrap();
+    assert_eq!(short.height, across[2].y.minus(across[1].y).plus(table::RULE));
+    // The tab key passes over the cell that is not shown, both ways.
+    world.caret(3, 1);
+    world.run(editing::TAB, &Args::new());
+    assert_eq!(world.head(), (4, 0));
+    world.run(editing::BACK_TAB, &Args::new());
+    assert_eq!(world.head(), (2, 0));
+    // And so do the arrow keys: after the last letter of the cell comes the next cell that is shown.
+    let mut view = View::new(world.editor, world.pages);
+    view.layout(usize::MAX);
+    let at = |view: &View| {
+        let head = view.head().unwrap();
+        (text_blocks(view.editor().view()).iter().position(|block| *block == head.node).unwrap(), head.offset)
+    };
+    view.run(&Name::new(CARET), &Args::new().with("block", int(3)).with("offset", int(2))).unwrap();
+    assert!(key(&mut view, Go::Right));
+    assert_eq!(at(&view), (4, 0));
+    assert!(key(&mut view, Go::Left));
+    assert_eq!(at(&view), (3, 2));
+}
+
+#[test]
+fn merging_reaches_whole_cells_and_refuses_what_is_no_row_of_cells() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["before"]);
+    world.table(0, 2, 4);
+    world.name_cells();
+    // Nothing picked, one cell, a cell and the text outside.
+    world.caret(2, 1);
+    assert_eq!(world.try_run(table::MERGE_CELLS, &Args::new()), Ok(Ran::NotApplicable));
+    world.pick(2, 0, 2);
+    assert_eq!(world.try_run(table::MERGE_CELLS, &Args::new()), Ok(Ran::NotApplicable));
+    world.across((0, 0), (1, 1));
+    assert_eq!(world.try_run(table::MERGE_CELLS, &Args::new()), Ok(Ran::NotApplicable));
+    world.caret(0, 0);
+    assert_eq!(world.try_run(table::SPLIT_CELL, &Args::new()), Ok(Ran::NotApplicable));
+    world.caret(2, 0);
+    assert_eq!(world.try_run(table::SPLIT_CELL, &Args::new()), Ok(Ran::NotApplicable), "one column already");
+    // A cell with two blocks and a look pours both, with the look.
+    world.caret(3, 2);
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    world.type_text("more");
+    world.pick(4, 0, 4);
+    world.run(marks::TOGGLE_BOLD, &Args::new());
+    world.run(paragraph::SET_ALIGN, &Args::new().with("value", word("center")));
+    world.across((2, 0), (3, 1));
+    world.run(table::MERGE_CELLS, &Args::new());
+    assert_eq!(world.texts()[1..6], ["c1", "c2", "c3", "more", "c4"]);
+    assert_eq!(world.attr(4, paragraph::ALIGN), Some(word("center")));
+    let bold = ed_api::prop_key(&Name::new(marks::BOLD), true);
+    let ids = world.doc().ids_between(world.block(4), 0, 4).unwrap();
+    assert_eq!(
+        world.doc().char_props(ids.iter().next().unwrap())[0].1.get(bold),
+        Some(&AttrValue::Bool(true))
+    );
+    // Picked from inside the merged cell to the last, the whole row is one cell.
+    world.across((3, 1), (5, 1));
+    world.run(table::MERGE_CELLS, &Args::new());
+    world.across((1, 0), (2, 0));
+    world.run(table::MERGE_CELLS, &Args::new());
+    assert_eq!(world.texts(), ["before", "c1", "c2", "c3", "more", "c4", "c5", "c6", "c7", "c8", "c9"]);
+    let geometry = world.pages.geometry();
+    let pages = world.settle();
+    let found = pieces(&pages[0], &geometry);
+    assert!(found[1..6].iter().all(|piece| piece.x == found[1].x));
+    assert_eq!(found[1].fragment.size.inline, pt(240).minus(table::PAD.times(2)));
+    let (_, down) = ruled_both(&paint(&pages[0], &geometry));
+    assert_eq!(down.len(), 5, "two lines at the sides, three more in the second row");
+    // Made cells again: the first keeps everything, the others come back empty.
+    world.caret(3, 0);
+    world.run(table::SPLIT_CELL, &Args::new());
+    let texts = world.texts();
+    assert_eq!(texts[1..9], ["c1", "c2", "c3", "more", "c4", "", "", ""]);
+    assert_eq!(texts.len(), 14);
+    let pages = world.settle();
+    let (_, down) = ruled_both(&paint(&pages[0], &geometry));
+    assert_eq!(down.len(), 5, "five lines down the whole table");
+    assert!(down.iter().all(|rule| rule.y == down[0].y));
+}
+
+#[test]
+fn a_column_is_as_wide_as_it_says_and_the_others_share_what_is_left() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["before"]);
+    world.table(0, 2, 3);
+    world.name_cells();
+    let geometry = world.pages.geometry();
+    let width = |points: i32| Args::new().with("width", int(i64::from(pt(points).0)));
+    // Where each cell of the first row starts, and how wide the table is drawn.
+    let starts = |world: &mut World| {
+        let pages = world.settle();
+        let found = pieces(&pages[0], &geometry);
+        let (across, _) = ruled_both(&paint(&pages[0], &geometry));
+        let x = |at: usize| found[at].x.minus(pt(10)).minus(table::PAD);
+        ([x(1), x(2), x(3)], across[0].width.minus(table::RULE))
+    };
+    assert_eq!(starts(&mut world), ([pt(0), pt(80), pt(160)], pt(240)));
+    world.caret(4, 0);
+    world.run(table::SET_COLUMN_WIDTH, &width(40));
+    assert_eq!(starts(&mut world), ([pt(0), pt(40), pt(140)], pt(240)), "said from any row");
+    world.caret(3, 0);
+    world.run(table::SET_COLUMN_WIDTH, &width(60));
+    assert_eq!(starts(&mut world), ([pt(0), pt(40), pt(180)], pt(240)));
+    // Every column says a width that leaves room: the table is narrower than the text.
+    world.caret(2, 0);
+    world.run(table::SET_COLUMN_WIDTH, &width(50));
+    assert_eq!(starts(&mut world), ([pt(0), pt(40), pt(90)], pt(150)));
+    // More than there is room for: all are made narrower together, and fill the room.
+    world.run(table::SET_COLUMN_WIDTH, &width(400));
+    let share = |points: i32| {
+        Au(i32::try_from(i64::from(pt(points).0) * i64::from(pt(240).0) / i64::from(pt(500).0)).unwrap())
+    };
+    assert_eq!(
+        starts(&mut world),
+        ([pt(0), share(40), share(40).plus(share(400))], share(40).plus(share(400)).plus(share(60)))
+    );
+    // Columns that say nothing keep at least ten points each when the others say too much.
+    world.caret(1, 0);
+    world.run(table::SET_COLUMN_WIDTH, &Args::new());
+    world.caret(3, 0);
+    world.run(table::SET_COLUMN_WIDTH, &Args::new().with("width", AttrValue::Null));
+    assert_eq!(starts(&mut world), ([pt(0), pt(10), pt(230)], pt(240)));
+    // The width stays with the column when its first row goes.
+    world.caret(2, 0);
+    world.run(table::SET_COLUMN_WIDTH, &width(100));
+    world.run(table::DELETE_ROW, &Args::new());
+    assert_eq!(starts(&mut world), ([pt(0), pt(70), pt(170)], pt(240)));
+    // What is no width, and where there is no column.
+    let bad = Err(CommandError::BadArg(Arc::from("width")));
+    assert_eq!(world.try_run(table::SET_COLUMN_WIDTH, &width(9)), bad);
+    assert_eq!(world.try_run(table::SET_COLUMN_WIDTH, &width(2001)), bad);
+    assert_eq!(world.try_run(table::SET_COLUMN_WIDTH, &Args::new().with("width", word("wide"))), bad);
+    assert_eq!(world.try_run(table::SET_COLUMN_WIDTH, &width(100)), Ok(Ran::NotApplicable), "said already");
+    world.run(table::SET_COLUMN_WIDTH, &width(10));
+    world.run(table::SET_COLUMN_WIDTH, &width(2000));
+    world.caret(0, 0);
+    assert_eq!(world.try_run(table::SET_COLUMN_WIDTH, &width(100)), Ok(Ran::NotApplicable));
+}
+
+#[test]
+fn a_cell_over_several_columns_keeps_its_place_when_columns_come_and_go() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["before"]);
+    world.table(0, 2, 4);
+    world.name_cells();
+    world.across((2, 0), (3, 0));
+    world.run(table::MERGE_CELLS, &Args::new());
+    let geometry = world.pages.geometry();
+    // How many columns the merged cell lies over, by its width over a column's, and how many there are.
+    let over = |world: &mut World| {
+        let pages = world.settle();
+        let found = pieces(&pages[0], &geometry);
+        let merged = world.texts().iter().position(|text| text == "c2").unwrap();
+        let (_, down) = ruled_both(&paint(&pages[0], &geometry));
+        let mut stands: Vec<Au> = down.iter().map(|rule| rule.x).collect();
+        stands.sort();
+        stands.dedup();
+        let columns = stands.len() - 1;
+        let column = pt(240).0 / i32::try_from(columns).unwrap();
+        ((found[merged].fragment.size.inline.0 + table::PAD.0 * 2 + column / 2) / column, columns)
+    };
+    assert_eq!(over(&mut world), (2, 4));
+    // A column added inside the cell is under it; one added beside it is not.
+    world.caret(2, 0);
+    world.run(table::ADD_COLUMN, &Args::new());
+    assert_eq!(over(&mut world), (3, 5));
+    assert_eq!(world.texts()[1..5], ["c1", "c2", "c3", "c4"], "no new cell is shown in the first row");
+    world.caret(4, 0);
+    world.run(table::ADD_COLUMN, &Args::new());
+    world.caret(1, 0);
+    world.run(table::ADD_COLUMN, &Args::new().with("before", AttrValue::Bool(true)));
+    assert_eq!(over(&mut world), (3, 7));
+    assert_eq!(world.texts()[1..7], ["", "c1", "c2", "c3", "c4", ""], "a new cell at each side");
+    // The cell's last column is under it too: a column added after that one is beside the cell.
+    let place = |world: &World, text: &str| world.texts().iter().position(|found| found == text).unwrap();
+    world.caret(place(&world, "c7"), 0);
+    world.run(table::ADD_COLUMN, &Args::new());
+    assert_eq!(over(&mut world), (3, 8));
+    assert_eq!(world.texts()[4..7], ["c3", "", "c4"]);
+    // A column taken away from under the cell: one fewer; down to one column the cell says nothing.
+    world.caret(place(&world, "c7"), 0);
+    world.run(table::DELETE_COLUMN, &Args::new());
+    assert_eq!(over(&mut world), (2, 7));
+    world.caret(place(&world, "c6") + 1, 0);
+    world.run(table::DELETE_COLUMN, &Args::new());
+    assert_eq!(over(&mut world), (1, 6));
+    world.caret(place(&world, "c2"), 0);
+    assert_eq!(world.try_run(table::SPLIT_CELL, &Args::new()), Ok(Ran::NotApplicable));
+    // The column the cell starts in taken away: the cell goes, what it lay over is shown again.
+    world.across((place(&world, "c2"), 0), (place(&world, "c4"), 0));
+    world.run(table::MERGE_CELLS, &Args::new());
+    assert_eq!(over(&mut world).0, 3);
+    world.caret(place(&world, "c6"), 0);
+    world.run(table::DELETE_COLUMN, &Args::new());
+    let texts = world.texts();
+    assert!(!texts.contains(&"c2".to_owned()) && !texts.contains(&"c4".to_owned()));
+    // What it held went with its first column; it still lies over the columns that are left.
+    let pages = world.settle();
+    let (_, down) = ruled_both(&paint(&pages[0], &geometry));
+    assert_eq!(down.len(), 6, "five columns");
+    assert_eq!(
+        down.iter().filter(|rule| rule.y != down[0].y).count(),
+        1,
+        "one line starts at the second row"
+    );
+}
+
+#[test]
+fn cells_are_merged_down_and_across_and_rows_under_one_cell_stay_on_one_page() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["before"]);
+    world.table(0, 3, 3);
+    world.name_cells();
+    let geometry = world.pages.geometry();
+    let before = world.settle();
+    let plain = pieces(&before[0], &geometry);
+    let line = plain[0].fragment.size.block;
+    let row = line.plus(table::PAD_V.times(2));
+    // The middle cells of the first two rows: one cell over two rows.
+    world.across((2, 0), (5, 1));
+    world.run(table::MERGE_CELLS, &Args::new());
+    assert_eq!(world.texts()[1..10], ["c1", "c2", "c5", "c3", "c4", "c6", "c7", "c8", "c9"]);
+    assert_eq!(world.head(), (2, 0));
+    let pages = world.settle();
+    let found = pieces(&pages[0], &geometry);
+    assert_eq!((found[3].x, found[3].y), (found[2].x, found[2].y.plus(line)));
+    assert_eq!((found[5].y, found[7].y), (plain[4].y, plain[7].y), "the rows are as tall as they were");
+    // The line between the two rows stops at the cell; every line down is whole.
+    let (across, down) = ruled_both(&paint(&pages[0], &geometry));
+    assert_eq!((across.len(), down.len()), (5, 4));
+    let second: Vec<_> = across.iter().filter(|rule| rule.y == across[0].y.plus(row)).collect();
+    assert_eq!(second.len(), 2);
+    assert_eq!((second[0].x, second[0].width), (pt(10), pt(80).plus(table::RULE)));
+    assert_eq!((second[1].x, second[1].width), (pt(170), pt(80).plus(table::RULE)));
+    // The tab key goes through the cells that are shown: after the fourth cell comes the sixth.
+    world.caret(1, 0);
+    let mut seen = Vec::new();
+    for _ in 0..5 {
+        world.run(editing::TAB, &Args::new());
+        seen.push(world.texts()[world.head().0].clone());
+    }
+    assert_eq!(seen, ["c2", "c3", "c4", "c6", "c7"]);
+    // A cell taller than its rows makes the last of them taller, not the first.
+    world.caret(3, 2);
+    world.type_text(&format!(" {LATIN} {LATIN}"));
+    let pages = world.settle();
+    let found = pieces(&pages[0], &geometry);
+    assert_eq!(found[5].y, plain[4].y, "the second row starts where it did");
+    let bottom = found[3].y.plus(found[3].fragment.size.block).plus(table::PAD_V);
+    assert_eq!(found[7].y, bottom.plus(table::PAD_V), "the third row starts under the merged cell");
+    // Picked from the fourth cell to the sixth: the merged cell is in the way, so all six become one.
+    world.across((5, 0), (6, 1));
+    world.run(table::MERGE_CELLS, &Args::new());
+    let texts = world.texts();
+    assert_eq!(texts[1], "c1");
+    assert_eq!(
+        (texts[2].as_str(), &texts[4..10]),
+        ("c2", &["c3", "c4", "c6", "c7", "c8", "c9"].map(String::from)[..])
+    );
+    let pages = world.settle();
+    let found = pieces(&pages[0], &geometry);
+    assert!(found[1..7].iter().all(|piece| piece.x == found[1].x), "one cell holds them all");
+    let (across, down) = ruled_both(&paint(&pages[0], &geometry));
+    assert_eq!((across.len(), down.len()), (3, 4), "no line across or down goes through it");
+    // Made cells again: six cells, the first holding everything.
+    world.caret(3, 0);
+    world.run(table::SPLIT_CELL, &Args::new());
+    let texts = world.texts();
+    assert_eq!(texts[7..12], ["", "", "", "", ""]);
+    assert_eq!(texts.len(), 16);
+    let (across, down) = ruled_both(&paint(&world.settle()[0], &geometry));
+    assert_eq!((across.len(), down.len()), (4, 4));
+}
+
+#[test]
+fn rows_a_cell_lies_over_start_a_page_together() {
+    // A sheet on which the third row of four ends the first page.
+    let page_of = |world: &mut World, text: &str| {
+        let block = world.block(world.texts().iter().position(|found| found == text).unwrap());
+        let geometry = world.pages.geometry();
+        let pages = world.settle();
+        pages.iter().position(|page| pieces(page, &geometry).iter().any(|piece| piece.node == block)).unwrap()
+    };
+    let made = |height: i32| {
+        let mut world = World::new(sheet(260, height));
+        world.write(&["before"]);
+        world.table(0, 4, 2);
+        world.name_cells();
+        world
+    };
+    let height = (60..200).find(|height| {
+        let mut world = made(*height);
+        (page_of(&mut world, "c5"), page_of(&mut world, "c7")) == (0, 1)
+    });
+    let mut world = made(height.unwrap());
+    // The first cells of the third and fourth row made one: the third row goes to the next page too.
+    world.across((5, 0), (7, 0));
+    world.run(table::MERGE_CELLS, &Args::new());
+    assert_eq!((page_of(&mut world, "c5"), page_of(&mut world, "c6"), page_of(&mut world, "c8")), (1, 1, 1));
+    assert_eq!(page_of(&mut world, "c4"), 0, "the rows before stay");
+    // Split again, the third row is back on the first page.
+    world.caret(5, 0);
+    world.run(table::SPLIT_CELL, &Args::new());
+    assert_eq!((page_of(&mut world, "c5"), page_of(&mut world, "c8")), (0, 1));
+    // Rows under one cell that fit where they are stay there, though the table goes on to the next page.
+    let mut world = made(height.unwrap());
+    world.across((1, 0), (3, 0));
+    world.run(table::MERGE_CELLS, &Args::new());
+    assert_eq!((page_of(&mut world, "c1"), page_of(&mut world, "c4"), page_of(&mut world, "c7")), (0, 0, 1));
+    // The same on a page the table itself starts: the last row of the second page, made one cell with
+    // the first row of the third, goes to the third page with it.
+    let mut world = World::new(sheet(260, height.unwrap()));
+    world.write(&["before"]);
+    world.table(0, 12, 2);
+    world.name_cells();
+    let first_of = |row: usize| format!("c{}", row * 2 + 1);
+    let last = (1..11).find(|row| {
+        (page_of(&mut world, &first_of(*row)), page_of(&mut world, &first_of(row + 1))) == (1, 2)
+    });
+    let last = last.unwrap();
+    assert_eq!(page_of(&mut world, &first_of(last - 1)), 1, "not the first row of its page");
+    let (upper, lower) = (first_of(last), first_of(last + 1));
+    let at = |world: &World, text: &str| world.texts().iter().position(|found| found == text).unwrap();
+    let ends = ((at(&world, &upper), 0), (at(&world, &lower), 0));
+    world.across(ends.0, ends.1);
+    world.run(table::MERGE_CELLS, &Args::new());
+    let beside = format!("c{}", last * 2 + 2);
+    assert_eq!((page_of(&mut world, &upper), page_of(&mut world, &beside)), (2, 2));
+    assert_eq!(page_of(&mut world, &first_of(last - 1)), 1);
+    // All four rows under one cell fit on a page of their own: the table starts the next page.
+    let mut world = made(height.unwrap());
+    world.across((1, 0), (7, 0));
+    world.run(table::MERGE_CELLS, &Args::new());
+    assert_eq!(
+        (page_of(&mut world, "before"), page_of(&mut world, "c1"), page_of(&mut world, "c8")),
+        (0, 1, 1)
+    );
+    // Rows that no page holds together are set as they come, and the cell over them goes on from
+    // page to page with what it holds.
+    let mut world = World::new(sheet(260, height.unwrap()));
+    world.write(&["before"]);
+    world.table(0, 9, 2);
+    world.name_cells();
+    world.across((1, 0), (17, 0));
+    world.run(table::MERGE_CELLS, &Args::new());
+    let (first, second) = (page_of(&mut world, "c1"), page_of(&mut world, "c2"));
+    assert_eq!((first, second), (0, 0));
+    let (inside, last) = (page_of(&mut world, "c17"), page_of(&mut world, "c18"));
+    assert!(inside > 0 && last >= inside, "{inside} {last}");
+    // Rows in which no cell starts, under a cell taller than a page: one column, the last two rows
+    // one cell, and more text in it than a page holds. The random test found this one.
+    let mut world = World::new(sheet(120, 80));
+    world.write(&["before"]);
+    world.table(0, 3, 1);
+    world.across((2, 0), (3, 0));
+    world.run(table::MERGE_CELLS, &Args::new());
+    world.caret(2, 0);
+    world.type_text(&LATIN.repeat(2));
+    let pages = world.settle();
+    assert!(pages.len() > 3);
+    assert_eq!(world.texts().len(), 4);
+    // On no page does a line of the table reach below the page's end.
+    let geometry = world.pages.geometry();
+    let bottom = geometry.top.plus(geometry.body().block);
+    for (number, page) in pages.iter().enumerate() {
+        let lowest = rules(&paint(page, &geometry)).iter().map(|rule| rule.y.plus(rule.height)).max();
+        assert!(lowest.is_none_or(|lowest| lowest <= bottom.plus(table::RULE)), "page {number}: {lowest:?}");
+    }
+}
+
+#[test]
+fn a_table_is_drawn_with_all_its_lines_or_those_between_its_columns_or_none() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["before"]);
+    world.table(0, 2, 3);
+    world.name_cells();
+    let geometry = world.pages.geometry();
+    let count = |world: &mut World| {
+        let (across, down) = ruled_both(&paint(&world.settle()[0], &geometry));
+        (across.len(), down.len())
+    };
+    let cells = |world: &mut World| {
+        let pages = world.settle();
+        pieces(&pages[0], &geometry).iter().map(|piece| (piece.x, piece.y)).collect::<Vec<_>>()
+    };
+    let (ruled, places) = (count(&mut world), cells(&mut world));
+    assert_eq!(ruled, (3, 4));
+    let lines = |value: &str| Args::new().with("value", word(value));
+    world.caret(3, 0);
+    world.run(table::SET_TABLE_LINES, &lines(table::LINES_BETWEEN));
+    assert_eq!(count(&mut world), (0, 2), "the two lines between three columns");
+    let (_, down) = ruled_both(&paint(&world.settle()[0], &geometry));
+    assert_eq!([down[0].x, down[1].x], [pt(90), pt(170)]);
+    world.run(table::SET_TABLE_LINES, &lines(table::NO_LINES));
+    assert_eq!(count(&mut world), (0, 0));
+    assert_eq!(cells(&mut world), places, "the cells stand where they stood");
+    assert_eq!(
+        world.try_run(table::SET_TABLE_LINES, &lines(table::NO_LINES)),
+        Ok(Ran::NotApplicable),
+        "said already"
+    );
+    world.run(table::SET_TABLE_LINES, &Args::new());
+    assert_eq!(count(&mut world), ruled);
+    assert_eq!(world.try_run(table::SET_TABLE_LINES, &Args::new()), Ok(Ran::NotApplicable));
+    // What is no way of drawing lines, and where there is no table.
+    let bad = Err(CommandError::BadArg(Arc::from("value")));
+    assert_eq!(world.try_run(table::SET_TABLE_LINES, &lines("dotted")), bad);
+    assert_eq!(world.try_run(table::SET_TABLE_LINES, &Args::new().with("value", int(1))), bad);
+    world.caret(0, 0);
+    assert_eq!(world.try_run(table::SET_TABLE_LINES, &lines(table::NO_LINES)), Ok(Ran::NotApplicable));
+    // Whatever else is stored, a table has all its lines.
+    let key = attr_key(&Name::new(table::LINES));
+    let table = world.doc().parent_of(world.doc().parent_of(world.block(1)).unwrap()).unwrap();
+    let odd = Op::SetAttr { op: id(9, 1), node: table, key, value: Some(word("dotted")) };
+    let doc = world.doc().apply(&odd).unwrap().0;
+    let mut pages = Paginator::new(Arc::clone(world.registry.layouts()), Policy::default(), sheet(260, 2000));
+    pages.set_resources(Resources::new().with(book()));
+    pages.update(&doc);
+    assert!(pages.run(usize::MAX));
+    let (across, down) = ruled_both(&paint(&pages.pages()[0], &sheet(260, 2000)));
+    assert_eq!((across.len(), down.len()), ruled);
+}
+
+#[test]
+fn lines_down_stand_where_cells_start_and_cells_are_as_wide_as_their_columns() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["before"]);
+    world.table(0, 3, 3);
+    world.name_cells();
+    let geometry = world.pages.geometry();
+    // A narrow first column; the first two cells of the middle row one cell, the last two of the last.
+    world.caret(1, 0);
+    world.run(table::SET_COLUMN_WIDTH, &Args::new().with("width", int(i64::from(pt(40).0))));
+    world.across((4, 0), (5, 0));
+    world.run(table::MERGE_CELLS, &Args::new());
+    world.across((8, 0), (9, 0));
+    world.run(table::MERGE_CELLS, &Args::new());
+    let pages = world.settle();
+    let found = pieces(&pages[0], &geometry);
+    let place = |world: &World, text: &str| world.texts().iter().position(|found| found == text).unwrap();
+    assert_eq!(found[place(&world, "c4")].fragment.size.inline, pt(140).minus(table::PAD.times(2)));
+    assert_eq!(found[place(&world, "c8")].fragment.size.inline, pt(200).minus(table::PAD.times(2)));
+    assert_eq!(found[place(&world, "c8")].x, pt(50).plus(table::PAD));
+    // The line after the first column stands in the first row, stops for the middle one, and stands
+    // again in the last: two lines there, not one from top to bottom.
+    let (across, down) = ruled_both(&paint(&pages[0], &geometry));
+    let tops: Vec<Au> = across.iter().map(|rule| rule.y).collect();
+    let at = |x: i32| -> Vec<(Au, Au)> {
+        down.iter()
+            .filter(|rule| rule.x == pt(x))
+            .map(|rule| (rule.y, rule.height.minus(table::RULE)))
+            .collect()
+    };
+    assert_eq!(at(50), [(tops[0], tops[1].minus(tops[0])), (tops[2], tops[3].minus(tops[2]))]);
+    assert_eq!(
+        at(150),
+        [(tops[0], tops[2].minus(tops[0]))],
+        "it ends where the last row's cell lies over it"
+    );
+    assert_eq!(at(10), [(tops[0], tops[3].minus(tops[0]))]);
+    // A cell over two columns is measured as wide as both: its row is as tall as its text there.
+    let merged = place(&world, "c4");
+    world.caret(merged, 0);
+    world.type_text(LATIN);
+    let pages = world.settle();
+    let found = pieces(&pages[0], &geometry);
+    // The cell holds two blocks: its own, and under it the one poured in.
+    let (wide, last) = (&found[merged], &found[merged + 1]);
+    assert!(wide.fragment.size.block > last.fragment.size.block.times(2), "several lines");
+    assert_eq!(last.y, wide.y.plus(wide.fragment.size.block));
+    let under = last.y.plus(last.fragment.size.block).plus(table::PAD_V.times(2));
+    assert_eq!(found[place(&world, "c7")].y, under);
+    // Text in a cell that is not shown takes no room: the rows are as tall as they were.
+    let rows = |pages: &[Page]| {
+        ruled_both(&paint(&pages[0], &geometry)).0.iter().map(|rule| rule.y).collect::<Vec<_>>()
+    };
+    let before = rows(&pages);
+    let hidden = ed_model::cell_child_id(
+        world.doc().parent_of(world.doc().parent_of(world.block(1)).unwrap()).unwrap(),
+        lines_of(world.doc(), world.block(1)).0[1],
+        lines_of(world.doc(), world.block(1)).1[1],
+    );
+    let text = Op::InsertText {
+        id0: id(9, 1),
+        at: ed_model::Anchor::Start(hidden),
+        text: Arc::from(LATIN.repeat(3)),
+        props: ed_model::TextProps::Inherit,
+    };
+    let doc = world.doc().apply(&text).unwrap().0;
+    let mut other = Paginator::new(Arc::clone(world.registry.layouts()), Policy::default(), sheet(260, 2000));
+    other.set_resources(Resources::new().with(book()));
+    other.update(&doc);
+    assert!(other.run(usize::MAX));
+    assert_eq!(rows(other.pages()), before);
+}
+
+/// The ids of the rows and of the columns of the table a block of text is in.
+fn lines_of(doc: &Document, block: NodeId) -> (Vec<ed_model::LineId>, Vec<ed_model::LineId>) {
+    let table = doc.node(doc.parent_of(doc.parent_of(block).unwrap()).unwrap()).unwrap();
+    let ed_model::Body::Grid(grid) = table.body() else { panic!("a table") };
+    (grid.rows().map(ed_model::Line::id).collect(), grid.cols().map(ed_model::Line::id).collect())
+}
+
+#[test]
+fn widths_stored_by_hand_still_give_a_table_that_fits() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["before"]);
+    world.table(0, 2, 3);
+    world.name_cells();
+    let (rows, cols) = lines_of(world.doc(), world.block(1));
+    let table = world.doc().parent_of(world.doc().parent_of(world.block(1)).unwrap()).unwrap();
+    let key = attr_key(&Name::new(table::WIDTH));
+    let said = |doc: &Document, row: usize, col: usize, width: AttrValue, counter: u64| {
+        let node = ed_model::cell_id(table, rows[row], cols[col]);
+        doc.apply(&Op::SetAttr { op: id(9, counter), node, key, value: Some(width) }).unwrap().0
+    };
+    let starts = |doc: &Document| {
+        let mut pages =
+            Paginator::new(Arc::clone(world.registry.layouts()), Policy::default(), sheet(260, 2000));
+        pages.set_resources(Resources::new().with(book()));
+        pages.update(doc);
+        assert!(pages.run(usize::MAX));
+        let found = pieces(&pages.pages()[0], &sheet(260, 2000));
+        [found[1].x, found[2].x, found[3].x].map(|x| x.minus(pt(10)).minus(table::PAD))
+    };
+    // The first cell of a column that says a width speaks for it, whatever the cells below say.
+    let doc = said(world.doc(), 0, 0, int(i64::from(pt(40).0)), 1);
+    let doc = said(&doc, 1, 0, int(i64::from(pt(90).0)), 2);
+    assert_eq!(starts(&doc), [pt(0), pt(40), pt(140)]);
+    // A width out of range is brought into it: no narrower than ten points, and what is no number is
+    // not said.
+    let doc = said(world.doc(), 0, 0, int(1), 1);
+    let doc = said(&doc, 0, 1, word("wide"), 2);
+    assert_eq!(starts(&doc), [pt(0), pt(10), pt(125)]);
+    let doc = said(world.doc(), 0, 0, int(i64::MAX), 1);
+    assert_eq!(starts(&doc), [pt(0), pt(220), pt(230)], "as wide as leaves the others ten points each");
+    // A table with less room than ten points a column still fits in it.
+    let mut narrow = World::new(sheet(40, 2000));
+    narrow.write(&["x"]);
+    narrow.table(0, 1, 4);
+    let geometry = narrow.pages.geometry();
+    let pages = narrow.settle();
+    let (across, _) = ruled_both(&paint(&pages[0], &geometry));
+    let found = pieces(&pages[0], &geometry);
+    let column = found[2].x.minus(found[1].x);
+    assert!(column < pt(10), "narrower than ten points, since there is no more room");
+    assert_eq!(across[0].width, column.times(4).plus(table::RULE));
+    assert_eq!(found[4].x.minus(found[3].x), column);
+}
+
+#[test]
+fn a_part_of_a_table_on_a_new_page_has_its_top_line_whole_and_a_split_row_keeps_cells_wide() {
+    // One row of two columns made one cell, with more text than a page holds: on every page the part
+    // of the cell is as wide as both columns.
+    let mut world = World::new(sheet(260, 100));
+    world.write(&["before"]);
+    world.table(0, 1, 2);
+    world.across((1, 0), (2, 0));
+    world.run(table::MERGE_CELLS, &Args::new());
+    world.caret(1, 0);
+    world.type_text(&LATIN.repeat(3));
+    let geometry = world.pages.geometry();
+    let pages = world.settle();
+    assert!(pages.len() > 1);
+    for page in &pages[..2] {
+        let cell = pieces(page, &geometry).into_iter().find(|piece| piece.node == world.block(1)).unwrap();
+        assert_eq!(cell.fragment.size.inline, pt(240).minus(table::PAD.times(2)));
+    }
+    // Three rows of two columns; the first cells of the last two rows one cell; the last row's own cell
+    // taller than a page. On some sheet the last row starts a page: the line above it there is whole,
+    // though on a page with the row before it would stop at the cell that comes down.
+    let made = |height: i32| {
+        let mut world = World::new(sheet(260, height));
+        world.write(&["before"]);
+        world.table(0, 3, 2);
+        world.name_cells();
+        world.across((3, 0), (5, 0));
+        world.run(table::MERGE_CELLS, &Args::new());
+        let last = world.texts().iter().position(|text| text == "c6").unwrap();
+        world.caret(last, 0);
+        world.type_text(&LATIN.repeat(3));
+        world
+    };
+    let starts_a_page = |world: &mut World| {
+        let geometry = world.pages.geometry();
+        let last = world.block(world.texts().len() - 2);
+        let pages = world.settle();
+        pages.iter().position(|page| {
+            let found = pieces(page, &geometry);
+            found.first().is_some_and(|first| first.node == last && first.text.rows.start == 0)
+        })
+    };
+    let (height, page) = (70..220)
+        .find_map(|height| {
+            starts_a_page(&mut made(height)).filter(|page| *page > 0).map(|page| (height, page))
+        })
+        .unwrap();
+    let mut world = made(height);
+    let geometry = world.pages.geometry();
+    let pages = world.settle();
+    let (across, _) = ruled_both(&paint(&pages[page], &geometry));
+    let top = across.iter().map(|rule| rule.y).min().unwrap();
+    let first: Vec<_> = across.iter().filter(|rule| rule.y == top).collect();
+    assert_eq!(first.len(), 1);
+    assert_eq!((first[0].x, first[0].width), (pt(10), pt(240).plus(table::RULE)));
+}
+
+#[test]
+fn merging_widens_until_no_cell_lies_half_inside_and_splitting_takes_the_caret_s_cell() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["before"]);
+    world.table(0, 2, 5);
+    world.name_cells();
+    let geometry = world.pages.geometry();
+    let at = |world: &World, text: &str| world.texts().iter().position(|found| found == text).unwrap();
+    let merge = |world: &mut World, from: &str, to: &str| {
+        let ends = ((at(world, from), 0), (at(world, to), 0));
+        world.across(ends.0, ends.1);
+        world.run(table::MERGE_CELLS, &Args::new());
+    };
+    // The last two cells of the first row are one cell; the third and fourth of the second row another.
+    merge(&mut world, "c4", "c5");
+    merge(&mut world, "c8", "c9");
+    let downs = |world: &mut World| ruled_both(&paint(&world.settle()[0], &geometry)).1.len();
+    assert_eq!(downs(&mut world), 6, "six lines, two of them in one row only");
+    let wide = |world: &mut World, text: &str| {
+        let pages = world.settle();
+        pieces(&pages[0], &geometry)[at(world, text)].fragment.size.inline.plus(table::PAD.times(2))
+    };
+    assert_eq!((wide(&mut world, "c4"), wide(&mut world, "c8")), (pt(96), pt(96)));
+    // Split with the caret in the second: the first stays merged.
+    world.caret(at(&world, "c8"), 0);
+    world.run(table::SPLIT_CELL, &Args::new());
+    assert_eq!((wide(&mut world, "c4"), wide(&mut world, "c8")), (pt(96), pt(48)));
+    // Merged again: what the cell held stayed in it, so the other end is the empty cell after it.
+    let ends = ((at(&world, "c8"), 0), (at(&world, "c9") + 1, 0));
+    world.across(ends.0, ends.1);
+    world.run(table::MERGE_CELLS, &Args::new());
+    assert_eq!(wide(&mut world, "c8"), pt(96));
+    // From the second cell of the first row to the merged cell of the second: that cell reaches under
+    // the merged cell of the first row, which so comes inside too. All but the first column is one cell.
+    merge(&mut world, "c2", "c8");
+    let pages = world.settle();
+    let found = pieces(&pages[0], &geometry);
+    assert_eq!(found[at(&world, "c2")].fragment.size.inline, pt(192).minus(table::PAD.times(2)));
+    assert_eq!(downs(&mut world), 3, "the two sides and the line after the first column");
+    let texts = world.texts();
+    assert_eq!(texts[1..11], ["c1", "c2", "c3", "c4", "c5", "c7", "c8", "c9", "c10", "c6"]);
+    // Cells of two tables are not made one.
+    world.caret(at(&world, "before"), 0);
+    world.table(0, 1, 2);
+    let first = at(&world, "before") + 1;
+    world.across((first, 0), (at(&world, "c2"), 0));
+    assert_eq!(world.try_run(table::MERGE_CELLS, &Args::new()), Ok(Ran::NotApplicable));
 }

@@ -10,7 +10,7 @@ use ed_layout::{Layouts, Model};
 use ed_model::{AttrKey, Document, KindId, Op, PropKey, RangeKind, Repair, Shape};
 
 use crate::name::{Name, attr_key, kind_id, prop_key, range_kind};
-use crate::schema::{AttrSpec, Content, NodeRule, NodeSpec, PropSpec, Schema, Scope, ValueRule};
+use crate::schema::{AttrSpec, Content, NodeRule, NodeSpec, PropSpec, Schema, Scope, ValueRule, ValueType};
 use crate::tx::{CommandFn, FilterFn, NormaliseFn, StateInit};
 
 pub trait Plugin: Send + Sync {
@@ -134,6 +134,9 @@ fn clash(
         }
     }
 }
+
+/// The owner of what no plugin brings.
+pub const CORE: &str = "core";
 
 impl Registrar<'_> {
     pub fn plugin(&self) -> &Name {
@@ -487,6 +490,10 @@ impl Registry {
     /// Register every plugin, dependencies first, and check the result as a whole.
     pub fn build(plugins: &[Arc<dyn Plugin>]) -> Result<Self, RegisterError> {
         let mut build = Build::default();
+        // What every set of plugins has: a node may say it is not shown.
+        let hidden =
+            AttrSpec { name: Name::new(crate::HIDDEN), value: ValueType::Bool, on: Scope::Everywhere };
+        build.attrs.insert(attr_key(&hidden.name), (Name::new(CORE), hidden));
         let mut names = Vec::new();
         for at in order(plugins)? {
             let Some(plugin) = plugins.get(at) else { continue };
