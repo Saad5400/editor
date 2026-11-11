@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use ed_api::inline::graphemes;
-use ed_api::model::{Body, Document, Node, NodeId, TextProps};
+use ed_api::model::{Body, Document, Node, NodeId, Op, TextProps};
 use ed_api::{Applied, CommandError, Name, Plugin, RegisterError, Registrar, Tx};
 
 pub const ID: &str = "editing";
@@ -58,40 +58,84 @@ fn siblings(doc: &Document, node: NodeId) -> Option<(Vec<Arc<Node>>, usize)> {
     Some((shown, at))
 }
 
-/// Remove what is selected, if anything, and leave the caret there. `Ok(None)` when there is no caret, or
-/// a selection this
-/// plugin cannot remove: its two ends are in blocks that are not side by side in one holder.
+/// A node and the nodes it is inside, outwards to the root.
+fn chain(doc: &Document, node: NodeId) -> Vec<NodeId> {
+    let mut up = vec![node];
+    let mut at = node;
+    while let Some(holder) = doc.parent_of(at) {
+        up.push(holder);
+        at = holder;
+    }
+    up
+}
+
+/// Delete a node: a block of text with its text, anything else by itself, so that what it holds stays
+/// as it was for undo.
+fn drop_node(tx: &mut Tx<'_>, node: &Node) -> Result<(), CommandError> {
+    if matches!(node.body(), Body::Inline(_)) {
+        tx.delete_node(node.id())?;
+        return Ok(());
+    }
+    let mut elems = ed_api::base::IdRangeSet::new();
+    elems.insert_id(node.id());
+    let op = tx.fresh(1)?;
+    tx.push(Op::Delete { op, elems })?;
+    Ok(())
+}
+
+/// Remove what is selected, if anything, and leave the caret there. `Ok(None)` when there is no caret.
+///
+/// Picked text goes wherever it is. Whole blocks between the two ends go with it when they lie side by
+/// side with the blocks that hold the ends: a table between two paragraphs goes, the cells of a table
+/// the selection only reaches into are emptied and stay. The two end blocks are joined into one when
+/// they are themselves side by side.
 fn erase_selection(tx: &mut Tx<'_>) -> Result<Option<(NodeId, u64)>, CommandError> {
-    let Some(selection) = tx.selection() else {
+    let spans = tx.spans();
+    let (Some(first), Some(last)) = (spans.first().copied(), spans.last().copied()) else {
         return Ok(None);
     };
-    let place = |tx: &Tx<'_>, anchor| tx.doc().anchor_offset(anchor).map(|at| (at.container, at.offset));
-    let (Some(anchor), Some(head)) = (place(tx, &selection.anchor), place(tx, &selection.head)) else {
-        return Ok(None);
-    };
-    if anchor.0 == head.0 {
-        let (from, to) = (anchor.1.min(head.1), anchor.1.max(head.1));
-        tx.delete_text(anchor.0, from, to)?;
-        tx.place_caret(anchor.0, from)?;
-        return Ok(Some((anchor.0, from)));
+    let caret = (first.0, first.1);
+    if spans.len() == 1 {
+        tx.delete_text(first.0, first.1, first.2)?;
+        tx.place_caret(first.0, first.1)?;
+        return Ok(Some(caret));
     }
-    let order = (tx.doc().position(&selection.anchor), tx.doc().position(&selection.head));
-    let (first, last) = if order.0 <= order.1 { (anchor, head) } else { (head, anchor) };
-    let Some((shown, from)) = siblings(tx.doc(), first.0) else {
-        return Ok(None);
+    // The innermost node both ends are inside, and its two children that hold them.
+    let doc = tx.doc().clone();
+    let (up_first, up_last) = (chain(&doc, first.0), chain(&doc, last.0));
+    let holder = up_first.iter().find(|id| up_last.contains(id)).copied();
+    let under = |up: &[NodeId]| {
+        let at = up.iter().position(|id| Some(*id) == holder)?;
+        up.get(at.checked_sub(1)?).copied()
     };
-    let Some(to) = shown.iter().position(|node| node.id() == last.0).filter(|to| *to > from) else {
-        return Ok(None);
-    };
-    let end = tx.doc().text_len(first.0).unwrap_or(first.1);
-    tx.delete_text(first.0, first.1, end)?;
-    for between in shown.get(from.saturating_add(1)..to).unwrap_or(&[]) {
-        tx.delete_node(between.id())?;
+    let (from, to) = (under(&up_first), under(&up_last));
+    let mut between: Vec<Arc<Node>> = Vec::new();
+    if let Some(Body::Blocks(children)) = holder.and_then(|id| doc.node(id)).as_deref().map(Node::body) {
+        let mut inside = false;
+        for child in children.iter().map(ed_api::model::Child::node).filter(|child| child.is_live()) {
+            if Some(child.id()) == to {
+                break;
+            }
+            if inside {
+                between.push(Arc::clone(child));
+            }
+            inside |= Some(child.id()) == from;
+        }
     }
-    tx.delete_text(last.0, 0, last.1)?;
-    tx.join(last.0)?;
+    for (node, start, end) in &spans {
+        let goes_whole = chain(&doc, *node).iter().any(|id| between.iter().any(|gone| gone.id() == *id));
+        if !goes_whole && end > start {
+            tx.delete_text(*node, *start, *end)?;
+        }
+    }
+    for node in &between {
+        drop_node(tx, node)?;
+    }
+    if from == Some(first.0) && to == Some(last.0) {
+        tx.join(last.0)?;
+    }
     tx.place_caret(first.0, first.1)?;
-    Ok(Some(first))
+    Ok(Some(caret))
 }
 
 fn picked(tx: &Tx<'_>) -> bool {

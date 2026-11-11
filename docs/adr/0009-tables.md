@@ -21,6 +21,11 @@ core's grids (study 10 §3.1).
    tab and do nothing. Plugins take a first chance at them: in a list an item moves a level, in a table
    the caret goes to the next or the last cell, and past the last cell a row is made. The shell runs the
    command and knows nothing of either.
+6. Picked text is erased wherever it reaches (the editing plugin, which knows no table). Whole blocks
+   between the two ends go with it when they lie side by side with the blocks that hold the ends: a
+   table between two paragraphs goes, by itself, and comes back whole on undo; the cells of a table the
+   selection only reaches into are emptied and stay. The two end blocks become one when they are side
+   by side themselves.
 
 ## Enforced by
 
@@ -30,6 +35,7 @@ core's grids (study 10 §3.1).
 | 2 | `a_table_puts_its_cells_in_columns_of_equal_width_between_its_lines`, `a_table_goes_over_pages_row_by_row_and_a_tall_row_cell_by_cell`; tables are made, grown, shrunk and deleted at random in `real_pages_after_edits_equal_pages_from_nothing` |
 | 4 | `rows_and_columns_are_added_beside_the_caret_s_and_taken_away` |
 | 5 | `the_tab_key_goes_from_cell_to_cell_and_makes_a_row_after_the_last` |
+| 6 | `what_is_picked_goes_wherever_it_reaches_and_whole_blocks_between_go_with_it`; the random test erases across tables |
 
 All in `products/clm/tests/pages.rs`; two checks in `cargo xtask web-test`.
 
@@ -37,5 +43,4 @@ All in `products/clm/tests/pages.rs`; two checks in `cargo xtask web-test`.
 
 Column widths a user sets (the core has no attributes on lines yet), merged cells (the core has
 regions; the layout does not read them), header rows repeated on each page, lines and shading a user
-chooses, alignment of a cell's content up and down, text picked across cells erased or replaced, a
-whole row or column picked, a table inside a cell, a table wider than the page.
+chooses, alignment of a cell's content up and down, a whole row or column picked, a table inside a cell, a table wider than the page.

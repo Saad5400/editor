@@ -3491,3 +3491,77 @@ fn a_line_that_ends_because_the_text_says_so_is_not_stretched() {
     assert!(now[6..].iter().zip(&was[6..]).any(|(now, was)| now > was));
     assert_eq!(letters(&para, &para.rows[0]).1, pt(240));
 }
+
+#[test]
+fn what_is_picked_goes_wherever_it_reaches_and_whole_blocks_between_go_with_it() {
+    let start = || {
+        let mut world = World::new(sheet(260, 2000));
+        world.write(&["before"]);
+        world.table(0, 2, 2);
+        world.name_cells();
+        assert_eq!(world.texts(), ["before", "c1", "c2", "c3", "c4", "c5"]);
+        world
+    };
+    let erase = |world: &mut World, from: (usize, usize), to: (usize, usize)| {
+        world.across(from, to);
+        world.run(editing::DELETE_BACKWARD, &Args::new());
+        world.settle();
+        (world.texts().join("|"), world.head())
+    };
+    // From a block before the table to the block after it: the table goes and the two blocks are one.
+    let mut world = start();
+    assert_eq!(erase(&mut world, (0, 3), (5, 1)), ("bef5".to_owned(), (0, 3)));
+    world.editor.undo().unwrap();
+    assert_eq!(world.texts(), ["before", "c1", "c2", "c3", "c4", "c5"], "and comes back whole");
+    world.settle();
+    // The other way round it is the same, and it takes four changes: two stretches of text, the table
+    // by itself, the join.
+    let mut world = start();
+    world.across((5, 1), (0, 3));
+    let Ok(Ran::Sent(txn)) = world.try_run(editing::DELETE_FORWARD, &Args::new()) else {
+        panic!("the picked text is erased")
+    };
+    assert_eq!((txn.ops.len(), world.texts(), world.head()), (4, vec!["bef5".to_owned()], (0, 3)));
+    // Everything picked: one empty block is left.
+    let mut world = start();
+    assert_eq!(erase(&mut world, (0, 0), (5, 2)), (String::new(), (0, 0)));
+    // Inside one table: the cells are emptied as far as was picked, and stay.
+    let mut world = start();
+    assert_eq!(erase(&mut world, (2, 1), (4, 1)), ("before|c1|c||4|c5".to_owned(), (2, 1)));
+    // Into a table from before it, and out of one to after it: nothing is joined, no cell goes.
+    let mut world = start();
+    assert_eq!(erase(&mut world, (0, 2), (2, 1)), ("be||2|c3|c4|c5".to_owned(), (0, 2)));
+    let mut world = start();
+    assert_eq!(erase(&mut world, (3, 1), (5, 1)), ("before|c1|c2|c||5".to_owned(), (3, 1)));
+    // Typing takes the place of what was picked, wherever it reached.
+    let mut world = start();
+    world.across((0, 3), (5, 1));
+    world.type_text("X");
+    assert_eq!(world.texts(), ["befX5"]);
+    let mut world = start();
+    world.across((1, 1), (3, 1));
+    world.type_text("X");
+    assert_eq!(world.texts(), ["before", "cX", "", "3", "c4", "c5"]);
+    world.settle();
+    // A cell with three blocks: picked from the first to the third, the second goes and the two are
+    // one, inside the cell. Picked from before the table into the cell's second block, nothing is
+    // joined: that block has a block before it, but not the one the selection started in.
+    let mut world = start();
+    world.caret(1, 2);
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    world.type_text("second");
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    world.type_text("third");
+    assert_eq!(world.texts(), ["before", "c1", "second", "third", "c2", "c3", "c4", "c5"]);
+    assert_eq!(erase(&mut world, (0, 2), (2, 3)), ("be||ond|third|c2|c3|c4|c5".to_owned(), (0, 2)));
+    assert_eq!(erase(&mut world, (1, 0), (3, 2)), ("be|ird|c2|c3|c4|c5".to_owned(), (1, 0)));
+    // Two tables with a paragraph between them, picked from inside the first to inside the second:
+    // the paragraph goes, both tables stay.
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["a", "middle", "z"]);
+    world.table(1, 1, 1);
+    world.table(0, 1, 1);
+    world.name_cells();
+    assert_eq!(world.texts(), ["a", "c1", "middle", "c3", "z"]);
+    assert_eq!(erase(&mut world, (1, 1), (3, 1)), ("a|c|3|z".to_owned(), (1, 1)));
+}
