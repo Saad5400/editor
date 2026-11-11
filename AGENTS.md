@@ -1,0 +1,29 @@
+# AGENTS.md
+
+A document editor engine in Rust: a small core that names no node type, with every feature as a
+compiled-in plugin crate. It will replace the Tiptap editor in CLM.
+
+## Where the decisions are
+
+- `docs/adr/` — one file per architecture decision. Read `0001` first.
+- Evidence behind the decisions: `/home/saad/code/editor-study/study/` (15 files). File 10 is the core
+  specification; file 06 is the crate layout, plugin surface and CI gates.
+
+## Rules
+
+- Run `cargo xtask ci` before every commit. It must pass.
+- No `unwrap`, `expect`, `panic`, unchecked indexing or unchecked arithmetic outside tests. Lints enforce this.
+- No `HashMap`, `HashSet`, clock, thread or float intrinsic in core crates: native and wasm must agree bit for bit.
+- A new crate or dependency must be added to `LAYERS` in `tools/xtask/src/main.rs` in the same commit, with an ADR
+  if it changes a layer rule.
+- Never weaken a gate (lint level, allow-list, snapshot) in the commit that needs it weakened.
+- Every invariant needs a test that fails when the invariant is broken. Check it by breaking the code once.
+- Core crates are tested against a schema with random names, never against real node names.
+
+## Layout
+
+| Path | Crate | Holds |
+| --- | --- | --- |
+| `crates/base` | `ed-base` | ids, id-range sets, order keys |
+| `crates/model` | `ed-model` | persistent sequence; next: tree, operations, anchors |
+| `tools/xtask` | `xtask` | `arch-check`, `ci` |

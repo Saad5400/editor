@@ -1,0 +1,154 @@
+//! Repository tasks: `cargo xtask arch-check`, `cargo xtask ci`.
+#![allow(clippy::print_stdout, clippy::print_stderr, reason = "a command-line tool reports on the terminal")]
+
+use std::collections::BTreeSet;
+use std::process::{Command, ExitCode};
+
+/// Every workspace crate, the workspace crates it may depend on, and the external crates it may depend on.
+const LAYERS: &[(&str, &[&str], &[&str])] =
+    &[("ed-base", &[], &[]), ("ed-model", &["ed-base"], &[]), ("xtask", &[], &["serde_json"])];
+
+const CI_STEPS: &[&[&str]] = &[
+    &["fmt", "--all", "--check"],
+    &["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"],
+    &["test", "--workspace"],
+    &["check", "-p", "ed-base", "-p", "ed-model", "--target", "wasm32-unknown-unknown"],
+];
+
+fn main() -> ExitCode {
+    let task = std::env::args().nth(1).unwrap_or_default();
+    let result = match task.as_str() {
+        "arch-check" => arch_check(),
+        "ci" => ci(),
+        _ => Err("usage: cargo xtask <arch-check|ci>".to_owned()),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("{message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn cargo() -> Command {
+    Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned()))
+}
+
+fn ci() -> Result<(), String> {
+    for step in CI_STEPS {
+        println!("== cargo {}", step.join(" "));
+        let status = cargo().args(*step).status().map_err(|e| format!("cannot run cargo: {e}"))?;
+        if !status.success() {
+            return Err(format!("failed: cargo {}", step.join(" ")));
+        }
+    }
+    println!("== arch-check");
+    arch_check()
+}
+
+fn arch_check() -> Result<(), String> {
+    let output = cargo()
+        .args(["metadata", "--format-version", "1", "--no-deps"])
+        .output()
+        .map_err(|e| format!("cannot run cargo metadata: {e}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).into_owned());
+    }
+    let metadata: serde_json::Value =
+        serde_json::from_slice(&output.stdout).map_err(|e| format!("cannot parse cargo metadata: {e}"))?;
+    let violations = violations(&metadata);
+    if violations.is_empty() {
+        println!("arch-check: {} crates, dependency rules hold", LAYERS.len());
+        return Ok(());
+    }
+    Err(violations.join("\n"))
+}
+
+fn violations(metadata: &serde_json::Value) -> Vec<String> {
+    let empty = Vec::new();
+    let packages = metadata.get("packages").and_then(|p| p.as_array()).unwrap_or(&empty);
+    let members: BTreeSet<&str> = packages.iter().filter_map(|p| p.get("name")?.as_str()).collect();
+    let mut found = Vec::new();
+    for package in packages {
+        let Some(name) = package.get("name").and_then(|n| n.as_str()) else { continue };
+        let Some((_, internal, external)) = LAYERS.iter().find(|(layer, ..)| *layer == name) else {
+            found.push(format!("{name}: not listed in LAYERS (tools/xtask/src/main.rs)"));
+            continue;
+        };
+        let dependencies = package.get("dependencies").and_then(|d| d.as_array()).unwrap_or(&empty);
+        for dependency in dependencies {
+            if dependency.get("kind").and_then(|k| k.as_str()) == Some("dev") {
+                continue;
+            }
+            let Some(target) = dependency.get("name").and_then(|n| n.as_str()) else { continue };
+            let allowed = if members.contains(target) { internal } else { external };
+            if !allowed.contains(&target) {
+                found.push(format!("{name}: dependency on {target} is not allowed"));
+            }
+        }
+    }
+    for (layer, ..) in LAYERS {
+        if !members.contains(layer) {
+            found.push(format!("{layer}: listed in LAYERS but not in the workspace"));
+        }
+    }
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn package(name: &str, dependencies: &[(&str, Option<&str>)]) -> serde_json::Value {
+        let dependencies: Vec<_> =
+            dependencies.iter().map(|(name, kind)| json!({ "name": name, "kind": kind })).collect();
+        json!({ "name": name, "dependencies": dependencies })
+    }
+
+    fn workspace(model_dependencies: &[(&str, Option<&str>)]) -> serde_json::Value {
+        json!({ "packages": [
+            package("ed-base", &[]),
+            package("ed-model", model_dependencies),
+            package("xtask", &[("serde_json", None)]),
+        ]})
+    }
+
+    #[test]
+    fn accepts_the_allowed_graph() {
+        assert_eq!(
+            violations(&workspace(&[("ed-base", None), ("proptest", Some("dev"))])),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn rejects_an_external_dependency_in_the_model() {
+        assert_eq!(
+            violations(&workspace(&[("serde", None)])),
+            ["ed-model: dependency on serde is not allowed"]
+        );
+    }
+
+    #[test]
+    fn rejects_an_upward_dependency() {
+        let metadata = json!({ "packages": [
+            package("ed-base", &[("ed-model", None)]),
+            package("ed-model", &[]),
+            package("xtask", &[]),
+        ]});
+        assert_eq!(violations(&metadata), ["ed-base: dependency on ed-model is not allowed"]);
+    }
+
+    #[test]
+    fn rejects_an_unlisted_crate() {
+        let metadata = json!({ "packages": [
+            package("ed-base", &[]),
+            package("ed-model", &[]),
+            package("xtask", &[]),
+            package("ed-surprise", &[]),
+        ]});
+        assert_eq!(violations(&metadata), ["ed-surprise: not listed in LAYERS (tools/xtask/src/main.rs)"]);
+    }
+}
