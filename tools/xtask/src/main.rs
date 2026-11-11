@@ -6,7 +6,7 @@ use std::process::{Command, ExitCode};
 
 /// Every workspace crate, the workspace crates it may depend on, and the external crates it may depend on.
 const LAYERS: &[(&str, &[&str], &[&str])] = &[
-    ("ed-base", &[], &[]),
+    ("ed-base", &[], &["blake3"]),
     ("ed-model", &["ed-base"], &[]),
     ("ed-sync", &["ed-base", "ed-model"], &[]),
     ("ed-engine", &["ed-base", "ed-model"], &[]),

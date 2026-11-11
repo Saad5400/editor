@@ -975,6 +975,8 @@ proptest! {
         let mut oracle = Oracle::new(root);
         let mut generator = Gen { counters: BTreeMap::new(), last_typed: BTreeMap::new(), deletes: vec![], history: vec![] };
         let mut applied = 0u32;
+        let mut by_state: (BTreeMap<String, u128>, BTreeMap<u128, String>) = Default::default();
+        let mut by_view: (BTreeMap<String, u128>, BTreeMap<u128, String>) = Default::default();
         for step in &steps {
             let op = generator.op(&oracle, step);
             let mut next_oracle = oracle.clone();
@@ -1002,6 +1004,15 @@ proptest! {
                     prop_assert!(Arc::ptr_eq(next.root(), before.root()), "a no-op rebuilt the tree: {:?}", &op);
                 } else {
                     applied += 1;
+                }
+                prop_assert_eq!((next.state_hash(), next.visible_hash()), next.hashes_from_scratch(), "stale hash after {:?}", &op);
+                for (key, hash, table) in [(next.dump(), next.state_hash(), &mut by_state), (reader_view(&next), next.visible_hash(), &mut by_view)] {
+                    if let Some(known) = table.0.insert(key.clone(), hash) {
+                        prop_assert_eq!(known, hash, "one content, two hashes after {:?}", &op);
+                    }
+                    if let Some(known) = table.1.insert(hash, key.clone()) {
+                        prop_assert_eq!(known, key, "one hash, two contents after {:?}", &op);
+                    }
                 }
                 doc = next;
                 oracle = next_oracle;
@@ -1351,6 +1362,20 @@ fn range_places(doc: &Document) -> Vec<(Id, Option<(Id, u64)>, Option<(Id, u64)>
         .collect()
 }
 
+/// Where each visible range shows, with its kind and data.
+fn shown_ranges(doc: &Document) -> BTreeMap<Id, String> {
+    doc.ranges()
+        .filter_map(|(id, range)| {
+            Some((id, format!("{:?} {} {:?}", doc.range_as_seen(range)?, range.kind.0, range.data)))
+        })
+        .collect()
+}
+
+/// Everything the visible hash must depend on, and nothing else.
+fn reader_view(doc: &Document) -> String {
+    format!("{}{:?}", seen(doc), shown_ranges(doc))
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(cases(300)))]
 
@@ -1379,9 +1404,13 @@ proptest! {
         let mut purged = doc.purge_before(horizon).unwrap();
         purged.check().map_err(TestCaseError::fail)?;
         prop_assert_eq!(seen(&purged), seen(&doc));
+        prop_assert_eq!(purged.visible_hash(), doc.visible_hash());
+        prop_assert_eq!((purged.state_hash(), purged.visible_hash()), purged.hashes_from_scratch());
+        prop_assert_eq!(shown_ranges(&purged), shown_ranges(&doc), "a visible range moved or was lost");
         let after: BTreeMap<Id, _> = range_places(&purged).into_iter().map(|place| (place.0, place)).collect();
         for place in range_places(&doc) {
-            if let Some(kept) = after.get(&place.0) {
+            let both_shown = [place.1, place.2].iter().all(|end| end.is_some_and(|(node, _)| doc.is_shown(node)));
+            if let Some(kept) = after.get(&place.0).filter(|_| both_shown) {
                 prop_assert_eq!(kept, &place, "a surviving range moved");
             }
         }

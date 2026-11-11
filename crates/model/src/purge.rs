@@ -24,15 +24,17 @@ struct Neighbours {
 enum Moved {
     Stays,
     To(Anchor),
-    /// Its character is gone and nothing survives in that container.
-    Nowhere,
+    /// Its character is gone and no text is left in this container, which stays.
+    Emptied(NodeId),
+    /// Its container is gone too.
+    Gone,
 }
 
 impl Moved {
     fn or(self, original: Anchor) -> Anchor {
         match self {
             Self::To(anchor) => anchor,
-            Self::Stays | Self::Nowhere => original,
+            Self::Stays | Self::Emptied(_) | Self::Gone => original,
         }
     }
 }
@@ -48,8 +50,8 @@ struct Plan {
     merged: Vec<Arc<Node>>,
     /// Every node that goes, at any depth.
     vanished: BTreeSet<NodeId>,
-    /// Purged runs by first id: length and replacement anchors.
-    lost: BTreeMap<(ActorId, u64), (u64, Neighbours)>,
+    /// Purged runs by first id: length, replacement anchors, and the container if it stays.
+    lost: BTreeMap<(ActorId, u64), (u64, Neighbours, Option<NodeId>)>,
 }
 
 fn dead(del: &DelSet, gone: &dyn Fn(u64) -> bool) -> bool {
@@ -57,8 +59,8 @@ fn dead(del: &DelSet, gone: &dyn Fn(u64) -> bool) -> bool {
 }
 
 impl Plan {
-    fn lose(&mut self, run: &TextRun, neighbours: Neighbours) {
-        self.lost.insert((run.actor, run.start), (run.len(), neighbours));
+    fn lose(&mut self, run: &TextRun, neighbours: Neighbours, home: Option<NodeId>) {
+        self.lost.insert((run.actor, run.start), (run.len(), neighbours, home));
     }
 
     /// Every run inside `node`, to any depth, becomes lost with no replacement.
@@ -70,7 +72,7 @@ impl Plan {
                 Body::Leaf => {}
                 Body::Blocks(children) => stack.extend(children.iter().map(|child| Arc::clone(&child.0))),
                 Body::Grid(grid) => stack.extend(grid.cells.iter().map(|(_, child)| Arc::clone(&child.0))),
-                Body::Inline(runs) => runs.iter().for_each(|run| self.lose(run, Neighbours::default())),
+                Body::Inline(runs) => runs.iter().for_each(|run| self.lose(run, Neighbours::default(), None)),
             }
         }
     }
@@ -91,12 +93,12 @@ impl Plan {
             }
             let right = run.id_at(0).map(|id| Anchor::Elem(id, Side::Before));
             for lost in waiting.drain(..) {
-                self.lose(lost, Neighbours { left, right });
+                self.lose(lost, Neighbours { left, right }, Some(container));
             }
             left = run.last_id().map(|id| Anchor::Elem(id, Side::After));
         }
         for lost in waiting {
-            self.lose(lost, Neighbours { left, right: None });
+            self.lose(lost, Neighbours { left, right: None }, Some(container));
         }
     }
 
@@ -104,8 +106,8 @@ impl Plan {
         let Anchor::Elem(id, side) = anchor else {
             return Moved::Stays;
         };
-        let Some((&(actor, first), (len, near))) = self.lost.range(..=(id.actor(), id.counter())).next_back()
-        else {
+        let found = self.lost.range(..=(id.actor(), id.counter())).next_back();
+        let Some((&(actor, first), (len, near, home))) = found else {
             return Moved::Stays;
         };
         if actor != id.actor() || id.counter() >= first.saturating_add(*len) {
@@ -115,7 +117,7 @@ impl Plan {
             Side::Before => near.right.or(near.left),
             Side::After => near.left.or(near.right),
         };
-        to.map_or(Moved::Nowhere, Moved::To)
+        to.map_or(home.map_or(Moved::Gone, Moved::Emptied), Moved::To)
     }
 }
 
@@ -177,16 +179,38 @@ impl Document {
         let ranges: Vec<(ElemId, Range)> =
             next.ranges.iter().map(|(id, range)| (*id, range.clone())).collect();
         for (id, range) in ranges {
-            let (start, end) = (plan.replacement(range.start), plan.replacement(range.end));
-            if dead(&range.del, gone) || start == Moved::Nowhere || end == Moved::Nowhere {
-                next.ranges = next.ranges.remove(&id);
-            } else if start != Moved::Stays || end != Moved::Stays {
-                let moved =
-                    Range { start: start.or(range.start), end: end.or(range.end), detached: true, ..range };
-                next.ranges = next.ranges.insert(id, moved);
+            let (start, end) = (self.resettle(&plan, range.start), self.resettle(&plan, range.end));
+            // An end whose block is gone joins the other end; a range with both ends gone goes.
+            let ends = match (start.or(end), end.or(start)) {
+                (Some(start), Some(end)) if !dead(&range.del, gone) => Some((start, end)),
+                _ => None,
+            };
+            match ends {
+                None => next.ranges = next.ranges.remove(&id),
+                Some((start, end)) if (start, end) != (range.start, range.end) => {
+                    next.ranges = next.ranges.insert(id, Range { start, end, detached: true, ..range });
+                }
+                Some(_) => {}
             }
         }
         Ok(next)
+    }
+
+    /// Where a range end points after the purge; `None` when its block is gone.
+    fn resettle(&self, plan: &Plan, anchor: Anchor) -> Option<Anchor> {
+        let mut anchor = anchor;
+        for _ in 0..=self.nodes.len() {
+            match (anchor, plan.replacement(anchor)) {
+                (_, Moved::To(to)) => return Some(to),
+                (_, Moved::Emptied(container)) => return Some(Anchor::Start(container)),
+                (_, Moved::Gone) => return None,
+                (Anchor::Start(node), Moved::Stays) if plan.vanished.contains(&node) => {
+                    anchor = self.fetch(node).ok()?.merged?.boundary;
+                }
+                (_, Moved::Stays) => return Some(anchor),
+            }
+        }
+        None
     }
 
     fn plan(&self, gone: &dyn Fn(u64) -> bool) -> Plan {

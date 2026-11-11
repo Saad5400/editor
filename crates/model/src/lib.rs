@@ -2,6 +2,7 @@
 
 mod doc;
 mod grid;
+mod hash;
 mod node;
 mod op;
 pub mod pmap;

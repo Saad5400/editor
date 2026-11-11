@@ -24,7 +24,8 @@ pub enum Received {
 pub enum ReplicaError {
     /// A commit did not follow the last one seen; the replica needs a snapshot.
     Gap { expected: u64, got: u64 },
-    /// A commit the server accepted does not apply here; the replica needs a snapshot.
+    /// A commit the server accepted does not apply here, or leaves a different state; the replica needs a
+    /// snapshot.
     Diverged { seq: u64 },
 }
 
@@ -152,6 +153,9 @@ impl Replica {
                 }
             };
             self.seq = commit.seq;
+            if commit.state_hash.is_some_and(|hash| hash != self.confirmed.state_hash()) {
+                return Err(ReplicaError::Diverged { seq: commit.seq });
+            }
             if own {
                 let predicted = self.pending.pop_front().is_some_and(|pending| pending.predicted);
                 *stale |= predicted != accepted;

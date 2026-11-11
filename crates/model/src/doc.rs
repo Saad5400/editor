@@ -4,6 +4,7 @@ use std::sync::Arc;
 use ed_base::{ActorId, ElemId, OrderKey};
 
 use crate::grid::{Extent, GridBody, Region};
+use crate::hash::Cached;
 use crate::node::{Body, Child, Node, child_index};
 use crate::pmap::PMap;
 use crate::seq::Seq;
@@ -128,6 +129,7 @@ impl Document {
             del: DelSet::default(),
             merged: None,
             body: Body::Blocks(Seq::new()),
+            hash: Cached::default(),
         };
         Self {
             root: Arc::new(node),
@@ -513,8 +515,12 @@ impl Document {
                 return Err(format!("range id {id} is also a node or character id"));
             }
             for anchor in [range.start, range.end] {
-                if !matches!(anchor, Anchor::Elem(elem, _) if self.locate_char(elem).is_some()) {
-                    return Err(format!("range {id} is not anchored to a character"));
+                let known = match anchor {
+                    Anchor::Elem(elem, _) => self.locate_char(elem).is_some(),
+                    Anchor::Start(node) => self.nodes.contains_key(&node),
+                };
+                if !known {
+                    return Err(format!("range {id} is anchored to something that does not exist"));
                 }
             }
         }

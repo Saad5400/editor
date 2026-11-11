@@ -7,6 +7,7 @@ use ed_base::{ElemId, IdRange, IdRangeSet, OrderKey};
 
 use crate::doc::{Document, LineLoc, NodeLoc, Range, RunLoc};
 use crate::grid::{GridBody, Line, Region, cell_child_id, cell_id, overlaps};
+use crate::hash::Cached;
 use crate::node::{Body, Child, MergeRecord, Node, child_index, run_index};
 use crate::seq::{Bias, Seq};
 use crate::text::{DelSet, RUN_CAP, TextRun, UNSEQUENCED, VisibleUtf16};
@@ -518,6 +519,7 @@ impl Document {
             del: DelSet::default(),
             merged: None,
             body: Body::empty(shape),
+            hash: Cached::default(),
         })?;
         Ok(Outcome::Applied)
     }
@@ -770,6 +772,7 @@ impl Document {
             del: DelSet::default(),
             merged: None,
             body,
+            hash: Cached::default(),
         };
         let child_key = OrderKey::between(None, None);
         let text = blank(child, child_key.clone(), grid.child_kind, Body::Inline(Seq::new()));
@@ -987,6 +990,7 @@ impl Document {
                 del: DelSet::default(),
                 merged: None,
                 body: Body::Inline(tail),
+                hash: Cached::default(),
             })?;
             return Ok(Outcome::Applied);
         };

@@ -4,6 +4,7 @@ use std::sync::Arc;
 use ed_base::OrderKey;
 
 use crate::grid::GridBody;
+use crate::hash::Cached;
 use crate::seq::{Bias, Dimension, Item, Seq, Summary};
 use crate::text::{ByKey, DelSet, TextRun};
 use crate::types::{Anchor, AttrKey, AttrValue, KindId, NodeId, OpId, Shape};
@@ -29,6 +30,7 @@ pub struct Node {
     pub(crate) del: DelSet,
     pub(crate) merged: Option<MergeRecord>,
     pub(crate) body: Body,
+    pub(crate) hash: Cached,
 }
 
 #[derive(Clone, Debug)]

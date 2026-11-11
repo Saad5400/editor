@@ -41,6 +41,8 @@ pub struct Commit {
     pub actor: ActorId,
     pub txn: u64,
     pub body: CommitBody,
+    /// The server's state hash after this commit, on the commits that carry one.
+    pub state_hash: Option<u128>,
 }
 
 /// Decides whether an actor may apply an operation to a state. Must be deterministic.

@@ -13,11 +13,24 @@ pub struct Sequencer {
     log: Vec<Commit>,
     by_txn: BTreeMap<(ActorId, u64), usize>,
     policy: Arc<dyn Policy>,
+    hash_every: u64,
 }
 
 impl Sequencer {
     pub fn new(state: Document, policy: Arc<dyn Policy>) -> Self {
-        Self { state, log: Vec::new(), by_txn: BTreeMap::new(), policy }
+        Self { state, log: Vec::new(), by_txn: BTreeMap::new(), policy, hash_every: 64 }
+    }
+
+    /// Attach the state hash to every `n`th commit so replicas can check theirs; 0 turns it off.
+    #[must_use]
+    pub fn with_hash_every(mut self, n: u64) -> Self {
+        self.hash_every = n;
+        self
+    }
+
+    fn sealed(&self, seq: u64, actor: ActorId, txn: u64, body: CommitBody) -> Commit {
+        let due = self.hash_every.checked_rem(seq).is_some() && seq.checked_rem(self.hash_every) == Some(0);
+        Commit { seq, actor, txn, body, state_hash: due.then(|| self.state.state_hash()) }
     }
 
     /// The state after every commit so far.
@@ -42,7 +55,7 @@ impl Sequencer {
         let purged = self.state.purge_before(horizon).ok()?;
         self.state = purged;
         let seq = self.seq().saturating_add(1);
-        let commit = Commit { seq, actor: ActorId::new(0), txn: 0, body: CommitBody::Purge { horizon } };
+        let commit = self.sealed(seq, ActorId::new(0), 0, CommitBody::Purge { horizon });
         self.log.push(commit.clone());
         Some(commit)
     }
@@ -60,7 +73,7 @@ impl Sequencer {
             }
             Err((reason, op_index)) => CommitBody::Refused { reason, op_index },
         };
-        let commit = Commit { seq, actor: txn.actor, txn: txn.id, body };
+        let commit = self.sealed(seq, txn.actor, txn.id, body);
         self.by_txn.insert((txn.actor, txn.id), self.log.len());
         self.log.push(commit.clone());
         commit

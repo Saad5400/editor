@@ -31,14 +31,6 @@ impl ActorId {
 
 const DERIVED: u64 = 1 << 63;
 
-const fn mix(mut x: u64) -> u64 {
-    x ^= x >> 30;
-    x = x.wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    x ^= x >> 27;
-    x = x.wrapping_mul(0x94d0_49bb_1331_11eb);
-    x ^ (x >> 31)
-}
-
 /// Identity of one element: a character, node, line, range or operation.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct ElemId {
@@ -91,15 +83,15 @@ impl ElemId {
 
     /// An id that is the same wherever it is computed from the same `parts` and `salt`.
     pub fn derived(parts: &[Self], salt: u64) -> Self {
-        let mut a = 0x243f_6a88_85a3_08d3 ^ salt;
-        let mut b = 0x1319_8a2e_0370_7344u64;
+        let mut digest = crate::Digest::new(0xD1);
+        digest.u64(salt).count(parts.len());
         for part in parts {
-            for word in [part.actor.0, part.counter] {
-                a = mix(a ^ word);
-                b = mix(b.wrapping_add(a) ^ word.rotate_left(32));
-            }
+            digest.id(*part);
         }
-        Self { actor: ActorId(a | DERIVED), counter: b & MAX_COUNTER }
+        let bits = digest.finish();
+        let actor = u64::try_from(bits >> 64).unwrap_or(0);
+        let counter = u64::try_from(bits & u128::from(MAX_COUNTER)).unwrap_or(0);
+        Self { actor: ActorId(actor | DERIVED), counter }
     }
 
     /// Bijective `UUIDv8` form of the 112 bits.

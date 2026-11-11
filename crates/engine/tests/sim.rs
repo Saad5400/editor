@@ -402,7 +402,7 @@ proptest! {
     fn replicas_converge(steps in prop::collection::vec(step(), 1..150), strict in any::<bool>()) {
         let base = seeded();
         let policy: Arc<dyn Policy> = if strict { Arc::new(Strict) } else { Arc::new(AllowAll) };
-        let mut server = Sequencer::new(base.clone(), policy);
+        let mut server = Sequencer::new(base.clone(), policy).with_hash_every(3);
         let mut clients: Vec<Client> = (1..=3u64).map(|actor| Client::new(actor, &base)).collect();
         let mut refused = 0u32;
         let mut had_refusal = [false; 3];
@@ -466,6 +466,7 @@ proptest! {
             prop_assert_eq!(client.session.replica().seq(), server.seq());
             prop_assert_eq!(&client.view().dump(), &expected);
             prop_assert_eq!(&client.session.replica().confirmed().dump(), &expected);
+            prop_assert_eq!(client.session.replica().confirmed().state_hash(), server.state().state_hash());
         }
         prop_assert!(strict || refused == 0, "an honest client was refused");
     }
@@ -928,4 +929,18 @@ fn two_changes_to_a_comment_undo_one_at_a_time() {
         assert!(a.view().range(range).unwrap().is_live());
         assert_eq!(data(&a), expected);
     }
+}
+
+#[test]
+fn a_replica_that_differs_from_the_server_finds_out_from_the_hash() {
+    let base = seeded();
+    let mut server = Sequencer::new(base.clone(), Arc::new(AllowAll)).with_hash_every(1);
+    let drifted = base.apply(&typed(900, Anchor::Start(id(P1.0, P1.1)), "x")).unwrap().0;
+    let mut honest = Replica::new(ActorId::new(3), base.clone(), 0, Arc::new(AllowAll));
+    let mut wrong = Replica::new(ActorId::new(4), drifted, 0, Arc::new(AllowAll));
+    let ops: Arc<[Op]> = Arc::from(vec![typed(1, Anchor::Start(id(P2.0, P2.1)), "y")]);
+    let commit = server.submit(&Txn { actor: ActorId::new(2), id: 1, base_seq: 0, ops });
+    assert!(commit.state_hash.is_some());
+    assert_eq!(honest.receive(std::slice::from_ref(&commit)), Ok(Received::Changed));
+    assert_eq!(wrong.receive(&[commit]), Err(ed_engine::ReplicaError::Diverged { seq: 1 }));
 }
