@@ -6,7 +6,7 @@ use ed_api::{
     Applied, Args, Built, Change, CommandError, Name, Origin, PluginState, Problem, Registry, Selection,
     Touched, Tx,
 };
-use ed_model::{AttrValue, Commit, Document, Op, Status, SuggestionId, Txn};
+use ed_model::{AttrValue, Commit, Document, Op, PropChange, Status, SuggestionId, Txn};
 
 use crate::replica::{Received, Replica, ReplicaError};
 use crate::session::Session;
@@ -27,6 +27,8 @@ pub struct Editor {
     registry: Arc<Registry>,
     session: Session,
     selection: Option<Selection>,
+    /// Changes to the look of the next text typed, made while nothing was picked.
+    carried: Vec<PropChange>,
     suggesting: Option<SuggestionId>,
     states: Vec<Arc<dyn PluginState>>,
 }
@@ -43,7 +45,7 @@ impl Editor {
     pub fn new(registry: Arc<Registry>, replica: Replica, first_counter: u64) -> Self {
         let states = registry.states().map(|(_, init)| init(replica.view())).collect();
         let session = Session::new(replica, first_counter);
-        Self { registry, session, selection: None, suggesting: None, states }
+        Self { registry, session, selection: None, carried: Vec::new(), suggesting: None, states }
     }
 
     pub fn registry(&self) -> &Registry {
@@ -63,8 +65,17 @@ impl Editor {
         self.selection
     }
 
+    /// Moving the caret lets go of what it carried.
     pub fn select(&mut self, selection: Option<Selection>) {
+        if selection != self.selection {
+            self.carried.clear();
+        }
         self.selection = selection;
+    }
+
+    /// What the caret carries: changes to the look of the next text typed.
+    pub fn carried(&self) -> &[PropChange] {
+        &self.carried
     }
 
     /// A plugin's local state, by type.
@@ -108,7 +119,8 @@ impl Editor {
             self.session.counter(),
             self.selection,
             self.suggesting(),
-        );
+        )
+        .carrying(&self.carried);
         if run(&mut tx, args)? == Applied::NotApplicable {
             return Ok(None);
         }
@@ -133,7 +145,8 @@ impl Editor {
     pub fn can(&self, name: &Name, args: &Args) -> bool {
         match self.build(name, args) {
             Ok(Some(built)) => {
-                let does = !built.ops.is_empty() || built.selection != self.selection;
+                let carries = built.carry.as_ref().is_some_and(|carry| *carry != self.carried);
+                let does = !built.ops.is_empty() || built.selection != self.selection || carries;
                 does && self.session.replica().would_accept(&built.ops).is_ok()
             }
             _ => false,
@@ -146,14 +159,19 @@ impl Editor {
             return Ok(Ran::NotApplicable);
         };
         if built.ops.is_empty() {
-            let moved = built.selection != self.selection;
+            // A command that did nothing and said nothing leaves what the caret carries alone.
+            let picked = built.selection != self.selection;
+            let carry = built.carry.unwrap_or_else(|| if picked { Vec::new() } else { self.carried.clone() });
+            let moved = picked || carry != self.carried;
             self.selection = built.selection;
+            self.carried = carry;
             return Ok(if moved { Ran::Selected } else { Ran::NotApplicable });
         }
         let before = self.view().clone();
         let txn = self.session.edit(built.ops).map_err(|(fail, _)| CommandError::Fail(fail))?;
         self.session.advance_to(built.counter);
         self.selection = built.selection;
+        self.carried = built.carry.unwrap_or_default();
         self.changed(&before, Some(&txn.ops), Origin::Local);
         Ok(Ran::Sent(txn))
     }
@@ -177,6 +195,7 @@ impl Editor {
     pub fn undo(&mut self) -> Option<Txn> {
         let before = self.view().clone();
         let txn = self.session.undo()?;
+        self.carried.clear();
         self.changed(&before, Some(&txn.ops), Origin::Undo);
         Some(txn)
     }
@@ -184,6 +203,7 @@ impl Editor {
     pub fn redo(&mut self) -> Option<Txn> {
         let before = self.view().clone();
         let txn = self.session.redo()?;
+        self.carried.clear();
         self.changed(&before, Some(&txn.ops), Origin::Redo);
         Some(txn)
     }

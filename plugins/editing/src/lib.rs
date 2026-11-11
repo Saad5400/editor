@@ -104,7 +104,11 @@ fn insert(tx: &mut Tx<'_>, text: &str) -> Result<Applied, CommandError> {
     let Some((node, at)) = erase_selection(tx)? else {
         return Ok(Applied::NotApplicable);
     };
-    tx.insert_text(node, at, text, TextProps::Inherit)?;
+    let props = match tx.carried() {
+        [] => TextProps::Inherit,
+        carried => TextProps::Set(tx.doc().inherited_at(node, at).unwrap_or_default().with(carried)),
+    };
+    tx.insert_text(node, at, text, props)?;
     tx.place_caret(node, at.saturating_add(units(text)))?;
     Ok(Applied::Yes)
 }
@@ -204,8 +208,14 @@ impl Plugin for Editing {
             let Some((node, at)) = erase_selection(tx)? else {
                 return Ok(Applied::NotApplicable);
             };
+            // A block that starts empty has no text to take a look from: the caret carries the look of
+            // the place the block was split at.
+            let look = tx.doc().inherited_at(node, at).unwrap_or_default().with(tx.carried());
             let new = tx.split(node, at)?;
             tx.place_caret(new, 0)?;
+            if tx.doc().text_len(new) == Some(0) {
+                tx.carry(look.iter().map(|(key, value)| (key, Some(value.clone()))).collect());
+            }
             Ok(Applied::Yes)
         })?;
         Ok(())

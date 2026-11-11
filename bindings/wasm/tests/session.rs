@@ -14,10 +14,11 @@
 use std::sync::Arc;
 
 use ed_api::display::{Color, Item, List, decode};
-use ed_api::{Applied, Name, Plugin, RegisterError, Registrar};
+use ed_api::{Applied, Name, Plugin, PropSpec, RegisterError, Registrar, Scope, ValueType};
 use ed_base::Au;
 use ed_bind_wasm::{DOC_CHANGED, NOWHERE, PAGES_COMPLETE, SELECTION_CHANGED, Session};
 use ed_engine::{CARET, PICKED};
+use ed_model::AttrValue;
 use ed_model::{AllowAll, Commit, Txn};
 use ed_product_clm::{blank, editing, marks, paragraph, plugins};
 use ed_sync::Sequencer;
@@ -77,13 +78,23 @@ impl Request {
     fn layout(self, pages: u32) -> Self {
         self.word(6).word(pages)
     }
+
+    /// A click that picks: 0 the word, 1 the block. `x` and `y` in 1/64 point.
+    fn pick(self, page: u32, x: i32, y: i32, what: u32) -> Self {
+        self.word(9).word(page).word(x.cast_unsigned()).word(y.cast_unsigned()).word(what)
+    }
 }
 
 const LEFT: u32 = 0;
 const RIGHT: u32 = 1;
 const LINE_START: u32 = 4;
+const LINE_END: u32 = 5;
+const UP: u32 = 6;
+const DOWN: u32 = 7;
 const DOC_START: u32 = 8;
 const DOC_END: u32 = 9;
+const PAGE_UP: u32 = 10;
+const PAGE_DOWN: u32 = 11;
 
 #[derive(PartialEq, Eq, Debug)]
 struct Reply {
@@ -241,7 +252,7 @@ fn a_request_that_cannot_be_read_stops_there_and_says_so() {
     assert!(short.results[0].is_err());
     let odd = reply(&session.dispatch(&[1, 2, 3]));
     assert!(odd.results[0].is_err());
-    let bad_motion = send(&mut session, Request::default().press(10, false));
+    let bad_motion = send(&mut session, Request::default().press(12, false));
     assert!(bad_motion.results[0].is_err());
     // A command nobody has and an argument of the wrong kind are refused with the reason.
     let none = send(&mut session, Request::default().run("no-such", &[]).typed("c"));
@@ -309,6 +320,16 @@ fn a_new_sheet_makes_the_pages_again_and_pages_are_made_in_steps() {
     assert_eq!((again.pages, again.flags & PAGES_COMPLETE), (1, 0));
     let step = send(&mut session, Request::default().layout(1));
     assert_eq!((step.pages, step.flags & PAGES_COMPLETE), (made.pages, PAGES_COMPLETE));
+    // The page keys go to the same place one page on or back, and to the ends when there is none.
+    let down = send(&mut session, Request::default().press(DOC_START, false).press(PAGE_DOWN, false));
+    assert_eq!((down.caret.0, down.caret.1[1]), (1, top.caret.1[1]));
+    let further = send(&mut session, Request::default().press(PAGE_DOWN, true).press(PAGE_UP, true));
+    assert_eq!((further.caret, further.results), (down.caret, vec![Ok(1), Ok(1)]));
+    let first = send(&mut session, Request::default().press(PAGE_UP, false).press(PAGE_UP, false));
+    assert_eq!((first.caret, first.results), (top.caret, vec![Ok(1), Ok(0)]));
+    let last = send(&mut session, Request::default().press(DOC_END, false).press(PAGE_DOWN, false));
+    assert_eq!((last.caret.0, last.results), (made.pages - 1, vec![Ok(1), Ok(0)]));
+    send(&mut session, Request::default().press(DOC_START, false).press(RIGHT, false));
     let (two, second) = (session.digests(0, 2), session.digests(1, 1));
     assert_eq!((two.len(), second.len()), (32, 16));
     assert_eq!(two[16..], second[..]);
@@ -514,6 +535,18 @@ impl Plugin for LetGo {
         r.command(&Name::new("let-go"), |tx, _| {
             tx.select(None);
             Ok(Applied::Yes)
+        })?;
+        // A number that needs all its 64 bits, carried by the caret.
+        let spec = PropSpec {
+            name: Name::new("depth"),
+            value: ValueType::Int,
+            inherits: true,
+            on: Scope::Everywhere,
+        };
+        let depth = r.prop(spec)?;
+        r.command(&Name::new("dive"), move |tx, _| {
+            tx.carry(vec![(depth, Some(AttrValue::Int(-5)))]);
+            Ok(Applied::Yes)
         })
     }
 }
@@ -537,4 +570,242 @@ fn a_command_that_only_changes_what_is_picked_says_so_and_a_caret_can_be_nowhere
     assert_eq!(end.results, [Ok(1)]);
     let start = send(&mut session, Request::default().run("let-go", &[]).press(DOC_START, false));
     assert!(start.caret.1[0] < end.caret.1[0], "{start:?} {end:?}");
+    assert_eq!(send(&mut session, Request::default().run("dive", &[])).results, [Ok(1)]);
+    assert_eq!(look(&session).props, [pair("depth", "-5")]);
+}
+
+/// What `look` says, read the way the shell reads it: flags, shared properties, mixed ones, attributes.
+#[derive(PartialEq, Eq, Debug, Default)]
+struct Shown {
+    flags: u32,
+    props: Vec<(String, String)>,
+    mixed: Vec<String>,
+    attrs: Vec<(String, String)>,
+}
+
+fn look(session: &Session) -> Shown {
+    let bytes = session.look();
+    let all = words(&bytes);
+    let mut at = 1;
+    let text = |at: &mut usize| {
+        let len = all[*at] as usize;
+        let start = (*at + 1) * 4;
+        *at += 1 + len.div_ceil(4);
+        String::from_utf8(bytes[start..start + len].to_vec()).unwrap()
+    };
+    let value = |at: &mut usize| {
+        *at += 1;
+        match all[*at - 1] {
+            0 => "null".to_owned(),
+            1 => {
+                *at += 1;
+                (all[*at - 1] != 0).to_string()
+            }
+            2 => {
+                *at += 2;
+                (u64::from(all[*at - 2]) | u64::from(all[*at - 1]) << 32).cast_signed().to_string()
+            }
+            _ => text(at),
+        }
+    };
+    let pairs = |at: &mut usize| {
+        let count = all[*at];
+        *at += 1;
+        (0..count).map(|_| (text(at), value(at))).collect::<Vec<_>>()
+    };
+    let mut props = pairs(&mut at);
+    props.sort();
+    let count = all[at];
+    at += 1;
+    let mixed = (0..count).map(|_| text(&mut at)).collect();
+    let attrs = pairs(&mut at);
+    assert_eq!(at, all.len());
+    Shown { flags: all[0], props, mixed, attrs }
+}
+
+fn pair(name: &str, value: &str) -> (String, String) {
+    (name.to_owned(), value.to_owned())
+}
+
+#[test]
+fn a_look_chosen_with_nothing_picked_shows_in_the_next_text_typed() {
+    let mut session = open(7);
+    assert_eq!(look(&session), Shown::default());
+    let bold = || Request::default().run(marks::TOGGLE_BOLD, &[]);
+    let chosen = send(&mut session, bold());
+    assert_eq!((chosen.results, chosen.flags & DOC_CHANGED), (vec![Ok(1)], 0), "nothing is written yet");
+    assert_eq!(look(&session).props, [pair("bold", "true")]);
+    send(&mut session, Request::default().typed("ab"));
+    assert_eq!(look(&session), Shown { flags: 1, props: vec![pair("bold", "true")], ..Shown::default() });
+    // Chosen again it is let go of, and the next letter is plain although it follows bold ones.
+    send(&mut session, bold());
+    assert_eq!(look(&session).props, []);
+    send(&mut session, Request::default().typed("c").press(LEFT, true));
+    assert_eq!((session.picked_text(), look(&session).props), ("c".to_owned(), vec![]));
+    send(&mut session, Request::default().press(DOC_START, true));
+    assert_eq!((look(&session).props, look(&session).mixed), (vec![], vec!["bold".to_owned()]));
+    // Two looks are carried together, and a value too.
+    let size = Arg::Int(i64::from(Au::points(30).0));
+    let both = Request::default().press(DOC_END, false).run(marks::TOGGLE_ITALIC, &[]);
+    send(&mut session, both.run(marks::SET_SIZE, &[("value", size)]));
+    assert_eq!(look(&session).props, [pair("italic", "true"), pair("size", "1920")]);
+    // Moving the caret lets go of what it carried, and so does taking a step back.
+    send(
+        &mut session,
+        Request::default().press(LEFT, false).press(RIGHT, false).typed("d").press(LEFT, true),
+    );
+    assert_eq!((session.picked_text(), look(&session).props), ("d".to_owned(), vec![]));
+    send(&mut session, Request::default().press(DOC_END, false).run(marks::TOGGLE_ITALIC, &[]).word(4));
+    assert_eq!(look(&session).props, []);
+    assert_eq!(look(&session).flags, 3, "something to undo and something to redo");
+}
+
+#[test]
+fn a_new_block_carries_on_in_the_look_of_the_text_before_it() {
+    let mut session = open(7);
+    let write = Request::default().run(marks::TOGGLE_BOLD, &[]).typed("title");
+    send(&mut session, write.run(editing::SPLIT_BLOCK, &[]));
+    assert_eq!(look(&session).props, [pair("bold", "true")]);
+    send(&mut session, Request::default().typed("x").press(LEFT, true));
+    assert_eq!((session.picked_text(), look(&session).props), ("x".to_owned(), vec![pair("bold", "true")]));
+    // What the caret carried and the text does not have goes into the new block too.
+    let slanted = Request::default().press(DOC_END, false).run(marks::TOGGLE_ITALIC, &[]);
+    send(&mut session, slanted.run(editing::SPLIT_BLOCK, &[]));
+    assert_eq!(look(&session).props, [pair("bold", "true"), pair("italic", "true")]);
+    // A block split off with text in it takes its look from that text, not from where it was split.
+    let plain = Request::default().run(marks::TOGGLE_BOLD, &[]).run(marks::TOGGLE_ITALIC, &[]).typed("plain");
+    send(&mut session, plain);
+    let split = Request::default().press(DOC_START, false).press(RIGHT, false).press(RIGHT, false);
+    send(&mut session, split.run(editing::SPLIT_BLOCK, &[]).press(DOC_END, false));
+    for _ in 0..5 {
+        send(&mut session, Request::default().press(LEFT, false));
+    }
+    assert_eq!(look(&session).props, []);
+    send(&mut session, Request::default().run(editing::SPLIT_BLOCK, &[]));
+    assert_eq!(look(&session).props, [], "split between bold x and plain text: the new block is plain");
+    // The block's own settings are shown beside the look of its text.
+    let align = [("value", Arg::Str("center"))];
+    send(&mut session, Request::default().run(paragraph::SET_ALIGN, &align));
+    assert_eq!(look(&session).attrs, [pair("align", "center")]);
+    send(&mut session, Request::default().press(DOC_START, false));
+    assert_eq!(look(&session).attrs, []);
+}
+
+#[test]
+fn a_second_click_picks_the_word_and_a_third_the_block() {
+    let mut session = open(7);
+    send(
+        &mut session,
+        Request::default().typed("one two  three").run(editing::SPLIT_BLOCK, &[]).typed("next"),
+    );
+    let at = |session: &mut Session, steps: usize| {
+        let mut request = Request::default().press(DOC_START, false);
+        for _ in 0..steps {
+            request = request.press(RIGHT, false);
+        }
+        let [x, y, _, height] = send(session, request).caret.1;
+        (x, y + height / 2)
+    };
+    for (steps, word) in [(5, "two"), (4, "two"), (0, "one"), (2, "one"), (13, "three"), (14, "three")] {
+        let (x, y) = at(&mut session, steps);
+        let picked = send(&mut session, Request::default().pick(0, x, y, 0));
+        assert_eq!((picked.results, session.picked_text()), (vec![Ok(1)], word.to_owned()), "{steps}");
+    }
+    let (x, y) = at(&mut session, 5);
+    send(&mut session, Request::default().pick(0, x, y, 1));
+    assert_eq!(session.picked_text(), "one two  three");
+    assert_eq!(send(&mut session, Request::default().pick(5, x, y, 1)).results, [Ok(0)], "no such page");
+    assert!(send(&mut session, Request::default().pick(0, x, y, 2)).results[0].is_err());
+}
+
+#[test]
+fn the_look_of_picked_text_is_what_all_of_it_shares() {
+    let mut session = open(7);
+    let size = |points: i32| [("value", Arg::Int(i64::from(Au::points(points).0)))];
+    let write = Request::default().run(marks::TOGGLE_BOLD, &[]).typed("ab").run(marks::SET_SIZE, &size(20));
+    send(&mut session, write.typed("cd").run(editing::SPLIT_BLOCK, &[]).typed("ef"));
+    send(&mut session, Request::default().run(marks::TOGGLE_ITALIC, &[]).typed("gh"));
+    // "ab" bold, "cd" bold and large; in the next block "ef" bold and large, "gh" italic as well.
+    let pick = |session: &mut Session, from: usize, to: usize| {
+        let mut request = Request::default().press(DOC_START, false);
+        for step in 0..to {
+            request = request.press(RIGHT, step >= from);
+        }
+        send(session, request);
+        let shown = look(session);
+        (session.picked_text(), shown.props, shown.mixed)
+    };
+    let (bold, large, italic) = (pair("bold", "true"), pair("size", "1280"), pair("italic", "true"));
+    let none: Vec<String> = Vec::new();
+    assert_eq!(pick(&mut session, 0, 2), ("ab".to_owned(), vec![bold.clone()], none.clone()));
+    assert_eq!(pick(&mut session, 1, 3), ("bc".to_owned(), vec![bold.clone()], vec!["size".to_owned()]));
+    assert_eq!(pick(&mut session, 2, 4), ("cd".to_owned(), vec![bold.clone(), large.clone()], none.clone()));
+    // Across the two blocks: from "cd" to "ef" all is bold and large; with "gh" the slant is in part only.
+    assert_eq!(pick(&mut session, 2, 7), ("cd\nef".to_owned(), vec![bold.clone(), large.clone()], none));
+    let (text, props, mixed) = pick(&mut session, 0, 9);
+    assert_eq!((text, props), ("abcd\nefgh".to_owned(), vec![bold.clone()]));
+    assert_eq!(mixed.len(), 2, "{mixed:?}");
+    // The other way round it is the same text and the same look.
+    send(&mut session, Request::default().press(DOC_END, false).press(LEFT, true).press(LEFT, true));
+    assert_eq!((session.picked_text(), look(&session).props), ("gh".to_owned(), vec![bold, italic, large]));
+}
+
+#[test]
+fn the_page_keys_keep_to_where_they_set_out_from() {
+    let mut session = open(7);
+    let mut request = Request::default();
+    for _ in 0..40 {
+        request = request.typed("a long line of text").run(editing::SPLIT_BLOCK, &[]);
+    }
+    send(&mut session, request);
+    let pt = |points: i32| Au::points(points).0 as u32;
+    let sheet = Request::default().word(7).word(pt(300)).word(pt(200)).word(pt(20)).word(pt(20)).word(pt(20));
+    send(&mut session, sheet.word(pt(20)).word(0));
+    // How many lines a page holds: the first step down that changes the page.
+    let mut lines = 0;
+    send(&mut session, Request::default().press(DOC_START, false));
+    while send(&mut session, Request::default().press(DOWN, false)).caret.0 == 0 {
+        lines += 1;
+        assert!(lines < 40, "the first page never ends");
+    }
+    assert!(lines > 3);
+    // The third line of the second page becomes a short one.
+    let shorten = Request::default().press(DOWN, false).press(DOWN, false).press(LINE_END, true).typed("x");
+    send(&mut session, shorten);
+    // From the end of the third line of the first page: down a page to the end of the short line, down
+    // another to the end of a long one again, at the same height on each page.
+    let third = Request::default().press(DOC_START, false).press(DOWN, false).press(DOWN, false);
+    let from = send(&mut session, third.press(LINE_END, false)).caret;
+    let short = send(&mut session, Request::default().press(PAGE_DOWN, false)).caret;
+    let long = send(&mut session, Request::default().press(PAGE_DOWN, false)).caret;
+    assert_eq!((short.0, long.0), (1, 2));
+    assert!(short.1[0] < from.1[0] - 1000, "{short:?} {from:?}");
+    assert_eq!((short.1[1], long.1), (from.1[1], from.1));
+    assert!(from.1[1] > pt(40).cast_signed(), "not the first line");
+    let back = send(&mut session, Request::default().press(PAGE_UP, false).press(PAGE_UP, false)).caret;
+    assert_eq!(back, from);
+    // With no page to go to, the keys go to the two ends of the document.
+    let top = send(&mut session, Request::default().press(PAGE_UP, false));
+    assert_eq!((top.results, top.caret.1[..2].to_vec()), (vec![Ok(1)], vec![pt(20).cast_signed(); 2]));
+    let more = Request::default().press(DOC_END, false).typed("z").run(editing::SPLIT_BLOCK, &[]).typed("z");
+    let last = send(&mut session, more).caret;
+    let up = send(&mut session, Request::default().press(UP, false));
+    assert_eq!((up.results, up.caret.0), (vec![Ok(1)], last.0), "one line up on the last page");
+    let end = send(&mut session, Request::default().press(PAGE_DOWN, false).press(PAGE_DOWN, false));
+    assert_eq!((end.results, end.caret), (vec![Ok(1), Ok(0)], last));
+}
+
+#[test]
+fn a_block_split_off_with_text_in_it_looks_like_that_text() {
+    let mut session = open(7);
+    let write = Request::default().run(marks::TOGGLE_BOLD, &[]).typed("ab").run(marks::TOGGLE_BOLD, &[]);
+    send(&mut session, write.typed("cd"));
+    let middle = Request::default().press(DOC_START, false).press(RIGHT, false).press(RIGHT, false);
+    send(&mut session, middle);
+    assert_eq!(look(&session).props, [pair("bold", "true")], "after the bold letters");
+    send(&mut session, Request::default().run(editing::SPLIT_BLOCK, &[]));
+    assert_eq!(texts(&session), ["ab", "cd"]);
+    assert_eq!(look(&session).props, [], "before the plain letters of the new block");
+    send(&mut session, Request::default().typed("x").press(LEFT, true));
+    assert_eq!((session.picked_text(), look(&session).props), ("x".to_owned(), vec![]));
 }

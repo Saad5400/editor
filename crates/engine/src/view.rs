@@ -1,13 +1,14 @@
 //! What a user looks at and points into: the editor's document on pages, a caret moved by clicks and keys,
 //! and the marks of caret and selection to draw over a page.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use ed_api::display::{Color, Item, List, Rect};
 use ed_api::{Args, CommandError, Name, Selection};
 use ed_base::{Affinity, Au};
 use ed_layout::{Hit, Paginator, Step, Stepped};
-use ed_model::{Anchor, Body, Document, Node, NodeId, Side};
+use ed_model::{Anchor, AttrKey, AttrValue, Body, Document, Node, NodeId, PropKey, Props, Side};
 
 use crate::editor::{Editor, Ran};
 
@@ -21,6 +22,30 @@ pub enum Motion {
     Down,
     DocStart,
     DocEnd,
+    /// To the same place on the page before or after.
+    PageUp,
+    PageDown,
+}
+
+/// What a click picks besides a place.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Pick {
+    /// The word under the click, without the white space after it.
+    Word,
+    /// The whole block of text under the click.
+    Block,
+}
+
+/// How the caret's place or the picked text looks, for whatever shows it to the user.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Look {
+    /// Properties all of the picked text has with one value; with nothing picked, those the next text
+    /// typed would get.
+    pub props: BTreeMap<PropKey, AttrValue>,
+    /// Properties only some of the picked text has, or has with different values.
+    pub mixed: BTreeSet<PropKey>,
+    /// The attributes of the block the moving end is in.
+    pub attrs: BTreeMap<AttrKey, AttrValue>,
 }
 
 /// What to draw with a page besides its content: `behind` under the text, `front` over it.
@@ -207,6 +232,52 @@ impl View {
         ed_layout::line_edge(page, &geometry, x, down)
     }
 
+    /// The same place across and down the page, one page on or back.
+    fn page_step(&mut self, head: Hit, down: bool) -> Option<Hit> {
+        let (page, from) = self.caret(head)?;
+        let x = *self.goal.get_or_insert(from.x);
+        let beside = if down { page.checked_add(1)? } else { page.checked_sub(1)? };
+        while self.pages.pages().len() <= beside && !self.pages.run(1) {}
+        let geometry = self.pages.geometry();
+        let middle = from.y.plus(Au(from.height.0 / 2));
+        ed_layout::hit(self.pages.pages().get(beside)?, &geometry, x, middle)
+    }
+
+    /// A click that picks the word or the block under it.
+    pub fn pick(&mut self, page: usize, x: Au, y: Au, what: Pick) -> bool {
+        let geometry = self.pages.geometry();
+        let Some(at) = self.pages.pages().get(page).and_then(|page| ed_layout::hit(page, &geometry, x, y))
+        else {
+            return false;
+        };
+        self.goal = None;
+        let doc = self.editor.view();
+        let text = doc.text(at.node).unwrap_or_default();
+        let len = doc.text_len(at.node).unwrap_or(0);
+        let (mut from, mut to) = (0, len);
+        if what == Pick::Word {
+            // The start of the next word, then back from it to the start of the word clicked.
+            let within = |found: Option<Hit>, edge: u64| {
+                found.filter(|found| found.node == at.node).map_or(edge, |found| found.offset)
+            };
+            to = within(self.in_text(at, Step::WordRight), len);
+            let end = Hit { node: at.node, offset: to, affinity: Affinity::Before };
+            from = within(self.in_text(end, Step::WordLeft), 0);
+            let mut unit = 0_u64;
+            let mut last_solid = from;
+            for c in text.chars() {
+                unit = unit.saturating_add(c.len_utf16() as u64);
+                if unit > from && unit <= to && !c.is_whitespace() {
+                    last_solid = unit;
+                }
+            }
+            to = last_solid;
+        }
+        let start = Hit { node: at.node, offset: from, affinity: Affinity::After };
+        let end = Hit { node: at.node, offset: to, affinity: Affinity::Before };
+        self.select(start, false) && self.select(end, true)
+    }
+
     fn doc_edge(&self, end: bool) -> Option<Hit> {
         let doc = self.editor.view();
         let all = text_nodes(doc);
@@ -252,12 +323,17 @@ impl View {
             }
             Motion::DocStart => self.doc_edge(false),
             Motion::DocEnd => self.doc_edge(true),
+            Motion::PageUp | Motion::PageDown => {
+                self.goal = goal;
+                let down = motion == Motion::PageDown;
+                self.page_step(head, down).or_else(|| self.doc_edge(down))
+            }
         };
         let Some(target) = target else {
             return false;
         };
-        let moved = target != head || (!extend && self.order(head, kept).is_ne());
-        self.select(target, extend) && moved
+        let before = self.editor.selection();
+        self.select(target, extend) && self.editor.selection() != before
     }
 
     /// The page the caret is on and its box there, making pages until it is found.
@@ -298,6 +374,53 @@ impl View {
             }
         }
         out
+    }
+
+    /// How the caret's place or the picked text looks.
+    pub fn look(&self) -> Look {
+        let mut look = Look::default();
+        let (Some(head), Some(kept)) = (self.head(), self.anchor()) else {
+            return look;
+        };
+        let doc = self.editor.view();
+        if let Some(node) = doc.node(head.node) {
+            look.attrs = node.attrs().filter_map(|(key, value, _)| Some((key, value?.clone()))).collect();
+        }
+        let (first, last) = if self.order(head, kept).is_le() { (head, kept) } else { (kept, head) };
+        let mut all: Vec<Props> = Vec::new();
+        if first.node == last.node && first.offset == last.offset {
+            let typed = doc.inherited_at(head.node, head.offset).unwrap_or_default();
+            all.push(typed.with(self.editor.carried()));
+        } else {
+            let mut inside = false;
+            for node in text_nodes(doc) {
+                inside |= node == first.node;
+                if !inside {
+                    continue;
+                }
+                let from = if node == first.node { first.offset } else { 0 };
+                let to = if node == last.node { last.offset } else { doc.text_len(node).unwrap_or(0) };
+                for range in doc.ids_between(node, from, to).iter().flat_map(ed_base::IdRangeSet::iter) {
+                    all.extend(doc.char_props(range).into_iter().map(|(_, props)| props));
+                }
+                if node == last.node {
+                    break;
+                }
+            }
+        }
+        let keys: BTreeSet<PropKey> = all.iter().flat_map(|props| props.iter().map(|(key, _)| key)).collect();
+        for key in keys {
+            let value = all.first().and_then(|props| props.get(key));
+            match value.filter(|value| all.iter().all(|props| props.get(key) == Some(value))) {
+                Some(value) => {
+                    look.props.insert(key, value.clone());
+                }
+                None => {
+                    look.mixed.insert(key);
+                }
+            }
+        }
+        look
     }
 
     /// The caret and the selection as they show on one page.

@@ -68,7 +68,7 @@ cluster one unit wide.
 | Text nodes in real lines (study 02 §3.11; ADR 0005) | built: `ed-inline::TextBlock`. The node's visible text and its properties go to `ed-text`; lines are broken at the width with indents; pages take lines by their real heights with widows and orphans. Looks and settings are said by plugins (`Registrar::text_style`, `block_style`, `node_text_style`). Fonts by family with fallbacks, handed to layout as a resource. Missing: justification, tab stops, inline objects, re-breaking only the lines an edit touched | `products/clm/tests/pages.rs` (24 tests), the lines compared with the text engine asked directly |
 | Display list (study 02 §3 painting, 06 §3.9) | built: `ed-display` (glyph runs and filled boxes in sheet coordinates, a digest, a byte form of 32-bit words) and `ed_layout::paint`. Missing: a cache per page, sending only what changed, images, borders, selection and caret | `crates/display/tests/wire.rs`; `the_drawing_of_a_fixed_document_is_fixed` |
 | Finding text on pages (study 03 §3.3.4, 02 §3.2) | built: `ed_layout::hit`, `caret`, `cover` over a page through `Payload`; `Paginator::caret` and `pages_of`. | five tests in `products/clm/tests/pages.rs`, one against the toy table |
-| The view (study 03 §3.3.4) | built: `ed-engine::View` joins an editor and its pages: clicks, caret moves by sign, word, line end, line up and down, document end, with or without picking; the marks of caret and picked text per page. Missing: moves by a page, word and paragraph picking by repeated clicks, a look carried by the caret | six tests in `products/clm/tests/pages.rs`, one against the toy table |
+| The view (study 03 §3.3.4) | built: `ed-engine::View` joins an editor and its pages: clicks, caret moves by sign, word, line end, line up and down, document end, with or without picking; the marks of caret and picked text per page. Moves by a page, word and block picking by repeated clicks, a look carried by the caret and the look shown to a toolbar came with the bridge (ADR 0006) | six tests in `products/clm/tests/pages.rs`, one against the toy table |
 | First real plugins (study 06 §3.1) | built: `plugins/paragraph` (the node and the settings of any block of text), `plugins/document` (the root), `plugins/marks` (bold, italic, underline, strike, font, size, colour), `plugins/editing` (typing, line break, erasing both ways, new block, text picked across blocks), named as a set in `products/clm`. Each depends on `ed-api` only. Missing: every other plugin; the tests still bring their own way to put a caret by block number | `the_set_of_plugins_builds`, `commands_refuse_what_they_cannot_mean`, the `LAYERS` check |
 
 Planted bugs (`tools/mutants/pages_real.py`, 58): all caught. The first round caught 46 of 54; the eight
@@ -93,9 +93,9 @@ the order of mixed text, alignment and the rules under and through text.
 
 | Part | State | Proved by |
 | --- | --- | --- |
-| The bridge (study 06 §3.7; ADR 0006) | built: `ed-bind-wasm::Session` (requests as bytes: clicks, key moves, commands by name, undo, redo, more pages, a new sheet, commits from the server; replies with what changed, the page count and the caret; pages, marks and glyph shapes as bytes; an outbox for the server) and `products/clm/wasm-editor`, the one crate with `wasm-bindgen`. Missing: a new instance after a panic, generated TypeScript, permissions at open, the state a toolbar shows | `bindings/wasm/tests/session.rs` (13 tests), also inside 32-bit wasm |
+| The bridge (study 06 §3.7; ADR 0006) | built: `ed-bind-wasm::Session` (requests as bytes: clicks, key moves, commands by name, undo, redo, more pages, a new sheet, commits from the server; replies with what changed, the page count and the caret; pages, marks and glyph shapes as bytes; an outbox for the server) and `products/clm/wasm-editor`, the one crate with `wasm-bindgen`. Missing: a new instance after a panic, generated TypeScript, permissions at open | `bindings/wasm/tests/session.rs` (19 tests), also inside 32-bit wasm |
 | Glyph shapes (study 03 §3.2) | built: `Font::outline`, in font units, through the font reader the shaper uses. Fonts with PostScript outlines are read by the same call but no test font has them | `a_glyph_has_a_shape_to_draw_and_a_space_has_none`, `glyph_shapes_are_the_same_everywhere` |
-| The shell (study 06 §3.7) | built: `shell/wire.js` and `shell/editor.js`: only the pages in the window are kept, each drawn on a canvas from glyph shapes, with a second canvas for the caret; keys, mouse with dragging, typed text through an unseen field at the caret, copy, cut, paste, undo and redo; pages not made yet are made a few at a time between the user's doings. Missing: text shown while being composed, touch handles, word picking by double click, zoom after start, the transport to the server | `cargo xtask web-test`: 24 checks in a real Chromium |
+| The shell (study 06 §3.7) | built: `shell/wire.js` and `shell/editor.js`: only the pages in the window are kept, each drawn on a canvas from glyph shapes, with a second canvas for the caret; keys, mouse with dragging, typed text through an unseen field at the caret, copy, cut, paste, undo and redo; pages not made yet are made a few at a time between the user's doings. Missing: text shown while being composed, touch handles, zoom after start, the transport to the server | `cargo xtask web-test`: 33 checks in a real Chromium |
 
 Planted bugs in the bridge (`tools/mutants/bridge.py`, 56): 54 caught. The first round caught 36; the
 twenty that got through led to four new tests and sharper checks in five more (which of an overlay's two
@@ -104,6 +104,14 @@ snapshot of what is not confirmed yet, a user who comes back, text picked across
 of two units, arguments by name, a flag set to no, fonts that arrive late, a command that only changes
 what is picked). The two left cannot show with the two test fonts: a curve with two control points (only
 PostScript outlines have them) and a shape whose drawing fails half way.
+
+Planted bugs in the look a caret carries, the look shown to a toolbar, picking by repeated clicks and the
+page keys (`tools/mutants/look.py`, 48): all caught. The first honest round caught 38; the ten that got
+through led to three new tests and sharper checks in four, and one showed a guard that could not fail,
+which was removed. Before that a round had reported every bug caught, for two wrong reasons that the
+runner now rules out itself: a test was already failing with nothing planted, and a copy of the tree
+made again got its old file times back, so what had been built from the last planted bug was reused.
+The bridge list was run again after that and stands at 54 of 56.
 
 Measured in Chromium on this machine, 3,000 paragraphs on 273 pages, at two device pixels per pixel: a
 typed letter with the page drawn again takes about 3 ms; the first one after a jump to another part of

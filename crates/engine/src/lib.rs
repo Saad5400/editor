@@ -8,4 +8,4 @@ mod view;
 pub use editor::{Editor, Ran};
 pub use replica::{Received, Replica, ReplicaError};
 pub use session::Session;
-pub use view::{CARET, Motion, Overlay, PICKED, View};
+pub use view::{CARET, Look, Motion, Overlay, PICKED, Pick, View};

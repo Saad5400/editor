@@ -12,6 +12,7 @@
 //! | 6 layout | how many more pages to make |
 //! | 7 sheet | width, height, top, bottom, start, end, right-to-left |
 //! | 8 receive | commits from the server, each a run of bytes inside one run of bytes |
+//! | 9 pick | page, x, y, what: 0 the word there, 1 the block there |
 //!
 //! An argument's type is 0 nothing, 1 yes or no (a word), 2 a whole number (two words, low first), 3 a
 //! string. The reply is `magic, version, flags, pages, caret page, caret x, y, width, height, results`,
@@ -28,7 +29,7 @@ use ed_api::inline::Fonts;
 use ed_api::{Args, Name, Plugin, Registry};
 use ed_base::ActorId;
 use ed_base::Au;
-use ed_engine::{Editor, Motion, Ran, Received, Replica, View};
+use ed_engine::{Editor, Motion, Pick, Ran, Received, Replica, View};
 use ed_layout::{Geometry, Paginator, Policy, Resources, Step, paint};
 use ed_model::{AllowAll, AttrValue, Commit, Document, Txn};
 use ed_text::{Font, Seg};
@@ -91,6 +92,8 @@ fn motion(code: u32) -> Option<Motion> {
         7 => Motion::Down,
         8 => Motion::DocStart,
         9 => Motion::DocEnd,
+        10 => Motion::PageUp,
+        11 => Motion::PageDown,
         _ => return None,
     })
 }
@@ -231,6 +234,15 @@ impl Session {
                 Done::Changed
             }
             8 => self.receive(input.bytes()?)?,
+            9 => {
+                let (page, x, y) = (input.word()?, input.au()?, input.au()?);
+                let what = match input.word()? {
+                    0 => Pick::Word,
+                    1 => Pick::Block,
+                    _ => return None,
+                };
+                moved(self.view.pick(usize::try_from(page).ok()?, x, y, what))
+            }
             _ => return None,
         })
     }
@@ -362,6 +374,59 @@ impl Session {
         out.0
     }
 
+    /// What a toolbar shows: a word of flags (1 there is something to undo, 2 something to redo), then
+    /// three lists, each a count and its entries. The properties all the picked text shares, or the next
+    /// text typed would get: name, type, value, as the arguments of a command are written. The names of
+    /// properties only part of the picked text has. The attributes of the caret's block: name, type,
+    /// value.
+    pub fn look(&self) -> Vec<u8> {
+        fn value(out: &mut Out, value: &AttrValue) {
+            match value {
+                AttrValue::Null => out.word(0),
+                AttrValue::Bool(yes) => {
+                    out.word(1);
+                    out.word(u32::from(*yes));
+                }
+                AttrValue::Int(int) => {
+                    let bits = int.cast_unsigned();
+                    out.word(2);
+                    out.word(u32::try_from(bits & 0xFFFF_FFFF).unwrap_or(0));
+                    out.word(u32::try_from(bits >> 32).unwrap_or(0));
+                }
+                AttrValue::Str(text) => {
+                    out.word(3);
+                    out.bytes(text.as_bytes());
+                }
+            }
+        }
+        let editor = self.view.editor();
+        let schema = editor.registry().schema();
+        let look = self.view.look();
+        let mut out = Out::default();
+        let history = editor.session();
+        out.word(u32::from(history.can_undo()) | u32::from(history.can_redo()) << 1);
+        let props: Vec<_> =
+            look.props.iter().filter_map(|(key, value)| Some((schema.prop(*key)?.0, value))).collect();
+        out.count(props.len());
+        for (name, found) in props {
+            out.bytes(name.as_str().as_bytes());
+            value(&mut out, found);
+        }
+        let mixed: Vec<_> = look.mixed.iter().filter_map(|key| Some(schema.prop(*key)?.0)).collect();
+        out.count(mixed.len());
+        for name in mixed {
+            out.bytes(name.as_str().as_bytes());
+        }
+        let attrs: Vec<_> =
+            look.attrs.iter().filter_map(|(key, value)| Some((schema.attr(*key)?.0, value))).collect();
+        out.count(attrs.len());
+        for (name, found) in attrs {
+            out.bytes(name.as_str().as_bytes());
+            value(&mut out, found);
+        }
+        out.0
+    }
+
     pub fn picked_text(&self) -> String {
         self.view.picked_text()
     }
@@ -442,6 +507,10 @@ macro_rules! export {
 
             pub fn picked_text(&self) -> String {
                 self.0.picked_text()
+            }
+
+            pub fn look(&self) -> Vec<u8> {
+                self.0.look()
             }
 
             pub fn take_outbox(&mut self) -> Vec<u8> {

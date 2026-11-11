@@ -91,6 +91,9 @@ const PICK: &str = "test-pick";
 const ACROSS: &str = "test-pick-across";
 const DROP: &str = "test-drop";
 const RAW_SIZE: &str = "test-raw-size";
+const NOTE: &str = "test-note";
+const TYPING: &str = "test-typing";
+const NOTHING: &str = "test-nothing";
 
 fn block_at(doc: &Document, args: &Args) -> Result<NodeId, CommandError> {
     let index = usize::try_from(args.int("block")?).map_err(|_| Fail::Invalid)?;
@@ -131,6 +134,27 @@ fn tools() -> Arc<dyn Plugin> {
                 return Ok(Applied::NotApplicable);
             };
             tx.delete_node(node)?;
+            tx.select(None);
+            Ok(Applied::Yes)
+        })?;
+        // A property typed text does not take from its neighbour, set on what is picked.
+        let marker = r.prop(ed_api::PropSpec {
+            name: Name::new(NOTE),
+            value: ed_api::ValueType::Bool,
+            inherits: false,
+            on: ed_api::Scope::Everywhere,
+        })?;
+        r.command(&Name::new(NOTE), move |tx, _| {
+            let (node, from, to) = tx.span().ok_or(Fail::Invalid)?;
+            tx.set_props(node, from, to, vec![(marker, Some(AttrValue::Bool(true)))])?;
+            Ok(Applied::Yes)
+        })?;
+        r.command(&Name::new(NOTHING), |_, _| Ok(Applied::Yes))?;
+        // Lets go of what is picked if the transaction says there is a place to type at.
+        r.command(&Name::new(TYPING), |tx, _| {
+            if tx.typing().is_none() {
+                return Ok(Applied::NotApplicable);
+            }
             tx.select(None);
             Ok(Applied::Yes)
         })?;
@@ -1355,12 +1379,39 @@ fn commands_refuse_what_they_cannot_mean() {
     bad(&mut world, marks::SET_SIZE, Args::new().with("value", int(0)), "value");
     bad(&mut world, marks::SET_FONT, Args::new().with("value", word("")), "value");
     bad(&mut world, marks::SET_COLOR, Args::new().with("value", int(-1)), "value");
-    // Nothing was changed by any of them, and with no text picked there is nothing to mark.
+    // Nothing was changed by any of them. With no text picked a look is carried by the caret, written
+    // nowhere, and a value that makes no sense is refused all the same.
     let node = world.doc().node(world.block(0)).unwrap();
     assert_eq!(node.attrs().count(), 0);
     world.caret(0, 3);
-    assert_eq!(world.try_run(marks::TOGGLE_BOLD, &Args::new()), Ok(Ran::NotApplicable));
+    let before = world.doc().clone();
+    bad(&mut world, marks::SET_SIZE, Args::new().with("value", int(0)), "value");
+    assert_eq!(world.try_run(marks::TOGGLE_BOLD, &Args::new()), Ok(Ran::Selected));
+    assert_eq!(world.editor.carried().len(), 1);
+    // A command with nothing to do, one that is refused and the caret put where it is leave it carried.
     assert_eq!(world.try_run(paragraph::SET_INDENT, &Args::new()), Ok(Ran::NotApplicable));
+    bad(&mut world, marks::SET_SIZE, Args::new().with("value", int(0)), "value");
+    world.editor.select(world.editor.selection());
+    assert_eq!(world.editor.carried().len(), 1);
+    assert!(world.editor.can(&Name::new(marks::TOGGLE_BOLD), &Args::new()));
+    assert_eq!(world.doc().state_hash(), before.state_hash());
+    // A look chosen twice is carried once, with the later word.
+    world.run(marks::TOGGLE_BOLD, &Args::new());
+    assert_eq!(world.editor.carried(), [(ed_api::prop_key(&Name::new(marks::BOLD), true), None)]);
+    // A change to the block is a change to the document: the caret carries nothing after it.
+    world.run(paragraph::SET_ALIGN, &Args::new().with("value", word("center")));
+    assert_eq!(world.editor.carried().len(), 0);
+    // A command that ran and changed nothing has done nothing: what is carried stays.
+    world.run(marks::TOGGLE_ITALIC, &Args::new());
+    let same = world.try_run(NOTHING, &Args::new());
+    assert_eq!((same, world.editor.carried().len()), (Ok(Ran::NotApplicable), 1));
+    // One that only moves the caret lets go of it.
+    world.caret(0, 1);
+    assert_eq!(world.editor.carried().len(), 0);
+    // A transaction says there is a place to type at only when nothing is picked.
+    assert_eq!(world.try_run(TYPING, &Args::new()), Ok(Ran::Selected));
+    world.pick(0, 1, 3);
+    assert_eq!(world.try_run(TYPING, &Args::new()), Ok(Ran::NotApplicable));
 }
 
 #[test]
@@ -1943,4 +1994,34 @@ proptest! {
         }
         world.settle();
     }
+}
+
+#[test]
+fn the_look_said_for_a_place_is_the_look_text_typed_there_gets() {
+    let mut world = World::new(sheet(400, 2000));
+    world.write(&["plain bold size plain", ""]);
+    world.pick(0, 6, 10);
+    world.run(marks::TOGGLE_BOLD, &Args::new());
+    world.pick(0, 11, 15);
+    world.run(marks::SET_SIZE, &Args::new().with("value", int(i64::from(pt(20).0))));
+    world.pick(0, 2, 8);
+    world.run(NOTE, &Args::new());
+    let props_at = |world: &World, block: usize, offset: u64| {
+        let doc = world.doc();
+        let ids = doc.ids_between(world.block(block), offset, offset + 1).unwrap();
+        let range = ids.iter().next().unwrap();
+        doc.char_props(range)[0].1.clone()
+    };
+    for offset in 0..=21 {
+        let said = world.doc().inherited_at(world.block(0), offset).unwrap();
+        world.caret(0, offset as usize);
+        world.type_text("x");
+        assert_eq!(props_at(&world, 0, offset), said, "at {offset}");
+        world.editor.undo().unwrap();
+    }
+    // At the very start the look is that of the text after; in an empty block there is none to take.
+    assert_eq!(world.doc().inherited_at(world.block(0), 0), Some(props_at(&world, 0, 0)));
+    assert_eq!(world.doc().inherited_at(world.block(1), 0).map(|props| props.is_empty()), Some(true));
+    assert_eq!(world.doc().inherited_at(world.block(1), 1), None);
+    assert_eq!(world.doc().inherited_at(world.doc().root().id(), 0), None);
 }

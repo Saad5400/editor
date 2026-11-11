@@ -70,15 +70,26 @@ fn look(props: &Props, style: &mut TextStyle) {
     }
 }
 
+/// With nothing picked a change of look is carried by the caret and shows in the next text typed.
+fn carry(tx: &mut Tx<'_>, key: PropKey, value: impl FnOnce(&Props) -> Option<AttrValue>) -> Applied {
+    let Some((_, _, props)) = tx.typing() else {
+        return Applied::NotApplicable;
+    };
+    let mut carried: Vec<_> = tx.carried().iter().filter(|(carried, _)| *carried != key).cloned().collect();
+    carried.push((key, value(&props)));
+    tx.carry(carried);
+    Applied::Yes
+}
+
 /// Turn a yes-or-no property off if all of the selected text has it, on otherwise.
 fn toggle(tx: &mut Tx<'_>, name: &str) -> Result<Applied, CommandError> {
+    let key = key(name);
     let Some((node, from, to)) = tx.span().filter(|(_, from, to)| to > from) else {
-        return Ok(Applied::NotApplicable);
+        return Ok(carry(tx, key, |props| (!on(props, name)).then_some(AttrValue::Bool(true))));
     };
     let Some(ids) = tx.doc().ids_between(node, from, to) else {
         return Ok(Applied::NotApplicable);
     };
-    let key = key(name);
     let all = ids.iter().all(|range| {
         tx.doc().char_props(range).iter().all(|(_, props)| props.get(key) == Some(&AttrValue::Bool(true)))
     });
@@ -93,13 +104,13 @@ fn give(
     name: &str,
     admit: fn(&AttrValue) -> bool,
 ) -> Result<Applied, CommandError> {
-    let Some((node, from, to)) = tx.span().filter(|(_, from, to)| to > from) else {
-        return Ok(Applied::NotApplicable);
-    };
     let value = match args.get("value") {
         None | Some(AttrValue::Null) => None,
         Some(value) if admit(value) => Some(value.clone()),
         Some(_) => return Err(CommandError::BadArg(Arc::from("value"))),
+    };
+    let Some((node, from, to)) = tx.span().filter(|(_, from, to)| to > from) else {
+        return Ok(carry(tx, key(name), |_| value));
     };
     tx.set_props(node, from, to, vec![(key(name), value)])?;
     Ok(Applied::Yes)

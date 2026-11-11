@@ -30,6 +30,18 @@ Status: accepted, 2026-11-11. Source: `editor-study/study/06-rust-architecture.m
    mouse, typed and pasted text into requests. Typed text arrives through an unseen text field kept at
    the caret, so that keyboards on phones and input methods have something to write into.
 8. A new document's first ids come from a founder actor (`ed_product_clm::FOUNDER`) that no user is given.
+9. A look chosen with nothing picked is carried by the caret, in the editor beside the selection and not
+   in the document: a list of changes to the properties the next typed text would take from its
+   neighbour (`Tx::carried`, `Tx::carry`, `Tx::typing`, `Editor::carried`). A command says what the caret
+   carries afterwards; one that changes the document or what is picked without saying leaves it carrying
+   nothing, and so does moving the caret, undo and redo. A block split off empty carries the look of the
+   place it was split at, since it has no text to take one from.
+10. What a toolbar shows is asked for, not pushed: `View::look` gives the properties all the picked text
+    shares (or the next typed text would get), those only part of it has, and the attributes of the
+    caret's block; the bridge hands it over by name with whether there is something to undo and redo.
+11. A second click picks the word under it without the white space after it, a third the block
+    (`View::pick`); the shell counts the clicks. The page keys go to the same place across and down one
+    page on or back, and to the end of the document when there is no such page.
 
 ## Enforced by
 
@@ -40,6 +52,9 @@ Status: accepted, 2026-11-11. Source: `editor-study/study/06-rust-architecture.m
 | 4 | the same tests read pages and marks back with `ed_display::decode` |
 | 5 | `a_glyph_has_a_shape_to_draw_and_a_space_has_none`, `glyph_shapes_are_the_same_everywhere` (a digest of every glyph of both test fonts, the same natively and in wasm), `glyph_shapes_are_handed_out_by_font_and_glyph` |
 | 6 | `two_users_see_each_others_typing_through_a_server` (two sessions and a sequencer, everything as bytes) |
+| 9 | `a_look_chosen_with_nothing_picked_shows_in_the_next_text_typed`, `a_new_block_carries_on_in_the_look_of_the_text_before_it`, `the_look_said_for_a_place_is_the_look_text_typed_there_gets` (in `products/clm/tests/pages.rs`) |
+| 10 | the same tests read the look back; `the_look_of_picked_text_is_what_all_of_it_shares` |
+| 11 | `a_second_click_picks_the_word_and_a_third_the_block`, the page keys in `a_new_sheet_makes_the_pages_again_and_pages_are_made_in_steps` |
 | 7 | `cargo xtask web-test`: the built editor in a real browser, typed into, clicked, dragged over, pasted into and scrolled, with the ink on the canvas measured (`tools/web/test.py`) |
 
 ## Deviations from the study, recorded
@@ -58,7 +73,7 @@ Status: accepted, 2026-11-11. Source: `editor-study/study/06-rust-architecture.m
 ## Not built yet
 
 A fresh instance after a panic, the generated TypeScript API and its version check, permissions at open
-(every user is allowed everything), the transport to the server, what a toolbar needs to show the state
-at the caret, text being composed shown before it is finished, touch selection handles, picking a word
-by a double click, zoom and sheet changes after start, drawing only what changed, a size budget for the
+(every user is allowed everything), the transport to the server, text being composed shown before it is
+finished, touch selection handles, zoom and sheet changes after start, the look of an empty block kept
+in the document (it is lost when the caret leaves the block), drawing only what changed, a size budget for the
 wasm file (2.3 MB today, not compressed, not run through `wasm-opt`).

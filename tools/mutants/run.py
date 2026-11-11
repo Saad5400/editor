@@ -17,6 +17,18 @@ signal.signal(signal.SIGTERM, stop)
 # MUT_PART="a:b" runs only that slice of the list, for running a long list in pieces side by side.
 first, _, last = os.environ.get('MUT_PART', ':').partition(':')
 chosen = spec['MUTANTS'][int(first or 0):int(last) if last else None]
+# A copy made again from the tree gets its files' old times back, and cargo would then take what it built
+# from the last planted bug of an earlier list for current. Mark every source file as changed now.
+for folder, _, files in os.walk(ROOT):
+    if '/target' in folder or '/.git' in folder:
+        continue
+    for file in files:
+        if file.endswith('.rs'):
+            os.utime(os.path.join(folder, file))
+# With nothing planted the tests must pass, or every bug would count as caught.
+clean=subprocess.run(spec['CMD'],shell=True,cwd=ROOT,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+if clean.returncode!=0:
+    print('ABORT the tests fail before any bug is planted', flush=True); print(clean.stdout[-1500:], flush=True); sys.exit(2)
 caught=0
 for name, path, old, new in chosen:
     full=os.path.join(ROOT,path); src=open(full).read()

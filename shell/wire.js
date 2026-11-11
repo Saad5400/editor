@@ -15,7 +15,11 @@ export const MOTION = {
     down: 7,
     docStart: 8,
     docEnd: 9,
+    pageUp: 10,
+    pageDown: 11,
 };
+
+export const PICK = { word: 0, block: 1 };
 
 export const DOC_CHANGED = 1;
 export const SELECTION_CHANGED = 2;
@@ -54,6 +58,11 @@ export class Request {
     /** `x` and `y` in 1/64 point from the sheet's top left corner. */
     click(page, x, y, extend) {
         return this.word(1).word(page).word(x).word(y).word(extend ? 1 : 0);
+    }
+
+    /** A click that picks the word or the block under it. */
+    pick(page, x, y, what) {
+        return this.word(9).word(page).word(x).word(y).word(what);
     }
 
     press(motion, extend) {
@@ -146,6 +155,48 @@ export function reply(bytes) {
         caret: all[4] === NOWHERE ? null : { page: all[4], x: signed[5], y: signed[6], width: signed[7], height: signed[8] },
         results,
     };
+}
+
+/** What a toolbar shows (`Session::look`): `{canUndo, canRedo, props, mixed, attrs}`. */
+export function look(bytes) {
+    const all = words(bytes);
+    let at = 1;
+    const text = () => {
+        const length = all[at];
+        const found = decoder.decode(new Uint8Array(bytes.buffer, bytes.byteOffset + (at + 1) * 4, length));
+        at += 1 + Math.ceil(length / 4);
+        return found;
+    };
+    const value = () => {
+        const kind = all[at];
+        at += 1;
+        if (kind === 0) {
+            return null;
+        }
+        if (kind === 1) {
+            at += 1;
+            return all[at - 1] !== 0;
+        }
+        if (kind === 2) {
+            at += 2;
+            return Number(BigInt.asIntN(64, BigInt(all[at - 2]) | (BigInt(all[at - 1]) << 32n)));
+        }
+        return text();
+    };
+    const pairs = () => {
+        const found = {};
+        for (let n = all[at++]; n > 0; n -= 1) {
+            const name = text();
+            found[name] = value();
+        }
+        return found;
+    };
+    const props = pairs();
+    const mixed = [];
+    for (let n = all[at++]; n > 0; n -= 1) {
+        mixed.push(text());
+    }
+    return { canUndo: (all[0] & 1) !== 0, canRedo: (all[0] & 2) !== 0, props, mixed, attrs: pairs() };
 }
 
 function hex(all, at) {

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use ed_base::{ActorId, ElemId, IdRangeSet};
 use ed_model::{
     Anchor, AttrKey, AttrValue, Body, Document, Fail, KindId, Node, NodeId, NodePos, Op, Outcome, PropChange,
-    Side, SuggestionId, TextProps,
+    Props, Side, SuggestionId, TextProps,
 };
 
 use crate::name::Name;
@@ -232,6 +232,8 @@ pub struct Tx<'a> {
     under: Option<SuggestionId>,
     touched: Touched,
     at_commit: bool,
+    carried: Vec<PropChange>,
+    carry: Option<Vec<PropChange>>,
 }
 
 /// What a finished transaction leaves for the engine.
@@ -242,6 +244,8 @@ pub struct Built {
     pub counter: u64,
     pub selection: Option<Selection>,
     pub touched: Touched,
+    /// What the caret carries from now on, if the command said.
+    pub carry: Option<Vec<PropChange>>,
 }
 
 fn wraps(op: &Op) -> bool {
@@ -283,6 +287,8 @@ impl<'a> Tx<'a> {
             under,
             touched,
             at_commit: false,
+            carried: Vec::new(),
+            carry: None,
         }
     }
 
@@ -317,7 +323,35 @@ impl<'a> Tx<'a> {
             counter: self.counter,
             selection: self.selection,
             touched: self.touched,
+            carry: self.carry,
         }
+    }
+
+    /// Start with what the caret carries: changes to the look of the next text typed, made while
+    /// nothing was picked.
+    #[must_use]
+    pub fn carrying(mut self, carried: &[PropChange]) -> Self {
+        self.carried = carried.to_vec();
+        self
+    }
+
+    /// What the caret carried when the command began.
+    pub fn carried(&self) -> &[PropChange] {
+        &self.carried
+    }
+
+    /// Say what the caret carries after this command. A command that changes the document or what is
+    /// picked without saying leaves the caret carrying nothing.
+    pub fn carry(&mut self, changes: Vec<PropChange>) {
+        self.carry = Some(changes);
+    }
+
+    /// With nothing picked: the caret's text node and offset, and the properties text typed there
+    /// would get, what the caret carries included.
+    pub fn typing(&self) -> Option<(NodeId, u64, Props)> {
+        let (node, from, to) = self.span()?;
+        let props = (from == to).then(|| self.doc.inherited_at(node, from))??;
+        Some((node, from, props.with(&self.carried)))
     }
 
     pub fn schema(&self) -> &Schema {

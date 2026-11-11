@@ -32,6 +32,14 @@
                 font: inherit;
                 cursor: pointer;
             }
+            #bar button.on {
+                background: #dbe7ff;
+                border-color: #7da2e8;
+            }
+            #bar button:disabled {
+                opacity: 0.45;
+                cursor: default;
+            }
             #status {
                 margin-inline-start: auto;
                 align-self: center;
@@ -79,9 +87,29 @@
             }
             const view = new EditorView(document.getElementById('host'), engine);
             const status = document.getElementById('status');
-            view.onChange((change) => {
-                status.textContent = `عدد الصفحات: ${change.pages}`;
-            });
+            const marks = { 'toggle-bold': 'bold', 'toggle-italic': 'italic', 'toggle-underline': 'underline', 'toggle-strike': 'strike' };
+            const attrs = { 'set-align': 'align', 'set-direction': 'dir' };
+            // Light the buttons whose look the caret's place or the picked text has.
+            const show = (pages) => {
+                status.textContent = `عدد الصفحات: ${pages}`;
+                const look = view.look();
+                for (const button of document.querySelectorAll('#bar button')) {
+                    const { run, value, int } = button.dataset;
+                    let on = false;
+                    if (marks[run]) {
+                        on = look.props[marks[run]] === true;
+                    } else if (attrs[run]) {
+                        on = look.attrs[attrs[run]] === value;
+                    } else if (run === 'set-size') {
+                        on = (look.props.size ?? 768) === Number(int) && !look.mixed.includes('size');
+                    }
+                    button.classList.toggle('on', on);
+                }
+                document.getElementById('undo').disabled = !look.canUndo;
+                document.getElementById('redo').disabled = !look.canRedo;
+            };
+            view.onChange((change) => show(change.pages));
+            show(view.state.pages);
             for (const button of document.querySelectorAll('#bar button')) {
                 // Keep the caret: a button must not take the keyboard away from the page.
                 button.addEventListener('mousedown', (event) => event.preventDefault());

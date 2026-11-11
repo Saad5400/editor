@@ -1,7 +1,7 @@
 // The editor in a web page: pages drawn on canvases, the keyboard and the mouse handed to the engine.
 // The engine decides everything; this file draws what it says and tells it what the user did.
 
-import { MOTION, Request, list, outlines, overlay, reply } from './wire.js';
+import { MOTION, PICK, Request, list, look, outlines, overlay, reply } from './wire.js';
 
 const AU = 64;
 const GAP = 16;
@@ -97,6 +97,11 @@ export class EditorView {
     /** Run a command of a plugin by its name. */
     run(name, args = {}) {
         return this.send(new Request().run(name, args), true).results[0];
+    }
+
+    /** What a toolbar shows: `{canUndo, canRedo, props, mixed, attrs}` at the caret or of the picked text. */
+    look() {
+        return look(this.engine.look());
     }
 
     undo() {
@@ -331,6 +336,19 @@ export class EditorView {
         };
     }
 
+    /** How many clicks in a row this one makes: soon after the last and in the same place. */
+    clicks(event) {
+        const last = this.lastClick;
+        const again =
+            last &&
+            event.timeStamp - last.time < 500 &&
+            Math.abs(event.clientX - last.x) < 5 &&
+            Math.abs(event.clientY - last.y) < 5;
+        const count = again ? (last.count % 3) + 1 : 1;
+        this.lastClick = { time: event.timeStamp, x: event.clientX, y: event.clientY, count };
+        return count;
+    }
+
     pointerDown(event) {
         if (event.button !== 0) {
             return;
@@ -338,6 +356,12 @@ export class EditorView {
         event.preventDefault();
         this.focus();
         const { page, x, y } = this.place(event);
+        // A second click in the same place picks the word, a third the whole block.
+        const clicks = this.clicks(event);
+        if (clicks >= 2 && !event.shiftKey) {
+            this.send(new Request().pick(page, x, y, clicks === 2 ? PICK.word : PICK.block));
+            return;
+        }
         this.dragging = true;
         this.pages.setPointerCapture(event.pointerId);
         this.send(new Request().click(page, x, y, event.shiftKey));
@@ -378,6 +402,10 @@ export class EditorView {
                 return move(MAC && event.metaKey ? MOTION.docStart : MOTION.up);
             case 'ArrowDown':
                 return move(MAC && event.metaKey ? MOTION.docEnd : MOTION.down);
+            case 'PageUp':
+                return move(MOTION.pageUp);
+            case 'PageDown':
+                return move(MOTION.pageDown);
             case 'Home':
                 return move(command ? MOTION.docStart : MOTION.lineStart);
             case 'End':

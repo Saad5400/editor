@@ -6,7 +6,7 @@ use crate::doc::Document;
 use crate::node::Body;
 use crate::seq::Bias;
 use crate::text::VisibleUtf16;
-use crate::types::NodeId;
+use crate::types::{NodeId, Props};
 
 impl Document {
     /// UTF-16 length of a text container's visible text.
@@ -24,6 +24,23 @@ impl Document {
             return None;
         };
         Some(runs.iter().filter(|run| run.is_live()).map(crate::text::TextRun::text).collect())
+    }
+
+    /// The properties text typed at a UTF-16 offset of a text container takes from its neighbour: the
+    /// visible character before the offset, or the first one after when there is none before.
+    pub fn inherited_at(&self, container: NodeId, offset: u64) -> Option<Props> {
+        let node = self.fetch(container).ok()?;
+        let Body::Inline(runs) = &node.body else {
+            return None;
+        };
+        let mut end = 0_u64;
+        for run in runs.iter().filter(|run| run.is_live()) {
+            end = end.saturating_add(run.utf16_len());
+            if offset <= end {
+                return Some(run.props().inherited());
+            }
+        }
+        (offset <= end).then(Props::default)
     }
 
     /// The ids of the visible characters between two UTF-16 offsets of a text container. `None` if the
