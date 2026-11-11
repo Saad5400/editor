@@ -60,6 +60,10 @@ pessimistic), one machine, informational:
 - Restoring a merged-cell region that would overlap a live one is refused, so undo of "unmerge" can fail when
   someone merged overlapping cells in between. The study did not cover this.
 
+- An honest client can be refused: two people merging overlapping cells at once. The second merge is refused
+  and anything built on it fails with it. The shell must tell that user; the study's "no refusals for honest
+  clients" does not hold for regions.
+
 ## Stage 0 — still open
 
 Toy schema with random names (needs `ed-api`), `cargo deny`, 32-bit and wasm test runs, mutation testing in CI,

@@ -17,7 +17,7 @@ use std::sync::Arc;
 use ed_base::{ActorId, ElemId, IdRange, IdRangeSet};
 use ed_engine::{Received, Replica, Session};
 use ed_model::{
-    AllowAll, Anchor, AttrKey, AttrValue, Axis, Body, CommitBody, Document, KindId, Node, NodePos, Op,
+    AllowAll, Anchor, AttrKey, AttrValue, Axis, Body, CommitBody, Document, Fail, KindId, Node, NodePos, Op,
     Policy, PropKey, RangeKind, Shape, Side, TextProps, Txn,
 };
 use ed_sync::Sequencer;
@@ -402,6 +402,7 @@ proptest! {
         let mut server = Sequencer::new(base.clone(), policy);
         let mut clients: Vec<Client> = (1..=3u64).map(|actor| Client::new(actor, &base)).collect();
         let mut refused = 0u32;
+        let mut had_refusal = [false; 3];
         for step in &steps {
             let client = &mut clients[step.client];
             match step.what {
@@ -410,8 +411,15 @@ proptest! {
                     if let Some(txn) = client.outbox.pop_front() {
                         let state = server.state().clone();
                         let commit = server.submit(&txn);
-                        if matches!(commit.body, CommitBody::Refused { .. }) {
-                            refused += 1;
+                        if let CommitBody::Refused { reason, .. } = &commit.body {
+                            // Two people merging overlapping cells at once is the one honest edit the
+                            // server refuses; what was built on the refused edit then fails with it.
+                            let regions = txn.ops.iter().any(|op| matches!(op, Op::SetRegion { .. } | Op::Restore { .. }));
+                            let follows = *reason == Fail::Dependency && had_refusal[step.client];
+                            if !regions && !follows {
+                                refused += 1;
+                            }
+                            had_refusal[step.client] = true;
                             prop_assert!(Arc::ptr_eq(state.root(), server.state().root()), "a refusal changed the state");
                         }
                         let seq = server.seq();
