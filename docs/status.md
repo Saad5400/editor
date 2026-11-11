@@ -1,26 +1,29 @@
 # Status
 
-Updated 2026-11-11. Stage numbers are those of the methodology.
+Updated 2026-11-11 (second pass). Stage numbers are those of the methodology.
 
 ## Stage 1 — core
 
 | Part of study file 10 | State | Proved by |
 | --- | --- | --- |
 | §3.1 tree, text runs, tombstones in place, grids | built. Grids: rows and columns with ids, cells by (row, column) created on first write with derived ids, regions for merged cells. Missing: inline atoms, stories, parts, line attributes, `MoveLine`; grid totals are recomputed over all cells on each change inside the grid | `crates/model/tests/oracle.rs` and six table tests, 13 planted bugs caught |
-| §3.2 ids, UUID form | built; `ext_ids`, fork, derived ids missing | `crates/base` property tests |
+| §3.2 ids, UUID form | built, with derived ids computed with BLAKE3; `ext_ids` and fork missing | `crates/base` property tests |
 | §3.3 element index with order keys | built | `Document::check`, called after every operation in the tests |
-| §3.4 anchors | `Elem` and `Start` anchors; `anchor_at` and `anchor_offset` convert to and from UTF-16 offsets in a text container. Missing: whole-story `Pos`, selection | oracle test, 5 planted bugs caught |
-| §3.6 operations | `InsertText`, `InsertNode`, `Delete`, `Restore`, `Split`, `Merge`, `Move`, `SetAttr`. `SetProps`, `SetPropsOn`, text properties with inheritance. Missing: `SetKind`, grid operations, ranges, parts, suggestions, `Exec` | oracle test, 29 planted bugs caught |
+| §3.4 anchors | `Elem` and `Start` anchors; `anchor_at` and `anchor_offset` convert to and from UTF-16 offsets in a text container; `position` gives any anchor a place in document order, across blocks and table cells. Missing: selection | oracle test, `positions_compare_in_reading_order`, 5 planted bugs caught |
+| §3.6 operations | `InsertText`, `InsertNode`, `Delete`, `Restore`, `Split`, `Merge`, `Move`, `SetAttr`. `SetProps`, `SetPropsOn`, text properties with inheritance. Grid, range and suggestion operations are listed in their own rows. Missing: `SetKind`, `MoveLine`, parts, `Exec` | oracle test, 29 planted bugs caught |
 | §3.7 split, merge, tombstoned blocks | built | oracle test, `undoing_a_merge_restores_the_same_block_in_its_slot` |
-| §3.8 server commit | atomic commit, refusal records, idempotent resubmit, policy hook. Missing: `Exec`, commit-time normalising, hashes, horizon, durable log | `crates/engine/tests/sim.rs` |
+| §3.8 server commit | atomic commit, refusal records, idempotent resubmit, policy hook. State hash and visible hash, cached per node so an edit rehashes only the path it copied; the sequencer attaches the state hash to every Nth commit and a replica that disagrees reports `Diverged`. Missing: `Exec`, commit-time normalising, horizon check on submit, durable log | `crates/engine/tests/sim.rs`; hash tests in `oracle.rs` (equal content ⇔ equal hash, cached = recomputed), 14 planted bugs caught |
 | §3.9–3.10 client replica, echo rule | built. Missing: derived change set, offline queue, `Reset` | `replicas_converge`, 8 planted bugs caught |
 | §3.11 undo and redo by id | built in `ed-engine::Session` (moves to a history plugin once `ed-api` exists). Missing: grouping, IME, undo floor, selection, purge fallback | `undo_everything_then_redo_everything` and targeted tests, 14 of 15 planted bugs caught (the survivor only skips a redundant write) |
 | §3.13 anchored ranges | built: `PutRange`, `SetRangeData`, delete and restore by id, undo. Ends must be character anchors. Missing: the derived cache of resolved positions, per-kind policy for collapsed ranges | oracle test, `an_id_names_one_thing_only`, `two_changes_to_a_comment_undo_one_at_a_time`, 8 planted bugs caught |
 | §3.14 purge of old deleted content | built: every deletion and merge is stamped with its commit number; `Purge { horizon }` is a log entry every replica applies. Ranges on purged text move to the nearest survivor and are marked detached. Missing: snapshots, durable log, `Reset` for clients behind the horizon, undo of something already purged (it is skipped), region corners block purging of their lines | `purge_changes_nothing_a_reader_can_see`, three targeted tests, purges inside `replicas_converge`; 15 of 16 planted bugs caught (the survivor is a tie rule with no visible effect yet) |
-| §3.12 suggestions, §3.15 history, §3.16 locks | not started | — |
+| §3.12 suggestions | built, with a different representation from the study (see findings): `OpenSuggestion`, `Suggest`, `Resolve`, `Reopen`, `Retract`; suggestion mode, undo and redo in `Session`. Missing: the per-character index a renderer needs to mark suggested text, grouping, compare as a source of suggestions | `a_suggestion_resolves_to_the_edit_or_to_nothing`, `crates/model/tests/suggest.rs`, `everything_suggested_goes_when_rejected_and_stands_when_accepted`, suggestions inside `replicas_converge`; planted-bug count in the commit log |
+| §3.16 permissions and locks | built: `touch` says what an operation would change; `Rules` gives each actor a role (owner, editor, suggest-only, reader) and treats one kind of range as a lock. Missing: node locks (a lock needs at least one character to anchor to), the open list of plugin capabilities, `comment_only`, `fill_only`, `text_only` | `an_editor_cannot_change_what_a_lock_covers` (400,000 cases), `crates/model/tests/locks.rs`, `a_suggest_only_user_cannot_change_the_original`; 27 planted bugs caught |
+| §3.15 history, redline, restore | not started | — |
 
 Invariants of §4 that hold under test today: 1, 2, 3, 5 (through the reference model), 6 (within one container), 8, 9, 10, 12, 13, 14, 17,
-18, 19, 20, 21, 22, 23, 24, 25 (two cases), 26, 33 (in the corrected form below).
+18, 19, 20, 21, 22, 23, 24, 25 (two cases), 26, 28, 29 (insertion, deletion, split, join), 30, 31, 32, 33 (in the corrected form
+below), and 7 on one platform.
 
 ## Measured
 
@@ -56,8 +59,6 @@ pessimistic), one machine, informational:
 - Splitting a deleted block creates a live block holding the tail. This is the same in both commit orders. A
   command that deletes a block must therefore also delete its characters by id.
 
-- Derived ids use 111 bits of an in-house mixing function. It is not a vetted hash; replace it before anything
-  outside tests depends on it being collision-free against a hostile client.
 - Restoring a merged-cell region that would overlap a live one is refused, so undo of "unmerge" can fail when
   someone merged overlapping cells in between. The study did not cover this.
 
@@ -72,6 +73,43 @@ pessimistic), one machine, informational:
   stored in the state. Invariant 33 as written ("purging does not change the outcome of any later transaction")
   is false; what holds is: purging changes nothing visible, moves no surviving anchor, and all replicas agree.
 - A block merged into a block that is purged has to be purged with it, whatever the age of the merge.
+
+- **Purge was dropping live comments.** A range whose text was all purged was removed when nothing else was
+  left in its block. It now moves to the start of the block; an end whose block is gone joins the other end,
+  and only a range with both blocks gone is removed. The visible-hash test found this.
+- A view keeps "not committed yet" stamps on its own deletions after they are confirmed, because a confirmed
+  own commit does not rebuild the view. Harmless: purge runs on the confirmed state and the view is rebuilt
+  from it.
+
+- **Suggestions are not flags on the text.** The study flags runs (`pending_insert`, `pending_delete`) and has
+  the server expand accept and reject into primitive operations. Built instead: a suggestion is a record in
+  the document holding, by id, what was done under it and what it proposes. Rejecting is the same function as
+  undo applied to that record; accepting carries out the proposals. `Resolve` is an ordinary operation that
+  every replica applies, so nothing is expanded on the server and the echo rule is unchanged. A renderer
+  will need an index from character to suggestion; that is derived data and not built yet.
+- A part of a suggestion that reaches the server after the suggestion was closed is closed the same way on
+  arrival. Without this, a reviewer accepting while the author is still typing makes the result depend on
+  who arrived first, or forces a refusal.
+- Everything done in suggestion mode has to go through the suggestion, undo and redo included. A first
+  version let the author delete their own suggested text with a plain deletion; rejecting then no longer
+  restored the original, because the record had a hole in it. Deleting or restoring what the suggestion
+  itself created is now done for real and recorded; deleting anything else is proposed.
+- Rejecting a suggested format change and typing inside the formatted text at the same time is
+  order-dependent: the typed text keeps the format if it arrived first. The same is true of undo. The
+  study's invariant 29 does not list formatting, and it should say so.
+- A suggest-only user whose suggestion is accepted while they are still typing into it is refused, since the
+  server will not let them add to a closed suggestion. Their editor must start a new suggestion and resend.
+
+- A lock is positional, and three things about positions were not in the study:
+  - An end anchored to the character outside the locked text (start after the previous character, end
+    before the next) takes in whatever is typed at that edge; an end anchored to the locked text does not.
+  - Splitting a deleted block brings its tail back into view, and a split that brings a merged block back
+    can move the tail past other blocks. Both count as touching the whole tail.
+  - A node's opening has its own place in document order, before its first character. Without it a lock
+    that ends at the start of a paragraph does not see that paragraph being deleted.
+- A register write that undo puts back carries the id of the write that had set the old value. The session's
+  table of "which of my writes restored which" is gone, and the same record can be undone again after a redo
+  or after a suggestion is reopened.
 
 ## Stage 0 — still open
 
