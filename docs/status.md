@@ -73,6 +73,7 @@ cluster one unit wide.
 | Lists (ADR 0008) | built: `plugins/list` (signs, numbers, Latin and Arabic letters, Roman numbers, numbers of every level as in 2.1.3; levels; a number to start again from) over labels in `ed-layout` (`Registrar::labels`, `Cx::label`), which cost no shaping when they change. Missing: digit policies, user-defined styles, numbered titles, typing a list by its first sign | nine tests in `products/clm/tests/pages.rs`, one in `crates/engine/tests/layout.rs`, the random test, seven checks in the browser |
 | Tables (ADR 0009) | built: `plugins/table` over the core's grids: equal columns, rows split over pages cell by cell, ruled; rows and columns added and taken away; the tab key from cell to cell (`tab`, `back-tab` in the editing plugin). Missing: column widths, merged cells, repeated header rows | five tests in `products/clm/tests/pages.rs`, the random test, two checks in the browser |
 | Pictures (ADR 0010) | built: `plugins/image`: a picture is one character with three properties; objects in the text engine (`Style::object`); `Item::Image` in the display list, fetched and drawn by the shell. Missing: pictures beside the text, picking and resizing by the mouse, uploading | five tests in `products/clm/tests/pages.rs`, the random test, two checks in the browser |
+| Lines on every page (ADR 0011) | built: one line at the head and one at the foot of every page, with the page's number and the number of pages, kept by the document plugin and drawn through `Registrar::furniture`. Missing: heads and feet that are documents of their own, a different first page | one test in `products/clm/tests/pages.rs`, one through the bridge, two checks in the browser |
 | First real plugins (study 06 §3.1) | built: `plugins/paragraph` (the node and the settings of any block of text), `plugins/document` (the root), `plugins/marks` (bold, italic, underline, strike, font, size, colour), `plugins/editing` (typing, line break, erasing both ways, new block, text picked across blocks), named as a set in `products/clm`. Each depends on `ed-api` only. Missing: every other plugin; the tests still bring their own way to put a caret by block number | `the_set_of_plugins_builds`, `commands_refuse_what_they_cannot_mean`, the `LAYERS` check |
 
 Planted bugs (`tools/mutants/pages_real.py`, 58): all caught. The first round caught 46 of 54; the eight
@@ -153,6 +154,9 @@ of 15; two led to sharper tests and one showed a check that could not matter, wh
 Planted bugs in erasing across any blocks (`tools/mutants/erase.py`, 11): all caught. The first round
 caught 7; the four that got through led to sharper checks (a cell with several blocks, the number of
 changes an erasure takes).
+
+Planted bugs in the lines on every page (`tools/mutants/furniture.py`, 20): all caught. The first round
+caught 19; one led to a sharper check.
 
 Measured in Chromium on this machine, 3,000 paragraphs on 273 pages, at two device pixels per pixel: a
 typed letter with the page drawn again takes about 3 ms; the first one after a jump to another part of

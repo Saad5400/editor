@@ -284,6 +284,13 @@ impl Para {
         }
     }
 
+    /// Draw the first line with its left edge at `x` and its baseline at `baseline`.
+    pub fn paint_first(&self, x: Au, baseline: Au, list: &mut List) {
+        if let Some(row) = self.rows.first() {
+            self.paint_row(row, x, baseline, list);
+        }
+    }
+
     /// Draw a label beside the first line of this text: on that line's baseline, ending a little before
     /// the edge the line's text starts from, whatever the line's alignment. `at` is the node's box.
     pub fn paint_label(&self, label: &Self, at: Rect, list: &mut List) {

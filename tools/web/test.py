@@ -72,6 +72,17 @@ REDS = """(page) => {
     return { width: (right - left + 1) * k, height: (bottom - top + 1) * k };
 }"""
 
+# How many pixels have ink in the bottom half inch of a page's canvas.
+FOOT = """(page) => {
+    const canvas = document.querySelector(`.ed-page[data-page="${page}"] canvas`);
+    const { width, height } = canvas;
+    const from = Math.round(height * (1 - 60 / 842));
+    const data = canvas.getContext('2d').getImageData(0, from, width, height - from).data;
+    let count = 0;
+    for (let at = 0; at < data.length; at += 4) count += data[at] < 200 ? 1 : 0;
+    return count;
+}"""
+
 checks = 0
 
 
@@ -289,6 +300,11 @@ def main():
         check('a narrower sheet is shown narrower', abs(narrow - 400 * pt) < 1 and wide > narrow + 100, (wide, narrow))
         page.keyboard.press('Control+z')
         check('undo brings the sheet back', abs(page.locator('.ed-page').first.bounding_box()['width'] - wide) < 1)
+        # A line at the foot of every page with the page's number: ink in the bottom margin.
+        foot = lambda: page.evaluate(FOOT, 0)
+        check('the bottom margin is empty', foot() == 0, foot())
+        page.click('#footer')
+        check('the line at the foot of the page is drawn in the bottom margin', foot() > 50, foot())
         # A link: blue ink, and a click with the command key follows it.
         page.keyboard.press('Control+Home')
         page.keyboard.press('Shift+End')

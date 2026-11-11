@@ -197,6 +197,24 @@ impl Paginator {
         from..from.saturating_add(more)
     }
 
+    /// Everything one page shows: its content, then what stands on every page, such as the lines at
+    /// its head and foot. `None` while the page is not made. What stands on every page may name the
+    /// number of pages, so it can change while pages are still being made.
+    pub fn show(&self, page: usize) -> Option<ed_display::List> {
+        let mut list = crate::paint::paint(self.pages.get(page)?, &self.geometry);
+        if let Some(doc) = &self.doc {
+            let sheet = crate::layout::Sheet {
+                doc,
+                resources: &self.resources,
+                geometry: self.geometry,
+                number: page.saturating_add(1),
+                pages: self.pages.len(),
+            };
+            self.layouts.furniture(&sheet, &mut list);
+        }
+        Some(list)
+    }
+
     /// The page a caret in a node's text is on, and where it stands there. `None` while that page is not
     /// made.
     pub fn caret(&self, at: crate::paint::Hit) -> Option<(usize, ed_display::Rect)> {

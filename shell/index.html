@@ -71,6 +71,7 @@
             <button data-run="set-highlight" data-int="4293853312">تظليل أصفر</button>
             <button data-run="set-highlight">إزالة التظليل</button>
             <button id="link">رابط</button>
+            <button id="footer">ترقيم الصفحات في التذييل</button>
             <button data-run="toggle-bold">خط عريض</button>
             <button data-run="toggle-italic">خط مائل</button>
             <button data-run="toggle-underline">خط تحت النص</button>
@@ -136,7 +137,9 @@
                 // Keep the caret: a button must not take the keyboard away from the page.
                 button.addEventListener('mousedown', (event) => event.preventDefault());
                 button.addEventListener('click', () => {
-                    if (button.id === 'link') {
+                    if (button.id === 'footer') {
+                        view.run('set-footer', { text: 'صفحة {page} من {pages}', align: 'center' });
+                    } else if (button.id === 'link') {
                         const now = view.look().props.link ?? 'https://';
                         const address = window.prompt('عنوان الرابط (اتركه فارغاً لإزالة الرابط)', now);
                         if (address !== null) {

@@ -91,6 +91,7 @@ struct Build {
     layouts: BTreeMap<KindId, (Name, Name, Laid)>,
     labellers: Vec<Arc<ed_layout::LabelFn>>,
     sheets: Vec<Arc<ed_layout::SheetFn>>,
+    furniture: Vec<Arc<ed_layout::FurnishFn>>,
     styles: Styles,
 }
 
@@ -266,6 +267,15 @@ impl Registrar<'_> {
         F: Fn(&[Arc<ed_model::Node>]) -> Vec<Option<Arc<str>>> + Send + Sync + 'static,
     {
         self.build.labellers.push(Arc::new(label));
+    }
+
+    /// Something drawn on every page besides the document's content: the function is handed the page
+    /// and adds to its list.
+    pub fn furniture<F>(&mut self, furnish: F)
+    where
+        F: Fn(&ed_layout::Sheet<'_>, &mut ed_display::List) + Send + Sync + 'static,
+    {
+        self.build.furniture.push(Arc::new(furnish));
     }
 
     /// What sheet a document asks for. The function is handed the document and the sheet it would be
@@ -504,6 +514,9 @@ impl Registry {
         }
         for sheet in build.sheets.drain(..) {
             layouts.sheet(sheet);
+        }
+        for furnish in build.furniture.drain(..) {
+            layouts.furnish(furnish);
         }
         for (name, (_, command)) in &mut build.commands {
             let firsts: Vec<Arc<CommandFn>> =

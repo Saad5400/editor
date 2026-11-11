@@ -3565,3 +3565,82 @@ fn what_is_picked_goes_wherever_it_reaches_and_whole_blocks_between_go_with_it()
     assert_eq!(world.texts(), ["a", "c1", "middle", "c3", "z"]);
     assert_eq!(erase(&mut world, (1, 1), (3, 1)), ("a|c|3|z".to_owned(), (1, 1)));
 }
+
+#[test]
+fn every_page_has_its_line_at_the_head_and_the_foot_with_its_number() {
+    let mut world = World::new(sheet(260, 20 + 4 * 16));
+    world.write(&[LATIN, LATIN, LATIN]);
+    let pages = world.settle();
+    let count = pages.len();
+    assert!(count >= 3);
+    let plain: Vec<List> = (0..count).map(|page| world.pages.show(page).unwrap()).collect();
+    for (shown, page) in plain.iter().zip(&pages) {
+        assert_eq!(*shown, paint(page, &world.pages.geometry()), "nothing but the content");
+    }
+    let line = |text: &str, align: &str| Args::new().with("text", word(text)).with("align", word(align));
+    world.run(document::SET_HEADER, &line("Agreement", "start"));
+    world.run(document::SET_FOOTER, &line("page {page} of {pages}", "end"));
+    world.settle();
+    let geometry = world.pages.geometry();
+    let fonts = book();
+    for (page, before) in plain.iter().enumerate() {
+        let shown = world.pages.show(page).unwrap();
+        // After the page's own content come the two lines, each one run of letters.
+        let content = before.items.len();
+        assert_eq!(shown.items[..content], before.items[..]);
+        let runs = glyph_runs(&List { items: shown.items[content..].to_vec() });
+        assert_eq!(runs.iter().map(|run| (run.1, run.3)).collect::<Vec<_>>(), [(pt(10), 9), (pt(10), 11)]);
+        // The first at the start margin, the second ending at the end margin; each in the middle of
+        // its margin, up and down.
+        let Item::Glyphs { x: head_x, y: head_y, .. } = &shown.items[content] else { panic!() };
+        let Item::Glyphs { x: foot_x, y: foot_y, .. } = &shown.items[content + 1] else { panic!() };
+        let look = ed_api::inline::TextStyle { size: pt(10), ..Default::default() };
+        let text = format!("page {} of {count}", page + 1);
+        let foot = ed_api::inline::one_line(&text, &look, ed_text::Base::Ltr, Some(&fonts));
+        let row = &foot.rows[0];
+        assert_eq!(*head_x, pt(10));
+        assert_eq!(*foot_x, pt(250).minus(row.line.width), "page {page}");
+        let middle = Au((pt(10).0 - row.height.0).div_euclid(2));
+        assert_eq!(*head_y, middle.plus(row.baseline));
+        assert_eq!(*foot_y, geometry.height.minus(pt(10)).plus(middle).plus(row.baseline));
+    }
+    // In the middle unless told, and from the right on a sheet that starts at the right.
+    world.run(document::SET_HEADER, &Args::new().with("text", word("Agreement")));
+    world.run(document::SET_PAGE, &Args::new().with(document::PAGE_DIRECTION, word("rtl")));
+    world.pages.update(world.editor.view());
+    assert!(world.pages.run(usize::MAX));
+    let shown = world.pages.show(0).unwrap();
+    let lines: Vec<Au> = shown.items[shown.items.len() - 2..]
+        .iter()
+        .map(|item| match item {
+            Item::Glyphs { x, .. } => *x,
+            _ => panic!("two lines"),
+        })
+        .collect();
+    let look = ed_api::inline::TextStyle { size: pt(10), ..Default::default() };
+    let head = ed_api::inline::one_line("Agreement", &look, ed_text::Base::Ltr, Some(&fonts));
+    let width = head.rows[0].line.width;
+    assert_eq!(lines[0], pt(10).plus(Au((pt(240).0 - width.0).div_euclid(2))));
+    assert_eq!(lines[1], pt(10), "the end of a line is at the left now");
+    // Taken away, the page shows its content alone again; a line that is no text is refused.
+    world.run(document::SET_HEADER, &Args::new().with("align", word("end")));
+    world.run(document::SET_FOOTER, &Args::new().with("text", AttrValue::Null));
+    let kept = world.doc().root().attrs().filter(|(_, value, _)| value.is_some()).count();
+    assert_eq!(kept, 1, "the direction of the sheet, and no place for a line that is gone");
+    world.pages.update(world.editor.view());
+    assert!(world.pages.run(usize::MAX));
+    let page = &world.pages.pages()[0];
+    assert_eq!(world.pages.show(0).unwrap(), paint(page, &world.pages.geometry()));
+    assert_eq!(world.pages.show(count + 5), None);
+    let long = "x".repeat(501);
+    for (text, align, name) in [
+        ("", "start", "text"),
+        ("a\nb", "start", "text"),
+        (long.as_str(), "end", "text"),
+        ("fine", "middle", "align"),
+    ] {
+        let bad = world.try_run(document::SET_FOOTER, &line(text, align));
+        assert_eq!(bad, Err(CommandError::BadArg(Arc::from(name))), "{text:?} {align}");
+    }
+    assert!(world.try_run(document::SET_HEADER, &Args::new().with("text", int(3))).is_err());
+}

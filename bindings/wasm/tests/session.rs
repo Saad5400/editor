@@ -873,6 +873,14 @@ fn the_sheet_a_document_asks_for_is_the_sheet_it_is_shown_on() {
         Request::default().word(7).word(pt(400)).word(pt(500)).word(pt(20)).word(pt(20)).word(pt(20));
     let other = send(&mut session, outside.word(pt(20)).word(0));
     assert_eq!(other.sheet, (Au::points(300).0, Au::points(500).0));
+    // A line at the foot of the page is part of what the page shows, and of its digest.
+    let before = (session.page(0), session.digests(0, 1));
+    let foot = [("text", Arg::Str("page {page} of {pages}")), ("align", Arg::Str("center"))];
+    assert_eq!(send(&mut session, Request::default().run(document::SET_FOOTER, &foot)).results, [Ok(2)]);
+    assert_eq!(glyphs(&shown(&session, 0)), 11, "page 1 of 1");
+    assert_ne!(session.digests(0, 1), before.1);
+    send(&mut session, Request::default().word(4));
+    assert_eq!((session.page(0), session.digests(0, 1)), before);
     // Another user's copy follows, and undo brings the old sheet back.
     let mut copy = Session::open(&plugins(), 9, 1, 0, &session.snapshot()).unwrap();
     assert_eq!(send(&mut copy, Request::default()).sheet, (Au::points(300).0, a4.1));

@@ -160,6 +160,20 @@ pub type LabelFn = dyn Fn(&[Arc<Node>]) -> Vec<Option<Arc<str>>> + Send + Sync;
 /// Says what sheet a document asks for, given the sheet it would be laid out on otherwise.
 pub type SheetFn = dyn Fn(&Document, crate::Geometry) -> crate::Geometry + Send + Sync;
 
+/// One page among the pages of a document, for whoever draws what stands on every page.
+#[derive(Clone, Copy, Debug)]
+pub struct Sheet<'a> {
+    pub doc: &'a Document,
+    pub resources: &'a Resources,
+    pub geometry: crate::Geometry,
+    /// The page's number, from 1, and how many pages are made so far.
+    pub number: usize,
+    pub pages: usize,
+}
+
+/// Draws what stands on a page besides the document's content: the lines at its head and foot.
+pub type FurnishFn = dyn Fn(&Sheet<'_>, &mut ed_display::List) + Send + Sync;
+
 /// The label of every node that has one.
 pub type Labels = BTreeMap<NodeId, Arc<str>>;
 
@@ -169,6 +183,7 @@ pub struct Layouts {
     by_kind: BTreeMap<KindId, Model>,
     labellers: Vec<Arc<LabelFn>>,
     sheets: Vec<Arc<SheetFn>>,
+    furniture: Vec<Arc<FurnishFn>>,
 }
 
 impl fmt::Debug for Layouts {
@@ -177,6 +192,7 @@ impl fmt::Debug for Layouts {
             .field("by_kind", &self.by_kind)
             .field("labellers", &self.labellers.len())
             .field("sheets", &self.sheets.len())
+            .field("furniture", &self.furniture.len())
             .finish()
     }
 }
@@ -197,6 +213,18 @@ impl Layouts {
 
     pub fn get(&self, kind: KindId) -> Option<&Model> {
         self.by_kind.get(&kind)
+    }
+
+    /// Add something drawn on every page besides its content.
+    pub fn furnish(&mut self, furnish: Arc<FurnishFn>) {
+        self.furniture.push(furnish);
+    }
+
+    /// Draw what stands on a page besides its content, after it.
+    pub fn furniture(&self, sheet: &Sheet<'_>, list: &mut ed_display::List) {
+        for furnish in &self.furniture {
+            furnish(sheet, list);
+        }
     }
 
     /// Add a say in the sheet a document is laid out on. Each is handed what the one before it gave.

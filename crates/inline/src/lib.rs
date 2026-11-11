@@ -6,7 +6,7 @@ mod fonts;
 mod para;
 mod style;
 
-pub use block::TextBlock;
+pub use block::{TextBlock, one_line};
 pub use ed_text::{Affinity, Base, Font, graphemes};
 pub use fonts::Fonts;
 pub use para::{LABEL_GAP, Para, Row, TextPiece};

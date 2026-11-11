@@ -32,7 +32,7 @@ use ed_api::{Args, Name, Plugin, Registry};
 use ed_base::ActorId;
 use ed_base::Au;
 use ed_engine::{Editor, Motion, Pick, Ran, Received, Replica, View};
-use ed_layout::{Geometry, Paginator, Policy, Resources, Step, paint};
+use ed_layout::{Geometry, Paginator, Policy, Resources, Step};
 use ed_model::{AllowAll, AttrValue, Commit, Document, Txn};
 use ed_text::{Font, Seg};
 
@@ -311,9 +311,7 @@ impl Session {
     }
 
     fn painted(&self, page: u32) -> Option<List> {
-        let pages = self.view.pages();
-        let page = pages.pages().get(usize::try_from(page).ok()?)?;
-        Some(paint(page, &pages.geometry()))
+        self.view.pages().show(usize::try_from(page).ok()?)
     }
 
     /// What one page shows, as the bytes of `ed-display`. Empty if there is no such page.

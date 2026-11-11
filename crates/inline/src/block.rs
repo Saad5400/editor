@@ -125,20 +125,22 @@ impl TextBlock {
     }
 }
 
+/// One line of text in one look, not broken whatever its length: what stands outside the document's own
+/// text, such as the line at the head of a page.
+pub fn one_line(text: &str, look: &TextStyle, base: Base, fonts: Option<&Fonts>) -> Para {
+    let mut looks =
+        Looks { widest: Au(i32::MAX), fonts, made: Vec::new(), spans: Vec::new(), paints: Vec::new() };
+    looks.push(look, text.len());
+    let block = BlockStyle { base, ..BlockStyle::default() };
+    Para::build(text, &looks.spans, looks.paints, &block, Au(i32::MAX), sane(look.size))
+}
+
 impl TextBlock {
     /// A label as one line of text in the look the node's text starts from, read in the node's direction.
     fn label(&self, node: &Node, text: &str, rtl: bool, cx: &Cx<'_>) -> Para {
         let start = self.styles.node_text(node, &self.text);
-        let mut looks = Looks {
-            widest: Au(i32::MAX),
-            fonts: cx.resources.get::<Fonts>(),
-            made: Vec::new(),
-            spans: Vec::new(),
-            paints: Vec::new(),
-        };
-        looks.push(&start, text.len());
-        let block = BlockStyle { base: if rtl { Base::Rtl } else { Base::Ltr }, ..BlockStyle::default() };
-        Para::build(text, &looks.spans, looks.paints, &block, Au(i32::MAX), sane(start.size))
+        let base = if rtl { Base::Rtl } else { Base::Ltr };
+        one_line(text, &start, base, cx.resources.get::<Fonts>())
     }
 }
 
