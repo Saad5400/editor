@@ -10,7 +10,7 @@ Updated 2026-11-11 (second pass). Stage numbers are those of the methodology.
 | §3.2 ids, UUID form | built, with derived ids computed with BLAKE3; `ext_ids` and fork missing | `crates/base` property tests |
 | §3.3 element index with order keys | built | `Document::check`, called after every operation in the tests |
 | §3.4 anchors | `Elem` and `Start` anchors; `anchor_at` and `anchor_offset` convert to and from UTF-16 offsets in a text container; `position` gives any anchor a place in document order, across blocks and table cells. Missing: selection | oracle test, `positions_compare_in_reading_order`, 5 planted bugs caught |
-| §3.6 operations | `InsertText`, `InsertNode`, `Delete`, `Restore`, `Split`, `Merge`, `Move`, `SetAttr`. `SetProps`, `SetPropsOn`, text properties with inheritance. Grid, range and suggestion operations are listed in their own rows. Missing: `SetKind`, `MoveLine`, parts, `Exec` | oracle test, 29 planted bugs caught |
+| §3.6 operations | `InsertText`, `InsertNode`, `Delete`, `Restore`, `Split`, `Merge`, `Move`, `SetAttr`. `SetProps`, `SetPropsOn`, text properties with inheritance. `SetKind`. Grid, range and suggestion operations are listed in their own rows. Missing: `MoveLine`, parts, `Exec` | oracle test, 29 planted bugs caught |
 | §3.7 split, merge, tombstoned blocks | built | oracle test, `undoing_a_merge_restores_the_same_block_in_its_slot` |
 | §3.8 server commit | atomic commit, refusal records, idempotent resubmit, policy hook. State hash and visible hash, cached per node so an edit rehashes only the path it copied; the sequencer attaches the state hash to every Nth commit and a replica that disagrees reports `Diverged`. Missing: `Exec`, commit-time normalising, horizon check on submit, durable log | `crates/engine/tests/sim.rs`; hash tests in `oracle.rs` (equal content ⇔ equal hash, cached = recomputed), 14 planted bugs caught |
 | §3.9–3.10 client replica, echo rule | built, with `reset` from a snapshot: queued work is replayed and what no longer applies is handed back. Missing: derived change set, offline queue on disk | `replicas_converge`, 8 planted bugs caught |
@@ -25,6 +25,14 @@ Updated 2026-11-11 (second pass). Stage numbers are those of the methodology.
 Invariants of §4 that hold under test today: 1, 2, 3, 5 (through the reference model), 6 (within one container), 8, 9, 10, 12, 13, 14, 17,
 18, 19, 20, 21, 22, 23, 24, 25 (two cases), 26, 28, 29 (insertion, deletion, split, join), 30, 31, 32, 33 (in the corrected form
 below), 34, and 7 on one platform.
+
+## Known costs
+
+- Hashing a node costs time in proportion to its number of children, so the root of a document with thousands
+  of paragraphs is rehashed in full each time a hash is asked for (every 64th commit by default). The
+  sequence tree would need to carry hashes in its own nodes to make that logarithmic.
+- A suggestion's record is copied on every edit made under it. Consecutive insertions share one entry, so
+  typing is cheap; a suggestion with thousands of separate format changes is not.
 
 ## Measured
 
@@ -108,6 +116,11 @@ pessimistic), one machine, informational:
     can move the tail past other blocks. Both count as touching the whole tail.
   - A node's opening has its own place in document order, before its first character. Without it a lock
     that ends at the start of a paragraph does not see that paragraph being deleted.
+- "Is the block still where I moved it" needs two answers, not one. Earlier work found it must look at the
+  previous *live* sibling, so that deleted blocks appearing in between do not matter. The suggest-only test
+  found the opposite case: the sibling it was placed after gets deleted, and the move then looks displaced
+  and is never taken back. A move is now taken back if the block is after the same sibling **or** after the
+  same live sibling.
 - A register write that undo puts back carries the id of the write that had set the old value. The session's
   table of "which of my writes restored which" is gone, and the same record can be undone again after a redo
   or after a suggestion is reopened.
