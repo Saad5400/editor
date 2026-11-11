@@ -9,12 +9,12 @@ mod text;
 mod txn;
 mod types;
 
-pub use doc::{Document, Slot};
+pub use doc::{Document, Range, Slot};
 pub use node::{Body, Child, MergeRecord, Node};
 pub use op::{AnchorPos, Op, PropEdit};
 pub use text::{DelSet, RUN_CAP, TextRun};
 pub use txn::{AllowAll, Commit, CommitBody, Policy, Txn};
 pub use types::{
     Anchor, AttrKey, AttrValue, Fail, KindId, NodeId, NodePos, OpId, Outcome, PropChange, PropKey, Props,
-    Shape, Side, TextProps,
+    RangeId, RangeKind, Shape, Side, TextProps,
 };

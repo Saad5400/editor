@@ -7,7 +7,7 @@ use crate::node::{Body, Child, Node, child_index};
 use crate::pmap::PMap;
 use crate::seq::Seq;
 use crate::text::DelSet;
-use crate::types::{Fail, KindId, NodeId};
+use crate::types::{Anchor, AttrValue, Fail, KindId, NodeId, OpId, RangeId, RangeKind};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct NodeLoc {
@@ -30,6 +30,28 @@ pub(crate) struct CharLoc {
     pub(crate) first: u64,
 }
 
+/// A stretch of text between two character anchors, with data. It follows its characters wherever they go.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Range {
+    pub kind: RangeKind,
+    pub start: Anchor,
+    pub end: Anchor,
+    pub data: Option<AttrValue>,
+    /// The operation that last wrote `data`.
+    pub data_writer: OpId,
+    pub(crate) del: DelSet,
+}
+
+impl Range {
+    pub fn deleted_by(&self) -> &DelSet {
+        &self.del
+    }
+
+    pub fn is_live(&self) -> bool {
+        self.del.is_empty()
+    }
+}
+
 /// A node's place among its siblings.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Slot {
@@ -48,6 +70,8 @@ pub struct Document {
     pub(crate) nodes: PMap<NodeId, NodeLoc>,
     /// Every text run by its first character id: its container, order key and length.
     pub(crate) runs: PMap<(ActorId, u64), RunLoc>,
+    /// Anchored ranges: comments, locks, bookmarks and the like.
+    pub(crate) ranges: PMap<RangeId, Range>,
 }
 
 impl Document {
@@ -67,6 +91,7 @@ impl Document {
             root: Arc::new(node),
             nodes: PMap::new().insert(root, NodeLoc { parent: None, key }),
             runs: PMap::new(),
+            ranges: PMap::new(),
         }
     }
 
@@ -84,6 +109,27 @@ impl Document {
 
     pub fn node(&self, id: NodeId) -> Option<Arc<Node>> {
         self.fetch(id).ok()
+    }
+
+    pub fn range(&self, id: RangeId) -> Option<&Range> {
+        self.ranges.get(&id)
+    }
+
+    /// Every range, deleted ones included, in id order.
+    pub fn ranges(&self) -> impl Iterator<Item = (RangeId, &Range)> {
+        self.ranges.iter().map(|(id, range)| (*id, range))
+    }
+
+    /// Ranges whose ids are `actor`'s counters in `[start, end)`.
+    pub(crate) fn ranges_in(&self, actor: ActorId, start: u64, end: u64) -> Vec<RangeId> {
+        let Ok(from) = ElemId::new(actor, start) else {
+            return Vec::new();
+        };
+        self.ranges
+            .iter_from(&from)
+            .map(|(id, _)| *id)
+            .take_while(|id| id.actor() == actor && id.counter() < end)
+            .collect()
     }
 
     pub fn parent_of(&self, id: NodeId) -> Option<NodeId> {
@@ -250,6 +296,14 @@ impl Document {
                 }
             }
         }
+        for (id, range) in self.ranges.iter() {
+            let _ = write!(out, "range {id} kind={} {:?}..{:?}", range.kind.0, range.start, range.end);
+            let _ = write!(out, " data={:?}@{}", range.data, range.data_writer);
+            for op in range.del.iter() {
+                let _ = write!(out, " del={op}");
+            }
+            out.push('\n');
+        }
         out
     }
 
@@ -317,6 +371,16 @@ impl Document {
                 self.nodes.len(),
                 self.runs.len()
             ));
+        }
+        for (id, range) in self.ranges.iter() {
+            if self.nodes.contains_key(id) || self.locate_char(*id).is_some() {
+                return Err(format!("range id {id} is also a node or character id"));
+            }
+            for anchor in [range.start, range.end] {
+                if !matches!(anchor, Anchor::Elem(elem, _) if self.locate_char(elem).is_some()) {
+                    return Err(format!("range {id} is not anchored to a character"));
+                }
+            }
         }
         let mut previous: Option<(ActorId, u64)> = None;
         for (&(actor, first), loc) in self.runs.iter() {

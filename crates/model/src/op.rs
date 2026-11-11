@@ -5,13 +5,13 @@ use std::sync::Arc;
 
 use ed_base::{ElemId, IdRange, IdRangeSet, OrderKey};
 
-use crate::doc::{Document, NodeLoc, RunLoc};
+use crate::doc::{Document, NodeLoc, Range, RunLoc};
 use crate::node::{Body, Child, MergeRecord, Node, child_index, run_index};
 use crate::seq::{Bias, Seq};
 use crate::text::{DelSet, RUN_CAP, TextRun, VisibleUtf16};
 use crate::types::{
-    Anchor, AttrKey, AttrValue, Fail, KindId, NodeId, NodePos, OpId, Outcome, PropChange, Props, Shape, Side,
-    TextProps,
+    Anchor, AttrKey, AttrValue, Fail, KindId, NodeId, NodePos, OpId, Outcome, PropChange, Props, RangeId,
+    RangeKind, Shape, Side, TextProps,
 };
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -63,6 +63,20 @@ pub enum Op {
     SetPropsOn {
         elems: IdRangeSet,
         changes: Vec<PropChange>,
+    },
+    /// A new range between two character anchors.
+    PutRange {
+        id: RangeId,
+        kind: RangeKind,
+        start: Anchor,
+        end: Anchor,
+        data: Option<AttrValue>,
+    },
+    /// Register write on a range's data: the last one applied wins.
+    SetRangeData {
+        op: OpId,
+        id: RangeId,
+        data: Option<AttrValue>,
     },
     /// Register write: the last one applied wins.
     SetAttr {
@@ -148,6 +162,10 @@ impl Document {
             Op::SetProps { spans, changes } => next.set_props(spans, changes, &mut edits)?,
             Op::SetPropsOn { elems, changes } => next.set_props_on(elems, changes, &mut edits)?,
             Op::SetAttr { op, node, key, value } => next.set_attr(*op, *node, *key, value.clone())?,
+            Op::PutRange { id, kind, start, end, data } => {
+                next.put_range(*id, *kind, *start, *end, data.clone())?
+            }
+            Op::SetRangeData { op, id, data } => next.set_range_data(*op, *id, data.clone())?,
         };
         Ok((next, outcome, edits))
     }
@@ -331,7 +349,7 @@ impl Document {
         if existing == count {
             return Ok(Outcome::NoOp);
         }
-        if existing > 0 || !self.nodes_in(actor, start, end).is_empty() {
+        if existing > 0 || self.taken(actor, start, end) {
             return Err(Fail::Invalid);
         }
         let place = self.resolve(at)?;
@@ -417,7 +435,7 @@ impl Document {
         if self.nodes.contains_key(&id) {
             return Ok(Outcome::NoOp);
         }
-        if self.locate_char(id).is_some() {
+        if self.locate_char(id).is_some() || self.ranges.contains_key(&id) {
             return Err(Fail::Invalid);
         }
         let (parent, after) = self.node_pos(pos)?;
@@ -433,20 +451,61 @@ impl Document {
         Ok(Outcome::Applied)
     }
 
+    /// True if any id of `actor` in `[start, end)` is already a node or a range.
+    fn taken(&self, actor: ed_base::ActorId, start: u64, end: u64) -> bool {
+        !self.nodes_in(actor, start, end).is_empty() || !self.ranges_in(actor, start, end).is_empty()
+    }
+
+    fn put_range(
+        &mut self,
+        id: RangeId,
+        kind: RangeKind,
+        start: Anchor,
+        end: Anchor,
+        data: Option<AttrValue>,
+    ) -> Result<Outcome, Fail> {
+        if self.ranges.contains_key(&id) {
+            return Ok(Outcome::NoOp);
+        }
+        if self.nodes.contains_key(&id) || self.locate_char(id).is_some() {
+            return Err(Fail::Invalid);
+        }
+        for anchor in [start, end] {
+            let Anchor::Elem(elem, _) = anchor else {
+                return Err(Fail::Invalid);
+            };
+            self.locate_char(elem).ok_or(Fail::Dependency)?;
+        }
+        let range = Range { kind, start, end, data, data_writer: id, del: DelSet::default() };
+        self.ranges = self.ranges.insert(id, range);
+        Ok(Outcome::Applied)
+    }
+
+    fn set_range_data(&mut self, op: OpId, id: RangeId, data: Option<AttrValue>) -> Result<Outcome, Fail> {
+        let range = self.ranges.get(&id).ok_or(Fail::Dependency)?;
+        let changed = Range { data, data_writer: op, ..range.clone() };
+        self.ranges = self.ranges.insert(id, changed);
+        Ok(Outcome::Applied)
+    }
+
     fn set_deleted(&mut self, op: OpId, elems: &IdRangeSet, deleted: bool) -> Result<Outcome, Fail> {
         let mut nodes = Vec::new();
+        let mut ranges = Vec::new();
         for range in elems.iter() {
             let found = self.nodes_in(range.actor, range.start, range.end);
+            let found_ranges = self.ranges_in(range.actor, range.start, range.end);
             let chars =
                 self.runs_in(range.actor, range.start, range.end).iter().fold(0u64, |total, (first, loc)| {
                     let (low, high) = overlap(*first, loc.len, range.start, range.end);
                     total.saturating_add(high.saturating_sub(low))
                 });
-            let covered = chars.saturating_add(u64::try_from(found.len()).map_err(|_| Fail::Invalid)?);
+            let others = found.len().saturating_add(found_ranges.len());
+            let covered = chars.saturating_add(u64::try_from(others).map_err(|_| Fail::Invalid)?);
             if covered != range.len() {
                 return Err(Fail::Dependency);
             }
             nodes.extend(found);
+            ranges.extend(found_ranges);
         }
         if nodes.contains(&self.root.id) {
             return Err(Fail::Invalid);
@@ -459,6 +518,12 @@ impl Document {
         for id in nodes {
             let node = self.fetch(id)?;
             self.replace(id, Node { del: change(&node.del), ..(*node).clone() })?;
+        }
+        for id in ranges {
+            if let Some(range) = self.ranges.get(&id) {
+                let changed = Range { del: change(&range.del), ..range.clone() };
+                self.ranges = self.ranges.insert(id, changed);
+            }
         }
         Ok(Outcome::Applied)
     }
@@ -613,7 +678,7 @@ impl Document {
     }
 
     fn split(&mut self, at: &Anchor, new_id: NodeId) -> Result<Outcome, Fail> {
-        if self.locate_char(new_id).is_some() {
+        if self.locate_char(new_id).is_some() || self.ranges.contains_key(&new_id) {
             return Err(Fail::Invalid);
         }
         let reused = if self.nodes.contains_key(&new_id) {

@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 
 use ed_base::{ElemId, IdRange, IdRangeSet};
 use ed_model::{
-    AttrKey, AttrValue, Document, Fail, NodeId, NodePos, Op, OpId, Outcome, PropChange, PropEdit, Slot, Txn,
+    AttrKey, AttrValue, Document, Fail, NodeId, NodePos, Op, OpId, Outcome, PropChange, PropEdit, RangeId,
+    Slot, Txn,
 };
 
 use crate::replica::Replica;
@@ -43,6 +44,12 @@ enum Did {
         /// Who had written the attribute before `op`.
         old_writer: Option<OpId>,
     },
+    RangeData {
+        op: OpId,
+        id: RangeId,
+        old: Option<AttrValue>,
+        old_writer: OpId,
+    },
 }
 
 fn range_set(range: IdRange) -> IdRangeSet {
@@ -73,7 +80,13 @@ fn record(view: &Document, ops: &[Op]) -> Result<Vec<Did>, (Fail, usize)> {
                     let len = u64::try_from(text.chars().count()).unwrap_or(u64::MAX);
                     Some(Did::Visibility { op: None, elems: range_of(*id0, len), deleted: false })
                 }
-                Op::InsertNode { id, .. } => {
+                Op::SetRangeData { op, id, .. } => state.range(*id).map(|range| Did::RangeData {
+                    op: *op,
+                    id: *id,
+                    old: range.data.clone(),
+                    old_writer: range.data_writer,
+                }),
+                Op::InsertNode { id, .. } | Op::PutRange { id, .. } => {
                     Some(Did::Visibility { op: None, elems: range_of(*id, 1), deleted: false })
                 }
                 Op::Delete { op, elems } => {
@@ -104,6 +117,47 @@ fn record(view: &Document, ops: &[Op]) -> Result<Vec<Did>, (Fail, usize)> {
         state = next;
     }
     Ok(dids)
+}
+
+/// The writes that put back what `writes` changed, wherever the text still carries what they set.
+fn invert_props(
+    writes: &[(Vec<PropChange>, Vec<PropEdit>)],
+    state: &Document,
+) -> Option<(Vec<Op>, Document, Did)> {
+    let mut buckets: Vec<(PropChange, IdRangeSet)> = Vec::new();
+    for (changes, edits) in writes.iter().rev() {
+        for (key, written) in changes {
+            for edit in edits {
+                let old = edit.old.get(*key).cloned();
+                if old == *written {
+                    continue;
+                }
+                let back = (*key, old);
+                let still_ours = state
+                    .char_props(edit.range)
+                    .into_iter()
+                    .filter(|(_, props)| props.get(*key) == written.as_ref());
+                for (piece, _) in still_ours {
+                    match buckets.iter_mut().find(|(change, _)| *change == back) {
+                        Some((_, elems)) => elems.insert(piece),
+                        None => buckets.push((back.clone(), range_set(piece))),
+                    }
+                }
+            }
+        }
+    }
+    let mut next = state.clone();
+    let mut ops = Vec::new();
+    let mut undone = Vec::new();
+    for (change, elems) in buckets {
+        let op = Op::SetPropsOn { elems, changes: vec![change.clone()] };
+        if let Ok((after, Outcome::Applied, edits)) = next.apply_recording(&op) {
+            next = after;
+            ops.push(op);
+            undone.push((vec![change], edits));
+        }
+    }
+    (!ops.is_empty()).then_some((ops, next, Did::Props { writes: undone }))
 }
 
 #[derive(Debug)]
@@ -211,42 +265,7 @@ impl Session {
             _ => None,
         };
         match did {
-            Did::Props { writes } => {
-                let mut buckets: Vec<(PropChange, IdRangeSet)> = Vec::new();
-                for (changes, edits) in writes.iter().rev() {
-                    for (key, written) in changes {
-                        for edit in edits {
-                            let old = edit.old.get(*key).cloned();
-                            if old == *written {
-                                continue;
-                            }
-                            let back = (*key, old);
-                            let still_ours = state
-                                .char_props(edit.range)
-                                .into_iter()
-                                .filter(|(_, props)| props.get(*key) == written.as_ref());
-                            for (piece, _) in still_ours {
-                                match buckets.iter_mut().find(|(change, _)| *change == back) {
-                                    Some((_, elems)) => elems.insert(piece),
-                                    None => buckets.push((back.clone(), range_set(piece))),
-                                }
-                            }
-                        }
-                    }
-                }
-                let mut next = state.clone();
-                let mut ops = Vec::new();
-                let mut undone = Vec::new();
-                for (change, elems) in buckets {
-                    let op = Op::SetPropsOn { elems, changes: vec![change.clone()] };
-                    if let Ok((after, Outcome::Applied, edits)) = next.apply_recording(&op) {
-                        next = after;
-                        ops.push(op);
-                        undone.push((vec![change], edits));
-                    }
-                }
-                (!ops.is_empty()).then_some((ops, next, Did::Props { writes: undone }))
-            }
+            Did::Props { writes } => invert_props(writes, state),
             Did::Visibility { op, elems, deleted } => {
                 let (op, restore) = match (op, deleted) {
                     (None, false) => (self.fresh(1)?, false),
@@ -304,6 +323,20 @@ impl Session {
                 let undone =
                     Did::Attr { op: writer, node: *node, key: *key, old: new, old_writer: Some(current) };
                 Some((vec![op], next, undone))
+            }
+            Did::RangeData { op, id, old, old_writer } => {
+                let range = state.range(*id)?;
+                let current = range.data_writer;
+                if self.original(current) != self.original(*op) {
+                    return None;
+                }
+                let new = range.data.clone();
+                let writer = self.fresh(1)?;
+                let restored = self.original(*old_writer);
+                self.restores.insert(writer, restored);
+                let op = Op::SetRangeData { op: writer, id: *id, data: old.clone() };
+                let next = applied(state, &op)?;
+                Some((vec![op], next, Did::RangeData { op: writer, id: *id, old: new, old_writer: current }))
             }
         }
     }

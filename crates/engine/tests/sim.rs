@@ -18,7 +18,7 @@ use ed_base::{ActorId, ElemId, IdRange, IdRangeSet};
 use ed_engine::{Received, Replica, Session};
 use ed_model::{
     AllowAll, Anchor, AttrKey, AttrValue, Body, CommitBody, Document, KindId, Node, NodePos, Op, Policy,
-    PropKey, Shape, Side, TextProps, Txn,
+    PropKey, RangeKind, Shape, Side, TextProps, Txn,
 };
 use ed_sync::Sequencer;
 use proptest::prelude::*;
@@ -217,7 +217,27 @@ fn edit(client: &mut Client, step: &Step) -> Vec<Op> {
             }
             vec![Op::Delete { op: client.fresh(1), elems }]
         }
-        12 | 13 => {
+        13 => {
+            let (Some(from), Some(to)) = (pick(&seen.shown, step.a), pick(&seen.shown, step.b)) else {
+                return vec![];
+            };
+            let ranges: Vec<Id> = client.view().ranges().map(|(id, _)| id).collect();
+            match pick(&ranges, step.c) {
+                Some(range) if step.flag => vec![Op::SetRangeData {
+                    op: client.fresh(1),
+                    id: range,
+                    data: Some(AttrValue::Int(step.c.index(5) as i64)),
+                }],
+                _ => vec![Op::PutRange {
+                    id: client.fresh(1),
+                    kind: RangeKind(0),
+                    start: Anchor::Elem(from, Side::Before),
+                    end: Anchor::Elem(to, Side::After),
+                    data: None,
+                }],
+            }
+        }
+        12 => {
             let Some(shown) = pick(&seen.shown, step.a) else {
                 return vec![];
             };
@@ -530,8 +550,12 @@ fn shown(node: &Node, depth: usize, out: &mut String) {
 }
 
 fn shown_doc(doc: &Document) -> String {
+    use std::fmt::Write as _;
     let mut out = String::new();
     shown(doc.root(), 0, &mut out);
+    for (id, range) in doc.ranges().filter(|(_, range)| range.is_live()) {
+        let _ = writeln!(out, "range {id} {:?}..{:?} data={:?}", range.start, range.end, range.data);
+    }
     out
 }
 
@@ -744,4 +768,35 @@ fn undo_of_formatting_leaves_a_later_change_by_someone_else() {
     server.submit(&a.session.redo().unwrap());
     assert_eq!([value(&server, 10), value(&server, 11)], [Some(AttrValue::Int(1)), Some(AttrValue::Int(1))]);
     assert_eq!([value(&server, 12), value(&server, 13)], [Some(AttrValue::Int(2)), Some(AttrValue::Int(2))]);
+}
+
+#[test]
+fn two_changes_to_a_comment_undo_one_at_a_time() {
+    let base = seeded();
+    let mut a = Client::new(1, &base);
+    let range = a.fresh(1);
+    let put = Op::PutRange {
+        id: range,
+        kind: RangeKind(0),
+        start: Anchor::Elem(ch(10), Side::Before),
+        end: Anchor::Elem(ch(12), Side::After),
+        data: None,
+    };
+    a.session.edit(vec![put]).unwrap();
+    for value in [1, 2] {
+        let op = a.fresh(1);
+        a.session.edit(vec![Op::SetRangeData { op, id: range, data: Some(AttrValue::Int(value)) }]).unwrap();
+    }
+    let data = |a: &Client| a.view().range(range).unwrap().data.clone();
+    a.session.undo().unwrap();
+    assert_eq!(data(&a), Some(AttrValue::Int(1)));
+    a.session.undo().unwrap();
+    assert_eq!(data(&a), None);
+    a.session.undo().unwrap();
+    assert!(!a.view().range(range).unwrap().is_live());
+    for expected in [None, Some(AttrValue::Int(1)), Some(AttrValue::Int(2))] {
+        a.session.redo().unwrap();
+        assert!(a.view().range(range).unwrap().is_live());
+        assert_eq!(data(&a), expected);
+    }
 }

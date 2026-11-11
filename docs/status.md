@@ -15,7 +15,8 @@ Updated 2026-11-11. Stage numbers are those of the methodology.
 | §3.8 server commit | atomic commit, refusal records, idempotent resubmit, policy hook. Missing: `Exec`, commit-time normalising, hashes, horizon, durable log | `crates/engine/tests/sim.rs` |
 | §3.9–3.10 client replica, echo rule | built. Missing: derived change set, offline queue, `Reset` | `replicas_converge`, 8 planted bugs caught |
 | §3.11 undo and redo by id | built in `ed-engine::Session` (moves to a history plugin once `ed-api` exists). Missing: grouping, IME, undo floor, selection, purge fallback | `undo_everything_then_redo_everything` and targeted tests, 14 of 15 planted bugs caught (the survivor only skips a redundant write) |
-| §3.12 suggestions, §3.13 ranges, §3.14 compaction, §3.15 history, §3.16 locks | not started | — |
+| §3.13 anchored ranges | built: `PutRange`, `SetRangeData`, delete and restore by id, undo. Ends must be character anchors. Missing: the derived cache of resolved positions, per-kind policy for collapsed ranges | oracle test, `an_id_names_one_thing_only`, `two_changes_to_a_comment_undo_one_at_a_time`, 8 planted bugs caught |
+| §3.12 suggestions, §3.14 compaction, §3.15 history, §3.16 locks | not started | — |
 
 Invariants of §4 that hold under test today: 1, 2, 3, 5 (through the reference model), 6 (within one container), 8, 9, 10, 12, 13, 14, 17,
 18, 19, 21, 23, 24, 25 (two cases), 26.

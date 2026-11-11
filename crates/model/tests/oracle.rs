@@ -19,7 +19,7 @@ use std::sync::Arc;
 use ed_base::{ActorId, ElemId, IdRange, IdRangeSet};
 use ed_model::{
     Anchor, AttrKey, AttrValue, Body, Document, Fail, KindId, Node, NodePos, Op, Outcome, PropChange,
-    PropKey, Props, Shape, Side, TextProps,
+    PropKey, Props, RangeKind, Shape, Side, TextProps,
 };
 use proptest::prelude::*;
 use proptest::sample::Index;
@@ -76,6 +76,17 @@ struct Oracle {
     root: Id,
     nodes: BTreeMap<Id, ONode>,
     home: BTreeMap<Id, Id>,
+    ranges: BTreeMap<Id, ORange>,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+struct ORange {
+    kind: u32,
+    start: Anchor,
+    end: Anchor,
+    data: Option<AttrValue>,
+    writer: Id,
+    del: BTreeSet<Id>,
 }
 
 fn id(actor: u64, counter: u64) -> Id {
@@ -103,6 +114,7 @@ impl Oracle {
             root,
             nodes: BTreeMap::from([(root, ONode::new(0, Shape::Blocks, None))]),
             home: BTreeMap::new(),
+            ranges: BTreeMap::new(),
         }
     }
 
@@ -164,7 +176,9 @@ impl Oracle {
                 if existing == ids.len() {
                     return Ok(Outcome::NoOp);
                 }
-                if existing > 0 || ids.iter().any(|i| self.nodes.contains_key(i)) {
+                if existing > 0
+                    || ids.iter().any(|i| self.nodes.contains_key(i) || self.ranges.contains_key(i))
+                {
                     return Err(Fail::Invalid);
                 }
                 let (b, at) = self.resolve(*at)?;
@@ -235,7 +249,7 @@ impl Oracle {
                 if self.nodes.contains_key(id) {
                     return Ok(Outcome::NoOp);
                 }
-                if self.home.contains_key(id) {
+                if self.home.contains_key(id) || self.ranges.contains_key(id) {
                     return Err(Fail::Invalid);
                 }
                 let (parent, after) = self.place(*pos)?;
@@ -248,7 +262,7 @@ impl Oracle {
             Op::Delete { op, elems } => self.set_deleted(*op, elems, true)?,
             Op::Restore { op, elems } => self.set_deleted(*op, elems, false)?,
             Op::Split { at, new_id } => {
-                if self.home.contains_key(new_id) {
+                if self.home.contains_key(new_id) || self.ranges.contains_key(new_id) {
                     return Err(Fail::Invalid);
                 }
                 let reuse = match self.nodes.get(new_id) {
@@ -334,6 +348,34 @@ impl Oracle {
                 let n = self.nodes.get_mut(node).ok_or(Fail::Dependency)?;
                 n.attrs.insert(key.0, (value.clone(), *op));
             }
+            Op::PutRange { id, kind, start, end, data } => {
+                if self.ranges.contains_key(id) {
+                    return Ok(Outcome::NoOp);
+                }
+                if self.nodes.contains_key(id) || self.home.contains_key(id) {
+                    return Err(Fail::Invalid);
+                }
+                for anchor in [start, end] {
+                    let Anchor::Elem(elem, _) = anchor else { return Err(Fail::Invalid) };
+                    if !self.home.contains_key(elem) {
+                        return Err(Fail::Dependency);
+                    }
+                }
+                let range = ORange {
+                    kind: kind.0,
+                    start: *start,
+                    end: *end,
+                    data: data.clone(),
+                    writer: *id,
+                    del: BTreeSet::new(),
+                };
+                self.ranges.insert(*id, range);
+            }
+            Op::SetRangeData { op, id, data } => {
+                let range = self.ranges.get_mut(id).ok_or(Fail::Dependency)?;
+                range.data.clone_from(data);
+                range.writer = *op;
+            }
         }
         Ok(Outcome::Applied)
     }
@@ -348,7 +390,10 @@ impl Oracle {
     fn set_deleted(&mut self, op: Id, elems: &IdRangeSet, deleted: bool) -> Result<(), Fail> {
         let ranges = ids_of(elems);
         for range in &ranges {
-            if range.iter().any(|i| !self.home.contains_key(i) && !self.nodes.contains_key(i)) {
+            let known = |i: &Id| {
+                self.home.contains_key(i) || self.nodes.contains_key(i) || self.ranges.contains_key(i)
+            };
+            if range.iter().any(|i| !known(i)) {
                 return Err(Fail::Dependency);
             }
         }
@@ -360,6 +405,7 @@ impl Oracle {
                 Some(b) => {
                     &mut self.nodes.get_mut(b).unwrap().text.iter_mut().find(|c| c.id == *i).unwrap().del
                 }
+                None if self.ranges.contains_key(i) => &mut self.ranges.get_mut(i).unwrap().del,
                 None => &mut self.nodes.get_mut(i).unwrap().del,
             };
             if deleted {
@@ -475,7 +521,7 @@ struct Step {
 }
 
 fn step() -> impl Strategy<Value = Step> {
-    (0..27u8, 1..4u8, any::<Index>(), any::<Index>(), any::<Index>(), any::<bool>(), "[ab م😀]{1,5}")
+    (0..29u8, 1..4u8, any::<Index>(), any::<Index>(), any::<Index>(), any::<bool>(), "[ab م😀]{1,5}")
         .prop_map(|(what, actor, a, b, c, flag, text)| Step { what, actor, a, b, c, flag, text })
 }
 
@@ -546,6 +592,7 @@ impl Gen {
     fn op(&mut self, oracle: &Oracle, step: &Step) -> Op {
         let nodes: Vec<Id> = oracle.nodes.keys().copied().collect();
         let chars: Vec<Id> = oracle.home.keys().copied().collect();
+        let ranges: Vec<Id> = oracle.ranges.keys().copied().collect();
         let no_text_yet = !oracle.nodes.values().any(|n| n.shape == Shape::Inline);
         match step.what {
             _ if no_text_yet => Op::InsertNode {
@@ -581,7 +628,9 @@ impl Gen {
                     if k == 1 && step.flag {
                         break;
                     }
-                    if step.c.index(4) == 0 {
+                    if step.c.index(7) == 5 {
+                        elems.insert_id(Gen::pick(&ranges, pick).unwrap_or(oracle.root));
+                    } else if step.c.index(4) == 0 {
                         elems.insert_id(Gen::pick(&nodes, pick).unwrap_or(oracle.root));
                     } else if let Some(c) = Gen::pick(&chars, pick) {
                         let len = 1 + step.c.index(4) as u64;
@@ -639,6 +688,21 @@ impl Gen {
                 }
                 Op::SetProps { spans, changes: prop_changes(step) }
             }
+            25 => {
+                let other = Step { a: step.b, c: step.a, flag: !step.flag, ..step.clone() };
+                Op::PutRange {
+                    id: self.fresh(step.actor, 1),
+                    kind: RangeKind(step.a.index(2) as u32),
+                    start: self.anchor(oracle, step),
+                    end: self.anchor(oracle, &other),
+                    data: step.flag.then_some(AttrValue::Int(1)),
+                }
+            }
+            26 => Op::SetRangeData {
+                op: self.fresh(step.actor, 1),
+                id: Gen::pick(&ranges, step.a).unwrap_or(id(9, 9)),
+                data: step.flag.then(|| AttrValue::Int(step.b.index(5) as i64)),
+            },
             24 => {
                 let mut elems = IdRangeSet::new();
                 for pick in [step.a, step.b] {
@@ -682,6 +746,15 @@ proptest! {
             if let Ok((next, outcome)) = got {
                 next.check().map_err(|e| TestCaseError::fail(format!("{e} after {op:?}")))?;
                 prop_assert_eq!(dump_real(next.root()), next_oracle.dump(root), "{:?}", &op);
+                let real_ranges: Vec<(Id, ORange)> = next
+                    .ranges()
+                    .map(|(id, r)| {
+                        let del = r.deleted_by().iter().collect();
+                        (id, ORange { kind: r.kind.0, start: r.start, end: r.end, data: r.data.clone(), writer: r.data_writer, del })
+                    })
+                    .collect();
+                let expected_ranges: Vec<(Id, ORange)> = next_oracle.ranges.clone().into_iter().collect();
+                prop_assert_eq!(real_ranges, expected_ranges, "{:?}", &op);
                 let summary = next.root().summary();
                 let totals = [summary.visible_nodes, summary.visible_chars, summary.visible_utf16, summary.total_nodes, summary.total_chars];
                 prop_assert_eq!(totals, next_oracle.totals(root));
@@ -737,4 +810,48 @@ proptest! {
         }
         prop_assume!(applied > 0);
     }
+}
+
+#[test]
+fn an_id_names_one_thing_only() {
+    let root = id(0, 0);
+    let (block, first, range) = (id(1, 1), id(1, 2), id(1, 9));
+    let text = |id0: Id| Op::InsertText {
+        id0,
+        at: Anchor::Start(block),
+        text: Arc::from("ab"),
+        props: TextProps::Inherit,
+    };
+    let put = |id: Id| Op::PutRange {
+        id,
+        kind: RangeKind(0),
+        start: Anchor::Elem(first, Side::Before),
+        end: Anchor::Elem(first, Side::After),
+        data: None,
+    };
+    let node =
+        |id: Id| Op::InsertNode { id, kind: KindId(1), shape: Shape::Inline, pos: NodePos::After(block) };
+    let doc = Document::new(root, KindId(0))
+        .apply_all(&[
+            Op::InsertNode { id: block, kind: KindId(1), shape: Shape::Inline, pos: NodePos::FirstIn(root) },
+            text(first),
+            put(range),
+        ])
+        .unwrap();
+    let refused =
+        |op: Op| assert_eq!(doc.apply(&op).map(|(_, outcome)| outcome), Err(Fail::Invalid), "{op:?}");
+    refused(node(range));
+    refused(node(first));
+    refused(text(id(1, 8)));
+    refused(Op::Split { at: Anchor::Elem(first, Side::After), new_id: range });
+    refused(Op::Split { at: Anchor::Elem(first, Side::After), new_id: first });
+    refused(put(block));
+    refused(put(first));
+    refused(Op::PutRange {
+        id: id(1, 20),
+        kind: RangeKind(0),
+        start: Anchor::Start(block),
+        end: Anchor::Elem(first, Side::After),
+        data: None,
+    });
 }

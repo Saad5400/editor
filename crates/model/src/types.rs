@@ -96,6 +96,12 @@ pub enum TextProps {
     Set(Props),
 }
 
+pub type RangeId = ElemId;
+
+/// Opaque handle to a kind of anchored range (comment, lock, bookmark…).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct RangeKind(pub u32);
+
 /// What a node holds.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Shape {
