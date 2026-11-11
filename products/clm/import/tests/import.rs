@@ -665,3 +665,45 @@ fn the_colour_behind_a_cell_where_its_content_stands_and_the_height_of_its_row_c
     let heights: Vec<_> = (0..6).map(|at| said(at, table::HEIGHT)).collect();
     assert_eq!(heights, [Some(AttrValue::Int(1507)), None, None, None, None, None]);
 }
+
+#[test]
+fn what_a_block_says_for_all_its_text_and_the_name_it_is_known_by_come_over() {
+    let json = r#"{"type":"doc","content":[
+      {"type":"paragraph","attrs":{"id":"LONG"},"content":[{"type":"text","text":"long name"}]},
+      {"type":"paragraph","attrs":{"id":"p-1","lineHeight":1.15,"fontSize":"16px","fontFamily":"Sakkal Majalla, serif"},"content":[
+        {"type":"text","text":"plain "},
+        {"type":"text","text":"small","marks":[{"type":"textStyle","attrs":{"fontSize":"12px","fontFamily":"Arial"}}]},
+        {"type":"text","text":" bold","marks":[{"type":"bold"}]}
+      ]},
+      {"type":"heading","attrs":{"id":"p-1","level":1,"lineHeight":1},"content":[{"type":"text","text":"same name"}]},
+      {"type":"paragraph","attrs":{"id":"p-3","lineHeight":1.7,"fontSize":"0px","fontFamily":""},"content":[{"type":"text","text":"loose"}]},
+      {"type":"paragraph","attrs":{"id":null,"lineHeight":99},"content":[{"type":"text","text":"odd"}]},
+      {"type":"bulletList","content":[{"type":"listItem","content":[
+        {"type":"paragraph","attrs":{"id":"p-5","lineHeight":"tall"},"content":[{"type":"text","text":"item"}]}]}]}
+    ]}"#
+    .replace("LONG", &"n".repeat(129));
+    let json = json.as_str();
+    let (doc, report) = made(json);
+    assert!(report.left_out.is_empty());
+    let blocks = text_blocks(&doc);
+    // A line height is a share of what the font asks for; one is what it asks for, and is not said.
+    let lines: Vec<_> = blocks.iter().map(|block| attr(&doc, *block, paragraph::LINE_PERCENT)).collect();
+    assert_eq!(lines, [None, Some(AttrValue::Int(115)), None, Some(AttrValue::Int(170)), None, None]);
+    let blocks = &blocks[1..];
+    // The size and font of the block are those of its text, where the text says no other.
+    let size = |at: u64| prop(&doc, blocks[0], at, marks::SIZE, true);
+    let font = |at: u64| prop(&doc, blocks[0], at, marks::FONT, true);
+    let points = |points: i32| Some(AttrValue::Int(i64::from(Au::points(points).0)));
+    assert_eq!((size(0), size(6), size(12)), (points(12), points(9), points(12)));
+    assert_eq!((font(0), font(6), font(12)), (word("sakkal majalla"), word("arial"), word("sakkal majalla")));
+    assert_eq!(prop(&doc, blocks[0], 12, marks::BOLD, true), Some(AttrValue::Bool(true)));
+    assert_eq!(prop(&doc, blocks[2], 0, marks::SIZE, true), None, "a size that is none is not said");
+    assert_eq!(prop(&doc, blocks[2], 0, marks::FONT, true), None);
+    // The name a block is known by goes with the first block that has it.
+    let names: Vec<_> = blocks.iter().map(|block| attr(&doc, *block, paragraph::REF)).collect();
+    assert_eq!(names, [word("p-1"), None, word("p-3"), None, word("p-5")]);
+    assert_eq!(attr(&doc, text_blocks(&doc)[0], paragraph::REF), None, "a name too long is no name");
+    assert_eq!(paragraph::find(&doc, "p-3"), Some(blocks[2]));
+    assert_eq!(paragraph::find(&doc, "p-1"), Some(blocks[0]));
+    assert_eq!(paragraph::find(&doc, "p-9"), None);
+}

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use ed_api::inline::{Align, Base, BlockStyle, Leading, TextStyle};
 use ed_api::layout::Au;
-use ed_api::model::{AttrKey, AttrValue, Node};
+use ed_api::model::{AttrKey, AttrValue, Document, Node, NodeId};
 use ed_api::{
     Applied, Args, AttrSpec, CommandError, Content, Name, NodeSpec, Plugin, RegisterError, Registrar, Scope,
     Tx, ValueType,
@@ -32,6 +32,13 @@ pub const KEEP_NEXT: &str = "keep-next";
 pub const KEEP_LINES: &str = "keep-lines";
 pub const PAGE_BREAK: &str = "page-break-before";
 
+/// The name the application knows a block by, for what it keeps about the block outside the document:
+/// notes, tasks, a search index. It stays with the first half when a block is split.
+pub const REF: &str = "ref";
+
+/// Give the caret's block the name `value`, or with nothing take its name away. A name another block
+/// has is refused.
+pub const SET_REF: &str = "set-ref";
 pub const SET_ALIGN: &str = "set-align";
 pub const SET_DIRECTION: &str = "set-direction";
 pub const SET_INDENT: &str = "set-indent";
@@ -48,6 +55,15 @@ const PERCENT: (i64, i64) = (25, 1000);
 
 const LENGTHS: [&str; 6] = [INDENT_START, INDENT_END, FIRST_LINE, HANGING, SPACE_BEFORE, SPACE_AFTER];
 const FLAGS: [&str; 3] = [KEEP_NEXT, KEEP_LINES, PAGE_BREAK];
+
+/// The block of text the application knows by a name, if there is one: the first in reading order.
+pub fn find(doc: &Document, name: &str) -> Option<NodeId> {
+    let named = |node: &NodeId| {
+        doc.node(*node)
+            .is_some_and(|node| matches!(node.attr(key(REF)), Some(AttrValue::Str(said)) if &**said == name))
+    };
+    ed_api::text_nodes(doc).into_iter().find(named)
+}
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Paragraph;
@@ -189,6 +205,33 @@ impl Plugin for Paragraph {
         }
         // A page break before a block is before its first half.
         r.stays_at_split(&Name::new(PAGE_BREAK));
+        r.attr(AttrSpec { name: Name::new(REF), value: ValueType::Str, on: on() })?;
+        r.stays_at_split(&Name::new(REF));
+        r.command(&Name::new(SET_REF), |tx, args| {
+            let value = match args.get("value") {
+                None | Some(AttrValue::Null) => None,
+                Some(AttrValue::Str(name))
+                    if !name.is_empty() && name.len() <= 128 && !name.chars().any(char::is_control) =>
+                {
+                    Some(AttrValue::Str(Arc::clone(name)))
+                }
+                Some(_) => return Err(CommandError::BadArg(Arc::from("value"))),
+            };
+            let Some((block, _)) = tx.head() else {
+                return Ok(Applied::NotApplicable);
+            };
+            let known = tx.doc().node(block).and_then(|node| node.attr(key(REF)).cloned());
+            if known == value {
+                return Ok(Applied::NotApplicable);
+            }
+            if let Some(AttrValue::Str(name)) = &value
+                && find(tx.doc(), name).is_some()
+            {
+                return Err(CommandError::BadArg(Arc::from("value")));
+            }
+            tx.set_attr(block, key(REF), value)?;
+            Ok(Applied::Yes)
+        })?;
         r.block_style(set);
         r.command(&Name::new(SET_ALIGN), |tx, args| {
             set_word(tx, args, ALIGN, &["start", "center", "end", "justify"])

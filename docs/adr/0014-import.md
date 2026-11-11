@@ -21,13 +21,18 @@ Status: accepted, 2026-11-12. Source: the methodology's one move of all document
 6. The sheet the old document said (`pageLayout`: sides and margins in pixels; `dir`) becomes the
    document's sheet (ADR 0011). Left and right margins become the margin where lines start and the one
    where they end, by the side the sheet starts at. A margin may be nothing; a side may not.
-7. No letter is lost to a document that is not built as the old editor's own rules say — and stored
+7. What an old block said for all its text — a size, a font — is the look of each stretch of its text
+   that says no other; the height of its lines, a multiple of what the font asks for, becomes a
+   percent of that. The name an old block was known by (`id`), which the application's notes, tasks and
+   search index point at, goes over as the block's name (`ref`, of the paragraph plugin: one block's
+   only, staying with the first half of a split block, found with `paragraph::find`).
+8. No letter is lost to a document that is not built as the old editor's own rules say — and stored
    contracts are not: text stands where blocks should, paragraphs where rows should, rows outside
    tables, tables inside cells. Text that stands loose becomes a paragraph; what stands where a row or
    a cell should becomes a row of one cell or a cell; a row outside a table becomes a table of one
    row; a table inside a cell, which a cell here may not hold, is written as the blocks of its cells
    and counted.
-8. `cargo run --release -p ed-clm-import --example run -- <file>` runs the import over a file of
+9. `cargo run --release -p ed-clm-import --example run -- <file>` runs the import over a file of
    stored documents, one a line, and says for each whether it came over, is sound, keeps the plugins'
    rules, lays out and has every letter it had; and for all of them what was left out and how often.
 
@@ -39,8 +44,9 @@ Status: accepted, 2026-11-12. Source: the methodology's one move of all document
 | 2, 4 | `paragraphs_and_titles_come_over_with_their_text_and_looks`, `lists_come_over_as_blocks_that_say_their_list_and_depth`, `tables_and_pictures_come_over` |
 | 3 | `what_has_no_like_here_is_left_out_and_counted_and_its_text_is_kept` |
 | 6 | `the_sheet_the_old_document_said_comes_over` |
-| 7 | `a_table_that_is_not_built_as_one_keeps_all_its_text` |
-| 8 | run by hand; the 244 contract documents of a local CLM database on 2026-11-12: all came over, none unsound, none with a letter missing |
+| 7 | `what_a_block_says_for_all_its_text_and_the_name_it_is_known_by_come_over`; `the_name_a_block_is_known_by_stays_with_its_first_half` in `products/clm/tests/pages.rs` |
+| 8 | `a_table_that_is_not_built_as_one_keeps_all_its_text` |
+| 9 | run by hand; the 244 contract documents of a local CLM database on 2026-11-12: all came over, none unsound, none with a letter missing |
 
 All in `products/clm/import/tests/import.rs`. The samples are written by hand from the old editor's
 extensions and from the shapes the run over stored documents turned up.

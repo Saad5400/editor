@@ -53,6 +53,8 @@ struct Writer {
     clauses: BTreeSet<String>,
     /// What is written now goes into a cell of a table.
     in_cell: bool,
+    /// The names of blocks given so far.
+    names: BTreeSet<String>,
 }
 
 /// Where the next block goes.
@@ -66,6 +68,8 @@ struct Place {
 #[derive(Clone, Default)]
 struct Setting {
     attrs: Vec<(&'static str, AttrValue)>,
+    /// The look the block's text starts from, where the old block said one for all its text.
+    text: Props,
 }
 
 fn word(text: &str) -> AttrValue {
@@ -168,7 +172,7 @@ impl Writer {
     }
 
     /// The look the marks of a stretch of text stand for.
-    fn look(&mut self, marks: Option<&Value>) -> Props {
+    fn look(&mut self, marks: Option<&Value>, base: &Props) -> Props {
         let mut changes = Vec::new();
         let mut put =
             |name: &str, value: AttrValue| changes.push((prop_key(&Name::new(name), true), Some(value)));
@@ -213,11 +217,11 @@ impl Writer {
                 other => self.left_out(&format!("mark {other}")),
             }
         }
-        Props::default().with(&changes)
+        base.with(&changes)
     }
 
     /// The text and pictures of a block, written into it.
-    fn inline(&mut self, node: NodeId, content: Option<&Value>) -> Result<(), ImportError> {
+    fn inline(&mut self, node: NodeId, content: Option<&Value>, base: &Props) -> Result<(), ImportError> {
         let mut at = Anchor::Start(node);
         for child in content.and_then(Value::as_array).map_or(&[][..], Vec::as_slice) {
             let kind = child.get("type").and_then(Value::as_str).unwrap_or("");
@@ -225,7 +229,7 @@ impl Writer {
                 "text" => {
                     let text = child.get("text").and_then(Value::as_str).unwrap_or("");
                     let shown: String = text.chars().filter(|c| !c.is_control() || *c == '\t').collect();
-                    (shown, self.look(child.get("marks")))
+                    (shown, self.look(child.get("marks"), base))
                 }
                 "hardBreak" => ("\n".to_owned(), Props::default()),
                 "image" => match self.picture(child) {
@@ -349,6 +353,31 @@ impl Writer {
         if let Some(align) = align.filter(|align| *align != "start") {
             setting.attrs.push((paragraph::ALIGN, word(align)));
         }
+        // The height of its lines, as a share of what their font asks for; one is what it asks for.
+        let lines = attrs.and_then(|attrs| attrs.get("lineHeight")).and_then(Value::as_f64);
+        if let Some(percent) =
+            lines.map(|lines| (lines * 100.0).round()).filter(|percent| (25.0..=1000.0).contains(percent))
+        {
+            #[allow(
+                clippy::cast_possible_truncation,
+                reason = "checked to be a small whole number just before"
+            )]
+            let percent = percent as i64;
+            if percent != 100 {
+                setting.attrs.push((paragraph::LINE_PERCENT, AttrValue::Int(percent)));
+            }
+        }
+        // The size and the font the old block said for all its text; a stretch that says its own keeps it.
+        let mut look = Vec::new();
+        if let Some(size) = text("fontSize").and_then(css_length) {
+            look.push((prop_key(&Name::new(marks::SIZE), true), Some(length(size))));
+        }
+        let family = text("fontFamily").and_then(|families| families.split(',').next());
+        let family = family.map(|family| family.trim().trim_matches(['"', '\'']).to_lowercase());
+        if let Some(family) = family.filter(|family| !family.is_empty()) {
+            look.push((prop_key(&Name::new(marks::FONT), true), Some(word(&family))));
+        }
+        setting.text = setting.text.with(&look);
         let steps = attrs.and_then(|attrs| attrs.get("indent")).and_then(Value::as_u64).unwrap_or(0).min(20);
         if steps > 0 {
             let more = INDENT.times(u32::try_from(steps).unwrap_or(0));
@@ -358,6 +387,16 @@ impl Writer {
                 _ => None,
             });
             setting.attrs.push((paragraph::INDENT_START, length(before.unwrap_or(Au::ZERO).plus(more))));
+        }
+    }
+
+    /// The name the application knows an old block by goes over with it, if no block before it has it.
+    fn name(&mut self, node: &Value, setting: &mut Setting) {
+        let said = node.get("attrs").and_then(|attrs| attrs.get("id")).and_then(Value::as_str).unwrap_or("");
+        let fits = !said.is_empty() && said.len() <= 128 && !said.chars().any(char::is_control);
+        setting.attrs.retain(|(name, _)| *name != paragraph::REF);
+        if fits && self.names.insert(said.to_owned()) {
+            setting.attrs.push((paragraph::REF, word(said)));
         }
     }
 
@@ -378,7 +417,7 @@ impl Writer {
                     nodes.iter().skip(at).take_while(|node| is_inline(kind_of(node))).cloned().collect();
                 at = at.saturating_add(run.len());
                 let id = self.block(place, paragraph::NODE, base)?;
-                self.inline(id, Some(&Value::Array(run)))?;
+                self.inline(id, Some(&Value::Array(run)), &base.text)?;
                 continue;
             }
             at = at.saturating_add(1);
@@ -386,6 +425,7 @@ impl Writer {
                 "paragraph" | "heading" => {
                     let mut setting = base.clone();
                     Self::settings(node, &mut setting);
+                    self.name(node, &mut setting);
                     let level =
                         node.get("attrs").and_then(|attrs| attrs.get("level")).and_then(Value::as_i64);
                     let title = (kind == "heading").then(|| level.unwrap_or(1).clamp(1, heading::LEVELS));
@@ -394,7 +434,7 @@ impl Writer {
                     }
                     let kind = if title.is_some() { heading::NODE } else { paragraph::NODE };
                     let id = self.block(place, kind, &setting)?;
-                    self.inline(id, node.get("content"))?;
+                    self.inline(id, node.get("content"), &setting.text)?;
                 }
                 "clause" => self.clause(place, node, base)?,
                 // A body that stands outside any clause is plain blocks.
@@ -445,7 +485,7 @@ impl Writer {
                 }
                 "image" => {
                     let id = self.block(place, paragraph::NODE, base)?;
-                    self.inline(id, Some(&Value::Array(vec![node.clone()])))?;
+                    self.inline(id, Some(&Value::Array(vec![node.clone()])), &base.text)?;
                 }
                 "horizontalRule" => {
                     let mut ruled = base.clone();
@@ -460,7 +500,7 @@ impl Writer {
                 // Code, and a clause's title that stands outside any clause, are plain text.
                 "codeBlock" | "clauseTitle" => {
                     let id = self.block(place, paragraph::NODE, base)?;
-                    self.inline(id, node.get("content"))?;
+                    self.inline(id, node.get("content"), &base.text)?;
                 }
                 other => {
                     // What is inside a node this editor has no like of is kept as far as it is blocks.
@@ -574,7 +614,7 @@ impl Writer {
         // The title comes first whatever the order was, and there is one even if the old clause had none.
         let block = self.block(place, clause::TITLE, &title)?;
         if let Some(first) = parts.iter().find(|part| is(part, "clauseTitle")) {
-            self.inline(block, first.get("content"))?;
+            self.inline(block, first.get("content"), &title.text)?;
         }
         let mut titles = 0usize;
         for part in parts {
@@ -904,6 +944,7 @@ pub fn import(json: &str) -> Result<(Document, Report), ImportError> {
         fields: BTreeSet::new(),
         clauses: BTreeSet::new(),
         in_cell: false,
+        names: BTreeSet::new(),
     };
     let mut place = Place { holder: root, after: None };
     writer.blocks(&mut place, old.get("content"), &Setting::default())?;

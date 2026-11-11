@@ -5201,3 +5201,40 @@ fn what_cells_say_by_hand_still_gives_a_table_and_a_cell_over_pages_keeps_its_co
         }
     }
 }
+
+#[test]
+fn the_name_a_block_is_known_by_stays_with_its_first_half() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["first half", "other"]);
+    let name = |value: &str| Args::new().with("value", word(value));
+    let first = world.block(0);
+    world.caret(0, 0);
+    world.run(paragraph::SET_REF, &name("a"));
+    world.caret(1, 0);
+    world.run(paragraph::SET_REF, &name("b"));
+    assert_eq!(paragraph::find(world.doc(), "a"), Some(first));
+    assert_eq!(paragraph::find(world.doc(), "b"), Some(world.block(1)));
+    assert_eq!((paragraph::find(world.doc(), "c"), paragraph::find(world.doc(), "")), (None, None));
+    // A name is one block's: what another block has is refused, and so is what is no name.
+    let bad = Err(CommandError::BadArg(Arc::from("value")));
+    assert_eq!(world.try_run(paragraph::SET_REF, &name("a")), bad);
+    assert_eq!(world.try_run(paragraph::SET_REF, &name("")), bad);
+    assert_eq!(world.try_run(paragraph::SET_REF, &name("a\nb")), bad);
+    assert_eq!(world.try_run(paragraph::SET_REF, &name(&"n".repeat(129))), bad);
+    assert_eq!(world.try_run(paragraph::SET_REF, &Args::new().with("value", int(1))), bad);
+    assert_eq!(world.try_run(paragraph::SET_REF, &name("b")), Ok(Ran::NotApplicable), "its own name already");
+    world.run(paragraph::SET_REF, &name(&"n".repeat(128)));
+    world.run(paragraph::SET_REF, &Args::new());
+    assert_eq!(world.attr(1, paragraph::REF), None);
+    assert_eq!(world.try_run(paragraph::SET_REF, &Args::new()), Ok(Ran::NotApplicable));
+    // A block split in two keeps its name on the first half only.
+    world.caret(0, 5);
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    assert_eq!(world.texts()[..2], ["first", " half"]);
+    assert_eq!((world.attr(0, paragraph::REF), world.attr(1, paragraph::REF)), (Some(word("a")), None));
+    assert_eq!(paragraph::find(world.doc(), "a"), Some(first));
+    // Two blocks that got one name some other way: the first in reading order is meant.
+    let key = attr_key(&Name::new(paragraph::REF));
+    let twice = Op::SetAttr { op: id(9, 1), node: world.block(2), key, value: Some(word("a")) };
+    assert_eq!(paragraph::find(&world.doc().apply(&twice).unwrap().0, "a"), Some(first));
+}

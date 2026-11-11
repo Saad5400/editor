@@ -1,7 +1,6 @@
 # 0018 — Merged cells, column widths, and nodes that are not shown
 
-Status: accepted, 2026-11-12. Source: the run of the import over stored contracts (ADR 0014, decision
-8): 62 of 244 documents hold merged cells, and 2,725 cells say how wide their column is. The core's
+Status: accepted, 2026-11-12. Source: the run of the import over stored contracts (ADR 0014, decision 9): 62 of 244 documents hold merged cells, and 2,725 cells say how wide their column is. The core's
 regions (study 10 §3.1), which the table layout did not read (ADR 0009, "Not built yet").
 
 ## Decisions

@@ -108,7 +108,7 @@ the order of mixed text, alignment and the rules under and through text.
 
 | Part | State | Proved by |
 | --- | --- | --- |
-| Import (ADR 0014) | built for what this editor has a like of: text and looks, titles, lists, tables, pictures, fields, clauses, the sheet; tables and text that are not built as the old rules say keep every letter; the rest is left out and counted. Missing: fields that float, PDF pages, the run over production | `products/clm/import/tests/import.rs` (12 tests); the run over 244 local documents |
+| Import (ADR 0014) | built for what this editor has a like of: text and looks, titles, lists, tables, pictures, fields, clauses, the sheet; tables and text that are not built as the old rules say keep every letter; the rest is left out and counted. Missing: fields that float, PDF pages, the run over production | `products/clm/import/tests/import.rs` (13 tests); the run over 244 local documents |
 
 Planted bugs in fields (`tools/mutants/field.py`, 67) and in clauses (`tools/mutants/clause.py`, 69),
 each with what the import makes of the old ones: 61 of 68 and 64 of 69 caught in the first round. The
