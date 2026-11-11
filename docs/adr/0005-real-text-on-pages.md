@@ -58,6 +58,12 @@ Status: accepted, 2026-11-11. Source: `editor-study/study/02-layout-and-paginati
     two ends of the caret's line. Up and down go by the lines the fragments report (`Payload::lines`),
     to a line the caret is over before one beside it, and keep to where the run of moves set out. The
     side of the caret is kept in the selection's anchors, not beside them.
+14. Two more looks, said by the marks plugin like the others: a colour behind text, drawn before the
+    letters of its line and as tall as the line; and a link, an address on the text that makes it blue
+    and underlined unless the text has a colour of its own. A link leads only to an address that starts
+    with `http://`, `https://` or `mailto:`, has no white space and is not overlong; the command
+    refuses anything else, and anything else that is stored all the same has no look and is followed
+    by nothing. The shell follows a link on a click with the command key.
 
 ## Enforced by
 
@@ -76,6 +82,7 @@ Status: accepted, 2026-11-11. Source: `editor-study/study/02-layout-and-paginati
 | 11 | `every_place_in_the_text_has_a_caret_and_a_click_there_finds_it`, `carets_stand_where_the_direction_of_the_text_puts_them`, `a_click_beside_the_text_goes_to_the_nearest_text`, `what_is_picked_is_covered_by_boxes_line_by_line`, `text_inside_a_table_is_found_by_its_place_and_by_a_click` (toy table); the random test compares the quick way to a caret with going through every page |
 | 12 | `typing_puts_text_at_the_caret_or_in_place_of_what_is_picked`, `erasing_backwards_takes_a_mark_alone_but_a_joined_sign_whole`, `erasing_forwards_takes_a_whole_sign`, `blocks_are_split_and_joined_at_the_caret`, `what_is_picked_across_blocks_goes_in_one_step`; the random test writes with these commands |
 | 13 | `arrows_move_one_sign_the_way_the_text_is_seen`, `word_keys_go_to_the_start_of_words`, `line_keys_go_to_the_two_ends_of_the_caret_s_line`, `up_and_down_go_line_by_line_and_keep_to_where_they_set_out`, `held_keys_and_clicks_pick_text_and_the_marks_follow`, `the_caret_is_always_somewhere` (random keys, clicks and edits), `moving_down_stays_in_the_column_under_the_caret` (toy table) |
+| 14 | `a_colour_behind_text_fills_its_line_and_a_link_is_blue_and_underlined`, `a_link_leads_only_where_an_address_can`; three checks in the browser |
 
 Tests without a path are in `products/clm/tests/pages.rs`. `tools/draw/draw.py` turns the bytes of a page
 into a picture with the font files, for looking at; it is not a gate.

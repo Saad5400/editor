@@ -90,6 +90,11 @@ export class EditorView {
         return () => this.listeners.delete(listener);
     }
 
+    /** What happens when the user follows a link; replace it to do something else. */
+    onLink(address) {
+        window.open(address, '_blank', 'noopener');
+    }
+
     focus() {
         this.input.focus({ preventScroll: true });
     }
@@ -368,6 +373,12 @@ export class EditorView {
         this.dragging = true;
         this.pages.setPointerCapture(event.pointerId);
         this.send(new Request().click(page, x, y, event.shiftKey));
+        // A click with the command key on text that leads somewhere goes there.
+        const address = (MAC ? event.metaKey : event.ctrlKey) ? this.look().props.link : null;
+        if (address && /^(https?:\/\/|mailto:)/i.test(address)) {
+            this.dragging = false;
+            this.onLink(address);
+        }
     }
 
     pointerMove(event) {

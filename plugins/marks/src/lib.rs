@@ -22,6 +22,11 @@ pub const SIZE: &str = "size";
 /// Red, green, blue and opacity, one byte each.
 pub const COLOR: &str = "color";
 
+/// A colour behind the text, as the text's own colour is written.
+pub const HIGHLIGHT: &str = "highlight";
+/// Where the text leads: an address starting with `http://`, `https://` or `mailto:`.
+pub const LINK: &str = "link";
+
 pub const TOGGLE_BOLD: &str = "toggle-bold";
 pub const TOGGLE_ITALIC: &str = "toggle-italic";
 pub const TOGGLE_UNDERLINE: &str = "toggle-underline";
@@ -29,6 +34,30 @@ pub const TOGGLE_STRIKE: &str = "toggle-strike";
 pub const SET_FONT: &str = "set-font";
 pub const SET_SIZE: &str = "set-size";
 pub const SET_COLOR: &str = "set-color";
+pub const SET_HIGHLIGHT: &str = "set-highlight";
+pub const SET_LINK: &str = "set-link";
+
+/// The colour of text that leads somewhere, unless it is given another.
+pub const LINK_COLOR: u32 = 0x1155_CCFF;
+/// No address is longer than this.
+const LONGEST_LINK: usize = 2048;
+
+/// A colour as it is stored: four bytes.
+fn is_color(value: &AttrValue) -> bool {
+    matches!(value, AttrValue::Int(color) if u32::try_from(*color).is_ok())
+}
+
+/// An address a link may lead to: nothing that runs a script, nothing that is not an address.
+fn is_address(value: &AttrValue) -> bool {
+    let AttrValue::Str(address) = value else {
+        return false;
+    };
+    let known = ["http://", "https://", "mailto:"].iter().any(|start| {
+        address.get(..start.len()).is_some_and(|head| head.eq_ignore_ascii_case(start))
+            && address.len() > start.len()
+    });
+    known && address.len() <= LONGEST_LINK && !address.chars().any(|c| c.is_control() || c.is_whitespace())
+}
 
 /// Text is never set smaller than one point or larger than a thousand.
 const SIZES: (i64, i64) = (64, 1000 * 64);
@@ -52,6 +81,16 @@ fn on(props: &Props, name: &str) -> bool {
 fn look(props: &Props, style: &mut TextStyle) {
     if props.is_empty() {
         return;
+    }
+    // Text that leads somewhere is blue and underlined, unless its own colour says otherwise below.
+    if props.get(key(LINK)).is_some_and(is_address) {
+        style.color = ed_api::display::Color(LINK_COLOR);
+        style.underline = true;
+    }
+    if let Some(AttrValue::Int(color)) = props.get(key(HIGHLIGHT))
+        && let Ok(color) = u32::try_from(*color)
+    {
+        style.highlight = Some(ed_api::display::Color(color));
     }
     style.bold |= on(props, BOLD);
     style.italic |= on(props, ITALIC);
@@ -148,6 +187,10 @@ impl Plugin for Marks {
         r.prop(spec(FONT, ValueType::Str))?;
         r.prop(spec(SIZE, ValueType::Int))?;
         r.prop(spec(COLOR, ValueType::Int))?;
+        r.prop(spec(HIGHLIGHT, ValueType::Int))?;
+        r.prop(spec(LINK, ValueType::Str))?;
+        r.command(&Name::new(SET_HIGHLIGHT), |tx, args| give(tx, args, HIGHLIGHT, is_color))?;
+        r.command(&Name::new(SET_LINK), |tx, args| give(tx, args, LINK, is_address))?;
         r.text_style(look);
         let toggles = [
             (TOGGLE_BOLD, BOLD),

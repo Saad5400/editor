@@ -21,6 +21,8 @@ pub struct TextStyle {
     pub color: Color,
     pub underline: bool,
     pub strike: bool,
+    /// A colour laid behind the text, as tall as its line.
+    pub highlight: Option<Color>,
 }
 
 impl Default for TextStyle {
@@ -33,6 +35,7 @@ impl Default for TextStyle {
             color: Color::BLACK,
             underline: false,
             strike: false,
+            highlight: None,
         }
     }
 }

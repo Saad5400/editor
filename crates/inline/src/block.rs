@@ -60,7 +60,14 @@ impl Looks<'_> {
             _ => self.spans.push(Span { end, style }),
         }
         let size = sane(look.size);
-        let paint = Paint { end, color: look.color, underline: look.underline, strike: look.strike, size };
+        let paint = Paint {
+            end,
+            color: look.color,
+            underline: look.underline,
+            strike: look.strike,
+            highlight: look.highlight,
+            size,
+        };
         match self.paints.last_mut() {
             Some(last) if last.same_look(&paint) => last.end = end,
             _ => self.paints.push(paint),

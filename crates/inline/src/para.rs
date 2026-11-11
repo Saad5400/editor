@@ -18,6 +18,7 @@ pub(crate) struct Paint {
     pub(crate) color: Color,
     pub(crate) underline: bool,
     pub(crate) strike: bool,
+    pub(crate) highlight: Option<Color>,
     pub(crate) size: Au,
 }
 
@@ -288,8 +289,7 @@ impl Para {
     }
 
     fn paint_row(&self, row: &Row, x: Au, baseline: Au, list: &mut List) {
-        // Glyphs that follow one another in one font and one look make one item.
-        let mut run: Option<(usize, usize, Vec<GlyphAt>)> = None;
+        // Stretches of one look, left to right: what is laid behind them and ruled under and through.
         let mut lines: Vec<(usize, Au, Au)> = Vec::new();
         for seen in &row.line.seen {
             let Some(cluster) = self.shaped.clusters.get(seen.cluster) else { continue };
@@ -298,6 +298,23 @@ impl Para {
                 Some((look, _, end)) if *look == paint => *end = seen.x.plus(seen.width),
                 _ => lines.push((paint, seen.x, seen.x.plus(seen.width))),
             }
+        }
+        for (paint, from, to) in &lines {
+            if let Some(color) = self.paints.get(*paint).and_then(|paint| paint.highlight) {
+                let rect = Rect {
+                    x: Au(x.0.saturating_add(from.0)),
+                    y: baseline.minus(row.baseline),
+                    width: to.minus(*from),
+                    height: row.height,
+                };
+                list.push(Item::Fill { rect, color });
+            }
+        }
+        // Glyphs that follow one another in one font and one look make one item.
+        let mut run: Option<(usize, usize, Vec<GlyphAt>)> = None;
+        for seen in &row.line.seen {
+            let Some(cluster) = self.shaped.clusters.get(seen.cluster) else { continue };
+            let paint = self.paint_at(cluster.start);
             if cluster.tab {
                 continue;
             }

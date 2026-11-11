@@ -1893,7 +1893,7 @@ fn step() -> impl Strategy<Value = Step> {
         1 => (index(), index(), index()).prop_map(|(block, from, to)| Step::Erase { block, from, to }),
         2 => (index(), index(), index(), index(), 0u8..6)
             .prop_map(|(block, at, to_block, to, which)| Step::Key { block, at, to_block, to, which }),
-        2 => (index(), index(), index(), 0u8..7, any::<u8>())
+        2 => (index(), index(), index(), 0u8..9, any::<u8>())
             .prop_map(|(block, from, to, what, value)| Step::Look { block, from, to, what, value }),
         3 => (index(), 0u8..11, any::<u8>()).prop_map(|(block, what, value)| Step::Setting { block, what, value }),
         1 => (0u8..4).prop_map(Step::Pages),
@@ -1978,6 +1978,9 @@ impl World {
                         Args::new().with("value", word(["two", "amiri", "none"][value as usize % 3])),
                     ),
                     5 => (marks::SET_SIZE, Args::new().with("value", int(64 * (6 + value % 30)))),
+                    7 => (marks::SET_HIGHLIGHT, Args::new().with("value", int(value << 16 | 0x80))),
+                    8 if value % 2 == 0 => (marks::SET_LINK, Args::new()),
+                    8 => (marks::SET_LINK, Args::new().with("value", word("https://example.com/a"))),
                     _ => (marks::SET_COLOR, Args::new().with("value", int(value << 8 | 0xFF))),
                 };
                 self.try_run(name, &args).unwrap();
@@ -3084,4 +3087,100 @@ fn a_sheet_that_makes_no_sense_is_read_as_one_with_room_on_it() {
     let doc = doc.apply(&op).unwrap().0;
     let left = world.registry.layouts().geometry(&doc, Geometry { rtl: true, ..sheet(300, 300) });
     assert!(!left.rtl);
+}
+
+#[test]
+fn a_colour_behind_text_fills_its_line_and_a_link_is_blue_and_underlined() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["plain marked plain", "go to the site now"]);
+    let yellow = 0xFFEE_0080_i64;
+    world.pick(0, 6, 12);
+    world.run(marks::SET_HIGHLIGHT, &Args::new().with("value", int(yellow)));
+    world.pick(1, 6, 14);
+    world.run(marks::SET_LINK, &Args::new().with("value", word("https://example.com/terms")));
+    let pages = world.settle();
+    let geometry = world.pages.geometry();
+    let found = pieces(&pages[0], &geometry);
+    let list = paint(&pages[0], &geometry);
+    // The colour is drawn before the letters of its line, from the top of the line to its bottom, and
+    // as wide as the marked letters.
+    let fills: Vec<(usize, ed_display::Rect, Color)> = list
+        .items
+        .iter()
+        .enumerate()
+        .filter_map(|(at, item)| match item {
+            Item::Fill { rect, color } => Some((at, *rect, *color)),
+            Item::Glyphs { .. } => None,
+        })
+        .collect();
+    let (at, behind, color) = fills[0];
+    assert_eq!((at, color), (0, Color(yellow as u32)));
+    let row = &found[0].text.para.rows[0];
+    assert_eq!((behind.y, behind.height), (found[0].y, row.height));
+    let runs = glyph_runs(&list);
+    assert_eq!(runs[..3].iter().map(|run| run.3).collect::<Vec<_>>(), [6, 6, 6], "plain, marked, plain");
+    assert!(behind.x > found[0].x.plus(pt(20)) && behind.width > pt(25) && behind.width < pt(45));
+    // The link's letters are blue with a line under them of the same colour; the rest stays black.
+    let blue = Color(marks::LINK_COLOR);
+    let second: Vec<_> = runs[3..].iter().map(|run| (run.2, run.3)).collect();
+    assert_eq!(second, [(Color::BLACK, 6), (blue, 8), (Color::BLACK, 4)]);
+    assert_eq!(fills[1].2, blue);
+    assert!(fills[1].1.height < pt(2) && fills[1].1.y > found[1].y);
+    assert_eq!(fills.len(), 2);
+    // A colour of its own has the last word over the link's; taking the link away takes the line.
+    world.run(marks::SET_COLOR, &Args::new().with("value", int(0xAA00_00FF)));
+    let pages = world.settle();
+    let runs = glyph_runs(&paint(&pages[0], &geometry));
+    assert_eq!(runs[4].2, Color(0xAA00_00FF));
+    world.run(marks::SET_LINK, &Args::new());
+    world.run(marks::SET_COLOR, &Args::new());
+    world.pick(0, 6, 12);
+    world.run(marks::SET_HIGHLIGHT, &Args::new());
+    let pages = world.settle();
+    assert_eq!(rules(&paint(&pages[0], &geometry)).len(), 0);
+    assert_eq!(paint(&pages[0], &geometry).items.len(), 2, "one run of letters to a line again");
+}
+
+#[test]
+fn a_link_leads_only_where_an_address_can() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["a link"]);
+    world.pick(0, 2, 6);
+    let long = format!("https://example.com/{}", "a".repeat(2040));
+    for address in [
+        "javascript:alert(1)",
+        "JAVASCRIPT:alert(1)",
+        "data:text/html,x",
+        "example.com",
+        "/relative",
+        "https://",
+        "mailto:",
+        "https://exa mple.com",
+        "https://example.com/\n",
+        "",
+        long.as_str(),
+    ] {
+        let bad = world.try_run(marks::SET_LINK, &Args::new().with("value", word(address)));
+        assert_eq!(bad, Err(CommandError::BadArg(Arc::from("value"))), "{address}");
+    }
+    assert!(world.try_run(marks::SET_LINK, &Args::new().with("value", int(3))).is_err());
+    for address in ["http://example.com", "HTTPS://Example.com/a?b=c#d", "mailto:someone@example.com"] {
+        world.run(marks::SET_LINK, &Args::new().with("value", word(address)));
+    }
+    let bad = world.try_run(marks::SET_HIGHLIGHT, &Args::new().with("value", int(-1)));
+    assert_eq!(bad, Err(CommandError::BadArg(Arc::from("value"))));
+    let bad = world.try_run(marks::SET_HIGHLIGHT, &Args::new().with("value", int(1 << 32)));
+    assert_eq!(bad, Err(CommandError::BadArg(Arc::from("value"))));
+    // An address that got in some other way is not treated as a link: it has no look.
+    let key = ed_api::prop_key(&Name::new(marks::LINK), true);
+    let elems = world.doc().ids_between(world.block(0), 0, 6).unwrap();
+    let odd = Some(word("javascript:alert(1)"));
+    let doc = world.doc().apply(&Op::SetPropsOn { elems, changes: vec![(key, odd)] }).unwrap().0;
+    let mut pages = Paginator::new(Arc::clone(world.registry.layouts()), Policy::default(), sheet(260, 2000));
+    pages.set_resources(Resources::new().with(book()));
+    pages.update(&doc);
+    assert!(pages.run(usize::MAX));
+    let list = paint(&pages.pages()[0], &sheet(260, 2000));
+    assert_eq!(glyph_runs(&list).iter().map(|run| run.2).collect::<Vec<_>>(), [Color::BLACK]);
+    assert_eq!(rules(&list).len(), 0);
 }

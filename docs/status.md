@@ -140,6 +140,9 @@ Planted bugs in undo steps that grow (`tools/mutants/steps.py`, 16): all caught.
 14 of 18; two led to a sharper test and two showed checks that could not matter, of which one was
 removed and one, the clearing of what was undone, is kept as part of what the call promises.
 
+Planted bugs in links and the colour behind text (`tools/mutants/links.py`, 16): all caught in the first
+round.
+
 Measured in Chromium on this machine, 3,000 paragraphs on 273 pages, at two device pixels per pixel: a
 typed letter with the page drawn again takes about 3 ms; the first one after a jump to another part of
 the document about 60 ms; pasting all 3,000 paragraphs in one request takes 2 s before the first page
