@@ -449,6 +449,7 @@ proptest! {
         let mut server = Sequencer::new(base.clone(), policy).with_hash_every(3);
         let mut clients: Vec<Client> = (1..=3u64).map(|actor| Client::new(actor, &base)).collect();
         let mut refused = 0u32;
+        let mut first_refusal: Option<String> = None;
         let mut had_refusal = [false; 3];
         let mut purges = 0u32;
         let mut saved: Option<(u64, Vec<u8>)> = None;
@@ -492,11 +493,16 @@ proptest! {
                         if let CommitBody::Refused { reason, .. } = &commit.body {
                             // Two people merging overlapping cells at once is the one honest edit the
                             // server refuses; what was built on the refused edit then fails with it.
-                            let regions = txn.ops.iter().any(|op| matches!(op, Op::SetRegion { .. } | Op::Restore { .. }));
+                            let inner = |op: &Op| matches!(op, Op::SetRegion { .. } | Op::Restore { .. });
+                            let regions = txn.ops.iter().any(|op| match op {
+                                Op::Suggest { op, .. } => inner(op),
+                                plain => inner(plain),
+                            });
                             // After a purge, an edit made before it may name content that is gone.
                             let follows = *reason == Fail::Dependency && (had_refusal[step.client] || purges > 0);
                             if !regions && !follows {
                                 refused += 1;
+                                first_refusal.get_or_insert_with(|| format!("{:?} for {:?}\n{}", commit.body, txn.ops, state.dump()));
                             }
                             had_refusal[step.client] = true;
                             prop_assert!(Arc::ptr_eq(state.root(), server.state().root()), "a refusal changed the state");
@@ -528,7 +534,7 @@ proptest! {
             prop_assert_eq!(&client.session.replica().confirmed().dump(), &expected);
             prop_assert_eq!(client.session.replica().confirmed().state_hash(), server.state().state_hash());
         }
-        prop_assert!(strict || refused == 0, "an honest client was refused");
+        prop_assert!(strict || refused == 0, "an honest client was refused: {}", first_refusal.unwrap_or_default());
         // A snapshot taken on the way plus the commits after it is the same document.
         if let Some((seq, bytes)) = saved {
             let mut loaded = Document::from_snapshot(&bytes).map_err(|e| TestCaseError::fail(e.to_string()))?;
@@ -1405,4 +1411,61 @@ fn a_client_that_fell_behind_starts_again_from_a_snapshot_and_keeps_its_work() {
         Arc::new(AllowAll),
     );
     assert_eq!(late.view().state_hash(), server.state().state_hash());
+}
+
+#[test]
+fn undo_leaves_alone_what_someone_else_changed_since() {
+    let base = seeded();
+    let mut server = Sequencer::new(base.clone(), Arc::new(AllowAll));
+    let mut a = Client::new(1, &base);
+    let mut b = Client::new(2, &base);
+    let (first, second, root) = (id(P1.0, P1.1), id(P2.0, P2.1), id(0, 0));
+
+    // A changes the kind of a block and moves it; then B does both again.
+    let op = a.fresh(1);
+    let kind = a.session.edit(vec![Op::SetKind { op, node: first, kind: KindId(7) }]).unwrap();
+    let moved = a.session.edit(vec![Op::Move { node: first, pos: NodePos::After(second) }]).unwrap();
+    server.submit(&kind);
+    server.submit(&moved);
+    b.session.replica_mut().receive(server.log_since(0)).unwrap();
+    let op = b.fresh(1);
+    let theirs = b
+        .session
+        .edit(vec![
+            Op::SetKind { op, node: first, kind: KindId(8) },
+            Op::Move { node: first, pos: NodePos::FirstIn(root) },
+        ])
+        .unwrap();
+    server.submit(&theirs);
+    a.session.replica_mut().receive(server.log_since(0)).unwrap();
+    assert_eq!(text_of(a.view()), ["abcd", "efgh"]);
+
+    // Neither of A's steps is still what the document shows, so undoing them changes nothing.
+    assert!(a.session.undo().is_none(), "undo moved a block someone else had moved since");
+    assert!(a.session.undo().is_none(), "undo changed a kind someone else had set since");
+    assert_eq!(a.view().node(first).unwrap().kind(), KindId(8));
+    assert_eq!(text_of(a.view()), ["abcd", "efgh"]);
+
+    // B's own step is still current and is undone in full.
+    server.submit(&b.session.undo().unwrap());
+    assert_eq!(server.state().node(first).unwrap().kind(), KindId(7));
+    assert_eq!(text_of(server.state()), ["efgh", "abcd"]);
+}
+
+#[test]
+fn a_proposal_withdrawn_directly_comes_back_on_undo() {
+    let base = seeded();
+    let mut client = Client::new(1, &base);
+    let (suggestion, _) = client.session.open_suggestion(None).unwrap();
+    let mut elems = IdRangeSet::new();
+    elems.insert(IdRange { actor: ActorId::new(0), start: 10, end: 12 });
+    let op = client.fresh(1);
+    client.session.suggest(suggestion, vec![Op::Delete { op, elems: elems.clone() }]).unwrap();
+    let what = Proposed::Delete(elems);
+    client.session.edit(vec![Op::Retract { id: suggestion, what: what.clone() }]).unwrap();
+    assert_eq!(client.view().suggestion(suggestion).unwrap().proposed, []);
+    client.session.undo().unwrap();
+    assert_eq!(client.view().suggestion(suggestion).unwrap().proposed, [what]);
+    client.session.redo().unwrap();
+    assert_eq!(client.view().suggestion(suggestion).unwrap().proposed, []);
 }
