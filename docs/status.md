@@ -37,6 +37,13 @@ Updated 2026-11-11 (fourth pass). Stage numbers are those of the methodology.
 | §3.7 termination | built as rules: the first node on a page is placed whatever it says; a node that does not fit and does not say so is moved on; a layout that asks for more pages than the document has nodes and characters is cut off (`Paginator::gave_up`) | `a_box_taller_than_a_page_is_placed_and_layout_ends`, `a_layout_that_ignores_the_room_it_has_is_moved_to_the_next_page`, `a_layout_that_never_finishes_cannot_keep_the_pages_going` |
 | §3.8 page-number fields, §3.9 sections, headers, columns, §3.10 real tables, footnotes, floats, §3.11 real lines, §3.12 stored pagination record, §3.13 versioned policy in the document | not built; `Policy` exists as a value with a version | — |
 
+Planted bugs in layout (`tools/mutants/layout.py`, 32): 30 caught. Two cannot be caught today and are kept
+in the list: a page records that it looked at a table's last cell rather than at the table (the same thing
+while a change inside a table is reported as a change of the whole table), and the guard that keeps the
+shared front and back of two versions from overlapping (a node is in a list once, so they cannot). The
+first round caught 20 of 29; the nine that got through led to eleven new tests, to the exact comparison of
+versions, to the page limit and to the removal of two checks that could not fail.
+
 ## Stage 2 — text
 
 | Part of study file 03 | State | Proved by |
@@ -47,6 +54,12 @@ Updated 2026-11-11 (fourth pass). Stage numbers are those of the methodology.
 | §3.3.3 kashida | not built; the shaper's tatweel-safe mark is kept per cluster | — |
 | §3.3.4 caret, selection, hit testing | built: caret place and click, both sides of an offset, inside ligatures. Missing: movement by keys, selection rectangles | `a_click_and_a_caret_agree` |
 | §3.4 determinism | whole-number measures by one rounding rule; fonts by digest; the same glyphs, places and line ends natively and in 32-bit wasm | `shaping_of_a_fixed_text_has_not_changed`, run both ways (`cargo xtask wasm-test`) |
+
+Planted bugs in text (`tools/mutants/text.py`, 29): 27 caught. The two that got through change nothing
+with these fonts or at all: taking the other of a font's two sets of line measures (equal in both test
+fonts), and turning the levels of a line in the opposite order (the turns do not depend on their order).
+The long random run (100,000 texts) found what the short one did not: a click on the right edge of a
+cluster one unit wide.
 
 Not yet joined: no plugin feeds a document's text to `ed-text`; the layout tests still measure text by a
 made-up rule.

@@ -2,7 +2,8 @@
 
 Usage: python3 tools/mutants/run.py tools/mutants/<part>.py
 Run it on a copy of the tree (MUT_ROOT=/path/to/copy): a bug is planted by editing a source file in place.
-A test run that does not end within MUT_LIMIT seconds (240) counts as caught.
+A test run that does not end within MUT_LIMIT seconds (240) counts as caught. Some planted bugs make
+the code loop and fill memory: run under a limit, for example `ulimit -v 6000000`.
 The lists are kept in step with the code by hand: a bug whose place in the code is gone is reported as SKIP."""
 import subprocess, sys, os, signal
 ROOT=os.environ.get('MUT_ROOT', os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
