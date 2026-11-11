@@ -157,7 +157,7 @@ export function reply(bytes) {
     };
 }
 
-/** What a toolbar shows (`Session::look`): `{canUndo, canRedo, props, mixed, attrs}`. */
+/** What a toolbar shows (`Session::look`): `{canUndo, canRedo, kind, props, mixed, attrs}`. */
 export function look(bytes) {
     const all = words(bytes);
     let at = 1;
@@ -191,12 +191,13 @@ export function look(bytes) {
         }
         return found;
     };
+    const kind = text();
     const props = pairs();
     const mixed = [];
     for (let n = all[at++]; n > 0; n -= 1) {
         mixed.push(text());
     }
-    return { canUndo: (all[0] & 1) !== 0, canRedo: (all[0] & 2) !== 0, props, mixed, attrs: pairs() };
+    return { canUndo: (all[0] & 1) !== 0, canRedo: (all[0] & 2) !== 0, kind, props, mixed, attrs: pairs() };
 }
 
 function hex(all, at) {

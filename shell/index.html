@@ -54,6 +54,9 @@
     </head>
     <body>
         <div id="bar">
+            <button data-run="set-heading" data-level="1">عنوان رئيسي</button>
+            <button data-run="set-heading" data-level="2">عنوان فرعي</button>
+            <button data-run="set-heading" data-level="0">نص عادي</button>
             <button data-run="toggle-bold">خط عريض</button>
             <button data-run="toggle-italic">خط مائل</button>
             <button data-run="toggle-underline">خط تحت النص</button>
@@ -94,9 +97,11 @@
                 status.textContent = `عدد الصفحات: ${pages}`;
                 const look = view.look();
                 for (const button of document.querySelectorAll('#bar button')) {
-                    const { run, value, int } = button.dataset;
+                    const { run, value, int, level } = button.dataset;
                     let on = false;
-                    if (marks[run]) {
+                    if (run === 'set-heading') {
+                        on = (look.attrs.level ?? 0) === Number(level);
+                    } else if (marks[run]) {
                         on = look.props[marks[run]] === true;
                     } else if (attrs[run]) {
                         on = look.attrs[attrs[run]] === value;
@@ -119,8 +124,8 @@
                     } else if (button.id === 'redo') {
                         view.redo();
                     } else {
-                        const { run, value, int } = button.dataset;
-                        view.run(run, value ? { value } : int ? { value: Number(int) } : {});
+                        const { run, value, int, level } = button.dataset;
+                        view.run(run, level ? { level: Number(level) } : value ? { value } : int ? { value: Number(int) } : {});
                     }
                     view.focus();
                 });

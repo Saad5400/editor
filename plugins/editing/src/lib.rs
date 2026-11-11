@@ -188,6 +188,29 @@ fn delete_forward(tx: &mut Tx<'_>) -> Result<Applied, CommandError> {
     Ok(Applied::Yes)
 }
 
+/// An empty block split off the end of `from` becomes the kind that follows `from`'s kind, if its plugin
+/// named one, and lets go of the attributes that kind may not carry.
+fn follow(tx: &mut Tx<'_>, from: NodeId, new: NodeId) -> Result<(), CommandError> {
+    let kind = tx.doc().node(from).map(|node| node.kind());
+    let Some(next) = kind.and_then(|kind| tx.schema().follower(kind)) else {
+        return Ok(());
+    };
+    tx.set_kind(new, next)?;
+    let Some(node) = tx.doc().node(new) else {
+        return Ok(());
+    };
+    let schema = tx.schema();
+    let gone: Vec<_> = node
+        .attrs()
+        .filter(|(key, value, _)| value.is_some_and(|value| !schema.admits_attr(next, *key, value)))
+        .map(|(key, ..)| key)
+        .collect();
+    for key in gone {
+        tx.set_attr(new, key, None)?;
+    }
+    Ok(())
+}
+
 impl Plugin for Editing {
     fn id(&self) -> Name {
         Name::new(ID)
@@ -214,6 +237,7 @@ impl Plugin for Editing {
             let new = tx.split(node, at)?;
             tx.place_caret(new, 0)?;
             if tx.doc().text_len(new) == Some(0) {
+                follow(tx, node, new)?;
                 tx.carry(look.iter().map(|(key, value)| (key, Some(value.clone()))).collect());
             }
             Ok(Applied::Yes)

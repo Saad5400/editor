@@ -282,6 +282,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ed-plugin-heading"
+version = "0.0.0"
+dependencies = [
+ "ed-api",
+ "ed-plugin-paragraph",
+]
+
+[[package]]
 name = "ed-plugin-marks"
 version = "0.0.0"
 dependencies = [
@@ -307,6 +315,7 @@ dependencies = [
  "ed-model",
  "ed-plugin-document",
  "ed-plugin-editing",
+ "ed-plugin-heading",
  "ed-plugin-marks",
  "ed-plugin-paragraph",
  "ed-testkit",

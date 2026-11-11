@@ -23,7 +23,7 @@ use ed_display::{Color, Item, List};
 use ed_engine::{Editor, Motion, Ran, Replica, View};
 use ed_layout::{Fragment, Geometry, Hit, Page, Paginator, Policy, Resources, Step as Go, paint};
 use ed_model::{AllowAll, AttrValue, Document, Fail, NodeId, NodePos, Op, Shape, Side};
-use ed_product_clm::{document, editing, marks, paragraph, plugins};
+use ed_product_clm::{document, editing, heading, marks, paragraph, plugins};
 use ed_testkit::{Toy, text_blocks};
 use ed_text::{Base, Break, Font, Span, Style, next_line, shape};
 use proptest::prelude::*;
@@ -94,6 +94,8 @@ const RAW_SIZE: &str = "test-raw-size";
 const NOTE: &str = "test-note";
 const TYPING: &str = "test-typing";
 const NOTHING: &str = "test-nothing";
+const QUOTE: &str = "test-quote";
+const ODD: &str = "test-odd";
 
 fn block_at(doc: &Document, args: &Args) -> Result<NodeId, CommandError> {
     let index = usize::try_from(args.int("block")?).map_err(|_| Fail::Invalid)?;
@@ -150,6 +152,22 @@ fn tools() -> Arc<dyn Plugin> {
             Ok(Applied::Yes)
         })?;
         r.command(&Name::new(NOTHING), |_, _| Ok(Applied::Yes))?;
+        // Another kind of text block, and a command that makes the caret's block one.
+        let quote = Name::new(QUOTE);
+        let groups = vec![Name::new(paragraph::BLOCK), Name::new(paragraph::TEXT_BLOCK)];
+        r.node(ed_api::NodeSpec { name: quote.clone(), content: ed_api::Content::Text, groups })?;
+        r.text_layout(&quote, ed_api::inline::TextStyle::default(), ed_api::inline::BlockStyle::default())?;
+        r.command(&quote, |tx, _| {
+            let (block, _) = tx.head().ok_or(Fail::Invalid)?;
+            tx.set_kind(block, kind_id(&Name::new(QUOTE)))?;
+            Ok(Applied::Yes)
+        })?;
+        // An attribute no plugin registered, as a document from a newer build would have.
+        r.command(&Name::new(ODD), |tx, _| {
+            let (block, _) = tx.head().ok_or(Fail::Invalid)?;
+            tx.set_attr(block, attr_key(&Name::new(ODD)), Some(AttrValue::Int(7)))?;
+            Ok(Applied::Yes)
+        })?;
         // Lets go of what is picked if the transaction says there is a place to type at.
         r.command(&Name::new(TYPING), |tx, _| {
             if tx.typing().is_none() {
@@ -407,7 +425,7 @@ const MIXED: &str = "يلتزم الطرف الثاني (Second Party) بسدا�
 fn the_set_of_plugins_builds() {
     let registry = Registry::build(&plugins()).unwrap();
     let names: Vec<&str> = registry.plugins().iter().map(Name::as_str).collect();
-    assert_eq!(names, [paragraph::ID, document::ID, marks::ID, editing::ID]);
+    assert_eq!(names, [paragraph::ID, document::ID, heading::ID, marks::ID, editing::ID]);
 }
 
 #[test]
@@ -1859,7 +1877,7 @@ fn step() -> impl Strategy<Value = Step> {
             .prop_map(|(block, at, to_block, to, which)| Step::Key { block, at, to_block, to, which }),
         2 => (index(), index(), index(), 0u8..7, any::<u8>())
             .prop_map(|(block, from, to, what, value)| Step::Look { block, from, to, what, value }),
-        2 => (index(), 0u8..6, any::<u8>()).prop_map(|(block, what, value)| Step::Setting { block, what, value }),
+        2 => (index(), 0u8..7, any::<u8>()).prop_map(|(block, what, value)| Step::Setting { block, what, value }),
         1 => (0u8..4).prop_map(Step::Pages),
     ]
 }
@@ -1958,6 +1976,7 @@ impl World {
                         (paragraph::SET_LINE_HEIGHT, Args::new().with("percent", int(60 + value)))
                     }
                     4 => (paragraph::SET_LINE_HEIGHT, Args::new().with("exact", int(64 * (4 + value % 40)))),
+                    5 => (heading::SET_HEADING, Args::new().with("level", int(value % 7))),
                     _ => {
                         let name = [paragraph::KEEP_NEXT, paragraph::KEEP_LINES, paragraph::PAGE_BREAK];
                         (paragraph::SET_KEEP, Args::new().with(name[value as usize % 3], flag))
@@ -2024,4 +2043,148 @@ fn the_look_said_for_a_place_is_the_look_text_typed_there_gets() {
     assert_eq!(world.doc().inherited_at(world.block(1), 0).map(|props| props.is_empty()), Some(true));
     assert_eq!(world.doc().inherited_at(world.block(1), 1), None);
     assert_eq!(world.doc().inherited_at(world.doc().root().id(), 0), None);
+}
+
+#[test]
+fn a_title_is_larger_stands_apart_and_stays_with_its_text() {
+    let mut world = World::new(sheet(260, 20 + 7 * 16));
+    world.write(&[LATIN, "Title", LATIN]);
+    let geometry = world.pages.geometry();
+    let title = world.block(1);
+    let piece_of = |pages: &[Page]| {
+        let found = pages.iter().enumerate().find_map(|(number, page)| {
+            let pieces = pieces(page, &geometry);
+            let piece = pieces.iter().find(|piece| piece.node == title)?;
+            Some((number, piece.fragment.size.block))
+        });
+        found.unwrap()
+    };
+    world.caret(0, 0);
+    world.run(paragraph::SET_SPACING, &Args::new().with(paragraph::SPACE_AFTER, int(i64::from(pt(12).0))));
+    let (page, plain) = piece_of(&world.settle());
+    assert_eq!(page, 0, "as a paragraph it ends the first page");
+    world.caret(1, 0);
+    world.run(heading::SET_HEADING, &Args::new().with("level", int(3)));
+    let (page, height) = piece_of(&world.settle());
+    assert_eq!(page, 1, "a title goes with the text after it");
+    assert!(height > plain, "{height:?} {plain:?}");
+    // With room for both: the title stands the larger of the two spaces below the text before it.
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["text", "Title", "text"]);
+    let tops = |world: &mut World| -> Vec<Au> {
+        let pages = world.settle();
+        pieces(&pages[0], &geometry).iter().map(|piece| piece.y).collect()
+    };
+    let before = tops(&mut world);
+    world.caret(1, 0);
+    world.run(heading::SET_HEADING, &Args::new().with("level", int(6)));
+    let after = tops(&mut world);
+    assert_eq!(after[1], before[1].plus(pt(12)), "twelve points above a title");
+    let grown = after[2].minus(after[1]).minus(before[2].minus(before[1]));
+    assert!(grown >= pt(6), "six points below it, and a bold line is no shorter: {grown:?}");
+    // A level outside the six, however it got there, is laid out as the nearest one.
+    let height_at = |world: &World, value: Option<i64>| {
+        let mut doc = world.doc().clone();
+        if let Some(value) = value {
+            let key = attr_key(&Name::new(heading::LEVEL));
+            let op = Op::SetAttr { op: id(7, 900), node: world.block(1), key, value: Some(int(value)) };
+            doc = doc.apply(&op).unwrap().0;
+        }
+        let mut pages = Paginator::new(Arc::clone(world.registry.layouts()), Policy::default(), geometry);
+        pages.set_resources(Resources::new().with(book()));
+        pages.update(&doc);
+        assert!(pages.run(usize::MAX));
+        pieces(&pages.pages()[0], &geometry)[1].fragment.size.block
+    };
+    let sixth = height_at(&world, None);
+    world.run(heading::SET_HEADING, &Args::new().with("level", int(1)));
+    let first = height_at(&world, None);
+    assert!(first > sixth);
+    assert_eq!(height_at(&world, Some(-3)), first);
+    assert_eq!(height_at(&world, Some(i64::MIN)), first);
+    assert_eq!(height_at(&world, Some(99)), sixth);
+}
+
+#[test]
+fn only_a_paragraph_or_a_title_becomes_the_other() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["one"]);
+    let bad = world.try_run(heading::SET_HEADING, &Args::new().with("level", word("one")));
+    assert_eq!(bad, Err(CommandError::BadArg(Arc::from("level"))));
+    assert_eq!(world.try_run(heading::SET_HEADING, &Args::new()).map(|_| ()), Ok(()), "already a paragraph");
+    world.run(heading::SET_HEADING, &Args::new().with("level", int(6)));
+    let node = world.doc().node(world.block(0)).unwrap();
+    assert_eq!(node.kind(), kind_id(&Name::new(heading::NODE)));
+    // A title cannot become a kind that may not carry a level; a paragraph can.
+    assert!(matches!(world.try_run(QUOTE, &Args::new()), Err(CommandError::Schema(_))));
+    world.run(heading::SET_HEADING, &Args::new());
+    // A block of another kind is left as it is.
+    world.run(QUOTE, &Args::new());
+    let first = Args::new().with("level", int(1));
+    assert_eq!(world.try_run(heading::SET_HEADING, &first), Ok(Ran::NotApplicable));
+    assert_eq!(world.try_run(heading::SET_HEADING, &Args::new()), Ok(Ran::NotApplicable));
+    world.run(DROP, &Args::new());
+    assert_eq!(world.try_run(heading::SET_HEADING, &first), Ok(Ran::NotApplicable));
+}
+
+#[test]
+fn a_title_is_set_in_the_bold_font_of_its_family() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["Title"]);
+    world.pick(0, 0, 5);
+    world.run(marks::SET_FONT, &Args::new().with("value", word("two")));
+    let (latin, arabic) = files();
+    let font_of = |world: &mut World| {
+        let pages = world.settle();
+        glyph_runs(&paint(&pages[0], &world.pages.geometry()))[0].0
+    };
+    // The family's plain font is the Latin file and its bold one the Arabic file.
+    assert_eq!(font_of(&mut world), latin.digest());
+    world.run(heading::SET_HEADING, &Args::new().with("level", int(2)));
+    assert_eq!(font_of(&mut world), arabic.digest());
+    world.run(heading::SET_HEADING, &Args::new());
+    assert_eq!(font_of(&mut world), latin.digest());
+}
+
+#[test]
+fn the_paragraph_after_a_title_keeps_what_a_paragraph_may_carry() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["Title"]);
+    world.run(heading::SET_HEADING, &Args::new().with("level", int(2)));
+    world.run(paragraph::SET_ALIGN, &Args::new().with("value", word("center")));
+    world.run(ODD, &Args::new());
+    world.caret(0, 5);
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    let node = world.doc().node(world.block(1)).unwrap();
+    assert_eq!(node.kind(), kind_id(&Name::new(paragraph::NODE)));
+    let mut names: Vec<_> =
+        node.attrs().filter(|(_, value, _)| value.is_some()).map(|(key, ..)| key).collect();
+    names.sort();
+    let mut expected = vec![attr_key(&Name::new(paragraph::ALIGN)), attr_key(&Name::new(ODD))];
+    expected.sort();
+    assert_eq!(names, expected, "the alignment and the unknown attribute stay; the level goes");
+    world.settle();
+}
+
+#[test]
+fn the_kind_that_follows_a_kind_is_one_somebody_registered_and_the_first_word_stands() {
+    let nowhere = Toy::plugin(&Name::new("test-nowhere"), &[], &[], |r| {
+        r.followed_by(&Name::new(paragraph::NODE), &Name::new("test-no-such-kind"));
+        Ok(())
+    });
+    let mut all = plugins();
+    all.push(nowhere);
+    assert!(matches!(Registry::build(&all), Err(ed_api::RegisterError::Unresolved { .. })));
+    let second = Toy::plugin(&Name::new("test-second"), &[], &[], |r| {
+        r.followed_by(&Name::new(heading::NODE), &Name::new(heading::NODE));
+        r.followed_by(&Name::new(paragraph::NODE), &Name::new(heading::NODE));
+        Ok(())
+    });
+    let mut all = plugins();
+    all.push(second);
+    let registry = Registry::build(&all).unwrap();
+    let (title, plain) = (kind_id(&Name::new(heading::NODE)), kind_id(&Name::new(paragraph::NODE)));
+    assert_eq!(registry.schema().follower(title), Some(plain));
+    assert_eq!(registry.schema().follower(plain), Some(title));
+    assert_eq!(registry.schema().follower(kind_id(&Name::new(document::NODE))), None);
 }

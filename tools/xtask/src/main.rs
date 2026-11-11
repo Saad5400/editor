@@ -21,9 +21,17 @@ const LAYERS: &[(&str, &[&str], &[&str])] = &[
     ("ed-plugin-document", &["ed-api", "ed-plugin-paragraph"], &[]),
     ("ed-plugin-marks", &["ed-api"], &[]),
     ("ed-plugin-editing", &["ed-api"], &[]),
+    ("ed-plugin-heading", &["ed-api", "ed-plugin-paragraph"], &[]),
     (
         "ed-product-clm",
-        &["ed-api", "ed-plugin-document", "ed-plugin-editing", "ed-plugin-marks", "ed-plugin-paragraph"],
+        &[
+            "ed-api",
+            "ed-plugin-document",
+            "ed-plugin-editing",
+            "ed-plugin-heading",
+            "ed-plugin-marks",
+            "ed-plugin-paragraph",
+        ],
         &[],
     ),
     ("ed-clm-wasm", &["ed-bind-wasm", "ed-product-clm"], &["wasm-bindgen"]),

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["bindings/wasm", "crates/api", "crates/base", "crates/display", "crates/engine", "crates/inline", "crates/layout", "crates/model", "crates/sync", "crates/text", "plugins/document", "plugins/editing", "plugins/marks", "plugins/paragraph", "products/clm", "products/clm/wasm-editor", "tools/testkit", "tools/xtask"]
+members = ["bindings/wasm", "crates/api", "crates/base", "crates/display", "crates/engine", "crates/inline", "crates/layout", "crates/model", "crates/sync", "crates/text", "plugins/document", "plugins/editing", "plugins/heading", "plugins/marks", "plugins/paragraph", "products/clm", "products/clm/wasm-editor", "tools/testkit", "tools/xtask"]
 
 [workspace.package]
 version = "0.0.0"
@@ -23,6 +23,7 @@ ed-testkit = { path = "tools/testkit" }
 ed-text = { path = "crates/text" }
 ed-plugin-document = { path = "plugins/document" }
 ed-plugin-editing = { path = "plugins/editing" }
+ed-plugin-heading = { path = "plugins/heading" }
 ed-plugin-marks = { path = "plugins/marks" }
 ed-plugin-paragraph = { path = "plugins/paragraph" }
 ed-product-clm = { path = "products/clm" }

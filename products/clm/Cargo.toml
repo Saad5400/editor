@@ -10,6 +10,7 @@ license.workspace = true
 ed-api.workspace = true
 ed-plugin-document.workspace = true
 ed-plugin-editing.workspace = true
+ed-plugin-heading.workspace = true
 ed-plugin-marks.workspace = true
 ed-plugin-paragraph.workspace = true
 

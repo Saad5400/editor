@@ -81,6 +81,7 @@ struct Build {
     props: BTreeMap<u32, (Name, PropSpec)>,
     ranges: BTreeMap<RangeKind, (Name, Name)>,
     root: Option<(Name, Name)>,
+    followers: Vec<(Name, Name, Name)>,
     commands: BTreeMap<Name, (Name, Arc<CommandFn>)>,
     filters: Vec<Hook<FilterFn>>,
     normalisers: Vec<Hook<NormaliseFn>>,
@@ -140,6 +141,12 @@ impl Registrar<'_> {
         clash("node", existing, &self.plugin, &spec.name)?;
         self.build.nodes.insert(kind, (self.plugin.clone(), spec));
         Ok(kind)
+    }
+
+    /// A new block made by splitting off the empty end of a block of kind `name` is of kind `next`: the
+    /// paragraph after a title.
+    pub fn followed_by(&mut self, name: &Name, next: &Name) {
+        self.build.followers.push((self.plugin.clone(), name.clone(), next.clone()));
     }
 
     /// Declare the kind of the document's root node. One plugin does this.
@@ -382,6 +389,14 @@ impl Build {
                 return Err(RegisterError::Unresolved { plugin: owner.clone(), name: name.clone() });
             }
             schema.root = Some(kind);
+        }
+        for (owner, name, next) in &self.followers {
+            for name in [name, next] {
+                if !self.nodes.contains_key(&kind_id(name)) {
+                    return Err(RegisterError::Unresolved { plugin: owner.clone(), name: name.clone() });
+                }
+            }
+            schema.followers.entry(kind_id(name)).or_insert_with(|| kind_id(next));
         }
         for (key, (owner, spec)) in &self.attrs {
             let on = self.scope(owner, &spec.on)?;

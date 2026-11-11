@@ -157,6 +157,7 @@ pub struct Schema {
     pub(crate) attrs: BTreeMap<AttrKey, ValueRule>,
     pub(crate) props: BTreeMap<PropKey, ValueRule>,
     pub(crate) ranges: BTreeMap<RangeKind, (Name, Name)>,
+    pub(crate) followers: BTreeMap<KindId, KindId>,
 }
 
 fn same_shape(shape: Shape, body: &Body) -> bool {
@@ -174,6 +175,17 @@ fn same_shape(shape: Shape, body: &Body) -> bool {
 impl Schema {
     pub fn root(&self) -> Option<KindId> {
         self.root
+    }
+
+    /// The kind of an empty block split off the end of a block of `kind`, when it is not `kind` itself.
+    pub fn follower(&self, kind: KindId) -> Option<KindId> {
+        self.followers.get(&kind).copied()
+    }
+
+    /// Whether a node of `kind` may carry this value of an attribute. One nobody registered may be
+    /// anywhere.
+    pub fn admits_attr(&self, kind: KindId, key: AttrKey, value: &AttrValue) -> bool {
+        self.attrs.get(&key).is_none_or(|rule| rule.admits(kind, value))
     }
 
     pub fn knows(&self, kind: KindId) -> bool {

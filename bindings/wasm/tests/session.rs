@@ -20,7 +20,7 @@ use ed_bind_wasm::{DOC_CHANGED, NOWHERE, PAGES_COMPLETE, SELECTION_CHANGED, Sess
 use ed_engine::{CARET, PICKED};
 use ed_model::AttrValue;
 use ed_model::{AllowAll, Commit, Txn};
-use ed_product_clm::{blank, editing, marks, paragraph, plugins};
+use ed_product_clm::{blank, editing, heading, marks, paragraph, plugins};
 use ed_sync::Sequencer;
 use ed_testkit::text_blocks;
 
@@ -578,6 +578,7 @@ fn a_command_that_only_changes_what_is_picked_says_so_and_a_caret_can_be_nowhere
 #[derive(PartialEq, Eq, Debug, Default)]
 struct Shown {
     flags: u32,
+    kind: String,
     props: Vec<(String, String)>,
     mixed: Vec<String>,
     attrs: Vec<(String, String)>,
@@ -613,6 +614,7 @@ fn look(session: &Session) -> Shown {
         *at += 1;
         (0..count).map(|_| (text(at), value(at))).collect::<Vec<_>>()
     };
+    let kind = text(&mut at);
     let mut props = pairs(&mut at);
     props.sort();
     let count = all[at];
@@ -620,7 +622,7 @@ fn look(session: &Session) -> Shown {
     let mixed = (0..count).map(|_| text(&mut at)).collect();
     let attrs = pairs(&mut at);
     assert_eq!(at, all.len());
-    Shown { flags: all[0], props, mixed, attrs }
+    Shown { flags: all[0], kind, props, mixed, attrs }
 }
 
 fn pair(name: &str, value: &str) -> (String, String) {
@@ -630,13 +632,19 @@ fn pair(name: &str, value: &str) -> (String, String) {
 #[test]
 fn a_look_chosen_with_nothing_picked_shows_in_the_next_text_typed() {
     let mut session = open(7);
-    assert_eq!(look(&session), Shown::default());
+    assert_eq!(look(&session), Shown { kind: "paragraph".to_owned(), ..Shown::default() });
     let bold = || Request::default().run(marks::TOGGLE_BOLD, &[]);
     let chosen = send(&mut session, bold());
     assert_eq!((chosen.results, chosen.flags & DOC_CHANGED), (vec![Ok(1)], 0), "nothing is written yet");
     assert_eq!(look(&session).props, [pair("bold", "true")]);
     send(&mut session, Request::default().typed("ab"));
-    assert_eq!(look(&session), Shown { flags: 1, props: vec![pair("bold", "true")], ..Shown::default() });
+    let typed = Shown {
+        flags: 1,
+        kind: "paragraph".to_owned(),
+        props: vec![pair("bold", "true")],
+        ..Shown::default()
+    };
+    assert_eq!(look(&session), typed);
     // Chosen again it is let go of, and the next letter is plain although it follows bold ones.
     send(&mut session, bold());
     assert_eq!(look(&session).props, []);
@@ -808,4 +816,40 @@ fn a_block_split_off_with_text_in_it_looks_like_that_text() {
     assert_eq!(look(&session).props, [], "before the plain letters of the new block");
     send(&mut session, Request::default().typed("x").press(LEFT, true));
     assert_eq!((session.picked_text(), look(&session).props), ("x".to_owned(), vec![]));
+}
+
+#[test]
+fn a_title_is_set_larger_and_the_block_after_it_is_a_paragraph_again() {
+    let mut session = open(7);
+    let level = |level: i64| [("level", Arg::Int(level))];
+    send(&mut session, Request::default().typed("Title"));
+    let plain = send(&mut session, Request::default()).caret.1[3];
+    let made = send(&mut session, Request::default().run(heading::SET_HEADING, &level(1)));
+    assert_eq!(made.results, [Ok(2)]);
+    let shown = look(&session);
+    assert_eq!((shown.kind.as_str(), shown.attrs), ("heading", vec![pair("level", "1")]));
+    assert!(made.caret.1[3] > plain * 3 / 2, "a taller caret: {} then {}", plain, made.caret.1[3]);
+    // A smaller title is smaller; a level there is not is refused.
+    let second = send(&mut session, Request::default().run(heading::SET_HEADING, &level(2)));
+    assert!(second.caret.1[3] < made.caret.1[3] && second.caret.1[3] > plain);
+    assert!(send(&mut session, Request::default().run(heading::SET_HEADING, &level(7))).results[0].is_err());
+    // A new block at the end of a title is a paragraph without the title's level, in the plain look.
+    let next = send(&mut session, Request::default().run(editing::SPLIT_BLOCK, &[]).typed("text"));
+    let shown = look(&session);
+    assert_eq!((shown.kind.as_str(), shown.attrs, shown.props), ("paragraph", vec![], vec![]));
+    assert_eq!(next.caret.1[3], plain);
+    // Split in the middle, both halves stay titles.
+    let middle = Request::default().press(DOC_START, false).press(RIGHT, false).press(RIGHT, false);
+    send(&mut session, middle.run(editing::SPLIT_BLOCK, &[]));
+    assert_eq!(texts(&session), ["Ti", "tle", "text"]);
+    assert_eq!(look(&session).kind, "heading");
+    send(&mut session, Request::default().press(DOC_START, false));
+    assert_eq!(look(&session).kind, "heading");
+    // Back to a paragraph: the level goes with the kind, and undo brings both back.
+    assert_eq!(send(&mut session, Request::default().run(heading::SET_HEADING, &[])).results, [Ok(2)]);
+    let shown = look(&session);
+    assert_eq!((shown.kind.as_str(), shown.attrs), ("paragraph", vec![]));
+    send(&mut session, Request::default().word(4));
+    let shown = look(&session);
+    assert_eq!((shown.kind.as_str(), shown.attrs), ("heading", vec![pair("level", "2")]));
 }

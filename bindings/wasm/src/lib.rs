@@ -374,8 +374,9 @@ impl Session {
         out.0
     }
 
-    /// What a toolbar shows: a word of flags (1 there is something to undo, 2 something to redo), then
-    /// three lists, each a count and its entries. The properties all the picked text shares, or the next
+    /// What a toolbar shows: a word of flags (1 there is something to undo, 2 something to redo), the
+    /// name of the kind of the caret's block (empty with no caret), then three lists, each a count and
+    /// its entries. The properties all the picked text shares, or the next
     /// text typed would get: name, type, value, as the arguments of a command are written. The names of
     /// properties only part of the picked text has. The attributes of the caret's block: name, type,
     /// value.
@@ -405,6 +406,8 @@ impl Session {
         let mut out = Out::default();
         let history = editor.session();
         out.word(u32::from(history.can_undo()) | u32::from(history.can_redo()) << 1);
+        let kind = look.kind.and_then(|kind| schema.name_of(kind));
+        out.bytes(kind.map_or("", Name::as_str).as_bytes());
         let props: Vec<_> =
             look.props.iter().filter_map(|(key, value)| Some((schema.prop(*key)?.0, value))).collect();
         out.count(props.len());

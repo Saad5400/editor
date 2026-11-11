@@ -176,6 +176,15 @@ def main():
         page.keyboard.press('ArrowRight')
         page.keyboard.press('ArrowRight')
         check('the button goes dark over plain text again', not lit())
+        # A title: the first block set as one is drawn taller, and its button is lit.
+        page.keyboard.press('Control+Home')
+        plain = ink(0)
+        page.click('button[data-level="1"]')
+        title = ink(0)
+        check('a title pushes the text below it down', title['bottom'] > plain['bottom'] + 10, (plain, title))
+        check('the button of the title is lit', page.evaluate(
+            "document.querySelector('button[data-level=\"1\"]').classList.contains('on')"))
+        check('the look says it is a title', page.evaluate('window.editor.look().kind') == 'heading')
         check('the browser reported no errors', not errors, errors)
         browser.close()
     print(f'web-test: {checks} checks passed in a browser')

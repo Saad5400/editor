@@ -8,7 +8,7 @@ use ed_api::display::{Color, Item, List, Rect};
 use ed_api::{Args, CommandError, Name, Selection};
 use ed_base::{Affinity, Au};
 use ed_layout::{Hit, Paginator, Step, Stepped};
-use ed_model::{Anchor, AttrKey, AttrValue, Body, Document, Node, NodeId, PropKey, Props, Side};
+use ed_model::{Anchor, AttrKey, AttrValue, Body, Document, KindId, Node, NodeId, PropKey, Props, Side};
 
 use crate::editor::{Editor, Ran};
 
@@ -44,7 +44,8 @@ pub struct Look {
     pub props: BTreeMap<PropKey, AttrValue>,
     /// Properties only some of the picked text has, or has with different values.
     pub mixed: BTreeSet<PropKey>,
-    /// The attributes of the block the moving end is in.
+    /// The kind of the block the moving end is in, and its attributes.
+    pub kind: Option<KindId>,
     pub attrs: BTreeMap<AttrKey, AttrValue>,
 }
 
@@ -384,6 +385,7 @@ impl View {
         };
         let doc = self.editor.view();
         if let Some(node) = doc.node(head.node) {
+            look.kind = Some(node.kind());
             look.attrs = node.attrs().filter_map(|(key, value, _)| Some((key, value?.clone()))).collect();
         }
         let (first, last) = if self.order(head, kept).is_le() { (head, kept) } else { (kept, head) };
