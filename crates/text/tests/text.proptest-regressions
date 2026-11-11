@@ -1,0 +1,10 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 22784eff9693fa4273ecc9d9f4c12d3b80dd2b758398f2188e3e0b0357952080 # shrinks to text = "ب\u{2028}\u{200c}ب", base = Ltr, room = 15
+cc 28c8eabeb32f8c2230f8e772955cfff70c46477cddc531c9ec1d04f15b0050bc # shrinks to text = "ب\t\u{200c}ب", base = Ltr, room = 48
+cc 8610c3435478696c4afbcf3894293451e1f7300302fd5c0e9ab9aa60447bcaec # shrinks to text = "a\t\u{200c}\u{64e}e\u{301}", base = Rtl, room = 42
+cc d2bb2628b4e7e59bc26a551423093404b65691d070bcd499ea12e8c4630f7739 # shrinks to text = "نةل٣ب.\t", base = Ltr, room = 36

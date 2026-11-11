@@ -17,9 +17,12 @@ use std::sync::Arc;
 use ed_api::{Args, Content, Name, NodeSpec, Plugin, RegisterError, Registry, kind_id};
 use ed_base::{ActorId, ElemId};
 use ed_engine::{Editor, Ran, Replica};
-use ed_layout::{Au, Flow, Fragment, Geometry, Model, Page, Paginator, Policy, Stats};
+use ed_layout::{
+    Au, BlockLayout, Cx, Flow, Fragment, Geometry, Model, Outcome, Page, Paginator, Policy, Prepared, Size,
+    Space, Stats, Token,
+};
 use ed_model::{AllowAll, AttrValue, Body, Document, Node, NodeId, NodePos, Op, Shape};
-use ed_testkit::layout::{LinePiece, Stamp};
+use ed_testkit::layout::{LinePiece, Stamp, break_lines};
 use ed_testkit::{Names, Toy, blank, plugins, text_blocks};
 use proptest::prelude::*;
 use proptest::sample::Index;
@@ -96,6 +99,14 @@ impl World {
     fn split(&mut self) {
         let name = self.names.split.clone();
         assert!(self.run(&name, &Args::new()));
+    }
+
+    /// Remove the characters `from..to` of a text block.
+    fn erase(&mut self, block: usize, from: usize, to: usize) {
+        let (pick, erase) = (self.names.pick.clone(), self.names.erase.clone());
+        let args = Args::new().with("block", int(block)).with("from", int(from)).with("to", int(to));
+        assert!(self.run(&pick, &args));
+        assert!(self.run(&erase, &Args::new()));
     }
 
     /// Paragraphs of the given texts, the caret left at the end of the last.
@@ -189,12 +200,16 @@ fn check_cover(doc: &Document, pages: &[Page]) {
 }
 
 /// Shown nodes in reading order with their count, as far as lists of blocks reach.
-fn listing(node: &Arc<Node>, at: &mut u64, out: &mut Vec<(u64, u64, NodeId, u128)>) {
+type Listed = (u64, u64, NodeId, u128, String);
+
+fn listing(node: &Arc<Node>, at: &mut u64, out: &mut Vec<Listed>) {
     if !node.is_live() {
         return;
     }
     let size = node.summary().visible_nodes;
-    out.push((*at, size, node.id(), node.content_hash()));
+    // A node's own kind and attributes, apart from what it holds.
+    let shell = format!("{:?} {:?}", node.kind(), node.attrs().collect::<Vec<_>>());
+    out.push((*at, size, node.id(), node.content_hash(), shell));
     let own = *at;
     if let Body::Blocks(children) = node.body() {
         *at += 1;
@@ -215,15 +230,17 @@ fn check_changed(old: &Document, new: &Document) {
     listing(old.root(), &mut 0, &mut was);
     listing(new.root(), &mut 0, &mut now);
     let shift = changed.new_to as i64 - changed.old_to as i64;
-    let find = |list: &[(u64, u64, NodeId, u128)], at: u64| list.iter().find(|entry| entry.0 == at).copied();
-    for (at, size, id, hash) in was {
+    let find = |list: &[Listed], at: u64| list.iter().find(|entry| entry.0 == at).cloned();
+    for (at, size, id, hash, shell) in was {
         if at + size < changed.from {
-            assert_eq!(find(&now, at), Some((at, size, id, hash)), "a node before the change differs");
+            assert_eq!(find(&now, at), Some((at, size, id, hash, shell)), "a node before the change differs");
         } else if at < changed.from {
-            assert_eq!(find(&now, at).map(|entry| entry.2), Some(id), "a node around the change differs");
+            let around = find(&now, at).map(|entry| (entry.2, entry.4));
+            assert_eq!(around, Some((id, shell)), "a node around the change differs in itself");
         } else if at >= changed.old_to {
             let moved = at.saturating_add_signed(shift);
-            assert_eq!(find(&now, moved), Some((moved, size, id, hash)), "a node after the change differs");
+            let after = find(&now, moved);
+            assert_eq!(after, Some((moved, size, id, hash, shell)), "a node after the change differs");
         }
     }
     let after = now.iter().filter(|entry| entry.0 >= changed.new_to).count();
@@ -437,6 +454,209 @@ fn a_paragraph_leaves_at_least_two_lines_on_each_side() {
 }
 
 #[test]
+fn a_paragraph_that_would_leave_one_line_behind_starts_on_the_next_page() {
+    // Seven one-line paragraphs leave room for exactly one more line.
+    let mut world = World::new(17, sheet(200, 180));
+    let long = [LINE, LINE].join(" ");
+    world.write(&["a", "a", "a", "a", "a", "a", "a", &long, "a"]);
+    let pages = world.settle();
+    let blocks = text_blocks(world.doc());
+    let on = page_of(&pages);
+    assert_eq!(pages[0].body.children.len(), 7, "the room for one line stays empty");
+    assert_eq!(on[&blocks[7]], 1);
+    let first = pieces(&pages).into_iter().find(|(_, node, _)| *node == blocks[7]).unwrap().2;
+    assert!(first.lines >= 2);
+}
+
+/// Text that breaks into exactly `lines` lines in a room of `width` points.
+fn text_of_lines(lines: usize, width: i32) -> String {
+    let mut text = String::new();
+    loop {
+        text.push_str("aaaa ");
+        let chars: Vec<char> = text.chars().collect();
+        if break_lines(&chars, Au::points(width)).len() == lines {
+            return text;
+        }
+        assert!(text.len() < 10_000);
+    }
+}
+
+#[test]
+fn a_paragraph_carries_at_least_two_lines_over() {
+    // Three one-line paragraphs, then five lines with room for four of them.
+    let mut world = World::new(21, sheet(200, 140));
+    let five = text_of_lines(5, 180);
+    world.write(&["a", "a", "a", &five]);
+    let pages = world.settle();
+    let lines: Vec<u32> = pieces(&pages).iter().skip(3).map(|(_, _, piece)| piece.lines).collect();
+    assert_eq!(lines, [3, 2], "four lines fit, but the last is not sent on alone");
+}
+
+#[test]
+fn a_title_before_a_box_goes_with_the_box() {
+    // After the title there is room for one line of the boxed paragraph: not enough to start it.
+    let mut world = World::new(22, sheet(200, 180));
+    let long = text_of_lines(4, 168);
+    world.write(&["a", "a", "a", "a", "a", "title", &long]);
+    world.caret(5, 0);
+    let (retitle, wrap) = (world.names.retitle.clone(), world.names.wrap.clone());
+    assert!(world.run(&retitle, &Args::new().with("level", int(1))));
+    world.caret(6, 0);
+    assert!(world.run(&wrap, &Args::new()));
+    let pages = world.settle();
+    let blocks = text_blocks(world.doc());
+    let on = page_of(&pages);
+    assert_eq!(pages[0].body.children.len(), 5);
+    assert_eq!((on[&blocks[5]], on[&blocks[6]]), (1, 1), "title and box start the next page together");
+}
+
+#[test]
+fn a_title_first_on_a_page_keeps_one_line_of_its_text_rather_than_none() {
+    // The page holds the title and one line. Leaving the title alone would be worse than one lone line.
+    let mut world = World::new(23, sheet(200, 65));
+    let long = text_of_lines(4, 168);
+    world.write(&["title", &long]);
+    world.caret(0, 0);
+    let (retitle, wrap) = (world.names.retitle.clone(), world.names.wrap.clone());
+    assert!(world.run(&retitle, &Args::new().with("level", int(1))));
+    world.caret(1, 0);
+    assert!(world.run(&wrap, &Args::new()));
+    let pages = world.settle();
+    let found = pieces(&pages);
+    assert_eq!((found[0].0, found[1].0), (0, 0), "the title and the start of its text share the first page");
+    assert_eq!(found[1].2.lines, 1);
+}
+
+#[test]
+fn a_paragraph_that_asks_to_stay_whole_moves_rather_than_splits() {
+    let mut world = World::new(18, sheet(200, 180));
+    let whole = format!("_{LINE} {LINE}");
+    let huge = format!("_{}", [LINE; 8].join(" "));
+    world.write(&["a", "a", "a", "a", &whole, "a", &huge, "a"]);
+    let pages = world.settle();
+    let blocks = text_blocks(world.doc());
+    let found = pieces(&pages);
+    let of = |node: NodeId| found.iter().filter(|(_, other, _)| *other == node).collect::<Vec<_>>();
+    let kept = of(blocks[4]);
+    assert!(kept[0].2.lines > 5, "it would not have fitted in the room left on the first page");
+    assert_eq!(kept.len(), 1, "it fits on a page, so it is not split");
+    assert_eq!(kept[0].0, 1);
+    // One taller than any page is split all the same, from the top of a page.
+    let split = of(blocks[6]);
+    assert!(split.len() >= 2);
+    let start = &pages[split[0].0].body.children[0];
+    assert_eq!(start.fragment.node, blocks[6], "it starts a page");
+}
+
+#[test]
+fn pages_taken_over_after_an_edit_know_where_they_are_for_the_next_edit() {
+    // A page holds eleven two-line paragraphs and has room for one more line.
+    let mut world = World::new(19, sheet(300, 408));
+    let mut many: Vec<&str> = std::iter::repeat_n(LINE, 80).collect();
+    many[8] = "title";
+    world.write(&many);
+    world.caret(8, 0);
+    let retitle = world.names.retitle.clone();
+    assert!(world.run(&retitle, &Args::new().with("level", int(3))));
+    world.settle();
+    // A new paragraph before the title: the pages after the title are taken over, one node further on.
+    world.caret(2, 0);
+    let before = world.pages.stats();
+    world.split();
+    let pages = world.settle();
+    assert!(since(before, world.pages.stats()).pages <= 2, "the pages after the title were not taken over");
+    // The first paragraph of a later page shrinks to one line and now fits at the foot of the page before.
+    let blocks = text_blocks(world.doc());
+    let on = page_of(&pages);
+    // The last page start: the page before it was taken over, not laid out again.
+    let block = (20..blocks.len()).rev().find(|at| on[&blocks[*at]] == on[&blocks[*at - 1]] + 1).unwrap();
+    let page = on[&blocks[block]];
+    world.erase(block, 4, LINE.len());
+    let pages = world.settle();
+    assert_eq!(page_of(&pages)[&blocks[block]], page - 1, "the short paragraph moved up");
+}
+
+#[test]
+fn two_edits_with_an_unfinished_layout_between_them_still_take_over_what_they_can() {
+    // Four stretches, each starting a new page, so a change in one cannot move the next.
+    let mut world = World::new(25, sheet(300, 400));
+    let mut many: Vec<&str> = std::iter::repeat_n(LINE, 100).collect();
+    for at in [8, 40, 70] {
+        many[at] = "title";
+    }
+    world.write(&many);
+    let retitle = world.names.retitle.clone();
+    for at in [8, 40, 70] {
+        world.caret(at, 0);
+        assert!(world.run(&retitle, &Args::new().with("level", int(3))));
+    }
+    let total = world.settle().len() as u64;
+    let before = world.pages.stats();
+    // A new paragraph in the first stretch; only the first page is laid out before the next edit.
+    world.caret(2, 0);
+    world.split();
+    world.pages.update(world.editor.view());
+    assert!(!world.pages.run(1));
+    // Another in the third stretch, which the unfinished layout has not reached.
+    world.caret(56, 0);
+    world.split();
+    let pages = world.settle();
+    let laid = since(before, world.pages.stats()).pages;
+    assert!(laid < total, "{laid} pages laid out of {total}: the last stretch was not taken over");
+    assert!(laid > 3, "the third stretch was laid out again, not taken over as it was");
+    assert_eq!(pages.len() as u64, total);
+}
+
+#[test]
+fn an_old_page_is_not_taken_over_when_a_later_edit_changed_what_it_shows() {
+    let mut world = World::new(26, sheet(300, 400));
+    let long = [LINE; 5].join(" ");
+    let mut many: Vec<&str> = std::iter::repeat_n(LINE, 60).collect();
+    many[8] = "title";
+    many[18] = &long;
+    world.write(&many);
+    world.caret(8, 0);
+    let (retitle, drop_block) = (world.names.retitle.clone(), world.names.drop_block.clone());
+    assert!(world.run(&retitle, &Args::new().with("level", int(3))));
+    let pages = world.settle();
+    let split = text_blocks(world.doc())[18];
+    let parts = pieces(&pages).iter().filter(|(_, node, _)| *node == split).count();
+    assert_eq!(parts, 2, "the long paragraph must lie across two pages for this test to show anything");
+    // A paragraph goes from the first stretch; only the first page is laid out before the next edit.
+    world.caret(2, 0);
+    assert!(world.run(&drop_block, &Args::new()));
+    world.pages.update(world.editor.view());
+    assert!(!world.pages.run(1));
+    // Then the end of the long paragraph changes. The old page that holds its end starts at the same place
+    // as before, but it no longer shows the right text.
+    let len = world.doc().text_len(split).unwrap() as usize;
+    world.caret(17, len);
+    world.type_text(" zz");
+    world.settle();
+}
+
+#[test]
+fn an_edit_taken_back_before_layout_ends_costs_one_page() {
+    let mut world = World::new(27, sheet(300, 400));
+    let many: Vec<&str> = std::iter::repeat_n(LINE, 150).collect();
+    world.write(&many);
+    let total = world.settle().len();
+    assert!(total > 10);
+    // A new paragraph at the top moves every page; five of them are laid out again.
+    world.caret(1, 0);
+    world.split();
+    world.pages.update(world.editor.view());
+    assert!(!world.pages.run(5));
+    // Taken back, the document reads as before: after the first page the old pages are right again.
+    let before = world.pages.stats();
+    assert!(world.editor.undo().is_some());
+    let pages = world.settle();
+    assert_eq!(pages.len(), total);
+    let laid = since(before, world.pages.stats()).pages;
+    assert!(laid <= 2, "{laid} pages laid out again");
+}
+
+#[test]
 fn a_title_that_asks_for_a_new_page_starts_one() {
     let mut world = World::new(11, sheet(300, 400));
     world.write(&["a", "b", "c", "d"]);
@@ -519,6 +739,99 @@ fn a_kind_without_a_layout_gets_a_box_of_its_own() {
     assert_eq!(body.children.len(), 3);
     assert_eq!(body.children[1].fragment.node, id(77, 1));
     assert_eq!(body.children[1].fragment.size.block, Policy::default().placeholder);
+}
+
+/// A layout that breaks the rules: it places itself whole wherever it is asked, room or no room.
+struct Rude;
+
+#[derive(Debug)]
+struct Tall;
+
+impl Prepared for Tall {
+    fn block_size(&self) -> Au {
+        // It even lies about its height, so the core cannot know it will not fit.
+        Au::ZERO
+    }
+
+    fn as_any(&self) -> &dyn core::any::Any {
+        self
+    }
+}
+
+impl BlockLayout for Rude {
+    fn prepare(&self, _: &Arc<Node>, _: Au, _: &mut Cx<'_>) -> Arc<dyn Prepared> {
+        Arc::new(Tall)
+    }
+
+    fn fragment(
+        &self,
+        node: &Arc<Node>,
+        _: &dyn Prepared,
+        space: &Space,
+        _: Option<&Token>,
+        _: &mut Cx<'_>,
+    ) -> Outcome {
+        let fragment = Fragment {
+            node: node.id(),
+            size: Size { inline: space.inline, block: Au::points(100) },
+            children: Vec::new(),
+            payload: None,
+            continues: false,
+            more: false,
+        };
+        Outcome::Placed { fragment: Arc::new(fragment), rest: None }
+    }
+}
+
+#[test]
+fn a_layout_that_ignores_the_room_it_has_is_moved_to_the_next_page() {
+    let rude = Name::new("rude.thing");
+    let name = rude.clone();
+    let names = Names::new(20);
+    let flow = names.flow.clone();
+    let extra = Toy::plugin(&Name::new("rude"), &[&names.base], &[], move |r| {
+        r.node(NodeSpec { name: name.clone(), content: Content::Leaf, groups: vec![flow.clone()] })?;
+        r.layout(&name, Model::Block(Arc::new(Rude)))
+    });
+    let mut world = World::with(20, sheet(300, 200), vec![extra]);
+    world.write(&["a", "b", "c", "d", "e", "f"]);
+    let last = *text_blocks(world.doc()).last().unwrap();
+    let op =
+        Op::InsertNode { id: id(77, 1), kind: kind_id(&rude), shape: Shape::Leaf, pos: NodePos::After(last) };
+    let (doc, _) = world.doc().apply(&op).unwrap();
+    let mut pages = Paginator::new(Arc::clone(world.registry.layouts()), Policy::default(), sheet(300, 200));
+    pages.update(&doc);
+    assert!(pages.run(usize::MAX));
+    let room = pages.geometry().body().block;
+    assert_eq!(pages.pages().len(), 2);
+    assert!(pages.pages().iter().all(|page| page.body.size.block <= room), "nothing hangs over a page");
+    assert_eq!(pages.pages()[1].body.children[0].fragment.node, id(77, 1));
+}
+
+#[test]
+fn a_change_to_a_box_itself_is_a_change_of_the_whole_box() {
+    let mut world = World::new(24, sheet(300, 400));
+    world.write(&["a", "b", "c", "d"]);
+    world.caret(1, 0);
+    let wrap = world.names.wrap.clone();
+    assert!(world.run(&wrap, &Args::new()));
+    let before = world.doc().clone();
+    let inside = text_blocks(&before)[1];
+    let holder = before.parent_of(inside).unwrap();
+    let size = before.node(holder).unwrap().summary().visible_nodes;
+    let attr = Op::SetAttr {
+        op: id(88, 1),
+        node: holder,
+        key: ed_testkit::level_key(&world.names),
+        value: Some(int(5)),
+    };
+    let kind = Op::SetKind { op: id(88, 2), node: holder, kind: kind_id(&world.names.cell) };
+    for op in [attr, kind] {
+        let (after, _) = before.apply(&op).unwrap();
+        check_changed(&before, &after);
+        let changed = after.changed_since(&before).unwrap();
+        assert!(changed.old_to - changed.from >= size, "the box and all it holds: {changed:?}");
+    }
 }
 
 #[test]

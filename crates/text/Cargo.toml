@@ -1,0 +1,21 @@
+[package]
+name = "ed-text"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+ed-base.workspace = true
+ed-layout.workspace = true
+harfrust.workspace = true
+icu_segmenter.workspace = true
+unicode-bidi.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+unicode-bidi.workspace = true
+
+[lints]
+workspace = true

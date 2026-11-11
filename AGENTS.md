@@ -28,6 +28,7 @@ compiled-in plugin crate. It will replace the Tiptap editor in CLM.
 | `crates/base` | `ed-base` | ids, id-range sets, order keys, the content hash |
 | `crates/model` | `ed-model` | persistent sequence and map, document tree with grids, element index, ranges, operations, transactions, undo records, suggestions, roles and locks, hashes, byte format, restore and redline between versions |
 | `crates/layout` | `ed-layout` | whole-number lengths, the layout a plugin provides (prepare, fragment), tokens and fragments, the flow that chooses where a page ends, the paginator that keeps pages right after edits |
+| `crates/text` | `ed-text` | fonts by digest, shaping a paragraph into clusters, line breaking, the order a line is seen in, caret place and click |
 | `crates/api` | `ed-api` | what a plugin sees: names and handles, schema rules, registrar and registry, transaction builder, commands, normalisers, filters, plugin state, commit repair |
 | `crates/sync` | `ed-sync` | sequencer: orders transactions into a log, records refusals, attaches state hashes, repairs commits; durable store, checkpoints, saved versions |
 | `crates/engine` | `ed-engine` | replica: confirmed state, pending transactions, view, echo rule, reset; session: ids, undo and redo, suggestion mode; editor: runs plugin commands |

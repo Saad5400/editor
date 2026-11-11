@@ -33,9 +33,23 @@ Updated 2026-11-11 (fourth pass). Stage numbers are those of the methodology.
 | §3.3 tokens and carrying on | built: one call, one fragment; tokens are data and name nodes by id. Missing: repeated content (table header rows) | `pages_after_edits_equal_pages_from_nothing` |
 | §3.4 caches | built: prepared results per node by content hash and width, the whole fragment of a node that fits. Missing: min/max cache, re-breaking only the lines an edit touched | `a_small_edit_lays_out_one_page_again` |
 | §3.5 page driver, restart, taking over old pages | built: `Paginator::update` and `run(budget)`; the restart page comes from how far each page looked; old pages are taken over at the first equal token after the change. Missing: carry (footnotes, floats, sections), idle slices driven by the shell | the random test: edits with half-finished layouts between them, compared page by page with a layout from nothing |
-| §3.6 where a page ends | built in one place (`flow::run`): keep with next, keep together, forced break, widows and orphans (in the toy text layout), no space above the first block. Missing: the one re-run with an early break inside a nested container | five scripted tests |
+| §3.6 where a page ends | built in one place (`flow::run`): keep with next, keep together, forced break, widows and orphans (in the toy text layout), no space above the first block. Missing: the one re-run with an early break inside a nested container | ten scripted tests |
 | §3.7 termination | built as rules: the first node on a page is placed whatever it says; a run that makes no progress ends | `a_box_taller_than_a_page_is_placed_and_layout_ends` |
 | §3.8 page-number fields, §3.9 sections, headers, columns, §3.10 real tables, footnotes, floats, §3.11 real lines, §3.12 stored pagination record, §3.13 versioned policy in the document | not built; `Policy` exists as a value with a version | — |
+
+## Stage 2 — text
+
+| Part of study file 03 | State | Proved by |
+| --- | --- | --- |
+| §3.2 the stack | pinned: `harfrust` 0.15.0, `unicode-bidi` 0.3.18, `icu_segmenter` 2.4.0. Not yet: `skrifa` (outlines), `krilla` (PDF), `hypher` | a digest of a fixed text's glyphs and line ends |
+| §3.3.1 paragraph preparation and the cluster table | built (ADR 0004): direction, script and font runs with fallback, shaping with context across cuts, clusters with break, space, unsafe-to-break and tatweel-safe marks. Missing: digit substitution, inline objects, language tags, reshaping only the dirty part | `crates/text/tests/text.rs`, 40,000 random texts per property |
+| §3.3.2 resumable line breaking | built: greedy, per-line room, hanging white space, forced breaks, fixed tab stops, cutting a long word. Missing: hyphenation, shrink, reshaping at a cut, tab stops from the paragraph | `lines_take_all_that_fits` |
+| §3.3.3 kashida | not built; the shaper's tatweel-safe mark is kept per cluster | — |
+| §3.3.4 caret, selection, hit testing | built: caret place and click, both sides of an offset, inside ligatures. Missing: movement by keys, selection rectangles | `a_click_and_a_caret_agree` |
+| §3.4 determinism | whole-number measures by one rounding rule; fonts by digest. Missing: the same digest checked inside wasm | `shaping_of_a_fixed_text_has_not_changed` |
+
+Not yet joined: no plugin feeds a document's text to `ed-text`; the layout tests still measure text by a
+made-up rule.
 
 Invariants of §4 that hold under test today: 1, 2, 3, 5 (through the reference model), 6 (within one container), 8, 9, 10, 12, 13, 14, 17,
 18, 19, 20, 21, 22, 23, 24, 25 (two cases), 26, 28, 29 (insertion, deletion, split, join), 30, 31, 32, 33 (in the corrected form
@@ -74,11 +88,19 @@ other character (`an_object_inside_a_line_is_one_character_with_a_property`).
 
 | Document | All pages from nothing | First page | A key in the middle, all pages right again | A new paragraph near the top |
 | --- | --- | --- | --- | --- |
-| 3,000 paragraphs, 273 pages | 11 ms | 0.06 ms | usually 19 µs; 3 ms when a line is added and half the pages move | first two pages 0.06 ms, all 47 moved pages 0.8 ms |
-| 12,000 paragraphs, 1,091 pages | 46 ms | 0.05 ms | usually 24 µs; 21 ms when half the pages move | first two pages 0.05 ms, all 187 moved pages 3 ms |
+| 3,000 paragraphs, 273 pages | 11 ms | 0.06 ms | usually 13 µs; 1.7 ms when a line is added and half the pages move | 0.02 ms: the first page has room, one page laid out |
+| 12,000 paragraphs, 1,091 pages | 46 ms | 0.05 ms | usually 16 µs; 9 ms when half the pages move | 0.03 ms, one page laid out |
 
 The usual key lays out one page and takes the others over. When pages move, only the cheap step runs for
 them (one paragraph is worked out again), and it can stop after the pages on screen.
+
+`cargo run --release -p ed-text --example shaping` — one paragraph, 12 point, Amiri and Crimson Text:
+
+| Paragraph | Shaping | Every line with every glyph placed |
+| --- | --- | --- |
+| Arabic, 279 characters | 146 µs | 4 µs |
+| Arabic and Latin, 207 characters | 84 µs | 3 µs |
+| Latin, 225 characters | 26 µs | 3 µs |
 
 `cargo run --release -p ed-engine --example keystroke` — model only, no layout, node size 4 (the test setting, so
 pessimistic), one machine, informational:
@@ -95,6 +117,20 @@ machine: command 15 µs, server commit with repair 6 µs, own echo 2.5 µs, the 
 paragraphs.
 
 ## Findings that correct the study
+
+- **Finding the change between two versions must be exact, not merely safe.** The first version compared
+  the two trees of blocks node by node from each end and stopped at the first pair that was not the very
+  same node. That never reports too little, but after the tree moves entries between neighbouring nodes it
+  reports far too much: one new paragraph was reported as a change of fourteen, and 47 pages were laid out
+  again where one was enough. The comparison now walks both trees from each end, skipping what they share
+  and opening what they do not (`Seq::common_prefix`, `common_suffix`), and is checked against a plain
+  comparison after every random edit. Found by a test that counts pages laid out after two edits.
+- **A node must hear how good the alternative is.** The study's protocol lets a node say "break before me"
+  or report the appeal of the break it ends with; the parent then compares. That is not enough for a
+  container: when its first child can only break badly, declining to start is right if the parent has a
+  good place to end the page, and wrong if the parent's only place is worse (a title that would be left
+  alone). `Paged::before` carries the parent's best alternative down, and every level picks the highest
+  appeal among inside, between its children, and declining. No second run is needed for that.
 
 - Invariant 17 holds only when the split anchor is `Before(next character)` and the insert anchor is
   `After(previous character)`, which is the client rule in the probe. An insert anchored `Before(d)` against a

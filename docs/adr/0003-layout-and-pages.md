@@ -17,14 +17,16 @@ Status: accepted, 2026-11-11. Source: `editor-study/study/02-layout-and-paginati
 5. Where a node stopped on a page is a `Token`: plain data, never changed, naming nodes by id. A page is a
    function of the token it starts from and the content it looked at.
 6. The end of a page is chosen in one place, `flow::run`. Between two children the appeal is `Perfect`, or
-   `ViolatesKeep` after a child that keeps with the next; a child that breaks inside reports its own appeal.
-   The latest place of the highest appeal wins. A container that is not first on the page may refuse to
-   start there. There is no going back a page.
+   `ViolatesKeep` after a child that keeps with the next; a child that breaks inside reports its own appeal;
+   and every node is told how good it would be to end the page before it instead (`Paged::before`), which
+   is the best of its parent's own places. Of all of these the highest appeal wins; among equals the
+   latest. There is no going back a page.
 7. Progress is a rule, not a counter: the first node on a page must place something, and the flow places it
    whole if it refuses. A layout that makes no progress ends the run.
 8. Space between blocks belongs to the flow, not the blocks: nothing above the first block of a page.
-9. After an edit the model says which stretch of nodes differs (`Document::changed_since`, by following the
-   parts two versions do not share). Pages that looked no further than the nodes before it are kept. Layout
+9. After an edit the model says which stretch of nodes differs (`Document::changed_since`, by walking the
+   two versions from both ends and skipping the parts they share; exact, and as cheap as the change is
+   small). Pages that looked no further than the nodes before it are kept. Layout
    restarts at the first page that looked into it and stops at the first page that starts on the same token
    as an old page lying wholly after the change; the old pages from there on are taken over.
 10. Layout can stop after any page and carry on later (`Paginator::run(budget)`), also across further edits.
@@ -37,19 +39,23 @@ Status: accepted, 2026-11-11. Source: `editor-study/study/02-layout-and-paginati
 | 2 | `Au` has no conversion from a fraction; clippy denies plain arithmetic |
 | 3, 4 | `a_small_edit_lays_out_one_page_again` (one node prepared); `a_new_sheet_or_policy_makes_every_page_again` |
 | 5, 9, 10 | `pages_after_edits_equal_pages_from_nothing`: random edits with half-finished layouts between them, compared page by page with a layout from nothing; the same test checks `changed_since` against a full listing |
-| 6 | `a_title_is_not_left_at_the_bottom_without_its_text`, `a_paragraph_leaves_at_least_two_lines_on_each_side`, `a_title_that_asks_for_a_new_page_starts_one` |
-| 7 | `a_box_taller_than_a_page_is_placed_and_layout_ends`; the random test would hang otherwise |
+| 6 | `a_title_is_not_left_at_the_bottom_without_its_text`, `a_title_before_a_box_goes_with_the_box`, `a_title_first_on_a_page_keeps_one_line_of_its_text_rather_than_none`, `a_paragraph_that_would_leave_one_line_behind_starts_on_the_next_page`, `a_paragraph_carries_at_least_two_lines_over`, `a_paragraph_that_asks_to_stay_whole_moves_rather_than_splits`, `a_title_that_asks_for_a_new_page_starts_one` |
+| 7 | `a_box_taller_than_a_page_is_placed_and_layout_ends`, `a_layout_that_ignores_the_room_it_has_is_moved_to_the_next_page`; the random test would hang otherwise |
 | 8 | `a_title_that_asks_for_a_new_page_starts_one` |
-| 9 | `an_edit_that_moves_everything_stops_where_the_old_pages_fit_again` |
+| 9 | `an_edit_that_moves_everything_stops_where_the_old_pages_fit_again`, `pages_taken_over_after_an_edit_know_where_they_are_for_the_next_edit`, `a_change_to_a_box_itself_is_a_change_of_the_whole_box` |
 
-All in `crates/engine/tests/layout.rs`, against the toy layouts in `tools/testkit/src/layout.rs`.
+All in `crates/engine/tests/layout.rs`, against the toy layouts in `tools/testkit/src/layout.rs`. Decision 10
+also by `two_edits_with_an_unfinished_layout_between_them_still_take_over_what_they_can`,
+`an_old_page_is_not_taken_over_when_a_later_edit_changed_what_it_shows` and
+`an_edit_taken_back_before_layout_ends_costs_one_page`.
 
 ## Deviations from the study, recorded
 
 - The study re-runs a container once with an "early break" when the best place to end the page lies inside
-  an earlier child. Here a flow only weighs the places between its own children and the option of not
-  starting on this page. The case this misses: the last block inside a container keeps with the block after
-  the container. Then the page ends after the container although it should end before that last block.
+  an earlier child. Here nothing is run again: a node hears the best alternative from its parent and
+  either takes its own best place or declines to start. The case this misses: the last block inside a
+  container keeps with the block after the container. Then the page ends after the container although it
+  should end before that last block.
 - Tokens are compared after an edit without being mapped through it: they name nodes by id, and a page is
   only kept or taken over when everything it depends on is untouched.
 - Taking over the old pages copies their records and shifts two counters each; it does not touch the

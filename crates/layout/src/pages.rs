@@ -239,7 +239,9 @@ impl Paginator {
             return false;
         };
         let first = tail.pages.get(index).map_or(0, |page| page.first);
-        if first < tail.boundary || now < moved(tail.boundary, tail.shift) {
+        // The old page starts where the new one must, counted in the old version: it lies after the change
+        // in both versions or in neither.
+        if first < tail.boundary {
             return false;
         }
         let shift = tail.shift;
@@ -255,7 +257,7 @@ impl Paginator {
         let body = self.geometry.body();
         let space = Space {
             inline: body.inline,
-            page: Some(Paged { full: body.block, left: body.block, at_start: true }),
+            page: Some(Paged { full: body.block, left: body.block, before: None }),
         };
         let first = match &token_in {
             None => Some(1),

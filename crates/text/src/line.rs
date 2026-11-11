@@ -1,0 +1,279 @@
+//! Lines cut from a shaped paragraph, put in the order they are seen, and asked where a caret stands.
+
+use ed_layout::Au;
+
+use crate::shape::{Cluster, Glyph, Item, Shaped};
+
+/// Tab stops when none are set: one every 36 points from the start of the line.
+const TAB: Au = Au::points(36);
+
+/// Why a line ends where it does.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Break {
+    /// At a place where a line may end.
+    Soft,
+    /// Where the text asks for a new line.
+    Mandatory,
+    /// In the middle of a word too long for a line.
+    Emergency,
+    /// The paragraph ends.
+    End,
+}
+
+/// Where a line that starts at some cluster ends.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct LineEnd {
+    /// The cluster the next line starts at.
+    pub end: usize,
+    /// The room the line takes, not counting white space at its end.
+    pub width: Au,
+    pub kind: Break,
+}
+
+fn step(cluster: &Cluster, pen: Au) -> Au {
+    if !cluster.tab {
+        return cluster.advance;
+    }
+    let stops = pen.0.checked_div(TAB.0).unwrap_or(0).saturating_add(1);
+    Au(stops.saturating_mul(TAB.0)).minus(pen)
+}
+
+/// The room clusters `[start, end)` take on one line, white space at the end not counted.
+pub fn solid(shaped: &Shaped, start: usize, end: usize) -> Au {
+    let (mut pen, mut solid) = (Au::ZERO, Au::ZERO);
+    for cluster in shaped.clusters.get(start..end).unwrap_or(&[]) {
+        pen = pen.plus(step(cluster, pen));
+        if !cluster.space && !cluster.tab && !cluster.hidden {
+            solid = pen;
+        }
+    }
+    solid
+}
+
+/// The line that starts at cluster `start` in a room of `width`: as much as fits, ending at the last place
+/// a line may end. A line always takes at least one cluster. The answer depends on `start` and `width`
+/// only, so lines after an edit can be taken up again from any earlier line start.
+pub fn next_line(shaped: &Shaped, start: usize, width: Au) -> LineEnd {
+    let (mut pen, mut taken) = (Au::ZERO, Au::ZERO);
+    let mut soft: Option<(usize, Au)> = None;
+    for (index, cluster) in shaped.clusters.iter().enumerate().skip(start) {
+        if index > start && cluster.mandatory {
+            return LineEnd { end: index, width: taken, kind: Break::Mandatory };
+        }
+        if index > start && cluster.break_before {
+            soft = Some((index, taken));
+        }
+        let after = pen.plus(step(cluster, pen));
+        let hangs = cluster.space || cluster.tab || cluster.hidden;
+        if !hangs && after > width && index > start {
+            if let Some((end, width)) = soft {
+                return LineEnd { end, width, kind: Break::Soft };
+            }
+            // No place to end the line: cut the word, where cutting changes no glyph if there is such a
+            // place on the line.
+            let safe = |at: &usize| shaped.clusters.get(*at).is_some_and(|c| !c.unsafe_to_break);
+            let range = start.saturating_add(1)..=index;
+            let end = range.rev().find(safe).unwrap_or(index);
+            return LineEnd { end, width: solid(shaped, start, end), kind: Break::Emergency };
+        }
+        pen = after;
+        if !hangs {
+            taken = pen;
+        }
+    }
+    LineEnd { end: shaped.clusters.len(), width: taken, kind: Break::End }
+}
+
+/// Which of the two characters at an offset a caret belongs to. It matters where a line ends and where
+/// the direction of the text turns: there one offset has two places.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Affinity {
+    /// With the character before the offset.
+    Before,
+    /// With the character after the offset.
+    After,
+}
+
+/// A cluster as it is seen on a line.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Seen {
+    pub cluster: usize,
+    /// Its left edge, from the left edge of the line's text.
+    pub x: Au,
+    pub width: Au,
+    /// Reads right to left.
+    pub rtl: bool,
+}
+
+/// One line: clusters `[start, end)` in the order they are seen, left to right.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Line {
+    pub start: usize,
+    pub end: usize,
+    pub seen: Vec<Seen>,
+    /// The room everything on the line takes, white space at the end included.
+    pub width: Au,
+    pub ascent: Au,
+    pub descent: Au,
+}
+
+/// The order clusters with these levels are seen in: the rule of the bidirectional algorithm.
+fn seen_order(levels: &[u8]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..levels.len()).collect();
+    let highest = levels.iter().copied().max().unwrap_or(0);
+    let lowest_odd = levels.iter().copied().filter(|level| level % 2 == 1).min().unwrap_or(u8::MAX);
+    let level_at = |order: &[usize], at: usize| order.get(at).and_then(|index| levels.get(*index)).copied();
+    for level in (lowest_odd..=highest).rev() {
+        let mut at = 0usize;
+        while at < order.len() {
+            if level_at(&order, at).is_none_or(|found| found < level) {
+                at = at.saturating_add(1);
+                continue;
+            }
+            let mut end = at;
+            while level_at(&order, end).is_some_and(|found| found >= level) {
+                end = end.saturating_add(1);
+            }
+            if let Some(run) = order.get_mut(at..end) {
+                run.reverse();
+            }
+            at = end;
+        }
+    }
+    order
+}
+
+impl Line {
+    pub fn new(shaped: &Shaped, start: usize, end: usize) -> Self {
+        let clusters = shaped.clusters.get(start..end).unwrap_or(&[]);
+        let mut widths = Vec::new();
+        let mut pen = Au::ZERO;
+        for cluster in clusters {
+            let width = step(cluster, pen);
+            pen = pen.plus(width);
+            widths.push(width);
+        }
+        // White space at the end of the line, and a tab with the spaces before it, take the paragraph's
+        // direction whatever stands around them.
+        let mut levels: Vec<u8> = clusters.iter().map(|cluster| cluster.level).collect();
+        // A character that shows nothing goes with what stands before it on the line.
+        let mut before = shaped.base_level;
+        for (cluster, level) in clusters.iter().zip(levels.iter_mut()) {
+            if cluster.tab {
+                *level = shaped.base_level;
+            } else if cluster.hidden {
+                *level = before;
+            }
+            before = *level;
+        }
+        let mut reset = true;
+        for (cluster, level) in clusters.iter().zip(levels.iter_mut()).rev() {
+            reset = cluster.tab || (reset && (cluster.space || cluster.hidden));
+            if reset {
+                *level = shaped.base_level;
+            }
+        }
+        let mut seen = Vec::new();
+        let mut x = Au::ZERO;
+        for index in seen_order(&levels) {
+            let (Some(width), Some(level)) = (widths.get(index).copied(), levels.get(index)) else {
+                continue;
+            };
+            seen.push(Seen { cluster: start.saturating_add(index), x, width, rtl: level % 2 == 1 });
+            x = x.plus(width);
+        }
+        let (mut ascent, mut descent) = if clusters.is_empty() { shaped.strut } else { (Au::ZERO, Au::ZERO) };
+        let mut last = None;
+        for cluster in clusters {
+            if last == Some(cluster.item) {
+                continue;
+            }
+            last = Some(cluster.item);
+            let Some(Item { font: Some(font), size, .. }) = shaped.items.get(cluster.item) else {
+                continue;
+            };
+            ascent = ascent.max(font.ascent(*size));
+            descent = descent.max(font.descent(*size));
+        }
+        Self { start, end, seen, width: pen, ascent, descent }
+    }
+
+    /// Every glyph on the line with the item it belongs to and where its origin sits: `x` from the left
+    /// edge of the line's text, `y` upwards from the baseline.
+    pub fn glyphs<'a>(&self, shaped: &'a Shaped) -> Vec<(usize, &'a Glyph, Au, Au)> {
+        let mut placed = Vec::new();
+        for seen in &self.seen {
+            let Some(cluster) = shaped.clusters.get(seen.cluster) else {
+                continue;
+            };
+            if cluster.tab {
+                continue;
+            }
+            let glyphs =
+                shaped.items.get(cluster.item).and_then(|item| item.glyphs.get(cluster.glyphs.clone()));
+            let mut pen = seen.x;
+            for glyph in glyphs.unwrap_or(&[]) {
+                placed.push((cluster.item, glyph, Au(pen.0.saturating_add(glyph.dx.0)), glyph.dy));
+                pen = pen.plus(glyph.advance);
+            }
+        }
+        placed
+    }
+
+    /// Where on the line a caret at a byte offset stands. `None` if the offset is not on this line.
+    pub fn caret(&self, shaped: &Shaped, offset: usize, affinity: Affinity) -> Option<Au> {
+        let holds = |cluster: &Cluster, affinity: Affinity| match affinity {
+            Affinity::After => cluster.start <= offset && offset < cluster.end,
+            Affinity::Before => cluster.start < offset && offset <= cluster.end,
+        };
+        let other = if affinity == Affinity::After { Affinity::Before } else { Affinity::After };
+        let find = |affinity: Affinity| {
+            self.seen.iter().find_map(|seen| {
+                let cluster = shaped.clusters.get(seen.cluster)?;
+                holds(cluster, affinity).then_some((seen, cluster))
+            })
+        };
+        let (seen, cluster) = find(affinity).or_else(|| find(other))?;
+        let stops = shaped.stops(cluster);
+        let cells = i64::try_from(stops.len().saturating_sub(1)).unwrap_or(1).max(1);
+        let passed = i64::try_from(stops.iter().filter(|stop| **stop < offset).count()).unwrap_or(0);
+        let along = i64::from(seen.width.0).saturating_mul(passed).checked_div(cells).unwrap_or(0);
+        let along = Au(i32::try_from(along).unwrap_or(0));
+        Some(if seen.rtl { seen.x.plus(seen.width).minus(along) } else { seen.x.plus(along) })
+    }
+
+    /// The caret place nearest to `x`. On an empty line, the line's own offset.
+    pub fn hit(&self, shaped: &Shaped, x: Au) -> (usize, Affinity) {
+        let wide = |seen: &&Seen| seen.width > Au::ZERO;
+        let inside = self.seen.iter().filter(wide).rfind(|seen| seen.x <= x);
+        let Some(seen) = inside.or_else(|| self.seen.iter().find(wide)).or(self.seen.first()) else {
+            let at = shaped.clusters.get(self.start).map_or(shaped.text_len, |cluster| cluster.start);
+            return (at, Affinity::After);
+        };
+        let Some(cluster) = shaped.clusters.get(seen.cluster) else {
+            return (shaped.text_len, Affinity::Before);
+        };
+        let stops = shaped.stops(cluster);
+        let cells = i64::try_from(stops.len().saturating_sub(1)).unwrap_or(1).max(1);
+        let width = i64::from(seen.width.0).max(1);
+        // The right edge itself belongs to the cluster: its last half cell.
+        let into = i64::from(x.0.saturating_sub(seen.x.0)).clamp(0, width);
+        // Twice the position in cells, so that the half of the cell is known without fractions.
+        let halves = into.saturating_mul(cells).saturating_mul(2).checked_div(width).unwrap_or(0);
+        let halves = halves.min(cells.saturating_mul(2).saturating_sub(1));
+        let (cell, right) = (halves.checked_div(2).unwrap_or(0), halves % 2 == 1);
+        let cell = usize::try_from(cell).unwrap_or(0);
+        let last = stops.len().saturating_sub(1);
+        // A cell's two edges in the order of the text.
+        let cell = if seen.rtl {
+            last.saturating_sub(1).saturating_sub(cell.min(last.saturating_sub(1)))
+        } else {
+            cell
+        };
+        let at = |index: usize| stops.get(index.min(last)).copied().unwrap_or(cluster.start);
+        match (seen.rtl, right) {
+            (false, false) | (true, true) => (at(cell), Affinity::After),
+            (false, true) | (true, false) => (at(cell.saturating_add(1)), Affinity::Before),
+        }
+    }
+}

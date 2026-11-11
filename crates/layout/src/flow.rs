@@ -96,8 +96,8 @@ pub(crate) fn run(
     // The best place seen so far to end the page between two children; among equals, the latest.
     let mut best: Option<Cut> = None;
     let mut previous: Option<(NodeId, Au, bool)> = None;
-    // Ending before the first child means placing nothing here; only the parent can allow that.
-    let may_refuse = !page.at_start && resume.is_none();
+    // Placing nothing here and ending the page before this node is the parent's to allow.
+    let refuse = page.before.filter(|_| resume.is_none());
     for child in children.iter_from(first) {
         let child = child.node();
         if !child.is_live() {
@@ -118,7 +118,6 @@ pub(crate) fn run(
             Some((_, after, _)) if cx.policy.collapse_spacing => after.max(rules.space_before),
             Some((_, after, _)) => after.plus(rules.space_before),
         };
-        let at_start = page.at_start && run.placed.is_empty();
         if let Some((before, _, keep_with_next)) = previous {
             let appeal = if keep_with_next { Appeal::ViolatesKeep } else { Appeal::Perfect };
             let cut = Cut { count: run.placed.len(), block: run.block, appeal, after: Some(before) };
@@ -128,54 +127,60 @@ pub(crate) fn run(
             if best.is_none_or(|known| appeal >= known.appeal) {
                 best = Some(cut);
             }
-        } else if rules.keep.break_before && may_refuse {
+        } else if rules.keep.break_before && refuse.is_some() {
             return Outcome::BreakBefore;
         }
+        // What ending the page before this child would be worth: the best of this node's own places and
+        // of not starting this node at all. `None` if the child is the first thing on the page.
+        let elsewhere = best.map(|cut| cut.appeal).max(refuse);
         let left = page.left.minus(run.block).minus(gap);
-        let child_space =
-            Space { inline: inner_inline, page: Some(Paged { full: page.full, left, at_start }) };
+        let within = Paged { full: page.full, left, before: elsewhere };
+        let child_space = Space { inline: inner_inline, page: Some(within) };
         let mut outcome = cx.node(child, &child_space, child_resume, child_ordinal);
         if let Outcome::Placed { fragment, rest: None } = &outcome
             && fragment.size.block > left
-            && !at_start
+            && elsewhere.is_some()
         {
             // A node that does not fit and did not say so is moved to the next page.
             outcome = Outcome::BreakBefore;
         }
-        match outcome {
-            Outcome::Placed { fragment, rest: None } => {
-                run.push(gap, spec.start, fragment);
+        let inside = match &outcome {
+            Outcome::Placed { rest: None, .. } => {
+                if let Outcome::Placed { fragment, .. } = outcome {
+                    run.push(gap, spec.start, fragment);
+                }
                 previous = Some((child.id(), rules.space_after, rules.keep.with_next));
+                continue;
             }
-            Outcome::Placed { fragment, rest: Some(rest) } => {
+            Outcome::Placed { rest: Some(rest), .. } => {
                 let kept = rules.keep.together && rest.appeal < Appeal::Forced;
-                let appeal = if kept { rest.appeal.min(Appeal::ViolatesKeep) } else { rest.appeal };
-                let elsewhere = best.map_or(Appeal::LastResort, |cut| cut.appeal);
-                if may_refuse && appeal < Appeal::Perfect && elsewhere < Appeal::Perfect {
-                    return Outcome::BreakBefore;
-                }
-                if let Some(cut) = best.filter(|cut| cut.appeal > appeal) {
-                    return run.cut(cut);
-                }
-                run.push(gap, spec.start, fragment);
-                let after = previous.map(|(id, ..)| id).or(resume.and_then(|token| token.after));
-                let token = Token::new(node.id(), after, 0, vec![Part::At(rest.token)]);
-                return Outcome::Placed { fragment: run.fragment(true), rest: Some(Rest { token, appeal }) };
+                Some(if kept { rest.appeal.min(Appeal::ViolatesKeep) } else { rest.appeal })
             }
-            Outcome::BreakBefore => {
-                match best {
-                    Some(cut) if cut.appeal >= Appeal::Perfect || !may_refuse => return run.cut(cut),
-                    _ if may_refuse => return Outcome::BreakBefore,
-                    _ => {}
-                }
-                // At the very start of a page a node must be placed, whatever it says.
-                let whole = Space { inline: inner_inline, page: None };
-                if let Outcome::Placed { fragment, .. } = cx.node(child, &whole, None, None) {
-                    run.push(Au::ZERO, spec.start, fragment);
-                }
-                previous = Some((child.id(), rules.space_after, rules.keep.with_next));
-            }
+            Outcome::BreakBefore => None,
+        };
+        // The page ends here. Of the places it can end, take the best; among equals, the latest: inside
+        // the child, then between two children, then before this node.
+        let own = best.map(|cut| cut.appeal);
+        if let (Some(appeal), Outcome::Placed { fragment, rest: Some(rest) }) = (inside, outcome)
+            && own.is_none_or(|own| appeal >= own)
+            && refuse.is_none_or(|refuse| appeal >= refuse)
+        {
+            run.push(gap, spec.start, fragment);
+            let after = previous.map(|(id, ..)| id).or(resume.and_then(|token| token.after));
+            let token = Token::new(node.id(), after, 0, vec![Part::At(rest.token)]);
+            return Outcome::Placed { fragment: run.fragment(true), rest: Some(Rest { token, appeal }) };
         }
+        match (best, refuse) {
+            (Some(cut), refuse) if refuse.is_none_or(|refuse| cut.appeal >= refuse) => return run.cut(cut),
+            (_, Some(_)) => return Outcome::BreakBefore,
+            _ => {}
+        }
+        // The first thing on a page must be placed, whatever it says.
+        let whole = Space { inline: inner_inline, page: None };
+        if let Outcome::Placed { fragment, .. } = cx.node(child, &whole, None, None) {
+            run.push(Au::ZERO, spec.start, fragment);
+        }
+        previous = Some((child.id(), rules.space_after, rules.keep.with_next));
     }
     Outcome::Placed { fragment: run.fragment(false), rest: None }
 }

@@ -129,7 +129,7 @@ impl BlockLayout for Text {
                 take = fit.min(left.saturating_sub(cx.policy.widows));
                 let too_few = take == 0 || (first == 0 && take < cx.policy.orphans);
                 if too_few {
-                    if fit == 0 && !page.at_start {
+                    if fit == 0 && !page.at_start() {
                         return Outcome::BreakBefore;
                     }
                     take = fit.clamp(1, left);
@@ -190,7 +190,7 @@ impl BlockLayout for Stamp {
         _: &mut Cx<'_>,
     ) -> Outcome {
         let block = prepared.block_size();
-        if space.page.is_some_and(|page| !page.at_start && block > page.left) {
+        if space.page.is_some_and(|page| !page.at_start() && block > page.left) {
             return Outcome::BreakBefore;
         }
         let fragment = Fragment {
@@ -322,10 +322,10 @@ impl BlockLayout for Table {
                 continue;
             };
             // The row does not fit, or part of it is on an earlier page: every cell goes on by itself.
-            let at_start = page.at_start && piece.placed.is_empty();
+            // Between two rows is a good place to end a page; before the first row it is the parent's say.
+            let before = if piece.placed.is_empty() { page.before } else { Some(Appeal::Perfect) };
             let left = page.left.minus(piece.block);
-            let within =
-                Space { inline: table.column, page: Some(Paged { full: page.full, left, at_start }) };
+            let within = Space { inline: table.column, page: Some(Paged { full: page.full, left, before }) };
             let (mut next, mut tallest, mut any, mut appeal) = (Vec::new(), Au::ZERO, false, Appeal::Perfect);
             for (c, col) in cols.iter().enumerate() {
                 let part = parts.as_ref().and_then(|parts| parts.get(c)).cloned().unwrap_or(Part::Fresh);

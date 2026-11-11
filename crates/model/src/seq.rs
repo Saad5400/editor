@@ -344,63 +344,65 @@ fn update_node<T: Item, F: FnOnce(&T) -> T>(node: &Arc<Node<T>>, index: usize, f
     }
 }
 
-fn shared_prefix<T: Item>(
-    a: &Arc<Node<T>>,
-    b: &Arc<Node<T>>,
-    same: &dyn Fn(&T, &T) -> bool,
-    found: &mut usize,
-) {
-    if Arc::ptr_eq(a, b) {
-        *found = found.saturating_add(a.count());
-        return;
-    }
-    match (&**a, &**b) {
-        (Node::Leaf { items: x, .. }, Node::Leaf { items: y, .. }) => {
-            let alike = x.iter().zip(y).take_while(|(p, q)| same(p, q)).count();
-            *found = found.saturating_add(alike);
-        }
-        (Node::Inner { children: x, height: left, .. }, Node::Inner { children: y, height: right, .. })
-            if left == right =>
-        {
-            for (p, q) in x.iter().zip(y) {
-                if !Arc::ptr_eq(p, q) {
-                    shared_prefix(p, q, same, found);
-                    return;
-                }
-                *found = found.saturating_add(p.count());
-            }
-        }
-        _ => {}
+/// One step of walking a sequence from an end: a whole subtree not yet opened, or one item.
+enum Ahead<'a, T: Item> {
+    Tree(&'a Arc<Node<T>>),
+    One(&'a T),
+}
+
+/// Replace the subtree on top of `stack` by what it holds, the part nearest the walked end on top.
+fn open<'a, T: Item>(stack: &mut Vec<Ahead<'a, T>>, node: &'a Arc<Node<T>>, from_front: bool) {
+    stack.pop();
+    match &**node {
+        Node::Leaf { items, .. } if from_front => stack.extend(items.iter().rev().map(Ahead::One)),
+        Node::Leaf { items, .. } => stack.extend(items.iter().map(Ahead::One)),
+        Node::Inner { children, .. } if from_front => stack.extend(children.iter().rev().map(Ahead::Tree)),
+        Node::Inner { children, .. } => stack.extend(children.iter().map(Ahead::Tree)),
     }
 }
 
-fn shared_suffix<T: Item>(
+/// How many items two sequences share at one end. Subtrees both hold are counted without being opened, so
+/// the cost follows the size of the difference, not of the sequences.
+fn shared<T: Item>(
     a: &Arc<Node<T>>,
     b: &Arc<Node<T>>,
     same: &dyn Fn(&T, &T) -> bool,
-    found: &mut usize,
-) {
-    if Arc::ptr_eq(a, b) {
-        *found = found.saturating_add(a.count());
-        return;
-    }
-    match (&**a, &**b) {
-        (Node::Leaf { items: x, .. }, Node::Leaf { items: y, .. }) => {
-            let alike = x.iter().rev().zip(y.iter().rev()).take_while(|(p, q)| same(p, q)).count();
-            *found = found.saturating_add(alike);
-        }
-        (Node::Inner { children: x, height: left, .. }, Node::Inner { children: y, height: right, .. })
-            if left == right =>
-        {
-            for (p, q) in x.iter().rev().zip(y.iter().rev()) {
-                if !Arc::ptr_eq(p, q) {
-                    shared_suffix(p, q, same, found);
-                    return;
+    from_front: bool,
+) -> usize {
+    let (mut left, mut right) = (vec![Ahead::Tree(a)], vec![Ahead::Tree(b)]);
+    let mut found = 0usize;
+    loop {
+        match (left.last(), right.last()) {
+            (Some(Ahead::Tree(x)), Some(Ahead::Tree(y))) => {
+                let (x, y) = (*x, *y);
+                if Arc::ptr_eq(x, y) {
+                    found = found.saturating_add(x.count());
+                    left.pop();
+                    right.pop();
+                } else if x.height() >= y.height() {
+                    open(&mut left, x, from_front);
+                } else {
+                    open(&mut right, y, from_front);
                 }
-                *found = found.saturating_add(p.count());
             }
+            (Some(Ahead::Tree(x)), Some(Ahead::One(_))) => {
+                let x = *x;
+                open(&mut left, x, from_front);
+            }
+            (Some(Ahead::One(_)), Some(Ahead::Tree(y))) => {
+                let y = *y;
+                open(&mut right, y, from_front);
+            }
+            (Some(Ahead::One(x)), Some(Ahead::One(y))) => {
+                if !same(x, y) {
+                    return found;
+                }
+                found = found.saturating_add(1);
+                left.pop();
+                right.pop();
+            }
+            _ => return found,
         }
-        _ => {}
     }
 }
 
@@ -585,22 +587,20 @@ impl<T: Item> Seq<T> {
     }
 
     /// How many items at the front are the same in both, as `same` sees them. Whole subtrees the two share
-    /// are skipped without being read. May report fewer than there are, never more.
+    /// are skipped without being read.
     pub fn common_prefix(&self, other: &Self, same: &dyn Fn(&T, &T) -> bool) -> usize {
-        let mut found = 0usize;
-        if let (Some(a), Some(b)) = (&self.root, &other.root) {
-            shared_prefix(a, b, same, &mut found);
+        match (&self.root, &other.root) {
+            (Some(a), Some(b)) => shared(a, b, same, true),
+            _ => 0,
         }
-        found
     }
 
-    /// How many items at the back are the same in both. May report fewer than there are, never more.
+    /// How many items at the back are the same in both.
     pub fn common_suffix(&self, other: &Self, same: &dyn Fn(&T, &T) -> bool) -> usize {
-        let mut found = 0usize;
-        if let (Some(a), Some(b)) = (&self.root, &other.root) {
-            shared_suffix(a, b, same, &mut found);
+        match (&self.root, &other.root) {
+            (Some(a), Some(b)) => shared(a, b, same, false),
+            _ => 0,
         }
-        found
     }
 
     /// Summary of the items before `index`.
@@ -945,6 +945,12 @@ mod tests {
                 }
                 same(&seq, &plain)?;
                 same(&before, &before_plain)?;
+                // What two versions share at each end is exactly what a plain comparison finds.
+                let equal = |a: &Piece, b: &Piece| a == b;
+                let front = before_plain.iter().zip(&plain).take_while(|(a, b)| a == b).count();
+                let back = before_plain.iter().rev().zip(plain.iter().rev()).take_while(|(a, b)| a == b).count();
+                prop_assert_eq!(before.common_prefix(&seq, &equal), front);
+                prop_assert_eq!(before.common_suffix(&seq, &equal), back);
             }
             for index in 0..=plain.len() {
                 prop_assert_eq!(seq.get(index), plain.get(index));

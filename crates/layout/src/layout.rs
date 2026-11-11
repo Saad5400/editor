@@ -41,8 +41,16 @@ pub struct Paged {
     pub full: Au,
     /// The height still free below what has been placed.
     pub left: Au,
-    /// Nothing has been placed on this page before this node. Such a node must place something.
-    pub at_start: bool,
+    /// How good it would be to end the page before this node instead. `None` when nothing has been
+    /// placed on the page before it: such a node must place something.
+    pub before: Option<Appeal>,
+}
+
+impl Paged {
+    /// Nothing has been placed on this page before this node.
+    pub fn at_start(&self) -> bool {
+        self.before.is_none()
+    }
 }
 
 /// Everything a node may know about where it is being laid out.
@@ -298,7 +306,7 @@ impl Cx<'_> {
     /// A node no plugin lays out: a box of a fixed height that is never split.
     fn placeholder(&self, node: &Node, space: &Space) -> Outcome {
         let block = self.policy.placeholder;
-        if space.page.is_some_and(|page| !page.at_start && block > page.left) {
+        if space.page.is_some_and(|page| !page.at_start() && block > page.left) {
             return Outcome::BreakBefore;
         }
         let fragment = Fragment {
