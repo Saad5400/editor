@@ -17,8 +17,8 @@ use std::sync::Arc;
 use ed_base::{ActorId, ElemId, IdRange, IdRangeSet};
 use ed_engine::{Received, Replica, Session};
 use ed_model::{
-    AllowAll, Anchor, AttrKey, AttrValue, Axis, Body, CommitBody, Document, Fail, KindId, Node, NodePos, Op,
-    Policy, PropKey, Proposed, RangeKind, Role, Rules, Shape, Side, Status, TextProps, Txn,
+    AllowAll, Anchor, AttrKey, AttrValue, Axis, Body, Commit, CommitBody, Document, Fail, KindId, Node,
+    NodePos, Op, Policy, PropKey, Proposed, RangeKind, Role, Rules, Shape, Side, Status, TextProps, Txn,
 };
 use ed_sync::Sequencer;
 use proptest::prelude::*;
@@ -415,7 +415,10 @@ fn receive(client: &mut Client, server: &Sequencer, upto: usize, lenient: bool) 
     let actor = client.session.replica().actor();
     let only_own_accepted = batch.iter().all(|c| c.actor == actor && matches!(c.body, CommitBody::Ops(_)));
     let before = client.view().clone();
-    let got = client.session.replica_mut().receive(batch).map_err(|e| TestCaseError::fail(e.to_string()))?;
+    // Commits reach a client as bytes.
+    let wire: Vec<Commit> = batch.iter().map(|commit| Commit::decode(&commit.encode()).unwrap()).collect();
+    prop_assert_eq!(&wire[..], batch, "a commit changed on the wire");
+    let got = client.session.replica_mut().receive(&wire).map_err(|e| TestCaseError::fail(e.to_string()))?;
     client.received = upto;
     if only_own_accepted && !lenient {
         prop_assert_eq!(got, Received::Unchanged);
@@ -445,10 +448,25 @@ proptest! {
         let mut refused = 0u32;
         let mut had_refusal = [false; 3];
         let mut purges = 0u32;
+        let mut saved: Option<(u64, Vec<u8>)> = None;
         for step in &steps {
+            if step.what == 26 && step.flag && saved.is_none() {
+                saved = Some((server.seq(), server.state().snapshot()));
+            }
             let client = &mut clients[step.client];
             match step.what {
                 0..=19 | 32..=34 => client.act(step)?,
+                26 if !step.flag && step.c.index(3) == 0 => {
+                    // The client lost its connection and starts again from a snapshot.
+                    let snapshot = Document::from_snapshot(&server.state().snapshot()).unwrap();
+                    let actor = client.session.replica().actor();
+                    client.session.replica_mut().reset(snapshot, server.seq(), server.acked(actor));
+                    client.received = server.seq() as usize;
+                    client.view().check().map_err(TestCaseError::fail)?;
+                    let unsent: Vec<u64> = client.outbox.iter().map(|txn| txn.id).collect();
+                    let queued: Vec<u64> = client.session.replica().unconfirmed().map(|txn| txn.id).collect();
+                    prop_assert_eq!(queued, unsent, "a reset lost or kept the wrong work");
+                }
                 25 if step.flag && step.c.index(3) == 0 => {
                     // Purge as far as every client has already received, as the horizon rule requires.
                     let horizon = clients.iter().map(|client| client.received as u64).min().unwrap_or(0);
@@ -466,6 +484,7 @@ proptest! {
                 20..=25 => {
                     if let Some(txn) = client.outbox.pop_front() {
                         let state = server.state().clone();
+                        let txn = Txn::decode(&txn.encode()).map_err(|e| TestCaseError::fail(e.to_string()))?;
                         let commit = server.submit(&txn);
                         if let CommitBody::Refused { reason, .. } = &commit.body {
                             // Two people merging overlapping cells at once is the one honest edit the
@@ -507,6 +526,19 @@ proptest! {
             prop_assert_eq!(client.session.replica().confirmed().state_hash(), server.state().state_hash());
         }
         prop_assert!(strict || refused == 0, "an honest client was refused");
+        // A snapshot taken on the way plus the commits after it is the same document.
+        if let Some((seq, bytes)) = saved {
+            let mut loaded = Document::from_snapshot(&bytes).map_err(|e| TestCaseError::fail(e.to_string()))?;
+            for commit in server.log_since(seq) {
+                loaded = match &commit.body {
+                    CommitBody::Ops(ops) => loaded.apply_all_at(ops, commit.seq).unwrap(),
+                    CommitBody::Purge { horizon } => loaded.purge_before(*horizon).unwrap(),
+                    CommitBody::Refused { .. } => loaded,
+                };
+            }
+            loaded.check().map_err(TestCaseError::fail)?;
+            prop_assert_eq!(loaded.state_hash(), server.state().state_hash(), "snapshot plus tail differs");
+        }
     }
 }
 
@@ -1312,4 +1344,55 @@ fn a_suggest_only_user_can_undo_and_redo_their_suggested_edits() {
     assert_eq!(text_of(&server.state().apply(&reject).unwrap().0), ["abcd", "efgh"]);
     let accept = Op::Resolve { op: id(2, 1), id: suggestion, accept: true };
     assert_eq!(text_of(&server.state().apply(&accept).unwrap().0), ["abX", "Ycd", "gh"]);
+}
+
+#[test]
+fn a_client_that_fell_behind_starts_again_from_a_snapshot_and_keeps_its_work() {
+    let base = seeded();
+    let mut server = Sequencer::new(base.clone(), Arc::new(AllowAll)).with_hash_every(1);
+    let mut busy = Client::new(1, &base);
+    let mut away = Client::new(2, &base);
+
+    let first = away.fresh(1);
+    let sent = away.session.edit(vec![typed_by(first, Anchor::Elem(ch(21), Side::After), "S")]).unwrap();
+    server.submit(&sent);
+    let unsent_id = away.fresh(1);
+    let unsent =
+        away.session.edit(vec![typed_by(unsent_id, Anchor::Elem(ch(22), Side::After), "U")]).unwrap();
+    let mut gone = IdRangeSet::new();
+    gone.insert(IdRange { actor: ActorId::new(0), start: 10, end: 14 });
+    let doomed_id = away.fresh(1);
+    let doomed =
+        away.session.edit(vec![typed_by(doomed_id, Anchor::Elem(ch(11), Side::After), "D")]).unwrap();
+
+    // Meanwhile the first paragraph's text is deleted and purged, so `doomed` names text that is gone.
+    let op = busy.fresh(1);
+    let delete = busy.session.edit(vec![Op::Delete { op, elems: gone }]).unwrap();
+    server.submit(&delete);
+    server.purge(server.seq() + 1).unwrap();
+
+    let snapshot = Document::from_snapshot(&server.state().snapshot()).unwrap();
+    let lost = away.session.replica_mut().reset(snapshot, server.seq(), server.acked(ActorId::new(2)));
+    assert_eq!(lost, std::slice::from_ref(&doomed), "the edit on purged text is handed back");
+    assert_eq!(text_of(away.view()), ["", "efSgUh"]);
+    let queued: Vec<Txn> = away.session.replica().unconfirmed().cloned().collect();
+    assert_eq!(queued, [unsent, doomed]);
+
+    let from = server.seq();
+    let commits: Vec<Commit> = queued.iter().map(|txn| server.submit(txn)).collect();
+    assert!(matches!(commits[1].body, CommitBody::Refused { reason: Fail::Dependency, .. }));
+    assert_eq!(server.log_since(from).len(), 2);
+    assert_eq!(away.session.replica_mut().receive(&commits), Ok(Received::Unchanged));
+    assert_eq!(away.session.replica().pending_len(), 0);
+    assert_eq!(text_of(away.view()), ["", "efSgUh"]);
+    assert_eq!(away.session.replica().confirmed().state_hash(), server.state().state_hash());
+
+    // Someone who joins now needs nothing but the snapshot.
+    let late = Replica::new(
+        ActorId::new(3),
+        Document::from_snapshot(&server.state().snapshot()).unwrap(),
+        server.seq(),
+        Arc::new(AllowAll),
+    );
+    assert_eq!(late.view().state_hash(), server.state().state_hash());
 }

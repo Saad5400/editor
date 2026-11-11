@@ -89,6 +89,23 @@ impl Replica {
         Ok(txn)
     }
 
+    /// Start again from a snapshot of the server's state at `seq`: after a gap, after a divergence, or when
+    /// joining. `acked` is the last transaction of this actor the server had committed by then; later ones
+    /// stay queued and are replayed. Returns the queued transactions that no longer apply, so the shell can
+    /// offer their content back to the user; the server will refuse them when they arrive.
+    pub fn reset(&mut self, confirmed: Document, seq: u64, acked: u64) -> Vec<Txn> {
+        self.confirmed = confirmed;
+        self.seq = seq;
+        self.pending.retain(|pending| pending.txn.id > acked);
+        self.replay();
+        self.pending.iter().filter(|pending| !pending.predicted).map(|pending| pending.txn.clone()).collect()
+    }
+
+    /// Transactions not confirmed yet, oldest first: what to send again after a reconnect.
+    pub fn unconfirmed(&self) -> impl Iterator<Item = &Txn> {
+        self.pending.iter().map(|pending| &pending.txn)
+    }
+
     /// Confirmed state with every pending transaction applied in order; those that fail are skipped.
     fn replay(&mut self) {
         let mut view = self.confirmed.clone();

@@ -20,7 +20,7 @@ use std::sync::Arc;
 use ed_base::{ActorId, ElemId, IdRange, IdRangeSet};
 use ed_model::{
     Anchor, AttrKey, AttrValue, Axis, Body, Document, Fail, KindId, Node, NodePos, Op, Outcome, PropChange,
-    PropKey, Props, RangeKind, Role, Rules, Shape, Side, TextProps, cell_child_id, cell_id,
+    PropKey, Props, RangeKind, Role, Rules, Shape, Side, TextProps, Txn, cell_child_id, cell_id,
 };
 use proptest::prelude::*;
 use proptest::sample::Index;
@@ -983,8 +983,16 @@ proptest! {
         let mut applied = 0u32;
         let mut by_state: (BTreeMap<String, u128>, BTreeMap<u128, String>) = Default::default();
         let mut by_view: (BTreeMap<String, u128>, BTreeMap<u128, String>) = Default::default();
-        for step in &steps {
+        for (count, step) in steps.iter().enumerate() {
             let op = generator.op(&oracle, step);
+            prop_assert_eq!(Op::decode(&op.encode()), Ok(op.clone()), "an operation changed on the wire");
+            if count % 16 == 15 {
+                // Carry on from a copy read back from bytes: it must behave as the original would.
+                let reloaded = Document::from_snapshot(&doc.snapshot()).map_err(|e| TestCaseError::fail(e.to_string()))?;
+                prop_assert_eq!(reloaded.dump(), doc.dump(), "a snapshot lost or changed something");
+                prop_assert_eq!((reloaded.state_hash(), reloaded.visible_hash()), (doc.state_hash(), doc.visible_hash()));
+                doc = reloaded;
+            }
             let mut next_oracle = oracle.clone();
             let expected = next_oracle.apply(&op);
             let before = doc.clone();
@@ -1686,6 +1694,10 @@ fn can_be_suggested(op: &Op) -> bool {
 
 fn well_formed(doc: &Document) -> Result<(), TestCaseError> {
     doc.check().map_err(TestCaseError::fail)?;
+    let reloaded =
+        Document::from_snapshot(&doc.snapshot()).map_err(|e| TestCaseError::fail(e.to_string()))?;
+    prop_assert_eq!(reloaded.dump(), doc.dump(), "a snapshot lost or changed something");
+    prop_assert_eq!(reloaded.state_hash(), doc.state_hash());
     prop_assert_eq!((doc.state_hash(), doc.visible_hash()), doc.hashes_from_scratch(), "stale hash");
     Ok(())
 }
@@ -1758,6 +1770,61 @@ proptest! {
             }
             accepted = done;
             plain = next;
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases(300)))]
+
+    /// Bytes that are cut short, altered, or simply made up are refused or read as something well formed;
+    /// reading never fails in any other way.
+    #[test]
+    fn damaged_bytes_are_refused_cleanly(
+        steps in prop::collection::vec(step(), 1..80),
+        cut in any::<Index>(),
+        flips in prop::collection::vec((any::<Index>(), any::<u8>()), 1..4),
+        noise in prop::collection::vec(any::<u8>(), 0..200),
+    ) {
+        let root = id(0, 0);
+        let mut doc = Document::new(root, KindId(0));
+        let mut oracle = Oracle::new(root);
+        let mut generator = Gen { counters: BTreeMap::new(), last_typed: BTreeMap::new(), deletes: vec![], history: vec![] };
+        let mut ops = Vec::new();
+        for step in &steps {
+            let op = generator.op(&oracle, step);
+            if let Ok((next, _)) = doc.apply(&op) {
+                oracle.apply(&op).unwrap();
+                doc = next;
+                generator.history.push(op.clone());
+            }
+            ops.push(op);
+        }
+        let whole = doc.snapshot();
+        let txn = Txn { actor: ActorId::new(3), id: 7, base_seq: 2, ops: ops.into() };
+        let sent = txn.encode();
+        prop_assert_eq!(Txn::decode(&sent), Ok(txn.clone()));
+        for (is_document, bytes) in [(true, &whole), (false, &sent)] {
+            // A proper prefix of something well formed is never well formed itself.
+            let short = &bytes[..cut.index(bytes.len())];
+            if is_document {
+                prop_assert!(Document::from_snapshot(short).is_err());
+            } else {
+                prop_assert!(Txn::decode(short).is_err());
+            }
+            let mut altered = bytes.clone();
+            for (at, with) in &flips {
+                let at = at.index(altered.len());
+                altered[at] ^= with | 1;
+            }
+            for bytes in [&altered, &noise] {
+                if let Ok(read) = Document::from_snapshot(bytes) {
+                    read.check().map_err(TestCaseError::fail)?;
+                }
+                let _ = Txn::decode(bytes);
+                let _ = Op::decode(bytes);
+                let _ = ed_model::Commit::decode(bytes);
+            }
         }
     }
 }

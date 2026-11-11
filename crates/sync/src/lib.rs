@@ -43,6 +43,12 @@ impl Sequencer {
         u64::try_from(self.log.len()).unwrap_or(u64::MAX)
     }
 
+    /// The last transaction of `actor` in the log, or 0. A client that starts again from a snapshot drops
+    /// what it had queued up to here.
+    pub fn acked(&self, actor: ActorId) -> u64 {
+        self.by_txn.range((actor, 0)..=(actor, u64::MAX)).next_back().map_or(0, |((_, txn), _)| *txn)
+    }
+
     /// Commits after `seq`, in order.
     pub fn log_since(&self, seq: u64) -> &[Commit] {
         let from = usize::try_from(seq).unwrap_or(usize::MAX);
