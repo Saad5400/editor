@@ -1,4 +1,4 @@
-//! Write a small contract as a PDF file: `cargo run -p ed-product-clm --example pdf -- out.pdf`.
+//! Make a small contract into a PDF file: `cargo run -p ed-product-clm --example pdf -- out.pdf`.
 //! What the file holds is checked by `cargo xtask pdf-test`.
 #![allow(clippy::unwrap_used, clippy::print_stdout, reason = "a tool run by hand and by the PDF check")]
 
@@ -23,7 +23,8 @@ fn word(text: &str) -> AttrValue {
 }
 
 fn main() {
-    let out = std::env::args().nth(1).unwrap_or_else(|| "contract.pdf".to_owned());
+    // Without a file name the file is made and measured, not written.
+    let out = std::env::args().nth(1);
     let registry = Arc::new(Registry::build(&plugins()).unwrap());
     let replica = Replica::new(ActorId::new(7), blank().unwrap(), 0, Arc::new(AllowAll));
     let inch = Au::points(72);
@@ -110,6 +111,8 @@ fn main() {
     let picture = |src: &str| src.strip_prefix("/fixtures/").map(file);
     let sheet = view.pages().geometry();
     let bytes = export(&lists, sheet.width, sheet.height, &Sources { font: &font, image: &picture }).unwrap();
-    std::fs::write(&out, &bytes).unwrap();
-    println!("{count} pages, {} bytes, written to {out}", bytes.len());
+    if let Some(out) = &out {
+        std::fs::write(out, &bytes).unwrap();
+    }
+    println!("{count} pages, {} bytes", bytes.len());
 }

@@ -39,12 +39,14 @@ compiled-in plugin crate. It will replace the Tiptap editor in CLM.
 | `crates/sync` | `ed-sync` | sequencer: orders transactions into a log, records refusals, attaches state hashes, repairs commits; durable store, checkpoints, saved versions |
 | `crates/engine` | `ed-engine` | replica: confirmed state, pending transactions, view, echo rule, reset; session: ids, undo and redo, suggestion mode; editor: runs plugin commands; view: an editor with its pages, clicks, caret moves, marks of caret and picked text |
 | `bindings/wasm` | `ed-bind-wasm` | the editor as the browser holds it: a session taking requests as bytes and giving replies, pages, marks, glyph shapes and an outbox as bytes; `export!` wraps it for a product |
+| `bindings/server` | `ed-bind-server` | the server's rooms: one per document, ordering, storing and handing out everyone's changes; `serve` puts them on WebSocket connections |
 | `plugins/paragraph`, `plugins/document`, `plugins/heading`, `plugins/image`, `plugins/list`, `plugins/table`, `plugins/marks`, `plugins/editing` | `ed-plugin-*` | the real plugins; each depends on `ed-api` only, and on the paragraph plugin where it uses its names |
 | `products/clm` | `ed-product-clm` | the one place the set of plugins is named; its tests run the real plugins with real fonts |
 | `products/clm/wasm-editor` | `ed-clm-wasm` | the contract editor built for the browser: one line, the only crate that may use `wasm-bindgen` |
-| `shell` | — | the browser side, plain JavaScript modules: `wire.js` (requests, replies, lists), `editor.js` (pages on canvases, keys, mouse, clipboard), `index.html` (a page to try it on); `shell/pkg` is build output |
+| `products/clm/server` | `ed-clm-server` | the server program for contracts: `ed-clm-server <address> <directory>` |
+| `shell` | — | the browser side, plain JavaScript modules: `wire.js` (requests, replies, lists), `editor.js` (pages on canvases, keys, mouse, clipboard), `sync.js` (the link to the server), `index.html` (a page to try it on; with `?server=ws://…&doc=name` it shares the document); `shell/pkg` is build output |
 | `tools/testkit` | `ed-testkit` | toy plugins whose every name comes from a seed |
-| `tools/xtask` | `xtask` | `arch-check`, `ci`, `wasm-test` (every test again inside 32-bit wasm under Node; `tools/wasi/run.mjs`), `web` (build the editor for the browser into `shell/pkg`), `web-test` (drive it in a real browser; `tools/web/test.py`, needs `uv` and a Chromium that Playwright downloaded), `pdf-test` (write the contract example as a PDF and read it back with `qpdf`, `pdftotext`, `pdftoppm`; `tools/pdf/test.py`) |
+| `tools/xtask` | `xtask` | `arch-check`, `ci`, `wasm-test` (every test again inside 32-bit wasm under Node; `tools/wasi/run.mjs`), `web` (build the editor for the browser into `shell/pkg`), `web-test` (drive it in a real browser; `tools/web/test.py`, needs `uv` and a Chromium that Playwright downloaded), `pdf-test` (write the contract example as a PDF and read it back with `qpdf`, `pdftotext`, `pdftoppm`; `tools/pdf/test.py`), `sync-test` (the server and two pages of a real browser writing one document; `tools/web/sync.py`) |
 | `fixtures/fonts` | — | two openly licensed fonts the text tests and their digest are tied to |
 
 ## Status

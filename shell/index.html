@@ -93,8 +93,16 @@
             import init, { Engine } from './pkg/ed_clm_wasm.js';
             import { EditorView } from './editor.js';
 
+            import { join } from './sync.js';
+
             await init();
-            const engine = new Engine(7n, 1n, 0n, Engine.blank());
+            // With `?server=ws://…&doc=name` the document is the server's and shared with everyone in
+            // its room; without, it is a new one of this page alone.
+            const query = new URLSearchParams(location.search);
+            const room = query.get('server') ? await join(query.get('server'), query.get('doc') ?? 'trial') : null;
+            const engine = room
+                ? new Engine(room.actor, room.counter, room.seq, room.snapshot)
+                : new Engine(7n, 1n, 0n, Engine.blank());
             const fonts = [
                 ['amiri', '../fixtures/fonts/Amiri-Regular.ttf'],
                 ['crimson', '../fixtures/fonts/CrimsonText-Regular.ttf'],
@@ -157,8 +165,10 @@
                     view.focus();
                 });
             }
+            room?.link.attach(view, engine);
             view.focus();
             window.editor = view;
+            window.wire = await import('./wire.js');
         </script>
     </body>
 </html>

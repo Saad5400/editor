@@ -16,6 +16,7 @@ const LAYERS: &[(&str, &[&str], &[&str])] = &[
     ("ed-inline", &["ed-base", "ed-display", "ed-layout", "ed-model", "ed-text"], &[]),
     ("ed-api", &["ed-base", "ed-display", "ed-inline", "ed-layout", "ed-model"], &[]),
     ("ed-engine", &["ed-api", "ed-base", "ed-layout", "ed-model"], &[]),
+    ("ed-bind-server", &["ed-api", "ed-base", "ed-model", "ed-sync"], &["tungstenite"]),
     ("ed-bind-wasm", &["ed-api", "ed-base", "ed-engine", "ed-layout", "ed-model", "ed-text"], &[]),
     ("ed-testkit", &["ed-api", "ed-base", "ed-layout", "ed-model"], &[]),
     ("ed-plugin-paragraph", &["ed-api"], &[]),
@@ -41,6 +42,7 @@ const LAYERS: &[(&str, &[&str], &[&str])] = &[
         ],
         &[],
     ),
+    ("ed-clm-server", &["ed-bind-server", "ed-product-clm"], &[]),
     ("ed-clm-wasm", &["ed-bind-wasm", "ed-product-clm"], &["wasm-bindgen"]),
     ("xtask", &[], &["serde_json"]),
 ];
@@ -87,7 +89,8 @@ fn main() -> ExitCode {
         "web" => web(),
         "web-test" => web().and_then(|()| web_test()),
         "pdf-test" => pdf_test(),
-        _ => Err("usage: cargo xtask <arch-check|ci|wasm-test|web|web-test|pdf-test>".to_owned()),
+        "sync-test" => web().and_then(|()| sync_test()),
+        _ => Err("usage: cargo xtask <arch-check|ci|wasm-test|web|web-test|pdf-test|sync-test>".to_owned()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -117,7 +120,20 @@ fn ci() -> Result<(), String> {
 /// Build every test for 32-bit wasm and run it under Node: the same tests, the same expected values, on
 /// the kind of machine the browser is. Needs `rustup target add wasm32-wasip1` and `node`.
 fn wasm_test() -> Result<(), String> {
-    let build = ["test", "--workspace", "--exclude", "xtask", "--target", "wasm32-wasip1", "--no-run"];
+    // The server crates open sockets and directories, which this kind of machine has none of.
+    let build = [
+        "test",
+        "--workspace",
+        "--exclude",
+        "xtask",
+        "--exclude",
+        "ed-bind-server",
+        "--exclude",
+        "ed-clm-server",
+        "--target",
+        "wasm32-wasip1",
+        "--no-run",
+    ];
     let output = cargo()
         .args(build)
         .arg("--message-format=json")
@@ -165,6 +181,15 @@ fn web() -> Result<(), String> {
 /// it fetches Playwright, which needs its Chromium (`playwright install chromium`).
 fn web_test() -> Result<(), String> {
     run("uv", &["run", "--with", "playwright", "python3", "tools/web/test.py"])
+}
+
+/// Two browser pages writing one document through the server. Needs what `web-test` needs.
+fn sync_test() -> Result<(), String> {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
+    run(&cargo, &["build", "-p", "ed-clm-server"])?;
+    let dir = std::env::var("CARGO_TARGET_DIR").unwrap_or_else(|_| "target".to_owned());
+    let server = format!("{dir}/debug/ed-clm-server");
+    run("uv", &["run", "--with", "playwright", "python3", "tools/web/sync.py", &server])
 }
 
 /// Write the contract example as a PDF and check the file with tools from outside: its pages, the text

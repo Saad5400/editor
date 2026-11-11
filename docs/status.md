@@ -95,6 +95,12 @@ could not fail, which was removed.
 `tools/draw/draw.py` turns the bytes of a page into a picture; looked at once by eye for Arabic joining,
 the order of mixed text, alignment and the rules under and through text.
 
+## Stage 3 — the server
+
+| Part | State | Proved by |
+| --- | --- | --- |
+| Rooms and transport (ADR 0013) | built: `ed-bind-server` (one room per document over the sequencer and its store; actor numbers; commit repair by the plugins' normalisers; WebSocket connections), `products/clm/server`, `shell/sync.js`. Missing: who may come in, coming back after being cut off, the others' carets, closing idle rooms | `bindings/server/tests/rooms.rs` (3 tests, one over real sockets); `cargo xtask sync-test`, 11 checks with two browser pages |
+
 ## Stage 3 — the browser
 
 | Part | State | Proved by |
@@ -162,6 +168,9 @@ caught 19; one led to a sharper check.
 Planted bugs in the PDF exporter (`tools/mutants/pdf.py`, 18): all caught. The first round caught 12 of
 20; six led to sharper checks of the page as a picture (colours, the place of the picture, the left
 margin, the size of the title), and two changed nothing in the file and were dropped from the list.
+
+Planted bugs in the server's rooms (`tools/mutants/server.py`, 22): all caught. The first round caught
+19; three led to sharper checks.
 
 Measured in Chromium on this machine, 3,000 paragraphs on 273 pages, at two device pixels per pixel: a
 typed letter with the page drawn again takes about 3 ms; the first one after a jump to another part of

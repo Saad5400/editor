@@ -1,0 +1,22 @@
+[package]
+name = "ed-bind-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+ed-api.workspace = true
+ed-base.workspace = true
+ed-model.workspace = true
+ed-sync.workspace = true
+tungstenite.workspace = true
+
+[dev-dependencies]
+ed-bind-wasm.workspace = true
+ed-product-clm.workspace = true
+ed-testkit.workspace = true
+
+[lints]
+workspace = true
