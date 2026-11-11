@@ -125,7 +125,7 @@ impl<K: Clone + Ord, V: Clone> PMap<K, V> {
     }
 
     /// Entries with keys at or past `key`, ascending.
-    pub fn iter_from(&self, key: &K) -> impl Iterator<Item = (&K, &V)> {
+    pub fn iter_from<'a>(&'a self, key: &K) -> impl Iterator<Item = (&'a K, &'a V)> + use<'a, K, V> {
         self.entries.iter_from(self.lower_bound(key)).map(|entry| (&entry.key, &entry.value))
     }
 

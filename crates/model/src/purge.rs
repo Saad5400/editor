@@ -186,7 +186,10 @@ impl Document {
                 _ => None,
             };
             match ends {
-                None => next.ranges = next.ranges.remove(&id),
+                None => {
+                    next.ranges = next.ranges.remove(&id);
+                    next.kinds = next.kinds.remove(&(range.kind, id));
+                }
                 Some((start, end)) if (start, end) != (range.start, range.end) => {
                     next.ranges = next.ranges.insert(id, Range { start, end, detached: true, ..range });
                 }

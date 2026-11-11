@@ -19,7 +19,7 @@ use std::sync::Arc;
 use ed_base::{ActorId, ElemId, IdRange, IdRangeSet};
 use ed_model::{
     Anchor, AttrKey, AttrValue, Axis, Body, Document, Fail, KindId, Node, NodePos, Op, Outcome, PropChange,
-    PropKey, Props, RangeKind, Shape, Side, TextProps, cell_child_id, cell_id,
+    PropKey, Props, RangeKind, Role, Rules, Shape, Side, TextProps, cell_child_id, cell_id,
 };
 use proptest::prelude::*;
 use proptest::sample::Index;
@@ -1530,4 +1530,132 @@ fn a_merged_block_still_forwards_after_its_join_character_is_purged() {
     let Body::Inline(runs) = after.node(id(0, 1)).unwrap().body().clone() else { panic!("a text block") };
     let text: String = runs.iter().filter(|run| run.is_live()).map(ed_model::TextRun::text).collect();
     assert_eq!(text, "abXd");
+}
+
+const LOCK: RangeKind = RangeKind(77);
+
+/// The document in reading order: one entry per node start, grid line set, character and node end. Each
+/// carries the character id if it is one, and whether a reader sees it.
+fn tokens(doc: &Document) -> Vec<(Option<Id>, bool, String)> {
+    fn walk(node: &Node, shown: bool, out: &mut Vec<(Option<Id>, bool, String)>) {
+        let shown = shown && node.is_live();
+        let attrs: Vec<String> =
+            node.attrs().filter_map(|(key, value, _)| Some(format!("{}={:?}", key.0, value?))).collect();
+        out.push((None, shown, format!("node {} kind={} {attrs:?}", node.id(), node.kind().0)));
+        match node.body() {
+            Body::Leaf => {}
+            Body::Blocks(children) => children.iter().for_each(|child| walk(child.node(), shown, out)),
+            Body::Grid(grid) => {
+                let live = |lines: Vec<&ed_model::Line>| -> Vec<Id> {
+                    lines.into_iter().filter(|line| line.is_live()).map(ed_model::Line::id).collect()
+                };
+                let regions: Vec<String> = grid
+                    .regions()
+                    .filter(|(_, region)| region.is_live())
+                    .map(|(id, r)| format!("{id} {} {} {} {}", r.r1, r.c1, r.r2, r.c2))
+                    .collect();
+                let (rows, cols) = (live(grid.rows().collect()), live(grid.cols().collect()));
+                out.push((None, shown, format!("lines {rows:?} {cols:?} {regions:?}")));
+                for row in grid.rows() {
+                    for col in grid.cols() {
+                        if let Some(cell) = grid.cell(row.id(), col.id()) {
+                            walk(cell, shown && row.is_live() && col.is_live(), out);
+                        }
+                    }
+                }
+            }
+            Body::Inline(runs) => {
+                for run in runs {
+                    for (k, c) in run.text().chars().enumerate() {
+                        let id = Id::new(run.actor(), run.start() + k as u64).unwrap();
+                        out.push((Some(id), shown && run.is_live(), format!("{id} {c:?} {:?}", run.props())));
+                    }
+                }
+            }
+        }
+        out.push((None, shown, "end".to_owned()));
+    }
+    let mut out = Vec::new();
+    walk(doc.root(), true, &mut out);
+    out
+}
+
+/// What a reader sees of each live lock: everything between its two ends.
+fn locked(doc: &Document) -> BTreeMap<Id, Vec<String>> {
+    let all = tokens(doc);
+    // An anchor is a boundary between entries: before its character, or after it.
+    let at = |anchor: &Anchor| match anchor {
+        Anchor::Elem(id, side) => {
+            let index = all.iter().position(|(found, ..)| found == &Some(*id))?;
+            Some(index + usize::from(*side == Side::After))
+        }
+        Anchor::Start(_) => None,
+    };
+    doc.ranges_of(LOCK)
+        .filter(|(_, range)| range.is_live())
+        .filter_map(|(id, range)| {
+            let (a, b) = (at(&range.start)?, at(&range.end)?);
+            let inside = &all[a.min(b)..a.max(b)];
+            Some((id, inside.iter().filter(|(_, shown, _)| *shown).map(|(.., text)| text.clone()).collect()))
+        })
+        .collect()
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases(400)))]
+
+    #[test]
+    fn an_editor_cannot_change_what_a_lock_covers(
+        steps in prop::collection::vec(step(), 30..160),
+        picks in prop::collection::vec((any::<Index>(), any::<Index>()), 2),
+    ) {
+        let root = id(0, 0);
+        let rules = Rules::new(Role::Editor, Some(LOCK)).with(ActorId::new(3), Role::Owner);
+        let mut doc = Document::new(root, KindId(0));
+        let mut oracle = Oracle::new(root);
+        let mut generator = Gen { counters: BTreeMap::new(), last_typed: BTreeMap::new(), deletes: vec![], history: vec![] };
+        let mut next_lock = 0;
+        for (index, step) in steps.iter().enumerate() {
+            if next_lock < picks.len() && index == steps.len() * (next_lock + 1) / 4 {
+                let chars: Vec<Id> = tokens(&doc).into_iter().filter_map(|(id, ..)| id).collect();
+                let (a, b) = picks[next_lock];
+                next_lock += 1;
+                if !chars.is_empty() {
+                    let (a, b) = (a.index(chars.len()), b.index(chars.len()));
+                    let lock = Op::PutRange {
+                        id: id(8, next_lock as u64),
+                        kind: LOCK,
+                        start: Anchor::Elem(chars[a.min(b)], Side::Before),
+                        end: Anchor::Elem(chars[a.max(b)], Side::After),
+                        data: None,
+                    };
+                    doc = doc.apply_txn(ActorId::new(3), std::slice::from_ref(&lock), &rules, 1).unwrap();
+                    oracle.apply(&lock).unwrap();
+                }
+            }
+            let op = generator.op(&oracle, step);
+            let actor = ActorId::new(u64::from(step.actor));
+            let before = locked(&doc);
+            match doc.apply_txn(actor, std::slice::from_ref(&op), &rules, 1) {
+                Ok(next) => {
+                    next.check().map_err(TestCaseError::fail)?;
+                    if rules.role(actor) == Role::Editor {
+                        prop_assert_eq!(&locked(&next), &before, "an editor changed locked content with {:?}\nBEFORE\n{}\nAFTER\n{}", &op, doc.dump(), next.dump());
+                    }
+                    oracle.apply(&op).unwrap();
+                    doc = next;
+                    generator.history.push(op);
+                }
+                Err((Fail::Denied, _)) => {
+                    prop_assert_eq!(rules.role(actor), Role::Editor, "the owner was denied {:?}", &op);
+                    if let (Op::InsertText { .. }, Ok((forced, _))) = (&op, doc.apply(&op))
+                        && seen(&forced) != seen(&doc)
+                    {
+                        prop_assert_ne!(&locked(&forced), &before, "typing outside a lock was denied: {:?}", &op);
+                    }
+                }
+                Err(_) => prop_assert!(oracle.clone().apply(&op).is_err()),
+            }
+        }
+    }
 }

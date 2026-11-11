@@ -113,12 +113,12 @@ pub enum Op {
 }
 
 /// A resolved insertion point: before character `offset` of the run with this key, or the container start.
-struct Place {
-    container: NodeId,
-    run: Option<(OrderKey, u64)>,
+pub(crate) struct Place {
+    pub(crate) container: NodeId,
+    pub(crate) run: Option<(OrderKey, u64)>,
 }
 
-fn overlap(first: u64, len: u64, start: u64, end: u64) -> (u64, u64) {
+pub(crate) fn overlap(first: u64, len: u64, start: u64, end: u64) -> (u64, u64) {
     let low = start.max(first).saturating_sub(first);
     let high = end.min(first.saturating_add(len)).saturating_sub(first);
     (low, high.max(low))
@@ -340,7 +340,7 @@ impl Document {
         self.resolve(anchor).ok().map(|place| place.container)
     }
 
-    fn resolve(&self, anchor: &Anchor) -> Result<Place, Fail> {
+    pub(crate) fn resolve(&self, anchor: &Anchor) -> Result<Place, Fail> {
         let mut anchor = *anchor;
         for _ in 0..=self.nodes.len() {
             match anchor {
@@ -562,6 +562,7 @@ impl Document {
         let range =
             Range { kind, start, end, data, data_writer: id, detached: false, del: DelSet::default() };
         self.ranges = self.ranges.insert(id, range);
+        self.kinds = self.kinds.insert((kind, id), ());
         Ok(Outcome::Applied)
     }
 

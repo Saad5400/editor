@@ -109,6 +109,8 @@ pub struct Document {
     pub(crate) runs: PMap<(ActorId, u64), RunLoc>,
     /// Anchored ranges: comments, locks, bookmarks and the like.
     pub(crate) ranges: PMap<RangeId, Range>,
+    /// The ranges again, by kind.
+    pub(crate) kinds: PMap<(RangeKind, RangeId), ()>,
     /// Every grid line: its grid, axis and order key.
     pub(crate) lines: PMap<LineId, LineLoc>,
     /// Every grid region and the grid that holds it.
@@ -136,6 +138,7 @@ impl Document {
             nodes: PMap::new().insert(root, NodeLoc { parent: None, key, cell: None }),
             runs: PMap::new(),
             ranges: PMap::new(),
+            kinds: PMap::new(),
             lines: PMap::new(),
             regions: PMap::new(),
             now: UNSEQUENCED,
@@ -165,6 +168,17 @@ impl Document {
     /// Every range, deleted ones included, in id order.
     pub fn ranges(&self) -> impl Iterator<Item = (RangeId, &Range)> {
         self.ranges.iter().map(|(id, range)| (*id, range))
+    }
+
+    /// Ranges of one kind, deleted ones included, in id order.
+    pub fn ranges_of(&self, kind: RangeKind) -> impl Iterator<Item = (RangeId, &Range)> {
+        let first = ElemId::new(ActorId::new(0), 0).ok();
+        let found = first.map(|first| self.kinds.iter_from(&(kind, first)));
+        found
+            .into_iter()
+            .flatten()
+            .take_while(move |((found, _), ())| *found == kind)
+            .filter_map(|((_, id), ())| Some((*id, self.ranges.get(id)?)))
     }
 
     /// Ranges whose ids are `actor`'s counters in `[start, end)`.
@@ -510,7 +524,13 @@ impl Document {
                 self.runs.len()
             ));
         }
+        if self.kinds.len() != self.ranges.len() {
+            return Err("the index of ranges by kind does not match the ranges".to_owned());
+        }
         for (id, range) in self.ranges.iter() {
+            if !self.kinds.contains_key(&(range.kind, *id)) {
+                return Err(format!("range {id} is not indexed by kind"));
+            }
             if self.nodes.contains_key(id) || self.locate_char(*id).is_some() {
                 return Err(format!("range id {id} is also a node or character id"));
             }

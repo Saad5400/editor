@@ -944,3 +944,40 @@ fn a_replica_that_differs_from_the_server_finds_out_from_the_hash() {
     assert_eq!(honest.receive(std::slice::from_ref(&commit)), Ok(Received::Changed));
     assert_eq!(wrong.receive(&[commit]), Err(ed_engine::ReplicaError::Diverged { seq: 1 }));
 }
+
+#[test]
+fn an_edit_inside_text_that_was_locked_meanwhile_is_refused_and_leaves_the_view() {
+    use ed_model::{Role, Rules};
+    let base = seeded();
+    let lock_kind = RangeKind(9);
+    let rules: Arc<dyn Policy> =
+        Arc::new(Rules::new(Role::Editor, Some(lock_kind)).with(ActorId::new(1), Role::Owner));
+    let mut server = Sequencer::new(base.clone(), Arc::clone(&rules));
+    let mut owner = Replica::new(ActorId::new(1), base.clone(), 0, Arc::clone(&rules));
+    let mut editor = Replica::new(ActorId::new(2), base.clone(), 0, Arc::clone(&rules));
+
+    let lock = Op::PutRange {
+        id: id(1, 1),
+        kind: lock_kind,
+        start: Anchor::Elem(ch(10), Side::Before),
+        end: Anchor::Elem(ch(13), Side::After),
+        data: None,
+    };
+    let locking = owner.local(vec![lock]).unwrap();
+    let inside = editor.local(vec![typed(1, Anchor::Elem(ch(11), Side::After), "X")]).unwrap();
+    let outside = editor.local(vec![typed(2, Anchor::Elem(ch(21), Side::After), "Y")]).unwrap();
+    assert_eq!(text_of(editor.view()), ["abXcd", "efYgh"]);
+
+    let commits = [server.submit(&locking), server.submit(&inside), server.submit(&outside)];
+    assert!(matches!(commits[1].body, CommitBody::Refused { reason: Fail::Denied, op_index: 0 }));
+    assert!(matches!(commits[2].body, CommitBody::Ops(_)));
+    assert_eq!(editor.receive(&commits), Ok(Received::Changed));
+    owner.receive(&commits).unwrap();
+    assert_eq!(text_of(editor.view()), ["abcd", "efYgh"]);
+    assert_eq!(text_of(owner.view()), ["abcd", "efYgh"]);
+    assert_eq!(editor.confirmed().state_hash(), server.state().state_hash());
+
+    let denied = editor.local(vec![typed(3, Anchor::Elem(ch(11), Side::After), "Z")]);
+    assert_eq!(denied.map(|_| ()), Err((Fail::Denied, 0)));
+    assert!(owner.local(vec![typed(1, Anchor::Elem(ch(11), Side::After), "Z")]).is_ok());
+}
