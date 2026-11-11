@@ -5,7 +5,7 @@ use ed_base::{ElemId, IdRange, IdRangeSet};
 
 use crate::doc::{Document, Slot};
 use crate::op::{Op, PropEdit};
-use crate::types::{AttrKey, AttrValue, NodeId, NodePos, OpId, Outcome, PropChange, RangeId};
+use crate::types::{AttrKey, AttrValue, KindId, NodeId, NodePos, OpId, Outcome, PropChange, RangeId};
 
 /// One thing an operation did.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -46,6 +46,13 @@ pub enum Did {
         id: RangeId,
         old: Option<AttrValue>,
         old_writer: OpId,
+    },
+    /// `op` changed the node's kind from `old`, which `old_writer` had set.
+    Kind {
+        op: OpId,
+        node: NodeId,
+        old: KindId,
+        old_writer: Option<OpId>,
     },
 }
 
@@ -124,6 +131,12 @@ impl Document {
                 (Some(from), Some(placed)) => Some(Did::Move { node: *node, from, placed }),
                 _ => None,
             },
+            Op::SetKind { op, node, .. } => self.node(*node).map(|before| Did::Kind {
+                op: *op,
+                node: *node,
+                old: before.kind(),
+                old_writer: before.kind_writer(),
+            }),
             Op::SetAttr { op, node, key, .. } => {
                 let before = self.node(*node);
                 let old = before.as_ref().and_then(|found| found.attr(*key).cloned());
@@ -227,8 +240,11 @@ pub fn invert(
             Some((vec![op], next, Did::Split { new_id: *right, from }))
         }
         Did::Move { node, from, placed } => {
+            // Still where it was put: after the same sibling, or after the same live sibling. The first
+            // survives that sibling being deleted, the second survives deleted blocks appearing between.
             let now = state.slot_of(*node)?;
-            if (now.parent, now.prev_live) != (placed.parent, placed.prev_live) {
+            let same_place = now.prev == placed.prev || now.prev_live == placed.prev_live;
+            if now.parent != placed.parent || !same_place {
                 return None;
             }
             let op = Op::Move {
@@ -252,6 +268,20 @@ pub fn invert(
             let write = Op::SetAttr { op: writer, node: *node, key: *key, value: old.clone() };
             let next = applied(state, &write)?;
             let undone = Did::Attr { op: writer, node: *node, key: *key, old: new, old_writer: Some(*op) };
+            Some((vec![write], next, undone))
+        }
+        Did::Kind { op, node, old, old_writer } => {
+            let found = state.node(*node)?;
+            if found.kind_writer() != Some(*op) {
+                return None;
+            }
+            let writer = match old_writer {
+                Some(writer) => *writer,
+                None => fresh()?,
+            };
+            let write = Op::SetKind { op: writer, node: *node, kind: *old };
+            let next = applied(state, &write)?;
+            let undone = Did::Kind { op: writer, node: *node, old: found.kind(), old_writer: Some(*op) };
             Some((vec![write], next, undone))
         }
         Did::RangeData { op, id, old, old_writer } => {

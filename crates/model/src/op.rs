@@ -111,6 +111,12 @@ pub enum Op {
         key: AttrKey,
         value: Option<AttrValue>,
     },
+    /// Register write on a node's kind: the last one applied wins.
+    SetKind {
+        op: OpId,
+        node: NodeId,
+        kind: KindId,
+    },
     /// A new, open suggestion.
     OpenSuggestion {
         id: SuggestionId,
@@ -249,6 +255,7 @@ impl Document {
                 next.set_region(*id, *grid, [*r1, *c1, *r2, *c2])?
             }
             Op::Materialise { grid, row, col } => next.materialise(*grid, *row, *col)?,
+            Op::SetKind { op, node, kind } => next.set_kind(*op, *node, *kind)?,
             Op::OpenSuggestion { id, data } => next.open_suggestion(*id, data.clone())?,
             Op::Suggest { id, op } => next.suggest(*id, op, &mut edits)?,
             Op::Resolve { op, id, accept } => next.close_suggestion(*op, *id, *accept)?,
@@ -548,6 +555,7 @@ impl Document {
             id,
             key,
             kind,
+            kind_writer: None,
             attrs: Arc::new(BTreeMap::new()),
             del: DelSet::default(),
             merged: None,
@@ -807,6 +815,7 @@ impl Document {
             id,
             key,
             kind,
+            kind_writer: None,
             attrs: Arc::new(BTreeMap::new()),
             del: DelSet::default(),
             merged: None,
@@ -1025,6 +1034,7 @@ impl Document {
                 id: new_id,
                 key,
                 kind: node.kind,
+                kind_writer: None,
                 attrs: Arc::clone(&node.attrs),
                 del: DelSet::default(),
                 merged: None,
@@ -1120,6 +1130,12 @@ impl Document {
         let node = self.fetch(id)?;
         self.remove_child(old_parent, &loc.key)?;
         self.insert_child(target, after.as_ref(), |key| Node { key, ..(*node).clone() })?;
+        Ok(Outcome::Applied)
+    }
+
+    fn set_kind(&mut self, op: OpId, id: NodeId, kind: KindId) -> Result<Outcome, Fail> {
+        let node = self.fetch(id)?;
+        self.replace(id, Node { kind, kind_writer: Some(op), ..(*node).clone() })?;
         Ok(Outcome::Applied)
     }
 

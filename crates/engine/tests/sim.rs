@@ -366,6 +366,9 @@ fn edit(client: &mut Client, step: &Step) -> Vec<Op> {
             vec![Op::SetProps { spans: vec![(anchor, end)], changes: vec![(key, value)] }]
         }
         16 => vec![Op::Move { node: pick(&seen.nodes, step.a).unwrap_or(root), pos }],
+        19 if step.b.index(3) == 0 => {
+            vec![Op::SetKind { op: client.fresh(1), node: target, kind: KindId(step.a.index(3) as u32) }]
+        }
         _ => vec![Op::SetAttr {
             op: client.fresh(1),
             node: target,
@@ -1164,7 +1167,14 @@ proptest! {
                 let before = server.state().clone();
                 let commit = server.submit(&txn);
                 if matches!(commit.body, CommitBody::Ops(_)) {
-                    prop_assert_eq!(original(server.state()), original(&before), "{:?}", &txn.ops);
+                    prop_assert_eq!(
+                        original(server.state()),
+                        original(&before),
+                        "{:?}\n{}\n{}",
+                        &txn.ops,
+                        server.state().dump().lines().filter(|line| line.starts_with("suggestion")).collect::<Vec<_>>().join("\n"),
+                        client.log.join("\n")
+                    );
                     honest_edits += u32::from(!direct);
                 } else {
                     prop_assert!(direct, "an honest suggestion was refused: {:?} {:?}", &txn.ops, &commit.body);

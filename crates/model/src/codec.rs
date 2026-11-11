@@ -279,6 +279,13 @@ impl Writer {
                 self.maybe_value(old.as_ref());
                 self.id(*old_writer);
             }
+            Did::Kind { op, node, old, old_writer } => {
+                self.byte(7);
+                self.id(*op);
+                self.id(*node);
+                self.u64(u64::from(old.0));
+                self.maybe_id(*old_writer);
+            }
         }
     }
 
@@ -415,6 +422,12 @@ impl Writer {
                 self.byte(19);
                 self.id(*id);
                 self.proposed(what);
+            }
+            Op::SetKind { op, node, kind } => {
+                self.byte(20);
+                self.id(*op);
+                self.id(*node);
+                self.u64(u64::from(kind.0));
             }
         }
     }
@@ -633,6 +646,12 @@ impl<'a> Reader<'a> {
                 old: self.maybe_value()?,
                 old_writer: self.id()?,
             },
+            7 => Did::Kind {
+                op: self.id()?,
+                node: self.id()?,
+                old: KindId(self.u32()?),
+                old_writer: self.maybe_id()?,
+            },
             _ => return Err(DecodeError::Malformed),
         })
     }
@@ -704,6 +723,7 @@ impl<'a> Reader<'a> {
             17 => Op::Resolve { op: self.id()?, id: self.id()?, accept: self.flag()? },
             18 => Op::Reopen { op: self.id()?, id: self.id()? },
             19 => Op::Retract { id: self.id()?, what: self.proposed()? },
+            20 => Op::SetKind { op: self.id()?, node: self.id()?, kind: KindId(self.u32()?) },
             _ => return Err(DecodeError::Malformed),
         })
     }
@@ -882,6 +902,7 @@ impl Writer {
     fn node(&mut self, node: &Node) {
         self.id(node.id);
         self.u64(u64::from(node.kind.0));
+        self.maybe_id(node.kind_writer);
         self.count(node.attrs.len());
         for (key, (value, writer)) in node.attrs.iter() {
             self.u64(u64::from(key.0));
@@ -946,6 +967,7 @@ impl Reader<'_> {
     fn node(&mut self) -> Read<Open> {
         let id = self.id()?;
         let kind = KindId(self.u32()?);
+        let kind_writer = self.maybe_id()?;
         let mut attrs = BTreeMap::new();
         for _ in 0..self.count()? {
             let key = AttrKey(self.u32()?);
@@ -1016,6 +1038,7 @@ impl Reader<'_> {
             id,
             key: OrderKey::default(),
             kind,
+            kind_writer,
             attrs: Arc::new(attrs),
             del,
             merged,

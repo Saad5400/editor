@@ -26,6 +26,8 @@ pub struct Node {
     pub(crate) id: NodeId,
     pub(crate) key: OrderKey,
     pub(crate) kind: KindId,
+    /// The operation that last changed the kind; `None` while it is the kind the node was created with.
+    pub(crate) kind_writer: Option<OpId>,
     pub(crate) attrs: Attrs,
     pub(crate) del: DelSet,
     pub(crate) merged: Option<MergeRecord>,
@@ -59,6 +61,10 @@ impl Node {
 
     pub fn kind(&self) -> KindId {
         self.kind
+    }
+
+    pub fn kind_writer(&self) -> Option<OpId> {
+        self.kind_writer
     }
 
     pub fn body(&self) -> &Body {

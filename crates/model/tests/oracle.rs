@@ -43,6 +43,7 @@ struct Ch {
 #[derive(Clone, Debug)]
 struct ONode {
     kind: u32,
+    kind_writer: Option<Id>,
     shape: Shape,
     parent: Option<Id>,
     children: Vec<Id>,
@@ -100,6 +101,7 @@ impl ONode {
     fn new(kind: u32, shape: Shape, parent: Option<Id>) -> Self {
         Self {
             kind,
+            kind_writer: None,
             shape,
             parent,
             children: vec![],
@@ -401,6 +403,11 @@ impl Oracle {
                 let n = self.nodes.get_mut(node).ok_or(Fail::Dependency)?;
                 n.attrs.insert(key.0, (value.clone(), *op));
             }
+            Op::SetKind { op, node, kind } => {
+                let n = self.nodes.get_mut(node).ok_or(Fail::Dependency)?;
+                n.kind = kind.0;
+                n.kind_writer = Some(*op);
+            }
             Op::OpenSuggestion { .. }
             | Op::Suggest { .. }
             | Op::Resolve { .. }
@@ -583,6 +590,7 @@ impl Oracle {
         Dump {
             id: n,
             kind: node.kind,
+            kind_writer: node.kind_writer,
             shape: node.shape,
             del: node.del.iter().copied().collect(),
             merged: node.merged,
@@ -642,6 +650,7 @@ impl Oracle {
 struct Dump {
     id: Id,
     kind: u32,
+    kind_writer: Option<Id>,
     shape: Shape,
     del: Vec<Id>,
     merged: Option<(Id, Id, Anchor)>,
@@ -656,6 +665,7 @@ fn dump_real(node: &Node) -> Dump {
     let mut dump = Dump {
         id: node.id(),
         kind: node.kind().0,
+        kind_writer: node.kind_writer(),
         shape: Shape::Leaf,
         del: node.deleted_by().iter().collect(),
         merged: node.merged().map(|m| (m.op, m.into, m.boundary)),
@@ -721,7 +731,7 @@ struct Step {
 }
 
 fn step() -> impl Strategy<Value = Step> {
-    (0..37u8, 1..4u8, any::<Index>(), any::<Index>(), any::<Index>(), any::<bool>(), "[ab م😀]{1,5}")
+    (0..39u8, 1..4u8, any::<Index>(), any::<Index>(), any::<Index>(), any::<bool>(), "[ab م😀]{1,5}")
         .prop_map(|(what, actor, a, b, c, flag, text)| Step { what, actor, a, b, c, flag, text })
 }
 
@@ -963,6 +973,11 @@ impl Gen {
                 }
                 Op::SetPropsOn { elems, changes: prop_changes(step) }
             }
+            37 => Op::SetKind {
+                op: self.fresh(step.actor, 1),
+                node: Gen::pick(&nodes, step.a).unwrap_or(id(9, 9)),
+                kind: KindId(step.b.index(3) as u32),
+            },
             _ => match Gen::pick(&(0..self.history.len()).collect::<Vec<_>>(), step.a) {
                 Some(i) => self.history[i].clone(),
                 None => Op::Merge { op: id(9, 9), right: id(9, 9) },
@@ -1687,6 +1702,7 @@ fn can_be_suggested(op: &Op) -> bool {
             | Op::SetProps { .. }
             | Op::SetPropsOn { .. }
             | Op::SetAttr { .. }
+            | Op::SetKind { .. }
             | Op::Delete { .. }
             | Op::Merge { .. }
     )

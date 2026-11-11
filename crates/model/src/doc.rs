@@ -130,6 +130,7 @@ impl Document {
             id: root,
             key: key.clone(),
             kind,
+            kind_writer: None,
             attrs: Arc::new(BTreeMap::new()),
             del: DelSet::default(),
             merged: None,
@@ -333,6 +334,9 @@ impl Document {
         let mut stack: Vec<(Arc<Node>, usize)> = vec![(Arc::clone(&self.root), 0)];
         while let Some((node, depth)) = stack.pop() {
             let _ = write!(out, "{:depth$}{} kind={}", "", node.id, node.kind.0);
+            if let Some(writer) = node.kind_writer {
+                let _ = write!(out, "@{writer}");
+            }
             for op in node.del.iter() {
                 let _ = write!(out, " del={op}");
             }

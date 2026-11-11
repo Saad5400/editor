@@ -284,6 +284,7 @@ impl Document {
             | Op::Move { .. }
             | Op::SetProps { .. }
             | Op::SetPropsOn { .. }
+            | Op::SetKind { .. }
             | Op::SetAttr { .. } => {
                 let (after, outcome, changed) = self.apply_recording(inner)?;
                 if outcome == Outcome::NoOp {
@@ -390,6 +391,7 @@ impl Document {
                 Did::Split { new_id: node, .. }
                 | Did::Merge { right: node }
                 | Did::Move { node, .. }
+                | Did::Kind { node, .. }
                 | Did::Attr { node, .. } => nodes.push(*node),
                 Did::RangeData { .. } => {}
             }

@@ -320,7 +320,7 @@ impl Document {
                     self.chars(range, &mut touch.spans)?;
                 }
             }
-            Op::SetAttr { node, .. } => touch.spans.push(self.whole(*node)?),
+            Op::SetAttr { node, .. } | Op::SetKind { node, .. } => touch.spans.push(self.whole(*node)?),
             Op::PutRange { kind, .. } => touch.new_range = Some(*kind),
             Op::SetRangeData { id, .. } => touch.ranges.push(*id),
             Op::InsertLine { axis, grid, after, .. } => {

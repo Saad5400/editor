@@ -162,6 +162,13 @@ fn did(digest: &mut Digest, did: &Did) {
             digest.u64(7).id(*op).id(*id).id(*old_writer);
             optional(digest, old.as_ref());
         }
+        Did::Kind { op, node, old, old_writer } => {
+            digest.u64(8).id(*op).id(*node).u64(u64::from(old.0));
+            match old_writer {
+                None => digest.u64(0),
+                Some(writer) => digest.u64(1).id(*writer),
+            };
+        }
     }
 }
 
@@ -294,6 +301,12 @@ fn node_hash(node: &Node, mode: Mode, children: &[u128]) -> u128 {
     }
     let mut digest = Digest::new(if all { 1 } else { 2 });
     digest.id(node.id).u64(u64::from(node.kind.0));
+    if all {
+        match node.kind_writer {
+            None => digest.u64(0),
+            Some(writer) => digest.u64(1).id(writer),
+        };
+    }
     for (key, (found, writer)) in node.attrs.iter() {
         if all {
             digest.u64(1).u64(u64::from(key.0)).id(*writer);
