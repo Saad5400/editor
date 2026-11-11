@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use ed_base::{Affinity, Au};
 use ed_display::{Color, GlyphAt, Item, List, Rect};
-use ed_layout::{Payload, Prepared};
-use ed_text::{Break, Line, Shaped, Span, ends_line, next_line, shape};
+use ed_layout::{Payload, Prepared, Step, Stepped};
+use ed_text::{Break, Line, Shaped, Span, ends_line, next_line, shape, word_starts};
 
 use crate::style::{Align, BlockStyle, Leading};
 
@@ -195,6 +195,55 @@ impl Para {
         empty.or_else(exact).or_else(|| self.rows.iter().position(|row| holds(row, other)))
     }
 
+    /// Where a caret goes from a place in the text.
+    pub fn step(&self, units: u64, affinity: Affinity, step: Step) -> Option<Stepped> {
+        let byte = self.byte(units)?;
+        let rtl = self.shaped.base_level % 2 == 1;
+        // Among `stops`, the next one in the direction of the move; past the last, out of the node.
+        let along = |stops: &[usize], forward: bool| {
+            if forward {
+                let next = stops.iter().copied().find(|stop| *stop > byte);
+                next.map_or(Stepped::After, |stop| Stepped::At(self.units(stop), Affinity::Before))
+            } else {
+                let next = stops.iter().copied().rfind(|stop| *stop < byte);
+                next.map_or(Stepped::Before, |stop| Stepped::At(self.units(stop), Affinity::After))
+            }
+        };
+        let ends = |mut stops: Vec<usize>| {
+            stops.insert(0, 0);
+            stops.push(self.text.len());
+            stops
+        };
+        Some(match step {
+            // To the right is onwards in text that reads from the left, back in text that reads from the right.
+            Step::Left | Step::Right => along(&self.shaped.graphemes, (step == Step::Right) != rtl),
+            Step::WordLeft | Step::WordRight => {
+                along(&ends(word_starts(&self.text)), (step == Step::WordRight) != rtl)
+            }
+            Step::LineStart => {
+                let row = self.rows.get(self.row_of(byte, affinity)?)?;
+                Stepped::At(self.units(self.bytes(row).0), Affinity::After)
+            }
+            Step::LineEnd => {
+                let row = self.rows.get(self.row_of(byte, affinity)?)?;
+                let (start, mut end) = self.bytes(row);
+                // A line break at the end of the line is not passed: after it the caret is on the next line.
+                let last = row.line.end.checked_sub(1).and_then(|last| self.shaped.clusters.get(last));
+                if let Some(last) = last.filter(|last| {
+                    last.start >= start
+                        && self
+                            .text
+                            .get(last.start..last.end)
+                            .and_then(|text| text.chars().next_back())
+                            .is_some_and(ends_line)
+                }) {
+                    end = last.start;
+                }
+                Stepped::At(self.units(end), if end == start { Affinity::After } else { Affinity::Before })
+            }
+        })
+    }
+
     fn paint_at(&self, byte: usize) -> usize {
         self.paints.partition_point(|paint| paint.end <= byte).min(self.paints.len().saturating_sub(1))
     }
@@ -343,6 +392,18 @@ impl Payload for TextPiece {
             width: Au::ZERO,
             height: row.height,
         })
+    }
+
+    fn step(&self, offset: u64, affinity: Affinity, step: Step) -> Option<Stepped> {
+        self.para.step(offset, affinity, step)
+    }
+
+    fn lines(&self, at: Rect, lines: &mut Vec<Rect>) {
+        let first_top = self.para.rows.get(self.rows.start).map_or(Au::ZERO, |row| row.top);
+        for row in self.para.rows.get(self.rows.clone()).unwrap_or(&[]) {
+            let y = at.y.plus(row.top.minus(first_top));
+            lines.push(Rect { x: at.x, y, width: at.width, height: row.height });
+        }
     }
 
     fn cover(&self, at: Rect, from: u64, to: u64, boxes: &mut Vec<Rect>) {

@@ -1009,3 +1009,42 @@ fn text_inside_a_table_is_found_by_its_place_and_by_a_click() {
     // A node that is nowhere has no pages.
     assert_eq!(world.pages.pages_of(id(99, 99)), 0..0);
 }
+
+#[test]
+fn moving_down_stays_in_the_column_under_the_caret() {
+    let geometry = sheet(300, 400);
+    let mut world = World::new(13, geometry);
+    world.write(&["above", "under"]);
+    world.caret(0, 0);
+    let table = world.names.add_table.clone();
+    assert!(world.run(&table, &Args::new()));
+    // Two paragraphs in the first cell, one in the cell beside it, and one paragraph under the table.
+    world.caret(1, 0);
+    world.type_text("one");
+    world.split();
+    world.type_text("two");
+    let pages = world.settle();
+    let order = text_blocks(world.doc());
+    let (left_one, left_two, right) = (order[1], order[2], order[3]);
+    let under = *order.last().unwrap();
+    let hit = |node: NodeId| ed_layout::Hit { node, offset: 0, affinity: ed_base::Affinity::After };
+    let at = |node: NodeId| world.pages.caret(hit(node)).unwrap().1;
+    assert!(at(left_one).y == at(right).y && at(left_one).x < at(right).x);
+    let step = |from: NodeId, x: Au, down: bool| {
+        ed_layout::line_step(&pages[0], &geometry, at(from), x, down).map(|found| found.node)
+    };
+    // Down from the first paragraph of the left cell: the one under it, not the cell beside it.
+    let x = Au(at(left_one).x.0 + 64);
+    assert_eq!(step(left_one, x, true), Some(left_two));
+    // From the cell beside it: the cell under that one, although a line in the left column starts higher.
+    let beside = Au(at(right).x.0 + 64);
+    assert!(at(left_two).y < at(order[5]).y);
+    assert_eq!(step(right, beside, true), Some(order[5]));
+    assert_eq!(step(left_two, x, false), Some(left_one));
+    assert_eq!((step(under, x, false), step(under, beside, false)), (Some(order[4]), Some(order[5])));
+    assert_eq!(step(order[0], x, false), None);
+    // The first and the last line of the page.
+    let edge = |first: bool| ed_layout::line_edge(&pages[0], &geometry, x, first).map(|found| found.node);
+    assert_eq!((edge(true), edge(false)), (Some(order[0]), Some(under)));
+    assert_eq!(ed_layout::text_nodes(&pages[0], &geometry).len(), order.len());
+}

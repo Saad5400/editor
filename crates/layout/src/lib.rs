@@ -10,12 +10,12 @@ mod resources;
 mod token;
 
 pub use ed_base::{Au, Size};
-pub use fragment::{Fragment, Payload, Placed};
+pub use fragment::{Fragment, Payload, Placed, Step, Stepped};
 pub use layout::{
     Appeal, BlockLayout, Cx, Flow, Keep, Layouts, Model, Outcome, Paged, Policy, Prepared, Rest, Rules,
     Space, Stats,
 };
 pub use pages::{Geometry, Page, Paginator};
-pub use paint::{Hit, caret, cover, hit, paint};
+pub use paint::{Hit, caret, cover, hit, line_edge, line_step, paint, step, text_nodes};
 pub use resources::Resources;
 pub use token::{Part, Token};

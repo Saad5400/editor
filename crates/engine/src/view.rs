@@ -1,0 +1,287 @@
+//! What a user looks at and points into: the editor's document on pages, a caret moved by clicks and keys,
+//! and the marks of caret and selection to draw over a page.
+
+use std::sync::Arc;
+
+use ed_api::display::{Color, Item, List, Rect};
+use ed_api::{Args, CommandError, Name, Selection};
+use ed_base::{Affinity, Au};
+use ed_layout::{Hit, Paginator, Step, Stepped};
+use ed_model::{Anchor, Body, Document, Node, NodeId, Side};
+
+use crate::editor::{Editor, Ran};
+
+/// A move of the caret.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Motion {
+    /// Within the text, as its own direction decides.
+    Text(Step),
+    /// One line up or down, keeping to the place across the page the caret set out from.
+    Up,
+    Down,
+    DocStart,
+    DocEnd,
+}
+
+/// What to draw with a page besides its content: `behind` under the text, `front` over it.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Overlay {
+    pub behind: List,
+    pub front: List,
+}
+
+/// The colour laid behind picked text.
+pub const PICKED: Color = Color(0x3390_FF55);
+/// How wide a caret is drawn.
+pub const CARET: Au = Au::points(1);
+
+#[derive(Debug)]
+pub struct View {
+    editor: Editor,
+    pages: Paginator,
+    /// Where across the page a run of moves up and down set out from.
+    goal: Option<Au>,
+}
+
+/// Every node that holds text and is shown, in reading order.
+fn text_nodes(doc: &Document) -> Vec<NodeId> {
+    let mut found = Vec::new();
+    let mut waiting: Vec<Arc<Node>> = vec![Arc::clone(doc.root())];
+    while let Some(node) = waiting.pop() {
+        if !node.is_live() {
+            continue;
+        }
+        let before = waiting.len();
+        match node.body() {
+            Body::Leaf => {}
+            Body::Inline(_) => found.push(node.id()),
+            Body::Blocks(children) => waiting.extend(children.iter().map(|child| Arc::clone(child.node()))),
+            Body::Grid(grid) => {
+                for row in grid.rows().filter(|row| row.is_live()) {
+                    for col in grid.cols().filter(|col| col.is_live()) {
+                        waiting.extend(grid.cell(row.id(), col.id()).map(Arc::clone));
+                    }
+                }
+            }
+        }
+        // Taken from the end: the first child must be the last one added.
+        if let Some(added) = waiting.get_mut(before..) {
+            added.reverse();
+        }
+    }
+    found
+}
+
+/// The place an anchor stands at. An anchor that holds on to the character before it is on that
+/// character's line.
+fn place(doc: &Document, anchor: &Anchor) -> Option<Hit> {
+    let at = doc.anchor_offset(anchor)?;
+    let affinity = match anchor {
+        Anchor::Elem(_, Side::After) => Affinity::Before,
+        Anchor::Elem(_, Side::Before) | Anchor::Start(_) => Affinity::After,
+    };
+    Some(Hit { node: at.container, offset: at.offset, affinity })
+}
+
+fn anchor(doc: &Document, at: Hit) -> Option<Anchor> {
+    let side = if at.affinity == Affinity::Before { Side::After } else { Side::Before };
+    doc.anchor_at(at.node, at.offset, side)
+}
+
+impl View {
+    pub fn new(editor: Editor, mut pages: Paginator) -> Self {
+        pages.update(editor.view());
+        Self { editor, pages, goal: None }
+    }
+
+    pub fn editor(&self) -> &Editor {
+        &self.editor
+    }
+
+    pub fn pages(&self) -> &Paginator {
+        &self.pages
+    }
+
+    /// Change the editor, by a command or by what arrives from the server; the pages follow.
+    pub fn edit<R>(&mut self, change: impl FnOnce(&mut Editor) -> R) -> R {
+        let result = change(&mut self.editor);
+        self.pages.update(self.editor.view());
+        self.goal = None;
+        result
+    }
+
+    /// Change the sheet, the policy or the resources.
+    pub fn set_up(&mut self, change: impl FnOnce(&mut Paginator)) {
+        change(&mut self.pages);
+    }
+
+    pub fn run(&mut self, name: &Name, args: &Args) -> Result<Ran, CommandError> {
+        self.edit(|editor| editor.run(name, args))
+    }
+
+    /// Make up to `budget` more pages. `true` once every page is made.
+    pub fn layout(&mut self, budget: usize) -> bool {
+        self.pages.run(budget)
+    }
+
+    /// The moving end of the selection.
+    pub fn head(&self) -> Option<Hit> {
+        place(self.editor.view(), &self.editor.selection()?.head)
+    }
+
+    /// The end of the selection that stays.
+    pub fn anchor(&self) -> Option<Hit> {
+        place(self.editor.view(), &self.editor.selection()?.anchor)
+    }
+
+    fn select(&mut self, head: Hit, extend: bool) -> bool {
+        let Some(head) = anchor(self.editor.view(), head) else {
+            return false;
+        };
+        let kept = self.editor.selection().filter(|_| extend).map_or(head, |old| old.anchor);
+        self.editor.select(Some(Selection { anchor: kept, head }));
+        true
+    }
+
+    /// A click on a page: the caret goes to the nearest text, or the selection reaches to it.
+    pub fn click(&mut self, page: usize, x: Au, y: Au, extend: bool) -> bool {
+        let geometry = self.pages.geometry();
+        let found = self.pages.pages().get(page).and_then(|page| ed_layout::hit(page, &geometry, x, y));
+        self.goal = None;
+        found.is_some_and(|at| self.select(at, extend))
+    }
+
+    /// The page a place is on and its box there, making pages until it is found.
+    fn caret(&mut self, at: Hit) -> Option<(usize, Rect)> {
+        loop {
+            if let Some(found) = self.pages.caret(at) {
+                return Some(found);
+            }
+            if self.pages.run(1) && self.pages.caret(at).is_none() {
+                return None;
+            }
+        }
+    }
+
+    fn order(&self, a: Hit, b: Hit) -> core::cmp::Ordering {
+        let doc = self.editor.view();
+        let of = |at: Hit| anchor(doc, at).and_then(|anchor| doc.position(&anchor));
+        of(a).cmp(&of(b)).then(a.offset.cmp(&b.offset))
+    }
+
+    fn in_text(&mut self, head: Hit, step: Step) -> Option<Hit> {
+        let (page, _) = self.caret(head)?;
+        let geometry = self.pages.geometry();
+        let stepped = ed_layout::step(self.pages.pages().get(page)?, &geometry, head, step)?;
+        let doc = self.editor.view();
+        let beside = |forward: bool| {
+            let all = text_nodes(doc);
+            let here = all.iter().position(|node| *node == head.node)?;
+            let index = if forward { here.checked_add(1)? } else { here.checked_sub(1)? };
+            let node = *all.get(index)?;
+            Some(if forward {
+                Hit { node, offset: 0, affinity: Affinity::After }
+            } else {
+                Hit { node, offset: doc.text_len(node)?, affinity: Affinity::Before }
+            })
+        };
+        match stepped {
+            Stepped::At(offset, affinity) => Some(Hit { node: head.node, offset, affinity }),
+            Stepped::Before => beside(false),
+            Stepped::After => beside(true),
+        }
+    }
+
+    fn up_or_down(&mut self, head: Hit, down: bool) -> Option<Hit> {
+        let (page, from) = self.caret(head)?;
+        let x = *self.goal.get_or_insert(from.x);
+        let geometry = self.pages.geometry();
+        let here = self.pages.pages().get(page)?;
+        if let Some(found) = ed_layout::line_step(here, &geometry, from, x, down) {
+            return Some(found);
+        }
+        // No line on that side of this page: the first line of the next page, or the last of the one before.
+        let beside = if down { page.checked_add(1)? } else { page.checked_sub(1)? };
+        while self.pages.pages().len() <= beside && !self.pages.run(1) {}
+        let page = self.pages.pages().get(beside)?;
+        ed_layout::line_edge(page, &geometry, x, down)
+    }
+
+    fn doc_edge(&self, end: bool) -> Option<Hit> {
+        let doc = self.editor.view();
+        let all = text_nodes(doc);
+        let node = *(if end { all.last() } else { all.first() })?;
+        Some(if end {
+            Hit { node, offset: doc.text_len(node)?, affinity: Affinity::Before }
+        } else {
+            Hit { node, offset: 0, affinity: Affinity::After }
+        })
+    }
+
+    /// Move the caret, or with `extend` the moving end of the selection. `false` if nothing moved.
+    pub fn press(&mut self, motion: Motion, extend: bool) -> bool {
+        let (Some(head), Some(kept)) = (self.head(), self.anchor()) else {
+            return false;
+        };
+        let goal = self.goal.take();
+        let target = match motion {
+            Motion::Text(step) => {
+                let sideways = matches!(step, Step::Left | Step::Right);
+                let stepped = self.in_text(head, step);
+                // A step sideways from picked text only lets go of it, at the end the step goes towards.
+                match stepped {
+                    Some(to) if sideways && !extend && self.order(head, kept).is_ne() => {
+                        let onwards = self.order(to, head).is_gt();
+                        let head_last = self.order(head, kept).is_gt();
+                        Some(if onwards == head_last { head } else { kept })
+                    }
+                    other => other,
+                }
+            }
+            Motion::Up | Motion::Down => {
+                self.goal = goal;
+                let down = motion == Motion::Down;
+                // Past the first or the last line, the caret goes to the very start or end.
+                self.up_or_down(head, down).or_else(|| self.doc_edge(down))
+            }
+            Motion::DocStart => self.doc_edge(false),
+            Motion::DocEnd => self.doc_edge(true),
+        };
+        let Some(target) = target else {
+            return false;
+        };
+        let moved = target != head || (!extend && self.order(head, kept).is_ne());
+        self.select(target, extend) && moved
+    }
+
+    /// The caret and the selection as they show on one page.
+    pub fn overlay(&self, page: usize) -> Overlay {
+        let mut overlay = Overlay::default();
+        let geometry = self.pages.geometry();
+        let (Some(head), Some(kept), Some(shown)) =
+            (self.head(), self.anchor(), self.pages.pages().get(page))
+        else {
+            return overlay;
+        };
+        let doc = self.editor.view();
+        let (first, last) = if self.order(head, kept).is_le() { (head, kept) } else { (kept, head) };
+        // With nothing picked the two ends are one place, and nothing is covered.
+        let start = |node: NodeId| doc.position(&Anchor::Start(node));
+        let (low, high) = (start(first.node), start(last.node));
+        for node in ed_layout::text_nodes(shown, &geometry) {
+            let at = start(node);
+            if at < low || at > high {
+                continue;
+            }
+            let from = if node == first.node { first.offset } else { 0 };
+            let to = if node == last.node { last.offset } else { doc.text_len(node).unwrap_or(0) };
+            for rect in ed_layout::cover(shown, &geometry, node, from, to) {
+                overlay.behind.push(Item::Fill { rect, color: PICKED });
+            }
+        }
+        if let Some(at) = ed_layout::caret(shown, &geometry, head) {
+            overlay.front.push(Item::Fill { rect: Rect { width: CARET, ..at }, color: Color::BLACK });
+        }
+        overlay
+    }
+}

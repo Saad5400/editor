@@ -67,6 +67,11 @@ impl Payload for LinePiece {
         Some((u64::from(self.chars.0), Affinity::After))
     }
 
+    /// The piece is one line for moving up and down.
+    fn lines(&self, at: Rect, lines: &mut Vec<Rect>) {
+        lines.push(at);
+    }
+
     /// The whole box, for any character of the piece.
     fn caret(&self, at: Rect, offset: u64, _: Affinity) -> Option<Rect> {
         (u64::from(self.chars.0)..=u64::from(self.chars.1)).contains(&offset).then_some(at)

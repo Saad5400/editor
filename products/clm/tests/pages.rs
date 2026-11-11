@@ -20,8 +20,8 @@ use ed_api::{Applied, Args, CommandError, Name, Plugin, Registry, Selection, att
 use ed_base::Affinity;
 use ed_base::{ActorId, Au, ElemId};
 use ed_display::{Color, Item, List};
-use ed_engine::{Editor, Ran, Replica};
-use ed_layout::{Fragment, Geometry, Hit, Page, Paginator, Policy, Resources, paint};
+use ed_engine::{Editor, Motion, Ran, Replica, View};
+use ed_layout::{Fragment, Geometry, Hit, Page, Paginator, Policy, Resources, Step as Go, paint};
 use ed_model::{AllowAll, AttrValue, Document, Fail, NodeId, NodePos, Op, Shape, Side};
 use ed_product_clm::{document, editing, marks, paragraph, plugins};
 use ed_testkit::{Toy, text_blocks};
@@ -1395,6 +1395,343 @@ fn the_drawing_of_a_fixed_document_is_fixed() {
         assert_eq!(ed_display::decode(&ed_display::encode(list)).as_ref(), Some(list));
     }
     assert_eq!(digests, ["f1a5bd227850fd01507f0c357f48190d", "46b45fdcb15de52efe93d746ef38daae"]);
+}
+
+/// A view of a document of the given paragraphs, the caret at the very start.
+fn looking_at(geometry: Geometry, paragraphs: &[&str]) -> View {
+    let mut world = World::new(geometry);
+    world.write(paragraphs);
+    world.caret(0, 0);
+    let mut view = View::new(world.editor, world.pages);
+    view.layout(usize::MAX);
+    view
+}
+
+fn blocks(view: &View) -> Vec<NodeId> {
+    text_blocks(view.editor().view())
+}
+
+/// The caret as block number, offset and side.
+fn at(view: &View) -> (usize, u64, Affinity) {
+    let head = view.head().unwrap();
+    (blocks(view).iter().position(|node| *node == head.node).unwrap(), head.offset, head.affinity)
+}
+
+fn caret_box(view: &View) -> (usize, ed_display::Rect) {
+    view.pages().caret(view.head().unwrap()).unwrap()
+}
+
+fn key(view: &mut View, step: Go) -> bool {
+    view.press(Motion::Text(step), false)
+}
+
+#[test]
+fn arrows_move_one_sign_the_way_the_text_is_seen() {
+    let mut view = looking_at(sheet(260, 2000), &["abc", "اكَج", "xy"]);
+    let mut seen = vec![at(&view)];
+    while key(&mut view, Go::Right) && seen.len() < 20 {
+        seen.push(at(&view));
+    }
+    // To the right through Latin text; at its end, on to the next paragraph, which reads from the right:
+    // there the same key goes back, to the end of the paragraph before.
+    let (b, a) = (Affinity::Before, Affinity::After);
+    assert_eq!(seen[..7], [(0, 0, a), (0, 1, b), (0, 2, b), (0, 3, b), (1, 0, a), (0, 3, b), (1, 0, a)]);
+    assert_eq!(seen.len(), 20, "the two paragraphs hand the caret to each other for ever");
+    // To the left goes on through the Arabic text, a letter with its mark at a time, then into the next.
+    view.press(Motion::DocStart, false);
+    for _ in 0..4 {
+        key(&mut view, Go::Right);
+    }
+    let mut seen = vec![at(&view)];
+    while key(&mut view, Go::Left) && seen.len() < 20 {
+        seen.push(at(&view));
+    }
+    assert_eq!(seen[..7], [(1, 0, a), (1, 1, b), (1, 3, b), (1, 4, b), (2, 0, a), (1, 4, b), (2, 0, a)]);
+}
+
+#[test]
+fn word_keys_go_to_the_start_of_words() {
+    let mut view = looking_at(sheet(400, 2000), &["one two,  three", "هذا عقد جديد", "z"]);
+    let offsets = |view: &mut View, step: Go, count: usize| {
+        (0..count).map(|_| (key(view, step), at(view).0, at(view).1)).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        offsets(&mut view, Go::WordRight, 5),
+        [(true, 0, 4), (true, 0, 7), (true, 0, 10), (true, 0, 15), (true, 1, 0)]
+    );
+    // In text that reads from the right, the left key goes onwards.
+    assert_eq!(
+        offsets(&mut view, Go::WordLeft, 4),
+        [(true, 1, 4), (true, 1, 8), (true, 1, 12), (true, 2, 0)]
+    );
+    // White space at the start of a text is before its first word, and still in the text.
+    let mut led = looking_at(sheet(400, 2000), &["x", " ab"]);
+    led.press(Motion::DocEnd, false);
+    assert_eq!(offsets(&mut led, Go::WordLeft, 3), [(true, 1, 1), (true, 1, 0), (true, 0, 1)]);
+    view.press(Motion::DocStart, false);
+    for _ in 0..4 {
+        key(&mut view, Go::WordRight);
+    }
+    assert_eq!(
+        offsets(&mut view, Go::WordLeft, 5),
+        [(true, 0, 10), (true, 0, 7), (true, 0, 4), (true, 0, 0), (false, 0, 0)]
+    );
+}
+
+#[test]
+fn line_keys_go_to_the_two_ends_of_the_caret_s_line() {
+    let mut view = looking_at(sheet(260, 2000), &[LATIN, ARABIC, "ab\ncd", ""]);
+    let geometry = view.pages().geometry();
+    let page = view.pages().pages()[0].clone();
+    let found = pieces(&page, &geometry);
+    for (block, piece) in found.iter().enumerate().take(2) {
+        let para = Arc::clone(&piece.text.para);
+        for (number, row) in para.rows.iter().enumerate() {
+            // Click in the middle of the line, then go to its ends.
+            let y = piece.y.plus(row.top).plus(Au(row.height.0 / 2));
+            assert!(view.click(0, pt(130), y, false));
+            let middle = caret_box(&view).1;
+            assert!(key(&mut view, Go::LineStart));
+            let (start, start_box) = (at(&view), caret_box(&view).1);
+            assert!(key(&mut view, Go::LineEnd));
+            let (end, end_box) = (at(&view), caret_box(&view).1);
+            assert_eq!((start_box.y, end_box.y), (middle.y, middle.y), "block {block} line {number}");
+            let first = para.units(para.shaped.clusters[row.line.start].start);
+            let last = para.units(para.shaped.clusters[row.line.end - 1].end);
+            assert_eq!((start.1, end.1), (first, last), "block {block} line {number}");
+            // The start is at the left for Latin and at the right for Arabic; pressing again stays there.
+            assert_eq!(start_box.x < end_box.x, block == 0);
+            assert!(!key(&mut view, Go::LineEnd));
+        }
+    }
+    // A line break is not passed by the end key, and an empty line has one place.
+    let y = found[2].y.plus(pt(3));
+    view.click(0, pt(10), y, false);
+    key(&mut view, Go::LineEnd);
+    assert_eq!(at(&view), (2, 2, Affinity::Before));
+    view.click(0, pt(10), found[3].y.plus(pt(3)), false);
+    assert!(!key(&mut view, Go::LineEnd) && !key(&mut view, Go::LineStart));
+    assert_eq!(at(&view), (3, 0, Affinity::After));
+}
+
+#[test]
+fn up_and_down_go_line_by_line_and_keep_to_where_they_set_out() {
+    let short = "ab";
+    let mut view = looking_at(sheet(260, 20 + 7 * 16), &[LATIN, short, LATIN, ARABIC, LATIN]);
+    let geometry = view.pages().geometry();
+    let lines: usize = view
+        .pages()
+        .pages()
+        .iter()
+        .map(|page| pieces(page, &geometry).iter().map(|piece| piece.text.rows.len()).sum::<usize>())
+        .sum();
+    assert!(view.pages().pages().len() > 1);
+    // Set out from the middle of the first line.
+    view.click(0, pt(150), pt(12), false);
+    let mut seen = vec![caret_box(&view)];
+    while view.press(Motion::Down, false) {
+        seen.push(caret_box(&view));
+        assert!(seen.len() <= lines + 1, "more moves down than lines");
+    }
+    // Every line once, top to bottom, page after page; then one more move to the very end, unless the
+    // caret is there already.
+    assert!(seen.len() == lines || seen.len() == lines + 1, "{} moves over {lines} lines", seen.len());
+    for pair in seen.windows(2).take(lines - 1) {
+        let ((page, from), (next_page, to)) = (pair[0], pair[1]);
+        assert!(next_page > page || (next_page == page && to.y >= from.y.plus(from.height)), "{pair:?}");
+    }
+    let last = blocks(&view).len() - 1;
+    assert_eq!(at(&view), (last, LATIN.len() as u64, Affinity::Before));
+    // On the short line the caret is at its end; on the next it is back near where it set out.
+    assert!(seen[4].1.x < pt(40), "{:?}", seen[4]);
+    let near = |rect: &ed_display::Rect| (rect.x.0 - pt(150).0).abs() < pt(6).0;
+    assert!(near(&seen[2].1) && near(&seen[5].1), "{:?} {:?}", seen[2], seen[5]);
+    // And all the way up again, the same lines; past the first, to the very start.
+    view.click(seen[lines - 1].0, pt(150), seen[lines - 1].1.y.plus(pt(2)), false);
+    let mut back = vec![caret_box(&view)];
+    while view.press(Motion::Up, false) {
+        back.push(caret_box(&view));
+        assert!(back.len() <= lines + 1);
+    }
+    assert_eq!(back.len(), lines + 1);
+    let ys = |boxes: &[(usize, ed_display::Rect)]| {
+        boxes.iter().map(|(page, rect)| (*page, rect.y)).collect::<Vec<_>>()
+    };
+    let mut down = ys(&seen[..lines]);
+    down.reverse();
+    assert_eq!(ys(&back[..lines]), down);
+    assert_eq!(at(&view), (0, 0, Affinity::After));
+    // Another key, or writing, ends the run: the next move down sets out from where the caret then is.
+    view.click(0, pt(150), pt(12), false);
+    view.press(Motion::Down, false);
+    key(&mut view, Go::LineStart);
+    view.press(Motion::Down, false);
+    assert_eq!(caret_box(&view).1.x, pt(10));
+    view.click(0, pt(150), pt(12), false);
+    view.press(Motion::Down, false);
+    assert!(caret_box(&view).1.x > pt(140));
+    view.run(&Name::new(editing::SPLIT_BLOCK), &Args::new()).unwrap();
+    view.layout(usize::MAX);
+    assert_eq!(caret_box(&view).1.x, pt(10));
+    view.press(Motion::Down, false);
+    assert_eq!(caret_box(&view).1.x, pt(10));
+}
+
+#[test]
+fn held_keys_and_clicks_pick_text_and_the_marks_follow() {
+    let mut view = looking_at(sheet(260, 20 + 7 * 16), &["abcdef", LATIN, LATIN, "end"]);
+    let geometry = view.pages().geometry();
+    let nodes = blocks(&view);
+    // Nothing picked: a caret on its page only, one point wide, nothing behind the text.
+    let overlay = view.overlay(0);
+    let caret = caret_box(&view).1;
+    assert_eq!(overlay.behind.items.len(), 0);
+    assert_eq!(
+        overlay.front.items,
+        [Item::Fill { rect: ed_display::Rect { width: pt(1), ..caret }, color: Color::BLACK }]
+    );
+    assert_eq!(view.overlay(1), ed_engine::Overlay::default());
+    assert_eq!(view.overlay(99), ed_engine::Overlay::default());
+    // Two steps with the key held: two letters picked, the anchor where it was.
+    for _ in 0..2 {
+        assert!(view.press(Motion::Text(Go::Right), true));
+    }
+    assert_eq!((view.anchor().unwrap().offset, view.head().unwrap().offset), (0, 2));
+    let picked = |view: &View, page: usize| -> Vec<ed_display::Rect> {
+        let fill = |item: &Item| match item {
+            Item::Fill { rect, color } if *color == ed_engine::PICKED => *rect,
+            other => panic!("only boxes of the picking colour are expected behind the text: {other:?}"),
+        };
+        view.overlay(page).behind.items.iter().map(fill).collect()
+    };
+    let page = view.pages().pages()[0].clone();
+    assert_eq!(picked(&view, 0), ed_layout::cover(&page, &geometry, nodes[0], 0, 2));
+    assert_eq!(view.overlay(0).front.items.len(), 1);
+    // A step without holding lets go of what is picked, at the end the step goes towards.
+    assert!(view.press(Motion::Text(Go::Left), false));
+    assert_eq!((at(&view).1, view.anchor().unwrap().offset), (0, 0));
+    for _ in 0..3 {
+        view.press(Motion::Text(Go::Right), true);
+    }
+    assert!(view.press(Motion::Text(Go::Right), false));
+    assert_eq!((at(&view).1, view.anchor().unwrap().offset), (3, 3));
+    assert_eq!(picked(&view, 0).len(), 0);
+    // Held to the end of the document: every paragraph from the caret on is covered, on every page.
+    assert!(view.press(Motion::DocEnd, true));
+    let pages = view.pages().pages().to_vec();
+    assert!(pages.len() > 1);
+    for (number, page) in pages.iter().enumerate() {
+        let mut expected = Vec::new();
+        for (index, node) in nodes.iter().enumerate() {
+            let from = if index == 0 { 3 } else { 0 };
+            expected.extend(ed_layout::cover(
+                page,
+                &geometry,
+                *node,
+                from,
+                1000.min(view.editor().view().text_len(*node).unwrap()),
+            ));
+        }
+        assert_ne!(expected.len(), 0);
+        assert_eq!(picked(&view, number), expected, "page {number}");
+    }
+    // The same picked backwards covers the same.
+    let forwards: Vec<_> = (0..pages.len()).map(|number| picked(&view, number)).collect();
+    view.press(Motion::DocEnd, false);
+    view.click(0, pt(10).plus(caret.x).minus(pt(10)), pt(12), false);
+    for _ in 0..3 {
+        view.press(Motion::Text(Go::Right), false);
+    }
+    let end = caret_box(&view);
+    view.press(Motion::DocEnd, false);
+    assert!(view.click(end.0, end.1.x, end.1.y.plus(pt(2)), true));
+    assert_eq!((view.head().unwrap().offset, at(&view).0), (3, 0));
+    assert_eq!((0..pages.len()).map(|number| picked(&view, number)).collect::<Vec<_>>(), forwards);
+    // Typing replaces all of it, and the pages follow.
+    let ran = view.run(&Name::new(editing::INSERT_TEXT), &Args::new().with("text", word("!")));
+    assert!(matches!(ran, Ok(Ran::Sent(_))));
+    view.layout(usize::MAX);
+    assert_eq!(view.editor().view().text(blocks(&view)[0]).as_deref(), Some("abc!"));
+    assert_eq!((blocks(&view).len(), view.pages().pages().len()), (1, 1));
+    assert_eq!(view.overlay(0).front.items.len(), 1);
+}
+
+#[derive(Clone, Debug)]
+enum Act {
+    Press(u8, bool),
+    Click(Index, i32, i32, bool),
+    Type(Index),
+    Erase(bool),
+    Split,
+}
+
+fn act() -> impl Strategy<Value = Act> {
+    prop_oneof![
+        6 => (0u8..10, any::<bool>()).prop_map(|(motion, extend)| Act::Press(motion, extend)),
+        2 => (any::<Index>(), -20i32..420, -20i32..420, any::<bool>())
+            .prop_map(|(page, x, y, extend)| Act::Click(page, x, y, extend)),
+        2 => any::<Index>().prop_map(Act::Type),
+        1 => any::<bool>().prop_map(Act::Erase),
+        1 => Just(Act::Split),
+    ]
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: cases(48), failure_persistence: None, ..ProptestConfig::default() })]
+
+    /// Whatever keys are pressed and wherever is clicked, between writing and erasing: there is a caret,
+    /// it shows on exactly one page, and what is picked is covered only where text is.
+    #[test]
+    fn the_caret_is_always_somewhere(
+        width in 120i32..400,
+        height in 80i32..300,
+        acts in prop::collection::vec(act(), 1..60),
+    ) {
+        let mut view = looking_at(sheet(width, height), &[MIXED, "", LATIN, "ab\ncd\n", ARABIC]);
+        let none = Args::new();
+        for act in &acts {
+            match act {
+                Act::Press(motion, extend) => {
+                    let motion = match motion {
+                        0 => Motion::Text(Go::Left),
+                        1 => Motion::Text(Go::Right),
+                        2 => Motion::Text(Go::WordLeft),
+                        3 => Motion::Text(Go::WordRight),
+                        4 => Motion::Text(Go::LineStart),
+                        5 => Motion::Text(Go::LineEnd),
+                        6 => Motion::Up,
+                        7 => Motion::Down,
+                        8 => Motion::DocStart,
+                        _ => Motion::DocEnd,
+                    };
+                    view.press(motion, *extend);
+                }
+                Act::Click(page, x, y, extend) => {
+                    let page = page.index(view.pages().pages().len());
+                    prop_assert!(view.click(page, pt(*x), pt(*y), *extend));
+                }
+                Act::Type(pick) => {
+                    let text = WORDS[pick.index(WORDS.len())];
+                    view.run(&Name::new(editing::INSERT_TEXT), &none.clone().with("text", word(text))).unwrap();
+                }
+                Act::Erase(back) => {
+                    let name = if *back { editing::DELETE_BACKWARD } else { editing::DELETE_FORWARD };
+                    view.run(&Name::new(name), &none).unwrap();
+                }
+                Act::Split => drop(view.run(&Name::new(editing::SPLIT_BLOCK), &none).unwrap()),
+            }
+            view.layout(usize::MAX);
+            let head = view.head().unwrap();
+            let (page, caret) = view.pages().caret(head).unwrap();
+            let fronts: Vec<usize> =
+                (0..view.pages().pages().len()).filter(|page| !view.overlay(*page).front.items.is_empty()).collect();
+            prop_assert_eq!(&fronts, &vec![page]);
+            prop_assert!(caret.height > Au::ZERO);
+            let collapsed = view.anchor() == view.head();
+            let behind: usize = (0..view.pages().pages().len()).map(|page| view.overlay(page).behind.items.len()).sum();
+            prop_assert!(!collapsed || behind == 0);
+        }
+    }
 }
 
 const WORDS: &[&str] = &[

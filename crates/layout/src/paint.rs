@@ -4,7 +4,7 @@ use ed_base::{Affinity, Au};
 use ed_display::{List, Rect};
 use ed_model::NodeId;
 
-use crate::fragment::Fragment;
+use crate::fragment::{Fragment, Payload, Step, Stepped};
 use crate::pages::{Geometry, Page};
 
 /// Every fragment of the page with its box on the sheet, parents before their children. Children are
@@ -90,4 +90,79 @@ pub fn cover(page: &Page, geometry: &Geometry, node: NodeId, from: u64, to: u64)
         }
     }
     found
+}
+
+/// Where a caret goes from a place in a node's text, asked of the node's part on this page. `None` if
+/// the node has no text here.
+pub fn step(page: &Page, geometry: &Geometry, at: Hit, how: Step) -> Option<Stepped> {
+    boxes(page, geometry)
+        .into_iter()
+        .filter(|(fragment, _)| fragment.node == at.node)
+        .find_map(|(fragment, _)| fragment.payload.as_ref()?.step(at.offset, at.affinity, how))
+}
+
+/// The nodes that have text on the page, in the order they are placed.
+pub fn text_nodes(page: &Page, geometry: &Geometry) -> Vec<NodeId> {
+    let mut found: Vec<NodeId> = Vec::new();
+    for (fragment, at) in boxes(page, geometry) {
+        let mut lines = Vec::new();
+        if let Some(payload) = &fragment.payload {
+            payload.lines(at, &mut lines);
+        }
+        if !lines.is_empty() && !found.contains(&fragment.node) {
+            found.push(fragment.node);
+        }
+    }
+    found
+}
+
+/// A line of text on the page: its box, the fragment it is in and that fragment's box.
+type Band<'a> = (Rect, &'a Fragment, &'a dyn Payload, Rect);
+
+fn bands<'a>(page: &'a Page, geometry: &Geometry) -> Vec<Band<'a>> {
+    let mut found = Vec::new();
+    for (fragment, at) in boxes(page, geometry) {
+        let Some(payload) = &fragment.payload else { continue };
+        let mut lines = Vec::new();
+        payload.lines(at, &mut lines);
+        found.extend(lines.into_iter().map(|line| (line, fragment, &**payload, at)));
+    }
+    found
+}
+
+/// The place on a line nearest to `x`.
+fn on_band(band: &Band<'_>, x: Au) -> Option<Hit> {
+    let (line, fragment, payload, at) = band;
+    let middle = line.y.plus(Au(line.height.0.div_euclid(2)));
+    let (offset, affinity) = payload.hit(*at, x, middle)?;
+    Some(Hit { node: fragment.node, offset, affinity })
+}
+
+/// How good a line is to go to: a line that `x` is over before one beside it, then the given order.
+fn rank(line: &Rect, x: Au, order: i64) -> (bool, i64, i64) {
+    let beside = outside(x, line.x, line.width);
+    (beside > 0, order, beside)
+}
+
+/// The place one line down or up from a caret's box, as near to `x` as that line allows. `None` if the
+/// page has no line of text on that side.
+pub fn line_step(page: &Page, geometry: &Geometry, from: Rect, x: Au, down: bool) -> Option<Hit> {
+    let all = bands(page, geometry);
+    let (top, bottom) = (i64::from(from.y.0), i64::from(from.y.plus(from.height).0));
+    let side = |line: &Rect| {
+        let (y, end) = (i64::from(line.y.0), i64::from(line.y.plus(line.height).0));
+        if down { (y >= bottom).then_some(y) } else { (end <= top).then_some(end.saturating_neg()) }
+    };
+    let best = all.iter().filter_map(|band| Some((rank(&band.0, x, side(&band.0)?), band)));
+    on_band(best.min_by_key(|(rank, _)| *rank)?.1, x)
+}
+
+/// The place on the first or the last line of a page, as near to `x` as that line allows.
+pub fn line_edge(page: &Page, geometry: &Geometry, x: Au, first: bool) -> Option<Hit> {
+    let all = bands(page, geometry);
+    let order = |line: &Rect| {
+        let y = i64::from(line.y.0);
+        if first { y } else { y.saturating_neg() }
+    };
+    on_band(all.iter().min_by_key(|band| rank(&band.0, x, order(&band.0)))?, x)
 }

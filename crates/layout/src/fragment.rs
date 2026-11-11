@@ -32,10 +32,47 @@ pub trait Payload: Any + Send + Sync + fmt::Debug {
         None
     }
 
+    /// Where a caret goes from a place in the node's text. Any fragment of the node can answer for the
+    /// whole node. `None` if the fragment holds no text or the place is not in it.
+    fn step(&self, offset: u64, affinity: Affinity, step: Step) -> Option<Stepped> {
+        let _ = (offset, affinity, step);
+        None
+    }
+
+    /// Add the box of every line of text in this fragment, top to bottom.
+    fn lines(&self, at: Rect, lines: &mut Vec<Rect>) {
+        let _ = (at, lines);
+    }
+
     /// Add the boxes that cover the node's text between two offsets, as far as it is in this fragment.
     fn cover(&self, at: Rect, from: u64, to: u64, boxes: &mut Vec<Rect>) {
         let _ = (at, from, to, boxes);
     }
+}
+
+/// A move of the caret that the node's own text decides.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Step {
+    /// One sign to the left or right, as the text is seen.
+    Left,
+    Right,
+    /// To the start of a word on that side.
+    WordLeft,
+    WordRight,
+    /// To where the caret's line starts or ends, in the order of the text.
+    LineStart,
+    LineEnd,
+}
+
+/// Where a step leads.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Stepped {
+    /// A place in the same node.
+    At(u64, Affinity),
+    /// Out of the node, to the text before it.
+    Before,
+    /// Out of the node, to the text after it.
+    After,
 }
 
 /// The part of one node that sits on one page. Never changed once made, so it can be kept and placed again.

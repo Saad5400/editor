@@ -50,6 +50,14 @@ Status: accepted, 2026-11-11. Source: `editor-study/study/02-layout-and-paginati
     works on any block of text whatever its kind. Erasing backwards takes the last mark of a letter
     alone and a sign joined from several characters whole; erasing forwards takes a whole sign. Text
     picked across blocks side by side in one holder goes in one transaction.
+13. `ed-engine::View` is what a user looks at and points into: an editor and its pages together. A
+    click puts the caret; keys move it (`Motion`); `overlay` gives the marks of caret and picked text
+    for a page, to draw behind and in front of its content. Moves inside a node's text are asked of the
+    node (`Payload::step`): to the right is onwards in text that reads from the left and back in text
+    that reads from the right, by whole signs; word keys go to the start of words; the line keys to the
+    two ends of the caret's line. Up and down go by the lines the fragments report (`Payload::lines`),
+    to a line the caret is over before one beside it, and keep to where the run of moves set out. The
+    side of the caret is kept in the selection's anchors, not beside them.
 
 ## Enforced by
 
@@ -67,6 +75,7 @@ Status: accepted, 2026-11-11. Source: `editor-study/study/02-layout-and-paginati
 
 | 11 | `every_place_in_the_text_has_a_caret_and_a_click_there_finds_it`, `carets_stand_where_the_direction_of_the_text_puts_them`, `a_click_beside_the_text_goes_to_the_nearest_text`, `what_is_picked_is_covered_by_boxes_line_by_line`, `text_inside_a_table_is_found_by_its_place_and_by_a_click` (toy table); the random test compares the quick way to a caret with going through every page |
 | 12 | `typing_puts_text_at_the_caret_or_in_place_of_what_is_picked`, `erasing_backwards_takes_a_mark_alone_but_a_joined_sign_whole`, `erasing_forwards_takes_a_whole_sign`, `blocks_are_split_and_joined_at_the_caret`, `what_is_picked_across_blocks_goes_in_one_step`; the random test writes with these commands |
+| 13 | `arrows_move_one_sign_the_way_the_text_is_seen`, `word_keys_go_to_the_start_of_words`, `line_keys_go_to_the_two_ends_of_the_caret_s_line`, `up_and_down_go_line_by_line_and_keep_to_where_they_set_out`, `held_keys_and_clicks_pick_text_and_the_marks_follow`, `the_caret_is_always_somewhere` (random keys, clicks and edits), `moving_down_stays_in_the_column_under_the_caret` (toy table) |
 
 Tests without a path are in `products/clm/tests/pages.rs`. `tools/draw/draw.py` turns the bytes of a page
 into a picture with the font files, for looking at; it is not a gate.
@@ -79,12 +88,17 @@ into a picture with the font files, for looking at; it is not a gate.
   holds text only.
 - Underline and strike are placed by the text size (an eighth below the baseline, a quarter above),
   not by the font's own measures.
+- Between two paragraphs that read in opposite directions, the right key at the end of the first and at
+  the start of the second lead to each other: each paragraph moves the caret by its own direction.
+  Browsers do the same.
+- Going from a node to the text before or after it lists every text node of the document. Cheap next to
+  a keystroke today; to be replaced by a walk from the node.
 - A font's bold or italic that is not at hand is not imitated: the nearest font of the family is used.
 
 ## Not built yet
 
-Moving the caret by keys (by letter, word, line, page), drawing the caret and what is picked, a look
-carried by a caret with nothing selected, text picked across blocks that are not side by side (into or
+Moving by a page, picking a word or a paragraph by repeated clicks, a look carried by a caret with
+nothing selected, sending the marks of caret and picked text only when they change, text picked across blocks that are not side by side (into or
 out of a table), justification and kashida, tab stops from the paragraph, hyphenation, inline objects,
 lists, headings, real tables, direction per container, a cache of what a page draws, drawing only what
 changed.

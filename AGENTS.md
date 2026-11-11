@@ -36,7 +36,7 @@ compiled-in plugin crate. It will replace the Tiptap editor in CLM.
 | `crates/inline` | `ed-inline` | a node of text laid out in lines: looks and settings as plugins say them, fonts by family, lines on pages, their drawing |
 | `crates/api` | `ed-api` | what a plugin sees: names and handles, schema rules, registrar and registry, transaction builder, commands, normalisers, filters, plugin state, commit repair |
 | `crates/sync` | `ed-sync` | sequencer: orders transactions into a log, records refusals, attaches state hashes, repairs commits; durable store, checkpoints, saved versions |
-| `crates/engine` | `ed-engine` | replica: confirmed state, pending transactions, view, echo rule, reset; session: ids, undo and redo, suggestion mode; editor: runs plugin commands |
+| `crates/engine` | `ed-engine` | replica: confirmed state, pending transactions, view, echo rule, reset; session: ids, undo and redo, suggestion mode; editor: runs plugin commands; view: an editor with its pages, clicks, caret moves, marks of caret and picked text |
 | `plugins/paragraph`, `plugins/document`, `plugins/marks`, `plugins/editing` | `ed-plugin-*` | the first real plugins; each depends on `ed-api` only |
 | `products/clm` | `ed-product-clm` | the one place the set of plugins is named; its tests run the real plugins with real fonts |
 | `tools/testkit` | `ed-testkit` | toy plugins whose every name comes from a seed |

@@ -6,8 +6,8 @@ use std::sync::Arc;
 use ed_base::Au;
 use ed_base::Digest;
 use harfrust::{Buffer, BufferFlags, ClusterLevel, Direction, Script, ShapeOptions, ShaperFont};
-use icu_segmenter::options::LineBreakOptions;
-use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
+use icu_segmenter::options::{LineBreakOptions, WordBreakInvariantOptions};
+use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter, WordSegmenter};
 use unicode_bidi::{Level, ParagraphBidiInfo};
 
 use crate::font::Font;
@@ -121,6 +121,15 @@ fn ignorable(c: char) -> bool {
 /// Every byte offset of a text where a caret may stand, the two ends included.
 pub fn graphemes(text: &str) -> Vec<usize> {
     GraphemeClusterSegmenter::new().segment_str(text).collect()
+}
+
+/// Every byte offset of a text where a word starts: what follows is not white space and a word boundary
+/// stands before it. For scripts written with spaces between words.
+pub fn word_starts(text: &str) -> Vec<usize> {
+    let bounds = WordSegmenter::new_for_non_complex_scripts(WordBreakInvariantOptions::default());
+    let starts =
+        |at: &usize| text.get(*at..).and_then(|rest| rest.chars().next()).is_some_and(|c| !c.is_whitespace());
+    bounds.segment_str(text).filter(starts).collect()
 }
 
 /// The character asks for a new line after it.
