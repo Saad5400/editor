@@ -5,14 +5,19 @@ use std::collections::BTreeSet;
 use std::process::{Command, ExitCode};
 
 /// Every workspace crate, the workspace crates it may depend on, and the external crates it may depend on.
-const LAYERS: &[(&str, &[&str], &[&str])] =
-    &[("ed-base", &[], &[]), ("ed-model", &["ed-base"], &[]), ("xtask", &[], &["serde_json"])];
+const LAYERS: &[(&str, &[&str], &[&str])] = &[
+    ("ed-base", &[], &[]),
+    ("ed-model", &["ed-base"], &[]),
+    ("ed-sync", &["ed-base", "ed-model"], &[]),
+    ("ed-engine", &["ed-base", "ed-model"], &[]),
+    ("xtask", &[], &["serde_json"]),
+];
 
 const CI_STEPS: &[&[&str]] = &[
     &["fmt", "--all", "--check"],
     &["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"],
     &["test", "--workspace"],
-    &["check", "-p", "ed-base", "-p", "ed-model", "--target", "wasm32-unknown-unknown"],
+    &["check", "-p", "ed-base", "-p", "ed-model", "-p", "ed-engine", "--target", "wasm32-unknown-unknown"],
 ];
 
 fn main() -> ExitCode {
@@ -111,6 +116,8 @@ mod tests {
         json!({ "packages": [
             package("ed-base", &[]),
             package("ed-model", model_dependencies),
+            package("ed-sync", &[("ed-model", None)]),
+            package("ed-engine", &[("ed-model", None), ("ed-sync", Some("dev"))]),
             package("xtask", &[("serde_json", None)]),
         ]})
     }
@@ -136,6 +143,8 @@ mod tests {
         let metadata = json!({ "packages": [
             package("ed-base", &[("ed-model", None)]),
             package("ed-model", &[]),
+            package("ed-sync", &[]),
+            package("ed-engine", &[]),
             package("xtask", &[]),
         ]});
         assert_eq!(violations(&metadata), ["ed-base: dependency on ed-model is not allowed"]);
@@ -146,6 +155,8 @@ mod tests {
         let metadata = json!({ "packages": [
             package("ed-base", &[]),
             package("ed-model", &[]),
+            package("ed-sync", &[]),
+            package("ed-engine", &[]),
             package("xtask", &[]),
             package("ed-surprise", &[]),
         ]});

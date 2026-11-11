@@ -180,6 +180,51 @@ impl Document {
             .collect()
     }
 
+    /// Canonical text of everything `apply` can change. Equal states give equal text, however their runs are
+    /// fragmented.
+    #[doc(hidden)]
+    pub fn dump(&self) -> String {
+        use core::fmt::Write as _;
+        let mut out = String::new();
+        let mut stack: Vec<(Arc<Node>, usize)> = vec![(Arc::clone(&self.root), 0)];
+        while let Some((node, depth)) = stack.pop() {
+            let _ = write!(out, "{:depth$}{} kind={}", "", node.id, node.kind.0);
+            for op in node.del.iter() {
+                let _ = write!(out, " del={op}");
+            }
+            if let Some(merge) = &node.merged {
+                let _ = write!(out, " merged={merge:?}");
+            }
+            for (key, (value, writer)) in node.attrs.iter() {
+                let _ = write!(out, " {}={value:?}@{writer}", key.0);
+            }
+            out.push('\n');
+            match &node.body {
+                Body::Leaf => {}
+                Body::Blocks(children) => {
+                    let below = depth.saturating_add(1);
+                    let mut children: Vec<(Arc<Node>, usize)> =
+                        children.iter().map(|child| (Arc::clone(&child.0), below)).collect();
+                    children.reverse();
+                    stack.extend(children);
+                }
+                Body::Inline(runs) => {
+                    for run in runs {
+                        for (offset, c) in run.text.chars().enumerate() {
+                            let counter = run.start.saturating_add(u64::try_from(offset).unwrap_or(u64::MAX));
+                            let _ = write!(out, "{:depth$} {}:{counter} {c:?}", "", run.actor.get());
+                            for op in run.del.iter() {
+                                let _ = write!(out, " del={op}");
+                            }
+                            out.push('\n');
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// Structural invariants; `Err` names the first violation.
     #[doc(hidden)]
     pub fn check(&self) -> Result<(), String> {

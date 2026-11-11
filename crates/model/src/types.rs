@@ -56,6 +56,8 @@ pub enum Fail {
     /// It names an id that does not exist.
     Dependency,
     Invalid,
+    /// The policy does not allow it.
+    Denied,
 }
 
 impl fmt::Display for Fail {
@@ -63,6 +65,7 @@ impl fmt::Display for Fail {
         f.write_str(match self {
             Self::Dependency => "operation names an id that does not exist",
             Self::Invalid => "operation is not valid here",
+            Self::Denied => "operation is not permitted",
         })
     }
 }

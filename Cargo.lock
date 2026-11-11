@@ -109,12 +109,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "ed-engine"
+version = "0.0.0"
+dependencies = [
+ "ed-base",
+ "ed-model",
+ "ed-sync",
+ "proptest",
+]
+
+[[package]]
 name = "ed-model"
 version = "0.0.0"
 dependencies = [
  "ed-base",
  "ed-model",
  "proptest",
+]
+
+[[package]]
+name = "ed-sync"
+version = "0.0.0"
+dependencies = [
+ "ed-base",
+ "ed-model",
 ]
 
 [[package]]

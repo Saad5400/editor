@@ -6,10 +6,12 @@ mod op;
 pub mod pmap;
 pub mod seq;
 mod text;
+mod txn;
 mod types;
 
 pub use doc::Document;
 pub use node::{Body, Child, MergeRecord, Node};
 pub use op::Op;
 pub use text::{DelSet, RUN_CAP, TextRun};
+pub use txn::{AllowAll, Commit, CommitBody, Policy, Txn};
 pub use types::{Anchor, AttrKey, AttrValue, Fail, KindId, NodeId, NodePos, OpId, Outcome, Shape, Side};

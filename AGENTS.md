@@ -25,5 +25,11 @@ compiled-in plugin crate. It will replace the Tiptap editor in CLM.
 | Path | Crate | Holds |
 | --- | --- | --- |
 | `crates/base` | `ed-base` | ids, id-range sets, order keys |
-| `crates/model` | `ed-model` | persistent sequence; next: tree, operations, anchors |
+| `crates/model` | `ed-model` | persistent sequence and map, document tree, element index, operations, transactions, policy hook |
+| `crates/sync` | `ed-sync` | sequencer: orders transactions into a log, records refusals |
+| `crates/engine` | `ed-engine` | replica: confirmed state, pending transactions, view, echo rule |
 | `tools/xtask` | `xtask` | `arch-check`, `ci` |
+
+## Status
+
+`docs/status.md` lists what is built, what each test proves, and what is still missing from study file 10.
