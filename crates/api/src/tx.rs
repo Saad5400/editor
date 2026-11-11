@@ -1,0 +1,496 @@
+//! A transaction being built by a command, and the hooks that see it.
+
+use core::any::Any;
+use core::fmt;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use ed_base::{ActorId, ElemId, IdRange, IdRangeSet};
+use ed_model::{
+    Anchor, AttrKey, AttrValue, Body, Document, Fail, KindId, Node, NodeId, NodePos, Op, Outcome, PropChange,
+    Side, SuggestionId, TextProps,
+};
+
+use crate::name::Name;
+use crate::schema::{Problem, Schema};
+
+/// The user's selection, held by ids so it stays put while others edit. Equal ends are a caret.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Selection {
+    pub anchor: Anchor,
+    pub head: Anchor,
+}
+
+impl Selection {
+    pub fn caret(at: Anchor) -> Self {
+        Self { anchor: at, head: at }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Applied {
+    Yes,
+    /// The command has nothing to do in this state.
+    NotApplicable,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum CommandError {
+    Unknown(Name),
+    /// A named argument is missing or has the wrong type.
+    BadArg(Arc<str>),
+    Fail(Fail),
+    OutOfIds,
+    /// A plugin's filter refused the transaction.
+    Rejected {
+        by: Name,
+        reason: Arc<str>,
+    },
+    /// The transaction would leave a node breaking the rules of its kind.
+    Schema(Problem),
+    /// Normalisers kept adding operations.
+    Unsettled,
+}
+
+impl From<Fail> for CommandError {
+    fn from(fail: Fail) -> Self {
+        Self::Fail(fail)
+    }
+}
+
+/// Named arguments of a command.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Args(BTreeMap<Arc<str>, AttrValue>);
+
+impl Args {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    #[must_use]
+    pub fn with(mut self, key: &str, value: AttrValue) -> Self {
+        self.0.insert(Arc::from(key), value);
+        self
+    }
+
+    pub fn get(&self, key: &str) -> Option<&AttrValue> {
+        self.0.get(key)
+    }
+
+    pub fn str(&self, key: &str) -> Result<&str, CommandError> {
+        match self.0.get(key) {
+            Some(AttrValue::Str(text)) => Ok(text),
+            _ => Err(CommandError::BadArg(Arc::from(key))),
+        }
+    }
+
+    pub fn int(&self, key: &str) -> Result<i64, CommandError> {
+        match self.0.get(key) {
+            Some(AttrValue::Int(value)) => Ok(*value),
+            _ => Err(CommandError::BadArg(Arc::from(key))),
+        }
+    }
+}
+
+/// The nodes a transaction changed, for checking only those against the schema.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Touched {
+    Nodes(BTreeSet<NodeId>),
+    All,
+}
+
+impl Touched {
+    fn node(&mut self, doc: &Document, id: Option<NodeId>) {
+        if let (Self::Nodes(nodes), Some(id)) = (self, id) {
+            nodes.insert(id);
+            nodes.extend(doc.parent_of(id));
+        }
+    }
+
+    fn elems(&mut self, doc: &Document, elems: &IdRangeSet) {
+        for range in elems.iter() {
+            let pieces = doc.char_props(range);
+            let covered = pieces.iter().fold(0u64, |total, (piece, _)| total.saturating_add(piece.len()));
+            for (piece, _) in &pieces {
+                let first = ElemId::new(piece.actor, piece.start).ok();
+                self.node(doc, first.and_then(|id| doc.container_of(id)));
+            }
+            if covered == range.len() {
+                continue;
+            }
+            if range.len() > 64 {
+                *self = Self::All;
+                return;
+            }
+            for id in (range.start..range.end).filter_map(|counter| ElemId::new(range.actor, counter).ok()) {
+                if doc.contains_node(id) {
+                    self.node(doc, Some(id));
+                } else if doc.container_of(id).is_none() && doc.range(id).is_none() {
+                    *self = Self::All;
+                    return;
+                }
+            }
+        }
+    }
+
+    fn note(&mut self, before: &Document, after: &Document, op: &Op) {
+        let container = |anchor: &Anchor| after.anchor_container(anchor);
+        match op {
+            Op::InsertText { at, .. } => self.node(after, container(at)),
+            Op::InsertNode { id, .. } => self.node(after, Some(*id)),
+            Op::Delete { elems, .. } | Op::Restore { elems, .. } | Op::SetPropsOn { elems, .. } => {
+                self.elems(after, elems);
+            }
+            Op::Split { at, new_id } => {
+                self.node(after, before.anchor_container(at));
+                self.node(after, Some(*new_id));
+            }
+            Op::Merge { right, .. } => {
+                self.node(after, Some(*right));
+                self.node(after, Some(after.absorbed_by(*right)));
+            }
+            Op::Move { node, .. } => {
+                self.node(before, Some(*node));
+                self.node(after, Some(*node));
+            }
+            Op::SetProps { spans, .. } => {
+                for (start, end) in spans {
+                    let (first, last) = (container(start), container(end));
+                    if first != last {
+                        *self = Self::All;
+                        return;
+                    }
+                    self.node(after, first);
+                }
+            }
+            Op::SetAttr { node, .. } | Op::SetKind { node, .. } => self.node(after, Some(*node)),
+            Op::InsertLine { grid, .. } | Op::SetRegion { grid, .. } | Op::Materialise { grid, .. } => {
+                self.node(after, Some(*grid));
+            }
+            Op::Suggest { op, .. } => self.note(before, after, op),
+            Op::Resolve { .. } | Op::Reopen { .. } => *self = Self::All,
+            Op::PutRange { .. }
+            | Op::SetRangeData { .. }
+            | Op::OpenSuggestion { .. }
+            | Op::Retract { .. } => {}
+        }
+    }
+}
+
+/// Where a change to the view came from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Origin {
+    Local,
+    Undo,
+    Redo,
+    /// Commits from the server, including the effect of replaying own unconfirmed work over them.
+    Remote,
+}
+
+/// One change of the view, as plugin states see it.
+#[derive(Clone, Copy, Debug)]
+pub struct Change<'a> {
+    pub before: &'a Document,
+    pub after: &'a Document,
+    /// The operations, when the change is exactly these applied to `before`.
+    pub ops: Option<&'a [Op]>,
+    pub origin: Origin,
+}
+
+/// Local state a plugin keeps beside the document. Anything shared must be in the document instead.
+pub trait PluginState: Any + Send + Sync + fmt::Debug {
+    /// The state after `change`; `None` keeps the current one.
+    fn apply(&self, change: &Change<'_>) -> Option<Arc<dyn PluginState>>;
+}
+
+pub type CommandFn = dyn Fn(&mut Tx<'_>, &Args) -> Result<Applied, CommandError> + Send + Sync;
+pub type FilterFn = dyn Fn(&Tx<'_>) -> Result<(), Arc<str>> + Send + Sync;
+pub type NormaliseFn = dyn Fn(&mut Tx<'_>) -> Result<(), CommandError> + Send + Sync;
+pub type StateInit = dyn Fn(&Document) -> Arc<dyn PluginState> + Send + Sync;
+
+/// A transaction under construction. Every operation pushed is applied at once, so a command always reads
+/// the state its earlier operations produced.
+#[derive(Debug)]
+pub struct Tx<'a> {
+    schema: &'a Schema,
+    states: &'a [Arc<dyn PluginState>],
+    actor: ActorId,
+    before: &'a Document,
+    doc: Document,
+    ops: Vec<Op>,
+    counter: u64,
+    selection: Option<Selection>,
+    under: Option<SuggestionId>,
+    touched: Touched,
+}
+
+/// What a finished transaction leaves for the engine.
+#[derive(Debug)]
+pub struct Built {
+    pub ops: Vec<Op>,
+    pub doc: Document,
+    pub counter: u64,
+    pub selection: Option<Selection>,
+    pub touched: Touched,
+}
+
+fn wraps(op: &Op) -> bool {
+    !matches!(
+        op,
+        Op::Materialise { .. }
+            | Op::PutRange { .. }
+            | Op::SetRangeData { .. }
+            | Op::OpenSuggestion { .. }
+            | Op::Suggest { .. }
+            | Op::Resolve { .. }
+            | Op::Reopen { .. }
+            | Op::Retract { .. }
+    )
+}
+
+impl<'a> Tx<'a> {
+    /// `counter` is the first id counter `actor` has not used. With `under`, edits become parts of that
+    /// suggestion.
+    pub fn new(
+        schema: &'a Schema,
+        states: &'a [Arc<dyn PluginState>],
+        actor: ActorId,
+        before: &'a Document,
+        counter: u64,
+        selection: Option<Selection>,
+        under: Option<SuggestionId>,
+    ) -> Self {
+        let touched = Touched::Nodes(BTreeSet::new());
+        Self {
+            schema,
+            states,
+            actor,
+            before,
+            doc: before.clone(),
+            ops: Vec::new(),
+            counter,
+            selection,
+            under,
+            touched,
+        }
+    }
+
+    pub fn finish(self) -> Built {
+        Built {
+            ops: self.ops,
+            doc: self.doc,
+            counter: self.counter,
+            selection: self.selection,
+            touched: self.touched,
+        }
+    }
+
+    pub fn schema(&self) -> &Schema {
+        self.schema
+    }
+
+    /// The state before the transaction.
+    pub fn before(&self) -> &Document {
+        self.before
+    }
+
+    /// The state after the operations pushed so far.
+    pub fn doc(&self) -> &Document {
+        &self.doc
+    }
+
+    pub fn ops(&self) -> &[Op] {
+        &self.ops
+    }
+
+    pub fn touched(&self) -> &Touched {
+        &self.touched
+    }
+
+    pub fn actor(&self) -> ActorId {
+        self.actor
+    }
+
+    /// The suggestion this transaction is part of, if the user is in suggestion mode.
+    pub fn under(&self) -> Option<SuggestionId> {
+        self.under
+    }
+
+    /// Another plugin's local state, by type.
+    pub fn state<S: PluginState>(&self) -> Option<&S> {
+        self.states.iter().find_map(|state| {
+            let any: &dyn Any = &**state;
+            any.downcast_ref::<S>()
+        })
+    }
+
+    pub fn selection(&self) -> Option<Selection> {
+        self.selection
+    }
+
+    pub fn select(&mut self, selection: Option<Selection>) {
+        self.selection = selection;
+    }
+
+    /// The caret or the moving end of the selection: its text node and UTF-16 offset.
+    pub fn head(&self) -> Option<(NodeId, u64)> {
+        let at = self.doc.anchor_offset(&self.selection?.head)?;
+        Some((at.container, at.offset))
+    }
+
+    /// The selection as one stretch of one text node: node, start, end. `None` if it spans several.
+    pub fn span(&self) -> Option<(NodeId, u64, u64)> {
+        let selection = self.selection?;
+        let (anchor, head) =
+            (self.doc.anchor_offset(&selection.anchor)?, self.doc.anchor_offset(&selection.head)?);
+        (anchor.container == head.container)
+            .then(|| (head.container, anchor.offset.min(head.offset), anchor.offset.max(head.offset)))
+    }
+
+    /// Put the caret at a UTF-16 offset of a text node, attached to the character before it.
+    pub fn place_caret(&mut self, container: NodeId, offset: u64) -> Result<(), CommandError> {
+        let at = self.doc.anchor_at(container, offset, Side::After).ok_or(Fail::Invalid)?;
+        self.selection = Some(Selection::caret(at));
+        Ok(())
+    }
+
+    /// `n` consecutive new ids; the first is returned.
+    pub fn fresh(&mut self, n: u64) -> Result<ElemId, CommandError> {
+        let first = ElemId::new(self.actor, self.counter).map_err(|_| CommandError::OutOfIds)?;
+        let last = n.checked_sub(1).ok_or(CommandError::OutOfIds)?;
+        first.offset(last).map_err(|_| CommandError::OutOfIds)?;
+        self.counter = self.counter.checked_add(n).ok_or(CommandError::OutOfIds)?;
+        Ok(first)
+    }
+
+    /// Apply one operation and add it to the transaction. One with no effect is left out.
+    pub fn push(&mut self, op: Op) -> Result<Outcome, CommandError> {
+        let op = match self.under {
+            Some(id) if wraps(&op) => Op::Suggest { id, op: Box::new(op) },
+            _ => op,
+        };
+        let (next, outcome) = self.doc.apply(&op)?;
+        if outcome == Outcome::Applied {
+            self.touched.note(&self.doc, &next, &op);
+            self.doc = next;
+            self.ops.push(op);
+        }
+        Ok(outcome)
+    }
+
+    /// Insert text at a UTF-16 offset of a text node. Returns the id of its first character.
+    pub fn insert_text(
+        &mut self,
+        container: NodeId,
+        offset: u64,
+        text: &str,
+        props: TextProps,
+    ) -> Result<ElemId, CommandError> {
+        let at = self.doc.anchor_at(container, offset, Side::After).ok_or(Fail::Invalid)?;
+        let chars = u64::try_from(text.chars().count()).map_err(|_| CommandError::OutOfIds)?;
+        let id0 = self.fresh(chars)?;
+        self.push(Op::InsertText { id0, at, text: Arc::from(text), props })?;
+        Ok(id0)
+    }
+
+    /// Delete the visible text between two UTF-16 offsets of a text node.
+    pub fn delete_text(&mut self, container: NodeId, from: u64, to: u64) -> Result<Outcome, CommandError> {
+        let elems = self.doc.ids_between(container, from, to).ok_or(Fail::Invalid)?;
+        if elems.is_empty() {
+            return Ok(Outcome::NoOp);
+        }
+        let op = self.fresh(1)?;
+        self.push(Op::Delete { op, elems })
+    }
+
+    /// Change properties of the visible text between two UTF-16 offsets of a text node.
+    pub fn set_props(
+        &mut self,
+        container: NodeId,
+        from: u64,
+        to: u64,
+        changes: Vec<PropChange>,
+    ) -> Result<Outcome, CommandError> {
+        let elems = self.doc.ids_between(container, from, to).ok_or(Fail::Invalid)?;
+        if elems.is_empty() {
+            return Ok(Outcome::NoOp);
+        }
+        self.push(Op::SetPropsOn { elems, changes })
+    }
+
+    /// Split a text node at a UTF-16 offset. Returns the new node, which holds the text after the offset.
+    pub fn split(&mut self, container: NodeId, offset: u64) -> Result<NodeId, CommandError> {
+        let at = self.doc.anchor_at(container, offset, Side::Before).ok_or(Fail::Invalid)?;
+        let new_id = self.fresh(1)?;
+        self.push(Op::Split { at, new_id })?;
+        Ok(new_id)
+    }
+
+    /// Join a text node into the one before it.
+    pub fn join(&mut self, right: NodeId) -> Result<Outcome, CommandError> {
+        let op = self.fresh(1)?;
+        self.push(Op::Merge { op, right })
+    }
+
+    /// Insert an empty node of a registered kind. Returns its id.
+    pub fn insert_node(&mut self, kind: KindId, pos: NodePos) -> Result<NodeId, CommandError> {
+        let shape = self.schema.shape(kind).ok_or(Fail::Invalid)?;
+        let id = self.fresh(1)?;
+        self.push(Op::InsertNode { id, kind, shape, pos })?;
+        Ok(id)
+    }
+
+    /// Delete a node together with every node and character inside it, so that nothing of it comes back
+    /// when someone else splits or moves a part of it at the same time.
+    pub fn delete_node(&mut self, id: NodeId) -> Result<Outcome, CommandError> {
+        let mut elems = IdRangeSet::new();
+        let mut stack: Vec<(Arc<Node>, bool)> = vec![(self.doc.node(id).ok_or(Fail::Dependency)?, true)];
+        while let Some((node, deletable)) = stack.pop() {
+            if !node.is_live() {
+                continue;
+            }
+            if deletable {
+                elems.insert_id(node.id());
+            }
+            match node.body() {
+                Body::Leaf => {}
+                Body::Blocks(children) => {
+                    stack.extend(children.iter().map(|child| (Arc::clone(child.node()), true)));
+                }
+                Body::Inline(runs) => {
+                    for run in runs.iter().filter(|run| run.is_live()) {
+                        let end = run.start().saturating_add(run.len());
+                        elems.insert(IdRange { actor: run.actor(), start: run.start(), end });
+                    }
+                }
+                Body::Grid(grid) => {
+                    for row in grid.rows() {
+                        for col in grid.cols() {
+                            stack.extend(grid.cell(row.id(), col.id()).map(|cell| (Arc::clone(cell), false)));
+                        }
+                    }
+                }
+            }
+        }
+        if elems.is_empty() {
+            return Ok(Outcome::NoOp);
+        }
+        let op = self.fresh(1)?;
+        self.push(Op::Delete { op, elems })
+    }
+
+    pub fn set_attr(
+        &mut self,
+        node: NodeId,
+        key: AttrKey,
+        value: Option<AttrValue>,
+    ) -> Result<Outcome, CommandError> {
+        let op = self.fresh(1)?;
+        self.push(Op::SetAttr { op, node, key, value })
+    }
+
+    pub fn set_kind(&mut self, node: NodeId, kind: KindId) -> Result<Outcome, CommandError> {
+        let op = self.fresh(1)?;
+        self.push(Op::SetKind { op, node, kind })
+    }
+}

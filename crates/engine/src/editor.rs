@@ -1,0 +1,229 @@
+//! One user's editor: a session plus the plugins' commands, hooks and local states.
+
+use std::sync::Arc;
+
+use ed_api::{
+    Applied, Args, Built, Change, CommandError, Name, Origin, PluginState, Problem, Registry, Selection,
+    Touched, Tx,
+};
+use ed_model::{AttrValue, Commit, Document, Op, Status, SuggestionId, Txn};
+
+use crate::replica::{Received, Replica, ReplicaError};
+use crate::session::Session;
+
+/// How many rounds normalisers get before the transaction is refused as never settling.
+const ROUNDS: usize = 8;
+
+/// What running a command did.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Ran {
+    /// The command has nothing to do in this state.
+    NotApplicable,
+    /// Only the selection changed.
+    Selected,
+    /// The document changed; this is the transaction to send.
+    Sent(Txn),
+}
+
+#[derive(Debug)]
+pub struct Editor {
+    registry: Arc<Registry>,
+    session: Session,
+    selection: Option<Selection>,
+    suggesting: Option<SuggestionId>,
+    states: Vec<Arc<dyn PluginState>>,
+}
+
+fn problems(registry: &Registry, doc: &Document, touched: &Touched) -> Vec<Problem> {
+    match touched {
+        Touched::All => registry.schema().problems(doc),
+        Touched::Nodes(nodes) => registry.schema().problems_in(doc, nodes.iter().copied()),
+    }
+}
+
+impl Editor {
+    /// `first_counter` is the first id counter this actor has not used.
+    pub fn new(registry: Arc<Registry>, replica: Replica, first_counter: u64) -> Self {
+        let states = registry.states().map(|(_, init)| init(replica.view())).collect();
+        let session = Session::new(replica, first_counter);
+        Self { registry, session, selection: None, suggesting: None, states }
+    }
+
+    pub fn registry(&self) -> &Registry {
+        &self.registry
+    }
+
+    pub fn session(&self) -> &Session {
+        &self.session
+    }
+
+    /// What the user sees.
+    pub fn view(&self) -> &Document {
+        self.session.replica().view()
+    }
+
+    pub fn selection(&self) -> Option<Selection> {
+        self.selection
+    }
+
+    pub fn select(&mut self, selection: Option<Selection>) {
+        self.selection = selection;
+    }
+
+    /// A plugin's local state, by type.
+    pub fn state<S: PluginState>(&self) -> Option<&S> {
+        self.states.iter().find_map(|state| {
+            let any: &dyn core::any::Any = &**state;
+            any.downcast_ref::<S>()
+        })
+    }
+
+    /// The suggestion that edits go into, while it is open.
+    pub fn suggesting(&self) -> Option<SuggestionId> {
+        let open = |id: &SuggestionId| self.view().suggestion(*id).is_some_and(|s| s.status == Status::Open);
+        self.suggesting.filter(open)
+    }
+
+    /// From now on commands suggest instead of editing. Returns the transaction that opens the suggestion.
+    pub fn start_suggesting(&mut self, data: Option<AttrValue>) -> Option<Txn> {
+        let before = self.view().clone();
+        let (id, txn) = self.session.open_suggestion(data)?;
+        self.suggesting = Some(id);
+        self.changed(&before, Some(&txn.ops), Origin::Local);
+        Some(txn)
+    }
+
+    pub fn stop_suggesting(&mut self) {
+        self.suggesting = None;
+    }
+
+    /// Run a command up to the point of applying it: the command, the normalisers, the schema, the filters.
+    fn build(&self, name: &Name, args: &Args) -> Result<Option<Built>, CommandError> {
+        let run = self.registry.command(name).ok_or_else(|| CommandError::Unknown(name.clone()))?;
+        let view = self.view();
+        let actor = self.session.replica().actor();
+        let schema = self.registry.schema();
+        let mut tx = Tx::new(
+            schema,
+            &self.states,
+            actor,
+            view,
+            self.session.counter(),
+            self.selection,
+            self.suggesting(),
+        );
+        if run(&mut tx, args)? == Applied::NotApplicable {
+            return Ok(None);
+        }
+        let mut settled = false;
+        for _ in 0..ROUNDS {
+            let before = tx.ops().len();
+            for (_, normalise) in self.registry.normalisers() {
+                normalise(&mut tx)?;
+            }
+            if tx.ops().len() == before {
+                settled = true;
+                break;
+            }
+        }
+        if !settled {
+            return Err(CommandError::Unsettled);
+        }
+        // A problem someone else's concurrent edit left behind does not block this user's work.
+        let already = problems(&self.registry, view, tx.touched());
+        let new = problems(&self.registry, tx.doc(), tx.touched()).into_iter().find(|p| !already.contains(p));
+        if let Some(problem) = new {
+            return Err(CommandError::Schema(problem));
+        }
+        for (owner, filter) in self.registry.filters() {
+            filter(&tx).map_err(|reason| CommandError::Rejected { by: owner.clone(), reason })?;
+        }
+        Ok(Some(tx.finish()))
+    }
+
+    /// Whether `run` would do something now. Changes nothing.
+    pub fn can(&self, name: &Name, args: &Args) -> bool {
+        match self.build(name, args) {
+            Ok(Some(built)) => {
+                let does = !built.ops.is_empty() || built.selection != self.selection;
+                does && self.session.replica().would_accept(&built.ops).is_ok()
+            }
+            _ => false,
+        }
+    }
+
+    /// Run a command as one undo step.
+    pub fn run(&mut self, name: &Name, args: &Args) -> Result<Ran, CommandError> {
+        let Some(built) = self.build(name, args)? else {
+            return Ok(Ran::NotApplicable);
+        };
+        if built.ops.is_empty() {
+            let moved = built.selection != self.selection;
+            self.selection = built.selection;
+            return Ok(if moved { Ran::Selected } else { Ran::NotApplicable });
+        }
+        let before = self.view().clone();
+        let txn = self.session.edit(built.ops).map_err(|(fail, _)| CommandError::Fail(fail))?;
+        self.session.advance_to(built.counter);
+        self.selection = built.selection;
+        self.changed(&before, Some(&txn.ops), Origin::Local);
+        Ok(Ran::Sent(txn))
+    }
+
+    /// Accept or reject a suggestion, as one undo step. `None` if it is not open.
+    pub fn resolve(&mut self, id: SuggestionId, accept: bool) -> Option<Txn> {
+        let before = self.view().clone();
+        let txn = self.session.resolve(id, accept)?;
+        self.changed(&before, Some(&txn.ops), Origin::Local);
+        Some(txn)
+    }
+
+    pub fn undo(&mut self) -> Option<Txn> {
+        let before = self.view().clone();
+        let txn = self.session.undo()?;
+        self.changed(&before, Some(&txn.ops), Origin::Undo);
+        Some(txn)
+    }
+
+    pub fn redo(&mut self) -> Option<Txn> {
+        let before = self.view().clone();
+        let txn = self.session.redo()?;
+        self.changed(&before, Some(&txn.ops), Origin::Redo);
+        Some(txn)
+    }
+
+    /// Take commits from the server.
+    pub fn receive(&mut self, commits: &[Commit]) -> Result<Received, ReplicaError> {
+        let before = self.view().clone();
+        let received = self.session.replica_mut().receive(commits)?;
+        if received == Received::Changed {
+            self.changed(&before, None, Origin::Remote);
+        }
+        Ok(received)
+    }
+
+    /// Start again from a snapshot; see `Replica::reset`.
+    pub fn reset(&mut self, confirmed: Document, seq: u64, acked: u64) -> Vec<Txn> {
+        let before = self.view().clone();
+        let dropped = self.session.replica_mut().reset(confirmed, seq, acked);
+        self.changed(&before, None, Origin::Remote);
+        dropped
+    }
+
+    fn changed(&mut self, before: &Document, ops: Option<&[Op]>, origin: Origin) {
+        let after = self.session.replica().view().clone();
+        let change = Change { before, after: &after, ops, origin };
+        for state in &mut self.states {
+            if let Some(next) = state.apply(&change) {
+                *state = next;
+            }
+        }
+        // A selection end whose character was purged has nowhere to be.
+        let gone = |selection: &Selection| {
+            after.position(&selection.anchor).is_none() || after.position(&selection.head).is_none()
+        };
+        if self.selection.as_ref().is_some_and(gone) {
+            self.selection = None;
+        }
+    }
+}

@@ -99,6 +99,16 @@ impl Session {
         Some(first)
     }
 
+    /// The first id counter this actor has not used.
+    pub fn counter(&self) -> u64 {
+        self.counter
+    }
+
+    /// Record that ids below `counter` were handed out elsewhere, by a transaction built outside.
+    pub fn advance_to(&mut self, counter: u64) {
+        self.counter = self.counter.max(counter);
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }

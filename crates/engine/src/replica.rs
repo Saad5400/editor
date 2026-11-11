@@ -89,6 +89,11 @@ impl Replica {
         Ok(txn)
     }
 
+    /// Whether `local` would take these operations, without applying them.
+    pub fn would_accept(&self, ops: &[Op]) -> Result<(), (Fail, usize)> {
+        self.view.apply_txn(self.actor, ops, &*self.policy, UNSEQUENCED).map(|_| ())
+    }
+
     /// Start again from a snapshot of the server's state at `seq`: after a gap, after a divergence, or when
     /// joining. `acked` is the last transaction of this actor the server had committed by then; later ones
     /// stay queued and are replayed. Returns the queued transactions that no longer apply, so the shell can

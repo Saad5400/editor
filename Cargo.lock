@@ -137,6 +137,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ed-api"
+version = "0.0.0"
+dependencies = [
+ "ed-base",
+ "ed-model",
+]
+
+[[package]]
 name = "ed-base"
 version = "0.0.0"
 dependencies = [
@@ -148,9 +156,11 @@ dependencies = [
 name = "ed-engine"
 version = "0.0.0"
 dependencies = [
+ "ed-api",
  "ed-base",
  "ed-model",
  "ed-sync",
+ "ed-testkit",
  "proptest",
 ]
 
@@ -167,6 +177,15 @@ dependencies = [
 name = "ed-sync"
 version = "0.0.0"
 dependencies = [
+ "ed-base",
+ "ed-model",
+]
+
+[[package]]
+name = "ed-testkit"
+version = "0.0.0"
+dependencies = [
+ "ed-api",
  "ed-base",
  "ed-model",
 ]

@@ -10,6 +10,7 @@ mod op;
 mod perm;
 pub mod pmap;
 mod purge;
+mod read;
 pub mod seq;
 mod suggest;
 mod text;

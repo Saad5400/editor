@@ -232,6 +232,9 @@ impl Document {
         edits: &mut Vec<PropEdit>,
     ) -> Result<Outcome, Fail> {
         let mut next = self.suggestions.get(&id).ok_or(Fail::Dependency)?.clone();
+        let before = next.clone();
+        // Proposing again what is already proposed changes nothing.
+        let mut real = true;
         match inner {
             Op::Delete { op, elems } => {
                 if self.present(elems) != *elems {
@@ -248,6 +251,7 @@ impl Document {
                     return Err(Fail::Invalid);
                 }
                 let (own, others) = next.own_and_other(elems);
+                real = !own.is_empty();
                 if !own.is_empty() {
                     self.set_deleted(*op, &own, true)?;
                     self.keep(&mut next, Did::Visibility { op: Some(*op), elems: own, deleted: true });
@@ -273,6 +277,7 @@ impl Document {
                     }
                     self.keep(&mut next, Did::Merge { right: *right });
                 } else {
+                    real = false;
                     self.put_forward(&mut next, Proposed::Join(*right));
                 }
             }
@@ -298,6 +303,9 @@ impl Document {
                 }
             }
             _ => return Err(Fail::Invalid),
+        }
+        if !real && next == before {
+            return Ok(Outcome::NoOp);
         }
         self.store(id, next);
         Ok(Outcome::Applied)

@@ -1,0 +1,10 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 0b7ab798f4a518247f9984e11bc2118fb4e04f51a561e88d40b576461442c5dc # shrinks to seed = 0, steps = [Caret(Index(0), Index(0)), Split, Undo, Caret(Index(0), Index(0))]
+cc 44d42319eef40b4795b4fc6b0d2be87060d081179847f054e91c484e7abef538 # shrinks to seed = 0, steps = [(0, Caret(Index(0), Index(0))), (0, Type("a")), (0, Undo)]
+cc ae1ccc05f206fc2676aefe8167f0d03ee0e0dde77715d419e11296d0bebdbcd2 # shrinks to seed = 0, steps = [Caret(Index(0), Index(0)), Suggest(true), Drop, Drop]
+cc b21fdf2ae41bac2a8b917729da764e3b35ffdc1d2410d0790d710e451c992111 # shrinks to seed = 0, steps = [(0, Caret(Index(0), Index(0))), (0, Type("a")), (0, Suggest(true)), (0, Drop), (0, Erase)]

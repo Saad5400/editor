@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/base", "crates/engine", "crates/model", "crates/sync", "tools/xtask"]
+members = ["crates/api", "crates/base", "crates/engine", "crates/model", "crates/sync", "tools/testkit", "tools/xtask"]
 
 [workspace.package]
 version = "0.0.0"
@@ -10,10 +10,12 @@ publish = false
 license = "UNLICENSED"
 
 [workspace.dependencies]
+ed-api = { path = "crates/api" }
 ed-base = { path = "crates/base" }
 ed-engine = { path = "crates/engine" }
 ed-model = { path = "crates/model" }
 ed-sync = { path = "crates/sync" }
+ed-testkit = { path = "tools/testkit" }
 blake3 = { version = "1", default-features = false }
 proptest = "1"
 serde_json = "1"

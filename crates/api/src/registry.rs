@@ -1,0 +1,402 @@
+//! Plugins register what they add; the registry is the checked, ordered result.
+
+use core::fmt;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use ed_model::{AttrKey, KindId, PropKey, RangeKind, Shape};
+
+use crate::name::{Name, attr_key, kind_id, prop_key, range_kind};
+use crate::schema::{AttrSpec, Content, NodeRule, NodeSpec, PropSpec, Schema, Scope, ValueRule};
+use crate::tx::{CommandFn, FilterFn, NormaliseFn, StateInit};
+
+pub trait Plugin: Send + Sync {
+    /// Stable, namespaced id. Everything the plugin registers is tagged with it.
+    fn id(&self) -> Name;
+
+    /// Plugins that must be present. Their registrations come first.
+    fn requires(&self) -> Vec<Name> {
+        Vec::new()
+    }
+
+    /// Plugins whose registrations come first when they are present.
+    fn after(&self) -> Vec<Name> {
+        Vec::new()
+    }
+
+    fn register(&self, r: &mut Registrar<'_>) -> Result<(), RegisterError>;
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum RegisterError {
+    DuplicatePlugin(Name),
+    MissingDependency {
+        plugin: Name,
+        needs: Name,
+    },
+    /// These plugins wait on each other.
+    Cycle(Vec<Name>),
+    /// Two registrations of one kind of thing under the same name.
+    DuplicateName {
+        what: &'static str,
+        name: Name,
+        first: Name,
+        second: Name,
+    },
+    /// Two different names with the same handle. Rename the newer one.
+    HandleCollision {
+        what: &'static str,
+        first: Name,
+        second: Name,
+    },
+    /// A content rule or scope names a node or group nobody registered.
+    Unresolved {
+        plugin: Name,
+        name: Name,
+    },
+    /// A grid's cell kind must hold nodes and admit its child kind, which must hold text.
+    BadGrid {
+        plugin: Name,
+        node: Name,
+    },
+    SecondRoot {
+        first: Name,
+        second: Name,
+    },
+}
+
+struct Hook<F: ?Sized> {
+    owner: Name,
+    stage: i32,
+    run: Arc<F>,
+}
+
+#[derive(Default)]
+struct Build {
+    nodes: BTreeMap<KindId, (Name, NodeSpec)>,
+    attrs: BTreeMap<AttrKey, (Name, AttrSpec)>,
+    props: BTreeMap<u32, (Name, PropSpec)>,
+    ranges: BTreeMap<RangeKind, (Name, Name)>,
+    root: Option<(Name, Name)>,
+    commands: BTreeMap<Name, (Name, Arc<CommandFn>)>,
+    filters: Vec<Hook<FilterFn>>,
+    normalisers: Vec<Hook<NormaliseFn>>,
+    states: Vec<(Name, Arc<StateInit>)>,
+}
+
+/// Handed to one plugin while it registers.
+pub struct Registrar<'a> {
+    plugin: Name,
+    build: &'a mut Build,
+}
+
+impl fmt::Debug for Registrar<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Registrar").field("plugin", &self.plugin).finish_non_exhaustive()
+    }
+}
+
+/// `existing` is the owner and name already at this handle, if any.
+fn clash(
+    what: &'static str,
+    existing: Option<(&Name, &Name)>,
+    plugin: &Name,
+    name: &Name,
+) -> Result<(), RegisterError> {
+    match existing {
+        None => Ok(()),
+        Some((owner, taken)) if taken == name => Err(RegisterError::DuplicateName {
+            what,
+            name: name.clone(),
+            first: owner.clone(),
+            second: plugin.clone(),
+        }),
+        Some((_, taken)) => {
+            Err(RegisterError::HandleCollision { what, first: taken.clone(), second: name.clone() })
+        }
+    }
+}
+
+impl Registrar<'_> {
+    pub fn plugin(&self) -> &Name {
+        &self.plugin
+    }
+
+    pub fn node(&mut self, spec: NodeSpec) -> Result<KindId, RegisterError> {
+        let kind = kind_id(&spec.name);
+        let existing = self.build.nodes.get(&kind).map(|(owner, spec)| (owner, &spec.name));
+        clash("node", existing, &self.plugin, &spec.name)?;
+        self.build.nodes.insert(kind, (self.plugin.clone(), spec));
+        Ok(kind)
+    }
+
+    /// Declare the kind of the document's root node. One plugin does this.
+    pub fn root(&mut self, name: &Name) -> Result<(), RegisterError> {
+        if let Some((first, _)) = &self.build.root {
+            return Err(RegisterError::SecondRoot { first: first.clone(), second: self.plugin.clone() });
+        }
+        self.build.root = Some((self.plugin.clone(), name.clone()));
+        Ok(())
+    }
+
+    pub fn attr(&mut self, spec: AttrSpec) -> Result<AttrKey, RegisterError> {
+        let key = attr_key(&spec.name);
+        let existing = self.build.attrs.get(&key).map(|(owner, spec)| (owner, &spec.name));
+        clash("attribute", existing, &self.plugin, &spec.name)?;
+        self.build.attrs.insert(key, (self.plugin.clone(), spec));
+        Ok(key)
+    }
+
+    pub fn prop(&mut self, spec: PropSpec) -> Result<PropKey, RegisterError> {
+        let key = prop_key(&spec.name, spec.inherits);
+        let slot = prop_key(&spec.name, true).raw();
+        let existing = self.build.props.get(&slot).map(|(owner, spec)| (owner, &spec.name));
+        clash("text property", existing, &self.plugin, &spec.name)?;
+        self.build.props.insert(slot, (self.plugin.clone(), spec));
+        Ok(key)
+    }
+
+    /// A kind of anchored range: comment, lock, bookmark.
+    pub fn range(&mut self, name: &Name) -> Result<RangeKind, RegisterError> {
+        let kind = range_kind(name);
+        let existing = self.build.ranges.get(&kind).map(|(owner, name)| (owner, name));
+        clash("range", existing, &self.plugin, name)?;
+        self.build.ranges.insert(kind, (self.plugin.clone(), name.clone()));
+        Ok(kind)
+    }
+
+    pub fn command<F>(&mut self, name: &Name, run: F) -> Result<(), RegisterError>
+    where
+        F: Fn(&mut crate::Tx<'_>, &crate::Args) -> Result<crate::Applied, crate::CommandError>
+            + Send
+            + Sync
+            + 'static,
+    {
+        if let Some((first, _)) = self.build.commands.get(name) {
+            return Err(RegisterError::DuplicateName {
+                what: "command",
+                name: name.clone(),
+                first: first.clone(),
+                second: self.plugin.clone(),
+            });
+        }
+        self.build.commands.insert(name.clone(), (self.plugin.clone(), Arc::new(run)));
+        Ok(())
+    }
+
+    /// May refuse a local transaction after normalising. Lower stages run first.
+    pub fn filter<F>(&mut self, stage: i32, run: F)
+    where
+        F: Fn(&crate::Tx<'_>) -> Result<(), Arc<str>> + Send + Sync + 'static,
+    {
+        self.build.filters.push(Hook { owner: self.plugin.clone(), stage, run: Arc::new(run) });
+    }
+
+    /// May add operations to a local transaction. Runs again until a whole round adds nothing.
+    pub fn normaliser<F>(&mut self, stage: i32, run: F)
+    where
+        F: Fn(&mut crate::Tx<'_>) -> Result<(), crate::CommandError> + Send + Sync + 'static,
+    {
+        self.build.normalisers.push(Hook { owner: self.plugin.clone(), stage, run: Arc::new(run) });
+    }
+
+    pub fn state<F>(&mut self, init: F)
+    where
+        F: Fn(&ed_model::Document) -> Arc<dyn crate::PluginState> + Send + Sync + 'static,
+    {
+        self.build.states.push((self.plugin.clone(), Arc::new(init)));
+    }
+}
+
+/// Dependencies first; among plugins that are ready, the one listed first.
+fn order(plugins: &[Arc<dyn Plugin>]) -> Result<Vec<usize>, RegisterError> {
+    let mut index: BTreeMap<Name, usize> = BTreeMap::new();
+    for (at, plugin) in plugins.iter().enumerate() {
+        if index.insert(plugin.id(), at).is_some() {
+            return Err(RegisterError::DuplicatePlugin(plugin.id()));
+        }
+    }
+    let mut waits: Vec<BTreeSet<usize>> = Vec::new();
+    for plugin in plugins {
+        let mut on = BTreeSet::new();
+        for needs in plugin.requires() {
+            let found = index
+                .get(&needs)
+                .ok_or(RegisterError::MissingDependency { plugin: plugin.id(), needs: needs.clone() })?;
+            on.insert(*found);
+        }
+        on.extend(plugin.after().iter().filter_map(|name| index.get(name)));
+        waits.push(on);
+    }
+    let mut placed: Vec<usize> = Vec::new();
+    let mut done: BTreeSet<usize> = BTreeSet::new();
+    while placed.len() < plugins.len() {
+        let ready = waits.iter().enumerate().find(|(at, on)| !done.contains(at) && on.is_subset(&done));
+        let Some((at, _)) = ready else {
+            let stuck = plugins.iter().enumerate().filter(|(at, _)| !done.contains(at));
+            return Err(RegisterError::Cycle(stuck.map(|(_, plugin)| plugin.id()).collect()));
+        };
+        done.insert(at);
+        placed.push(at);
+    }
+    Ok(placed)
+}
+
+impl Build {
+    /// The kinds a name stands for: the node of that name and every node in the group of that name.
+    fn kinds(&self, plugin: &Name, name: &Name) -> Result<BTreeSet<KindId>, RegisterError> {
+        let named = |(kind, (_, spec)): (&KindId, &(Name, NodeSpec))| {
+            (spec.name == *name || spec.groups.contains(name)).then_some(*kind)
+        };
+        let found: BTreeSet<KindId> = self.nodes.iter().filter_map(named).collect();
+        if found.is_empty() {
+            return Err(RegisterError::Unresolved { plugin: plugin.clone(), name: name.clone() });
+        }
+        Ok(found)
+    }
+
+    fn scope(&self, plugin: &Name, scope: &Scope) -> Result<Option<BTreeSet<KindId>>, RegisterError> {
+        let Scope::Only(names) = scope else {
+            return Ok(None);
+        };
+        let mut kinds = BTreeSet::new();
+        for name in names {
+            kinds.extend(self.kinds(plugin, name)?);
+        }
+        Ok(Some(kinds))
+    }
+
+    fn node_rule(&self, owner: &Name, spec: &NodeSpec) -> Result<NodeRule, RegisterError> {
+        let mut rule = NodeRule {
+            name: spec.name.clone(),
+            owner: owner.clone(),
+            shape: Shape::Leaf,
+            children: BTreeSet::new(),
+            min: 0,
+        };
+        match &spec.content {
+            Content::Leaf => {}
+            Content::Text => rule.shape = Shape::Inline,
+            Content::Blocks { children, min } => {
+                rule.shape = Shape::Blocks;
+                rule.min = *min;
+                for name in children {
+                    rule.children.extend(self.kinds(owner, name)?);
+                }
+            }
+            Content::Grid { cell, child } => {
+                let (cell, child) = (kind_id(cell), kind_id(child));
+                let holds = |kind, content: fn(&Content) -> bool| {
+                    self.nodes.get(&kind).is_some_and(|(_, spec)| content(&spec.content))
+                };
+                let admits = self.nodes.get(&cell).is_some_and(|(owner, spec)| match &spec.content {
+                    Content::Blocks { children, .. } => children
+                        .iter()
+                        .any(|name| self.kinds(owner, name).is_ok_and(|kinds| kinds.contains(&child))),
+                    _ => false,
+                });
+                if !admits || !holds(child, |content| *content == Content::Text) {
+                    return Err(RegisterError::BadGrid { plugin: owner.clone(), node: spec.name.clone() });
+                }
+                rule.shape = Shape::Grid { cell, child };
+            }
+        }
+        Ok(rule)
+    }
+
+    fn schema(&self) -> Result<Schema, RegisterError> {
+        let mut schema = Schema { ranges: self.ranges.clone(), ..Schema::default() };
+        for (kind, (owner, spec)) in &self.nodes {
+            schema.nodes.insert(*kind, self.node_rule(owner, spec)?);
+        }
+        if let Some((owner, name)) = &self.root {
+            let kind = kind_id(name);
+            if !self.nodes.contains_key(&kind) {
+                return Err(RegisterError::Unresolved { plugin: owner.clone(), name: name.clone() });
+            }
+            schema.root = Some(kind);
+        }
+        for (key, (owner, spec)) in &self.attrs {
+            let on = self.scope(owner, &spec.on)?;
+            let rule = ValueRule { name: spec.name.clone(), owner: owner.clone(), value: spec.value, on };
+            schema.attrs.insert(*key, rule);
+        }
+        for (owner, spec) in self.props.values() {
+            let on = self.scope(owner, &spec.on)?;
+            let rule = ValueRule { name: spec.name.clone(), owner: owner.clone(), value: spec.value, on };
+            schema.props.insert(prop_key(&spec.name, spec.inherits), rule);
+        }
+        Ok(schema)
+    }
+}
+
+/// Everything a set of plugins registered, checked and in a fixed order.
+pub struct Registry {
+    schema: Schema,
+    plugins: Vec<Name>,
+    commands: BTreeMap<Name, (Name, Arc<CommandFn>)>,
+    filters: Vec<Hook<FilterFn>>,
+    normalisers: Vec<Hook<NormaliseFn>>,
+    states: Vec<(Name, Arc<StateInit>)>,
+}
+
+impl fmt::Debug for Registry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Registry").field("plugins", &self.plugins).finish_non_exhaustive()
+    }
+}
+
+impl Registry {
+    /// Register every plugin, dependencies first, and check the result as a whole.
+    pub fn build(plugins: &[Arc<dyn Plugin>]) -> Result<Self, RegisterError> {
+        let mut build = Build::default();
+        let mut names = Vec::new();
+        for at in order(plugins)? {
+            let Some(plugin) = plugins.get(at) else { continue };
+            names.push(plugin.id());
+            plugin.register(&mut Registrar { plugin: plugin.id(), build: &mut build })?;
+        }
+        let schema = build.schema()?;
+        // Stable sorts: within a stage, plugin order and then registration order decide.
+        build.filters.sort_by_key(|hook| hook.stage);
+        build.normalisers.sort_by_key(|hook| hook.stage);
+        Ok(Self {
+            schema,
+            plugins: names,
+            commands: build.commands,
+            filters: build.filters,
+            normalisers: build.normalisers,
+            states: build.states,
+        })
+    }
+
+    pub fn schema(&self) -> &Schema {
+        &self.schema
+    }
+
+    /// Plugin ids in the order they registered.
+    pub fn plugins(&self) -> &[Name] {
+        &self.plugins
+    }
+
+    pub fn command(&self, name: &Name) -> Option<&CommandFn> {
+        self.commands.get(name).map(|(_, run)| &**run)
+    }
+
+    pub fn commands(&self) -> impl Iterator<Item = (&Name, &Name)> + '_ {
+        self.commands.iter().map(|(name, (owner, _))| (name, owner))
+    }
+
+    /// Filters in running order, each with the plugin that owns it.
+    pub fn filters(&self) -> impl Iterator<Item = (&Name, &FilterFn)> + '_ {
+        self.filters.iter().map(|hook| (&hook.owner, &*hook.run))
+    }
+
+    pub fn normalisers(&self) -> impl Iterator<Item = (&Name, &NormaliseFn)> + '_ {
+        self.normalisers.iter().map(|hook| (&hook.owner, &*hook.run))
+    }
+
+    pub fn states(&self) -> impl Iterator<Item = (&Name, &StateInit)> + '_ {
+        self.states.iter().map(|(owner, init)| (owner, &**init))
+    }
+}

@@ -9,7 +9,9 @@ const LAYERS: &[(&str, &[&str], &[&str])] = &[
     ("ed-base", &[], &["blake3"]),
     ("ed-model", &["ed-base"], &[]),
     ("ed-sync", &["ed-base", "ed-model"], &[]),
-    ("ed-engine", &["ed-base", "ed-model"], &[]),
+    ("ed-api", &["ed-base", "ed-model"], &[]),
+    ("ed-engine", &["ed-api", "ed-base", "ed-model"], &[]),
+    ("ed-testkit", &["ed-api", "ed-base", "ed-model"], &[]),
     ("xtask", &[], &["serde_json"]),
 ];
 
@@ -17,7 +19,19 @@ const CI_STEPS: &[&[&str]] = &[
     &["fmt", "--all", "--check"],
     &["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"],
     &["test", "--workspace"],
-    &["check", "-p", "ed-base", "-p", "ed-model", "-p", "ed-engine", "--target", "wasm32-unknown-unknown"],
+    &[
+        "check",
+        "-p",
+        "ed-base",
+        "-p",
+        "ed-model",
+        "-p",
+        "ed-api",
+        "-p",
+        "ed-engine",
+        "--target",
+        "wasm32-unknown-unknown",
+    ],
 ];
 
 fn main() -> ExitCode {
@@ -117,7 +131,9 @@ mod tests {
             package("ed-base", &[]),
             package("ed-model", model_dependencies),
             package("ed-sync", &[("ed-model", None)]),
-            package("ed-engine", &[("ed-model", None), ("ed-sync", Some("dev"))]),
+            package("ed-api", &[("ed-model", None)]),
+            package("ed-engine", &[("ed-api", None), ("ed-model", None), ("ed-sync", Some("dev"))]),
+            package("ed-testkit", &[("ed-api", None)]),
             package("xtask", &[("serde_json", None)]),
         ]})
     }
@@ -144,7 +160,9 @@ mod tests {
             package("ed-base", &[("ed-model", None)]),
             package("ed-model", &[]),
             package("ed-sync", &[]),
+            package("ed-api", &[]),
             package("ed-engine", &[]),
+            package("ed-testkit", &[]),
             package("xtask", &[]),
         ]});
         assert_eq!(violations(&metadata), ["ed-base: dependency on ed-model is not allowed"]);
@@ -156,7 +174,9 @@ mod tests {
             package("ed-base", &[]),
             package("ed-model", &[]),
             package("ed-sync", &[]),
+            package("ed-api", &[]),
             package("ed-engine", &[]),
+            package("ed-testkit", &[]),
             package("xtask", &[]),
             package("ed-surprise", &[]),
         ]});
