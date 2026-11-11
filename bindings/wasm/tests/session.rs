@@ -166,7 +166,7 @@ fn shown(session: &Session, page: u32) -> List {
 fn glyphs(list: &List) -> usize {
     let count = |item: &Item| match item {
         Item::Glyphs { glyphs, .. } => glyphs.len(),
-        Item::Fill { .. } => 0,
+        Item::Fill { .. } | Item::Image { .. } => 0,
     };
     list.items.iter().map(count).sum()
 }
@@ -224,7 +224,7 @@ fn clicks_and_keys_move_the_caret_and_pick_text() {
     let colours = |list: &List| -> Vec<(Color, Au)> {
         let fill = |item: &Item| match item {
             Item::Fill { rect, color } => Some((*color, rect.width)),
-            Item::Glyphs { .. } => None,
+            Item::Glyphs { .. } | Item::Image { .. } => None,
         };
         list.items.iter().filter_map(fill).collect()
     };
@@ -282,7 +282,7 @@ fn commands_take_their_arguments_and_undo_takes_them_back() {
     let sizes = |list: &List| -> Vec<Au> {
         let size = |item: &Item| match item {
             Item::Glyphs { size, .. } => Some(*size),
-            Item::Fill { .. } => None,
+            Item::Fill { .. } | Item::Image { .. } => None,
         };
         list.items.iter().filter_map(size).collect()
     };

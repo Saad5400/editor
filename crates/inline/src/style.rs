@@ -23,6 +23,16 @@ pub struct TextStyle {
     pub strike: bool,
     /// A colour laid behind the text, as tall as its line.
     pub highlight: Option<Color>,
+    /// Each character of the stretch is a picture, not a letter.
+    pub object: Option<Object>,
+}
+
+/// A picture in a line: where it is fetched from, and how large it stands.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Object {
+    pub src: Arc<str>,
+    pub width: Au,
+    pub height: Au,
 }
 
 impl Default for TextStyle {
@@ -36,6 +46,7 @@ impl Default for TextStyle {
             underline: false,
             strike: false,
             highlight: None,
+            object: None,
         }
     }
 }

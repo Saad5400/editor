@@ -41,6 +41,7 @@ export class EditorView {
         this.sheet = { ...A4, ...options.sheet };
         this.scale = (96 / 72) * (options.zoom ?? 1);
         this.fonts = new Map();
+        this.images = new Map();
         this.shown = new Map();
         this.state = { pages: 0, caret: null, complete: false };
         this.listeners = new Set();
@@ -278,6 +279,18 @@ export class EditorView {
     /** `k`: canvas pixels per 1/64 point. */
     paint(context, items, k) {
         for (const item of items) {
+            if (item.image !== undefined) {
+                const picture = this.picture(item.image);
+                context.setTransform(k, 0, 0, k, 0, 0);
+                if (picture.ready) {
+                    context.drawImage(picture.element, item.x, item.y, item.width, item.height);
+                } else {
+                    // Until it arrives, or if it never does, its place is shown.
+                    context.fillStyle = '#eef0f2';
+                    context.fillRect(item.x, item.y, item.width, item.height);
+                }
+                continue;
+            }
             context.fillStyle = item.fill ?? item.color;
             if (item.fill) {
                 context.setTransform(k, 0, 0, k, 0, 0);
@@ -294,6 +307,27 @@ export class EditorView {
                 context.fill(path);
             }
         }
+    }
+
+    /** A picture by where it is fetched from, fetched once; the pages are drawn again when it arrives. */
+    picture(src) {
+        let picture = this.images.get(src);
+        if (!picture) {
+            picture = { element: new Image(), ready: false };
+            this.images.set(src, picture);
+            // Only from the web or from the server this page came from, as the engine also insists.
+            if (/^(https?:\/\/|\/(?!\/))/i.test(src)) {
+                picture.element.onload = () => {
+                    picture.ready = true;
+                    for (const entry of this.shown.values()) {
+                        entry.drawn = '';
+                    }
+                    this.draw();
+                };
+                picture.element.src = src;
+            }
+        }
+        return picture;
     }
 
     /** The shapes of a run's glyphs, asked of the engine once per glyph. */

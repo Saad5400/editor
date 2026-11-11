@@ -9,6 +9,7 @@ use ed_api::{Name, Plugin, kind_id};
 pub use ed_plugin_document as document;
 pub use ed_plugin_editing as editing;
 pub use ed_plugin_heading as heading;
+pub use ed_plugin_image as image;
 pub use ed_plugin_list as list;
 pub use ed_plugin_marks as marks;
 pub use ed_plugin_paragraph as paragraph;
@@ -22,6 +23,7 @@ pub fn plugins() -> Vec<Arc<dyn Plugin>> {
         list::plugin(),
         table::plugin(),
         marks::plugin(),
+        image::plugin(),
         editing::plugin(),
     ]
 }

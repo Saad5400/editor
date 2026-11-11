@@ -12,7 +12,7 @@ use ed_text::{Break, Line, Shaped, Span, ends_line, next_line, shape, word_start
 use crate::style::{Align, BlockStyle, Leading};
 
 /// How the text up to a byte offset is drawn.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct Paint {
     pub(crate) end: usize,
     pub(crate) color: Color,
@@ -20,11 +20,13 @@ pub(crate) struct Paint {
     pub(crate) strike: bool,
     pub(crate) highlight: Option<Color>,
     pub(crate) size: Au,
+    /// The picture each character of the stretch stands for, as it is drawn: source, width, height.
+    pub(crate) object: Option<(Arc<str>, Au, Au)>,
 }
 
 impl Paint {
     pub(crate) fn same_look(&self, other: &Self) -> bool {
-        Self { end: 0, ..*self } == Self { end: 0, ..*other }
+        Self { end: 0, ..self.clone() } == Self { end: 0, ..other.clone() }
     }
 }
 
@@ -316,6 +318,18 @@ impl Para {
             let Some(cluster) = self.shaped.clusters.get(seen.cluster) else { continue };
             let paint = self.paint_at(cluster.start);
             if cluster.tab {
+                continue;
+            }
+            if let Some((src, width, height)) = self.paints.get(paint).and_then(|paint| paint.object.as_ref())
+            {
+                // A picture stands on the baseline, where its character is.
+                let rect = Rect {
+                    x: Au(x.0.saturating_add(seen.x.0)),
+                    y: baseline.minus(*height),
+                    width: *width,
+                    height: *height,
+                };
+                list.push(Item::Image { src: Arc::clone(src), rect });
                 continue;
             }
             if run.as_ref().is_none_or(|(item, look, _)| (*item, *look) != (cluster.item, paint)) {

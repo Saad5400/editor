@@ -35,6 +35,8 @@ fn wide(n: u32) -> usize {
 
 /// Turns looks into what the text engine and the painter need, making each distinct one once.
 struct Looks<'a> {
+    /// No picture is set wider than this: the room a line has.
+    widest: Au,
     fonts: Option<&'a Fonts>,
     made: Vec<(TextStyle, Arc<Style>)>,
     spans: Vec<Span>,
@@ -47,9 +49,22 @@ impl Looks<'_> {
             return Arc::clone(style);
         }
         let fonts = self.fonts.map(|fonts| fonts.chain(&look.families, look.bold, look.italic));
-        let style = Arc::new(Style { fonts: fonts.unwrap_or_default(), size: sane(look.size) });
+        let object = self.object(look).map(|(_, width, height)| (width, height));
+        let style = Arc::new(Style { fonts: fonts.unwrap_or_default(), size: sane(look.size), object });
         self.made.push((look.clone(), Arc::clone(&style)));
         style
+    }
+
+    /// The picture a look stands for, as large as it is set: no wider than a line, keeping its shape,
+    /// and never of no size.
+    fn object(&self, look: &TextStyle) -> Option<(Arc<str>, Au, Au)> {
+        let object = look.object.as_ref()?;
+        let least = Au::points(1);
+        let (asked, height) = (object.width.max(least), object.height.max(least));
+        let width = asked.min(self.widest.max(least));
+        let scaled = i64::from(height.0).saturating_mul(i64::from(width.0)).div_euclid(i64::from(asked.0));
+        let height = Au(i32::try_from(scaled).unwrap_or(i32::MAX)).max(least);
+        Some((Arc::clone(&object.src), width, height))
     }
 
     /// The text up to byte `end` has this look.
@@ -67,6 +82,7 @@ impl Looks<'_> {
             strike: look.strike,
             highlight: look.highlight,
             size,
+            object: self.object(look),
         };
         match self.paints.last_mut() {
             Some(last) if last.same_look(&paint) => last.end = end,
@@ -80,6 +96,10 @@ impl TextBlock {
         let block = self.styles.block(node, self.block);
         let start = self.styles.node_text(node, &self.text);
         let mut looks = Looks {
+            widest: inline
+                .minus(block.indent_start)
+                .minus(block.indent_end)
+                .minus(block.first_line.max(block.hanging)),
             fonts: cx.resources.get::<Fonts>(),
             made: Vec::new(),
             spans: Vec::new(),
@@ -110,6 +130,7 @@ impl TextBlock {
     fn label(&self, node: &Node, text: &str, rtl: bool, cx: &Cx<'_>) -> Para {
         let start = self.styles.node_text(node, &self.text);
         let mut looks = Looks {
+            widest: Au(i32::MAX),
             fonts: cx.resources.get::<Fonts>(),
             made: Vec::new(),
             spans: Vec::new(),

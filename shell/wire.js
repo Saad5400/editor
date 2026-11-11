@@ -228,19 +228,35 @@ function css(color) {
  */
 export function list(bytes) {
     const all = words(bytes);
-    if (all[0] !== 0x4c444445 || all[1] !== 1) {
+    if (all[0] !== 0x4c444445 || all[1] !== 2) {
         throw new Error('a page the shell cannot read');
     }
     const signed = new Int32Array(all.buffer, all.byteOffset, all.length);
     const fonts = [];
-    let at = 4;
+    let at = 5;
     for (let n = 0; n < all[2]; n += 1) {
         fonts.push({ key: hex(all, at), words: all.slice(at, at + 4) });
         at += 4;
     }
-    const items = [];
+    // Where each picture is fetched from.
+    const images = [];
     for (let n = 0; n < all[3]; n += 1) {
-        if (all[at] === 1) {
+        const length = all[at];
+        images.push(decoder.decode(new Uint8Array(bytes.buffer, bytes.byteOffset + (at + 1) * 4, length)));
+        at += 1 + Math.ceil(length / 4);
+    }
+    const items = [];
+    for (let n = 0; n < all[4]; n += 1) {
+        if (all[at] === 3) {
+            items.push({
+                image: images[all[at + 1]],
+                x: signed[at + 2],
+                y: signed[at + 3],
+                width: signed[at + 4],
+                height: signed[at + 5],
+            });
+            at += 6;
+        } else if (all[at] === 1) {
             const count = all[at + 6];
             items.push({
                 font: fonts[all[at + 1]],

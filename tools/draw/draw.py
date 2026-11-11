@@ -14,13 +14,18 @@ at = 0
 def take(n):
     global at
     got = words[at:at + n]; at += n; return got
-magic, version, nfonts, nitems = take(4)
+magic, version, nfonts, nimages, nitems = take(5)
 fonts = []
 for _ in range(nfonts):
     raw = data[at * 4:at * 4 + 16]; at += 4
     digest = '%032x' % int.from_bytes(raw, 'little')
     font = TTFont(sys.argv[3] + '/' + names[digest])
     fonts.append((font, font.getGlyphSet(), font.getGlyphOrder(), font['head'].unitsPerEm))
+
+# Pictures are not fetched: where each one stands is drawn as a grey box.
+for _ in range(nimages):
+    (length,) = take(1)
+    at += (length + 3) // 4
 
 def flatten(pen_value, steps=8):
     contours, current, last = [], [], None
@@ -73,6 +78,10 @@ for _ in range(nitems):
                 ImageDraw.Draw(one).polygon([(ox + px * k, oy - py * k) for px, py in contour], fill=1)
                 mask = ImageChops.logical_xor(mask, one)
         page.paste(rgb, (0, 0), mask)
+    elif tag == 3:
+        index, x, y, w, h = take(5)
+        box = [x / 64 * SCALE, y / 64 * SCALE, (x + w) / 64 * SCALE, (y + h) / 64 * SCALE]
+        ImageDraw.Draw(page).rectangle(box, fill=(225, 228, 232), outline=(150, 150, 150))
     elif tag == 2:
         x, y, w, h, color = take(5)
         rgb = ((color >> 24) & 255, (color >> 16) & 255, (color >> 8) & 255)

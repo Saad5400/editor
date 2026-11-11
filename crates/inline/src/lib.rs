@@ -10,4 +10,4 @@ pub use block::TextBlock;
 pub use ed_text::{Affinity, Base, Font, graphemes};
 pub use fonts::Fonts;
 pub use para::{LABEL_GAP, Para, Row, TextPiece};
-pub use style::{Align, BlockFn, BlockStyle, Leading, NodeTextFn, Styles, TextFn, TextStyle};
+pub use style::{Align, BlockFn, BlockStyle, Leading, NodeTextFn, Object, Styles, TextFn, TextStyle};

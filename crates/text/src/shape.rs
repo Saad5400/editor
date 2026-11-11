@@ -18,6 +18,9 @@ pub struct Style {
     /// The first font that has the characters is used; the very first one if none has.
     pub fonts: Vec<Arc<Font>>,
     pub size: Au,
+    /// Each character of the stretch is an object of this width and height standing on the baseline: a
+    /// picture in a line. It is not shaped and has no glyphs.
+    pub object: Option<(Au, Au)>,
 }
 
 /// A style and the byte offset where it stops applying. Spans follow one another; the last reaches the end
@@ -55,6 +58,8 @@ pub struct Item {
     pub level: u8,
     /// In the order they are drawn, left to right.
     pub glyphs: Vec<Glyph>,
+    /// The height of the objects this stretch is made of, if it is made of objects.
+    pub object: Option<Au>,
 }
 
 /// The smallest piece a line can be cut at and a caret can stand beside: one or more whole characters
@@ -180,7 +185,13 @@ fn chars(text: &str, spans: &[Span], levels: &[Level], graphemes: &[usize]) -> V
         let kept = kept.filter(|index| fonts.get(*index).is_some_and(covers));
         let font = kept.or_else(|| fonts.iter().position(covers)).unwrap_or(0);
         let size = spans.get(span).map_or(Au::ZERO, |span| span.style.size);
-        let face = (fonts.get(font).map_or(0, |font| font.digest()), size);
+        // Objects are a stretch of their own, apart from the text of any font on either side.
+        let object = spans.get(span).is_some_and(|span| span.style.object.is_some());
+        let face = if object {
+            (u128::MAX.saturating_sub(u128::try_from(span).unwrap_or(0)), size)
+        } else {
+            (fonts.get(font).map_or(0, |font| font.digest()), size)
+        };
         for ((at, c), script) in each.by_ref() {
             let level = levels.get(at).map_or(0, Level::number);
             out.push(Char { at, c, level, script, span, font, face });
@@ -221,7 +232,9 @@ impl Maker<'_> {
         };
         let (from, to) = (first.at, last.at.saturating_add(last.c.len_utf8()));
         let style = self.spans.get(first.span).map(|span| &span.style);
-        let font = style.and_then(|style| style.fonts.get(first.font)).map(Arc::clone);
+        let object = style.and_then(|style| style.object);
+        let font = style.and_then(|style| style.fonts.get(first.font)).filter(|_| object.is_none());
+        let font = font.map(Arc::clone);
         let size = style.map_or(Au::ZERO, |style| style.size);
         let rtl = first.level % 2 == 1;
         let mut glyphs: Vec<Glyph> = Vec::new();
@@ -275,7 +288,7 @@ impl Maker<'_> {
             self.clusters.push(Cluster {
                 start: *start,
                 end,
-                advance: Au::ZERO,
+                advance: object.map_or(Au::ZERO, |(width, _)| width),
                 item: self.items.len(),
                 glyphs: 0..0,
                 level: first.level,
@@ -306,7 +319,8 @@ impl Maker<'_> {
             cluster.unsafe_to_break |= *unsafe_to_break;
             cluster.tatweel_safe |= *tatweel_safe;
         }
-        self.items.push(Item { font, size, level: first.level, glyphs });
+        let object = object.map(|(_, height)| height);
+        self.items.push(Item { font, size, level: first.level, glyphs, object });
     }
 }
 

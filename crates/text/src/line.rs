@@ -2,7 +2,7 @@
 
 use ed_base::{Affinity, Au};
 
-use crate::shape::{Cluster, Glyph, Item, Shaped};
+use crate::shape::{Cluster, Glyph, Shaped};
 
 /// Tab stops when none are set: one every 36 points from the start of the line.
 const TAB: Au = Au::points(36);
@@ -179,11 +179,17 @@ impl Line {
                 continue;
             }
             last = Some(cluster.item);
-            let Some(Item { font: Some(font), size, .. }) = shaped.items.get(cluster.item) else {
+            let Some(item) = shaped.items.get(cluster.item) else {
                 continue;
             };
-            ascent = ascent.max(font.ascent(*size));
-            descent = descent.max(font.descent(*size));
+            // An object stands on the baseline: the line is at least as tall above it as the object.
+            if let Some(height) = item.object {
+                ascent = ascent.max(height);
+            }
+            if let Some(font) = &item.font {
+                ascent = ascent.max(font.ascent(item.size));
+                descent = descent.max(font.descent(item.size));
+            }
         }
         Self { start, end, seen, width: pen, ascent, descent }
     }

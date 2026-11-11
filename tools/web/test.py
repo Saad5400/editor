@@ -56,6 +56,22 @@ RULED = """(page) => {
     return longest / width;
 }"""
 
+# The box around the red pixels of a page's canvas, in CSS pixels.
+REDS = """(page) => {
+    const canvas = document.querySelector(`.ed-page[data-page="${page}"] canvas`);
+    const { width, height } = canvas;
+    const data = canvas.getContext('2d').getImageData(0, 0, width, height).data;
+    let left = width, top = height, right = 0, bottom = 0;
+    for (let y = 0; y < height; y += 1) for (let x = 0; x < width; x += 1) {
+        const at = (y * width + x) * 4;
+        if (data[at] > 150 && data[at + 1] < 80 && data[at + 2] < 80) {
+            left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y);
+        }
+    }
+    const k = canvas.clientWidth / width;
+    return { width: (right - left + 1) * k, height: (bottom - top + 1) * k };
+}"""
+
 checks = 0
 
 
@@ -248,6 +264,15 @@ def main():
         check('the lines of the table are drawn across the text area', ruled > 0.7, ruled)
         if SHOTS:
             page.screenshot(path=f'{SHOTS}/table.png')
+        # A picture in a line: fetched by the shell, drawn where the engine says.
+        page.keyboard.press('Control+End')
+        page.keyboard.press('Enter')
+        page.evaluate("window.editor.run('insert-image', { src: '/fixtures/images/red.png', width: 120 * 64, height: 60 * 64 })")
+        page.wait_for_function("window.editor.images.get('/fixtures/images/red.png')?.ready === true")
+        red = page.evaluate(REDS, state()['pages'] - 1)
+        check('the picture is drawn at its size', abs(red['width'] - 120 * pt) < 3 and abs(red['height'] - 60 * pt) < 3, red)
+        page.keyboard.press('Shift+ArrowLeft')
+        check('it is one character of the text', picked() == '￼', picked())
         # A look and a setting given to everything at once.
         page.keyboard.press('Control+a')
         page.click('button[data-run="toggle-underline"]')

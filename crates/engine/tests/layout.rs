@@ -949,7 +949,7 @@ fn a_sheet_that_starts_at_the_right_puts_the_start_of_every_box_at_the_right() {
             .iter()
             .map(|item| match item {
                 ed_api::display::Item::Fill { rect, .. } => (rect.x.0 / 64, rect.y.0 / 64, rect.width.0 / 64),
-                ed_api::display::Item::Glyphs { .. } => panic!("the toy text draws boxes"),
+                _ => panic!("the toy text draws boxes"),
             })
             .collect();
         // The body is 260 wide between a margin of 30 where lines start and one of 10 where they end. The

@@ -23,7 +23,7 @@ use ed_display::{Color, Item, List};
 use ed_engine::{Editor, Motion, Ran, Replica, View};
 use ed_layout::{Fragment, Geometry, Hit, Page, Paginator, Policy, Resources, Step as Go, paint};
 use ed_model::{AllowAll, AttrValue, Document, Fail, NodeId, NodePos, Op, Shape, Side};
-use ed_product_clm::{document, editing, heading, list, marks, paragraph, plugins, table};
+use ed_product_clm::{document, editing, heading, image, list, marks, paragraph, plugins, table};
 use ed_testkit::{Toy, text_blocks};
 use ed_text::{Base, Break, Font, Span, Style, next_line, shape};
 use proptest::prelude::*;
@@ -91,6 +91,7 @@ const PICK: &str = "test-pick";
 const ACROSS: &str = "test-pick-across";
 const DROP: &str = "test-drop";
 const RAW_SIZE: &str = "test-raw-size";
+const RAW_OBJECT: &str = "test-raw-object";
 const NOTE: &str = "test-note";
 const TYPING: &str = "test-typing";
 const NOTHING: &str = "test-nothing";
@@ -187,6 +188,19 @@ fn tools() -> Arc<dyn Plugin> {
             tx.select(None);
             Ok(Applied::Yes)
         })?;
+        // A plugin that makes an object of whatever width its property holds and of no height.
+        let object = r.prop(ed_api::PropSpec {
+            name: Name::new(RAW_OBJECT),
+            value: ed_api::ValueType::Int,
+            inherits: false,
+            on: ed_api::Scope::Everywhere,
+        })?;
+        r.text_style(move |props, style| {
+            if let Some(AttrValue::Int(width)) = props.get(object) {
+                let width = Au(i32::try_from(*width).unwrap_or(i32::MAX));
+                style.object = Some(ed_api::inline::Object { src: Arc::from("/x"), width, height: Au::ZERO });
+            }
+        });
         // A plugin that asks for whatever size its property holds, checking nothing.
         let raw = r.prop(ed_api::PropSpec {
             name: Name::new(RAW_SIZE),
@@ -421,7 +435,7 @@ fn extent(list: &List) -> (Au, Au) {
                 let at = |glyph: &ed_display::GlyphAt| Au(x.0 + glyph.x.0);
                 (glyphs.iter().map(at).min().unwrap(), glyphs.iter().map(at).max().unwrap())
             }
-            Item::Fill { rect, .. } => (rect.x, rect.x.plus(rect.width)),
+            Item::Fill { rect, .. } | Item::Image { rect, .. } => (rect.x, rect.x.plus(rect.width)),
         };
         (left, right) = (left.min(from), right.max(to));
     }
@@ -436,14 +450,16 @@ const MIXED: &str = "يلتزم الطرف الثاني (Second Party) بسدا�
 fn the_set_of_plugins_builds() {
     let registry = Registry::build(&plugins()).unwrap();
     let names: Vec<&str> = registry.plugins().iter().map(Name::as_str).collect();
-    let expected = [paragraph::ID, document::ID, heading::ID, list::ID, table::ID, marks::ID, editing::ID];
+    let expected =
+        [paragraph::ID, document::ID, heading::ID, list::ID, table::ID, marks::ID, image::ID, editing::ID];
     assert_eq!(names, expected);
 }
 
 #[test]
 fn a_paragraph_breaks_where_the_text_engine_breaks() {
     let (latin, arabic) = files();
-    let style = Arc::new(Style { fonts: vec![Arc::clone(latin), Arc::clone(arabic)], size: pt(12) });
+    let style =
+        Arc::new(Style { fonts: vec![Arc::clone(latin), Arc::clone(arabic)], size: pt(12), object: None });
     for text in [LATIN, ARABIC, MIXED] {
         let mut world = World::new(sheet(260, 2000));
         world.write(&[text]);
@@ -802,7 +818,7 @@ fn fonts_are_tried_in_the_order_asked_then_the_fallbacks() {
 fn glyph_runs(list: &List) -> Vec<(u128, Au, Color, usize)> {
     let run = |item: &Item| match item {
         Item::Glyphs { font, size, color, glyphs, .. } => Some((*font, *size, *color, glyphs.len())),
-        Item::Fill { .. } => None,
+        Item::Fill { .. } | Item::Image { .. } => None,
     };
     list.items.iter().filter_map(run).collect()
 }
@@ -1893,7 +1909,7 @@ fn step() -> impl Strategy<Value = Step> {
         1 => (index(), index(), index()).prop_map(|(block, from, to)| Step::Erase { block, from, to }),
         2 => (index(), index(), index(), index(), 0u8..6)
             .prop_map(|(block, at, to_block, to, which)| Step::Key { block, at, to_block, to, which }),
-        2 => (index(), index(), index(), 0u8..9, any::<u8>())
+        2 => (index(), index(), index(), 0u8..10, any::<u8>())
             .prop_map(|(block, from, to, what, value)| Step::Look { block, from, to, what, value }),
         3 => (index(), 0u8..11, any::<u8>()).prop_map(|(block, what, value)| Step::Setting { block, what, value }),
         1 => (0u8..4).prop_map(Step::Pages),
@@ -1979,6 +1995,13 @@ impl World {
                     ),
                     5 => (marks::SET_SIZE, Args::new().with("value", int(64 * (6 + value % 30)))),
                     7 => (marks::SET_HIGHLIGHT, Args::new().with("value", int(value << 16 | 0x80))),
+                    9 => (
+                        image::INSERT_IMAGE,
+                        Args::new()
+                            .with("src", word("/fixtures/images/red.png"))
+                            .with("width", int(64 * (5 + value % 300)))
+                            .with("height", int(64 * (5 + value / 4))),
+                    ),
                     8 if value % 2 == 0 => (marks::SET_LINK, Args::new()),
                     8 => (marks::SET_LINK, Args::new().with("value", word("https://example.com/a"))),
                     _ => (marks::SET_COLOR, Args::new().with("value", int(value << 8 | 0xFF))),
@@ -2478,7 +2501,7 @@ fn a_label_stands_before_the_first_line_of_its_item_on_the_side_lines_start() {
         .iter()
         .filter_map(|item| match item {
             Item::Glyphs { x, y, glyphs, .. } => Some((*x, *y, glyphs.len())),
-            Item::Fill { .. } => None,
+            Item::Fill { .. } | Item::Image { .. } => None,
         })
         .collect();
     let label = latin.text.label.as_ref().unwrap();
@@ -3110,7 +3133,7 @@ fn a_colour_behind_text_fills_its_line_and_a_link_is_blue_and_underlined() {
         .enumerate()
         .filter_map(|(at, item)| match item {
             Item::Fill { rect, color } => Some((at, *rect, *color)),
-            Item::Glyphs { .. } => None,
+            Item::Glyphs { .. } | Item::Image { .. } => None,
         })
         .collect();
     let (at, behind, color) = fills[0];
@@ -3183,4 +3206,188 @@ fn a_link_leads_only_where_an_address_can() {
     let list = paint(&pages.pages()[0], &sheet(260, 2000));
     assert_eq!(glyph_runs(&list).iter().map(|run| run.2).collect::<Vec<_>>(), [Color::BLACK]);
     assert_eq!(rules(&list).len(), 0);
+}
+
+impl World {
+    fn picture(&mut self, block: usize, offset: usize, width: i32, height: i32) {
+        self.caret(block, offset);
+        let args = Args::new().with("src", word("/fixtures/images/red.png"));
+        let length = |points: i32| int(i64::from(pt(points).0));
+        self.run(image::INSERT_IMAGE, &args.with("width", length(width)).with("height", length(height)));
+    }
+}
+
+/// The pictures of a page: where each is fetched from and its box.
+fn pictures(list: &List) -> Vec<(String, ed_display::Rect)> {
+    let picture = |item: &Item| match item {
+        Item::Image { src, rect } => Some((src.to_string(), *rect)),
+        _ => None,
+    };
+    list.items.iter().filter_map(picture).collect()
+}
+
+#[test]
+fn a_picture_is_a_character_of_its_line_and_stands_on_the_baseline() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["abcd", "below"]);
+    let geometry = world.pages.geometry();
+    let before = world.settle();
+    let plain = pieces(&before[0], &geometry)[0].text.para.rows[0].clone();
+    world.picture(0, 2, 40, 30);
+    assert_eq!((world.texts()[0].as_str(), world.head()), ("ab\u{FFFC}cd", (0, 3)));
+    let pages = world.settle();
+    let found = pieces(&pages[0], &geometry);
+    let row = &found[0].text.para.rows[0];
+    // The line is as tall above its baseline as the picture, and forty points wider.
+    assert_eq!(row.line.width, plain.line.width.plus(pt(40)));
+    assert_eq!(row.baseline, pt(30));
+    assert_eq!(row.height, pt(30).plus(plain.height.minus(plain.baseline)));
+    assert_eq!(found[1].y, found[0].y.plus(row.height));
+    let list = paint(&pages[0], &geometry);
+    let shown = pictures(&list);
+    assert_eq!(shown.len(), 1);
+    let (src, rect) = &shown[0];
+    assert_eq!(src, "/fixtures/images/red.png");
+    assert_eq!((rect.width, rect.height, rect.y), (pt(40), pt(30), found[0].y));
+    // It stands between the letters: after "ab", before "cd".
+    let runs = glyph_runs(&list);
+    assert_eq!(runs[..2].iter().map(|run| run.3).collect::<Vec<_>>(), [2, 2]);
+    let caret = |world: &World, offset: u64, affinity| {
+        let at = Hit { node: world.block(0), offset, affinity };
+        world.pages.caret(at).unwrap().1.x
+    };
+    assert_eq!(caret(&world, 2, Affinity::After), rect.x);
+    assert_eq!(caret(&world, 3, Affinity::Before), rect.x.plus(pt(40)));
+    // A click on its left half goes before it, on its right half after it.
+    let click = |x: Au| ed_layout::hit(&pages[0], &geometry, x, rect.y.plus(pt(5))).unwrap().offset;
+    assert_eq!((click(rect.x.plus(pt(5))), click(rect.x.plus(pt(35)))), (2, 3));
+    // Text typed after it is text; erasing backwards takes the picture whole.
+    world.type_text("x");
+    assert_eq!(world.texts()[0], "ab\u{FFFC}xcd");
+    assert_eq!(pictures(&paint(&world.settle()[0], &geometry)).len(), 1);
+    world.run(editing::DELETE_BACKWARD, &Args::new());
+    world.run(editing::DELETE_BACKWARD, &Args::new());
+    assert_eq!(world.texts()[0], "abcd");
+    assert_eq!(pictures(&paint(&world.settle()[0], &geometry)).len(), 0);
+}
+
+#[test]
+fn a_picture_wider_than_its_line_is_set_as_wide_as_the_line_and_keeps_its_shape() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["a"]);
+    world.picture(0, 1, 480, 100);
+    world.list(0, list::DECIMAL);
+    let pages = world.settle();
+    let geometry = world.pages.geometry();
+    let shown = pictures(&paint(&pages[0], &geometry));
+    // The line has 240 points less the item's 24: the picture is set to that, at the same shape.
+    assert_eq!((shown[0].1.width, shown[0].1.height), (pt(216), pt(45)));
+    assert_eq!(pieces(&pages[0], &geometry)[0].text.para.rows.len(), 2, "on a line of its own");
+    // Its size can be set when it alone is picked.
+    world.pick(0, 1, 2);
+    let length = |points: i32| int(i64::from(pt(points).0));
+    world.run(image::SET_IMAGE_SIZE, &Args::new().with("width", length(20)).with("height", length(10)));
+    let shown = pictures(&paint(&world.settle()[0], &geometry));
+    assert_eq!((shown[0].1.width, shown[0].1.height), (pt(20), pt(10)));
+    world.pick(0, 0, 2);
+    let both = Args::new().with("width", length(20)).with("height", length(10));
+    assert_eq!(world.try_run(image::SET_IMAGE_SIZE, &both), Ok(Ran::NotApplicable), "a letter is picked too");
+    world.pick(0, 0, 1);
+    assert_eq!(world.try_run(image::SET_IMAGE_SIZE, &both), Ok(Ran::NotApplicable), "a letter is no picture");
+    world.caret(0, 1);
+    assert_eq!(world.try_run(image::SET_IMAGE_SIZE, &both), Ok(Ran::NotApplicable));
+}
+
+#[test]
+fn a_picture_is_fetched_only_from_where_one_can_be_and_has_a_size_that_makes_sense() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["a"]);
+    let length = |points: i32| int(i64::from(pt(points).0));
+    let sized = || Args::new().with("width", length(10)).with("height", length(10));
+    let long = format!("/{}", "a".repeat(2048));
+    for src in [
+        "javascript:alert(1)",
+        "data:image/png;base64,AAAA",
+        "//other.example/a.png",
+        "a.png",
+        "",
+        "/",
+        "https://",
+        "/a b.png",
+        long.as_str(),
+    ] {
+        let bad = world.try_run(image::INSERT_IMAGE, &sized().with("src", word(src)));
+        assert_eq!(bad, Err(CommandError::BadArg(Arc::from("src"))), "{src}");
+    }
+    assert!(world.try_run(image::INSERT_IMAGE, &sized()).is_err());
+    for (width, height, name) in
+        [(0, 10, "width"), (4001, 10, "width"), (10, 0, "height"), (10, 4001, "height")]
+    {
+        let args = Args::new()
+            .with("src", word("/a.png"))
+            .with("width", length(width))
+            .with("height", length(height));
+        assert_eq!(world.try_run(image::INSERT_IMAGE, &args), Err(CommandError::BadArg(Arc::from(name))));
+    }
+    for src in ["https://example.com/a.png", "HTTP://example.com/a.png", "/media/1/a.png"] {
+        world.run(image::INSERT_IMAGE, &sized().with("src", word(src)));
+    }
+    assert_eq!(pictures(&paint(&world.settle()[0], &world.pages.geometry())).len(), 3);
+    // Whatever is stored, a picture has a size, and what is no address is no picture.
+    let prop = |name: &str| ed_api::prop_key(&Name::new(name), false);
+    let mut doc = world.doc().clone();
+    let mut set = |from: u64, changes: Vec<(ed_model::PropKey, Option<AttrValue>)>| {
+        let elems = doc.ids_between(world.block(0), from, from + 1).unwrap();
+        doc = doc.apply(&Op::SetPropsOn { elems, changes }).unwrap().0;
+    };
+    set(1, vec![(prop(image::WIDTH), Some(int(-9))), (prop(image::HEIGHT), Some(int(i64::MAX)))]);
+    set(2, vec![(prop(image::WIDTH), Some(word("wide"))), (prop(image::HEIGHT), None)]);
+    set(3, vec![(prop(image::IMAGE), Some(word("javascript:alert(1)")))]);
+    let mut pages = Paginator::new(Arc::clone(world.registry.layouts()), Policy::default(), sheet(260, 9000));
+    pages.set_resources(Resources::new().with(book()));
+    pages.update(&doc);
+    assert!(pages.run(usize::MAX) && !pages.gave_up());
+    let shown = pictures(&paint(&pages.pages()[0], &sheet(260, 9000)));
+    let found: Vec<_> = shown.iter().map(|(_, rect)| (rect.width, rect.height)).collect();
+    assert_eq!(found, [(pt(1), pt(4000)), (pt(100), pt(100))]);
+}
+
+#[test]
+fn an_object_of_no_size_or_any_size_is_set_at_one_that_can_be_drawn() {
+    let key = ed_api::prop_key(&Name::new(RAW_OBJECT), false);
+    for (width, expected) in [(0, pt(1)), (-64, pt(1)), (i64::MAX, pt(240)), (640, pt(10))] {
+        let mut world = World::new(sheet(260, 200));
+        world.write(&["abc"]);
+        let elems = world.doc().ids_between(world.block(0), 1, 2).unwrap();
+        let op = Op::SetPropsOn { elems, changes: vec![(key, Some(int(width)))] };
+        let doc = world.doc().apply(&op).unwrap().0;
+        let mut pages =
+            Paginator::new(Arc::clone(world.registry.layouts()), Policy::default(), sheet(260, 200));
+        pages.set_resources(Resources::new().with(book()));
+        pages.update(&doc);
+        assert!(pages.run(usize::MAX) && !pages.gave_up());
+        let shown = pictures(&paint(&pages.pages()[0], &sheet(260, 200)));
+        assert_eq!((shown[0].1.width, shown[0].1.height), (expected, pt(1)), "width {width}");
+    }
+}
+
+#[test]
+fn a_picture_takes_the_look_beside_it_and_two_pictures_are_not_one() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&[""]);
+    world.run(marks::TOGGLE_BOLD, &Args::new());
+    world.type_text("ab");
+    world.picture(0, 2, 10, 10);
+    world.type_text("x");
+    assert_eq!(world.bold(0), "BBBB", "the letter after the picture is set as the letters before it");
+    world.picture(0, 3, 10, 10);
+    world.pick(0, 2, 4);
+    let length = |points: i32| int(i64::from(pt(points).0));
+    let args = Args::new().with("width", length(20)).with("height", length(20));
+    assert_eq!(
+        world.try_run(image::SET_IMAGE_SIZE, &args),
+        Ok(Ran::NotApplicable),
+        "two pictures are picked"
+    );
+    assert_eq!(pictures(&paint(&world.settle()[0], &world.pages.geometry())).len(), 2);
 }

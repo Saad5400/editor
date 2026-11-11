@@ -3,6 +3,8 @@
 
 mod wire;
 
+use std::sync::Arc;
+
 use ed_base::{Au, Digest};
 
 pub use wire::{VERSION, decode, encode};
@@ -39,6 +41,9 @@ pub enum Item {
     Glyphs { font: u128, size: Au, color: Color, x: Au, y: Au, glyphs: Vec<GlyphAt> },
     /// A filled box.
     Fill { rect: Rect, color: Color },
+    /// A picture, known by where it is fetched from, stretched over a box. The engine never sees its
+    /// bytes.
+    Image { src: Arc<str>, rect: Rect },
 }
 
 /// Everything drawn on one page, in the order it is drawn.
@@ -76,6 +81,11 @@ impl List {
                 Item::Fill { rect, color } => {
                     digest.u64(2).u64(signed(rect.x)).u64(signed(rect.y));
                     digest.u64(signed(rect.width)).u64(signed(rect.height)).u64(u64::from(color.0));
+                }
+                Item::Image { src, rect } => {
+                    digest.u64(3).count(src.len()).bytes(src.as_bytes());
+                    digest.u64(signed(rect.x)).u64(signed(rect.y));
+                    digest.u64(signed(rect.width)).u64(signed(rect.height));
                 }
             }
         }

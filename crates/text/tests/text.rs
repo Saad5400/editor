@@ -34,7 +34,11 @@ fn fonts() -> &'static (Arc<Font>, Arc<Font>) {
 
 fn style(points: i32) -> Arc<Style> {
     let (latin, arabic) = fonts();
-    Arc::new(Style { fonts: vec![Arc::clone(latin), Arc::clone(arabic)], size: Au::points(points) })
+    Arc::new(Style {
+        fonts: vec![Arc::clone(latin), Arc::clone(arabic)],
+        size: Au::points(points),
+        object: None,
+    })
 }
 
 fn plain(text: &str, base: Base) -> Shaped {

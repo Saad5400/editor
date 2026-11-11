@@ -6,6 +6,8 @@
     reason = "test code"
 )]
 
+use std::sync::Arc;
+
 use ed_base::Au;
 use ed_display::{Color, GlyphAt, Item, List, Rect, decode, encode};
 use proptest::prelude::*;
@@ -27,7 +29,10 @@ fn item() -> impl Strategy<Value = Item> {
         rect: Rect { x, y, width, height },
         color: Color(color),
     });
-    prop_oneof![glyphs, fill]
+    let image = ("[a-z/:.ع]{0,9}", au(), au(), au(), au()).prop_map(|(src, x, y, width, height)| {
+        Item::Image { src: Arc::from(src), rect: Rect { x, y, width, height } }
+    });
+    prop_oneof![glyphs, fill, image]
 }
 
 proptest! {
@@ -69,7 +74,73 @@ fn the_bytes_of_a_small_list_are_fixed() {
         rect: Rect { x: Au(1), y: Au(2), width: Au(3), height: Au(-4) },
         color: Color::BLACK,
     });
+    for src in ["/a.png", "/a.png", "b"] {
+        list.push(Item::Image {
+            src: Arc::from(src),
+            rect: Rect { x: Au(5), y: Au(6), width: Au(7), height: Au(8) },
+        });
+    }
     let words: Vec<u32> =
         encode(&list).chunks(4).map(|chunk| u32::from_le_bytes(chunk.try_into().unwrap())).collect();
-    assert_eq!(words, vec![0x4C44_4445, 1, 0, 1, 2, 1, 2, 3, (-4i32).cast_unsigned(), 0x0000_00FF]);
+    let text = |bytes: &[u8; 4]| u32::from_le_bytes(*bytes);
+    let expected = vec![
+        0x4C44_4445,
+        2,
+        0,
+        2,
+        4,
+        // Where each picture is fetched from, once: its length, its bytes, zeros to a whole word.
+        6,
+        text(b"/a.p"),
+        text(b"ng\0\0"),
+        1,
+        text(b"b\0\0\0"),
+        2,
+        1,
+        2,
+        3,
+        (-4i32).cast_unsigned(),
+        0x0000_00FF,
+        3,
+        0,
+        5,
+        6,
+        7,
+        8,
+        3,
+        0,
+        5,
+        6,
+        7,
+        8,
+        3,
+        1,
+        5,
+        6,
+        7,
+        8,
+    ];
+    assert_eq!(words, expected);
+    assert_eq!(decode(&encode(&list)), Some(list));
+}
+
+#[test]
+fn where_a_picture_is_fetched_from_is_part_of_what_a_page_shows() {
+    let picture = |src: &str| {
+        let mut list = List::new();
+        list.push(Item::Image {
+            src: Arc::from(src),
+            rect: Rect { x: Au(1), y: Au(2), width: Au(3), height: Au(4) },
+        });
+        list
+    };
+    assert_ne!(picture("/a.png").digest(), picture("/b.png").digest());
+    assert_ne!(picture("/a").digest(), picture("/a.png").digest());
+    // The zeros after an address are zeros, or the bytes are no list.
+    let mut bytes = encode(&picture("/a"));
+    assert_eq!(decode(&bytes), Some(picture("/a")));
+    let padding = 5 * 4 + 4 + 3;
+    assert_eq!(bytes[padding], 0);
+    bytes[padding] = 1;
+    assert_eq!(decode(&bytes), None);
 }
