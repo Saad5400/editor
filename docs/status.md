@@ -28,9 +28,9 @@ below), 34, and 7 on one platform.
 
 ## Known costs
 
-- Hashing a node costs time in proportion to its number of children, so the root of a document with thousands
-  of paragraphs is rehashed in full each time a hash is asked for (every 64th commit by default). The
-  sequence tree would need to carry hashes in its own nodes to make that logarithmic.
+- The first hash of a document reads all of it (5 ms for 621,000 characters). After that a hash recomputes
+  only the path an edit copied: each subtree of a block list remembers a fold of its children's hashes. The
+  cells of a table are not folded this way yet, so a table with thousands of cells is rehashed in full.
 - A suggestion's record is copied on every edit made under it. Consecutive insertions share one entry, so
   typing is cheap; a suggestion with thousands of separate format changes is not.
 
@@ -39,10 +39,12 @@ below), 34, and 7 on one platform.
 `cargo run --release -p ed-engine --example keystroke` — model only, no layout, node size 4 (the test setting, so
 pessimistic), one machine, informational:
 
-| Document | Local edit | Server commit | Own echo | Split + undo |
-| --- | --- | --- | --- | --- |
-| 3,000 paragraphs, 621,000 characters | 6.7 µs | 3.2 µs | 2.7 µs | 28 µs |
-| 12,000 paragraphs, 2,484,000 characters | 6.4 µs | 3.0 µs | 2.5 µs | 30 µs |
+| Document | Local edit | Server commit | Own echo | Split + undo | First hash |
+| --- | --- | --- | --- | --- | --- |
+| 3,000 paragraphs, 621,000 characters | 6.3 µs | 3.1 µs | 2.9 µs | 29 µs | 4.8 ms |
+| 12,000 paragraphs, 2,484,000 characters | 6.1 µs | 3.0 µs | 2.8 µs | 31 µs | 19 ms |
+
+Server commit and own echo include the state hash attached to, and checked on, every 64th commit.
 
 ## Findings that correct the study
 
@@ -121,6 +123,8 @@ pessimistic), one machine, informational:
   found the opposite case: the sibling it was placed after gets deleted, and the move then looks displaced
   and is never taken back. A move is now taken back if the block is after the same sibling **or** after the
   same live sibling.
+- Undo of a split checks that the block it was split from is still right before it. When that block has
+  itself been merged into another, the check has to follow the merge, or the split is never taken back.
 - A register write that undo puts back carries the id of the write that had set the old value. The session's
   table of "which of my writes restored which" is gone, and the same record can be undone again after a redo
   or after a suggestion is reopened.
