@@ -11,7 +11,8 @@ compiled-in plugin crate. It will replace the Tiptap editor in CLM.
 
 ## Rules
 
-- Run `cargo xtask ci` before every commit. It must pass.
+- Run `cargo xtask ci` before every commit. It must pass. Check its own exit code: piping it through `grep` or
+  `head` and chaining `&& git commit` commits on a red gate.
 - No `unwrap`, `expect`, `panic`, unchecked indexing or unchecked arithmetic outside tests. Lints enforce this.
 - No `HashMap`, `HashSet`, clock, thread or float intrinsic in core crates: native and wasm must agree bit for bit.
 - A new crate or dependency must be added to `LAYERS` in `tools/xtask/src/main.rs` in the same commit, with an ADR
@@ -24,10 +25,10 @@ compiled-in plugin crate. It will replace the Tiptap editor in CLM.
 
 | Path | Crate | Holds |
 | --- | --- | --- |
-| `crates/base` | `ed-base` | ids, id-range sets, order keys |
-| `crates/model` | `ed-model` | persistent sequence and map, document tree with grids, element index, ranges, operations, transactions, policy hook |
-| `crates/sync` | `ed-sync` | sequencer: orders transactions into a log, records refusals |
-| `crates/engine` | `ed-engine` | replica: confirmed state, pending transactions, view, echo rule |
+| `crates/base` | `ed-base` | ids, id-range sets, order keys, the content hash |
+| `crates/model` | `ed-model` | persistent sequence and map, document tree with grids, element index, ranges, operations, transactions, undo records, suggestions, roles and locks, hashes, byte format |
+| `crates/sync` | `ed-sync` | sequencer: orders transactions into a log, records refusals, attaches state hashes |
+| `crates/engine` | `ed-engine` | replica: confirmed state, pending transactions, view, echo rule, reset; session: ids, undo and redo, suggestion mode |
 | `tools/xtask` | `xtask` | `arch-check`, `ci` |
 
 ## Status
