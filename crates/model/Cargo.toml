@@ -13,6 +13,7 @@ small-nodes = []
 ed-base.workspace = true
 
 [dev-dependencies]
+ed-model = { path = ".", features = ["small-nodes"] }
 proptest.workspace = true
 
 [lints]

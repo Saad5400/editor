@@ -1,0 +1,468 @@
+//! The closed set of operations and how each one changes a document.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use ed_base::{ElemId, IdRange, IdRangeSet, OrderKey};
+
+use crate::doc::{Document, NodeLoc, RunLoc};
+use crate::node::{Body, Child, MergeRecord, Node, child_index, run_index};
+use crate::seq::Seq;
+use crate::text::{DelSet, RUN_CAP, TextRun};
+use crate::types::{Anchor, AttrKey, AttrValue, Fail, KindId, NodeId, NodePos, OpId, Outcome, Shape, Side};
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Op {
+    /// Characters `id0, id0+1, …` placed on the anchored side of the anchor element, wherever it is now.
+    InsertText {
+        id0: ElemId,
+        at: Anchor,
+        text: Arc<str>,
+    },
+    /// An empty node.
+    InsertNode {
+        id: NodeId,
+        kind: KindId,
+        shape: Shape,
+        pos: NodePos,
+    },
+    /// Add `op` to the deletion set of every character and node in `elems`.
+    Delete {
+        op: OpId,
+        elems: IdRangeSet,
+    },
+    /// Remove `op` from the deletion set of every character and node in `elems`.
+    Restore {
+        op: OpId,
+        elems: IdRangeSet,
+    },
+    /// Move everything after the anchor into `new_id`, placed right after the container.
+    Split {
+        at: Anchor,
+        new_id: NodeId,
+    },
+    /// Merge `right` into its previous live sibling; `right` stays as a tombstone with a forwarding record.
+    Merge {
+        op: OpId,
+        right: NodeId,
+    },
+    Move {
+        node: NodeId,
+        pos: NodePos,
+    },
+    /// Register write: the last one applied wins.
+    SetAttr {
+        op: OpId,
+        node: NodeId,
+        key: AttrKey,
+        value: Option<AttrValue>,
+    },
+}
+
+/// A resolved insertion point: before character `offset` of the run with this key, or the container start.
+struct Place {
+    container: NodeId,
+    run: Option<(OrderKey, u64)>,
+}
+
+fn overlap(first: u64, len: u64, start: u64, end: u64) -> (u64, u64) {
+    let low = start.max(first).saturating_sub(first);
+    let high = end.min(first.saturating_add(len)).saturating_sub(first);
+    (low, high.max(low))
+}
+
+fn inline(node: &Node) -> Result<&Seq<TextRun>, Fail> {
+    match &node.body {
+        Body::Inline(runs) => Ok(runs),
+        _ => Err(Fail::Invalid),
+    }
+}
+
+fn blocks(node: &Node) -> Result<&Seq<Child>, Fail> {
+    match &node.body {
+        Body::Blocks(children) => Ok(children),
+        _ => Err(Fail::Invalid),
+    }
+}
+
+fn with_runs(node: &Node, runs: Seq<TextRun>) -> Node {
+    Node { body: Body::Inline(runs), ..node.clone() }
+}
+
+impl Document {
+    /// The document after `op`, or the reason it was refused. `self` is never changed.
+    pub fn apply(&self, op: &Op) -> Result<(Self, Outcome), Fail> {
+        let mut next = self.clone();
+        let outcome = match op {
+            Op::InsertText { id0, at, text } => next.insert_text(*id0, at, text)?,
+            Op::InsertNode { id, kind, shape, pos } => next.insert_node(*id, *kind, *shape, *pos)?,
+            Op::Delete { op, elems } => next.set_deleted(*op, elems, true)?,
+            Op::Restore { op, elems } => next.set_deleted(*op, elems, false)?,
+            Op::Split { at, new_id } => next.split(at, *new_id)?,
+            Op::Merge { op, right } => next.merge(*op, *right)?,
+            Op::Move { node, pos } => next.move_node(*node, *pos)?,
+            Op::SetAttr { op, node, key, value } => next.set_attr(*op, *node, *key, value.clone())?,
+        };
+        Ok((next, outcome))
+    }
+
+    /// All of `ops` or none of them.
+    pub fn apply_all(&self, ops: &[Op]) -> Result<Self, Fail> {
+        let mut next = self.clone();
+        for op in ops {
+            next = next.apply(op)?.0;
+        }
+        Ok(next)
+    }
+
+    fn resolve(&self, anchor: &Anchor) -> Result<Place, Fail> {
+        let mut anchor = *anchor;
+        for _ in 0..=self.nodes.len() {
+            match anchor {
+                Anchor::Elem(id, side) => {
+                    let loc = self.locate_char(id).ok_or(Fail::Dependency)?;
+                    let offset =
+                        id.counter().saturating_sub(loc.first).saturating_add(u64::from(side == Side::After));
+                    return Ok(Place { container: loc.container, run: Some((loc.key, offset)) });
+                }
+                Anchor::Start(node) => {
+                    let found = self.fetch(node)?;
+                    if let Some(merge) = &found.merged {
+                        anchor = merge.boundary;
+                        continue;
+                    }
+                    inline(&found)?;
+                    return Ok(Place { container: node, run: None });
+                }
+            }
+        }
+        Err(Fail::Invalid)
+    }
+
+    fn index_run(&mut self, container: NodeId, run: &TextRun) {
+        let loc = RunLoc { container, key: run.key.clone(), len: run.len() };
+        self.runs = self.runs.insert((run.actor, run.start), loc);
+    }
+
+    /// Make `at` a boundary between runs, splitting one if needed. Returns the runs and the boundary index.
+    fn cut(
+        &mut self,
+        runs: &Seq<TextRun>,
+        container: NodeId,
+        at: Option<&(OrderKey, u64)>,
+    ) -> Result<(Seq<TextRun>, usize), Fail> {
+        let Some((key, offset)) = at else {
+            return Ok((runs.clone(), 0));
+        };
+        let index = run_index(runs, key).ok_or(Fail::Invalid)?;
+        let run = runs.get(index).ok_or(Fail::Invalid)?;
+        let after = index.saturating_add(1);
+        if *offset == 0 {
+            return Ok((runs.clone(), index));
+        }
+        if *offset >= run.len() {
+            return Ok((runs.clone(), after));
+        }
+        let right_key = OrderKey::between(Some(&run.key), runs.get(after).map(|next| &next.key));
+        let (left, right) = run.split(*offset, right_key).ok_or(Fail::Invalid)?;
+        self.index_run(container, &left);
+        self.index_run(container, &right);
+        let pair: Seq<TextRun> = [left, right].into_iter().collect();
+        let runs = runs.splice(index..after, &pair).map_err(|_| Fail::Invalid)?;
+        Ok((runs, after))
+    }
+
+    fn insert_text(&mut self, id0: ElemId, at: &Anchor, text: &Arc<str>) -> Result<Outcome, Fail> {
+        let count = u64::try_from(text.chars().count()).map_err(|_| Fail::Invalid)?;
+        if count == 0 {
+            return Ok(Outcome::NoOp);
+        }
+        let (actor, start) = (id0.actor(), id0.counter());
+        let end = start.saturating_add(count);
+        id0.offset(count.saturating_sub(1)).map_err(|_| Fail::Invalid)?;
+        let existing = self.runs_in(actor, start, end).iter().fold(0u64, |total, (first, loc)| {
+            let (low, high) = overlap(*first, loc.len, start, end);
+            total.saturating_add(high.saturating_sub(low))
+        });
+        if existing == count {
+            return Ok(Outcome::NoOp);
+        }
+        if existing > 0 || !self.nodes_in(actor, start, end).is_empty() {
+            return Err(Fail::Invalid);
+        }
+        let place = self.resolve(at)?;
+        let node = self.fetch(place.container)?;
+        let runs = inline(&node)?;
+        if let Some((key, offset)) = &place.run
+            && let Some(index) = run_index(runs, key)
+            && let Some(run) = runs.get(index)
+            && *offset == run.len()
+            && run.actor == actor
+            && run.start.saturating_add(run.len()) == start
+            && run.del.is_empty()
+            && run.len().saturating_add(count) <= RUN_CAP
+        {
+            let grown = run.extended(text);
+            self.index_run(place.container, &grown);
+            let runs = runs.update(index, |_| grown).map_err(|_| Fail::Invalid)?;
+            self.replace(place.container, with_runs(&node, runs))?;
+            return Ok(Outcome::Applied);
+        }
+        let (runs, index) = self.cut(runs, place.container, place.run.as_ref())?;
+        let previous = index.checked_sub(1).and_then(|i| runs.get(i)).map(|run| &run.key);
+        let key = OrderKey::between(previous, runs.get(index).map(|run| &run.key));
+        let run = TextRun::new(key, actor, start, Arc::clone(text), DelSet::default());
+        self.index_run(place.container, &run);
+        let runs = runs.insert(index, run).map_err(|_| Fail::Invalid)?;
+        self.replace(place.container, with_runs(&node, runs))?;
+        Ok(Outcome::Applied)
+    }
+
+    /// The parent a position names and the key of the sibling to insert after (`None` = first).
+    fn node_pos(&self, pos: NodePos) -> Result<(NodeId, Option<OrderKey>), Fail> {
+        match pos {
+            NodePos::After(sibling) => {
+                let loc = self.nodes.get(&sibling).ok_or(Fail::Dependency)?;
+                Ok((loc.parent.ok_or(Fail::Invalid)?, Some(loc.key.clone())))
+            }
+            NodePos::FirstIn(parent) => {
+                if !self.nodes.contains_key(&parent) {
+                    return Err(Fail::Dependency);
+                }
+                Ok((parent, None))
+            }
+        }
+    }
+
+    fn insert_child<F>(&mut self, parent: NodeId, after: Option<&OrderKey>, make: F) -> Result<(), Fail>
+    where
+        F: FnOnce(OrderKey) -> Node,
+    {
+        let holder = self.fetch(parent)?;
+        let children = blocks(&holder)?;
+        let index = match after {
+            None => 0,
+            Some(key) => child_index(children, key).ok_or(Fail::Invalid)?.saturating_add(1),
+        };
+        let previous = index.checked_sub(1).and_then(|i| children.get(i)).map(|child| &child.0.key);
+        let key = OrderKey::between(previous, children.get(index).map(|child| &child.0.key));
+        let node = make(key.clone());
+        self.nodes = self.nodes.insert(node.id, NodeLoc { parent: Some(parent), key });
+        let children = children.insert(index, Child(Arc::new(node))).map_err(|_| Fail::Invalid)?;
+        self.replace(parent, Node { body: Body::Blocks(children), ..(*holder).clone() })
+    }
+
+    fn remove_child(&mut self, parent: NodeId, key: &OrderKey) -> Result<(), Fail> {
+        let holder = self.fetch(parent)?;
+        let children = blocks(&holder)?;
+        let index = child_index(children, key).ok_or(Fail::Invalid)?;
+        let children = children.remove(index).map_err(|_| Fail::Invalid)?;
+        self.replace(parent, Node { body: Body::Blocks(children), ..(*holder).clone() })
+    }
+
+    fn insert_node(&mut self, id: NodeId, kind: KindId, shape: Shape, pos: NodePos) -> Result<Outcome, Fail> {
+        if self.nodes.contains_key(&id) {
+            return Ok(Outcome::NoOp);
+        }
+        if self.locate_char(id).is_some() {
+            return Err(Fail::Invalid);
+        }
+        let (parent, after) = self.node_pos(pos)?;
+        self.insert_child(parent, after.as_ref(), |key| Node {
+            id,
+            key,
+            kind,
+            attrs: Arc::new(BTreeMap::new()),
+            del: DelSet::default(),
+            merged: None,
+            body: Body::empty(shape),
+        })?;
+        Ok(Outcome::Applied)
+    }
+
+    fn set_deleted(&mut self, op: OpId, elems: &IdRangeSet, deleted: bool) -> Result<Outcome, Fail> {
+        let mut nodes = Vec::new();
+        for range in elems.iter() {
+            let found = self.nodes_in(range.actor, range.start, range.end);
+            let chars =
+                self.runs_in(range.actor, range.start, range.end).iter().fold(0u64, |total, (first, loc)| {
+                    let (low, high) = overlap(*first, loc.len, range.start, range.end);
+                    total.saturating_add(high.saturating_sub(low))
+                });
+            let covered = chars.saturating_add(u64::try_from(found.len()).map_err(|_| Fail::Invalid)?);
+            if covered != range.len() {
+                return Err(Fail::Dependency);
+            }
+            nodes.extend(found);
+        }
+        if nodes.contains(&self.root.id) {
+            return Err(Fail::Invalid);
+        }
+        let change = |set: &DelSet| if deleted { set.with(op) } else { set.without(op) };
+        for range in elems.iter() {
+            self.mark_chars(range, &change)?;
+        }
+        for id in nodes {
+            let node = self.fetch(id)?;
+            self.replace(id, Node { del: change(&node.del), ..(*node).clone() })?;
+        }
+        Ok(Outcome::Applied)
+    }
+
+    fn mark_chars(&mut self, range: IdRange, change: &dyn Fn(&DelSet) -> DelSet) -> Result<(), Fail> {
+        for (first, loc) in self.runs_in(range.actor, range.start, range.end) {
+            let (low, high) = overlap(first, loc.len, range.start, range.end);
+            let node = self.fetch(loc.container)?;
+            let (runs, _) = self.cut(inline(&node)?, loc.container, Some(&(loc.key.clone(), high)))?;
+            let (runs, index) = self.cut(&runs, loc.container, Some(&(loc.key.clone(), low)))?;
+            let runs = runs.update(index, |run| run.with_del(change(&run.del))).map_err(|_| Fail::Invalid)?;
+            self.replace(loc.container, with_runs(&node, runs))?;
+        }
+        Ok(())
+    }
+
+    fn nothing_live_between(&self, parent: NodeId, low: &OrderKey, high: &OrderKey) -> Result<bool, Fail> {
+        let holder = self.fetch(parent)?;
+        let children = blocks(&holder)?;
+        let from = child_index(children, low).ok_or(Fail::Invalid)?.saturating_add(1);
+        let to = child_index(children, high).ok_or(Fail::Invalid)?;
+        Ok(children.iter_from(from).take(to.saturating_sub(from)).all(|child| !child.0.is_live()))
+    }
+
+    fn split(&mut self, at: &Anchor, new_id: NodeId) -> Result<Outcome, Fail> {
+        if self.locate_char(new_id).is_some() {
+            return Err(Fail::Invalid);
+        }
+        let reused = if self.nodes.contains_key(&new_id) {
+            let existing = self.fetch(new_id)?;
+            if existing.merged.is_none() {
+                return Ok(Outcome::NoOp);
+            }
+            Some(existing)
+        } else {
+            None
+        };
+        let place = self.resolve(at)?;
+        let container = place.container;
+        let container_loc = self.nodes.get(&container).ok_or(Fail::Dependency)?.clone();
+        let parent = container_loc.parent.ok_or(Fail::Invalid)?;
+        let node = self.fetch(container)?;
+        let (runs, index) = self.cut(inline(&node)?, container, place.run.as_ref())?;
+        let (head, tail) = runs.split_at(index).map_err(|_| Fail::Invalid)?;
+        for run in &tail {
+            self.index_run(new_id, run);
+        }
+        self.replace(container, with_runs(&node, head))?;
+        let Some(existing) = reused else {
+            self.insert_child(parent, Some(&container_loc.key), |key| Node {
+                id: new_id,
+                key,
+                kind: node.kind,
+                attrs: Arc::clone(&node.attrs),
+                del: DelSet::default(),
+                merged: None,
+                body: Body::Inline(tail),
+            })?;
+            return Ok(Outcome::Applied);
+        };
+        let existing_loc = self.nodes.get(&new_id).ok_or(Fail::Dependency)?.clone();
+        let in_place = existing_loc.parent == Some(parent)
+            && existing_loc.key > container_loc.key
+            && self.nothing_live_between(parent, &container_loc.key, &existing_loc.key)?;
+        if in_place {
+            self.replace(new_id, Node { merged: None, body: Body::Inline(tail), ..(*existing).clone() })?;
+        } else {
+            self.remove_child(existing_loc.parent.ok_or(Fail::Invalid)?, &existing_loc.key)?;
+            self.insert_child(parent, Some(&container_loc.key), |key| Node {
+                key,
+                merged: None,
+                body: Body::Inline(tail),
+                ..(*existing).clone()
+            })?;
+        }
+        Ok(Outcome::Applied)
+    }
+
+    fn merge(&mut self, op: OpId, right: NodeId) -> Result<Outcome, Fail> {
+        let right_loc = self.nodes.get(&right).ok_or(Fail::Dependency)?.clone();
+        let right_node = self.fetch(right)?;
+        let (Body::Inline(right_runs), true, Some(parent)) =
+            (&right_node.body, right_node.is_live(), right_loc.parent)
+        else {
+            return Ok(Outcome::NoOp);
+        };
+        let holder = self.fetch(parent)?;
+        let siblings = blocks(&holder)?;
+        let position = child_index(siblings, &right_loc.key).ok_or(Fail::Invalid)?;
+        let Some(left) = (0..position).rev().filter_map(|i| siblings.get(i)).find(|child| child.0.is_live())
+        else {
+            return Ok(Outcome::NoOp);
+        };
+        let left = Arc::clone(&left.0);
+        let Body::Inline(left_runs) = &left.body else {
+            return Ok(Outcome::NoOp);
+        };
+        let boundary = if let Some(id) = right_runs.first().and_then(|run| run.id_at(0)) {
+            Anchor::Elem(id, Side::Before)
+        } else if let Some(id) = left_runs.last().and_then(TextRun::last_id) {
+            Anchor::Elem(id, Side::After)
+        } else {
+            Anchor::Start(left.id)
+        };
+        let mut last_key = left_runs.last().map(|run| run.key.clone());
+        let mut moved = Vec::with_capacity(right_runs.len());
+        for run in right_runs {
+            let key = OrderKey::between(last_key.as_ref(), None);
+            let run = run.with_key(key.clone());
+            self.index_run(left.id, &run);
+            moved.push(run);
+            last_key = Some(key);
+        }
+        let joined = left_runs.concat(&moved.into_iter().collect());
+        self.replace(left.id, with_runs(&left, joined))?;
+        let record = MergeRecord { op, into: left.id, boundary };
+        self.replace(
+            right,
+            Node { merged: Some(record), body: Body::Inline(Seq::new()), ..(*right_node).clone() },
+        )?;
+        Ok(Outcome::Applied)
+    }
+
+    fn move_node(&mut self, id: NodeId, pos: NodePos) -> Result<Outcome, Fail> {
+        let loc = self.nodes.get(&id).ok_or(Fail::Dependency)?.clone();
+        let old_parent = loc.parent.ok_or(Fail::Invalid)?;
+        let (target, after) = self.node_pos(pos)?;
+        if pos == NodePos::After(id) {
+            return Ok(Outcome::NoOp);
+        }
+        let mut ancestor = Some(target);
+        for _ in 0..=self.nodes.len() {
+            let Some(current) = ancestor else {
+                break;
+            };
+            if current == id {
+                return Ok(Outcome::NoOp);
+            }
+            ancestor = self.nodes.get(&current).and_then(|found| found.parent);
+        }
+        blocks(&*self.fetch(target)?)?;
+        let node = self.fetch(id)?;
+        self.remove_child(old_parent, &loc.key)?;
+        self.insert_child(target, after.as_ref(), |key| Node { key, ..(*node).clone() })?;
+        Ok(Outcome::Applied)
+    }
+
+    fn set_attr(
+        &mut self,
+        op: OpId,
+        id: NodeId,
+        key: AttrKey,
+        value: Option<AttrValue>,
+    ) -> Result<Outcome, Fail> {
+        let node = self.fetch(id)?;
+        let mut attrs = (*node.attrs).clone();
+        attrs.insert(key, (value, op));
+        self.replace(id, Node { attrs: Arc::new(attrs), ..(*node).clone() })?;
+        Ok(Outcome::Applied)
+    }
+}

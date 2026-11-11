@@ -1,0 +1,174 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use ed_base::OrderKey;
+
+use crate::seq::{Bias, Dimension, Item, Seq, Summary};
+use crate::text::{ByKey, DelSet, TextRun};
+use crate::types::{Anchor, AttrKey, AttrValue, KindId, NodeId, OpId, Shape};
+
+/// Left on a text container that was merged into its previous sibling.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct MergeRecord {
+    pub op: OpId,
+    pub into: NodeId,
+    pub boundary: Anchor,
+}
+
+pub(crate) type Attrs = Arc<BTreeMap<AttrKey, (Option<AttrValue>, OpId)>>;
+
+#[derive(Clone, Debug)]
+pub struct Node {
+    pub(crate) id: NodeId,
+    pub(crate) key: OrderKey,
+    pub(crate) kind: KindId,
+    pub(crate) attrs: Attrs,
+    pub(crate) del: DelSet,
+    pub(crate) merged: Option<MergeRecord>,
+    pub(crate) body: Body,
+}
+
+#[derive(Clone, Debug)]
+pub enum Body {
+    Leaf,
+    Blocks(Seq<Child>),
+    Inline(Seq<TextRun>),
+}
+
+impl Body {
+    pub(crate) fn empty(shape: Shape) -> Self {
+        match shape {
+            Shape::Leaf => Self::Leaf,
+            Shape::Blocks => Self::Blocks(Seq::new()),
+            Shape::Inline => Self::Inline(Seq::new()),
+        }
+    }
+}
+
+impl Node {
+    pub fn id(&self) -> NodeId {
+        self.id
+    }
+
+    pub fn kind(&self) -> KindId {
+        self.kind
+    }
+
+    pub fn body(&self) -> &Body {
+        &self.body
+    }
+
+    pub fn deleted_by(&self) -> &DelSet {
+        &self.del
+    }
+
+    pub fn merged(&self) -> Option<&MergeRecord> {
+        self.merged.as_ref()
+    }
+
+    /// Neither deleted nor merged away. Says nothing about its ancestors.
+    pub fn is_live(&self) -> bool {
+        self.del.is_empty() && self.merged.is_none()
+    }
+
+    /// Every attribute register: the value (`None` when unset) and the operation that wrote it.
+    pub fn attrs(&self) -> impl Iterator<Item = (AttrKey, Option<&AttrValue>, OpId)> + '_ {
+        self.attrs.iter().map(|(key, (value, writer))| (*key, value.as_ref(), *writer))
+    }
+
+    pub fn attr(&self, key: AttrKey) -> Option<&AttrValue> {
+        self.attrs.get(&key).and_then(|(value, _)| value.as_ref())
+    }
+
+    pub fn summary(&self) -> NodeSummary {
+        let mut summary =
+            NodeSummary { max_key: Some(self.key.clone()), total_nodes: 1, ..NodeSummary::default() };
+        match &self.body {
+            Body::Leaf => {}
+            Body::Blocks(children) => {
+                let below = children.summary();
+                summary.total_nodes = summary.total_nodes.saturating_add(below.total_nodes);
+                summary.total_chars = below.total_chars;
+                summary.visible_nodes = below.visible_nodes;
+                summary.visible_chars = below.visible_chars;
+                summary.visible_utf16 = below.visible_utf16;
+            }
+            Body::Inline(runs) => {
+                let below = runs.summary();
+                summary.total_chars = below.total_chars;
+                summary.visible_chars = below.visible_chars;
+                summary.visible_utf16 = below.visible_utf16;
+            }
+        }
+        if self.is_live() {
+            summary.visible_nodes = summary.visible_nodes.saturating_add(1);
+        } else {
+            summary.visible_nodes = 0;
+            summary.visible_chars = 0;
+            summary.visible_utf16 = 0;
+        }
+        summary
+    }
+}
+
+/// A node as an item of its parent's sequence.
+#[derive(Clone, Debug)]
+pub struct Child(pub(crate) Arc<Node>);
+
+impl Child {
+    pub fn node(&self) -> &Arc<Node> {
+        &self.0
+    }
+}
+
+/// What a subtree adds up to. `visible_*` skip deleted and merged-away content.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct NodeSummary {
+    pub(crate) max_key: Option<OrderKey>,
+    pub visible_nodes: u64,
+    pub visible_chars: u64,
+    pub visible_utf16: u64,
+    pub total_nodes: u64,
+    pub total_chars: u64,
+}
+
+impl Summary for NodeSummary {
+    fn add(&mut self, other: &Self) {
+        if other.max_key.is_some() {
+            self.max_key.clone_from(&other.max_key);
+        }
+        self.visible_nodes = self.visible_nodes.saturating_add(other.visible_nodes);
+        self.visible_chars = self.visible_chars.saturating_add(other.visible_chars);
+        self.visible_utf16 = self.visible_utf16.saturating_add(other.visible_utf16);
+        self.total_nodes = self.total_nodes.saturating_add(other.total_nodes);
+        self.total_chars = self.total_chars.saturating_add(other.total_chars);
+    }
+}
+
+impl Item for Child {
+    type Summary = NodeSummary;
+
+    fn summary(&self) -> NodeSummary {
+        self.0.summary()
+    }
+}
+
+impl Dimension<NodeSummary> for ByKey {
+    fn of(summary: &NodeSummary) -> Self {
+        Self(summary.max_key.clone())
+    }
+
+    fn plus(self, other: Self) -> Self {
+        self.plus_key(other)
+    }
+}
+
+pub(crate) fn child_index(children: &Seq<Child>, key: &OrderKey) -> Option<usize> {
+    let index = children.seek(&ByKey(Some(key.clone())), Bias::Left).index;
+    children.get(index).filter(|child| child.0.key == *key).map(|_| index)
+}
+
+pub(crate) fn run_index(runs: &Seq<TextRun>, key: &OrderKey) -> Option<usize> {
+    let index = runs.seek(&ByKey(Some(key.clone())), Bias::Left).index;
+    runs.get(index).filter(|run| run.key == *key).map(|_| index)
+}

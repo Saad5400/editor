@@ -1,16 +1,18 @@
+use std::sync::Arc;
+
 const BASE: u64 = 1 << 32;
 const STEP: u64 = 1 << 12;
 
 /// Dense key ordering the elements of one sequence. Local index only: never sent, never compared across
 /// replicas.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
-pub struct OrderKey(Vec<u32>);
+pub struct OrderKey(Arc<[u32]>);
 
 impl OrderKey {
     /// A key strictly between `low` and `high`; `None` means unbounded on that side.
     pub fn between(low: Option<&Self>, high: Option<&Self>) -> Self {
         let low_digits: &[u32] = low.map_or(&[], |key| &key.0);
-        let mut high_digits: Option<&[u32]> = high.map(|key| key.0.as_slice());
+        let mut high_digits: Option<&[u32]> = high.map(|key| &*key.0);
         let low_unbounded = low.is_none();
         let mut out = Vec::with_capacity(low_digits.len().saturating_add(1));
         let mut index = 0usize;
@@ -29,7 +31,7 @@ impl OrderKey {
                     a.saturating_add(gap / 2)
                 };
                 out.push(u32::try_from(digit).unwrap_or(u32::MAX));
-                return Self(out);
+                return Self(out.into());
             }
             out.push(u32::try_from(a).unwrap_or(u32::MAX));
             if b != a {

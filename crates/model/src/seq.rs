@@ -19,7 +19,7 @@ pub trait Item: Clone {
 }
 
 /// One measurable axis of a summary, for seeking.
-pub trait Dimension<S>: Copy + Ord + Default {
+pub trait Dimension<S>: Clone + Ord + Default {
     fn of(summary: &S) -> Self;
     #[must_use]
     fn plus(self, other: Self) -> Self;
@@ -360,6 +360,14 @@ impl<T: Item> Seq<T> {
         }
     }
 
+    pub fn first(&self) -> Option<&T> {
+        self.get(0)
+    }
+
+    pub fn last(&self) -> Option<&T> {
+        self.get(self.len().checked_sub(1)?)
+    }
+
     pub fn push(&self, item: T) -> Self {
         self.concat(&Self::single(item))
     }
@@ -429,8 +437,8 @@ impl<T: Item> Seq<T> {
     }
 
     /// The first item whose end is past `target` (`Bias::Right`) or at or past it (`Bias::Left`).
-    pub fn seek<D: Dimension<T::Summary>>(&self, target: D, bias: Bias) -> Found<D> {
-        let hit = |end: D| match bias {
+    pub fn seek<D: Dimension<T::Summary>>(&self, target: &D, bias: Bias) -> Found<D> {
+        let hit = |end: &D| match bias {
             Bias::Left => end >= target,
             Bias::Right => end > target,
         };
@@ -443,8 +451,8 @@ impl<T: Item> Seq<T> {
             match node {
                 Node::Leaf { items, .. } => {
                     for item in items {
-                        let end = start.plus(D::of(&item.summary()));
-                        if hit(end) {
+                        let end = start.clone().plus(D::of(&item.summary()));
+                        if hit(&end) {
                             return Found { index, start };
                         }
                         start = end;
@@ -455,8 +463,8 @@ impl<T: Item> Seq<T> {
                 Node::Inner { children, .. } => {
                     let mut next = None;
                     for child in children {
-                        let end = start.plus(D::of(child.summary()));
-                        if hit(end) {
+                        let end = start.clone().plus(D::of(child.summary()));
+                        if hit(&end) {
                             next = Some(&**child);
                             break;
                         }
@@ -759,8 +767,8 @@ mod tests {
                     }
                     start = end;
                 }
-                prop_assert_eq!(seq.seek(Width(target), Bias::Left), Found { index: left, start: Width(left_start) });
-                prop_assert_eq!(seq.seek(Width(target), Bias::Right), Found { index: right, start: Width(right_start) });
+                prop_assert_eq!(seq.seek(&Width(target), Bias::Left), Found { index: left, start: Width(left_start) });
+                prop_assert_eq!(seq.seek(&Width(target), Bias::Right), Found { index: right, start: Width(right_start) });
             }
         }
     }
