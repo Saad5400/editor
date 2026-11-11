@@ -214,6 +214,15 @@ def main():
         check('outside a list the tab key writes a tab', picked() == '\t', picked())
         if SHOTS:
             page.screenshot(path=f'{SHOTS}/list.png')
+        # A look and a setting given to everything at once.
+        page.keyboard.press('Control+a')
+        page.click('button[data-run="toggle-underline"]')
+        page.click('button[data-value="center"]')
+        whole = page.evaluate('window.editor.look()')
+        check('all the text picked over every block has the look', whole['props'].get('underline') is True
+              and 'underline' not in whole['mixed'], whole)
+        page.keyboard.press('Control+Home')
+        check('the first block has the setting too', page.evaluate('window.editor.look()')['attrs'].get('align') == 'center')
         check('the browser reported no errors', not errors, errors)
         browser.close()
     print(f'web-test: {checks} checks passed in a browser')

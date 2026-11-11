@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use ed_api::inline::{Align, Base, BlockStyle, Leading, TextStyle};
 use ed_api::layout::Au;
-use ed_api::model::{AttrKey, AttrValue, Node, NodeId};
+use ed_api::model::{AttrKey, AttrValue, Node};
 use ed_api::{
     Applied, Args, AttrSpec, CommandError, Content, Name, NodeSpec, Plugin, RegisterError, Registrar, Scope,
     Tx, ValueType,
@@ -117,36 +117,29 @@ fn set(node: &Node, style: &mut BlockStyle) {
     style.rules.keep.break_before |= flag(node, PAGE_BREAK);
 }
 
-/// The block of text the caret is in.
-fn target(tx: &Tx<'_>) -> Option<NodeId> {
-    tx.head().map(|(node, _)| node)
-}
-
-/// Set an attribute to a word from a list, or clear it when no word is given.
+/// Set an attribute to a word from a list, or clear it when no word is given, on every block picked.
 fn set_word(tx: &mut Tx<'_>, args: &Args, name: &str, allowed: &[&str]) -> Result<Applied, CommandError> {
-    let Some(node) = target(tx) else {
-        return Ok(Applied::NotApplicable);
-    };
     let value = match args.get("value") {
         None | Some(AttrValue::Null) => None,
         Some(AttrValue::Str(text)) if allowed.contains(&&**text) => Some(AttrValue::Str(Arc::clone(text))),
         Some(_) => return Err(CommandError::BadArg(Arc::from("value"))),
     };
-    tx.set_attr(node, key(name), value)?;
-    Ok(Applied::Yes)
+    let blocks = tx.blocks();
+    for node in &blocks {
+        tx.set_attr(*node, key(name), value.clone())?;
+    }
+    Ok(if blocks.is_empty() { Applied::NotApplicable } else { Applied::Yes })
 }
 
-/// Set each named attribute an argument is given for; an argument of nothing clears it.
+/// Set each named attribute an argument is given for, on every block picked; an argument of nothing
+/// clears it.
 fn set_each(
     tx: &mut Tx<'_>,
     args: &Args,
     names: &[&str],
     admit: fn(&AttrValue) -> bool,
 ) -> Result<Applied, CommandError> {
-    let Some(node) = target(tx) else {
-        return Ok(Applied::NotApplicable);
-    };
-    let mut applied = Applied::NotApplicable;
+    let mut changes = Vec::new();
     for name in names {
         let value = match args.get(name) {
             None => continue,
@@ -154,10 +147,15 @@ fn set_each(
             Some(value) if admit(value) => Some(value.clone()),
             Some(_) => return Err(CommandError::BadArg(Arc::from(*name))),
         };
-        tx.set_attr(node, key(name), value)?;
-        applied = Applied::Yes;
+        changes.push((key(name), value));
     }
-    Ok(applied)
+    let blocks = tx.blocks();
+    for node in &blocks {
+        for (key, value) in &changes {
+            tx.set_attr(*node, *key, value.clone())?;
+        }
+    }
+    Ok(if blocks.is_empty() { Applied::NotApplicable } else { Applied::Yes })
 }
 
 fn is_length(value: &AttrValue) -> bool {
@@ -202,9 +200,6 @@ impl Plugin for Paragraph {
         r.command(&Name::new(SET_KEEP), |tx, args| set_each(tx, args, &FLAGS, is_flag))?;
         // A line height is one of two things; setting one clears the other.
         r.command(&Name::new(SET_LINE_HEIGHT), |tx, args| {
-            let Some(node) = target(tx) else {
-                return Ok(Applied::NotApplicable);
-            };
             let (percent, exact) = match (args.get("percent"), args.get("exact")) {
                 (Some(AttrValue::Int(percent)), None) if (PERCENT.0..=PERCENT.1).contains(percent) => {
                     (Some(AttrValue::Int(*percent)), None)
@@ -218,9 +213,12 @@ impl Plugin for Paragraph {
                 (Some(_), _) => return Err(CommandError::BadArg(Arc::from("percent"))),
                 (None, Some(_)) => return Err(CommandError::BadArg(Arc::from("exact"))),
             };
-            tx.set_attr(node, key(LINE_PERCENT), percent)?;
-            tx.set_attr(node, key(LINE_EXACT), exact)?;
-            Ok(Applied::Yes)
+            let blocks = tx.blocks();
+            for node in &blocks {
+                tx.set_attr(*node, key(LINE_PERCENT), percent.clone())?;
+                tx.set_attr(*node, key(LINE_EXACT), exact.clone())?;
+            }
+            Ok(if blocks.is_empty() { Applied::NotApplicable } else { Applied::Yes })
         })?;
         Ok(())
     }

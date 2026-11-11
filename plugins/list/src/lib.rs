@@ -149,10 +149,9 @@ fn labels(children: &[Arc<Node>]) -> Vec<Option<Arc<str>>> {
     children.iter().map(label).collect()
 }
 
-/// The caret's block, if it holds text.
-fn block(tx: &Tx<'_>) -> Option<Arc<Node>> {
-    let (node, _) = tx.head()?;
-    tx.doc().node(node).filter(|node| matches!(node.body(), Body::Inline(_)))
+/// The blocks of text a command is about: the caret's, or every one picked.
+fn blocks(tx: &Tx<'_>) -> Vec<Arc<Node>> {
+    tx.blocks().into_iter().filter_map(|node| tx.doc().node(node)).collect()
 }
 
 /// The shown block before a node among its siblings.
@@ -180,44 +179,55 @@ fn toggle(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let Some(asked) = KINDS.into_iter().find(|kind| *kind == asked) else {
         return Err(CommandError::BadArg(Arc::from("kind")));
     };
-    let Some(node) = block(tx) else {
+    let blocks = blocks(tx);
+    let Some(first) = blocks.first() else {
         return Ok(Applied::NotApplicable);
     };
-    if kind(&node) == Some(asked) {
-        leave(tx, node.id())?;
+    // Chosen where every block is of that kind already, the kind is taken away.
+    if blocks.iter().all(|node| kind(node) == Some(asked)) {
+        for node in &blocks {
+            leave(tx, node.id())?;
+        }
         return Ok(Applied::Yes);
     }
     // A block that joins no list before it starts one, counting from one.
-    let joins = before(tx.doc(), node.id()).is_some_and(|left| kind(&left).is_some());
-    if kind(&node).is_none() && !joins {
-        tx.set_attr(node.id(), key(START), Some(AttrValue::Int(1)))?;
+    let joins = before(tx.doc(), first.id()).is_some_and(|left| kind(&left).is_some());
+    if kind(first).is_none() && !joins {
+        tx.set_attr(first.id(), key(START), Some(AttrValue::Int(1)))?;
     }
-    tx.set_attr(node.id(), key(LIST), Some(AttrValue::Str(Arc::from(asked))))?;
+    for node in &blocks {
+        tx.set_attr(node.id(), key(LIST), Some(AttrValue::Str(Arc::from(asked))))?;
+    }
     Ok(Applied::Yes)
 }
 
-/// Move the caret's item `by` levels; `None` if it is not an item.
-fn shift(tx: &mut Tx<'_>, by: i64) -> Result<Applied, CommandError> {
-    let Some(node) = block(tx).filter(|node| kind(node).is_some()) else {
-        return Ok(Applied::NotApplicable);
-    };
-    let now = i64::try_from(level(&node)).unwrap_or(0);
-    let next = now.saturating_add(by);
+/// Move one item `by` levels. `false` if there is no such level.
+fn shift_one(tx: &mut Tx<'_>, node: &Node, by: i64) -> Result<bool, CommandError> {
+    let next = i64::try_from(level(node)).unwrap_or(0).saturating_add(by);
     if next < 0 {
         leave(tx, node.id())?;
-        return Ok(Applied::Yes);
+        return Ok(true);
     }
     if next > DEEPEST {
-        return Ok(Applied::NotApplicable);
+        return Ok(false);
     }
     tx.set_attr(node.id(), key(LEVEL), (next > 0).then_some(AttrValue::Int(next)))?;
-    Ok(Applied::Yes)
+    Ok(true)
+}
+
+/// Move every picked item `by` levels.
+fn shift(tx: &mut Tx<'_>, by: i64) -> Result<Applied, CommandError> {
+    let mut moved = false;
+    for node in blocks(tx).iter().filter(|node| kind(node).is_some()) {
+        moved |= shift_one(tx, node, by)?;
+    }
+    Ok(if moved { Applied::Yes } else { Applied::NotApplicable })
 }
 
 /// The caret's item, if nothing is picked and the caret is at the item's start and `empty` or not.
 fn at_start(tx: &Tx<'_>, empty: bool) -> Option<Arc<Node>> {
     let (node, from, to) = tx.span()?;
-    let found = block(tx).filter(|found| found.id() == node && kind(found).is_some())?;
+    let found = tx.doc().node(node).filter(|found| kind(found).is_some())?;
     let fits = from == 0 && to == 0 && (!empty || tx.doc().text_len(node) == Some(0));
     fits.then_some(found)
 }
@@ -255,7 +265,8 @@ impl Plugin for List {
                 Some(AttrValue::Int(value)) if *value >= 1 => Some(AttrValue::Int(*value)),
                 Some(_) => return Err(CommandError::BadArg(Arc::from("value"))),
             };
-            let Some(node) = block(tx).filter(|node| kind(node).is_some()) else {
+            // The count starts again at the first item picked.
+            let Some(node) = blocks(tx).into_iter().find(|node| kind(node).is_some()) else {
                 return Ok(Applied::NotApplicable);
             };
             tx.set_attr(node.id(), key(START), value)?;
@@ -263,7 +274,7 @@ impl Plugin for List {
         })?;
         // A new block asked for in an empty item ends the list there instead: one level up, then out.
         r.before(&Name::new(editing::SPLIT_BLOCK), |tx, _| match at_start(tx, true) {
-            Some(_) => shift(tx, -1),
+            Some(node) => shift_one(tx, &node, -1).map(|_| Applied::Yes),
             None => Ok(Applied::NotApplicable),
         });
         // Erasing backwards at the start of an item takes its label away before anything else.

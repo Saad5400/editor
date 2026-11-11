@@ -59,5 +59,5 @@ All in `products/clm/tests/pages.rs`; six checks in `cargo xtask web-test`.
 
 A label wider than the room before the text (it is drawn over the margin), Arabic-Indic digits and
 other digit policies, list styles a user defines, numbered titles, a list typed by its first sign
-("1." and a space), lists over several picked blocks at once, a number shown where a clause is referred
+("1." and a space), a number shown where a clause is referred
 to.

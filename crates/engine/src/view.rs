@@ -2,13 +2,12 @@
 //! and the marks of caret and selection to draw over a page.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 
 use ed_api::display::{Color, Item, List, Rect};
-use ed_api::{Args, CommandError, Name, Selection};
+use ed_api::{Args, CommandError, Name, Selection, text_nodes};
 use ed_base::{Affinity, Au};
 use ed_layout::{Hit, Paginator, Step, Stepped};
-use ed_model::{Anchor, AttrKey, AttrValue, Body, Document, KindId, Node, NodeId, PropKey, Props, Side};
+use ed_model::{Anchor, AttrKey, AttrValue, Document, KindId, NodeId, PropKey, Props, Side};
 
 use crate::editor::{Editor, Ran};
 
@@ -67,35 +66,6 @@ pub struct View {
     pages: Paginator,
     /// Where across the page a run of moves up and down set out from.
     goal: Option<Au>,
-}
-
-/// Every node that holds text and is shown, in reading order.
-fn text_nodes(doc: &Document) -> Vec<NodeId> {
-    let mut found = Vec::new();
-    let mut waiting: Vec<Arc<Node>> = vec![Arc::clone(doc.root())];
-    while let Some(node) = waiting.pop() {
-        if !node.is_live() {
-            continue;
-        }
-        let before = waiting.len();
-        match node.body() {
-            Body::Leaf => {}
-            Body::Inline(_) => found.push(node.id()),
-            Body::Blocks(children) => waiting.extend(children.iter().map(|child| Arc::clone(child.node()))),
-            Body::Grid(grid) => {
-                for row in grid.rows().filter(|row| row.is_live()) {
-                    for col in grid.cols().filter(|col| col.is_live()) {
-                        waiting.extend(grid.cell(row.id(), col.id()).map(Arc::clone));
-                    }
-                }
-            }
-        }
-        // Taken from the end: the first child must be the last one added.
-        if let Some(added) = waiting.get_mut(before..) {
-            added.reverse();
-        }
-    }
-    found
 }
 
 /// The place an anchor stands at. An anchor that holds on to the character before it is on that

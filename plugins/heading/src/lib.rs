@@ -5,7 +5,7 @@ use std::sync::Arc;
 use ed_api::base::Au;
 use ed_api::inline::{BlockStyle, TextStyle};
 use ed_api::layout::{Keep, Rules};
-use ed_api::model::{AttrKey, AttrValue, Node};
+use ed_api::model::{AttrKey, AttrValue, Node, NodeId};
 use ed_api::{
     Applied, AttrSpec, CommandError, Content, Name, NodeSpec, Plugin, RegisterError, Registrar, Scope,
     ValueType, attr_key, kind_id,
@@ -78,19 +78,17 @@ impl Plugin for Heading {
                 Some(AttrValue::Int(level)) if (1..=LEVELS).contains(level) => Some(*level),
                 Some(_) => return Err(CommandError::BadArg(Arc::from("level"))),
             };
-            let Some((block, _)) = tx.head() else {
-                return Ok(Applied::NotApplicable);
+            // Only paragraphs and titles are turned into the other; blocks of other kinds stay.
+            let doc = tx.doc();
+            let ours = |block: &NodeId| {
+                doc.node(*block).is_some_and(|found| found.kind() == heading || found.kind() == plain)
             };
-            let Some(found) = tx.doc().node(block) else {
-                return Ok(Applied::NotApplicable);
-            };
-            // Only a paragraph or a title is turned into the other.
-            if found.kind() != heading && found.kind() != plain {
-                return Ok(Applied::NotApplicable);
+            let blocks: Vec<NodeId> = tx.blocks().into_iter().filter(ours).collect();
+            for block in &blocks {
+                tx.set_kind(*block, if level.is_some() { heading } else { plain })?;
+                tx.set_attr(*block, level_key(), level.map(AttrValue::Int))?;
             }
-            tx.set_kind(block, if level.is_some() { heading } else { plain })?;
-            tx.set_attr(block, level_key(), level.map(AttrValue::Int))?;
-            Ok(Applied::Yes)
+            Ok(if blocks.is_empty() { Applied::NotApplicable } else { Applied::Yes })
         })?;
         Ok(())
     }

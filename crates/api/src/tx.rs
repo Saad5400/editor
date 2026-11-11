@@ -248,6 +248,35 @@ pub struct Built {
     pub carry: Option<Vec<PropChange>>,
 }
 
+/// Every node that holds text and is shown, in reading order.
+pub fn text_nodes(doc: &Document) -> Vec<NodeId> {
+    let mut found = Vec::new();
+    let mut waiting: Vec<Arc<Node>> = vec![Arc::clone(doc.root())];
+    while let Some(node) = waiting.pop() {
+        if !node.is_live() {
+            continue;
+        }
+        let before = waiting.len();
+        match node.body() {
+            Body::Leaf => {}
+            Body::Inline(_) => found.push(node.id()),
+            Body::Blocks(children) => waiting.extend(children.iter().map(|child| Arc::clone(child.node()))),
+            Body::Grid(grid) => {
+                for row in grid.rows().filter(|row| row.is_live()) {
+                    for col in grid.cols().filter(|col| col.is_live()) {
+                        waiting.extend(grid.cell(row.id(), col.id()).map(Arc::clone));
+                    }
+                }
+            }
+        }
+        // Taken from the end: the first child must be the last one added.
+        if let Some(added) = waiting.get_mut(before..) {
+            added.reverse();
+        }
+    }
+    found
+}
+
 fn wraps(op: &Op) -> bool {
     !matches!(
         op,
@@ -414,6 +443,43 @@ impl<'a> Tx<'a> {
             (self.doc.anchor_offset(&selection.anchor)?, self.doc.anchor_offset(&selection.head)?);
         (anchor.container == head.container)
             .then(|| (head.container, anchor.offset.min(head.offset), anchor.offset.max(head.offset)))
+    }
+
+    /// What is picked, as stretches of the text nodes it reaches over, in reading order: node, start,
+    /// end. A caret is one stretch with nothing in it. Empty when nothing is selected.
+    pub fn spans(&self) -> Vec<(NodeId, u64, u64)> {
+        let Some(selection) = self.selection else {
+            return Vec::new();
+        };
+        let ends = (self.doc.anchor_offset(&selection.anchor), self.doc.anchor_offset(&selection.head));
+        let (Some(anchor), Some(head)) = ends else {
+            return Vec::new();
+        };
+        if anchor.container == head.container {
+            return vec![(head.container, anchor.offset.min(head.offset), anchor.offset.max(head.offset))];
+        }
+        let forwards = self.doc.position(&selection.anchor) <= self.doc.position(&selection.head);
+        let (first, last) = if forwards { (anchor, head) } else { (head, anchor) };
+        let mut spans = Vec::new();
+        for node in text_nodes(&self.doc).into_iter().skip_while(|node| *node != first.container) {
+            let from = if node == first.container { first.offset } else { 0 };
+            let to = if node == last.container { last.offset } else { self.doc.text_len(node).unwrap_or(0) };
+            spans.push((node, from, to));
+            if node == last.container {
+                break;
+            }
+        }
+        spans
+    }
+
+    /// The blocks of text a command on blocks is about: the caret's, or every one that what is picked
+    /// reaches into. A block the picked text only touches the start of is not one of them.
+    pub fn blocks(&self) -> Vec<NodeId> {
+        let mut spans = self.spans();
+        if spans.len() > 1 && spans.last().is_some_and(|(_, _, to)| *to == 0) {
+            spans.pop();
+        }
+        spans.into_iter().map(|(node, ..)| node).collect()
     }
 
     /// Put the caret at a UTF-16 offset of a text node, attached to the character before it.

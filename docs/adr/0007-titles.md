@@ -19,6 +19,11 @@ Status: accepted, 2026-11-11. Source: `editor-study/study/06-rust-architecture.m
    (`Schema::admits_attr`). The first plugin to speak for a kind is heard; a kind nobody registered
    cannot follow.
 
+5. A command on blocks acts on every block of text that what is picked reaches into (`Tx::blocks`); one
+   on text acts on every stretch picked (`Tx::spans`), in whatever blocks. A block the picked text only
+   touches the start of is not one of the blocks. A look is taken away only when all the picked text has
+   it; a list kind only when every picked block is of it.
+
 ## Enforced by
 
 | Decision | Enforcing artifact |
@@ -28,9 +33,10 @@ Status: accepted, 2026-11-11. Source: `editor-study/study/06-rust-architecture.m
 | 3, 4 | `a_title_is_set_larger_and_the_block_after_it_is_a_paragraph_again` (through the bridge, with undo) |
 | 4 | `the_kind_that_follows_a_kind_is_one_somebody_registered_and_the_first_word_stands` |
 
+| 5 | `a_look_is_given_to_all_the_text_picked_over_several_blocks`, `a_setting_is_given_to_every_block_picked`, `a_list_is_made_of_every_block_picked` |
+
 All in `products/clm/tests/pages.rs` and `bindings/wasm/tests/session.rs`.
 
 ## Not built yet
 
-A command over several picked blocks at once (every block command acts on the caret's block), numbered
-titles (lists are in ADR 0008), an outline, a title's level changed by a key, styles a user defines.
+Numbered titles (lists are in ADR 0008), an outline, a title's level changed by a key, styles a user defines.

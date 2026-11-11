@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use ed_api::inline::TextStyle;
 use ed_api::layout::Au;
-use ed_api::model::{AttrValue, PropKey, Props};
+use ed_api::model::{AttrValue, NodeId, PropKey, Props};
 use ed_api::{
     Applied, Args, CommandError, Name, Plugin, PropSpec, RegisterError, Registrar, Scope, Tx, ValueType,
     prop_key,
@@ -81,23 +81,34 @@ fn carry(tx: &mut Tx<'_>, key: PropKey, value: impl FnOnce(&Props) -> Option<Att
     Applied::Yes
 }
 
-/// Turn a yes-or-no property off if all of the selected text has it, on otherwise.
+/// The stretches of picked text that have something in them.
+fn picked(tx: &Tx<'_>) -> Vec<(NodeId, u64, u64)> {
+    tx.spans().into_iter().filter(|(_, from, to)| to > from).collect()
+}
+
+/// Turn a yes-or-no property off if all of the picked text has it, on otherwise.
 fn toggle(tx: &mut Tx<'_>, name: &str) -> Result<Applied, CommandError> {
     let key = key(name);
-    let Some((node, from, to)) = tx.span().filter(|(_, from, to)| to > from) else {
+    let spans = picked(tx);
+    if spans.is_empty() {
         return Ok(carry(tx, key, |props| (!on(props, name)).then_some(AttrValue::Bool(true))));
+    }
+    let has = |(node, from, to): &(NodeId, u64, u64)| {
+        tx.doc().ids_between(*node, *from, *to).is_some_and(|ids| {
+            ids.iter().all(|range| {
+                let props = tx.doc().char_props(range);
+                props.iter().all(|(_, props)| props.get(key) == Some(&AttrValue::Bool(true)))
+            })
+        })
     };
-    let Some(ids) = tx.doc().ids_between(node, from, to) else {
-        return Ok(Applied::NotApplicable);
-    };
-    let all = ids.iter().all(|range| {
-        tx.doc().char_props(range).iter().all(|(_, props)| props.get(key) == Some(&AttrValue::Bool(true)))
-    });
-    tx.set_props(node, from, to, vec![(key, (!all).then_some(AttrValue::Bool(true)))])?;
+    let all = spans.iter().all(has);
+    for (node, from, to) in spans {
+        tx.set_props(node, from, to, vec![(key, (!all).then_some(AttrValue::Bool(true)))])?;
+    }
     Ok(Applied::Yes)
 }
 
-/// Give the selected text a value for a property, or clear it when no value is given.
+/// Give the picked text a value for a property, or clear it when no value is given.
 fn give(
     tx: &mut Tx<'_>,
     args: &Args,
@@ -109,10 +120,13 @@ fn give(
         Some(value) if admit(value) => Some(value.clone()),
         Some(_) => return Err(CommandError::BadArg(Arc::from("value"))),
     };
-    let Some((node, from, to)) = tx.span().filter(|(_, from, to)| to > from) else {
+    let spans = picked(tx);
+    if spans.is_empty() {
         return Ok(carry(tx, key(name), |_| value));
-    };
-    tx.set_props(node, from, to, vec![(key(name), value)])?;
+    }
+    for (node, from, to) in spans {
+        tx.set_props(node, from, to, vec![(key(name), value.clone())])?;
+    }
     Ok(Applied::Yes)
 }
 

@@ -2578,3 +2578,130 @@ fn a_page_break_before_a_block_stays_with_its_first_half() {
     let kept: Vec<_> = last.attrs().filter(|(_, value, _)| value.is_some()).map(|(key, ..)| key).collect();
     assert_eq!(kept, [attr_key(&Name::new(paragraph::ALIGN))]);
 }
+
+impl World {
+    /// For each letter of a block, whether it is bold.
+    fn bold(&self, block: usize) -> String {
+        let doc = self.doc();
+        let node = self.block(block);
+        let key = ed_api::prop_key(&Name::new(marks::BOLD), true);
+        let ids = doc.ids_between(node, 0, doc.text_len(node).unwrap()).unwrap();
+        let mut out = String::new();
+        for range in ids.iter() {
+            for (part, props) in doc.char_props(range) {
+                let sign = if props.get(key).is_some() { 'B' } else { '-' };
+                out.extend(std::iter::repeat_n(sign, (part.end - part.start) as usize));
+            }
+        }
+        out
+    }
+
+    fn attr(&self, block: usize, name: &str) -> Option<AttrValue> {
+        self.doc().node(self.block(block)).unwrap().attr(attr_key(&Name::new(name))).cloned()
+    }
+}
+
+#[test]
+fn a_look_is_given_to_all_the_text_picked_over_several_blocks() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["first", "second", "third", "fourth"]);
+    world.across((0, 2), (2, 1));
+    world.run(marks::TOGGLE_BOLD, &Args::new());
+    let all = |world: &World| (0..4).map(|block| world.bold(block)).collect::<Vec<_>>();
+    assert_eq!(all(&world), ["--BBB", "BBBBBB", "B----", "------"]);
+    // Where only part of what is picked has the look, all of it gets it; where all has it, it goes.
+    world.across((1, 3), (3, 2));
+    world.run(marks::TOGGLE_BOLD, &Args::new());
+    assert_eq!(all(&world), ["--BBB", "BBBBBB", "BBBBB", "BB----"]);
+    world.across((3, 1), (0, 4));
+    world.run(marks::TOGGLE_BOLD, &Args::new());
+    assert_eq!(all(&world), ["--BB-", "------", "-----", "-B----"], "picked from the end backwards");
+    // A value is given the same way, and one that makes no sense is refused before anything is done.
+    world.across((0, 0), (3, 6));
+    let bad = world.try_run(marks::SET_SIZE, &Args::new().with("value", int(0)));
+    assert_eq!(bad, Err(CommandError::BadArg(Arc::from("value"))));
+    world.run(marks::SET_SIZE, &Args::new().with("value", int(i64::from(pt(20).0))));
+    let pages = world.settle();
+    let sizes: Vec<Au> =
+        glyph_runs(&paint(&pages[0], &world.pages.geometry())).iter().map(|run| run.1).collect();
+    assert!(sizes.len() >= 4 && sizes.iter().all(|size| *size == pt(20)), "{sizes:?}");
+}
+
+#[test]
+fn a_setting_is_given_to_every_block_picked() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["first", "second", "third", "fourth"]);
+    let center = Args::new().with("value", word("center"));
+    let aligned =
+        |world: &World| (0..4).map(|block| world.attr(block, paragraph::ALIGN).is_some()).collect::<Vec<_>>();
+    // From inside the first block to the very start of the fourth: the fourth is not one of them.
+    world.across((0, 3), (3, 0));
+    world.run(paragraph::SET_ALIGN, &center);
+    assert_eq!(aligned(&world), [true, true, true, false]);
+    world.across((3, 2), (2, 5));
+    world.run(paragraph::SET_ALIGN, &Args::new());
+    assert_eq!(aligned(&world), [true, true, false, false], "taken away from two, picked backwards");
+    world.across((1, 6), (2, 0));
+    world.run(paragraph::SET_ALIGN, &Args::new());
+    assert_eq!(aligned(&world), [true, false, false, false], "a block picked only at its end is one of them");
+    // Several settings at once, a line height, and a title, each on every block picked.
+    world.across((1, 0), (3, 1));
+    let ten = int(i64::from(pt(10).0));
+    let both =
+        Args::new().with(paragraph::INDENT_START, ten.clone()).with(paragraph::SPACE_AFTER, ten.clone());
+    world.run(paragraph::SET_INDENT, &both);
+    world.run(paragraph::SET_LINE_HEIGHT, &Args::new().with("percent", int(150)));
+    world.run(heading::SET_HEADING, &Args::new().with("level", int(2)));
+    for block in 1..4 {
+        assert_eq!(world.attr(block, paragraph::INDENT_START), Some(ten.clone()));
+        assert_eq!(world.attr(block, paragraph::SPACE_AFTER), None, "not a setting of that command");
+        assert_eq!(world.attr(block, paragraph::LINE_PERCENT), Some(int(150)));
+        assert_eq!(world.attr(block, heading::LEVEL), Some(int(2)));
+    }
+    assert_eq!(world.attr(0, heading::LEVEL), None);
+    assert_eq!(world.attr(0, paragraph::LINE_PERCENT), None);
+    // A block of another kind among them is left as it is; the others still change.
+    world.across((1, 0), (3, 1));
+    world.run(heading::SET_HEADING, &Args::new());
+    world.caret(2, 0);
+    world.run(QUOTE, &Args::new());
+    world.across((0, 0), (3, 1));
+    world.run(heading::SET_HEADING, &Args::new().with("level", int(4)));
+    let levels: Vec<_> = (0..4).map(|block| world.attr(block, heading::LEVEL)).collect();
+    assert_eq!(levels, [Some(int(4)), Some(int(4)), None, Some(int(4))]);
+    assert_eq!(world.try_run(paragraph::SET_INDENT, &Args::new()), Ok(Ran::NotApplicable));
+    world.settle();
+}
+
+#[test]
+fn a_list_is_made_of_every_block_picked() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["plain", "a", "b", "c", "after"]);
+    let decimal = Args::new().with("kind", word(list::DECIMAL));
+    world.across((1, 0), (3, 1));
+    world.run(list::TOGGLE_LIST, &decimal);
+    assert_eq!(world.labels(), ["", "1.", "2.", "3.", ""]);
+    // Only the first of them is told where to start.
+    assert_eq!((world.attr(1, list::START), world.attr(2, list::START)), (Some(int(1)), None));
+    // All of them one level in, then the count started again at the first of those picked.
+    world.across((2, 0), (3, 1));
+    world.run(list::INDENT_LIST, &Args::new());
+    assert_eq!(world.labels(), ["", "1.", "1.", "2.", ""]);
+    world.run(list::SET_LIST_START, &Args::new().with("value", int(4)));
+    assert_eq!(world.labels(), ["", "1.", "4.", "5.", ""]);
+    // Picked with blocks that are no items: a move by a level moves the items only; the kind chosen
+    // goes on all of them, since not all had it; chosen again it is taken from all.
+    world.across((0, 0), (4, 2));
+    world.run(list::OUTDENT_LIST, &Args::new());
+    assert_eq!(world.labels(), ["", "", "4.", "5.", ""], "the top item left, the deeper two came up");
+    world.run(list::TOGGLE_LIST, &decimal);
+    assert_eq!(world.labels(), ["1.", "2.", "4.", "5.", "6."]);
+    world.run(list::TOGGLE_LIST, &decimal);
+    assert_eq!(world.labels(), ["", "", "", "", ""]);
+    for block in 0..5 {
+        let node = world.doc().node(world.block(block)).unwrap();
+        assert_eq!(node.attrs().filter(|(_, value, _)| value.is_some()).count(), 0);
+    }
+    assert_eq!(world.try_run(list::OUTDENT_LIST, &Args::new()), Ok(Ran::NotApplicable));
+    world.settle();
+}
