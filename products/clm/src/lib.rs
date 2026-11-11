@@ -12,6 +12,7 @@ pub use ed_plugin_heading as heading;
 pub use ed_plugin_list as list;
 pub use ed_plugin_marks as marks;
 pub use ed_plugin_paragraph as paragraph;
+pub use ed_plugin_table as table;
 
 pub fn plugins() -> Vec<Arc<dyn Plugin>> {
     vec![
@@ -19,6 +20,7 @@ pub fn plugins() -> Vec<Arc<dyn Plugin>> {
         paragraph::plugin(),
         heading::plugin(),
         list::plugin(),
+        table::plugin(),
         marks::plugin(),
         editing::plugin(),
     ]

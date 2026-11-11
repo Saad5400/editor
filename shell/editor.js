@@ -379,15 +379,6 @@ export class EditorView {
         if (this.composing || event.isComposing) {
             return;
         }
-        if (event.key === 'Tab' && !event.ctrlKey && !event.metaKey && !event.altKey) {
-            // In a list the key moves the item a level; elsewhere it is a tab in the text.
-            event.preventDefault();
-            const moved = this.send(new Request().run(event.shiftKey ? 'outdent-list' : 'indent-list'), true);
-            if (!moved.results[0].changed && !event.shiftKey) {
-                this.insert('\t');
-            }
-            return;
-        }
         const request = this.key(event);
         if (request) {
             event.preventDefault();
@@ -423,6 +414,9 @@ export class EditorView {
                 return request.run('delete-backward');
             case 'Delete':
                 return request.run('delete-forward');
+            case 'Tab':
+                // A tab in the text, a level in a list, the next cell in a table: the plugins decide.
+                return event.ctrlKey || event.metaKey || event.altKey ? null : request.run(event.shiftKey ? 'back-tab' : 'tab');
             case 'Enter':
                 return request.run(event.shiftKey ? 'insert-line-break' : 'split-block');
             default:

@@ -23,7 +23,7 @@ use ed_display::{Color, Item, List};
 use ed_engine::{Editor, Motion, Ran, Replica, View};
 use ed_layout::{Fragment, Geometry, Hit, Page, Paginator, Policy, Resources, Step as Go, paint};
 use ed_model::{AllowAll, AttrValue, Document, Fail, NodeId, NodePos, Op, Shape, Side};
-use ed_product_clm::{document, editing, heading, list, marks, paragraph, plugins};
+use ed_product_clm::{document, editing, heading, list, marks, paragraph, plugins, table};
 use ed_testkit::{Toy, text_blocks};
 use ed_text::{Base, Break, Font, Span, Style, next_line, shape};
 use proptest::prelude::*;
@@ -436,7 +436,8 @@ const MIXED: &str = "يلتزم الطرف الثاني (Second Party) بسدا�
 fn the_set_of_plugins_builds() {
     let registry = Registry::build(&plugins()).unwrap();
     let names: Vec<&str> = registry.plugins().iter().map(Name::as_str).collect();
-    assert_eq!(names, [paragraph::ID, document::ID, heading::ID, list::ID, marks::ID, editing::ID]);
+    let expected = [paragraph::ID, document::ID, heading::ID, list::ID, table::ID, marks::ID, editing::ID];
+    assert_eq!(names, expected);
 }
 
 #[test]
@@ -1875,6 +1876,12 @@ enum Step {
     },
     /// Make some pages and stop.
     Pages(u8),
+    /// Make a table after a block, or change the one the block is in.
+    Table {
+        block: Index,
+        what: u8,
+        value: u8,
+    },
 }
 
 fn step() -> impl Strategy<Value = Step> {
@@ -1890,6 +1897,7 @@ fn step() -> impl Strategy<Value = Step> {
             .prop_map(|(block, from, to, what, value)| Step::Look { block, from, to, what, value }),
         3 => (index(), 0u8..10, any::<u8>()).prop_map(|(block, what, value)| Step::Setting { block, what, value }),
         1 => (0u8..4).prop_map(Step::Pages),
+        1 => (index(), 0u8..9, any::<u8>()).prop_map(|(block, what, value)| Step::Table { block, what, value }),
     ]
 }
 
@@ -1917,6 +1925,24 @@ impl World {
                 let block = block.index(blocks);
                 self.caret(block, self.place(block, *at));
                 self.run(editing::SPLIT_BLOCK, &Args::new());
+            }
+            Step::Table { block, what, value } => {
+                self.caret(block.index(blocks), 0);
+                let size = |n: u8| int(i64::from(1 + n % 3));
+                let (name, args) = match what {
+                    0 | 1 => (
+                        table::INSERT_TABLE,
+                        Args::new().with("rows", size(*value)).with("cols", size(*value / 3)),
+                    ),
+                    2 => (table::ADD_ROW, Args::new().with("before", AttrValue::Bool(value % 2 == 0))),
+                    3 => (table::ADD_COLUMN, Args::new().with("before", AttrValue::Bool(value % 2 == 0))),
+                    4 => (table::DELETE_ROW, Args::new()),
+                    5 => (table::DELETE_COLUMN, Args::new()),
+                    6 if value % 4 == 0 => (table::DELETE_TABLE, Args::new()),
+                    6 | 7 => (editing::TAB, Args::new()),
+                    _ => (editing::BACK_TAB, Args::new()),
+                };
+                self.try_run(name, &args).unwrap();
             }
             Step::Erase { block, from, to } => {
                 let block = block.index(blocks);
@@ -2704,4 +2730,255 @@ fn a_list_is_made_of_every_block_picked() {
     }
     assert_eq!(world.try_run(list::OUTDENT_LIST, &Args::new()), Ok(Ran::NotApplicable));
     world.settle();
+}
+
+impl World {
+    fn table(&mut self, block: usize, rows: i64, cols: i64) {
+        self.caret(block, 0);
+        self.run(table::INSERT_TABLE, &Args::new().with("rows", int(rows)).with("cols", int(cols)));
+    }
+
+    /// Write a letter and a number into every block of text that is empty, in reading order.
+    fn name_cells(&mut self) {
+        for block in 0..text_blocks(self.doc()).len() {
+            if self.texts()[block].is_empty() {
+                self.caret(block, 0);
+                self.type_text(&format!("c{block}"));
+            }
+        }
+    }
+}
+
+/// The black lines of a page: (x, y, width, height) in points and 64ths.
+fn rules(list: &List) -> Vec<ed_display::Rect> {
+    let rule = |item: &Item| match item {
+        Item::Fill { rect, color } if *color == Color::BLACK => Some(*rect),
+        _ => None,
+    };
+    list.items.iter().filter_map(rule).collect()
+}
+
+#[test]
+fn a_table_puts_its_cells_in_columns_of_equal_width_between_its_lines() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["before"]);
+    world.table(0, 2, 3);
+    // Six cells and a block to write in after the table; the caret is in the first cell.
+    assert_eq!((world.texts().len(), world.head()), (8, (1, 0)));
+    world.name_cells();
+    assert_eq!(world.texts(), ["before", "c1", "c2", "c3", "c4", "c5", "c6", "c7"]);
+    let pages = world.settle();
+    let geometry = world.pages.geometry();
+    let found = pieces(&pages[0], &geometry);
+    let (column, line) = (pt(80), found[0].fragment.size.block);
+    let top = found[0].y.plus(line).plus(pt(6));
+    let row = line.plus(table::PAD_V.times(2));
+    for (at, piece) in found[1..7].iter().enumerate() {
+        let (r, c) = ((at / 3) as u32, (at % 3) as u32);
+        assert_eq!(piece.x, pt(10).plus(column.times(c)).plus(table::PAD), "cell {at}");
+        assert_eq!(piece.y, top.plus(row.times(r)).plus(table::PAD_V), "cell {at}");
+        assert_eq!(piece.fragment.size.inline, column.minus(table::PAD.times(2)));
+    }
+    assert_eq!(found[7].y, top.plus(row.times(2)).plus(pt(6)), "six points below the table");
+    // Three lines across and four down, each as long as the table.
+    let lines = rules(&paint(&pages[0], &geometry));
+    let across: Vec<_> = lines.iter().filter(|rule| rule.height == table::RULE).collect();
+    let down: Vec<_> = lines.iter().filter(|rule| rule.width == table::RULE).collect();
+    assert_eq!((across.len(), down.len()), (3, 4));
+    for (at, rule) in across.iter().enumerate() {
+        assert_eq!((rule.x, rule.y), (pt(10), top.plus(row.times(at as u32))));
+        assert_eq!(rule.width, pt(240).plus(table::RULE));
+    }
+    for (at, rule) in down.iter().enumerate() {
+        assert_eq!((rule.x, rule.y), (pt(10).plus(column.times(at as u32)), top));
+        assert_eq!(rule.height, row.times(2).plus(table::RULE));
+    }
+    // A row is as tall as its tallest cell: the row below moves down, the cell beside stays at the top.
+    world.caret(2, 0);
+    world.type_text(LATIN);
+    let pages = world.settle();
+    let found = pieces(&pages[0], &geometry);
+    assert!(found[2].fragment.size.block > line.times(3));
+    assert_eq!(found[4].y, found[2].y.plus(found[2].fragment.size.block).plus(table::PAD_V.times(2)));
+    assert_eq!(found[1].y, found[2].y);
+    assert_eq!(found[3].fragment.size.block, line);
+}
+
+#[test]
+fn the_tab_key_goes_from_cell_to_cell_and_makes_a_row_after_the_last() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["before"]);
+    world.table(0, 2, 2);
+    world.name_cells();
+    world.caret(1, 0);
+    let tab = |world: &mut World, back: bool| {
+        world.run(if back { editing::BACK_TAB } else { editing::TAB }, &Args::new());
+        world.head()
+    };
+    assert_eq!(tab(&mut world, false), (2, 0));
+    assert_eq!(tab(&mut world, false), (3, 0));
+    assert_eq!(tab(&mut world, true), (2, 0));
+    assert_eq!(tab(&mut world, true), (1, 0));
+    assert_eq!(tab(&mut world, true), (1, 0), "nothing before the first cell");
+    world.caret(4, 1);
+    assert_eq!(tab(&mut world, false), (5, 0), "past the last cell a row is made");
+    assert_eq!(world.texts(), ["before", "c1", "c2", "c3", "c4", "", "", "c5"]);
+    // Outside a table the key writes a tab, and with shift does nothing; in a list it moves the item.
+    world.caret(0, 6);
+    world.run(editing::TAB, &Args::new());
+    assert_eq!(world.texts()[0], "before\t");
+    assert_eq!(world.try_run(editing::BACK_TAB, &Args::new()), Ok(Ran::NotApplicable));
+    world.list(0, list::DECIMAL);
+    world.run(editing::TAB, &Args::new());
+    assert_eq!((world.texts()[0].as_str(), world.attr(0, list::LEVEL)), ("before\t", Some(int(1))));
+    world.run(editing::BACK_TAB, &Args::new());
+    assert_eq!(world.attr(0, list::LEVEL), None);
+    // An item inside a cell is moved a level too: the list has the first say.
+    world.list(1, list::BULLET);
+    world.run(editing::TAB, &Args::new());
+    assert_eq!((world.attr(1, list::LEVEL), world.head()), (Some(int(1)), (1, 0)));
+    world.settle();
+}
+
+#[test]
+fn rows_and_columns_are_added_beside_the_caret_s_and_taken_away() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["before"]);
+    world.table(0, 2, 2);
+    world.name_cells();
+    let yes = |before: bool| Args::new().with("before", AttrValue::Bool(before));
+    let cells = |world: &World| world.texts()[1..world.texts().len() - 1].join(" ");
+    // From the second cell of the first row.
+    world.caret(2, 0);
+    world.run(table::ADD_ROW, &yes(false));
+    assert_eq!(cells(&world), "c1 c2   c3 c4");
+    world.run(table::ADD_ROW, &yes(true));
+    assert_eq!(cells(&world), "  c1 c2   c3 c4");
+    world.run(table::ADD_COLUMN, &yes(false));
+    assert_eq!(cells(&world), "   c1 c2     c3 c4 ");
+    world.run(table::ADD_COLUMN, &yes(true));
+    assert_eq!(cells(&world), "    c1  c2      c3  c4 ");
+    assert_eq!(world.head().1, 0);
+    world.settle();
+    // Taking away the caret's column, then its row: the caret goes to the cell that takes its place.
+    let at = world.head().0;
+    assert_eq!(world.texts()[at], "c2");
+    world.run(table::DELETE_COLUMN, &Args::new());
+    assert_eq!(cells(&world), "   c1      c3  ");
+    assert_eq!(world.head(), (6, 0), "the second row's cell in the column after it");
+    world.caret(4, 0);
+    assert_eq!(world.texts()[4], "c1");
+    world.run(table::DELETE_ROW, &Args::new());
+    assert_eq!(cells(&world), "      c3  ");
+    world.settle();
+    // The last column goes to the one before it; the last row or column takes the table with it.
+    let cells_now = world.texts().len() - 2;
+    assert_eq!(cells_now, 9);
+    world.caret(9, 0);
+    world.run(table::DELETE_COLUMN, &Args::new());
+    assert_eq!(world.texts().len() - 2, 6);
+    for _ in 0..2 {
+        world.run(table::DELETE_ROW, &Args::new());
+    }
+    assert_eq!(world.texts().len() - 2, 2);
+    world.run(table::DELETE_ROW, &Args::new());
+    assert_eq!((world.texts(), world.head()), (vec!["before".to_owned(), "c5".to_owned()], (1, 0)));
+    // Outside a table there is nothing to add to or take from; undo brings the table back.
+    for name in
+        [table::ADD_ROW, table::ADD_COLUMN, table::DELETE_ROW, table::DELETE_COLUMN, table::DELETE_TABLE]
+    {
+        assert_eq!(world.try_run(name, &Args::new()), Ok(Ran::NotApplicable), "{name}");
+    }
+    world.editor.undo().unwrap();
+    assert_eq!(world.texts().len(), 4);
+    world.settle();
+}
+
+#[test]
+fn a_table_is_made_where_it_makes_sense_and_goes_whole() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["one", "two"]);
+    for (rows, cols) in [(0, 2), (2, 0), (101, 2), (2, 21), (-1, 1)] {
+        let args = Args::new().with("rows", int(rows)).with("cols", int(cols));
+        assert!(world.try_run(table::INSERT_TABLE, &args).is_err(), "{rows} by {cols}");
+    }
+    assert!(world.try_run(table::INSERT_TABLE, &Args::new().with("rows", int(2))).is_err());
+    let bad = world.try_run(table::ADD_ROW, &Args::new().with("before", int(1)));
+    assert_eq!(bad, Err(CommandError::BadArg(Arc::from("before"))));
+    // A cell holds blocks of text and no table.
+    let (cell, grid) = (kind_id(&Name::new(table::CELL)), kind_id(&Name::new(table::NODE)));
+    let schema = world.registry.schema();
+    assert!(schema.allows_child(cell, kind_id(&Name::new(paragraph::NODE))));
+    assert!(schema.allows_child(cell, kind_id(&Name::new(heading::NODE))));
+    assert!(!schema.allows_child(cell, grid));
+    // Between two blocks no block is added after it; from inside a table the new one goes after it.
+    world.table(0, 1, 2);
+    assert_eq!((world.texts().len(), world.head()), (4, (1, 0)));
+    world.caret(2, 0);
+    world.run(table::INSERT_TABLE, &Args::new().with("rows", int(1)).with("cols", int(1)));
+    assert_eq!((world.texts().len(), world.head()), (5, (3, 0)));
+    world.name_cells();
+    assert_eq!(world.texts(), ["one", "c1", "c2", "c3", "two"]);
+    world.settle();
+    // The table goes whole, and the caret to the block after it; the last block's table leaves the
+    // caret before it.
+    world.caret(3, 1);
+    world.run(table::DELETE_TABLE, &Args::new());
+    assert_eq!(
+        (world.texts(), world.head()),
+        (vec!["one".into(), "c1".into(), "c2".into(), "two".to_owned()], (3, 0))
+    );
+    world.caret(3, 0);
+    world.run(DROP, &Args::new());
+    world.caret(1, 0);
+    world.run(table::DELETE_TABLE, &Args::new());
+    assert_eq!((world.texts(), world.head()), (vec!["one".to_owned()], (0, 0)));
+    world.settle();
+}
+
+#[test]
+fn a_table_goes_over_pages_row_by_row_and_a_tall_row_cell_by_cell() {
+    let mut world = World::new(sheet(260, 20 + 6 * 16));
+    world.write(&["before"]);
+    world.table(0, 12, 2);
+    world.name_cells();
+    let pages = world.settle();
+    assert!(pages.len() >= 3, "{}", pages.len());
+    let geometry = world.pages.geometry();
+    // Every part of the table is ruled: a line above each of its rows and one below the last.
+    let mut rows = 0;
+    for page in &pages {
+        let lines = rules(&paint(page, &geometry));
+        let across = lines.iter().filter(|rule| rule.height == table::RULE).count();
+        let down = lines.iter().filter(|rule| rule.width == table::RULE).count();
+        if across > 0 {
+            assert_eq!(down, 3);
+            rows += across - 1;
+        }
+    }
+    assert_eq!(rows, 12);
+    // A cell with more text than a page holds goes over the page by itself; the cell beside it does not.
+    world.caret(3, 0);
+    world.type_text(&[LATIN; 3].join(" "));
+    let pages = world.settle();
+    let tall = world.block(3);
+    let parts: Vec<usize> = pages
+        .iter()
+        .map(|page| pieces(page, &geometry).iter().filter(|piece| piece.node == tall).count())
+        .collect();
+    assert!(parts.iter().sum::<usize>() >= 2, "{parts:?}");
+    // Where the tall cell ends, the row below starts after the room under the one and above the other.
+    let last = parts.iter().rposition(|count| *count > 0).unwrap();
+    let found = pieces(&pages[last], &geometry);
+    let end =
+        found.iter().find(|piece| piece.node == tall).map(|piece| piece.y.plus(piece.fragment.size.block));
+    let below = world.block(5);
+    let next = found.iter().find(|piece| piece.node == below).map(|piece| piece.y);
+    assert_eq!(next, end.map(|end| end.plus(table::PAD_V.times(2))));
+    let beside = world.block(4);
+    let once: usize = pages
+        .iter()
+        .map(|page| pieces(page, &geometry).iter().filter(|piece| piece.node == beside).count())
+        .sum();
+    assert_eq!(once, 1);
 }

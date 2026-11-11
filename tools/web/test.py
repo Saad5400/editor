@@ -39,6 +39,23 @@ INK = """(page) => {
     return { count, blue, left: left * k, top: top * k, right: right * k, bottom: bottom * k };
 }"""
 
+# The longest dark line across a page's canvas, as a share of its width.
+RULED = """(page) => {
+    const canvas = document.querySelector(`.ed-page[data-page="${page}"] canvas`);
+    const { width, height } = canvas;
+    const data = canvas.getContext('2d').getImageData(0, 0, width, height).data;
+    let longest = 0;
+    for (let y = 0; y < height; y += 1) {
+        let run = 0;
+        for (let x = 0; x < width; x += 1) {
+            const at = (y * width + x) * 4;
+            run = data[at] < 90 && data[at + 1] < 90 && data[at + 2] < 90 ? run + 1 : 0;
+            longest = Math.max(longest, run);
+        }
+    }
+    return longest / width;
+}"""
+
 checks = 0
 
 
@@ -214,6 +231,23 @@ def main():
         check('outside a list the tab key writes a tab', picked() == '\t', picked())
         if SHOTS:
             page.screenshot(path=f'{SHOTS}/list.png')
+        # A table: its lines are drawn and the tab key goes through its cells.
+        page.keyboard.press('Control+End')
+        page.click('button[data-rows="3"]')
+        page.keyboard.type('one')
+        page.keyboard.press('Tab')
+        page.keyboard.type('two')
+        page.keyboard.press('Tab')
+        page.keyboard.press('Tab')
+        page.keyboard.type('four')
+        page.keyboard.press('Shift+Tab')
+        page.keyboard.press('Shift+Tab')
+        page.keyboard.press('Shift+End')
+        check('the tab key goes from cell to cell and back', picked() == 'two', picked())
+        ruled = page.evaluate(RULED, state()['pages'] - 1)
+        check('the lines of the table are drawn across the text area', ruled > 0.7, ruled)
+        if SHOTS:
+            page.screenshot(path=f'{SHOTS}/table.png')
         # A look and a setting given to everything at once.
         page.keyboard.press('Control+a')
         page.click('button[data-run="toggle-underline"]')

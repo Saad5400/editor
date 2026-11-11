@@ -14,6 +14,7 @@ ed-plugin-heading.workspace = true
 ed-plugin-list.workspace = true
 ed-plugin-marks.workspace = true
 ed-plugin-paragraph.workspace = true
+ed-plugin-table.workspace = true
 
 [dev-dependencies]
 ed-base.workspace = true

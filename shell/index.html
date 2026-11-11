@@ -63,6 +63,11 @@
             <button data-run="toggle-list" data-kind="legal">ترقيم البنود 1.1</button>
             <button data-run="indent-list">مستوى أعمق</button>
             <button data-run="outdent-list">مستوى أعلى</button>
+            <button data-run="insert-table" data-rows="3" data-cols="3">جدول 3×3</button>
+            <button data-run="add-row">صف جديد</button>
+            <button data-run="add-column">عمود جديد</button>
+            <button data-run="delete-row">حذف الصف</button>
+            <button data-run="delete-column">حذف العمود</button>
             <button data-run="toggle-bold">خط عريض</button>
             <button data-run="toggle-italic">خط مائل</button>
             <button data-run="toggle-underline">خط تحت النص</button>
@@ -132,8 +137,8 @@
                     } else if (button.id === 'redo') {
                         view.redo();
                     } else {
-                        const { run, value, int, level, kind } = button.dataset;
-                        const args = kind ? { kind } : level ? { level: Number(level) } : value ? { value } : int ? { value: Number(int) } : {};
+                        const { run, value, int, level, kind, rows, cols } = button.dataset;
+                        const args = rows ? { rows: Number(rows), cols: Number(cols) } : kind ? { kind } : level ? { level: Number(level) } : value ? { value } : int ? { value: Number(int) } : {};
                         view.run(run, args);
                     }
                     view.focus();

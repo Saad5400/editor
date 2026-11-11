@@ -14,6 +14,10 @@ pub const INSERT_LINE_BREAK: &str = "insert-line-break";
 pub const DELETE_BACKWARD: &str = "delete-backward";
 pub const DELETE_FORWARD: &str = "delete-forward";
 pub const SPLIT_BLOCK: &str = "split-block";
+/// What the tab key does where no plugin has another use for it: a tab in the text.
+pub const TAB: &str = "tab";
+/// The tab key with shift: nothing, unless a plugin has a use for it.
+pub const BACK_TAB: &str = "back-tab";
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Editing;
@@ -225,6 +229,8 @@ impl Plugin for Editing {
             insert(tx, text)
         })?;
         r.command(&Name::new(INSERT_LINE_BREAK), |tx, _| insert(tx, "\n"))?;
+        r.command(&Name::new(TAB), |tx, _| insert(tx, "\t"))?;
+        r.command(&Name::new(BACK_TAB), |_, _| Ok(Applied::NotApplicable))?;
         r.command(&Name::new(DELETE_BACKWARD), |tx, _| delete_backward(tx))?;
         r.command(&Name::new(DELETE_FORWARD), |tx, _| delete_forward(tx))?;
         r.command(&Name::new(SPLIT_BLOCK), |tx, _| {

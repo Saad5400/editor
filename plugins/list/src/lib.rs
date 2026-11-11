@@ -277,6 +277,9 @@ impl Plugin for List {
             Some(node) => shift_one(tx, &node, -1).map(|_| Applied::Yes),
             None => Ok(Applied::NotApplicable),
         });
+        // In an item the tab key moves it a level.
+        r.before(&Name::new(editing::TAB), |tx, _| shift(tx, 1));
+        r.before(&Name::new(editing::BACK_TAB), |tx, _| shift(tx, -1));
         // Erasing backwards at the start of an item takes its label away before anything else.
         r.before(&Name::new(editing::DELETE_BACKWARD), |tx, _| match at_start(tx, false) {
             Some(node) => leave(tx, node.id()).map(|()| Applied::Yes),
