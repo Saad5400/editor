@@ -85,10 +85,22 @@ impl Document {
             | Op::Resolve { .. }
             | Op::Reopen { .. }
             | Op::Retract { .. } => None,
-            Op::Suggest { op, .. } => match &**op {
-                Op::Delete { .. } | Op::Merge { .. } | Op::Suggest { .. } => None,
-                inner => self.did(inner, next, edits),
-            },
+            Op::Suggest { id, op } => {
+                let found = self.suggestion(*id)?;
+                match &**op {
+                    Op::Suggest { .. } => None,
+                    // Only what the suggestion itself created is really deleted or rejoined.
+                    Op::Delete { op, elems } => {
+                        let (own, _) = found.own_and_other(elems);
+                        let done = Did::Visibility { op: Some(*op), elems: own.clone(), deleted: true };
+                        (!own.is_empty()).then_some(done)
+                    }
+                    Op::Merge { right, .. } => {
+                        found.split_off(*right).then_some(Did::Merge { right: *right })
+                    }
+                    inner => self.did(inner, next, edits),
+                }
+            }
             Op::InsertNode { id, .. }
             | Op::PutRange { id, .. }
             | Op::InsertLine { id, .. }

@@ -1,7 +1,7 @@
 //! Suggestions: edits made under a suggestion are in the document and recorded on it; deletions and joins
 //! are only proposed. Accepting carries out what was proposed; rejecting takes back what was done.
 
-use ed_base::{ElemId, IdRange, IdRangeSet};
+use ed_base::{ActorId, ElemId, IdRange, IdRangeSet};
 
 use crate::doc::Document;
 use crate::history::{Did, invert};
@@ -57,6 +57,20 @@ impl Suggestion {
         all
     }
 
+    /// True if `block` was split off under this suggestion.
+    pub fn split_off(&self, block: NodeId) -> bool {
+        self.done.iter().any(|did| matches!(did, Did::Split { new_id, .. } if *new_id == block))
+    }
+
+    /// The ids of `elems` this suggestion created, and the rest.
+    pub fn own_and_other(&self, elems: &IdRangeSet) -> (IdRangeSet, IdRangeSet) {
+        let mut others = elems.clone();
+        self.inserted().iter().for_each(|range| others.remove(range));
+        let mut own = elems.clone();
+        others.iter().for_each(|range| own.remove(range));
+        (own, others)
+    }
+
     fn note(&mut self, did: Did) {
         if let (Did::Visibility { op: None, elems: more, deleted: false }, Some(last)) =
             (&did, self.done.last_mut())
@@ -89,6 +103,16 @@ impl Document {
     /// Every suggestion, closed ones included, in id order.
     pub fn suggestions(&self) -> impl Iterator<Item = (SuggestionId, &Suggestion)> {
         self.suggestions.iter().map(|(id, suggestion)| (*id, suggestion))
+    }
+
+    /// The suggestions `actor` opened, in id order.
+    pub fn suggestions_of(&self, actor: ActorId) -> impl Iterator<Item = (SuggestionId, &Suggestion)> {
+        let found = ElemId::new(actor, 0).ok().map(|first| self.suggestions.iter_from(&first));
+        found
+            .into_iter()
+            .flatten()
+            .take_while(move |(id, _)| id.actor() == actor)
+            .map(|(id, found)| (*id, found))
     }
 
     /// The ids of `elems` that name something in the document.
@@ -169,19 +193,38 @@ impl Document {
         }
     }
 
-    /// Take back one thing that was done, recording what that did. Skipped if it no longer applies.
-    fn take_back(&mut self, did: &Did, op: OpId, id: SuggestionId, resolved: &mut Vec<Did>) {
-        let salt = u64::try_from(resolved.len()).unwrap_or(u64::MAX);
-        let mut fresh = || Some(ElemId::derived(&[op, id], salt));
+    /// Take back one thing that was done, recording what that did. Skipped if it no longer applies. Every
+    /// deletion and register write this makes carries `op`, the operation that closed or reopened the
+    /// suggestion.
+    fn take_back(&mut self, did: &Did, op: OpId, resolved: &mut Vec<Did>) {
+        let mut fresh = || Some(op);
         if let Some((_, next, inverse)) = invert(did, self, &mut fresh) {
             *self = next;
             resolved.push(inverse);
         }
     }
 
-    /// Apply `inner` as part of suggestion `id`. A deletion or a join is only proposed; anything else is
-    /// done and recorded. If the suggestion is already closed, the new part is resolved the same way at
-    /// once, so nobody's work depends on who reached the server first.
+    /// Record `did` as done under a suggestion; if the suggestion was rejected meanwhile, take it back.
+    fn keep(&mut self, next: &mut Suggestion, did: Did) {
+        if let Status::Rejected { op, .. } = next.status {
+            self.take_back(&did, op, &mut next.resolved);
+        }
+        next.note(did);
+    }
+
+    /// Record `proposed` under a suggestion; if the suggestion was accepted meanwhile, carry it out.
+    fn put_forward(&mut self, next: &mut Suggestion, proposed: Proposed) {
+        if let Status::Accepted { op, .. } = next.status {
+            self.carry_out(op, &proposed, &mut next.resolved);
+        }
+        next.propose(proposed);
+    }
+
+    /// Apply `inner` as part of suggestion `id`. Deleting other people's content, or joining blocks the
+    /// suggestion did not itself split, is only proposed. Everything else is done and recorded, including
+    /// deleting, restoring and rejoining what the suggestion created. If the suggestion is already closed,
+    /// the new part is resolved the same way at once, so nobody's work depends on who reached the server
+    /// first.
     pub(crate) fn suggest(
         &mut self,
         id: SuggestionId,
@@ -190,25 +233,48 @@ impl Document {
     ) -> Result<Outcome, Fail> {
         let mut next = self.suggestions.get(&id).ok_or(Fail::Dependency)?.clone();
         match inner {
-            Op::Delete { elems, .. } => {
+            Op::Delete { op, elems } => {
                 if self.present(elems) != *elems {
                     return Err(Fail::Dependency);
                 }
-                let proposed = Proposed::Delete(elems.clone());
-                if let Status::Accepted { op, .. } = next.status {
-                    self.carry_out(op, &proposed, &mut next.resolved);
+                // What could never be deleted cannot be proposed for deletion either.
+                let fixed = |node: &NodeId| {
+                    *node == self.root.id || self.nodes.get(node).is_some_and(|loc| loc.cell.is_some())
+                };
+                if elems
+                    .iter()
+                    .any(|range| self.nodes_in(range.actor, range.start, range.end).iter().any(fixed))
+                {
+                    return Err(Fail::Invalid);
                 }
-                next.propose(proposed);
+                let (own, others) = next.own_and_other(elems);
+                if !own.is_empty() {
+                    self.set_deleted(*op, &own, true)?;
+                    self.keep(&mut next, Did::Visibility { op: Some(*op), elems: own, deleted: true });
+                }
+                if !others.is_empty() {
+                    self.put_forward(&mut next, Proposed::Delete(others));
+                }
             }
-            Op::Merge { right, .. } => {
+            Op::Restore { op, elems } => {
+                if !next.own_and_other(elems).1.is_empty() {
+                    return Err(Fail::Invalid);
+                }
+                self.set_deleted(*op, elems, false)?;
+                self.keep(&mut next, Did::Visibility { op: Some(*op), elems: elems.clone(), deleted: false });
+            }
+            Op::Merge { op, right } => {
                 if !self.nodes.contains_key(right) {
                     return Err(Fail::Dependency);
                 }
-                let proposed = Proposed::Join(*right);
-                if let Status::Accepted { op, .. } = next.status {
-                    self.carry_out(op, &proposed, &mut next.resolved);
+                if next.split_off(*right) {
+                    if self.merge(*op, *right)? == Outcome::NoOp {
+                        return Ok(Outcome::NoOp);
+                    }
+                    self.keep(&mut next, Did::Merge { right: *right });
+                } else {
+                    self.put_forward(&mut next, Proposed::Join(*right));
                 }
-                next.propose(proposed);
             }
             Op::InsertText { .. }
             | Op::InsertNode { .. }
@@ -227,10 +293,7 @@ impl Document {
                 edits.extend(changed);
                 *self = after;
                 if let Some(did) = did {
-                    if let Status::Rejected { op, .. } = next.status {
-                        self.take_back(&did, op, id, &mut next.resolved);
-                    }
-                    next.note(did);
+                    self.keep(&mut next, did);
                 }
             }
             _ => return Err(Fail::Invalid),
@@ -257,7 +320,7 @@ impl Document {
             }
         } else {
             for did in found.done.iter().rev() {
-                self.take_back(did, op, id, &mut resolved);
+                self.take_back(did, op, &mut resolved);
             }
         }
         let seq = self.now;
@@ -274,7 +337,7 @@ impl Document {
         }
         let mut scratch = Vec::new();
         for did in found.resolved.iter().rev() {
-            self.take_back(did, op, id, &mut scratch);
+            self.take_back(did, op, &mut scratch);
         }
         self.store(id, Suggestion { status: Status::Open, resolved: vec![], ..found });
         Ok(Outcome::Applied)

@@ -1,28 +1,79 @@
-//! An editing session: a replica plus id allocation and id-based undo.
+//! An editing session: a replica plus id allocation, suggestion mode and id-based undo.
 
 use ed_base::ElemId;
-use ed_model::{Did, Document, Fail, Op, Txn, invert};
+use ed_model::{AttrValue, Did, Document, Fail, Op, Outcome, Proposed, Status, SuggestionId, Txn, invert};
 
 use crate::replica::Replica;
 
+/// One thing a transaction did. Undo and redo are built from these against the current view.
+#[derive(Clone, Debug)]
+enum Entry {
+    /// Something the model records, and the suggestion it was done under.
+    Did { did: Did, under: Option<SuggestionId> },
+    /// A deletion or a join was proposed under a suggestion.
+    Proposed { suggestion: SuggestionId, what: Proposed },
+    /// A proposal was withdrawn.
+    Retracted { suggestion: SuggestionId, what: Proposed },
+    /// A suggestion was accepted or rejected.
+    Closed { suggestion: SuggestionId, accept: bool },
+    /// A suggestion that had been closed with `accept` was opened again.
+    Reopened { suggestion: SuggestionId, accept: bool },
+}
+
+/// What one operation did beyond what the model records for it.
+fn beyond(state: &Document, op: &Op) -> Option<Entry> {
+    match op {
+        Op::Suggest { id, op } => {
+            let found = state.suggestion(*id)?;
+            match &**op {
+                Op::Delete { elems, .. } => {
+                    let (_, others) = found.own_and_other(elems);
+                    let empty = others.is_empty();
+                    let proposed = Entry::Proposed { suggestion: *id, what: Proposed::Delete(others) };
+                    (!empty).then_some(proposed)
+                }
+                Op::Merge { right, .. } if !found.split_off(*right) => {
+                    Some(Entry::Proposed { suggestion: *id, what: Proposed::Join(*right) })
+                }
+                _ => None,
+            }
+        }
+        Op::Retract { id, what } => Some(Entry::Retracted { suggestion: *id, what: what.clone() }),
+        Op::Resolve { id, accept, .. } => Some(Entry::Closed { suggestion: *id, accept: *accept }),
+        Op::Reopen { id, .. } => match state.suggestion(*id).map(|found| found.status) {
+            Some(Status::Accepted { .. }) => Some(Entry::Reopened { suggestion: *id, accept: true }),
+            Some(Status::Rejected { .. }) => Some(Entry::Reopened { suggestion: *id, accept: false }),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// What `ops` do to `view`, one record per operation that had an effect.
-fn record(view: &Document, ops: &[Op]) -> Result<Vec<Did>, (Fail, usize)> {
-    let mut dids = Vec::new();
+fn record(view: &Document, ops: &[Op]) -> Result<Vec<Entry>, (Fail, usize)> {
+    let mut entries = Vec::new();
     let mut state = view.clone();
     for (index, op) in ops.iter().enumerate() {
-        let (next, _, did) = state.apply_noting(op).map_err(|fail| (fail, index))?;
-        dids.extend(did);
+        let (next, outcome, did) = state.apply_noting(op).map_err(|fail| (fail, index))?;
+        if outcome == Outcome::Applied {
+            let under = match op {
+                Op::Suggest { id, .. } => Some(*id),
+                _ => None,
+            };
+            entries.extend(did.map(|did| Entry::Did { did, under }));
+            entries.extend(beyond(&state, op));
+        }
         state = next;
     }
-    Ok(dids)
+    Ok(entries)
 }
 
 #[derive(Debug)]
 pub struct Session {
     replica: Replica,
     counter: u64,
-    undo: Vec<Vec<Did>>,
-    redo: Vec<Vec<Did>>,
+    undo: Vec<Vec<Entry>>,
+    redo: Vec<Vec<Entry>>,
 }
 
 impl Session {
@@ -58,13 +109,46 @@ impl Session {
 
     /// Apply a user edit: one undo step. Clears the redo history.
     pub fn edit(&mut self, ops: Vec<Op>) -> Result<Txn, (Fail, usize)> {
-        let dids = record(self.replica.view(), &ops)?;
+        let entries = record(self.replica.view(), &ops)?;
         let txn = self.replica.local(ops)?;
-        if !dids.is_empty() {
-            self.undo.push(dids);
+        if !entries.is_empty() {
+            self.undo.push(entries);
         }
         self.redo.clear();
         Ok(txn)
+    }
+
+    /// Start a suggestion. It is not an undo step. `data` says who and why; the model does not read it.
+    pub fn open_suggestion(&mut self, data: Option<AttrValue>) -> Option<(SuggestionId, Txn)> {
+        let id = self.fresh(1)?;
+        let txn = self.replica.local(vec![Op::OpenSuggestion { id, data }]).ok()?;
+        Some((id, txn))
+    }
+
+    /// Apply a user edit as part of suggestion `id`: one undo step, itself undone through the suggestion.
+    /// Annotations and new cells are not suggestions and go through as they are.
+    pub fn suggest(&mut self, id: SuggestionId, ops: Vec<Op>) -> Result<Txn, (Fail, usize)> {
+        let wrap = |op| match op {
+            plain @ (Op::Materialise { .. }
+            | Op::PutRange { .. }
+            | Op::SetRangeData { .. }
+            | Op::OpenSuggestion { .. }
+            | Op::Suggest { .. }
+            | Op::Resolve { .. }
+            | Op::Reopen { .. }
+            | Op::Retract { .. }) => plain,
+            other => Op::Suggest { id, op: Box::new(other) },
+        };
+        self.edit(ops.into_iter().map(wrap).collect())
+    }
+
+    /// Accept or reject a suggestion: one undo step, undone by reopening it. `None` if it is not open.
+    pub fn resolve(&mut self, id: SuggestionId, accept: bool) -> Option<Txn> {
+        if self.replica.view().suggestion(id)?.status != Status::Open {
+            return None;
+        }
+        let op = self.fresh(1)?;
+        self.edit(vec![Op::Resolve { op, id, accept }]).ok()
     }
 
     /// Undo the latest step that still applies. `None` when there was nothing to send.
@@ -83,13 +167,12 @@ impl Session {
     }
 
     /// Build and apply the operations that take back `entry`; returns the entry that takes *those* back.
-    fn revert(&mut self, entry: &[Did]) -> Option<(Txn, Vec<Did>)> {
+    fn revert(&mut self, entry: &[Entry]) -> Option<(Txn, Vec<Entry>)> {
         let mut state = self.replica.view().clone();
         let mut ops = Vec::new();
         let mut inverse = Vec::new();
-        for did in entry.iter().rev() {
-            let mut fresh = || self.fresh(1);
-            if let Some((taken, next, undone)) = invert(did, &state, &mut fresh) {
+        for part in entry.iter().rev() {
+            if let Some((taken, next, undone)) = self.invert(part, &state) {
                 state = next;
                 ops.extend(taken);
                 inverse.push(undone);
@@ -100,5 +183,63 @@ impl Session {
         }
         let txn = self.replica.local(ops).ok()?;
         Some((txn, inverse))
+    }
+
+    /// The operations that take `entry` back in `state`, the state after them, and the record of what they
+    /// did. `None` when `entry` no longer applies.
+    fn invert(&mut self, entry: &Entry, state: &Document) -> Option<(Vec<Op>, Document, Entry)> {
+        let applied = |op: Op, undone: Entry| match state.apply(&op) {
+            Ok((next, Outcome::Applied)) => Some((vec![op], next, undone)),
+            _ => None,
+        };
+        match entry {
+            Entry::Did { did, under } => {
+                let mut fresh = || self.fresh(1);
+                let (ops, next, undone) = invert(did, state, &mut fresh)?;
+                let undone = Entry::Did { did: undone, under: *under };
+                // What was done under a suggestion that is still open is taken back under it too, so the
+                // suggestion's record stays complete.
+                let open = |id: &SuggestionId| {
+                    state.suggestion(*id).is_some_and(|found| found.status == Status::Open)
+                };
+                if let Some(id) = under.filter(open) {
+                    let wrapped: Vec<Op> =
+                        ops.iter().map(|op| Op::Suggest { id, op: Box::new(op.clone()) }).collect();
+                    if let Ok(next) = state.apply_all(&wrapped) {
+                        return Some((wrapped, next, undone));
+                    }
+                }
+                Some((ops, next, undone))
+            }
+            Entry::Proposed { suggestion, what } => applied(
+                Op::Retract { id: *suggestion, what: what.clone() },
+                Entry::Retracted { suggestion: *suggestion, what: what.clone() },
+            ),
+            Entry::Retracted { suggestion, what } => {
+                let op = self.fresh(1)?;
+                let inner = match what {
+                    Proposed::Delete(elems) => Op::Delete { op, elems: elems.clone() },
+                    Proposed::Join(right) => Op::Merge { op, right: *right },
+                };
+                applied(
+                    Op::Suggest { id: *suggestion, op: Box::new(inner) },
+                    Entry::Proposed { suggestion: *suggestion, what: what.clone() },
+                )
+            }
+            Entry::Closed { suggestion, accept } => {
+                let op = self.fresh(1)?;
+                applied(
+                    Op::Reopen { op, id: *suggestion },
+                    Entry::Reopened { suggestion: *suggestion, accept: *accept },
+                )
+            }
+            Entry::Reopened { suggestion, accept } => {
+                let op = self.fresh(1)?;
+                applied(
+                    Op::Resolve { op, id: *suggestion, accept: *accept },
+                    Entry::Closed { suggestion: *suggestion, accept: *accept },
+                )
+            }
+        }
     }
 }

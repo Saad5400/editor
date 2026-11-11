@@ -18,7 +18,7 @@ use ed_base::{ActorId, ElemId, IdRange, IdRangeSet};
 use ed_engine::{Received, Replica, Session};
 use ed_model::{
     AllowAll, Anchor, AttrKey, AttrValue, Axis, Body, CommitBody, Document, Fail, KindId, Node, NodePos, Op,
-    Policy, PropKey, RangeKind, Shape, Side, TextProps, Txn,
+    Policy, PropKey, Proposed, RangeKind, Role, Rules, Shape, Side, Status, TextProps, Txn,
 };
 use ed_sync::Sequencer;
 use proptest::prelude::*;
@@ -121,18 +121,52 @@ struct Client {
     received: usize,
     outbox: VecDeque<Txn>,
     last_typed: Option<Id>,
+    /// The suggestion this client's edits go under, while it is in suggestion mode.
+    suggesting: Option<Id>,
     log: Vec<String>,
 }
 
 impl Client {
     fn new(actor: u64, base: &Document) -> Self {
-        let replica = Replica::new(ActorId::new(actor), base.clone(), 0, Arc::new(AllowAll));
+        Self::with_policy(actor, base, Arc::new(AllowAll))
+    }
+
+    fn with_policy(actor: u64, base: &Document, policy: Arc<dyn Policy>) -> Self {
+        let replica = Replica::new(ActorId::new(actor), base.clone(), 0, policy);
         Self {
             session: Session::new(replica, 1),
             received: 0,
             outbox: VecDeque::new(),
             last_typed: None,
+            suggesting: None,
             log: vec![],
+        }
+    }
+
+    /// The suggestion to edit under: the current one while it is still open.
+    fn open_suggestion(&mut self) -> Option<Id> {
+        let open = |id: &Id| self.view().suggestion(*id).is_some_and(|found| found.status == Status::Open);
+        self.suggesting = self.suggesting.filter(open);
+        self.suggesting
+    }
+
+    /// Enter or leave suggestion mode, or accept or reject some suggestion.
+    fn suggestion_step(&mut self, step: &Step) -> Option<Txn> {
+        match (step.c.index(4), self.open_suggestion()) {
+            (0 | 1, None) => {
+                let (id, txn) = self.session.open_suggestion(None)?;
+                self.suggesting = Some(id);
+                Some(txn)
+            }
+            (0 | 1, Some(_)) => {
+                self.suggesting = None;
+                None
+            }
+            (2, Some(own)) => self.session.resolve(own, step.flag),
+            _ => {
+                let all: Vec<Id> = self.view().suggestions().map(|(id, _)| id).collect();
+                self.session.resolve(pick(&all, step.a)?, step.flag)
+            }
         }
     }
 
@@ -150,9 +184,13 @@ impl Client {
         let sent = match step.what {
             17 => self.session.undo(),
             18 => self.session.redo(),
+            32..=34 => self.suggestion_step(step),
             _ => {
                 let ops = edit(self, step);
-                let result = self.session.edit(ops);
+                let result = match self.open_suggestion() {
+                    Some(id) => self.session.suggest(id, ops),
+                    None => self.session.edit(ops),
+                };
                 if result.is_err() {
                     prop_assert!(
                         Arc::ptr_eq(before.root(), self.view().root()),
@@ -182,7 +220,7 @@ struct Step {
 }
 
 fn step() -> impl Strategy<Value = Step> {
-    (0..3usize, 0..32u8, any::<Index>(), any::<Index>(), any::<Index>(), any::<bool>(), "[ab م😀]{1,4}")
+    (0..3usize, 0..35u8, any::<Index>(), any::<Index>(), any::<Index>(), any::<bool>(), "[ab م😀]{1,4}")
         .prop_map(|(client, what, a, b, c, flag, text)| Step { client, what, a, b, c, flag, text })
 }
 
@@ -410,7 +448,7 @@ proptest! {
         for step in &steps {
             let client = &mut clients[step.client];
             match step.what {
-                0..=19 => client.act(step)?,
+                0..=19 | 32..=34 => client.act(step)?,
                 25 if step.flag && step.c.index(3) == 0 => {
                     // Purge as far as every client has already received, as the horizon rule requires.
                     let horizon = clients.iter().map(|client| client.received as u64).min().unwrap_or(0);
@@ -947,7 +985,6 @@ fn a_replica_that_differs_from_the_server_finds_out_from_the_hash() {
 
 #[test]
 fn an_edit_inside_text_that_was_locked_meanwhile_is_refused_and_leaves_the_view() {
-    use ed_model::{Role, Rules};
     let base = seeded();
     let lock_kind = RangeKind(9);
     let rules: Arc<dyn Policy> =
@@ -980,4 +1017,231 @@ fn an_edit_inside_text_that_was_locked_meanwhile_is_refused_and_leaves_the_view(
     let denied = editor.local(vec![typed(3, Anchor::Elem(ch(11), Side::After), "Z")]);
     assert_eq!(denied.map(|_| ()), Err((Fail::Denied, 0)));
     assert!(owner.local(vec![typed(1, Anchor::Elem(ch(11), Side::After), "Z")]).is_ok());
+}
+
+/// What is shown, without the ranges: annotations are not suggestions.
+fn content(doc: &Document) -> String {
+    let mut out = String::new();
+    for line in shown_doc(doc).lines().filter(|line| !line.starts_with("range ")) {
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases(400)))]
+
+    #[test]
+    fn everything_suggested_goes_when_rejected_and_stands_when_accepted(
+        steps in prop::collection::vec(step(), 1..60),
+    ) {
+        let base = seeded();
+        let mut client = Client::new(1, &base);
+        let start = content(client.view());
+        let (suggestion, _) = client.session.open_suggestion(None).unwrap();
+        client.suggesting = Some(suggestion);
+        for step in steps.iter().filter(|step| step.what < 17 || step.what == 19) {
+            client.act(step)?;
+        }
+        let pending = client.view().clone();
+        let found = pending.suggestion(suggestion).unwrap().clone();
+
+        // Accepting does what was proposed, and nothing else.
+        let mut expected = pending.clone();
+        for (n, proposed) in found.proposed.iter().enumerate() {
+            let op = id(50, n as u64 + 1);
+            let direct = match proposed {
+                Proposed::Delete(elems) => Op::Delete { op, elems: elems.clone() },
+                Proposed::Join(right) => Op::Merge { op, right: *right },
+            };
+            expected = expected.apply(&direct).unwrap().0;
+        }
+        for accept in [false, true] {
+            prop_assert!(client.session.resolve(suggestion, accept).is_some());
+            client.view().check().map_err(TestCaseError::fail)?;
+            let want = if accept { content(&expected) } else { start.clone() };
+            prop_assert_eq!(&content(client.view()), &want, "accept={}\n{}", accept, client.log.join("\n"));
+            prop_assert!(client.session.resolve(suggestion, !accept).is_none(), "closed twice");
+            prop_assert!(client.session.undo().is_some(), "closing could not be undone");
+            prop_assert_eq!(content(client.view()), content(&pending), "reopened after accept={}", accept);
+            prop_assert!(client.session.redo().is_some());
+            prop_assert_eq!(&content(client.view()), &want, "closed again, accept={}", accept);
+            prop_assert!(client.session.undo().is_some());
+        }
+    }
+
+    /// Nothing a suggest-only user gets past the server changes what rejecting their suggestions leaves,
+    /// whether it comes from their editor or is sent to the server directly.
+    #[test]
+    fn a_suggest_only_user_cannot_change_the_original(steps in prop::collection::vec(step(), 1..80)) {
+        let base = seeded();
+        let rules: Arc<dyn Policy> =
+            Arc::new(Rules::new(Role::Editor, None).with(ActorId::new(1), Role::Suggester));
+        let mut server = Sequencer::new(base.clone(), Arc::clone(&rules));
+        let mut client = Client::with_policy(1, &base, Arc::clone(&rules));
+        // What is left after rejecting every open suggestion of the user, newest first.
+        let original = |doc: &Document| -> String {
+            let open: Vec<Id> = doc
+                .suggestions_of(ActorId::new(1))
+                .filter(|(_, found)| found.status == Status::Open)
+                .map(|(id, _)| id)
+                .collect();
+            let mut left = doc.clone();
+            for (n, suggestion) in open.iter().rev().enumerate() {
+                let reject = Op::Resolve { op: id(60, n as u64 + 1), id: *suggestion, accept: false };
+                left = left.apply(&reject).unwrap().0;
+            }
+            content(&left)
+        };
+        let start = original(server.state());
+        let mut forged = 1_000_000;
+        let mut honest_edits = 0;
+        for step in steps.iter().filter(|step| step.what < 17 || step.what == 19 || step.what >= 32) {
+            let direct = step.b.index(4) == 0 && step.what < 17;
+            if direct {
+                let ops = edit(&mut client, step);
+                forged += 1;
+                let base_seq = client.session.replica().seq();
+                client.outbox.push_back(Txn { actor: ActorId::new(1), id: forged, base_seq, ops: ops.into() });
+            } else {
+                if client.open_suggestion().is_none() && step.what < 32 {
+                    let (suggestion, txn) = client.session.open_suggestion(None).unwrap();
+                    client.suggesting = Some(suggestion);
+                    client.outbox.push_back(txn);
+                }
+                if step.what < 32 {
+                    client.act(step)?;
+                } else if let Some(own) = client.open_suggestion().filter(|_| step.flag) {
+                    // Withdraw the current suggestion.
+                    let txn = client.session.resolve(own, false);
+                    prop_assert!(txn.is_some(), "a suggester could not withdraw their own suggestion");
+                    client.outbox.extend(txn);
+                } else {
+                    client.suggesting = None;
+                }
+            }
+            while let Some(txn) = client.outbox.pop_front() {
+                let before = server.state().clone();
+                let commit = server.submit(&txn);
+                if matches!(commit.body, CommitBody::Ops(_)) {
+                    prop_assert_eq!(original(server.state()), original(&before), "{:?}", &txn.ops);
+                    honest_edits += u32::from(!direct);
+                } else {
+                    prop_assert!(direct, "an honest suggestion was refused: {:?} {:?}", &txn.ops, &commit.body);
+                    prop_assert!(Arc::ptr_eq(before.root(), server.state().root()));
+                }
+            }
+            receive(&mut client, &server, server.seq() as usize, true)?;
+        }
+        prop_assert_eq!(original(server.state()), start);
+        let _ = honest_edits;
+    }
+}
+
+#[test]
+fn in_suggestion_mode_backspacing_your_own_text_really_deletes_it() {
+    let base = seeded();
+    let mut client = Client::new(1, &base);
+    let (suggestion, _) = client.session.open_suggestion(None).unwrap();
+    let first = client.fresh(3);
+    let type_it = typed_by(first, Anchor::Elem(ch(11), Side::After), "XYZ");
+    client.session.suggest(suggestion, vec![type_it]).unwrap();
+    let mut elems = IdRangeSet::new();
+    elems.insert(IdRange { actor: ActorId::new(1), start: first.counter() + 2, end: first.counter() + 3 });
+    elems.insert(IdRange { actor: ActorId::new(0), start: 12, end: 13 });
+    let op = client.fresh(1);
+    client.session.suggest(suggestion, vec![Op::Delete { op, elems }]).unwrap();
+    assert_eq!(text_of(client.view()), ["abXYcd", "efgh"]);
+    let found = client.view().suggestion(suggestion).unwrap();
+    let mut other = IdRangeSet::new();
+    other.insert(IdRange { actor: ActorId::new(0), start: 12, end: 13 });
+    assert_eq!(found.proposed, [Proposed::Delete(other)], "only the text that was there before is proposed");
+
+    client.session.undo().unwrap();
+    assert_eq!(text_of(client.view()), ["abXYZcd", "efgh"]);
+    assert!(client.view().suggestion(suggestion).unwrap().proposed.is_empty(), "the proposal was withdrawn");
+    client.session.undo().unwrap();
+    assert_eq!(text_of(client.view()), ["abcd", "efgh"]);
+    client.session.redo().unwrap();
+    client.session.redo().unwrap();
+    assert_eq!(text_of(client.view()), ["abXYcd", "efgh"]);
+    client.session.resolve(suggestion, true).unwrap();
+    assert_eq!(text_of(client.view()), ["abXYd", "efgh"]);
+    client.session.undo().unwrap();
+    assert_eq!(text_of(client.view()), ["abXYcd", "efgh"]);
+    client.session.resolve(suggestion, false).unwrap();
+    assert_eq!(text_of(client.view()), ["abcd", "efgh"]);
+}
+
+fn typed_by(id0: Id, at: Anchor, text: &str) -> Op {
+    Op::InsertText { id0, at, text: Arc::from(text), props: TextProps::Inherit }
+}
+
+#[test]
+fn a_suggest_only_user_is_held_to_suggesting_by_the_server() {
+    let base = seeded();
+    let rules: Arc<dyn Policy> =
+        Arc::new(Rules::new(Role::Editor, None).with(ActorId::new(1), Role::Suggester));
+    let mut server = Sequencer::new(base.clone(), Arc::clone(&rules));
+    let mut next = 0;
+    let mut send = |server: &mut Sequencer, actor: u64, ops: Vec<Op>| {
+        next += 1;
+        let txn = Txn { actor: ActorId::new(actor), id: next, base_seq: 0, ops: ops.into() };
+        matches!(server.submit(&txn).body, CommitBody::Ops(_))
+    };
+    let mut chars = IdRangeSet::new();
+    chars.insert(IdRange { actor: ActorId::new(0), start: 10, end: 12 });
+    let (own, theirs) = (id(1, 1), id(2, 1));
+    let typing = |n| typed_by(id(1, n), Anchor::Elem(ch(11), Side::After), "X");
+    let under = |suggestion, op| Op::Suggest { id: suggestion, op: Box::new(op) };
+
+    assert!(!send(&mut server, 1, vec![typing(10)]), "plain typing");
+    assert!(
+        !send(&mut server, 1, vec![Op::Delete { op: id(1, 11), elems: chars.clone() }]),
+        "plain deletion"
+    );
+    assert!(
+        !send(&mut server, 1, vec![Op::OpenSuggestion { id: id(2, 9), data: None }]),
+        "someone else's id"
+    );
+    assert!(send(&mut server, 1, vec![Op::OpenSuggestion { id: own, data: None }]));
+    assert!(send(&mut server, 2, vec![Op::OpenSuggestion { id: theirs, data: None }]));
+    assert!(send(
+        &mut server,
+        1,
+        vec![under(own, typing(20)), under(own, Op::Delete { op: id(1, 21), elems: chars.clone() })]
+    ));
+    assert!(!send(&mut server, 1, vec![under(theirs, typing(30))]), "into someone else's suggestion");
+    assert!(!send(&mut server, 1, vec![Op::Resolve { op: id(1, 31), id: own, accept: true }]), "accepting");
+    assert!(
+        !send(&mut server, 1, vec![Op::Resolve { op: id(1, 32), id: theirs, accept: false }]),
+        "rejecting another's"
+    );
+    let mut mine = IdRangeSet::new();
+    mine.insert_id(id(1, 20));
+    assert!(
+        !send(&mut server, 1, vec![Op::Delete { op: id(1, 33), elems: mine.clone() }]),
+        "outside the suggestion"
+    );
+    assert!(send(&mut server, 1, vec![under(own, Op::Delete { op: id(1, 33), elems: mine.clone() })]));
+    assert_eq!(text_of(server.state()), ["abcd", "efgh"], "their own suggested text is really deleted");
+    assert!(send(&mut server, 1, vec![under(own, Op::Restore { op: id(1, 33), elems: mine })]));
+    assert!(
+        !send(&mut server, 1, vec![under(own, Op::Restore { op: id(1, 21), elems: chars.clone() })]),
+        "restoring other text"
+    );
+    assert_eq!(text_of(server.state()), ["abXcd", "efgh"]);
+
+    assert!(
+        send(&mut server, 2, vec![Op::Resolve { op: id(2, 2), id: own, accept: true }]),
+        "an editor accepts"
+    );
+    assert_eq!(text_of(server.state()), ["Xcd", "efgh"]);
+    assert!(!send(&mut server, 1, vec![under(own, typing(40))]), "into a closed suggestion");
+    assert!(!send(&mut server, 1, vec![Op::Reopen { op: id(1, 41), id: own }]), "reopening");
+    assert!(
+        !send(&mut server, 1, vec![Op::Resolve { op: id(1, 42), id: own, accept: false }]),
+        "withdrawing it"
+    );
 }

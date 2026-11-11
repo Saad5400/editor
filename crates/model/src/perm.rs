@@ -2,12 +2,13 @@
 
 use std::collections::BTreeMap;
 
-use ed_base::{ActorId, IdRange, IdRangeSet, OrderKey};
+use ed_base::{ActorId, ElemId, IdRange, IdRangeSet, OrderKey};
 
 use crate::doc::Document;
 use crate::grid::{GridBody, Region};
 use crate::node::{Body, child_index, run_index};
 use crate::op::{Op, overlap};
+use crate::suggest::Status;
 use crate::txn::Policy;
 use crate::types::{Anchor, Axis, Fail, LineId, NodeId, NodePos, RangeId, RangeKind, Side};
 
@@ -217,7 +218,7 @@ impl Document {
             }
             touch.ranges.extend(self.ranges_in(range.actor, range.start, range.end));
             let within = |id: &LineId| id.actor() == range.actor && id.counter() < range.end;
-            let Ok(from) = ed_base::ElemId::new(range.actor, range.start) else {
+            let Ok(from) = ElemId::new(range.actor, range.start) else {
                 continue;
             };
             let lines: Vec<LineId> =
@@ -399,6 +400,9 @@ pub enum Role {
     Owner,
     /// Everything outside locked content; may not create, change or remove a lock.
     Editor,
+    /// May change the text only through their own open suggestions, and may withdraw those. May annotate.
+    /// Locks apply as they do to an editor.
+    Suggester,
     /// Nothing.
     Reader,
 }
@@ -428,21 +432,38 @@ impl Rules {
     }
 }
 
+/// Whether `actor`, who may only suggest, may apply `op`.
+fn may_suggest(actor: ActorId, op: &Op, state: &Document) -> bool {
+    let open = |id: &ElemId| {
+        id.actor() == actor && state.suggestion(*id).is_some_and(|found| found.status == Status::Open)
+    };
+    match op {
+        Op::OpenSuggestion { id, .. } => id.actor() == actor,
+        Op::Suggest { id, .. } | Op::Retract { id, .. } | Op::Resolve { id, accept: false, .. } => open(id),
+        Op::Materialise { .. } | Op::PutRange { .. } | Op::SetRangeData { .. } => true,
+        _ => false,
+    }
+}
+
 impl Policy for Rules {
     fn allows(&self, actor: ActorId, op: &Op, state: &Document) -> bool {
-        match (self.role(actor), self.lock) {
-            (Role::Reader, _) => false,
-            (Role::Owner, _) | (Role::Editor, None) => true,
-            (Role::Editor, Some(lock)) => {
-                if state.ranges_of(lock).next().is_none() {
-                    return !matches!(op, Op::PutRange { kind, .. } if *kind == lock);
-                }
-                let touch = state.touch(op);
-                let is_lock = |id: &RangeId| state.range(*id).is_some_and(|range| range.kind == lock);
-                touch.new_range != Some(lock)
-                    && !touch.ranges.iter().any(is_lock)
-                    && state.blocked_by(&touch, lock).is_none()
-            }
+        let role = self.role(actor);
+        match role {
+            Role::Reader => return false,
+            Role::Owner => return true,
+            Role::Suggester if !may_suggest(actor, op, state) => return false,
+            Role::Suggester | Role::Editor => {}
         }
+        let Some(lock) = self.lock else {
+            return true;
+        };
+        if state.ranges_of(lock).next().is_none() {
+            return !matches!(op, Op::PutRange { kind, .. } if *kind == lock);
+        }
+        let touch = state.touch(op);
+        let is_lock = |id: &RangeId| state.range(*id).is_some_and(|range| range.kind == lock);
+        touch.new_range != Some(lock)
+            && !touch.ranges.iter().any(is_lock)
+            && state.blocked_by(&touch, lock).is_none()
     }
 }

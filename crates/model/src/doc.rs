@@ -8,6 +8,7 @@ use crate::hash::Cached;
 use crate::node::{Body, Child, Node, child_index};
 use crate::pmap::PMap;
 use crate::seq::Seq;
+use crate::suggest::Status;
 use crate::text::{DelSet, UNSEQUENCED};
 use crate::types::{
     Anchor, AttrValue, Axis, Fail, KindId, LineId, NodeId, OpId, RangeId, RangeKind, RegionId,
@@ -404,7 +405,15 @@ impl Document {
             out.push('\n');
         }
         for (id, suggestion) in self.suggestions.iter() {
-            let _ = writeln!(out, "suggestion {id} {suggestion:?}");
+            // Like deletions, without the commit number: a view predicts everything but that.
+            let status = match suggestion.status {
+                Status::Open => "open".to_owned(),
+                Status::Accepted { op, .. } => format!("accepted by {op}"),
+                Status::Rejected { op, .. } => format!("rejected by {op}"),
+            };
+            let _ = write!(out, "suggestion {id} {status} data={:?}", suggestion.data);
+            let _ = write!(out, " done={:?} proposed={:?}", suggestion.done, suggestion.proposed);
+            let _ = writeln!(out, " resolved={:?}", suggestion.resolved);
         }
         out
     }

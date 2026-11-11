@@ -1753,6 +1753,9 @@ proptest! {
                 well_formed(&again)?;
                 prop_assert_eq!(seen(&again), seen(&pending), "rejected then reopened {:?}", &op);
             }
+            for (x, y) in [(&pending, &done), (&pending, &back), (&done, &undone), (&pending, &undone), (&accepted, &pending)] {
+                prop_assert_eq!(x.dump() == y.dump(), x.state_hash() == y.state_hash(), "hash and content disagree");
+            }
             accepted = done;
             plain = next;
         }
