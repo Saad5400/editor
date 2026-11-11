@@ -101,4 +101,4 @@ Moving by a page, picking a word or a paragraph by repeated clicks, a look carri
 nothing selected, sending the marks of caret and picked text only when they change, text picked across blocks that are not side by side (into or
 out of a table), justification and kashida, tab stops from the paragraph, hyphenation, inline objects,
 lists, headings, real tables, direction per container, a cache of what a page draws, drawing only what
-changed.
+changed. The bridge to the browser is in ADR 0006.

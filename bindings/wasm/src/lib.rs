@@ -1,0 +1,456 @@
+//! The editor as the browser's shell holds it: a few calls, bytes in and bytes out. `Session` is plain
+//! Rust and is tested as such; `export!` wraps it for the browser in a product's own crate.
+//!
+//! A request to `dispatch` is a row of records, each a word saying what it is and then its fields:
+//!
+//! | record | fields |
+//! | --- | --- |
+//! | 1 click | page, x, y, extend |
+//! | 2 press | motion, extend |
+//! | 3 run | name, count, then per argument: key, type, value |
+//! | 4 undo, 5 redo | |
+//! | 6 layout | how many more pages to make |
+//! | 7 sheet | width, height, top, bottom, start, end, right-to-left |
+//! | 8 receive | commits from the server, each a run of bytes inside one run of bytes |
+//!
+//! An argument's type is 0 nothing, 1 yes or no (a word), 2 a whole number (two words, low first), 3 a
+//! string. The reply is `magic, version, flags, pages, caret page, caret x, y, width, height, results`,
+//! then one word per record: 0 nothing to do, 1 the selection changed, 2 the document changed, 3 refused,
+//! followed by the reason as a string.
+
+mod wire;
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use ed_api::display::{List, encode};
+use ed_api::inline::Fonts;
+use ed_api::{Args, Name, Plugin, Registry};
+use ed_base::ActorId;
+use ed_base::Au;
+use ed_engine::{Editor, Motion, Ran, Received, Replica, View};
+use ed_layout::{Geometry, Paginator, Policy, Resources, Step, paint};
+use ed_model::{AllowAll, AttrValue, Commit, Document, Txn};
+use ed_text::{Font, Seg};
+
+use wire::{In, Out};
+
+const MAGIC: u32 = 0x5244_4445;
+pub const VERSION: u32 = 1;
+
+/// Flags of a reply.
+pub const DOC_CHANGED: u32 = 1;
+pub const SELECTION_CHANGED: u32 = 2;
+pub const PAGES_COMPLETE: u32 = 4;
+pub const PAGES_GAVE_UP: u32 = 8;
+
+/// No page: the caret is nowhere.
+pub const NOWHERE: u32 = u32::MAX;
+
+/// What one record of a request did.
+#[derive(Clone, PartialEq, Eq, Debug)]
+enum Done {
+    Nothing,
+    Selected,
+    Changed,
+    Refused(String),
+}
+
+#[derive(Debug)]
+pub struct Session {
+    view: View,
+    fonts: Fonts,
+    by_digest: BTreeMap<u128, Arc<Font>>,
+    /// Transactions made here that the server has not been handed yet.
+    outbox: Vec<Txn>,
+}
+
+/// An A4 sheet with margins of an inch.
+fn a4() -> Geometry {
+    let inch = Au::points(72);
+    Geometry {
+        width: Au::points(595),
+        height: Au::points(842),
+        top: inch,
+        bottom: inch,
+        start: inch,
+        end: inch,
+        rtl: false,
+    }
+}
+
+fn motion(code: u32) -> Option<Motion> {
+    Some(match code {
+        0 => Motion::Text(Step::Left),
+        1 => Motion::Text(Step::Right),
+        2 => Motion::Text(Step::WordLeft),
+        3 => Motion::Text(Step::WordRight),
+        4 => Motion::Text(Step::LineStart),
+        5 => Motion::Text(Step::LineEnd),
+        6 => Motion::Up,
+        7 => Motion::Down,
+        8 => Motion::DocStart,
+        9 => Motion::DocEnd,
+        _ => return None,
+    })
+}
+
+fn args(input: &mut In<'_>) -> Option<Args> {
+    let mut args = Args::new();
+    for _ in 0..input.word()? {
+        let key = input.str()?;
+        let value = match input.word()? {
+            0 => AttrValue::Null,
+            1 => AttrValue::Bool(input.flag()?),
+            2 => AttrValue::Int(input.long()?.cast_signed()),
+            3 => AttrValue::Str(Arc::from(input.str()?)),
+            _ => return None,
+        };
+        args = args.with(key, value);
+    }
+    Some(args)
+}
+
+impl Session {
+    /// Open a document as one user. `first_counter` is the first id counter this actor has not used and
+    /// `seq` the number of the last commit the snapshot holds.
+    pub fn open(
+        plugins: &[Arc<dyn Plugin>],
+        actor: u64,
+        first_counter: u64,
+        seq: u64,
+        snapshot: &[u8],
+    ) -> Result<Self, String> {
+        let registry = Registry::build(plugins).map_err(|error| format!("{error:?}"))?;
+        let registry = Arc::new(registry);
+        let doc = Document::from_snapshot(snapshot).map_err(|error| format!("{error:?}"))?;
+        let replica = Replica::new(ActorId::new(actor), doc, seq, Arc::new(AllowAll));
+        let editor = Editor::new(Arc::clone(&registry), replica, first_counter);
+        let pages = Paginator::new(Arc::clone(registry.layouts()), Policy::default(), a4());
+        let mut view = View::new(editor, pages);
+        view.press(Motion::DocStart, false);
+        Ok(Self { view, fonts: Fonts::new(), by_digest: BTreeMap::new(), outbox: Vec::new() })
+    }
+
+    pub fn view(&self) -> &View {
+        &self.view
+    }
+
+    fn fonts_changed(&mut self) {
+        let fonts = Arc::new(self.fonts.clone());
+        self.view.set_up(|pages| pages.set_resources(Resources::new().with(fonts)));
+    }
+
+    /// Give the editor a font file under a family name. `false` if the bytes are not a font.
+    pub fn add_font(&mut self, family: &str, bold: bool, italic: bool, bytes: Vec<u8>) -> bool {
+        let Some(font) = Font::new(bytes) else {
+            return false;
+        };
+        self.by_digest.insert(font.digest(), Arc::clone(&font));
+        self.fonts.add(family, bold, italic, font);
+        self.fonts_changed();
+        true
+    }
+
+    /// Text no named font has a glyph for is looked for in this family next.
+    pub fn fall_back_to(&mut self, family: &str) {
+        self.fonts.fall_back_to(family);
+        self.fonts_changed();
+    }
+
+    fn sent(&mut self, txn: Option<Txn>) -> Done {
+        match txn {
+            Some(txn) => {
+                self.outbox.push(txn);
+                Done::Changed
+            }
+            None => Done::Nothing,
+        }
+    }
+
+    fn receive(&mut self, bytes: &[u8]) -> Option<Done> {
+        let mut input = In(bytes);
+        let mut commits = Vec::new();
+        while !input.is_empty() {
+            commits.push(Commit::decode(input.bytes()?).ok()?);
+        }
+        Some(match self.view.edit(|editor| editor.receive(&commits)) {
+            Ok(Received::Changed) => Done::Changed,
+            Ok(Received::Unchanged) => Done::Nothing,
+            Err(error) => Done::Refused(format!("{error:?}")),
+        })
+    }
+
+    /// One record. `None` if it cannot be read.
+    fn one(&mut self, input: &mut In<'_>) -> Option<Done> {
+        let moved = |moved: bool| if moved { Done::Selected } else { Done::Nothing };
+        Some(match input.word()? {
+            1 => {
+                let (page, x, y) = (input.word()?, input.au()?, input.au()?);
+                let extend = input.flag()?;
+                moved(self.view.click(usize::try_from(page).ok()?, x, y, extend))
+            }
+            2 => {
+                let motion = motion(input.word()?)?;
+                let extend = input.flag()?;
+                moved(self.view.press(motion, extend))
+            }
+            3 => {
+                let name = Name::new(input.str()?);
+                let args = args(input)?;
+                match self.view.run(&name, &args) {
+                    Ok(Ran::NotApplicable) => Done::Nothing,
+                    Ok(Ran::Selected) => Done::Selected,
+                    Ok(Ran::Sent(txn)) => self.sent(Some(txn)),
+                    Err(error) => Done::Refused(format!("{error:?}")),
+                }
+            }
+            4 => {
+                let txn = self.view.edit(Editor::undo);
+                self.sent(txn)
+            }
+            5 => {
+                let txn = self.view.edit(Editor::redo);
+                self.sent(txn)
+            }
+            6 => {
+                self.view.layout(usize::try_from(input.word()?).ok()?);
+                Done::Nothing
+            }
+            7 => {
+                let geometry = Geometry {
+                    width: input.au()?,
+                    height: input.au()?,
+                    top: input.au()?,
+                    bottom: input.au()?,
+                    start: input.au()?,
+                    end: input.au()?,
+                    rtl: input.flag()?,
+                };
+                self.view.set_up(|pages| pages.set_geometry(geometry));
+                Done::Changed
+            }
+            8 => self.receive(input.bytes()?)?,
+            _ => return None,
+        })
+    }
+
+    /// Do what a request asks, record by record, and say how things stand afterwards.
+    pub fn dispatch(&mut self, request: &[u8]) -> Vec<u8> {
+        let mut input = In(request);
+        let selection = self.view.editor().selection();
+        let mut done = Vec::new();
+        while !input.is_empty() {
+            let Some(one) = self.one(&mut input) else {
+                done.push(Done::Refused("a request that cannot be read".to_owned()));
+                break;
+            };
+            done.push(one);
+        }
+        let caret = self.view.caret_box();
+        let pages = self.view.pages();
+        let mut flags = 0;
+        if done.contains(&Done::Changed) {
+            flags |= DOC_CHANGED;
+        }
+        if self.view.editor().selection() != selection {
+            flags |= SELECTION_CHANGED;
+        }
+        if pages.is_complete() {
+            flags |= PAGES_COMPLETE;
+        }
+        if pages.gave_up() {
+            flags |= PAGES_GAVE_UP;
+        }
+        let mut out = Out::default();
+        out.word(MAGIC);
+        out.word(VERSION);
+        out.word(flags);
+        out.count(pages.pages().len());
+        let (page, at) = caret.map_or((NOWHERE, [Au::ZERO; 4]), |(page, at)| {
+            (u32::try_from(page).unwrap_or(NOWHERE), [at.x, at.y, at.width, at.height])
+        });
+        out.word(page);
+        for length in at {
+            out.au(length);
+        }
+        out.count(done.len());
+        for one in &done {
+            match one {
+                Done::Nothing => out.word(0),
+                Done::Selected => out.word(1),
+                Done::Changed => out.word(2),
+                Done::Refused(reason) => {
+                    out.word(3);
+                    out.bytes(reason.as_bytes());
+                }
+            }
+        }
+        out.0
+    }
+
+    fn painted(&self, page: u32) -> Option<List> {
+        let pages = self.view.pages();
+        let page = pages.pages().get(usize::try_from(page).ok()?)?;
+        Some(paint(page, &pages.geometry()))
+    }
+
+    /// What one page shows, as the bytes of `ed-display`. Empty if there is no such page.
+    pub fn page(&self, page: u32) -> Vec<u8> {
+        self.painted(page).map(|list| encode(&list)).unwrap_or_default()
+    }
+
+    /// For each of `count` pages from `first`, 16 bytes that change when what the page shows changes.
+    /// Pages not made yet are left out.
+    pub fn digests(&self, first: u32, count: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        for page in first..first.saturating_add(count) {
+            let Some(list) = self.painted(page) else {
+                break;
+            };
+            out.extend_from_slice(&list.digest().to_le_bytes());
+        }
+        out
+    }
+
+    /// The marks of caret and picked text on one page: the list to draw under the page's content, as a
+    /// run of bytes, then the list to draw over it.
+    pub fn overlay(&self, page: u32) -> Vec<u8> {
+        let overlay = self.view.overlay(usize::try_from(page).unwrap_or(usize::MAX));
+        let mut out = Out::default();
+        out.bytes(&encode(&overlay.behind));
+        out.bytes(&encode(&overlay.front));
+        out.0
+    }
+
+    /// The shapes of glyphs. The request is a font's digest in four words, low first, then glyph ids. The
+    /// reply is the font's units per em, then per glyph a count of words and that many words: a step's
+    /// kind (0 move, 1 line, 2 curve with one control point, 3 curve with two, 4 close) and its numbers as
+    /// 32-bit floats, in font units with y upwards. Empty if the font is not known.
+    pub fn outlines(&self, request: &[u8]) -> Vec<u8> {
+        let mut input = In(request);
+        let mut digest = 0_u128;
+        for shift in [0_u32, 32, 64, 96] {
+            let Some(word) = input.word() else {
+                return Vec::new();
+            };
+            digest |= u128::from(word) << shift;
+        }
+        let Some(font) = self.by_digest.get(&digest) else {
+            return Vec::new();
+        };
+        let mut out = Out::default();
+        out.word(font.units_per_em());
+        while let Some(glyph) = input.word() {
+            let mut steps = Out::default();
+            for seg in font.outline(glyph) {
+                let kind = match seg {
+                    Seg::Move(_) => 0,
+                    Seg::Line(_) => 1,
+                    Seg::Quad(_) => 2,
+                    Seg::Cubic(_) => 3,
+                    Seg::Close => 4,
+                };
+                steps.word(kind);
+                for number in seg.numbers() {
+                    steps.word(number.to_bits());
+                }
+            }
+            out.count(steps.0.len() / 4);
+            out.0.extend_from_slice(&steps.0);
+        }
+        out.0
+    }
+
+    pub fn picked_text(&self) -> String {
+        self.view.picked_text()
+    }
+
+    /// The transactions made here since the last call, each a run of bytes, for the server.
+    pub fn take_outbox(&mut self) -> Vec<u8> {
+        let mut out = Out::default();
+        for txn in self.outbox.drain(..) {
+            out.bytes(&txn.encode());
+        }
+        out.0
+    }
+
+    /// The document as the user sees it now.
+    pub fn snapshot(&self) -> Vec<u8> {
+        self.view.editor().view().snapshot()
+    }
+}
+
+/// The calls a browser makes, over one product's plugins. `$plugins` gives the plugins and `$blank` an
+/// empty document for them. The crate that calls this depends on `wasm-bindgen` itself.
+#[macro_export]
+macro_rules! export {
+    ($plugins:path, $blank:path) => {
+        use wasm_bindgen::prelude::*;
+
+        #[wasm_bindgen]
+        #[derive(Debug)]
+        pub struct Engine($crate::Session);
+
+        #[wasm_bindgen]
+        impl Engine {
+            /// `actor`, `first_counter` and `seq` as decimal numbers: they do not fit a JS number.
+            #[wasm_bindgen(constructor)]
+            pub fn open(
+                actor: u64,
+                first_counter: u64,
+                seq: u64,
+                snapshot: &[u8],
+            ) -> Result<Engine, JsError> {
+                $crate::Session::open(&$plugins(), actor, first_counter, seq, snapshot)
+                    .map(Engine)
+                    .map_err(|reason| JsError::new(&reason))
+            }
+
+            /// The snapshot of an empty document.
+            pub fn blank() -> Vec<u8> {
+                $blank().map(|doc| doc.snapshot()).unwrap_or_default()
+            }
+
+            pub fn add_font(&mut self, family: &str, bold: bool, italic: bool, bytes: Vec<u8>) -> bool {
+                self.0.add_font(family, bold, italic, bytes)
+            }
+
+            pub fn fall_back_to(&mut self, family: &str) {
+                self.0.fall_back_to(family);
+            }
+
+            pub fn dispatch(&mut self, request: &[u8]) -> Vec<u8> {
+                self.0.dispatch(request)
+            }
+
+            pub fn page(&self, page: u32) -> Vec<u8> {
+                self.0.page(page)
+            }
+
+            pub fn digests(&self, first: u32, count: u32) -> Vec<u8> {
+                self.0.digests(first, count)
+            }
+
+            pub fn overlay(&self, page: u32) -> Vec<u8> {
+                self.0.overlay(page)
+            }
+
+            pub fn outlines(&self, request: &[u8]) -> Vec<u8> {
+                self.0.outlines(request)
+            }
+
+            pub fn picked_text(&self) -> String {
+                self.0.picked_text()
+            }
+
+            pub fn take_outbox(&mut self) -> Vec<u8> {
+                self.0.take_outbox()
+            }
+
+            pub fn snapshot(&self) -> Vec<u8> {
+                self.0.snapshot()
+            }
+        }
+    };
+}

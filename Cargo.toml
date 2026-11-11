@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/api", "crates/base", "crates/display", "crates/engine", "crates/inline", "crates/layout", "crates/model", "crates/sync", "crates/text", "plugins/document", "plugins/editing", "plugins/marks", "plugins/paragraph", "products/clm", "tools/testkit", "tools/xtask"]
+members = ["bindings/wasm", "crates/api", "crates/base", "crates/display", "crates/engine", "crates/inline", "crates/layout", "crates/model", "crates/sync", "crates/text", "plugins/document", "plugins/editing", "plugins/marks", "plugins/paragraph", "products/clm", "products/clm/wasm-editor", "tools/testkit", "tools/xtask"]
 
 [workspace.package]
 version = "0.0.0"
@@ -11,6 +11,7 @@ license = "UNLICENSED"
 
 [workspace.dependencies]
 ed-api = { path = "crates/api" }
+ed-bind-wasm = { path = "bindings/wasm" }
 ed-base = { path = "crates/base" }
 ed-display = { path = "crates/display" }
 ed-engine = { path = "crates/engine" }
@@ -31,6 +32,7 @@ icu_segmenter = { version = "=2.4.0", default-features = false, features = ["com
 unicode-bidi = { version = "=0.3.18", default-features = false, features = ["hardcoded-data"] }
 proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
 serde_json = "1"
+wasm-bindgen = "=0.2.130"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

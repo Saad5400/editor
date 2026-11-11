@@ -1,0 +1,159 @@
+"""Drive the built editor in a real browser. Usage: test.py [directory for screenshots]
+
+The browser is the one named in ED_CHROME, else a Chromium that Playwright downloaded before, else
+the one this Playwright wants."""
+import functools, glob, http.server, os, sys, threading
+from playwright.sync_api import sync_playwright
+
+ROOT = __file__.rsplit('/tools/', 1)[0]
+SHOTS = sys.argv[1] if len(sys.argv) > 1 else None
+
+
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+
+def serve():
+    handler = functools.partial(Quiet, directory=ROOT)
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+# The ink on a page's canvas: how many pixels are not white, and the box around them, in CSS pixels.
+INK = """(page) => {
+    const canvas = document.querySelector(`.ed-page[data-page="${page}"] canvas`);
+    if (!canvas) return null;
+    const { width, height } = canvas;
+    const data = canvas.getContext('2d').getImageData(0, 0, width, height).data;
+    let count = 0, left = width, top = height, right = 0, bottom = 0, blue = 0;
+    for (let y = 0; y < height; y += 1) for (let x = 0; x < width; x += 1) {
+        const at = (y * width + x) * 4;
+        if (data[at] > 250 && data[at + 1] > 250 && data[at + 2] > 250) continue;
+        count += 1;
+        if (data[at + 2] > data[at] + 40) blue += 1;
+        left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y);
+    }
+    const k = canvas.clientWidth / width;
+    return { count, blue, left: left * k, top: top * k, right: right * k, bottom: bottom * k };
+}"""
+
+checks = 0
+
+
+def check(what, ok, got=None):
+    global checks
+    checks += 1
+    if not ok:
+        raise SystemExit(f'FAILED: {what}: {got!r}')
+
+
+def main():
+    server = serve()
+    url = f'http://127.0.0.1:{server.server_address[1]}/shell/index.html'
+    with sync_playwright() as p:
+        found = sorted(glob.glob(os.path.expanduser('~/.cache/ms-playwright/chromium-*/chrome-linux*/chrome')))
+        chrome = os.environ.get('ED_CHROME') or (found[-1] if found else None)
+        browser = p.chromium.launch(executable_path=chrome)
+        page = browser.new_page(viewport={'width': 1100, 'height': 900}, device_scale_factor=2)
+        errors = []
+        page.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
+        page.on('pageerror', lambda e: errors.append(str(e)))
+        page.goto(url)
+        page.wait_for_function('window.editor !== undefined')
+        ink = lambda n=0: page.evaluate(INK, n)
+        picked = lambda: page.evaluate('window.editor.engine.picked_text()')
+        state = lambda: page.evaluate('({...window.editor.state})')
+        pt = 96 / 72
+
+        check('an empty page has no ink', ink()['count'] == 0, ink())
+        check('the caret is drawn over the page', page.evaluate(
+            "(() => { const c = document.querySelector('.ed-front'); const d = c.getContext('2d')"
+            ".getImageData(0, 0, c.width, c.height).data; let n = 0;"
+            " for (let i = 3; i < d.length; i += 4) n += d[i] > 0; return n; })()") > 0)
+
+        page.keyboard.type('Hello world')
+        first = ink()
+        check('typed letters are drawn', first['count'] > 500, first)
+        check('they start an inch from the left', abs(first['left'] - 72 * pt) < 3, first)
+        check('and an inch from the top', 72 * pt < first['top'] + 1 < 90 * pt, first)
+
+        page.keyboard.press('Enter')
+        page.evaluate("window.editor.run('set-direction', { value: 'rtl' })")
+        page.keyboard.insert_text('عقد تقديم خدمات')
+        second = ink()
+        check('an Arabic paragraph reaches the right margin', abs(second['right'] - (595 - 72) * pt) < 3, second)
+        page.keyboard.press('Control+a')
+        check('everything is picked', picked() == 'Hello world\nعقد تقديم خدمات', picked())
+        check('picked text has a colour behind it', ink()['blue'] > 1000, ink())
+        if SHOTS:
+            page.screenshot(path=f'{SHOTS}/picked.png')
+
+        # A click in the first line, then a click with shift further right: the letters between are picked.
+        box = page.locator('.ed-page[data-page="0"]').bounding_box()
+        line = box['y'] + first['top'] + 6
+        page.mouse.click(box['x'] + first['left'] + 1, line)
+        check('a click lets go of what was picked', picked() == '', picked())
+        page.keyboard.down('Shift')
+        page.mouse.click(box['x'] + first['right'] + 20, line)
+        page.keyboard.up('Shift')
+        check('a click with shift picks up to there', picked() == 'Hello world', picked())
+        page.mouse.move(box['x'] + first['left'] + 1, line)
+        page.mouse.down()
+        page.mouse.move(box['x'] + first['left'] + 40, line, steps=4)
+        page.mouse.up()
+        check('dragging picks', picked().startswith('Hel') and len(picked()) < 11, picked())
+
+        page.keyboard.press('Home')
+        page.keyboard.press('Shift+Control+ArrowRight')
+        check('a word is picked by keys', picked().strip() == 'Hello', picked())
+        before = ink()
+        page.click('button[data-int="1152"]')
+        bigger = ink()
+        check('a larger size is drawn larger', bigger['bottom'] > before['bottom'] + 5, (before, bigger))
+        page.keyboard.press('Control+z')
+        check('undo takes it back', abs(ink()['bottom'] - before['bottom']) < 1, ink())
+        page.keyboard.press('Control+y')
+        check('redo brings it again', abs(ink()['bottom'] - bigger['bottom']) < 1, ink())
+
+        # Copy and paste through the browser's own clipboard events.
+        page.keyboard.press('End')
+        page.keyboard.press('Shift+Home')
+        copied = page.evaluate("""() => {
+            const data = new DataTransfer();
+            const input = document.querySelector('.ed-input');
+            input.dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, cancelable: true }));
+            return data.getData('text/plain');
+        }""")
+        check('copying hands the picked text over', copied == 'Hello world', copied)
+        lines = '\n'.join(f'سطر رقم {n} في عقد طويل line {n}' for n in range(120))
+        page.keyboard.press('Control+End')
+        page.evaluate("""(text) => {
+            const data = new DataTransfer();
+            data.setData('text/plain', text);
+            const input = document.querySelector('.ed-input');
+            input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, cancelable: true }));
+        }""", lines)
+        page.wait_for_function('window.editor.state.complete')
+        pages = state()['pages']
+        check('a long paste makes more pages', pages >= 3, pages)
+        check('the caret is on the last page', state()['caret']['page'] == pages - 1, state())
+        shown = page.evaluate("[...document.querySelectorAll('.ed-page')].map((e) => Number(e.dataset.page))")
+        check('only the pages in the window are kept', len(shown) <= 3 and pages - 1 in shown, shown)
+        check('the window followed the caret', page.evaluate("document.getElementById('host').scrollTop") > 1000)
+        check('the last page has ink', ink(pages - 1)['count'] > 500)
+        if SHOTS:
+            page.screenshot(path=f'{SHOTS}/last.png')
+        page.keyboard.press('Control+Home')
+        page.wait_for_function("document.getElementById('host').scrollTop < 200")
+        check('back at the top the first page is shown', ink(0)['count'] > 500)
+        check('the page count is shown', str(pages) in page.inner_text('#status'), page.inner_text('#status'))
+        if SHOTS:
+            page.screenshot(path=f'{SHOTS}/top.png')
+        check('the browser reported no errors', not errors, errors)
+        browser.close()
+    print(f'web-test: {checks} checks passed in a browser')
+
+
+main()

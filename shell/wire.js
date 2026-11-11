@@ -1,0 +1,256 @@
+// What crosses to the engine and back: 32-bit little-endian words. A string or a run of bytes is its
+// length in bytes, the bytes, then zeros up to a whole word. See bindings/wasm/src/lib.rs.
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+export const MOTION = {
+    left: 0,
+    right: 1,
+    wordLeft: 2,
+    wordRight: 3,
+    lineStart: 4,
+    lineEnd: 5,
+    up: 6,
+    down: 7,
+    docStart: 8,
+    docEnd: 9,
+};
+
+export const DOC_CHANGED = 1;
+export const SELECTION_CHANGED = 2;
+export const PAGES_COMPLETE = 4;
+export const PAGES_GAVE_UP = 8;
+const NOWHERE = 0xffffffff;
+
+/** A request: a row of records, sent in one call. */
+export class Request {
+    constructor() {
+        this.words = [];
+    }
+
+    get empty() {
+        return this.words.length === 0;
+    }
+
+    word(value) {
+        this.words.push(value >>> 0);
+        return this;
+    }
+
+    bytes(bytes) {
+        this.word(bytes.length);
+        for (let at = 0; at < bytes.length; at += 4) {
+            const [a, b = 0, c = 0, d = 0] = bytes.subarray(at, at + 4);
+            this.word(a | (b << 8) | (c << 16) | (d << 24));
+        }
+        return this;
+    }
+
+    str(text) {
+        return this.bytes(encoder.encode(text));
+    }
+
+    /** `x` and `y` in 1/64 point from the sheet's top left corner. */
+    click(page, x, y, extend) {
+        return this.word(1).word(page).word(x).word(y).word(extend ? 1 : 0);
+    }
+
+    press(motion, extend) {
+        return this.word(2).word(motion).word(extend ? 1 : 0);
+    }
+
+    /** `args`: an object of strings, whole numbers, booleans and nulls. */
+    run(name, args = {}) {
+        const entries = Object.entries(args);
+        this.word(3).str(name).word(entries.length);
+        for (const [key, value] of entries) {
+            this.str(key);
+            if (value === null) {
+                this.word(0);
+            } else if (typeof value === 'boolean') {
+                this.word(1).word(value ? 1 : 0);
+            } else if (typeof value === 'number' || typeof value === 'bigint') {
+                const whole = BigInt.asUintN(64, BigInt(value));
+                this.word(2).word(Number(whole & 0xffffffffn)).word(Number(whole >> 32n));
+            } else {
+                this.word(3).str(String(value));
+            }
+        }
+        return this;
+    }
+
+    undo() {
+        return this.word(4);
+    }
+
+    redo() {
+        return this.word(5);
+    }
+
+    layout(pages) {
+        return this.word(6).word(pages);
+    }
+
+    /** Lengths in 1/64 point. */
+    sheet({ width, height, top, bottom, start, end, rtl }) {
+        return this.word(7).word(width).word(height).word(top).word(bottom).word(start).word(end).word(rtl ? 1 : 0);
+    }
+
+    /** `commits`: an array of byte arrays from the server. */
+    receive(commits) {
+        const inner = new Request();
+        for (const commit of commits) {
+            inner.bytes(commit);
+        }
+        return this.word(8).bytes(inner.encode());
+    }
+
+    encode() {
+        return new Uint8Array(new Uint32Array(this.words).buffer);
+    }
+}
+
+function words(bytes) {
+    return new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength >> 2);
+}
+
+/** The reply to a request. */
+export function reply(bytes) {
+    const all = words(bytes);
+    if (all[0] !== 0x52444445 || all[1] !== 1) {
+        throw new Error('the engine and the shell are of different versions');
+    }
+    const signed = new Int32Array(all.buffer, all.byteOffset, all.length);
+    const results = [];
+    let at = 10;
+    for (let n = 0; n < all[9]; n += 1) {
+        const code = all[at];
+        at += 1;
+        if (code === 3) {
+            const length = all[at];
+            const start = bytes.byteOffset + (at + 1) * 4;
+            const reason = decoder.decode(new Uint8Array(bytes.buffer, start, length));
+            results.push({ refused: reason });
+            at += 1 + Math.ceil(length / 4);
+        } else {
+            results.push({ selected: code === 1, changed: code === 2 });
+        }
+    }
+    return {
+        docChanged: (all[2] & DOC_CHANGED) !== 0,
+        selectionChanged: (all[2] & SELECTION_CHANGED) !== 0,
+        complete: (all[2] & PAGES_COMPLETE) !== 0,
+        gaveUp: (all[2] & PAGES_GAVE_UP) !== 0,
+        pages: all[3],
+        caret: all[4] === NOWHERE ? null : { page: all[4], x: signed[5], y: signed[6], width: signed[7], height: signed[8] },
+        results,
+    };
+}
+
+function hex(all, at) {
+    let text = '';
+    for (let word = 3; word >= 0; word -= 1) {
+        text += all[at + word].toString(16).padStart(8, '0');
+    }
+    return text;
+}
+
+function css(color) {
+    const [r, g, b, a] = [color >>> 24, (color >>> 16) & 255, (color >>> 8) & 255, color & 255];
+    return a === 255 ? `rgb(${r} ${g} ${b})` : `rgb(${r} ${g} ${b} / ${(a / 255).toFixed(3)})`;
+}
+
+/**
+ * A display list (crates/display/src/wire.rs). Glyph runs keep their glyphs as words in place:
+ * `id, x, y` each, read through `ids` and `at`.
+ */
+export function list(bytes) {
+    const all = words(bytes);
+    if (all[0] !== 0x4c444445 || all[1] !== 1) {
+        throw new Error('a page the shell cannot read');
+    }
+    const signed = new Int32Array(all.buffer, all.byteOffset, all.length);
+    const fonts = [];
+    let at = 4;
+    for (let n = 0; n < all[2]; n += 1) {
+        fonts.push({ key: hex(all, at), words: all.slice(at, at + 4) });
+        at += 4;
+    }
+    const items = [];
+    for (let n = 0; n < all[3]; n += 1) {
+        if (all[at] === 1) {
+            const count = all[at + 6];
+            items.push({
+                font: fonts[all[at + 1]],
+                size: signed[at + 2],
+                color: css(all[at + 3]),
+                x: signed[at + 4],
+                y: signed[at + 5],
+                count,
+                ids: all.subarray(at + 7, at + 7 + count * 3),
+                at: signed.subarray(at + 7, at + 7 + count * 3),
+            });
+            at += 7 + count * 3;
+        } else {
+            items.push({
+                fill: css(all[at + 5]),
+                x: signed[at + 1],
+                y: signed[at + 2],
+                width: signed[at + 3],
+                height: signed[at + 4],
+            });
+            at += 6;
+        }
+    }
+    return items;
+}
+
+/** The two lists of an overlay: under the page's content and over it. */
+export function overlay(bytes) {
+    const length = words(bytes)[0];
+    const padded = Math.ceil(length / 4) * 4;
+    const behind = bytes.subarray(4, 4 + length);
+    const front = bytes.subarray(8 + padded, 8 + padded + words(bytes.subarray(4 + padded))[0]);
+    return { behind: list(behind), front: list(front) };
+}
+
+/** Glyph shapes from the engine's reply, as paths in font units with y upwards. */
+export function outlines(bytes, ids, into) {
+    const all = words(bytes);
+    const numbers = new Float32Array(all.buffer, all.byteOffset, all.length);
+    let at = 1;
+    for (const id of ids) {
+        const end = at + 1 + all[at];
+        at += 1;
+        const path = new Path2D();
+        while (at < end) {
+            const kind = all[at];
+            if (kind === 0) {
+                path.moveTo(numbers[at + 1], numbers[at + 2]);
+                at += 3;
+            } else if (kind === 1) {
+                path.lineTo(numbers[at + 1], numbers[at + 2]);
+                at += 3;
+            } else if (kind === 2) {
+                path.quadraticCurveTo(numbers[at + 1], numbers[at + 2], numbers[at + 3], numbers[at + 4]);
+                at += 5;
+            } else if (kind === 3) {
+                path.bezierCurveTo(
+                    numbers[at + 1],
+                    numbers[at + 2],
+                    numbers[at + 3],
+                    numbers[at + 4],
+                    numbers[at + 5],
+                    numbers[at + 6],
+                );
+                at += 7;
+            } else {
+                path.closePath();
+                at += 1;
+            }
+        }
+        into.set(id, path);
+    }
+    return all[0];
+}

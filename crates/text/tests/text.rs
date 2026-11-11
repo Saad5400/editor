@@ -15,7 +15,9 @@
 use std::sync::{Arc, OnceLock};
 
 use ed_base::Au;
-use ed_text::{Affinity, Base, Break, Font, Line, LineEnd, Shaped, Span, Style, next_line, shape, solid};
+use ed_text::{
+    Affinity, Base, Break, Font, Line, LineEnd, Seg, Shaped, Span, Style, next_line, shape, solid,
+};
 use proptest::prelude::*;
 use unicode_bidi::{BidiInfo, Level};
 
@@ -406,4 +408,68 @@ fn shaping_of_a_fixed_text_has_not_changed() {
         }
     }
     assert_eq!(format!("{digest:032x}"), "c8ed2b4530cec9fa72baa74c1efcffef");
+}
+
+/// How many steps a glyph's outline has, and the box around every point it names.
+fn ink(font: &Font, glyph: u32) -> (usize, [f32; 4]) {
+    let mut bounds = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+    let outline = font.outline(glyph);
+    for seg in &outline {
+        for point in seg.numbers().chunks(2) {
+            let (x, y) = (point[0], point[1]);
+            bounds = [bounds[0].min(x), bounds[1].min(y), bounds[2].max(x), bounds[3].max(y)];
+        }
+    }
+    (outline.len(), bounds)
+}
+
+#[test]
+fn a_glyph_has_a_shape_to_draw_and_a_space_has_none() {
+    let (latin, arabic) = fonts();
+    let shaped = plain("l. ", Base::Ltr);
+    let ids: Vec<u32> = shaped.items[0].glyphs.iter().map(|glyph| glyph.id).collect();
+    assert_eq!(ids.len(), 3);
+    assert_eq!(latin.units_per_em(), 1024);
+    // An l stands on the baseline and is much taller than wide; a full stop is a small blot on it.
+    let (steps, [left, bottom, right, top]) = ink(latin, ids[0]);
+    assert!(steps > 4 && bottom.abs() < 20.0 && top > 600.0 && right - left < 400.0, "{steps} {top}");
+    let (_, [_, bottom, _, top]) = ink(latin, ids[1]);
+    assert!(bottom < 20.0 && top < 200.0 && top > bottom);
+    assert_eq!(latin.outline(ids[2]), []);
+    assert_eq!(latin.outline(u32::MAX), []);
+    for font in [latin, arabic] {
+        let outline = font.outline(ids[0]);
+        assert!(matches!(outline.first(), Some(Seg::Move(_))));
+        assert_eq!(outline.last(), Some(&Seg::Close));
+    }
+}
+
+/// The shapes of every glyph of both fonts, as one number: the same on every machine.
+#[test]
+fn glyph_shapes_are_the_same_everywhere() {
+    let mut sum = ed_base::Digest::new(0x51);
+    let mut count = 0_u64;
+    let (latin, arabic) = fonts();
+    for font in [latin, arabic] {
+        for glyph in 0..8000 {
+            for seg in font.outline(glyph) {
+                count += 1;
+                let kind: u8 = match seg {
+                    Seg::Move(_) => 0,
+                    Seg::Line(_) => 1,
+                    Seg::Quad(_) => 2,
+                    Seg::Cubic(_) => 3,
+                    Seg::Close => 4,
+                };
+                sum.bytes(&[kind]);
+                for number in seg.numbers() {
+                    sum.bytes(&number.to_bits().to_le_bytes());
+                }
+            }
+        }
+    }
+    assert_eq!(
+        (count, format!("{:032x}", sum.finish())),
+        (347_494, "317af7a602797790fa7baeffc74e42bf".to_owned())
+    );
 }

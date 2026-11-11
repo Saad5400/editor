@@ -87,3 +87,54 @@ impl Font {
         self.scale(self.gap, size)
     }
 }
+
+/// One step of a glyph's outline: the points it names, x then y, in font units with y upwards. A curve
+/// names its control points before its end.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Seg {
+    Move([f32; 2]),
+    Line([f32; 2]),
+    Quad([f32; 4]),
+    Cubic([f32; 6]),
+    Close,
+}
+
+impl Seg {
+    pub fn numbers(&self) -> &[f32] {
+        match self {
+            Self::Move(at) | Self::Line(at) => at,
+            Self::Quad(at) => at,
+            Self::Cubic(at) => at,
+            Self::Close => &[],
+        }
+    }
+}
+
+impl Font {
+    pub fn units_per_em(&self) -> u32 {
+        u32::try_from(self.units_per_em).unwrap_or(0)
+    }
+
+    /// The shape of a glyph, for whoever draws it. Empty for a glyph without ink or one the font does not
+    /// have.
+    pub fn outline(&self, glyph: u32) -> Vec<Seg> {
+        use harfrust::font::glyph::outline::{DrawMemory, DrawOptions, PathElement};
+        let mut path: Vec<PathElement> = Vec::new();
+        let drawn = self
+            .inner
+            .outline_glyphs()
+            .get(harfrust::GlyphId::new(glyph))
+            .map(|found| found.draw(&DrawOptions::new(), DrawMemory::Scratch, &mut path));
+        if !matches!(drawn, Some(Ok(_))) {
+            return Vec::new();
+        }
+        let seg = |element: &PathElement| match *element {
+            PathElement::MoveTo { x, y } => Seg::Move([x, y]),
+            PathElement::LineTo { x, y } => Seg::Line([x, y]),
+            PathElement::QuadTo { cx0, cy0, x, y } => Seg::Quad([cx0, cy0, x, y]),
+            PathElement::CurveTo { cx0, cy0, cx1, cy1, x, y } => Seg::Cubic([cx0, cy0, cx1, cy1, x, y]),
+            PathElement::Close => Seg::Close,
+        };
+        path.iter().map(seg).collect()
+    }
+}

@@ -1,0 +1,473 @@
+// The editor in a web page: pages drawn on canvases, the keyboard and the mouse handed to the engine.
+// The engine decides everything; this file draws what it says and tells it what the user did.
+
+import { MOTION, Request, list, outlines, overlay, reply } from './wire.js';
+
+const AU = 64;
+const GAP = 16;
+const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
+
+const A4 = { width: 595, height: 842, top: 72, bottom: 72, start: 72, end: 72, rtl: false };
+
+const STYLE = `
+.ed-host { position: relative; overflow: auto; background: #e8eaed; outline: none; }
+.ed-pages { position: relative; margin: 0 auto; }
+.ed-page { position: absolute; left: 0; background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 0.25); cursor: text; }
+.ed-page canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ed-front.ed-blink { animation: ed-blink 1.06s steps(1) infinite; }
+@keyframes ed-blink { 50% { visibility: hidden; } }
+.ed-input { position: absolute; width: 1px; height: 1em; padding: 0; border: 0; outline: none; opacity: 0;
+  resize: none; overflow: hidden; white-space: pre; pointer-events: none; }
+`;
+
+function styleOnce(doc) {
+    if (!doc.getElementById('ed-style')) {
+        const style = doc.createElement('style');
+        style.id = 'ed-style';
+        style.textContent = STYLE;
+        doc.head.append(style);
+    }
+}
+
+export class EditorView {
+    /**
+     * @param host an element with a height of its own; it becomes the scrolling window onto the pages.
+     * @param engine an `Engine` from the wasm package, opened on a document and given its fonts.
+     * @param options `sheet` in points, `zoom` (1 shows a point as 1/72 inch).
+     */
+    constructor(host, engine, options = {}) {
+        this.host = host;
+        this.engine = engine;
+        this.sheet = { ...A4, ...options.sheet };
+        this.scale = (96 / 72) * (options.zoom ?? 1);
+        this.fonts = new Map();
+        this.shown = new Map();
+        this.state = { pages: 0, caret: null, complete: false };
+        this.listeners = new Set();
+        this.dragging = false;
+        this.composing = false;
+
+        styleOnce(host.ownerDocument);
+        host.classList.add('ed-host');
+        this.pages = host.ownerDocument.createElement('div');
+        this.pages.className = 'ed-pages';
+        this.input = host.ownerDocument.createElement('textarea');
+        this.input.className = 'ed-input';
+        this.input.setAttribute('autocapitalize', 'off');
+        this.input.setAttribute('autocorrect', 'off');
+        this.input.setAttribute('spellcheck', 'false');
+        this.pages.append(this.input);
+        host.append(this.pages);
+
+        host.addEventListener('scroll', () => this.draw());
+        this.resizes = new ResizeObserver(() => this.draw());
+        this.resizes.observe(host);
+        this.pages.addEventListener('pointerdown', (event) => this.pointerDown(event));
+        this.pages.addEventListener('pointermove', (event) => this.pointerMove(event));
+        this.pages.addEventListener('pointerup', () => (this.dragging = false));
+        this.input.addEventListener('keydown', (event) => this.keyDown(event));
+        this.input.addEventListener('input', () => this.typed());
+        this.input.addEventListener('compositionstart', () => (this.composing = true));
+        this.input.addEventListener('compositionend', () => {
+            this.composing = false;
+            this.typed();
+        });
+        this.input.addEventListener('copy', (event) => this.copy(event, false));
+        this.input.addEventListener('cut', (event) => this.copy(event, true));
+        this.input.addEventListener('paste', (event) => this.paste(event));
+        this.input.addEventListener('focus', () => this.draw());
+        this.input.addEventListener('blur', () => this.draw());
+
+        const points = Object.fromEntries(
+            Object.entries(this.sheet).map(([key, value]) => [key, key === 'rtl' ? value : Math.round(value * AU)]),
+        );
+        this.send(new Request().sheet(points));
+    }
+
+    /** Called after every change with `{docChanged, selectionChanged, pages, caret, results}`. */
+    onChange(listener) {
+        this.listeners.add(listener);
+        return () => this.listeners.delete(listener);
+    }
+
+    focus() {
+        this.input.focus({ preventScroll: true });
+    }
+
+    /** Run a command of a plugin by its name. */
+    run(name, args = {}) {
+        return this.send(new Request().run(name, args), true).results[0];
+    }
+
+    undo() {
+        return this.send(new Request().undo(), true);
+    }
+
+    redo() {
+        return this.send(new Request().redo(), true);
+    }
+
+    /** Commits from the server, as byte arrays. */
+    receive(commits) {
+        return this.send(new Request().receive(commits));
+    }
+
+    /** Send a request built by the caller: several records in one call. */
+    send(request, follow = false) {
+        const answer = reply(this.engine.dispatch(request.encode()));
+        this.state = { pages: answer.pages, caret: answer.caret, complete: answer.complete };
+        this.size();
+        if (follow && answer.caret) {
+            this.reveal(answer.caret);
+        }
+        this.draw();
+        if (!answer.complete && !answer.gaveUp) {
+            this.later();
+        }
+        if (!request.empty) {
+            for (const listener of this.listeners) {
+                listener(answer);
+            }
+        }
+        return answer;
+    }
+
+    /** Make the pages not made yet, a few at a time, between the user's own doings. */
+    later() {
+        if (this.waiting) {
+            return;
+        }
+        this.waiting = setTimeout(() => {
+            this.waiting = null;
+            this.send(new Request().layout(8));
+        }, 0);
+    }
+
+    get pageWidth() {
+        return this.sheet.width * this.scale;
+    }
+
+    get pageHeight() {
+        return this.sheet.height * this.scale;
+    }
+
+    top(page) {
+        return GAP + page * (this.pageHeight + GAP);
+    }
+
+    /** Scroll so that the caret is in the window. */
+    reveal(caret) {
+        const k = this.scale / AU;
+        const top = this.top(caret.page) + caret.y * k;
+        const bottom = top + caret.height * k;
+        const margin = 24;
+        if (top - margin < this.host.scrollTop) {
+            this.host.scrollTop = Math.max(0, top - margin);
+        } else if (bottom + margin > this.host.scrollTop + this.host.clientHeight) {
+            this.host.scrollTop = bottom + margin - this.host.clientHeight;
+        }
+    }
+
+    /** Give the scrolled area the size of all the pages. */
+    size() {
+        this.pages.style.width = `${this.pageWidth}px`;
+        this.pages.style.height = `${this.top(this.state.pages)}px`;
+    }
+
+    /** Show the pages in the window, and only those. */
+    draw() {
+        const { pages } = this.state;
+        this.size();
+        const step = this.pageHeight + GAP;
+        const first = Math.max(0, Math.floor((this.host.scrollTop - GAP) / step));
+        const last = Math.min(pages - 1, Math.floor((this.host.scrollTop + this.host.clientHeight) / step));
+        for (const [page, entry] of this.shown) {
+            if (page < first || page > last) {
+                entry.element.remove();
+                this.shown.delete(page);
+            }
+        }
+        for (let page = first; page <= last; page += 1) {
+            this.drawPage(page);
+        }
+        this.placeInput();
+    }
+
+    entry(page) {
+        let entry = this.shown.get(page);
+        if (!entry) {
+            const doc = this.host.ownerDocument;
+            const element = doc.createElement('div');
+            element.className = 'ed-page';
+            element.dataset.page = String(page);
+            const main = doc.createElement('canvas');
+            const front = doc.createElement('canvas');
+            front.className = 'ed-front';
+            element.append(main, front);
+            this.pages.append(element);
+            entry = { element, main, front, drawn: '', digest: '', items: [] };
+            this.shown.set(page, entry);
+        }
+        entry.element.style.top = `${this.top(page)}px`;
+        entry.element.style.width = `${this.pageWidth}px`;
+        entry.element.style.height = `${this.pageHeight}px`;
+        return entry;
+    }
+
+    drawPage(page) {
+        const entry = this.entry(page);
+        const ratio = window.devicePixelRatio || 1;
+        const width = Math.round(this.pageWidth * ratio);
+        const height = Math.round(this.pageHeight * ratio);
+        const digest = signature(this.engine.digests(page, 1));
+        const marks = this.engine.overlay(page);
+        // Drawn again only when what the page shows, its marks or its size differ.
+        const stamp = `${width}x${height} ${digest} ${signature(marks)} ${this.focused}`;
+        if (entry.drawn === stamp) {
+            return;
+        }
+        entry.drawn = stamp;
+        if (entry.digest !== digest) {
+            entry.digest = digest;
+            entry.items = list(this.engine.page(page));
+        }
+        const { behind, front } = overlay(marks);
+        const { items } = entry;
+        for (const canvas of [entry.main, entry.front]) {
+            if (canvas.width !== width || canvas.height !== height) {
+                canvas.width = width;
+                canvas.height = height;
+            }
+        }
+        const k = (this.scale * ratio) / AU;
+        const main = entry.main.getContext('2d');
+        main.setTransform(1, 0, 0, 1, 0, 0);
+        main.fillStyle = '#fff';
+        main.fillRect(0, 0, width, height);
+        this.paint(main, behind, k);
+        this.paint(main, items, k);
+        const top = entry.front.getContext('2d');
+        top.setTransform(1, 0, 0, 1, 0, 0);
+        top.clearRect(0, 0, width, height);
+        if (this.focused) {
+            this.paint(top, front, k);
+        }
+        // Start the blink over, so that a caret that just moved is seen.
+        entry.front.classList.remove('ed-blink');
+        void entry.front.offsetWidth;
+        entry.front.classList.add('ed-blink');
+    }
+
+    get focused() {
+        return this.host.ownerDocument.activeElement === this.input;
+    }
+
+    /** `k`: canvas pixels per 1/64 point. */
+    paint(context, items, k) {
+        for (const item of items) {
+            context.fillStyle = item.fill ?? item.color;
+            if (item.fill) {
+                context.setTransform(k, 0, 0, k, 0, 0);
+                context.fillRect(item.x, item.y, item.width, item.height);
+                continue;
+            }
+            const font = this.font(item);
+            const size = (k * item.size) / font.unitsPerEm;
+            for (let n = 0; n < item.count; n += 1) {
+                const path = font.paths.get(item.ids[n * 3]);
+                const x = k * (item.x + item.at[n * 3 + 1]);
+                const y = k * (item.y + item.at[n * 3 + 2]);
+                context.setTransform(size, 0, 0, -size, x, y);
+                context.fill(path);
+            }
+        }
+    }
+
+    /** The shapes of a run's glyphs, asked of the engine once per glyph. */
+    font(item) {
+        let font = this.fonts.get(item.font.key);
+        if (!font) {
+            font = { unitsPerEm: 1000, paths: new Map() };
+            this.fonts.set(item.font.key, font);
+        }
+        const missing = new Set();
+        for (let n = 0; n < item.count; n += 1) {
+            if (!font.paths.has(item.ids[n * 3])) {
+                missing.add(item.ids[n * 3]);
+            }
+        }
+        if (missing.size > 0) {
+            const request = new Request();
+            item.font.words.forEach((word) => request.word(word));
+            missing.forEach((id) => request.word(id));
+            font.unitsPerEm = outlines(this.engine.outlines(request.encode()), missing, font.paths);
+        }
+        return font;
+    }
+
+    /** Keep the unseen text field at the caret: the browser opens keyboards and word lists beside it. */
+    placeInput() {
+        const { caret } = this.state;
+        if (!caret) {
+            return;
+        }
+        const k = this.scale / AU;
+        this.input.style.left = `${caret.x * k}px`;
+        this.input.style.top = `${this.top(caret.page) + caret.y * k}px`;
+        this.input.style.fontSize = `${caret.height * k}px`;
+    }
+
+    /** Where on which page a pointer is, in 1/64 point. */
+    place(event) {
+        const box = this.pages.getBoundingClientRect();
+        const y = event.clientY - box.top;
+        const step = this.pageHeight + GAP;
+        const page = Math.min(Math.max(Math.floor(y / step), 0), Math.max(this.state.pages - 1, 0));
+        const k = AU / this.scale;
+        return {
+            page,
+            x: Math.round((event.clientX - box.left) * k),
+            y: Math.round((y - this.top(page)) * k),
+        };
+    }
+
+    pointerDown(event) {
+        if (event.button !== 0) {
+            return;
+        }
+        event.preventDefault();
+        this.focus();
+        const { page, x, y } = this.place(event);
+        this.dragging = true;
+        this.pages.setPointerCapture(event.pointerId);
+        this.send(new Request().click(page, x, y, event.shiftKey));
+    }
+
+    pointerMove(event) {
+        if (!this.dragging) {
+            return;
+        }
+        const { page, x, y } = this.place(event);
+        this.send(new Request().click(page, x, y, true));
+    }
+
+    keyDown(event) {
+        if (this.composing || event.isComposing) {
+            return;
+        }
+        const request = this.key(event);
+        if (request) {
+            event.preventDefault();
+            this.send(request, true);
+        }
+    }
+
+    /** The request a key stands for, if it is one of the editor's. */
+    key(event) {
+        const request = new Request();
+        const extend = event.shiftKey;
+        const word = MAC ? event.altKey : event.ctrlKey;
+        const command = MAC ? event.metaKey : event.ctrlKey;
+        const move = (motion) => request.press(motion, extend);
+        switch (event.key) {
+            case 'ArrowLeft':
+                return move(MAC && event.metaKey ? MOTION.lineStart : word ? MOTION.wordLeft : MOTION.left);
+            case 'ArrowRight':
+                return move(MAC && event.metaKey ? MOTION.lineEnd : word ? MOTION.wordRight : MOTION.right);
+            case 'ArrowUp':
+                return move(MAC && event.metaKey ? MOTION.docStart : MOTION.up);
+            case 'ArrowDown':
+                return move(MAC && event.metaKey ? MOTION.docEnd : MOTION.down);
+            case 'Home':
+                return move(command ? MOTION.docStart : MOTION.lineStart);
+            case 'End':
+                return move(command ? MOTION.docEnd : MOTION.lineEnd);
+            case 'Backspace':
+                return request.run('delete-backward');
+            case 'Delete':
+                return request.run('delete-forward');
+            case 'Enter':
+                return request.run(event.shiftKey ? 'insert-line-break' : 'split-block');
+            default:
+        }
+        if (!command || event.altKey) {
+            return null;
+        }
+        switch (event.key.toLowerCase()) {
+            case 'a':
+                return request.press(MOTION.docStart, false).press(MOTION.docEnd, true);
+            case 'b':
+                return request.run('toggle-bold');
+            case 'i':
+                return request.run('toggle-italic');
+            case 'u':
+                return request.run('toggle-underline');
+            case 'z':
+                return event.shiftKey ? request.redo() : request.undo();
+            case 'y':
+                return request.redo();
+            default:
+                return null;
+        }
+    }
+
+    /** Text arrived in the unseen field: from a key, a word list or a finished composition. */
+    typed() {
+        if (this.composing) {
+            return;
+        }
+        const text = this.input.value;
+        this.input.value = '';
+        if (text) {
+            this.insert(text);
+        }
+    }
+
+    /** Put plain text at the caret; each line end starts a new block. */
+    insert(text) {
+        const request = new Request();
+        text.split(/\r\n|\r|\n/).forEach((line, index) => {
+            if (index > 0) {
+                request.run('split-block');
+            }
+            if (line) {
+                request.run('insert-text', { text: line });
+            }
+        });
+        return request.empty ? null : this.send(request, true);
+    }
+
+    copy(event, cut) {
+        const text = this.engine.picked_text();
+        if (!text) {
+            return;
+        }
+        event.preventDefault();
+        event.clipboardData.setData('text/plain', text);
+        if (cut) {
+            this.send(new Request().run('delete-backward'), true);
+        }
+    }
+
+    paste(event) {
+        event.preventDefault();
+        this.insert(event.clipboardData.getData('text/plain'));
+    }
+
+    /** Take the listeners off and the pages out of the host. */
+    destroy() {
+        clearTimeout(this.waiting);
+        this.resizes.disconnect();
+        this.pages.remove();
+        this.host.classList.remove('ed-host');
+    }
+}
+
+/** A cheap fingerprint of some bytes: enough to tell that a page must be drawn again. */
+function signature(bytes) {
+    let hash = 0x811c9dc5;
+    for (let at = 0; at < bytes.length; at += 1) {
+        hash = Math.imul(hash ^ bytes[at], 0x01000193);
+    }
+    return `${bytes.length}:${hash >>> 0}`;
+}

@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>المحرر</title>
+        <link rel="icon" href="data:," />
+        <style>
+            html,
+            body {
+                height: 100%;
+                margin: 0;
+                font-family: system-ui, sans-serif;
+            }
+            body {
+                display: flex;
+                flex-direction: column;
+            }
+            #bar {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 6px;
+                padding: 8px 12px;
+                border-bottom: 1px solid #d0d4d9;
+                background: #f6f7f8;
+            }
+            #bar button {
+                padding: 4px 10px;
+                border: 1px solid #c3c8ce;
+                border-radius: 6px;
+                background: #fff;
+                font: inherit;
+                cursor: pointer;
+            }
+            #status {
+                margin-inline-start: auto;
+                align-self: center;
+                color: #5b6470;
+                font-size: 13px;
+            }
+            #host {
+                flex: 1;
+                min-height: 0;
+            }
+        </style>
+    </head>
+    <body>
+        <div id="bar">
+            <button data-run="toggle-bold">خط عريض</button>
+            <button data-run="toggle-italic">خط مائل</button>
+            <button data-run="toggle-underline">خط تحت النص</button>
+            <button data-run="toggle-strike">خط يشطب النص</button>
+            <button data-run="set-size" data-int="1152">حجم ١٨</button>
+            <button data-run="set-size" data-int="768">حجم ١٢</button>
+            <button data-run="set-align" data-value="start">محاذاة لبداية السطر</button>
+            <button data-run="set-align" data-value="center">توسيط</button>
+            <button data-run="set-align" data-value="end">محاذاة لنهاية السطر</button>
+            <button data-run="set-direction" data-value="rtl">فقرة من اليمين</button>
+            <button data-run="set-direction" data-value="ltr">فقرة من اليسار</button>
+            <button id="undo">تراجع</button>
+            <button id="redo">إعادة</button>
+            <span id="status"></span>
+        </div>
+        <div id="host"></div>
+        <script type="module">
+            import init, { Engine } from './pkg/ed_clm_wasm.js';
+            import { EditorView } from './editor.js';
+
+            await init();
+            const engine = new Engine(7n, 1n, 0n, Engine.blank());
+            const fonts = [
+                ['amiri', '../fixtures/fonts/Amiri-Regular.ttf'],
+                ['crimson', '../fixtures/fonts/CrimsonText-Regular.ttf'],
+            ];
+            for (const [family, url] of fonts) {
+                const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
+                engine.add_font(family, false, false, bytes);
+                engine.fall_back_to(family);
+            }
+            const view = new EditorView(document.getElementById('host'), engine);
+            const status = document.getElementById('status');
+            view.onChange((change) => {
+                status.textContent = `عدد الصفحات: ${change.pages}`;
+            });
+            for (const button of document.querySelectorAll('#bar button')) {
+                // Keep the caret: a button must not take the keyboard away from the page.
+                button.addEventListener('mousedown', (event) => event.preventDefault());
+                button.addEventListener('click', () => {
+                    if (button.id === 'undo') {
+                        view.undo();
+                    } else if (button.id === 'redo') {
+                        view.redo();
+                    } else {
+                        const { run, value, int } = button.dataset;
+                        view.run(run, value ? { value } : int ? { value: Number(int) } : {});
+                    }
+                    view.focus();
+                });
+            }
+            view.focus();
+            window.editor = view;
+        </script>
+    </body>
+</html>

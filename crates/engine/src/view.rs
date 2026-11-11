@@ -221,7 +221,13 @@ impl View {
     /// Move the caret, or with `extend` the moving end of the selection. `false` if nothing moved.
     pub fn press(&mut self, motion: Motion, extend: bool) -> bool {
         let (Some(head), Some(kept)) = (self.head(), self.anchor()) else {
-            return false;
+            // Nothing is picked yet: only the ends of the document can be gone to.
+            let end = match motion {
+                Motion::DocStart => false,
+                Motion::DocEnd => true,
+                _ => return false,
+            };
+            return self.doc_edge(end).is_some_and(|at| self.select(at, false));
         };
         let goal = self.goal.take();
         let target = match motion {
@@ -252,6 +258,46 @@ impl View {
         };
         let moved = target != head || (!extend && self.order(head, kept).is_ne());
         self.select(target, extend) && moved
+    }
+
+    /// The page the caret is on and its box there, making pages until it is found.
+    pub fn caret_box(&mut self) -> Option<(usize, Rect)> {
+        let head = self.head()?;
+        let (page, at) = self.caret(head)?;
+        Some((page, Rect { width: CARET, ..at }))
+    }
+
+    /// The picked text as plain text, one line per block.
+    pub fn picked_text(&self) -> String {
+        let (Some(head), Some(kept)) = (self.head(), self.anchor()) else {
+            return String::new();
+        };
+        let doc = self.editor.view();
+        let (first, last) = if self.order(head, kept).is_le() { (head, kept) } else { (kept, head) };
+        let mut out = String::new();
+        let mut inside = false;
+        for node in text_nodes(doc) {
+            inside |= node == first.node;
+            if !inside {
+                continue;
+            }
+            if node != first.node {
+                out.push('\n');
+            }
+            let from = if node == first.node { first.offset } else { 0 };
+            let to = if node == last.node { last.offset } else { u64::MAX };
+            let mut at = 0_u64;
+            for c in doc.text(node).unwrap_or_default().chars() {
+                if at >= from && at < to {
+                    out.push(c);
+                }
+                at = at.saturating_add(c.len_utf16() as u64);
+            }
+            if node == last.node {
+                break;
+            }
+        }
+        out
     }
 
     /// The caret and the selection as they show on one page.

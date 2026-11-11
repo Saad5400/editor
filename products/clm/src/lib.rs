@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use ed_api::Plugin;
+use ed_api::base::{ActorId, ElemId};
+use ed_api::model::{Document, NodePos, Op, Shape};
+use ed_api::{Name, Plugin, kind_id};
 
 pub use ed_plugin_document as document;
 pub use ed_plugin_editing as editing;
@@ -11,4 +13,21 @@ pub use ed_plugin_paragraph as paragraph;
 
 pub fn plugins() -> Vec<Arc<dyn Plugin>> {
     vec![document::plugin(), paragraph::plugin(), marks::plugin(), editing::plugin()]
+}
+
+/// The actor whose ids an empty document is made of. No user is given this number.
+pub const FOUNDER: u64 = 1;
+
+/// A document with one empty paragraph. `None` never happens: the ids are small.
+pub fn blank() -> Option<Document> {
+    let founder = ActorId::new(FOUNDER);
+    let (root, first) = (ElemId::new(founder, 1).ok()?, ElemId::new(founder, 2).ok()?);
+    let doc = Document::new(root, kind_id(&Name::new(document::NODE)));
+    let op = Op::InsertNode {
+        id: first,
+        kind: kind_id(&Name::new(paragraph::NODE)),
+        shape: Shape::Inline,
+        pos: NodePos::FirstIn(root),
+    };
+    Some(doc.apply(&op).ok()?.0)
 }

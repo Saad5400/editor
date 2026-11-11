@@ -15,6 +15,7 @@ const LAYERS: &[(&str, &[&str], &[&str])] = &[
     ("ed-inline", &["ed-base", "ed-display", "ed-layout", "ed-model", "ed-text"], &[]),
     ("ed-api", &["ed-base", "ed-display", "ed-inline", "ed-layout", "ed-model"], &[]),
     ("ed-engine", &["ed-api", "ed-base", "ed-layout", "ed-model"], &[]),
+    ("ed-bind-wasm", &["ed-api", "ed-base", "ed-engine", "ed-layout", "ed-model", "ed-text"], &[]),
     ("ed-testkit", &["ed-api", "ed-base", "ed-layout", "ed-model"], &[]),
     ("ed-plugin-paragraph", &["ed-api"], &[]),
     ("ed-plugin-document", &["ed-api", "ed-plugin-paragraph"], &[]),
@@ -25,6 +26,7 @@ const LAYERS: &[(&str, &[&str], &[&str])] = &[
         &["ed-api", "ed-plugin-document", "ed-plugin-editing", "ed-plugin-marks", "ed-plugin-paragraph"],
         &[],
     ),
+    ("ed-clm-wasm", &["ed-bind-wasm", "ed-product-clm"], &["wasm-bindgen"]),
     ("xtask", &[], &["serde_json"]),
 ];
 
@@ -52,6 +54,10 @@ const CI_STEPS: &[&[&str]] = &[
         "ed-inline",
         "-p",
         "ed-product-clm",
+        "-p",
+        "ed-bind-wasm",
+        "-p",
+        "ed-clm-wasm",
         "--target",
         "wasm32-unknown-unknown",
     ],
@@ -63,7 +69,9 @@ fn main() -> ExitCode {
         "arch-check" => arch_check(),
         "ci" => ci(),
         "wasm-test" => wasm_test(),
-        _ => Err("usage: cargo xtask <arch-check|ci|wasm-test>".to_owned()),
+        "web" => web(),
+        "web-test" => web().and_then(|()| web_test()),
+        _ => Err("usage: cargo xtask <arch-check|ci|wasm-test|web|web-test>".to_owned()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -118,6 +126,29 @@ fn wasm_test() -> Result<(), String> {
     }
     println!("wasm-test: {ran} test programs passed inside wasm");
     Ok(())
+}
+
+fn run(program: &str, args: &[&str]) -> Result<(), String> {
+    println!("== {program} {}", args.join(" "));
+    let status =
+        Command::new(program).args(args).status().map_err(|e| format!("cannot run {program}: {e}"))?;
+    if status.success() { Ok(()) } else { Err(format!("failed: {program} {}", args.join(" "))) }
+}
+
+/// Build the contract editor for the browser into `shell/pkg`. Needs `rustup target add
+/// wasm32-unknown-unknown` and the `wasm-bindgen` tool of the version pinned in `Cargo.toml`.
+fn web() -> Result<(), String> {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
+    run(&cargo, &["build", "--release", "-p", "ed-clm-wasm", "--target", "wasm32-unknown-unknown"])?;
+    let dir = std::env::var("CARGO_TARGET_DIR").unwrap_or_else(|_| "target".to_owned());
+    let built = format!("{dir}/wasm32-unknown-unknown/release/ed_clm_wasm.wasm");
+    run("wasm-bindgen", &["--target", "web", "--out-dir", "shell/pkg", &built])
+}
+
+/// Drive the built editor in a real browser: type, click, pick, and look at what is drawn. Needs `uv`;
+/// it fetches Playwright, which needs its Chromium (`playwright install chromium`).
+fn web_test() -> Result<(), String> {
+    run("uv", &["run", "--with", "playwright", "python3", "tools/web/test.py"])
 }
 
 fn arch_check() -> Result<(), String> {

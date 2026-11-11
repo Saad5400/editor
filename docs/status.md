@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-11-11 (fourth pass). Stage numbers are those of the methodology.
+Updated 2026-11-11 (fifth pass). Stage numbers are those of the methodology.
 
 ## Stage 1 — core
 
@@ -48,7 +48,7 @@ versions, to the page limit and to the removal of two checks that could not fail
 
 | Part of study file 03 | State | Proved by |
 | --- | --- | --- |
-| §3.2 the stack | pinned: `harfrust` 0.15.0, `unicode-bidi` 0.3.18, `icu_segmenter` 2.4.0. Not yet: `skrifa` (outlines), `krilla` (PDF), `hypher` | a digest of a fixed text's glyphs and line ends |
+| §3.2 the stack | pinned: `harfrust` 0.15.0, `unicode-bidi` 0.3.18, `icu_segmenter` 2.4.0. Outlines are read through the font reader `harfrust` brings (`Font::outline`), so `skrifa` is not needed. Not yet: `krilla` (PDF), `hypher` | a digest of a fixed text's glyphs and line ends |
 | §3.3.1 paragraph preparation and the cluster table | built (ADR 0004): direction, script and font runs with fallback, shaping with context across cuts, clusters with break, space, unsafe-to-break and tatweel-safe marks. Missing: digit substitution, inline objects, language tags, reshaping only the dirty part | `crates/text/tests/text.rs`, 40,000 random texts per property |
 | §3.3.2 resumable line breaking | built: greedy, per-line room, hanging white space, forced breaks, fixed tab stops, cutting a long word. Missing: hyphenation, shrink, reshaping at a cut, tab stops from the paragraph | `lines_take_all_that_fits` |
 | §3.3.3 kashida | not built; the shaper's tatweel-safe mark is kept per cluster | — |
@@ -88,6 +88,27 @@ could not fail, which was removed.
 
 `tools/draw/draw.py` turns the bytes of a page into a picture; looked at once by eye for Arabic joining,
 the order of mixed text, alignment and the rules under and through text.
+
+## Stage 3 — the browser
+
+| Part | State | Proved by |
+| --- | --- | --- |
+| The bridge (study 06 §3.7; ADR 0006) | built: `ed-bind-wasm::Session` (requests as bytes: clicks, key moves, commands by name, undo, redo, more pages, a new sheet, commits from the server; replies with what changed, the page count and the caret; pages, marks and glyph shapes as bytes; an outbox for the server) and `products/clm/wasm-editor`, the one crate with `wasm-bindgen`. Missing: a new instance after a panic, generated TypeScript, permissions at open, the state a toolbar shows | `bindings/wasm/tests/session.rs` (13 tests), also inside 32-bit wasm |
+| Glyph shapes (study 03 §3.2) | built: `Font::outline`, in font units, through the font reader the shaper uses. Fonts with PostScript outlines are read by the same call but no test font has them | `a_glyph_has_a_shape_to_draw_and_a_space_has_none`, `glyph_shapes_are_the_same_everywhere` |
+| The shell (study 06 §3.7) | built: `shell/wire.js` and `shell/editor.js`: only the pages in the window are kept, each drawn on a canvas from glyph shapes, with a second canvas for the caret; keys, mouse with dragging, typed text through an unseen field at the caret, copy, cut, paste, undo and redo; pages not made yet are made a few at a time between the user's doings. Missing: text shown while being composed, touch handles, word picking by double click, zoom after start, the transport to the server | `cargo xtask web-test`: 24 checks in a real Chromium |
+
+Planted bugs in the bridge (`tools/mutants/bridge.py`, 56): 54 caught. The first round caught 36; the
+twenty that got through led to four new tests and sharper checks in five more (which of an overlay's two
+lists is which, every step of a glyph shape read to its exact length, pages other than the first, a
+snapshot of what is not confirmed yet, a user who comes back, text picked across blocks and over a sign
+of two units, arguments by name, a flag set to no, fonts that arrive late, a command that only changes
+what is picked). The two left cannot show with the two test fonts: a curve with two control points (only
+PostScript outlines have them) and a shape whose drawing fails half way.
+
+Measured in Chromium on this machine, 3,000 paragraphs on 273 pages, at two device pixels per pixel: a
+typed letter with the page drawn again takes about 3 ms; the first one after a jump to another part of
+the document about 60 ms; pasting all 3,000 paragraphs in one request takes 2 s before the first page
+shows.
 
 Invariants of §4 that hold under test today: 1, 2, 3, 5 (through the reference model), 6 (within one container), 8, 9, 10, 12, 13, 14, 17,
 18, 19, 20, 21, 22, 23, 24, 25 (two cases), 26, 28, 29 (insertion, deletion, split, join), 30, 31, 32, 33 (in the corrected form
