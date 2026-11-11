@@ -35,7 +35,7 @@ impl Cache {
 
     pub(crate) fn put(&mut self, node: NodeId, hash: u128, inline: Au, prepared: Arc<dyn Prepared>) {
         let entries = self.by_node.entry(node).or_default();
-        entries.retain(|e| e.hash == hash && e.inline != inline);
+        entries.retain(|e| e.hash == hash);
         if entries.len() >= KEPT {
             entries.remove(0);
         }

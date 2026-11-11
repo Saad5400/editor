@@ -45,7 +45,8 @@ fn main() -> ExitCode {
     let result = match task.as_str() {
         "arch-check" => arch_check(),
         "ci" => ci(),
-        _ => Err("usage: cargo xtask <arch-check|ci>".to_owned()),
+        "wasm-test" => wasm_test(),
+        _ => Err("usage: cargo xtask <arch-check|ci|wasm-test>".to_owned()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -70,6 +71,36 @@ fn ci() -> Result<(), String> {
     }
     println!("== arch-check");
     arch_check()
+}
+
+/// Build every test for 32-bit wasm and run it under Node: the same tests, the same expected values, on
+/// the kind of machine the browser is. Needs `rustup target add wasm32-wasip1` and `node`.
+fn wasm_test() -> Result<(), String> {
+    let build = ["test", "--workspace", "--exclude", "xtask", "--target", "wasm32-wasip1", "--no-run"];
+    let output = cargo()
+        .args(build)
+        .arg("--message-format=json")
+        .output()
+        .map_err(|e| format!("cannot run cargo: {e}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).into_owned());
+    }
+    let mut ran = 0usize;
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let Ok(message) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        let Some(file) = message.get("executable").and_then(|e| e.as_str()) else { continue };
+        println!("== {file}");
+        let status = Command::new("node")
+            .args(["--no-warnings", "tools/wasi/run.mjs", file, "--test-threads=1"])
+            .status()
+            .map_err(|e| format!("cannot run node: {e}"))?;
+        if !status.success() {
+            return Err(format!("failed inside wasm: {file}"));
+        }
+        ran = ran.saturating_add(1);
+    }
+    println!("wasm-test: {ran} test programs passed inside wasm");
+    Ok(())
 }
 
 fn arch_check() -> Result<(), String> {

@@ -34,7 +34,7 @@ Updated 2026-11-11 (fourth pass). Stage numbers are those of the methodology.
 | §3.4 caches | built: prepared results per node by content hash and width, the whole fragment of a node that fits. Missing: min/max cache, re-breaking only the lines an edit touched | `a_small_edit_lays_out_one_page_again` |
 | §3.5 page driver, restart, taking over old pages | built: `Paginator::update` and `run(budget)`; the restart page comes from how far each page looked; old pages are taken over at the first equal token after the change. Missing: carry (footnotes, floats, sections), idle slices driven by the shell | the random test: edits with half-finished layouts between them, compared page by page with a layout from nothing |
 | §3.6 where a page ends | built in one place (`flow::run`): keep with next, keep together, forced break, widows and orphans (in the toy text layout), no space above the first block. Missing: the one re-run with an early break inside a nested container | ten scripted tests |
-| §3.7 termination | built as rules: the first node on a page is placed whatever it says; a run that makes no progress ends | `a_box_taller_than_a_page_is_placed_and_layout_ends` |
+| §3.7 termination | built as rules: the first node on a page is placed whatever it says; a node that does not fit and does not say so is moved on; a layout that asks for more pages than the document has nodes and characters is cut off (`Paginator::gave_up`) | `a_box_taller_than_a_page_is_placed_and_layout_ends`, `a_layout_that_ignores_the_room_it_has_is_moved_to_the_next_page`, `a_layout_that_never_finishes_cannot_keep_the_pages_going` |
 | §3.8 page-number fields, §3.9 sections, headers, columns, §3.10 real tables, footnotes, floats, §3.11 real lines, §3.12 stored pagination record, §3.13 versioned policy in the document | not built; `Policy` exists as a value with a version | — |
 
 ## Stage 2 — text
@@ -46,7 +46,7 @@ Updated 2026-11-11 (fourth pass). Stage numbers are those of the methodology.
 | §3.3.2 resumable line breaking | built: greedy, per-line room, hanging white space, forced breaks, fixed tab stops, cutting a long word. Missing: hyphenation, shrink, reshaping at a cut, tab stops from the paragraph | `lines_take_all_that_fits` |
 | §3.3.3 kashida | not built; the shaper's tatweel-safe mark is kept per cluster | — |
 | §3.3.4 caret, selection, hit testing | built: caret place and click, both sides of an offset, inside ligatures. Missing: movement by keys, selection rectangles | `a_click_and_a_caret_agree` |
-| §3.4 determinism | whole-number measures by one rounding rule; fonts by digest. Missing: the same digest checked inside wasm | `shaping_of_a_fixed_text_has_not_changed` |
+| §3.4 determinism | whole-number measures by one rounding rule; fonts by digest; the same glyphs, places and line ends natively and in 32-bit wasm | `shaping_of_a_fixed_text_has_not_changed`, run both ways (`cargo xtask wasm-test`) |
 
 Not yet joined: no plugin feeds a document's text to `ed-text`; the layout tests still measure text by a
 made-up rule.
@@ -60,7 +60,8 @@ below), 34, and 7 on one platform.
 `Exec` (server-side commands), `MoveLine`, line attributes, stories and parts, the derived change set for
 layout, the per-character index of suggestions, node locks and the other capabilities (`comment_only`,
 `fill_only`, `text_only`), folded hashing for table cells, undo of purged content, undo as a plugin through
-the command pipeline, `cargo deny`, tests on 32-bit and inside wasm, mutation testing in CI.
+the command pipeline, `cargo deny`, mutation testing in CI. Every test also passes on 32-bit inside wasm
+(`cargo xtask wasm-test`, under Node; not yet part of `cargo xtask ci`).
 
 Inline atoms (an image or a variable inside a line) need no new model part: one object-replacement
 character carrying non-inheriting properties is addressable, deletable, lockable and suggestable like any
@@ -125,42 +126,13 @@ paragraphs.
   again where one was enough. The comparison now walks both trees from each end, skipping what they share
   and opening what they do not (`Seq::common_prefix`, `common_suffix`), and is checked against a plain
   comparison after every random edit. Found by a test that counts pages laid out after two edits.
-- **A node must hear how good the alternative is.** The study's protocol lets a node say "break before me"
-  or report the appeal of the break it ends with; the parent then compares. That is not enough for a
-  container: when its first child can only break badly, declining to start is right if the parent has a
-  good place to end the page, and wrong if the parent's only place is worse (a title that would be left
-  alone). `Paged::before` carries the parent's best alternative down, and every level picks the highest
-  appeal among inside, between its children, and declining. No second run is needed for that.
-
-- Invariant 17 holds only when the split anchor is `Before(next character)` and the insert anchor is
-  `After(previous character)`, which is the client rule in the probe. An insert anchored `Before(d)` against a
-  split anchored `Before(d)` is order-dependent; the study's table row 2′ says otherwise and was never run for
-  that pairing.
-- A merge record's `boundary` depends on commit order when text is typed at the start of the right block
-  concurrently. The visible result is the same; the stored record differs. Harmless under one server order.
-- Two replicas can hold the same content with different run fragmentation. Any state hash must hash per character
-  and ignore run boundaries and order keys. `Document::dump` does this for tests.
-
-- Undo found four things the study did not say:
-  - Moving a block back must target its exact previous sibling, deleted or not; "previous live sibling" puts it
-    on the wrong side of a deleted neighbour that is later restored. The live sibling is still what decides
-    whether the block is "still where we put it".
-  - Undo of a split must check that the block it was split from is still the previous live sibling, or the
-    merge lands in an unrelated block.
-  - Two changes to one attribute undone in a row: the second sees the first undo as the writer. The session
-    tracks which of its own writes restore an earlier one.
-  - A user edit must never reuse the id of a merged-away block; only undo and redo may. With reuse by users,
-    undo-all cannot be made exact.
-- Splitting a deleted block creates a live block holding the tail. This is the same in both commit orders. A
-  command that deletes a block must therefore also delete its characters by id.
-
-- Restoring a merged-cell region that would overlap a live one is refused, so undo of "unmerge" can fail when
-  someone merged overlapping cells in between. The study did not cover this.
-
-- An honest client can be refused: two people merging overlapping cells at once. The second merge is refused
-  and anything built on it fails with it. The shell must tell that user; the study's "no refusals for honest
-  clients" does not hold for regions.
-
+- **A container must not decide alone to move to the next page.** The first flow had a rule of its own: a
+  container whose first child can only break badly declines to start on this page. That is right when the
+  page has a good place to end before the container and wrong when it has none better: a title first on a
+  page was left alone and its boxed text sent on. The rule is gone. A flow reports the appeal of the place
+  it ends at, its parent compares that with its own places, and the best on the whole page wins; a version
+  that also told each node the parent's best alternative gave the same pages in every test and was taken
+  out again, as the planted bugs in it could not be caught.
 - **Purge cannot be a server-only step.** The study has the server purge at snapshot time while connected
   clients keep their tombstones. An edit that lands next to purged content (for example an insert at the start
   of a merged-away block) then comes out differently on the server and on those clients. Purge is now an entry

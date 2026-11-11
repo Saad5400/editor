@@ -18,8 +18,8 @@ use ed_api::{Args, Content, Name, NodeSpec, Plugin, RegisterError, Registry, kin
 use ed_base::{ActorId, ElemId};
 use ed_engine::{Editor, Ran, Replica};
 use ed_layout::{
-    Au, BlockLayout, Cx, Flow, Fragment, Geometry, Model, Outcome, Page, Paginator, Policy, Prepared, Size,
-    Space, Stats, Token,
+    Appeal, Au, BlockLayout, Cx, Flow, Fragment, Geometry, Model, Outcome, Page, Paginator, Policy, Prepared,
+    Rest, Size, Space, Stats, Token,
 };
 use ed_model::{AllowAll, AttrValue, Body, Document, Node, NodeId, NodePos, Op, Shape};
 use ed_testkit::layout::{LinePiece, Stamp, break_lines};
@@ -781,6 +781,67 @@ impl BlockLayout for Rude {
         };
         Outcome::Placed { fragment: Arc::new(fragment), rest: None }
     }
+}
+
+/// A layout that never finishes: every page gets a little more of it and a promise of the rest.
+struct Endless;
+
+impl BlockLayout for Endless {
+    fn prepare(&self, _: &Arc<Node>, _: Au, _: &mut Cx<'_>) -> Arc<dyn Prepared> {
+        Arc::new(Tall)
+    }
+
+    fn fragment(
+        &self,
+        node: &Arc<Node>,
+        _: &dyn Prepared,
+        space: &Space,
+        at: Option<&Token>,
+        _: &mut Cx<'_>,
+    ) -> Outcome {
+        let fragment = Fragment {
+            node: node.id(),
+            size: Size { inline: space.inline, block: Au::points(10) },
+            children: Vec::new(),
+            payload: None,
+            continues: at.is_some(),
+            more: true,
+        };
+        // Two tokens taking turns, so that no page starts where the one before it did.
+        let turn = at.map_or(0, |token| token.cursor + 1) % 2;
+        let rest = Rest { token: Token::new(node.id(), None, turn, Vec::new()), appeal: Appeal::Perfect };
+        Outcome::Placed { fragment: Arc::new(fragment), rest: Some(rest) }
+    }
+}
+
+#[test]
+fn a_layout_that_never_finishes_cannot_keep_the_pages_going() {
+    let endless = Name::new("endless.thing");
+    let name = endless.clone();
+    let names = Names::new(28);
+    let flow = names.flow.clone();
+    let extra = Toy::plugin(&Name::new("endless"), &[&names.base], &[], move |r| {
+        r.node(NodeSpec { name: name.clone(), content: Content::Leaf, groups: vec![flow.clone()] })?;
+        r.layout(&name, Model::Block(Arc::new(Endless)))
+    });
+    let mut world = World::with(28, sheet(300, 200), vec![extra]);
+    world.write(&["a", "b"]);
+    let first = text_blocks(world.doc())[0];
+    let op = Op::InsertNode {
+        id: id(77, 1),
+        kind: kind_id(&endless),
+        shape: Shape::Leaf,
+        pos: NodePos::After(first),
+    };
+    let (doc, _) = world.doc().apply(&op).unwrap();
+    let mut pages = Paginator::new(Arc::clone(world.registry.layouts()), Policy::default(), sheet(300, 200));
+    pages.update(&doc);
+    assert!(pages.run(usize::MAX), "layout ends");
+    assert!(pages.gave_up());
+    assert!(pages.pages().len() < 100, "{} pages for a document of three small blocks", pages.pages().len());
+    // A sound document is never cut off.
+    world.settle();
+    assert!(!world.pages.gave_up());
 }
 
 #[test]

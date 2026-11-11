@@ -1,0 +1,42 @@
+"""Plant each bug in turn, run the tests, report which were caught.
+
+Usage: python3 tools/mutants/run.py tools/mutants/<part>.py
+Run it on a copy of the tree (MUT_ROOT=/path/to/copy): a bug is planted by editing a source file in place.
+A test run that does not end within MUT_LIMIT seconds (240) counts as caught.
+The lists are kept in step with the code by hand: a bug whose place in the code is gone is reported as SKIP."""
+import subprocess, sys, os, signal
+ROOT=os.environ.get('MUT_ROOT', os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+LIMIT=int(os.environ.get('MUT_LIMIT','240'))
+spec={}
+exec(open(sys.argv[1]).read(), spec)
+env=dict(os.environ, PATH=os.path.expanduser('~/.cargo/bin')+':'+os.environ['PATH'])
+def stop(*_):
+    raise KeyboardInterrupt
+signal.signal(signal.SIGTERM, stop)
+# MUT_PART="a:b" runs only that slice of the list, for running a long list in pieces side by side.
+first, _, last = os.environ.get('MUT_PART', ':').partition(':')
+chosen = spec['MUTANTS'][int(first or 0):int(last) if last else None]
+caught=0
+for name, path, old, new in chosen:
+    full=os.path.join(ROOT,path); src=open(full).read()
+    if src.count(old)!=1:
+        print(f'SKIP  {name}: anchor found {src.count(old)} times', flush=True); continue
+    open(full,'w').write(src.replace(old,new))
+    hung=False
+    try:
+        p=subprocess.Popen(spec['CMD'],shell=True,cwd=ROOT,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,start_new_session=True)
+        try:
+            out,_=p.communicate(timeout=LIMIT)
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid, signal.SIGKILL); out,_=p.communicate(); hung=True
+    finally:
+        open(full,'w').write(src)
+    if hung:
+        caught+=1; print(f'caught   {name} (the tests never ended)', flush=True)
+    elif 'error[' in out or 'could not compile' in out:
+        print(f'BUILD {name}', flush=True); print(out[-600:], flush=True)
+    elif p.returncode!=0:
+        caught+=1; print(f'caught   {name}', flush=True)
+    else:
+        print(f'SURVIVED {name}', flush=True)
+print(f'{caught}/{len(chosen)} caught', flush=True)

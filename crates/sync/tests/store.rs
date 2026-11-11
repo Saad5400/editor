@@ -276,6 +276,8 @@ proptest! {
     }
 }
 
+// The server's store is not run inside wasm; there is no disk there to test it on.
+#[cfg(not(target_family = "wasm"))]
 #[test]
 fn a_directory_on_disk_holds_the_log() {
     let dir = std::env::temp_dir().join(format!("ed-store-test-{}", std::process::id()));

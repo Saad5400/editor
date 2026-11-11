@@ -33,7 +33,8 @@ compiled-in plugin crate. It will replace the Tiptap editor in CLM.
 | `crates/sync` | `ed-sync` | sequencer: orders transactions into a log, records refusals, attaches state hashes, repairs commits; durable store, checkpoints, saved versions |
 | `crates/engine` | `ed-engine` | replica: confirmed state, pending transactions, view, echo rule, reset; session: ids, undo and redo, suggestion mode; editor: runs plugin commands |
 | `tools/testkit` | `ed-testkit` | toy plugins whose every name comes from a seed |
-| `tools/xtask` | `xtask` | `arch-check`, `ci` |
+| `tools/xtask` | `xtask` | `arch-check`, `ci`, `wasm-test` (every test again inside 32-bit wasm under Node; `tools/wasi/run.mjs`) |
+| `fixtures/fonts` | — | two openly licensed fonts the text tests and their digest are tied to |
 
 ## Status
 

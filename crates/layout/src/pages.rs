@@ -76,6 +76,7 @@ pub struct Paginator {
     pages: Vec<Page>,
     tail: Option<Tail>,
     done: bool,
+    gave_up: bool,
     stats: Stats,
 }
 
@@ -99,6 +100,7 @@ impl Paginator {
             pages: Vec::new(),
             tail: None,
             done: false,
+            gave_up: false,
             stats: Stats::default(),
         }
     }
@@ -110,6 +112,12 @@ impl Paginator {
 
     pub fn is_complete(&self) -> bool {
         self.done
+    }
+
+    /// Layout was ended because a node's layout kept asking for more pages than the document can fill.
+    /// The pages made are kept; what a broken layout would have added is missing.
+    pub fn gave_up(&self) -> bool {
+        self.gave_up
     }
 
     /// Work done since the paginator was made.
@@ -142,6 +150,7 @@ impl Paginator {
         self.pages.clear();
         self.tail = None;
         self.done = false;
+        self.gave_up = false;
     }
 
     /// Take a new version of the document. Pages that cannot have changed stay; call [`Paginator::run`]
@@ -171,6 +180,7 @@ impl Paginator {
             None => {}
         }
         self.done = false;
+        self.gave_up = false;
     }
 
     /// Make up to `budget` more pages. `true` once every page is made.
@@ -197,7 +207,17 @@ impl Paginator {
                 break;
             }
             let page = self.page(&doc, token_in);
-            let stuck = page.token_out.is_some() && page.token_out == page.token_in;
+            // Every page takes at least one node or one character with it, so a document cannot fill more
+            // pages than it has of those. A layout that goes on regardless is cut off.
+            let content = doc.root().summary();
+            let most = content
+                .visible_nodes
+                .saturating_add(content.visible_chars)
+                .saturating_mul(2)
+                .saturating_add(16);
+            let made = u64::try_from(self.pages.len()).unwrap_or(u64::MAX);
+            let stuck = page.token_out.is_some() && (page.token_out == page.token_in || made >= most);
+            self.gave_up |= stuck;
             let last = page.token_out.is_none() || stuck;
             self.pages.push(page);
             budget = budget.saturating_sub(1);
@@ -257,7 +277,7 @@ impl Paginator {
         let body = self.geometry.body();
         let space = Space {
             inline: body.inline,
-            page: Some(Paged { full: body.block, left: body.block, before: None }),
+            page: Some(Paged { full: body.block, left: body.block, at_start: true }),
         };
         let first = match &token_in {
             None => Some(1),

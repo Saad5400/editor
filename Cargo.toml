@@ -22,7 +22,7 @@ blake3 = { version = "1", default-features = false }
 harfrust = "=0.15.0"
 icu_segmenter = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
 unicode-bidi = { version = "=0.3.18", default-features = false, features = ["hardcoded-data"] }
-proptest = "1"
+proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
 serde_json = "1"
 
 [workspace.lints.rust]

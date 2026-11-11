@@ -96,8 +96,9 @@ pub(crate) fn run(
     // The best place seen so far to end the page between two children; among equals, the latest.
     let mut best: Option<Cut> = None;
     let mut previous: Option<(NodeId, Au, bool)> = None;
-    // Placing nothing here and ending the page before this node is the parent's to allow.
-    let refuse = page.before.filter(|_| resume.is_none());
+    // Placing nothing here and ending the page before this node is possible unless the node is the first
+    // thing on the page.
+    let may_refuse = !page.at_start && resume.is_none();
     for child in children.iter_from(first) {
         let child = child.node();
         if !child.is_live() {
@@ -127,19 +128,17 @@ pub(crate) fn run(
             if best.is_none_or(|known| appeal >= known.appeal) {
                 best = Some(cut);
             }
-        } else if rules.keep.break_before && refuse.is_some() {
+        } else if rules.keep.break_before && may_refuse {
             return Outcome::BreakBefore;
         }
-        // What ending the page before this child would be worth: the best of this node's own places and
-        // of not starting this node at all. `None` if the child is the first thing on the page.
-        let elsewhere = best.map(|cut| cut.appeal).max(refuse);
+        let at_start = page.at_start && run.placed.is_empty();
         let left = page.left.minus(run.block).minus(gap);
-        let within = Paged { full: page.full, left, before: elsewhere };
-        let child_space = Space { inline: inner_inline, page: Some(within) };
+        let child_space =
+            Space { inline: inner_inline, page: Some(Paged { full: page.full, left, at_start }) };
         let mut outcome = cx.node(child, &child_space, child_resume, child_ordinal);
         if let Outcome::Placed { fragment, rest: None } = &outcome
             && fragment.size.block > left
-            && elsewhere.is_some()
+            && !at_start
         {
             // A node that does not fit and did not say so is moved to the next page.
             outcome = Outcome::BreakBefore;
@@ -158,22 +157,22 @@ pub(crate) fn run(
             }
             Outcome::BreakBefore => None,
         };
-        // The page ends here. Of the places it can end, take the best; among equals, the latest: inside
-        // the child, then between two children, then before this node.
+        // The page ends here: inside the child, or at the best place between two children if that is
+        // better. The parent weighs the answer against its own places in the same way, so the best place
+        // on the whole page wins, and among equals the latest.
         let own = best.map(|cut| cut.appeal);
         if let (Some(appeal), Outcome::Placed { fragment, rest: Some(rest) }) = (inside, outcome)
             && own.is_none_or(|own| appeal >= own)
-            && refuse.is_none_or(|refuse| appeal >= refuse)
         {
             run.push(gap, spec.start, fragment);
             let after = previous.map(|(id, ..)| id).or(resume.and_then(|token| token.after));
             let token = Token::new(node.id(), after, 0, vec![Part::At(rest.token)]);
             return Outcome::Placed { fragment: run.fragment(true), rest: Some(Rest { token, appeal }) };
         }
-        match (best, refuse) {
-            (Some(cut), refuse) if refuse.is_none_or(|refuse| cut.appeal >= refuse) => return run.cut(cut),
-            (_, Some(_)) => return Outcome::BreakBefore,
-            _ => {}
+        match best {
+            Some(cut) => return run.cut(cut),
+            None if may_refuse => return Outcome::BreakBefore,
+            None => {}
         }
         // The first thing on a page must be placed, whatever it says.
         let whole = Space { inline: inner_inline, page: None };
