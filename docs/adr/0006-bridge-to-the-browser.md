@@ -47,6 +47,12 @@ Status: accepted, 2026-11-11. Source: `editor-study/study/06-rust-architecture.m
     the shell sets is for what a document does not say. Every reply carries the sheet's width and
     height, so the shell sizes its pages by what the engine says. Whatever is stored, the sheet read has
     half an inch of room for text across and down.
+13. Letters typed one after another are one undo step. A command says what kind of step its change is
+    and whether it goes on from the step before (`Tx::step`); the editor lets it when that step was of
+    the same kind and nothing came between: no move of the caret, no other command, no undo, and no
+    pause, which the shell reports when a second has passed since the last key. Erasing backwards goes
+    with erasing backwards, forwards with forwards; a new block, a line break and a tab stand alone;
+    what another user writes in between is not part of the step.
 
 ## Enforced by
 
@@ -61,6 +67,7 @@ Status: accepted, 2026-11-11. Source: `editor-study/study/06-rust-architecture.m
 | 10 | the same tests read the look back; `the_look_of_picked_text_is_what_all_of_it_shares` |
 | 11 | `a_second_click_picks_the_word_and_a_third_the_block`, the page keys in `a_new_sheet_makes_the_pages_again_and_pages_are_made_in_steps` |
 | 12 | `the_document_says_what_sheet_it_is_written_on`, `a_sheet_that_makes_no_sense_is_read_as_one_with_room_on_it`, `the_sheet_a_document_asks_for_is_the_sheet_it_is_shown_on`; the random test sets sheets too |
+| 13 | `letters_typed_one_after_another_are_undone_together`, `what_another_user_writes_between_two_letters_is_not_undone_with_them` |
 | 7 | `cargo xtask web-test`: the built editor in a real browser, typed into, clicked, dragged over, pasted into and scrolled, with the ink on the canvas measured (`tools/web/test.py`) |
 
 ## Deviations from the study, recorded

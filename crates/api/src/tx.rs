@@ -234,6 +234,7 @@ pub struct Tx<'a> {
     at_commit: bool,
     carried: Vec<PropChange>,
     carry: Option<Vec<PropChange>>,
+    step: Option<(&'static str, bool)>,
 }
 
 /// What a finished transaction leaves for the engine.
@@ -246,6 +247,9 @@ pub struct Built {
     pub touched: Touched,
     /// What the caret carries from now on, if the command said.
     pub carry: Option<Vec<PropChange>>,
+    /// The kind of undo step the command said its change is, and whether it goes on from the step
+    /// before when that is of the same kind.
+    pub step: Option<(&'static str, bool)>,
 }
 
 /// Every node that holds text and is shown, in reading order.
@@ -318,6 +322,7 @@ impl<'a> Tx<'a> {
             at_commit: false,
             carried: Vec::new(),
             carry: None,
+            step: None,
         }
     }
 
@@ -353,7 +358,15 @@ impl<'a> Tx<'a> {
             selection: self.selection,
             touched: self.touched,
             carry: self.carry,
+            step: self.step,
         }
+    }
+
+    /// Say that this change is a step of a kind that the next change of the same kind may be undone
+    /// together with: one letter typed after another. With `on`, it is itself undone together with the
+    /// step before it, if that was of this kind and nothing has come between. The engine decides.
+    pub fn step(&mut self, kind: &'static str, on: bool) {
+        self.step = Some((kind, on));
     }
 
     /// Start with what the caret carries: changes to the look of the next text typed, made while

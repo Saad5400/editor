@@ -30,6 +30,8 @@ pub struct Editor {
     /// Changes to the look of the next text typed, made while nothing was picked.
     carried: Vec<PropChange>,
     suggesting: Option<SuggestionId>,
+    /// The kind of the last undo step, while a change of the same kind may still go on from it.
+    step: Option<&'static str>,
     states: Vec<Arc<dyn PluginState>>,
 }
 
@@ -45,7 +47,7 @@ impl Editor {
     pub fn new(registry: Arc<Registry>, replica: Replica, first_counter: u64) -> Self {
         let states = registry.states().map(|(_, init)| init(replica.view())).collect();
         let session = Session::new(replica, first_counter);
-        Self { registry, session, selection: None, carried: Vec::new(), suggesting: None, states }
+        Self { registry, session, selection: None, carried: Vec::new(), suggesting: None, step: None, states }
     }
 
     pub fn registry(&self) -> &Registry {
@@ -69,8 +71,14 @@ impl Editor {
     pub fn select(&mut self, selection: Option<Selection>) {
         if selection != self.selection {
             self.carried.clear();
+            self.step = None;
         }
         self.selection = selection;
+    }
+
+    /// From now on a change starts an undo step of its own, whatever came before: the user paused.
+    pub fn break_step(&mut self) {
+        self.step = None;
     }
 
     /// What the caret carries: changes to the look of the next text typed.
@@ -163,12 +171,24 @@ impl Editor {
             let picked = built.selection != self.selection;
             let carry = built.carry.unwrap_or_else(|| if picked { Vec::new() } else { self.carried.clone() });
             let moved = picked || carry != self.carried;
+            if picked {
+                self.step = None;
+            }
             self.selection = built.selection;
             self.carried = carry;
             return Ok(if moved { Ran::Selected } else { Ran::NotApplicable });
         }
         let before = self.view().clone();
-        let txn = self.session.edit(built.ops).map_err(|(fail, _)| CommandError::Fail(fail))?;
+        // One letter after another is one step: a change goes on from the step before it when both
+        // are of one kind and nothing came between.
+        let (kind, on) = built.step.map_or((None, false), |(kind, on)| (Some(kind), on));
+        let made = if on && kind == self.step {
+            self.session.edit_on(built.ops)
+        } else {
+            self.session.edit(built.ops)
+        };
+        let txn = made.map_err(|(fail, _)| CommandError::Fail(fail))?;
+        self.step = kind;
         self.session.advance_to(built.counter);
         self.selection = built.selection;
         self.carried = built.carry.unwrap_or_default();
@@ -196,6 +216,7 @@ impl Editor {
         let before = self.view().clone();
         let txn = self.session.undo()?;
         self.carried.clear();
+        self.step = None;
         self.changed(&before, Some(&txn.ops), Origin::Undo);
         Some(txn)
     }
@@ -204,6 +225,7 @@ impl Editor {
         let before = self.view().clone();
         let txn = self.session.redo()?;
         self.carried.clear();
+        self.step = None;
         self.changed(&before, Some(&txn.ops), Origin::Redo);
         Some(txn)
     }

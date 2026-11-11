@@ -104,10 +104,15 @@ fn typable(text: &str) -> bool {
     !text.is_empty() && text.chars().all(|c| !c.is_control() || c == '\t' || c == '\n')
 }
 
-fn insert(tx: &mut Tx<'_>, text: &str) -> Result<Applied, CommandError> {
+/// Put text at the caret, in place of what is picked. With `typed`, letters typed one after another
+/// are undone together.
+fn insert(tx: &mut Tx<'_>, text: &str, typed: bool) -> Result<Applied, CommandError> {
     let Some((node, at)) = erase_selection(tx)? else {
         return Ok(Applied::NotApplicable);
     };
+    if typed {
+        tx.step("type", true);
+    }
     let props = match tx.carried() {
         [] => TextProps::Inherit,
         carried => TextProps::Set(tx.doc().inherited_at(node, at).unwrap_or_default().with(carried)),
@@ -152,6 +157,7 @@ fn delete_backward(tx: &mut Tx<'_>) -> Result<Applied, CommandError> {
         let start = at.saturating_sub(step_back(&text, here));
         tx.delete_text(node, start, at)?;
         tx.place_caret(node, start)?;
+        tx.step("erase-back", true);
         return Ok(Applied::Yes);
     }
     // At the start of a block: join it to the block of text before it.
@@ -178,6 +184,7 @@ fn delete_forward(tx: &mut Tx<'_>) -> Result<Applied, CommandError> {
     if let Some(here) = byte(&text, at).filter(|here| *here < text.len()) {
         tx.delete_text(node, at, at.saturating_add(step_forward(&text, here)))?;
         tx.place_caret(node, at)?;
+        tx.step("erase-on", true);
         return Ok(Applied::Yes);
     }
     // At the end of a block: join the block of text after it to it.
@@ -226,10 +233,10 @@ impl Plugin for Editing {
             if !typable(text) {
                 return Err(CommandError::BadArg(Arc::from("text")));
             }
-            insert(tx, text)
+            insert(tx, text, true)
         })?;
-        r.command(&Name::new(INSERT_LINE_BREAK), |tx, _| insert(tx, "\n"))?;
-        r.command(&Name::new(TAB), |tx, _| insert(tx, "\t"))?;
+        r.command(&Name::new(INSERT_LINE_BREAK), |tx, _| insert(tx, "\n", false))?;
+        r.command(&Name::new(TAB), |tx, _| insert(tx, "\t", false))?;
         r.command(&Name::new(BACK_TAB), |_, _| Ok(Applied::NotApplicable))?;
         r.command(&Name::new(DELETE_BACKWARD), |tx, _| delete_backward(tx))?;
         r.command(&Name::new(DELETE_FORWARD), |tx, _| delete_forward(tx))?;

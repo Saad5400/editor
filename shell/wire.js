@@ -89,6 +89,11 @@ export class Request {
         return this;
     }
 
+    /** The user paused: what is typed next is an undo step of its own. */
+    pause() {
+        return this.word(10);
+    }
+
     undo() {
         return this.word(4);
     }

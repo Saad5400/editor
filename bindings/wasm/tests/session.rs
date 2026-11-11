@@ -878,3 +878,84 @@ fn the_sheet_a_document_asks_for_is_the_sheet_it_is_shown_on() {
     assert_eq!(send(&mut copy, Request::default()).sheet, (Au::points(300).0, a4.1));
     assert_eq!(send(&mut session, Request::default().word(4)).sheet, (Au::points(400).0, Au::points(500).0));
 }
+
+#[test]
+fn letters_typed_one_after_another_are_undone_together() {
+    let mut session = open(7);
+    let undo = |session: &mut Session| {
+        send(session, Request::default().word(4));
+        texts(session).join("|")
+    };
+    // Each letter is a request of its own, as keys are.
+    for letter in ["o", "n", "e", " ", "t", "w", "o"] {
+        send(&mut session, Request::default().typed(letter));
+    }
+    assert_eq!(undo(&mut session), "");
+    assert_eq!(send(&mut session, Request::default().word(5)).results, [Ok(2)]);
+    assert_eq!(texts(&session), ["one two"], "and done again together");
+    // A pause, a move of the caret, another kind of change and an undo each end the run.
+    send(&mut session, Request::default().typed("a").word(10).typed("b"));
+    assert_eq!(undo(&mut session), "one twoa", "after a pause");
+    send(&mut session, Request::default().typed("b").press(LEFT, false).press(RIGHT, false).typed("c"));
+    assert_eq!(undo(&mut session), "one twoab", "after the caret moved");
+    send(&mut session, Request::default().typed("c").run(editing::SPLIT_BLOCK, &[]).typed("d").typed("e"));
+    assert_eq!(undo(&mut session), "one twoabc|", "the new block is a step of its own");
+    assert_eq!(undo(&mut session), "one twoabc");
+    send(&mut session, Request::default().typed("d"));
+    assert_eq!(undo(&mut session), "one twoabc", "typing after an undo starts again");
+    assert_eq!(undo(&mut session), "one twoab");
+    // Erasing goes together with erasing the same way, not with typing; a line break and a tab stand
+    // alone.
+    let back = || Request::default().run(editing::DELETE_BACKWARD, &[]);
+    send(&mut session, back());
+    send(&mut session, back());
+    send(&mut session, Request::default().typed("x").typed("y"));
+    assert_eq!(texts(&session), ["one twoxy"]);
+    assert_eq!(undo(&mut session), "one two");
+    assert_eq!(undo(&mut session), "one twoab");
+    let forward = Request::default().press(DOC_START, false).run(editing::DELETE_FORWARD, &[]);
+    send(&mut session, forward.run(editing::DELETE_FORWARD, &[]).run(editing::DELETE_BACKWARD, &[]));
+    assert_eq!(texts(&session), ["e twoab"], "nothing before the start to erase");
+    send(&mut session, Request::default().typed("z").run(editing::TAB, &[]).typed("q"));
+    assert_eq!(undo(&mut session), "z\te twoab");
+    assert_eq!(undo(&mut session), "ze twoab");
+    assert_eq!(undo(&mut session), "e twoab");
+    assert_eq!(undo(&mut session), "one twoab");
+    // A line break between letters is a step of its own, and so is each way of erasing.
+    send(
+        &mut session,
+        Request::default().press(DOC_END, false).typed("p").run(editing::INSERT_LINE_BREAK, &[]),
+    );
+    send(&mut session, Request::default().typed("q"));
+    assert_eq!(undo(&mut session), "one twoabp\n");
+    assert_eq!(undo(&mut session), "one twoabp");
+    send(
+        &mut session,
+        Request::default().press(LEFT, false).press(LEFT, false).run(editing::DELETE_BACKWARD, &[]),
+    );
+    send(&mut session, Request::default().run(editing::DELETE_FORWARD, &[]));
+    assert_eq!(texts(&session), ["one twop"]);
+    assert_eq!(undo(&mut session), "one twobp", "the letter erased forwards comes back alone");
+    assert_eq!(undo(&mut session), "one twoabp");
+    assert_eq!(undo(&mut session), "one twoab");
+    // Typed over picked text, the text taken and the letters that follow are one step.
+    send(&mut session, Request::default().press(DOC_START, false).press(DOC_END, true).typed("n").typed("o"));
+    assert_eq!(texts(&session), ["no"]);
+    assert_eq!(undo(&mut session), "one twoab");
+}
+
+#[test]
+fn what_another_user_writes_between_two_letters_is_not_undone_with_them() {
+    let mut server = Sequencer::new(blank().unwrap(), Arc::new(AllowAll));
+    let (mut ann, mut ben) = (open(7), open(8));
+    send(&mut ann, Request::default().typed("a"));
+    send(&mut ben, Request::default().typed("B"));
+    let mut all = commit(&mut server, &mut ann);
+    all.extend(commit(&mut server, &mut ben));
+    deliver(&mut ann, &all);
+    send(&mut ann, Request::default().typed("c"));
+    let together = texts(&ann).concat();
+    assert_eq!(together.len(), 3);
+    send(&mut ann, Request::default().word(4));
+    assert_eq!(texts(&ann), ["B"], "both of her letters go in one step, his stays");
+}

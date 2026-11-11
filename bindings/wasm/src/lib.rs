@@ -13,6 +13,7 @@
 //! | 7 sheet | width, height, top, bottom, start, end, right-to-left |
 //! | 8 receive | commits from the server, each a run of bytes inside one run of bytes |
 //! | 9 pick | page, x, y, what: 0 the word there, 1 the block there |
+//! | 10 pause | the user paused: what is typed next is an undo step of its own |
 //!
 //! An argument's type is 0 nothing, 1 yes or no (a word), 2 a whole number (two words, low first), 3 a
 //! string. The reply is `magic, version, flags, pages, sheet width, sheet height, caret page, caret x, y,
@@ -243,6 +244,10 @@ impl Session {
                     _ => return None,
                 };
                 moved(self.view.pick(usize::try_from(page).ok()?, x, y, what))
+            }
+            10 => {
+                self.view.edit(Editor::break_step);
+                Done::Nothing
             }
             _ => return None,
         })

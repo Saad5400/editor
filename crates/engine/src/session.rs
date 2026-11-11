@@ -128,6 +128,19 @@ impl Session {
         Ok(txn)
     }
 
+    /// Apply a user edit as more of the undo step before it, or as a step of its own if there is none.
+    pub fn edit_on(&mut self, ops: Vec<Op>) -> Result<Txn, (Fail, usize)> {
+        let entries = record(self.replica.view(), &ops)?;
+        let txn = self.replica.local(ops)?;
+        match self.undo.last_mut() {
+            Some(step) => step.extend(entries),
+            None if entries.is_empty() => {}
+            None => self.undo.push(entries),
+        }
+        self.redo.clear();
+        Ok(txn)
+    }
+
     /// Start a suggestion. It is not an undo step. `data` says who and why; the model does not read it.
     pub fn open_suggestion(&mut self, data: Option<AttrValue>) -> Option<(SuggestionId, Txn)> {
         let id = self.fresh(1)?;

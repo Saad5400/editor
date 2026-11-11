@@ -389,9 +389,17 @@ export class EditorView {
         }
     }
 
+    /** A new request, saying first that the user paused if the last key was a while ago. */
+    request() {
+        const now = performance.now();
+        const paused = now - (this.lastKey ?? 0) > 1000;
+        this.lastKey = now;
+        return paused ? new Request().pause() : new Request();
+    }
+
     /** The request a key stands for, if it is one of the editor's. */
     key(event) {
-        const request = new Request();
+        const request = this.request();
         const extend = event.shiftKey;
         const word = MAC ? event.altKey : event.ctrlKey;
         const command = MAC ? event.metaKey : event.ctrlKey;
@@ -459,7 +467,8 @@ export class EditorView {
 
     /** Put plain text at the caret; each line end starts a new block. */
     insert(text) {
-        const request = new Request();
+        const request = this.request();
+        const before = request.words.length;
         text.split(/\r\n|\r|\n/).forEach((line, index) => {
             if (index > 0) {
                 request.run('split-block');
@@ -468,7 +477,7 @@ export class EditorView {
                 request.run('insert-text', { text: line });
             }
         });
-        return request.empty ? null : this.send(request, true);
+        return request.words.length === before ? null : this.send(request, true);
     }
 
     copy(event, cut) {
