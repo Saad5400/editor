@@ -80,6 +80,11 @@ impl Node {
         self.attrs.get(&key).and_then(|(value, _)| value.as_ref())
     }
 
+    /// The operation that last wrote attribute `key`, if any did.
+    pub fn attr_writer(&self, key: AttrKey) -> Option<OpId> {
+        self.attrs.get(&key).map(|(_, writer)| *writer)
+    }
+
     pub fn summary(&self) -> NodeSummary {
         let mut summary =
             NodeSummary { max_key: Some(self.key.clone()), total_nodes: 1, ..NodeSummary::default() };

@@ -115,6 +115,11 @@ impl Document {
         Ok(next)
     }
 
+    /// The text container an anchor points into now, following merges.
+    pub fn anchor_container(&self, anchor: &Anchor) -> Option<NodeId> {
+        self.resolve(anchor).ok().map(|place| place.container)
+    }
+
     fn resolve(&self, anchor: &Anchor) -> Result<Place, Fail> {
         let mut anchor = *anchor;
         for _ in 0..=self.nodes.len() {

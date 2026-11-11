@@ -30,6 +30,16 @@ pub(crate) struct CharLoc {
     pub(crate) first: u64,
 }
 
+/// A node's place among its siblings.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Slot {
+    pub parent: NodeId,
+    /// The sibling right before it, deleted or not.
+    pub prev: Option<NodeId>,
+    /// The nearest sibling before it that is neither deleted nor merged away.
+    pub prev_live: Option<NodeId>,
+}
+
 /// One immutable version of a document. Cloning is a pointer copy.
 #[derive(Clone, Debug)]
 pub struct Document {
@@ -83,6 +93,21 @@ impl Document {
     /// The node holding the character `id`, deleted or not.
     pub fn container_of(&self, id: ElemId) -> Option<NodeId> {
         self.locate_char(id).map(|loc| loc.container)
+    }
+
+    /// Where a node sits among its siblings. `None` for the root or an unknown id.
+    pub fn slot_of(&self, id: NodeId) -> Option<Slot> {
+        let loc = self.nodes.get(&id)?;
+        let parent = loc.parent?;
+        let holder = self.fetch(parent).ok()?;
+        let Body::Blocks(children) = &holder.body else {
+            return None;
+        };
+        let index = child_index(children, &loc.key)?;
+        let before = |i: usize| children.get(i).map(|child| &child.0);
+        let prev = index.checked_sub(1).and_then(before).map(|node| node.id);
+        let prev_live = (0..index).rev().filter_map(before).find(|node| node.is_live()).map(|node| node.id);
+        Some(Slot { parent, prev, prev_live })
     }
 
     /// Order keys from the root's child down to `id`; empty for the root.

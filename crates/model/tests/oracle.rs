@@ -23,6 +23,11 @@ use proptest::sample::Index;
 
 type Id = ElemId;
 
+/// Number of random cases: `ED_CASES` if set, for long soak runs.
+fn cases(default: u32) -> u32 {
+    std::env::var("ED_CASES").ok().and_then(|value| value.parse().ok()).unwrap_or(default)
+}
+
 #[derive(Clone, PartialEq, Debug)]
 struct Ch {
     id: Id,
@@ -541,7 +546,7 @@ impl Gen {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(600))]
+    #![proptest_config(ProptestConfig::with_cases(cases(600)))]
 
     #[test]
     fn real_document_matches_the_reference_model(steps in prop::collection::vec(step(), 1..120)) {

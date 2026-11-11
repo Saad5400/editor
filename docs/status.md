@@ -14,10 +14,11 @@ Updated 2026-11-11. Stage numbers are those of the methodology.
 | §3.7 split, merge, tombstoned blocks | built | oracle test, `undoing_a_merge_restores_the_same_block_in_its_slot` |
 | §3.8 server commit | atomic commit, refusal records, idempotent resubmit, policy hook. Missing: `Exec`, commit-time normalising, hashes, horizon, durable log | `crates/engine/tests/sim.rs` |
 | §3.9–3.10 client replica, echo rule | built. Missing: derived change set, offline queue, `Reset` | `replicas_converge`, 8 planted bugs caught |
-| §3.11 undo, §3.12 suggestions, §3.13 ranges, §3.14 compaction, §3.15 history, §3.16 locks | not started | — |
+| §3.11 undo and redo by id | built in `ed-engine::Session` (moves to a history plugin once `ed-api` exists). Missing: grouping, IME, undo floor, selection, purge fallback | `undo_everything_then_redo_everything` and four targeted tests, 9 planted bugs caught |
+| §3.12 suggestions, §3.13 ranges, §3.14 compaction, §3.15 history, §3.16 locks | not started | — |
 
 Invariants of §4 that hold under test today: 1, 2, 3, 5 (through the reference model), 8, 9, 10, 12, 13, 14, 17,
-18, 21, 23, 26.
+18, 21, 23, 24, 25 (one case), 26.
 
 ## Findings that correct the study
 
@@ -29,6 +30,19 @@ Invariants of §4 that hold under test today: 1, 2, 3, 5 (through the reference 
   concurrently. The visible result is the same; the stored record differs. Harmless under one server order.
 - Two replicas can hold the same content with different run fragmentation. Any state hash must hash per character
   and ignore run boundaries and order keys. `Document::dump` does this for tests.
+
+- Undo found four things the study did not say:
+  - Moving a block back must target its exact previous sibling, deleted or not; "previous live sibling" puts it
+    on the wrong side of a deleted neighbour that is later restored. The live sibling is still what decides
+    whether the block is "still where we put it".
+  - Undo of a split must check that the block it was split from is still the previous live sibling, or the
+    merge lands in an unrelated block.
+  - Two changes to one attribute undone in a row: the second sees the first undo as the writer. The session
+    tracks which of its own writes restore an earlier one.
+  - A user edit must never reuse the id of a merged-away block; only undo and redo may. With reuse by users,
+    undo-all cannot be made exact.
+- Splitting a deleted block creates a live block holding the tail. This is the same in both commit orders. A
+  command that deletes a block must therefore also delete its characters by id.
 
 ## Stage 0 — still open
 

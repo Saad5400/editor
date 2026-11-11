@@ -9,7 +9,7 @@ mod text;
 mod txn;
 mod types;
 
-pub use doc::Document;
+pub use doc::{Document, Slot};
 pub use node::{Body, Child, MergeRecord, Node};
 pub use op::Op;
 pub use text::{DelSet, RUN_CAP, TextRun};

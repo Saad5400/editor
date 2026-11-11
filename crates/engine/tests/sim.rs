@@ -15,7 +15,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use ed_base::{ActorId, ElemId, IdRange, IdRangeSet};
-use ed_engine::{Received, Replica};
+use ed_engine::{Received, Replica, Session};
 use ed_model::{
     AllowAll, Anchor, AttrKey, AttrValue, Body, CommitBody, Document, KindId, Node, NodePos, Op, Policy,
     Shape, Side, Txn,
@@ -26,6 +26,11 @@ use proptest::sample::Index;
 
 type Id = ElemId;
 
+/// Number of random cases: `ED_CASES` if set, for long soak runs.
+fn cases(default: u32) -> u32 {
+    std::env::var("ED_CASES").ok().and_then(|value| value.parse().ok()).unwrap_or(default)
+}
+
 fn id(actor: u64, counter: u64) -> Id {
     ElemId::new(ActorId::new(actor), counter).unwrap()
 }
@@ -33,21 +38,24 @@ fn id(actor: u64, counter: u64) -> Id {
 #[derive(Default)]
 struct Scan {
     nodes: Vec<Id>,
-    merged: Vec<Id>,
     chars: Vec<Id>,
+    /// Characters a reader can see.
+    shown: Vec<Id>,
 }
 
-fn scan(node: &Node, out: &mut Scan) {
+fn scan(node: &Node, live: bool, out: &mut Scan) {
+    let live = live && node.is_live();
     out.nodes.push(node.id());
-    if node.merged().is_some() {
-        out.merged.push(node.id());
-    }
     match node.body() {
         Body::Leaf => {}
-        Body::Blocks(children) => children.iter().for_each(|child| scan(child.node(), out)),
+        Body::Blocks(children) => children.iter().for_each(|child| scan(child.node(), live, out)),
         Body::Inline(runs) => {
             for run in runs {
-                out.chars.extend((0..run.len()).map(|k| ElemId::new(run.actor(), run.start() + k).unwrap()));
+                let ids = (0..run.len()).map(|k| ElemId::new(run.actor(), run.start() + k).unwrap());
+                out.chars.extend(ids.clone());
+                if live && run.is_live() {
+                    out.shown.extend(ids);
+                }
             }
         }
     }
@@ -83,19 +91,56 @@ impl Policy for Strict {
 }
 
 struct Client {
-    replica: Replica,
+    session: Session,
     received: usize,
     outbox: VecDeque<Txn>,
-    counter: u64,
     last_typed: Option<Id>,
-    deletes: Vec<(Id, IdRangeSet)>,
+    log: Vec<String>,
 }
 
 impl Client {
+    fn new(actor: u64, base: &Document) -> Self {
+        let replica = Replica::new(ActorId::new(actor), base.clone(), 0, Arc::new(AllowAll));
+        Self {
+            session: Session::new(replica, 1),
+            received: 0,
+            outbox: VecDeque::new(),
+            last_typed: None,
+            log: vec![],
+        }
+    }
+
     fn fresh(&mut self, n: u64) -> Id {
-        let first = self.counter;
-        self.counter += n;
-        ElemId::new(self.replica.actor(), first).unwrap()
+        self.session.fresh(n).unwrap()
+    }
+
+    fn view(&self) -> &Document {
+        self.session.replica().view()
+    }
+
+    /// Run one user action; anything produced goes to the outbox.
+    fn act(&mut self, step: &Step) -> Result<(), TestCaseError> {
+        let before = self.view().clone();
+        let sent = match step.what {
+            17 => self.session.undo(),
+            18 => self.session.redo(),
+            _ => {
+                let ops = edit(self, step);
+                let result = self.session.edit(ops);
+                if result.is_err() {
+                    prop_assert!(
+                        Arc::ptr_eq(before.root(), self.view().root()),
+                        "a failed edit changed the view"
+                    );
+                }
+                result.ok()
+            }
+        };
+        let line =
+            sent.as_ref().map(|txn| format!("{} {:?}\n{}", step.what, txn.ops, shown_doc(self.view())));
+        self.log.extend(line);
+        self.outbox.extend(sent);
+        self.view().check().map_err(TestCaseError::fail)
     }
 }
 
@@ -111,7 +156,7 @@ struct Step {
 }
 
 fn step() -> impl Strategy<Value = Step> {
-    (0..3usize, 0..30u8, any::<Index>(), any::<Index>(), any::<Index>(), any::<bool>(), "[ab م😀]{1,4}")
+    (0..3usize, 0..32u8, any::<Index>(), any::<Index>(), any::<Index>(), any::<bool>(), "[ab م😀]{1,4}")
         .prop_map(|(client, what, a, b, c, flag, text)| Step { client, what, a, b, c, flag, text })
 }
 
@@ -121,7 +166,7 @@ fn pick(items: &[Id], index: Index) -> Option<Id> {
 
 fn edit(client: &mut Client, step: &Step) -> Vec<Op> {
     let mut seen = Scan::default();
-    scan(client.replica.view().root(), &mut seen);
+    scan(client.view().root(), true, &mut seen);
     let root = seen.nodes[0];
     let side = if step.flag { Side::After } else { Side::Before };
     let anchor = match (step.c.index(4), client.last_typed, pick(&seen.chars, step.a)) {
@@ -132,7 +177,7 @@ fn edit(client: &mut Client, step: &Step) -> Vec<Op> {
     let target = pick(&seen.nodes, step.b).unwrap_or(root);
     let pos = if step.flag { NodePos::After(target) } else { NodePos::FirstIn(target) };
     match step.what {
-        0..=5 => {
+        0..=5 | 11 => {
             let n = step.text.chars().count() as u64;
             let id0 = client.fresh(n);
             client.last_typed = Some(id0.offset(n - 1).unwrap());
@@ -160,19 +205,14 @@ fn edit(client: &mut Client, step: &Step) -> Vec<Op> {
                     end: c.counter() + 1 + step.c.index(3) as u64,
                 });
             }
-            let op = client.fresh(1);
-            client.deletes.push((op, elems.clone()));
-            vec![Op::Delete { op, elems }]
+            vec![Op::Delete { op: client.fresh(1), elems }]
         }
-        11 => match client.deletes.get(step.a.index(client.deletes.len().max(1))) {
-            Some((op, elems)) => vec![Op::Restore { op: *op, elems: elems.clone() }],
-            None => vec![],
-        },
         12 | 13 => {
-            let new_id = match pick(&seen.merged, step.b) {
-                Some(tombstone) if step.flag => tombstone,
-                _ => client.fresh(1),
+            let Some(shown) = pick(&seen.shown, step.a) else {
+                return vec![];
             };
+            let anchor = Anchor::Elem(shown, side);
+            let new_id = client.fresh(1);
             vec![Op::Split { at: anchor, new_id }]
         }
         14 | 15 => vec![Op::Merge { op: client.fresh(1), right: target }],
@@ -213,58 +253,42 @@ fn receive(client: &mut Client, server: &Sequencer, upto: usize, lenient: bool) 
     if batch.is_empty() {
         return Ok(());
     }
-    let actor = client.replica.actor();
+    let actor = client.session.replica().actor();
     let only_own_accepted = batch.iter().all(|c| c.actor == actor && matches!(c.body, CommitBody::Ops(_)));
-    let before = client.replica.view().clone();
-    let got = client.replica.receive(batch).map_err(|e| TestCaseError::fail(e.to_string()))?;
+    let before = client.view().clone();
+    let got = client.session.replica_mut().receive(batch).map_err(|e| TestCaseError::fail(e.to_string()))?;
     client.received = upto;
     if only_own_accepted && !lenient {
         prop_assert_eq!(got, Received::Unchanged);
-        prop_assert!(Arc::ptr_eq(before.root(), client.replica.view().root()), "echo rebuilt the view");
+        prop_assert!(Arc::ptr_eq(before.root(), client.view().root()), "echo rebuilt the view");
     }
     if got == Received::Unchanged {
-        prop_assert!(Arc::ptr_eq(before.root(), client.replica.view().root()));
+        prop_assert!(Arc::ptr_eq(before.root(), client.view().root()));
     }
-    client.replica.view().check().map_err(TestCaseError::fail)?;
+    client.view().check().map_err(TestCaseError::fail)?;
     prop_assert_eq!(
-        client.replica.view().dump(),
-        client.replica.replayed_view().dump(),
+        client.view().dump(),
+        client.session.replica().replayed_view().dump(),
         "view is not replay(confirmed, pending)"
     );
     Ok(())
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(300))]
+    #![proptest_config(ProptestConfig::with_cases(cases(300)))]
 
     #[test]
     fn replicas_converge(steps in prop::collection::vec(step(), 1..150), strict in any::<bool>()) {
         let base = seeded();
         let policy: Arc<dyn Policy> = if strict { Arc::new(Strict) } else { Arc::new(AllowAll) };
         let mut server = Sequencer::new(base.clone(), policy);
-        let mut clients: Vec<Client> = (1..=3u64)
-            .map(|actor| Client {
-                replica: Replica::new(ActorId::new(actor), base.clone(), 0, Arc::new(AllowAll)),
-                received: 0,
-                outbox: VecDeque::new(),
-                counter: 1,
-                last_typed: None,
-                deletes: vec![],
-            })
-            .collect();
+        let mut clients: Vec<Client> = (1..=3u64).map(|actor| Client::new(actor, &base)).collect();
         let mut refused = 0u32;
         for step in &steps {
             let client = &mut clients[step.client];
             match step.what {
-                0..=17 => {
-                    let ops = edit(client, step);
-                    let before = client.replica.view().clone();
-                    match client.replica.local(ops) {
-                        Ok(txn) => client.outbox.push_back(txn),
-                        Err(_) => prop_assert!(Arc::ptr_eq(before.root(), client.replica.view().root())),
-                    }
-                }
-                18..=23 => {
+                0..=19 => client.act(step)?,
+                20..=25 => {
                     if let Some(txn) = client.outbox.pop_front() {
                         let state = server.state().clone();
                         let commit = server.submit(&txn);
@@ -293,10 +317,10 @@ proptest! {
         let expected = server.state().dump();
         for client in &mut clients {
             receive(client, &server, server.seq() as usize, strict)?;
-            prop_assert_eq!(client.replica.pending_len(), 0);
-            prop_assert_eq!(client.replica.seq(), server.seq());
-            prop_assert_eq!(&client.replica.view().dump(), &expected);
-            prop_assert_eq!(&client.replica.confirmed().dump(), &expected);
+            prop_assert_eq!(client.session.replica().pending_len(), 0);
+            prop_assert_eq!(client.session.replica().seq(), server.seq());
+            prop_assert_eq!(&client.view().dump(), &expected);
+            prop_assert_eq!(&client.session.replica().confirmed().dump(), &expected);
         }
         prop_assert!(strict || refused == 0, "an honest client was refused");
     }
@@ -447,4 +471,178 @@ fn undoing_a_merge_restores_the_same_block_in_its_slot() {
     let reattached = after(&base, &[&[split, merge, dead, resplit]]);
     assert_eq!(order(&reattached), [id(0, 1), id(1, 1), id(1, 5), id(0, 2)]);
     assert_eq!(text_of(&reattached), ["ab", "cd", "", "efgh"]);
+}
+
+/// What a reader sees: live nodes with their ids, kinds, set attributes and live characters with ids.
+fn shown(node: &Node, depth: usize, out: &mut String) {
+    use std::fmt::Write as _;
+    if !node.is_live() {
+        return;
+    }
+    let _ = write!(out, "{:depth$}{} kind={}", "", node.id(), node.kind().0);
+    for (key, value, _) in node.attrs() {
+        if let Some(value) = value {
+            let _ = write!(out, " {}={value:?}", key.0);
+        }
+    }
+    out.push('\n');
+    match node.body() {
+        Body::Leaf => {}
+        Body::Blocks(children) => children.iter().for_each(|child| shown(child.node(), depth + 1, out)),
+        Body::Inline(runs) => {
+            for run in runs.iter().filter(|run| run.is_live()) {
+                for (k, c) in run.text().chars().enumerate() {
+                    let _ =
+                        writeln!(out, "{:depth$} {}:{} {c:?}", "", run.actor().get(), run.start() + k as u64);
+                }
+            }
+        }
+    }
+}
+
+fn shown_doc(doc: &Document) -> String {
+    let mut out = String::new();
+    shown(doc.root(), 0, &mut out);
+    out
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases(400)))]
+
+    #[test]
+    fn undo_everything_then_redo_everything(steps in prop::collection::vec(step(), 1..60)) {
+        let base = seeded();
+        let mut client = Client::new(1, &base);
+        let start = shown_doc(client.view());
+        for step in steps.iter().filter(|step| step.what < 17 || step.what == 19) {
+            client.act(step)?;
+        }
+        let end = shown_doc(client.view());
+        let mut undone = 0;
+        while client.session.can_undo() {
+            let txn = client.session.undo();
+            let line = txn.map(|txn| format!("undo {:?}\n{}", txn.ops, shown_doc(client.view())));
+            client.log.extend(line);
+            undone += 1;
+            client.view().check().map_err(TestCaseError::fail)?;
+        }
+        prop_assert_eq!(&shown_doc(client.view()), &start, "after {} undos\n{}", undone, client.log.join("\n"));
+        while client.session.can_redo() {
+            let txn = client.session.redo();
+            let line = txn.map(|txn| format!("redo {:?}\n{}", txn.ops, shown_doc(client.view())));
+            client.log.extend(line);
+        }
+        prop_assert_eq!(shown_doc(client.view()), end, "after redo\n{}", client.log.join("\n"));
+        while client.session.can_undo() {
+            client.session.undo();
+        }
+        prop_assert_eq!(&shown_doc(client.view()), &start, "second undo pass");
+    }
+}
+
+#[test]
+fn undo_removes_only_the_undoers_own_deletion() {
+    let base = seeded();
+    let mut server = Sequencer::new(base.clone(), Arc::new(AllowAll));
+    let mut a = Client::new(1, &base);
+    let mut b = Client::new(2, &base);
+    let mut elems = IdRangeSet::new();
+    elems.insert(IdRange { actor: ActorId::new(0), start: 11, end: 13 });
+    for client in [&mut a, &mut b] {
+        let op = client.fresh(1);
+        let txn = client.session.edit(vec![Op::Delete { op, elems: elems.clone() }]).unwrap();
+        server.submit(&txn);
+    }
+    server.submit(&a.session.undo().unwrap());
+    assert_eq!(text_of(server.state()), ["ad", "efgh"]);
+    b.session.replica_mut().receive(server.log_since(0)).unwrap();
+    server.submit(&b.session.undo().unwrap());
+    assert_eq!(text_of(server.state()), ["abcd", "efgh"]);
+}
+
+fn node_set(node: Id) -> IdRangeSet {
+    let mut elems = IdRangeSet::new();
+    elems.insert_id(node);
+    elems
+}
+
+#[test]
+fn undo_of_a_split_is_skipped_when_the_left_block_is_gone() {
+    let base = seeded();
+    let mut server = Sequencer::new(base.clone(), Arc::new(AllowAll));
+    let mut a = Client::new(1, &base);
+    let mut b = Client::new(2, &base);
+    let new_id = a.fresh(1);
+    server
+        .submit(&a.session.edit(vec![Op::Split { at: Anchor::Elem(ch(22), Side::Before), new_id }]).unwrap());
+    let op = b.fresh(1);
+    server.submit(&b.session.edit(vec![Op::Delete { op, elems: node_set(id(P2.0, P2.1)) }]).unwrap());
+    a.session.replica_mut().receive(server.log_since(0)).unwrap();
+    assert_eq!(text_of(a.view()), ["abcd", "gh"]);
+    assert!(a.session.undo().is_none(), "the split no longer has its left block to merge into");
+    assert_eq!(text_of(a.view()), ["abcd", "gh"]);
+}
+
+#[test]
+fn undo_of_a_move_is_skipped_when_someone_moved_the_block_again() {
+    let base = seeded()
+        .apply_all(&[Op::InsertNode {
+            id: id(0, 3),
+            kind: KindId(1),
+            shape: Shape::Blocks,
+            pos: NodePos::After(id(0, 2)),
+        }])
+        .unwrap();
+    let mut server = Sequencer::new(base.clone(), Arc::new(AllowAll));
+    let mut a = Client::new(1, &base);
+    let mut b = Client::new(2, &base);
+    let p2 = id(P2.0, P2.1);
+    server.submit(&a.session.edit(vec![Op::Move { node: p2, pos: NodePos::FirstIn(id(0, 0)) }]).unwrap());
+    b.session.replica_mut().receive(server.log_since(0)).unwrap();
+    server.submit(&b.session.edit(vec![Op::Move { node: p2, pos: NodePos::FirstIn(id(0, 3)) }]).unwrap());
+    a.session.replica_mut().receive(server.log_since(0)).unwrap();
+    assert!(a.session.undo().is_none());
+    assert_eq!(a.view().parent_of(p2), Some(id(0, 3)));
+}
+
+#[test]
+fn undo_takes_back_one_step_in_reverse_order() {
+    let base = seeded();
+    let mut a = Client::new(1, &base);
+    let p1 = id(P1.0, P1.1);
+    let (first, second) = (a.fresh(1), a.fresh(1));
+    let set = |op, value| Op::SetAttr { op, node: p1, key: AttrKey(0), value: Some(AttrValue::Int(value)) };
+    a.session.edit(vec![set(first, 1), set(second, 2)]).unwrap();
+    assert_eq!(a.view().node(p1).unwrap().attr(AttrKey(0)), Some(&AttrValue::Int(2)));
+    a.session.undo().unwrap();
+    assert_eq!(a.view().node(p1).unwrap().attr(AttrKey(0)), None);
+    a.session.redo().unwrap();
+    assert_eq!(a.view().node(p1).unwrap().attr(AttrKey(0)), Some(&AttrValue::Int(2)));
+}
+
+#[test]
+fn a_new_edit_clears_redo() {
+    let base = seeded();
+    let mut a = Client::new(1, &base);
+    let typed_id = a.fresh(1);
+    a.session
+        .edit(vec![Op::InsertText {
+            id0: typed_id,
+            at: Anchor::Elem(ch(13), Side::After),
+            text: Arc::from("X"),
+        }])
+        .unwrap();
+    a.session.undo().unwrap();
+    assert!(a.session.can_redo());
+    let other = a.fresh(1);
+    a.session
+        .edit(vec![Op::InsertText {
+            id0: other,
+            at: Anchor::Elem(ch(13), Side::After),
+            text: Arc::from("Y"),
+        }])
+        .unwrap();
+    assert!(!a.session.can_redo());
+    assert!(a.session.redo().is_none());
+    assert_eq!(text_of(a.view()), ["abcdY", "efgh"]);
 }
