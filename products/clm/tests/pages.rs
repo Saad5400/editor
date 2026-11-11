@@ -1,0 +1,1235 @@
+//! The real plugins on real pages: the document's text, shaped with real fonts, in lines, drawn.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::too_many_lines,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "test code"
+)]
+
+use std::fmt::Write as _;
+use std::sync::{Arc, OnceLock};
+
+use ed_api::inline::{Fonts, TextPiece};
+use ed_api::{Applied, Args, CommandError, Name, Plugin, Registry, Selection, attr_key, kind_id};
+use ed_base::{ActorId, Au, ElemId};
+use ed_display::{Color, Item, List};
+use ed_engine::{Editor, Ran, Replica};
+use ed_layout::{Fragment, Geometry, Page, Paginator, Policy, Resources, paint};
+use ed_model::{AllowAll, AttrValue, Document, Fail, NodeId, NodePos, Op, Shape, Side, TextProps};
+use ed_product_clm::{document, marks, paragraph, plugins};
+use ed_testkit::{Toy, text_blocks};
+use ed_text::{Base, Break, Font, Span, Style, next_line, shape};
+use proptest::prelude::*;
+use proptest::sample::Index;
+
+fn cases(default: u32) -> u32 {
+    std::env::var("ED_CASES").ok().and_then(|value| value.parse().ok()).unwrap_or(default)
+}
+
+fn id(actor: u64, counter: u64) -> ElemId {
+    ElemId::new(ActorId::new(actor), counter).unwrap()
+}
+
+fn int(value: i64) -> AttrValue {
+    AttrValue::Int(value)
+}
+
+fn word(value: &str) -> AttrValue {
+    AttrValue::Str(Arc::from(value))
+}
+
+fn pt(points: i32) -> Au {
+    Au::points(points)
+}
+
+fn font(file: &str) -> Arc<Font> {
+    let path = format!("{}/../../fixtures/fonts/{file}", env!("CARGO_MANIFEST_DIR"));
+    Font::new(std::fs::read(path).unwrap()).unwrap()
+}
+
+/// Latin and Arabic.
+fn files() -> &'static (Arc<Font>, Arc<Font>) {
+    static FONTS: OnceLock<(Arc<Font>, Arc<Font>)> = OnceLock::new();
+    FONTS.get_or_init(|| (font("CrimsonText-Regular.ttf"), font("Amiri-Regular.ttf")))
+}
+
+/// Every text falls back to the Latin font and then the Arabic one. The family `two` has the Latin file
+/// as its regular font and the Arabic file as its bold one, so that the two can be told apart.
+fn book() -> Arc<Fonts> {
+    let (latin, arabic) = files();
+    let mut fonts = Fonts::new();
+    fonts.add("Crimson", false, false, Arc::clone(latin));
+    fonts.add("Amiri", false, false, Arc::clone(arabic));
+    fonts.add("Two", false, false, Arc::clone(latin));
+    fonts.add("Two", true, false, Arc::clone(arabic));
+    fonts.fall_back_to("crimson");
+    fonts.fall_back_to("AMIRI");
+    Arc::new(fonts)
+}
+
+fn sheet(width: i32, height: i32) -> Geometry {
+    Geometry {
+        width: pt(width),
+        height: pt(height),
+        top: pt(10),
+        bottom: pt(10),
+        start: pt(10),
+        end: pt(10),
+        rtl: false,
+    }
+}
+
+const CARET: &str = "test-caret";
+const PICK: &str = "test-pick";
+const TYPE: &str = "test-type";
+const SPLIT: &str = "test-split";
+const ERASE: &str = "test-erase";
+const DROP: &str = "test-drop";
+const RAW_SIZE: &str = "test-raw-size";
+
+fn block_at(doc: &Document, args: &Args) -> Result<NodeId, CommandError> {
+    let index = usize::try_from(args.int("block")?).map_err(|_| Fail::Invalid)?;
+    Ok(*text_blocks(doc).get(index).ok_or(Fail::Invalid)?)
+}
+
+/// What a test needs to write a document: commands the editing plugins will bring.
+fn tools() -> Arc<dyn Plugin> {
+    Toy::plugin(&Name::new("test-tools"), &[], &[], |r| {
+        r.command(&Name::new(CARET), |tx, args| {
+            let block = block_at(tx.doc(), args)?;
+            tx.place_caret(block, u64::try_from(args.int("offset")?).map_err(|_| Fail::Invalid)?)?;
+            Ok(Applied::Yes)
+        })?;
+        r.command(&Name::new(PICK), |tx, args| {
+            let block = block_at(tx.doc(), args)?;
+            let offset = |key| u64::try_from(args.int(key)?).map_err(|_| CommandError::Fail(Fail::Invalid));
+            let anchor = tx.doc().anchor_at(block, offset("from")?, Side::Before).ok_or(Fail::Invalid)?;
+            let head = tx.doc().anchor_at(block, offset("to")?, Side::After).ok_or(Fail::Invalid)?;
+            tx.select(Some(Selection { anchor, head }));
+            Ok(Applied::Yes)
+        })?;
+        r.command(&Name::new(TYPE), |tx, args| {
+            let text = args.str("text")?;
+            let Some((node, from, to)) = tx.span() else {
+                return Ok(Applied::NotApplicable);
+            };
+            tx.delete_text(node, from, to)?;
+            tx.insert_text(node, from, text, TextProps::Inherit)?;
+            tx.place_caret(node, from.saturating_add(text.encode_utf16().count() as u64))?;
+            Ok(Applied::Yes)
+        })?;
+        r.command(&Name::new(ERASE), |tx, _| {
+            let Some((node, from, to)) = tx.span().filter(|(_, from, to)| to > from) else {
+                return Ok(Applied::NotApplicable);
+            };
+            tx.delete_text(node, from, to)?;
+            tx.place_caret(node, from)?;
+            Ok(Applied::Yes)
+        })?;
+        r.command(&Name::new(DROP), |tx, _| {
+            let Some((node, _)) = tx.head() else {
+                return Ok(Applied::NotApplicable);
+            };
+            tx.delete_node(node)?;
+            tx.select(None);
+            Ok(Applied::Yes)
+        })?;
+        // A plugin that asks for whatever size its property holds, checking nothing.
+        let raw = r.prop(ed_api::PropSpec {
+            name: Name::new(RAW_SIZE),
+            value: ed_api::ValueType::Int,
+            inherits: true,
+            on: ed_api::Scope::Everywhere,
+        })?;
+        r.text_style(move |props, style| {
+            if let Some(AttrValue::Int(size)) = props.get(raw) {
+                style.size = Au(i32::try_from(*size).unwrap_or(i32::MAX));
+            }
+        });
+        r.command(&Name::new(SPLIT), |tx, _| {
+            let Some((node, at)) = tx.head() else {
+                return Ok(Applied::NotApplicable);
+            };
+            let new = tx.split(node, at)?;
+            tx.place_caret(new, 0)?;
+            Ok(Applied::Yes)
+        })?;
+        Ok(())
+    })
+}
+
+fn blank() -> Document {
+    let doc = Document::new(id(1, 1), kind_id(&Name::new(document::NODE)));
+    let op = Op::InsertNode {
+        id: id(1, 2),
+        kind: kind_id(&Name::new(paragraph::NODE)),
+        shape: Shape::Inline,
+        pos: NodePos::FirstIn(id(1, 1)),
+    };
+    doc.apply(&op).unwrap().0
+}
+
+fn registry() -> Arc<Registry> {
+    let mut all = plugins();
+    all.push(tools());
+    Arc::new(Registry::build(&all).unwrap())
+}
+
+struct World {
+    registry: Arc<Registry>,
+    editor: Editor,
+    pages: Paginator,
+}
+
+/// One piece of a text node on a page, with the corner of its box on the sheet.
+struct Piece<'a> {
+    node: NodeId,
+    x: Au,
+    y: Au,
+    fragment: &'a Fragment,
+    text: &'a TextPiece,
+}
+
+fn pieces<'a>(page: &'a Page, geometry: &Geometry) -> Vec<Piece<'a>> {
+    assert!(!geometry.rtl);
+    let mut found = Vec::new();
+    let mut waiting = vec![(&*page.body, geometry.start, geometry.top)];
+    while let Some((fragment, x, y)) = waiting.pop() {
+        let text = fragment.payload.as_ref().and_then(|payload| payload.as_any().downcast_ref::<TextPiece>());
+        if let Some(text) = text {
+            found.push(Piece { node: fragment.node, x, y, fragment, text });
+        }
+        for child in fragment.children.iter().rev() {
+            waiting.push((&child.fragment, x.plus(child.inline), y.plus(child.block)));
+        }
+    }
+    found
+}
+
+/// The boxes of a page without what is in them, and where the page starts and ends.
+fn outline(page: &Page) -> String {
+    fn walk(fragment: &Fragment, out: &mut String) {
+        let rows = fragment
+            .payload
+            .as_ref()
+            .and_then(|payload| payload.as_any().downcast_ref::<TextPiece>())
+            .map(|piece| piece.rows.clone());
+        let (size, continues, more) = (fragment.size, fragment.continues, fragment.more);
+        write!(out, "[{:?} {size:?} {continues} {more} {rows:?}", fragment.node).unwrap();
+        for child in &fragment.children {
+            write!(out, " @{},{}", child.inline.0, child.block.0).unwrap();
+            walk(&child.fragment, out);
+        }
+        out.push(']');
+    }
+    let mut out = format!("{:?} {:?} ", page.token_in, page.token_out);
+    walk(&page.body, &mut out);
+    out
+}
+
+impl World {
+    fn new(geometry: Geometry) -> Self {
+        let registry = registry();
+        let replica = Replica::new(ActorId::new(10), blank(), 0, Arc::new(AllowAll));
+        let editor = Editor::new(Arc::clone(&registry), replica, 1);
+        let mut pages = Paginator::new(Arc::clone(registry.layouts()), Policy::default(), geometry);
+        pages.set_resources(Resources::new().with(book()));
+        Self { registry, editor, pages }
+    }
+
+    fn doc(&self) -> &Document {
+        self.editor.view()
+    }
+
+    fn try_run(&mut self, name: &str, args: &Args) -> Result<Ran, CommandError> {
+        self.editor.run(&Name::new(name), args)
+    }
+
+    fn run(&mut self, name: &str, args: &Args) {
+        let ran = self.try_run(name, args);
+        assert!(ran.is_ok(), "{name}: {ran:?}");
+    }
+
+    fn caret(&mut self, block: usize, offset: usize) {
+        self.run(CARET, &Args::new().with("block", int(block as i64)).with("offset", int(offset as i64)));
+    }
+
+    fn pick(&mut self, block: usize, from: usize, to: usize) {
+        let args = Args::new().with("block", int(block as i64));
+        self.run(PICK, &args.with("from", int(from as i64)).with("to", int(to as i64)));
+    }
+
+    fn type_text(&mut self, text: &str) {
+        self.run(TYPE, &Args::new().with("text", word(text)));
+    }
+
+    /// Paragraphs of the given texts, the caret left at the end of the last.
+    fn write(&mut self, paragraphs: &[&str]) {
+        self.caret(0, 0);
+        for (at, paragraph) in paragraphs.iter().enumerate() {
+            if at > 0 {
+                self.run(SPLIT, &Args::new());
+            }
+            if !paragraph.is_empty() {
+                self.type_text(paragraph);
+            }
+        }
+    }
+
+    fn block(&self, index: usize) -> NodeId {
+        text_blocks(self.doc())[index]
+    }
+
+    fn fresh(&self) -> Paginator {
+        let mut fresh =
+            Paginator::new(Arc::clone(self.registry.layouts()), Policy::default(), self.pages.geometry());
+        fresh.set_resources(Resources::new().with(book()));
+        fresh.update(self.doc());
+        assert!(fresh.run(usize::MAX));
+        fresh
+    }
+
+    /// Finish the pages and check them against a layout from nothing, box by box and stroke by stroke.
+    fn settle(&mut self) -> Vec<Page> {
+        self.pages.update(self.editor.view());
+        while !self.pages.run(2) {}
+        assert!(!self.pages.gave_up());
+        let fresh = self.fresh();
+        let (kept, made) = (self.pages.pages(), fresh.pages());
+        assert_eq!(kept.len(), made.len(), "page count differs from a layout from nothing");
+        let geometry = self.pages.geometry();
+        for (number, (kept, made)) in kept.iter().zip(made).enumerate() {
+            assert_eq!(outline(kept), outline(made), "page {number} differs from a layout from nothing");
+            assert_eq!(paint(kept, &geometry), paint(made, &geometry), "page {number} is drawn differently");
+        }
+        check(self.doc(), made, &geometry);
+        made.to_vec()
+    }
+
+    fn drawn(&mut self) -> Vec<List> {
+        let geometry = self.pages.geometry();
+        self.settle().iter().map(|page| paint(page, &geometry)).collect()
+    }
+}
+
+/// Every line of every text node is on exactly one page, in order, and nothing is placed below the page
+/// unless it is alone on it.
+fn check(doc: &Document, pages: &[Page], geometry: &Geometry) {
+    let mut next: std::collections::BTreeMap<NodeId, usize> = std::collections::BTreeMap::new();
+    let mut total: std::collections::BTreeMap<NodeId, usize> = std::collections::BTreeMap::new();
+    let bottom = geometry.top.plus(geometry.body().block);
+    for (number, page) in pages.iter().enumerate() {
+        let found = pieces(page, geometry);
+        let rows: usize = found.iter().map(|piece| piece.text.rows.len()).sum();
+        for piece in &found {
+            let at = next.entry(piece.node).or_insert(0);
+            assert_eq!(piece.text.rows.start, *at, "page {number}: lines of {:?} out of order", piece.node);
+            *at = piece.text.rows.end;
+            total.insert(piece.node, piece.text.para.rows.len());
+            assert_eq!(piece.fragment.size.block, piece.text.para.span(&piece.text.rows));
+            assert_eq!(piece.fragment.continues, piece.text.rows.start > 0);
+            assert_eq!(piece.fragment.more, piece.text.rows.end < piece.text.para.rows.len());
+            if rows > 1 {
+                let end = piece.y.plus(piece.fragment.size.block);
+                assert!(end <= bottom, "page {number}: {:?} ends at {end:?}, below {bottom:?}", piece.node);
+            }
+        }
+    }
+    let blocks = text_blocks(doc);
+    assert_eq!(next.len(), blocks.len(), "a text node is on no page");
+    for block in blocks {
+        assert_eq!(next.get(&block), total.get(&block), "{block:?}: not all of its lines are on pages");
+    }
+}
+
+/// The first and last place anything of a glyph run or a rule is drawn, left to right.
+fn extent(list: &List) -> (Au, Au) {
+    let (mut left, mut right) = (Au::MAX, Au(i32::MIN));
+    for item in &list.items {
+        let (from, to) = match item {
+            Item::Glyphs { x, glyphs, .. } => {
+                let at = |glyph: &ed_display::GlyphAt| Au(x.0 + glyph.x.0);
+                (glyphs.iter().map(at).min().unwrap(), glyphs.iter().map(at).max().unwrap())
+            }
+            Item::Fill { rect, .. } => (rect.x, rect.x.plus(rect.width)),
+        };
+        (left, right) = (left.min(from), right.max(to));
+    }
+    (left, right)
+}
+
+const LATIN: &str = "The parties agree that the term of this agreement begins on the effective date and continues for twelve months unless ended earlier under clause nine.";
+const ARABIC: &str = "يتفق الطرفان على أن مدة هذا العقد تبدأ من تاريخ النفاذ وتستمر اثني عشر شهراً ما لم يُنهَ قبل ذلك وفق البند التاسع من هذا العقد.";
+const MIXED: &str = "يلتزم الطرف الثاني (Second Party) بسداد مبلغ 12,500 ريال خلال 30 يوماً من تاريخ الفاتورة invoice date دون تأخير.";
+
+#[test]
+fn the_set_of_plugins_builds() {
+    let registry = Registry::build(&plugins()).unwrap();
+    let names: Vec<&str> = registry.plugins().iter().map(Name::as_str).collect();
+    assert_eq!(names, [paragraph::ID, document::ID, marks::ID]);
+}
+
+#[test]
+fn a_paragraph_breaks_where_the_text_engine_breaks() {
+    let (latin, arabic) = files();
+    let style = Arc::new(Style { fonts: vec![Arc::clone(latin), Arc::clone(arabic)], size: pt(12) });
+    for text in [LATIN, ARABIC, MIXED] {
+        let mut world = World::new(sheet(260, 2000));
+        world.write(&[text]);
+        let pages = world.settle();
+        let geometry = world.pages.geometry();
+        let found = pieces(&pages[0], &geometry);
+        let rows = &found[0].text.para.rows;
+        let shaped = shape(text, &[Span { end: text.len(), style: Arc::clone(&style) }], Base::Auto);
+        assert_eq!(found[0].text.para.shaped, shaped);
+        let (mut start, mut expected) = (0, Vec::new());
+        loop {
+            let end = next_line(&shaped, start, pt(240));
+            expected.push((start, end.end));
+            if end.kind == Break::End {
+                break;
+            }
+            start = end.end;
+        }
+        assert!(expected.len() >= 3, "the text should take several lines");
+        let lines: Vec<(usize, usize)> = rows.iter().map(|row| (row.line.start, row.line.end)).collect();
+        assert_eq!(lines, expected);
+        // One line under another, each as tall as its fonts ask.
+        let mut top = Au::ZERO;
+        for row in rows {
+            assert_eq!(row.top, top);
+            assert_eq!(row.height, row.line.ascent.plus(row.line.descent));
+            assert_eq!(row.baseline, row.line.ascent);
+            top = top.plus(row.height);
+        }
+        assert_eq!(found[0].fragment.size.block, top);
+    }
+}
+
+#[test]
+fn latin_starts_at_the_left_edge_and_arabic_at_the_right() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&[LATIN, ARABIC, MIXED]);
+    let pages = world.settle();
+    let geometry = world.pages.geometry();
+    let found = pieces(&pages[0], &geometry);
+    for row in &found[0].text.para.rows {
+        assert_eq!(row.x, Au::ZERO);
+    }
+    for index in [1, 2] {
+        let para = &found[index].text.para;
+        assert_eq!(para.shaped.base_level, 1);
+        for row in &para.rows {
+            // The line's text ends at the right edge of the box; white space at its end hangs to the left.
+            assert_eq!(row.x.0 + row.line.width.0, pt(240).0, "paragraph {index}");
+        }
+    }
+    assert!(found.iter().all(|piece| piece.x == pt(10)));
+    // What is drawn stays between the margins, but for a space at the end of a line.
+    let (left, right) = extent(&paint(&pages[0], &geometry));
+    assert!(left > pt(5) && right <= pt(250), "{left:?} {right:?}");
+}
+
+#[test]
+fn alignment_shares_out_the_room_a_line_leaves() {
+    for (base, text) in [(0u8, LATIN), (1u8, ARABIC)] {
+        let mut starts = Vec::new();
+        for align in ["start", "center", "end"] {
+            let mut world = World::new(sheet(260, 2000));
+            world.write(&[text]);
+            world.run(paragraph::SET_ALIGN, &Args::new().with("value", word(align)));
+            let pages = world.settle();
+            let geometry = world.pages.geometry();
+            let found = pieces(&pages[0], &geometry);
+            let para = &found[0].text.para;
+            assert_eq!(para.shaped.base_level, base);
+            let last = para.rows.last().unwrap();
+            let solid = ed_text::solid(&para.shaped, last.line.start, last.line.end);
+            assert_eq!(solid, last.line.width, "the last line ends without white space");
+            starts.push((last.x.0, solid.0));
+        }
+        let room = pt(240).0;
+        let (near, middle, far) = (starts[0], starts[1], starts[2]);
+        let slack = room - near.1;
+        assert!(slack > pt(20).0);
+        if base == 0 {
+            assert_eq!((near.0, middle.0, far.0), (0, slack / 2, slack));
+        } else {
+            assert_eq!((near.0, middle.0, far.0), (slack, slack - slack / 2, 0));
+        }
+    }
+}
+
+#[test]
+fn the_direction_of_a_paragraph_can_be_set_against_its_text() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&[LATIN]);
+    world.run(paragraph::SET_DIRECTION, &Args::new().with("value", word("rtl")));
+    let pages = world.settle();
+    let geometry = world.pages.geometry();
+    let para = &pieces(&pages[0], &geometry)[0].text.para;
+    assert_eq!(para.shaped.base_level, 1);
+    let last = para.rows.last().unwrap();
+    assert_eq!(last.x.0 + last.line.width.0, pt(240).0);
+    // Cleared, the text decides again.
+    world.run(paragraph::SET_DIRECTION, &Args::new());
+    let pages = world.settle();
+    assert_eq!(pieces(&pages[0], &geometry)[0].text.para.shaped.base_level, 0);
+}
+
+#[test]
+fn indents_narrow_the_lines_and_move_them() {
+    let au = |points: i32| int(i64::from(pt(points).0));
+    for (text, rtl) in [(LATIN, false), (ARABIC, true)] {
+        let mut world = World::new(sheet(260, 2000));
+        world.write(&[text]);
+        let geometry = world.pages.geometry();
+        let args = Args::new().with(paragraph::INDENT_START, au(30)).with(paragraph::INDENT_END, au(20));
+        world.run(paragraph::SET_INDENT, &args.with(paragraph::FIRST_LINE, au(40)));
+        let pages = world.settle();
+        let para = Arc::clone(&pieces(&pages[0], &geometry)[0].text.para);
+        for (at, row) in para.rows.iter().enumerate() {
+            let lead = if at == 0 { pt(70).0 } else { pt(30).0 };
+            let solid = ed_text::solid(&para.shaped, row.line.start, row.line.end).0;
+            assert!(solid <= pt(240).0 - lead - pt(20).0, "line {at} is wider than its room");
+            if rtl {
+                assert_eq!(row.x.0 + row.line.width.0, pt(240).0 - lead, "line {at}");
+            } else {
+                assert_eq!(row.x.0, lead, "line {at}");
+            }
+        }
+        // A hanging indent moves every line but the first.
+        let args = Args::new().with(paragraph::FIRST_LINE, AttrValue::Null).with(paragraph::HANGING, au(25));
+        world.run(paragraph::SET_INDENT, &args);
+        let pages = world.settle();
+        let para = Arc::clone(&pieces(&pages[0], &geometry)[0].text.para);
+        for (at, row) in para.rows.iter().enumerate() {
+            let lead = if at == 0 { pt(30).0 } else { pt(55).0 };
+            let from_start = if rtl { pt(240).0 - row.x.0 - row.line.width.0 } else { row.x.0 };
+            assert_eq!(from_start, lead, "line {at}");
+        }
+    }
+}
+
+#[test]
+fn line_height_and_spacing_move_what_follows() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&[LATIN, LATIN]);
+    let geometry = world.pages.geometry();
+    let plain = world.settle();
+    let found = pieces(&plain[0], &geometry);
+    let natural = found[0].text.para.rows[0].height;
+    let lines = found[0].text.para.rows.len() as u32;
+    assert_eq!(found[1].y, pt(10).plus(natural.times(lines)));
+
+    world.caret(0, 0);
+    world.run(paragraph::SET_LINE_HEIGHT, &Args::new().with("percent", int(150)));
+    let pages = world.settle();
+    let found = pieces(&pages[0], &geometry);
+    let row = &found[0].text.para.rows[1];
+    let tall = Au(natural.0 * 150 / 100);
+    assert_eq!(row.height, tall);
+    assert_eq!(row.top, tall);
+    // The room added is half above the text and half below.
+    assert_eq!(row.baseline.0, row.line.ascent.0 + (tall.0 - natural.0) / 2);
+    assert_eq!(found[1].y, pt(10).plus(tall.times(lines)));
+
+    // An exact height, smaller than the font asks: lines overlap rather than change their distance.
+    world.run(paragraph::SET_LINE_HEIGHT, &Args::new().with("exact", int(i64::from(pt(9).0))));
+    let pages = world.settle();
+    let found = pieces(&pages[0], &geometry);
+    let row = &found[0].text.para.rows[1];
+    assert_eq!((row.height, row.top), (pt(9), pt(9)));
+    assert_eq!(row.baseline.0, row.line.ascent.0 + (pt(9).0 - natural.0).div_euclid(2));
+    let node = world.doc().node(world.block(0)).unwrap();
+    assert_eq!(node.attr(attr_key(&Name::new(paragraph::LINE_PERCENT))), None);
+
+    world.run(paragraph::SET_LINE_HEIGHT, &Args::new());
+    let args = Args::new().with(paragraph::SPACE_BEFORE, int(i64::from(pt(50).0)));
+    world.run(paragraph::SET_SPACING, &args.with(paragraph::SPACE_AFTER, int(i64::from(pt(7).0))));
+    let pages = world.settle();
+    let found = pieces(&pages[0], &geometry);
+    // Nothing above the first block of a page; the space after it pushes the next.
+    assert_eq!(found[0].y, pt(10));
+    assert_eq!(found[1].y, pt(10).plus(natural.times(lines)).plus(pt(7)));
+}
+
+#[test]
+fn a_paragraph_keeps_two_lines_on_each_side_of_a_page_end() {
+    // Room for seven lines of this font on a page.
+    let mut world = World::new(sheet(260, 20 + 7 * 16));
+    world.write(&[LATIN, LATIN, LATIN, LATIN]);
+    let pages = world.settle();
+    let geometry = world.pages.geometry();
+    assert!(pages.len() > 2);
+    let mut split = 0;
+    for page in &pages {
+        for piece in pieces(page, &geometry) {
+            let all = piece.text.para.rows.len();
+            let rows = &piece.text.rows;
+            if rows.len() < all {
+                split += 1;
+                assert!(rows.len() >= 2, "{rows:?} of {all}: a line alone on a page");
+            }
+        }
+    }
+    assert!(split >= 2, "no paragraph was split");
+    // Asked to stay whole, a paragraph moves to the next page instead.
+    world.caret(1, 0);
+    world.run(paragraph::SET_KEEP, &Args::new().with(paragraph::KEEP_LINES, AttrValue::Bool(true)));
+    let second = world.block(1);
+    let pages = world.settle();
+    let whole = pages.iter().flat_map(|page| pieces(page, &geometry)).filter(|piece| piece.node == second);
+    assert_eq!(whole.map(|piece| piece.text.rows.clone()).collect::<Vec<_>>().len(), 1);
+    // Asked to start a page, it does.
+    world.caret(3, 0);
+    world.run(paragraph::SET_KEEP, &Args::new().with(paragraph::PAGE_BREAK, AttrValue::Bool(true)));
+    let last = world.block(3);
+    let pages = world.settle();
+    let first = pieces(pages.last().unwrap(), &geometry);
+    assert_eq!((first[0].node, first[0].y, first[0].text.rows.start), (last, pt(10), 0));
+}
+
+#[test]
+fn a_paragraph_that_keeps_with_the_next_is_not_left_at_the_bottom() {
+    let mut world = World::new(sheet(260, 20 + 7 * 16));
+    world.write(&[LATIN, "Title", LATIN]);
+    let geometry = world.pages.geometry();
+    let title = world.block(1);
+    let page_of = |pages: &[Page]| {
+        pages.iter().position(|page| pieces(page, &geometry).iter().any(|piece| piece.node == title))
+    };
+    let before = world.settle();
+    let lines = pieces(&before[0], &geometry)[0].text.rows.len();
+    // Fill the first page so that the title is its last line.
+    assert_eq!(lines, 4, "the test expects four lines");
+    world.caret(0, 0);
+    world.run(paragraph::SET_SPACING, &Args::new().with(paragraph::SPACE_AFTER, int(i64::from(pt(30).0))));
+    let pages = world.settle();
+    assert_eq!(page_of(&pages), Some(0));
+    assert_eq!(pieces(&pages[0], &geometry).len(), 2, "the title ends the first page");
+    world.caret(1, 0);
+    world.run(paragraph::SET_KEEP, &Args::new().with(paragraph::KEEP_NEXT, AttrValue::Bool(true)));
+    let pages = world.settle();
+    assert_eq!(page_of(&pages), Some(1));
+}
+
+#[test]
+fn an_empty_paragraph_has_one_line_and_a_final_line_break_adds_one() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["", "ab\n", "ab\ncd"]);
+    let pages = world.settle();
+    let geometry = world.pages.geometry();
+    let found = pieces(&pages[0], &geometry);
+    let rows: Vec<usize> = found.iter().map(|piece| piece.text.para.rows.len()).collect();
+    assert_eq!(rows, [1, 2, 2]);
+    // The empty line is as tall as a line of the font the paragraph starts in.
+    let (latin, _) = files();
+    let tall = latin.ascent(pt(12)).plus(latin.descent(pt(12)));
+    assert_eq!(found[0].fragment.size.block, tall);
+    assert_eq!(found[1].fragment.size.block, tall.times(2));
+    assert_eq!(found[1].text.para.rows[1].line.seen.len(), 0);
+}
+
+#[test]
+fn erased_text_is_not_laid_out() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&[LATIN]);
+    let geometry = world.pages.geometry();
+    let before = world.settle();
+    let lines = pieces(&before[0], &geometry)[0].text.para.rows.len();
+    world.pick(0, 3, LATIN.len() - 5);
+    world.run(ERASE, &Args::new());
+    let after = world.settle();
+    let para = &pieces(&after[0], &geometry)[0].text.para;
+    assert_eq!(&*para.text, "Thenine.");
+    assert!(lines > 1 && para.rows.len() == 1);
+}
+
+#[test]
+fn a_document_emptied_gets_a_paragraph() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&[LATIN]);
+    let first = world.block(0);
+    world.run(DROP, &Args::new());
+    let blocks = text_blocks(world.doc());
+    assert_eq!(blocks.len(), 1);
+    assert_ne!(blocks[0], first);
+    assert_eq!(world.doc().text(blocks[0]).as_deref(), Some(""));
+    let pages = world.settle();
+    assert_eq!(pieces(&pages[0], &world.pages.geometry())[0].text.para.rows.len(), 1);
+}
+
+#[test]
+fn lines_that_exactly_fill_a_page_stay_on_it() {
+    let (latin, _) = files();
+    let line = latin.ascent(pt(12)).plus(latin.descent(pt(12)));
+    let lines = |world: &mut World| -> Vec<usize> {
+        let geometry = world.pages.geometry();
+        let pages = world.settle();
+        let on = |page: &Page| pieces(page, &geometry).iter().map(|piece| piece.text.rows.len()).sum();
+        pages.iter().map(on).collect()
+    };
+    let exact = Geometry { height: pt(20).plus(line.times(5)), ..sheet(260, 0) };
+    let long = format!("{LATIN} {LATIN} {LATIN}");
+    let mut world = World::new(exact);
+    world.write(&[&long]);
+    let full = lines(&mut world);
+    assert_eq!(full[..2], [5usize, 5]);
+    // One unit less and the fifth line does not fit.
+    let mut world = World::new(Geometry { height: Au(exact.height.0 - 1), ..exact });
+    world.write(&[&long]);
+    let short = lines(&mut world);
+    assert_eq!(short[..2], [4usize, 4]);
+    assert_eq!(short.iter().sum::<usize>(), full.iter().sum::<usize>());
+}
+
+#[test]
+fn a_line_taller_than_the_page_goes_on_a_page_alone() {
+    let mut world = World::new(sheet(400, 120));
+    world.write(&["Tall words here", "after"]);
+    world.pick(0, 0, 15);
+    world.run(marks::SET_SIZE, &Args::new().with("value", int(i64::from(pt(150).0))));
+    let geometry = world.pages.geometry();
+    let pages = world.settle();
+    let rows: Vec<Vec<usize>> = pages
+        .iter()
+        .map(|page| pieces(page, &geometry).iter().map(|piece| piece.text.rows.len()).collect())
+        .collect();
+    assert_eq!(rows, [vec![1], vec![1], vec![1], vec![1]]);
+    assert!(pieces(&pages[0], &geometry)[0].fragment.size.block > pt(100));
+}
+
+#[test]
+fn fonts_are_tried_in_the_order_asked_then_the_fallbacks() {
+    let (latin, arabic) = files();
+    let digests = |fonts: Vec<Arc<Font>>| fonts.iter().map(|font| font.digest()).collect::<Vec<_>>();
+    let (l, a) = (latin.digest(), arabic.digest());
+    let fonts = book();
+    let family = |name: &str| vec![Arc::<str>::from(name)];
+    assert_eq!(digests(fonts.chain(&[], false, false)), [l, a]);
+    assert_eq!(digests(fonts.chain(&family("AMIRI"), false, false)), [a, l]);
+    assert_eq!(digests(fonts.chain(&family("nowhere"), true, true)), [l, a]);
+    // A family is asked for its nearest font: the weight first, then the slant.
+    assert_eq!(digests(fonts.chain(&family("two"), true, false)), [a, l]);
+    assert_eq!(digests(fonts.chain(&family("two"), true, true)), [a, l]);
+    assert_eq!(digests(fonts.chain(&family("two"), false, true)), [l, a]);
+    let mut slanted = Fonts::new();
+    slanted.add("s", false, false, Arc::clone(latin));
+    slanted.add("s", false, true, Arc::clone(arabic));
+    assert_eq!(digests(slanted.chain(&family("s"), false, true)), [a]);
+    assert_eq!(digests(slanted.chain(&family("s"), true, true)), [a]);
+    assert_eq!(digests(slanted.chain(&family("s"), true, false)), [l]);
+    assert_eq!(digests(slanted.chain(&[Arc::from("s"), Arc::from("S")], false, false)), [l]);
+    let mut either = Fonts::new();
+    either.add("e", true, false, Arc::clone(latin));
+    either.add("e", false, true, Arc::clone(arabic));
+    assert_eq!(digests(either.chain(&family("e"), true, true)), [l]);
+    assert_eq!(digests(either.chain(&family("e"), false, false)), [a]);
+}
+
+fn glyph_runs(list: &List) -> Vec<(u128, Au, Color, usize)> {
+    let run = |item: &Item| match item {
+        Item::Glyphs { font, size, color, glyphs, .. } => Some((*font, *size, *color, glyphs.len())),
+        Item::Fill { .. } => None,
+    };
+    list.items.iter().filter_map(run).collect()
+}
+
+#[test]
+fn the_look_of_text_reaches_the_page() {
+    let (latin, arabic) = files();
+    let mut world = World::new(sheet(400, 2000));
+    world.write(&["plain bold big red"]);
+    let before = world.drawn();
+    assert_eq!(glyph_runs(&before[0]), [(latin.digest(), pt(12), Color::BLACK, 18)]);
+
+    // The family `two` has another file for bold: bold text is drawn with it.
+    world.pick(0, 0, 18);
+    world.run(marks::SET_FONT, &Args::new().with("value", word("two")));
+    world.pick(0, 6, 10);
+    world.run(marks::TOGGLE_BOLD, &Args::new());
+    world.pick(0, 11, 14);
+    world.run(marks::SET_SIZE, &Args::new().with("value", int(i64::from(pt(24).0))));
+    world.pick(0, 15, 18);
+    world.run(marks::SET_COLOR, &Args::new().with("value", int(0xFF00_00FF)));
+    let after = world.drawn();
+    let red = Color(0xFF00_00FF);
+    assert_eq!(
+        glyph_runs(&after[0]),
+        [
+            (latin.digest(), pt(12), Color::BLACK, 6),
+            (arabic.digest(), pt(12), Color::BLACK, 4),
+            (latin.digest(), pt(12), Color::BLACK, 1),
+            (latin.digest(), pt(24), Color::BLACK, 3),
+            (latin.digest(), pt(12), Color::BLACK, 1),
+            (latin.digest(), pt(12), red, 3),
+        ]
+    );
+    // The bigger text makes its line taller, and all of the line stands on one baseline.
+    let baselines: Vec<Au> = after[0]
+        .items
+        .iter()
+        .filter_map(|item| if let Item::Glyphs { y, .. } = item { Some(*y) } else { None })
+        .collect();
+    assert_eq!(baselines, vec![pt(10).plus(latin.ascent(pt(24))); 6]);
+
+    // Toggled again over a stretch that is only partly bold, all of it becomes bold; once more, none.
+    world.pick(0, 0, 10);
+    world.run(marks::TOGGLE_BOLD, &Args::new());
+    assert_eq!(glyph_runs(&world.drawn()[0])[0], (arabic.digest(), pt(12), Color::BLACK, 10));
+    world.run(marks::TOGGLE_BOLD, &Args::new());
+    assert_eq!(glyph_runs(&world.drawn()[0])[0], (latin.digest(), pt(12), Color::BLACK, 11));
+}
+
+#[test]
+fn a_mark_is_drawn_over_its_letter_and_a_later_part_at_the_top_of_its_page() {
+    let mut world = World::new(sheet(400, 2000));
+    world.write(&["x\u{301}y"]);
+    let drawn = world.drawn();
+    let [Item::Glyphs { glyphs, .. }] = &drawn[0].items[..] else { panic!("one run expected") };
+    let at: Vec<i32> = glyphs.iter().map(|glyph| glyph.x.0).collect();
+    assert_eq!(at.len(), 3, "the letter, its mark and the next letter");
+    assert!(at[0] == 0 && at[1] > at[0] && at[1] <= at[2], "{at:?}");
+
+    // The part of a paragraph carried to the next page is drawn from the top of that page.
+    let mut world = World::new(sheet(260, 20 + 7 * 16));
+    world.write(&[LATIN, LATIN, LATIN]);
+    let geometry = world.pages.geometry();
+    let pages = world.settle();
+    let found = pieces(&pages[1], &geometry);
+    let first = &found[0];
+    assert!(first.text.rows.start > 0, "the second page starts inside a paragraph");
+    let row = &first.text.para.rows[first.text.rows.start];
+    let list = paint(&pages[1], &geometry);
+    let Item::Glyphs { y, .. } = &list.items[0] else { panic!("glyphs expected") };
+    assert_eq!(*y, pt(10).plus(row.baseline));
+}
+
+#[test]
+fn underline_and_strike_are_rules_under_and_through_the_text() {
+    let mut world = World::new(sheet(400, 2000));
+    world.write(&["one two three"]);
+    world.pick(0, 4, 7);
+    world.run(marks::TOGGLE_UNDERLINE, &Args::new());
+    let drawn = world.drawn();
+    let geometry = world.pages.geometry();
+    let pages = world.settle();
+    let para = Arc::clone(&pieces(&pages[0], &geometry)[0].text.para);
+    let row = &para.rows[0];
+    let seen = |cluster: usize| row.line.seen.iter().find(|seen| seen.cluster == cluster).unwrap();
+    let (from, to) = (pt(10).plus(seen(4).x), pt(10).plus(seen(6).x).plus(seen(6).width));
+    let baseline = pt(10).plus(row.baseline);
+    let rules: Vec<_> = drawn[0]
+        .items
+        .iter()
+        .filter_map(|item| if let Item::Fill { rect, color } = item { Some((*rect, *color)) } else { None })
+        .collect();
+    assert_eq!(rules.len(), 1);
+    let (rect, color) = rules[0];
+    assert_eq!((rect.x, rect.x.plus(rect.width), color), (from, to, Color::BLACK));
+    assert!(rect.y > baseline && rect.y < baseline.plus(row.line.descent), "under the baseline");
+    assert_eq!(rect.height, Au(pt(12).0 / 16));
+
+    world.run(marks::TOGGLE_UNDERLINE, &Args::new());
+    world.run(marks::TOGGLE_STRIKE, &Args::new());
+    let drawn = world.drawn();
+    let through: Vec<_> = drawn[0].items.iter().filter(|item| matches!(item, Item::Fill { .. })).collect();
+    let [Item::Fill { rect, .. }] = through[..] else { panic!("one rule expected") };
+    assert_eq!((rect.x, rect.x.plus(rect.width)), (from, to));
+    assert!(rect.y < baseline && rect.y > baseline.minus(row.line.ascent), "above the baseline");
+}
+
+#[test]
+fn a_sheet_that_starts_at_the_right_is_drawn_from_the_right() {
+    let mut world = World::new(Geometry { start: pt(60), end: pt(10), rtl: true, ..sheet(300, 2000) });
+    world.write(&[ARABIC, LATIN]);
+    world.pages.update(world.editor.view());
+    assert!(world.pages.run(usize::MAX));
+    let geometry = world.pages.geometry();
+    let (left, right) = extent(&paint(&world.pages.pages()[0], &geometry));
+    // The wide margin is on the right; the text fills the room between the margins.
+    assert!(left >= pt(10) && left < pt(20), "{left:?}");
+    assert!(right <= pt(240) && right > pt(225), "{right:?}");
+}
+
+#[test]
+fn without_fonts_text_still_takes_room_and_fonts_that_arrive_change_the_pages() {
+    let mut world = World::new(sheet(260, 200));
+    world.write(&[LATIN, ARABIC, LATIN]);
+    world.pages.set_resources(Resources::new());
+    world.pages.update(world.editor.view());
+    assert!(world.pages.run(usize::MAX));
+    let geometry = world.pages.geometry();
+    let bare = world.pages.pages().to_vec();
+    let found = pieces(&bare[0], &geometry);
+    // Nothing can be measured, so each paragraph is one line as tall as its text size, and nothing is drawn.
+    assert_eq!(found.len(), 3);
+    assert!(found.iter().all(|piece| piece.fragment.size.block == pt(12)));
+    assert_eq!(paint(&bare[0], &geometry).items.len(), 0);
+    world.pages.set_resources(Resources::new().with(book()));
+    assert!(world.pages.pages().is_empty());
+    let pages = world.settle();
+    assert!(pages.len() > 1);
+}
+
+#[test]
+fn values_no_command_would_store_still_give_sane_pages() {
+    let mut world = World::new(sheet(260, 200));
+    world.write(&[LATIN, ARABIC, MIXED]);
+    let mut doc = world.doc().clone();
+    let blocks = text_blocks(&doc);
+    let mut block = blocks[0];
+    let mut counter = 500;
+    let mut set = |block: NodeId, name: &str, value: AttrValue| {
+        counter += 1;
+        let key = attr_key(&Name::new(name));
+        doc = doc.apply(&Op::SetAttr { op: id(7, counter), node: block, key, value: Some(value) }).unwrap().0;
+    };
+    for name in
+        [paragraph::INDENT_START, paragraph::FIRST_LINE, paragraph::SPACE_AFTER, paragraph::LINE_EXACT]
+    {
+        set(block, name, int(i64::MAX));
+    }
+    set(block, paragraph::INDENT_END, int(i64::MIN));
+    set(block, paragraph::LINE_PERCENT, int(-5));
+    set(block, paragraph::ALIGN, word("sideways"));
+    set(block, paragraph::DIRECTION, int(3));
+    // Lengths a little below nothing.
+    block = blocks[1];
+    let below = int(-i64::from(pt(50).0));
+    for name in [paragraph::INDENT_START, paragraph::HANGING, paragraph::SPACE_AFTER] {
+        set(block, name, below.clone());
+    }
+    set(block, paragraph::INDENT_END, int(i64::MAX));
+    set(block, paragraph::LINE_EXACT, int(-64));
+    set(block, paragraph::LINE_PERCENT, int(i64::MAX));
+    // Text sizes of no size, below it and beyond any.
+    for (at, size) in [(0, 0), (10, -640), (20, i64::MAX), (30, i64::MIN), (40, 1)] {
+        let elems = doc.ids_between(blocks[2], at, at + 8).unwrap();
+        let key = ed_api::prop_key(&Name::new(marks::SIZE), true);
+        doc = doc.apply(&Op::SetPropsOn { elems, changes: vec![(key, Some(int(size)))] }).unwrap().0;
+    }
+    let mut pages = Paginator::new(Arc::clone(world.registry.layouts()), Policy::default(), sheet(260, 200));
+    pages.set_resources(Resources::new().with(book()));
+    pages.update(&doc);
+    assert!(pages.run(usize::MAX));
+    assert!(!pages.gave_up());
+    check(&doc, pages.pages(), &sheet(260, 200));
+    // What is read is the nearest value that makes sense: the tallest and the smallest text there is.
+    let all = pages.pages().iter().flat_map(|page| pieces(page, &sheet(260, 200)));
+    let mixed: Vec<Au> =
+        all.filter(|piece| piece.node == blocks[2]).map(|piece| piece.text.para.height).collect();
+    let (latin, arabic) = files();
+    let tallest = latin.ascent(pt(1000)).max(arabic.ascent(pt(1000)));
+    assert!(mixed[0] > tallest && mixed[0] < tallest.times(40), "{:?}", mixed[0]);
+    // No line is wider than the box, and none starts outside it.
+    for page in pages.pages() {
+        for piece in pieces(page, &sheet(260, 200)) {
+            let para = &piece.text.para;
+            // The third paragraph has letters wider than the box.
+            let fits = piece.node != blocks[2];
+            assert!(!fits || para.rows.len() * 2 <= para.shaped.clusters.len(), "a letter to a line");
+            for row in &para.rows {
+                let solid = ed_text::solid(&para.shaped, row.line.start, row.line.end);
+                assert!(!fits || solid <= pt(240), "a line of {solid:?} in a box of 240 points");
+                // From the edge where the block's lines start, the text keeps 36 points of the box.
+                let rtl = para.shaped.base_level == 1;
+                let lead = if rtl { pt(240).0 - row.x.0 - row.line.width.0 } else { row.x.0 };
+                assert!(!fits || (0..=pt(240 - 36).0).contains(&lead), "a line starts {lead} from its edge");
+                assert!(row.height > Au::ZERO && row.height <= pt(4000), "a line {:?} tall", row.height);
+                assert!(row.line.width >= Au::ZERO && row.top >= Au::ZERO);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_plugin_that_asks_for_a_senseless_size_gets_a_sane_one() {
+    let (latin, _) = files();
+    let key = ed_api::prop_key(&Name::new(RAW_SIZE), true);
+    for (size, expected) in [(0, pt(1)), (-640, pt(1)), (i64::MAX, pt(4000)), (640, pt(10))] {
+        let world = {
+            let mut world = World::new(sheet(260, 200));
+            world.write(&["abc"]);
+            world
+        };
+        let elems = world.doc().ids_between(world.block(0), 0, 3).unwrap();
+        let op = Op::SetPropsOn { elems, changes: vec![(key, Some(int(size)))] };
+        let doc = world.doc().apply(&op).unwrap().0;
+        let mut pages =
+            Paginator::new(Arc::clone(world.registry.layouts()), Policy::default(), sheet(260, 200));
+        pages.set_resources(Resources::new().with(book()));
+        pages.update(&doc);
+        assert!(pages.run(usize::MAX));
+        let found = pieces(&pages.pages()[0], &sheet(260, 200));
+        let row = &found[0].text.para.rows[0];
+        assert_eq!(row.height, latin.ascent(expected).plus(latin.descent(expected)), "size {size}");
+        let Item::Glyphs { size: drawn, .. } = &paint(&pages.pages()[0], &sheet(260, 200)).items[0] else {
+            panic!("glyphs expected")
+        };
+        assert_eq!(*drawn, expected);
+    }
+    // A line asked to have no height still has some.
+    let mut world = World::new(sheet(260, 200));
+    world.write(&[LATIN]);
+    let key = attr_key(&Name::new(paragraph::LINE_EXACT));
+    let op = Op::SetAttr { op: id(7, 900), node: world.block(0), key, value: Some(int(0)) };
+    let doc = world.doc().apply(&op).unwrap().0;
+    world.pages.update(&doc);
+    assert!(world.pages.run(usize::MAX));
+    let found = pieces(&world.pages.pages()[0], &sheet(260, 200));
+    assert!(found[0].text.para.rows.iter().all(|row| row.height == pt(1)));
+}
+
+#[test]
+fn commands_refuse_what_they_cannot_mean() {
+    let mut world = World::new(sheet(260, 200));
+    world.write(&[LATIN]);
+    let bad = |world: &mut World, name: &str, args: Args, arg: &str| {
+        assert_eq!(world.try_run(name, &args).err(), Some(CommandError::BadArg(Arc::from(arg))), "{name}");
+    };
+    bad(&mut world, paragraph::SET_ALIGN, Args::new().with("value", word("left")), "value");
+    bad(&mut world, paragraph::SET_DIRECTION, Args::new().with("value", int(1)), "value");
+    let args = Args::new().with(paragraph::HANGING, int(-1));
+    bad(&mut world, paragraph::SET_INDENT, args, paragraph::HANGING);
+    let args = Args::new().with(paragraph::SPACE_AFTER, word("1"));
+    bad(&mut world, paragraph::SET_SPACING, args, paragraph::SPACE_AFTER);
+    let args = Args::new().with(paragraph::KEEP_NEXT, int(1));
+    bad(&mut world, paragraph::SET_KEEP, args, paragraph::KEEP_NEXT);
+    bad(&mut world, paragraph::SET_LINE_HEIGHT, Args::new().with("percent", int(5)), "percent");
+    bad(&mut world, paragraph::SET_LINE_HEIGHT, Args::new().with("exact", int(63)), "exact");
+    let args = Args::new().with("percent", int(120)).with("exact", int(640));
+    bad(&mut world, paragraph::SET_LINE_HEIGHT, args, "percent");
+    world.pick(0, 0, 5);
+    bad(&mut world, marks::SET_SIZE, Args::new().with("value", int(0)), "value");
+    bad(&mut world, marks::SET_FONT, Args::new().with("value", word("")), "value");
+    bad(&mut world, marks::SET_COLOR, Args::new().with("value", int(-1)), "value");
+    // Nothing was changed by any of them, and with no text picked there is nothing to mark.
+    let node = world.doc().node(world.block(0)).unwrap();
+    assert_eq!(node.attrs().count(), 0);
+    world.caret(0, 3);
+    assert_eq!(world.try_run(marks::TOGGLE_BOLD, &Args::new()), Ok(Ran::NotApplicable));
+    assert_eq!(world.try_run(paragraph::SET_INDENT, &Args::new()), Ok(Ran::NotApplicable));
+}
+
+#[test]
+fn a_change_of_look_lays_out_only_its_paragraph() {
+    let mut world = World::new(sheet(260, 200));
+    world.write(&[LATIN, ARABIC, MIXED, LATIN, ARABIC, MIXED, LATIN, ARABIC]);
+    world.settle();
+    let before = world.pages.stats();
+    world.pick(7, 0, 10);
+    world.run(marks::SET_SIZE, &Args::new().with("value", int(i64::from(pt(18).0))));
+    let pages = world.settle();
+    let after = world.pages.stats();
+    assert_eq!(after.prepared - before.prepared, 1);
+    assert_eq!(after.pages - before.pages, 1, "of {} pages", pages.len());
+}
+
+/// The digest of everything drawn for one fixed document. It is the same on every machine and inside the
+/// browser's kind of machine; a change means text would be drawn differently somewhere.
+#[test]
+fn the_drawing_of_a_fixed_document_is_fixed() {
+    let mut world = World::new(sheet(300, 150));
+    world.write(&[LATIN, ARABIC, MIXED, "ab\tcd\nef"]);
+    world.pick(2, 5, 30);
+    world.run(marks::TOGGLE_UNDERLINE, &Args::new());
+    world.run(marks::SET_SIZE, &Args::new().with("value", int(i64::from(pt(15).0))));
+    world.caret(1, 0);
+    world.run(paragraph::SET_ALIGN, &Args::new().with("value", word("center")));
+    world.run(paragraph::SET_LINE_HEIGHT, &Args::new().with("percent", int(115)));
+    let drawn = world.drawn();
+    let digests: Vec<String> = drawn.iter().map(|list| format!("{:032x}", list.digest())).collect();
+    for list in &drawn {
+        assert_eq!(ed_display::decode(&ed_display::encode(list)).as_ref(), Some(list));
+    }
+    assert_eq!(digests, ["f1a5bd227850fd01507f0c357f48190d", "46b45fdcb15de52efe93d746ef38daae"]);
+}
+
+const WORDS: &[&str] = &[
+    "agreement",
+    "the",
+    "of",
+    "party",
+    "العقد",
+    "الطرف",
+    "في",
+    "مدة",
+    "12,500",
+    "(a)",
+    "ـ",
+    "شهراً",
+    "x",
+    "invoice-date",
+    "لا",
+    "\n",
+    "\t",
+];
+
+#[derive(Clone, Debug)]
+enum Step {
+    Type {
+        block: Index,
+        at: Index,
+        words: Vec<Index>,
+    },
+    Split {
+        block: Index,
+        at: Index,
+    },
+    Erase {
+        block: Index,
+        from: Index,
+        to: Index,
+    },
+    Look {
+        block: Index,
+        from: Index,
+        to: Index,
+        what: u8,
+        value: u8,
+    },
+    Setting {
+        block: Index,
+        what: u8,
+        value: u8,
+    },
+    /// Make some pages and stop.
+    Pages(u8),
+}
+
+fn step() -> impl Strategy<Value = Step> {
+    let index = || any::<Index>();
+    prop_oneof![
+        4 => (index(), index(), prop::collection::vec(index(), 1..30))
+            .prop_map(|(block, at, words)| Step::Type { block, at, words }),
+        1 => (index(), index()).prop_map(|(block, at)| Step::Split { block, at }),
+        1 => (index(), index(), index()).prop_map(|(block, from, to)| Step::Erase { block, from, to }),
+        2 => (index(), index(), index(), 0u8..7, any::<u8>())
+            .prop_map(|(block, from, to, what, value)| Step::Look { block, from, to, what, value }),
+        2 => (index(), 0u8..6, any::<u8>()).prop_map(|(block, what, value)| Step::Setting { block, what, value }),
+        1 => (0u8..4).prop_map(Step::Pages),
+    ]
+}
+
+impl World {
+    fn len(&self, block: usize) -> usize {
+        self.doc().text_len(self.block(block)).unwrap() as usize
+    }
+
+    fn apply(&mut self, step: &Step) {
+        let blocks = text_blocks(self.doc()).len();
+        match step {
+            Step::Type { block, at, words } => {
+                let block = block.index(blocks);
+                self.caret(block, at.index(self.len(block) + 1));
+                let text: Vec<&str> = words.iter().map(|word| WORDS[word.index(WORDS.len())]).collect();
+                self.type_text(&text.join(" "));
+            }
+            Step::Split { block, at } => {
+                let block = block.index(blocks);
+                self.caret(block, at.index(self.len(block) + 1));
+                self.run(SPLIT, &Args::new());
+            }
+            Step::Erase { block, from, to } => {
+                let block = block.index(blocks);
+                let len = self.len(block);
+                let (from, to) = (from.index(len + 1), to.index(len + 1));
+                self.pick(block, from.min(to), from.max(to));
+                self.run(ERASE, &Args::new());
+            }
+            Step::Look { block, from, to, what, value } => {
+                let block = block.index(blocks);
+                let len = self.len(block);
+                let (from, to) = (from.index(len + 1), to.index(len + 1));
+                self.pick(block, from.min(to), from.max(to));
+                let value = i64::from(*value);
+                let (name, args) = match what {
+                    0 => (marks::TOGGLE_BOLD, Args::new()),
+                    1 => (marks::TOGGLE_ITALIC, Args::new()),
+                    2 => (marks::TOGGLE_UNDERLINE, Args::new()),
+                    3 => (marks::TOGGLE_STRIKE, Args::new()),
+                    4 => (
+                        marks::SET_FONT,
+                        Args::new().with("value", word(["two", "amiri", "none"][value as usize % 3])),
+                    ),
+                    5 => (marks::SET_SIZE, Args::new().with("value", int(64 * (6 + value % 30)))),
+                    _ => (marks::SET_COLOR, Args::new().with("value", int(value << 8 | 0xFF))),
+                };
+                self.try_run(name, &args).unwrap();
+            }
+            Step::Setting { block, what, value } => {
+                self.caret(block.index(blocks), 0);
+                let value = i64::from(*value);
+                let length = int(value % 60 * 64);
+                let flag = AttrValue::Bool(value % 2 == 0);
+                let (name, args) = match what {
+                    0 => (
+                        paragraph::SET_ALIGN,
+                        Args::new().with("value", word(["start", "center", "end"][value as usize % 3])),
+                    ),
+                    1 => (
+                        paragraph::SET_DIRECTION,
+                        Args::new().with("value", word(["ltr", "rtl"][value as usize % 2])),
+                    ),
+                    2 => {
+                        let name = [
+                            paragraph::INDENT_START,
+                            paragraph::INDENT_END,
+                            paragraph::FIRST_LINE,
+                            paragraph::HANGING,
+                        ];
+                        (paragraph::SET_INDENT, Args::new().with(name[value as usize % 4], length))
+                    }
+                    3 => {
+                        let name = [paragraph::SPACE_BEFORE, paragraph::SPACE_AFTER];
+                        (paragraph::SET_SPACING, Args::new().with(name[value as usize % 2], length))
+                    }
+                    4 if value % 2 == 0 => {
+                        (paragraph::SET_LINE_HEIGHT, Args::new().with("percent", int(60 + value)))
+                    }
+                    4 => (paragraph::SET_LINE_HEIGHT, Args::new().with("exact", int(64 * (4 + value % 40)))),
+                    _ => {
+                        let name = [paragraph::KEEP_NEXT, paragraph::KEEP_LINES, paragraph::PAGE_BREAK];
+                        (paragraph::SET_KEEP, Args::new().with(name[value as usize % 3], flag))
+                    }
+                };
+                self.try_run(name, &args).unwrap();
+            }
+            Step::Pages(budget) => {
+                self.pages.update(self.editor.view());
+                self.pages.run(usize::from(*budget));
+            }
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: cases(48), failure_persistence: None, ..ProptestConfig::default() })]
+
+    /// Whatever is written and however it is set, with layouts left half done in between: the pages are the
+    /// pages a layout from nothing gives, they are drawn the same, and every line is on one page.
+    #[test]
+    fn real_pages_after_edits_equal_pages_from_nothing(
+        width in 120i32..400,
+        height in 80i32..400,
+        steps in prop::collection::vec(step(), 1..40),
+        checks in prop::collection::vec(any::<bool>(), 40),
+    ) {
+        let mut world = World::new(sheet(width, height));
+        for (step, check) in steps.iter().zip(&checks) {
+            world.apply(step);
+            if *check {
+                world.settle();
+            }
+        }
+        world.settle();
+    }
+}

@@ -1,0 +1,26 @@
+[package]
+name = "ed-product-clm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+ed-api.workspace = true
+ed-plugin-document.workspace = true
+ed-plugin-marks.workspace = true
+ed-plugin-paragraph.workspace = true
+
+[dev-dependencies]
+ed-base.workspace = true
+ed-display.workspace = true
+ed-engine.workspace = true
+ed-layout.workspace = true
+ed-model.workspace = true
+ed-testkit.workspace = true
+ed-text.workspace = true
+proptest.workspace = true
+
+[lints]
+workspace = true

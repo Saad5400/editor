@@ -8,6 +8,8 @@ license.workspace = true
 
 [dependencies]
 ed-base.workspace = true
+ed-display.workspace = true
+ed-inline.workspace = true
 ed-layout.workspace = true
 ed-model.workspace = true
 

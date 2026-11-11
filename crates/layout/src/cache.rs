@@ -7,7 +7,7 @@ use ed_model::{Document, NodeId};
 
 use crate::fragment::Fragment;
 use crate::layout::Prepared;
-use crate::units::Au;
+use ed_base::Au;
 
 struct Entry {
     hash: u128,

@@ -67,7 +67,7 @@ also by `two_edits_with_an_unfinished_layout_between_them_still_take_over_what_t
 
 ## Not built yet
 
-Real text (fonts, shaping, bidi, line breaking, kashida), footnotes, floats and wrap, page-number fields,
+Real text and the display list are in ADR 0004 and 0005. Still not built: footnotes, floats and wrap, page-number fields,
 sections with their own sheets, headers and footers, columns, repeated table header rows and merged cells,
-the stored pagination record, the display list, hit testing and caret geometry, layout in idle slices driven
+the stored pagination record, hit testing and caret geometry through pages, layout in idle slices driven
 by the shell.

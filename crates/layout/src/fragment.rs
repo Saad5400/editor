@@ -6,11 +6,17 @@ use std::sync::Arc;
 
 use ed_model::NodeId;
 
-use crate::units::{Au, Size};
+use ed_base::{Au, Size};
+use ed_display::{List, Rect};
 
 /// What a node's layout leaves in its fragment for painting and for finding positions.
 pub trait Payload: Any + Send + Sync + fmt::Debug {
     fn as_any(&self) -> &dyn Any;
+
+    /// Add what the fragment shows to the page's list. `at` is the fragment's box on the sheet.
+    fn paint(&self, at: Rect, list: &mut List) {
+        let _ = (at, list);
+    }
 }
 
 /// The part of one node that sits on one page. Never changed once made, so it can be kept and placed again.
@@ -26,7 +32,8 @@ pub struct Fragment {
     pub more: bool,
 }
 
-/// A fragment and where it sits, measured from its parent's start corner.
+/// A fragment and where it sits: `inline` from the edge of its parent where lines start, `block` down
+/// from its parent's top.
 #[derive(Clone, Debug)]
 pub struct Placed {
     pub inline: Au,

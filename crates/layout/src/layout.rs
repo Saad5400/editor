@@ -10,8 +10,9 @@ use ed_model::{Document, KindId, Node};
 use crate::cache::Cache;
 use crate::flow;
 use crate::fragment::Fragment;
+use crate::resources::Resources;
 use crate::token::Token;
-use crate::units::{Au, Size};
+use ed_base::{Au, Size};
 
 /// The choices that change where things land. A document laid out twice under the same policy gives the
 /// same pages.
@@ -200,6 +201,8 @@ pub struct Stats {
 pub struct Cx<'a> {
     pub doc: &'a Document,
     pub policy: &'a Policy,
+    /// What layouts read besides the document: fonts and the like.
+    pub resources: &'a Resources,
     pub(crate) layouts: &'a Layouts,
     pub(crate) cache: &'a mut Cache,
     pub(crate) stats: &'a mut Stats,

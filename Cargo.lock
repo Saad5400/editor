@@ -172,6 +172,8 @@ name = "ed-api"
 version = "0.0.0"
 dependencies = [
  "ed-base",
+ "ed-display",
+ "ed-inline",
  "ed-layout",
  "ed-model",
 ]
@@ -181,6 +183,14 @@ name = "ed-base"
 version = "0.0.0"
 dependencies = [
  "blake3",
+ "proptest",
+]
+
+[[package]]
+name = "ed-display"
+version = "0.0.0"
+dependencies = [
+ "ed-base",
  "proptest",
 ]
 
@@ -198,10 +208,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "ed-inline"
+version = "0.0.0"
+dependencies = [
+ "ed-base",
+ "ed-display",
+ "ed-layout",
+ "ed-model",
+ "ed-text",
+]
+
+[[package]]
 name = "ed-layout"
 version = "0.0.0"
 dependencies = [
  "ed-base",
+ "ed-display",
  "ed-model",
 ]
 
@@ -211,6 +233,46 @@ version = "0.0.0"
 dependencies = [
  "ed-base",
  "ed-model",
+ "proptest",
+]
+
+[[package]]
+name = "ed-plugin-document"
+version = "0.0.0"
+dependencies = [
+ "ed-api",
+ "ed-plugin-paragraph",
+]
+
+[[package]]
+name = "ed-plugin-marks"
+version = "0.0.0"
+dependencies = [
+ "ed-api",
+]
+
+[[package]]
+name = "ed-plugin-paragraph"
+version = "0.0.0"
+dependencies = [
+ "ed-api",
+]
+
+[[package]]
+name = "ed-product-clm"
+version = "0.0.0"
+dependencies = [
+ "ed-api",
+ "ed-base",
+ "ed-display",
+ "ed-engine",
+ "ed-layout",
+ "ed-model",
+ "ed-plugin-document",
+ "ed-plugin-marks",
+ "ed-plugin-paragraph",
+ "ed-testkit",
+ "ed-text",
  "proptest",
 ]
 
@@ -238,7 +300,6 @@ name = "ed-text"
 version = "0.0.0"
 dependencies = [
  "ed-base",
- "ed-layout",
  "harfrust",
  "icu_segmenter",
  "proptest",

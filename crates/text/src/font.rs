@@ -3,8 +3,8 @@
 use core::fmt;
 use std::sync::Arc;
 
+use ed_base::Au;
 use ed_base::Digest;
-use ed_layout::Au;
 
 /// A font, read once. Two fonts with the same bytes have the same digest on every machine.
 pub struct Font {

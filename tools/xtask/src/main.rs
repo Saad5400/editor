@@ -9,11 +9,17 @@ const LAYERS: &[(&str, &[&str], &[&str])] = &[
     ("ed-base", &[], &["blake3"]),
     ("ed-model", &["ed-base"], &[]),
     ("ed-sync", &["ed-base", "ed-model"], &[]),
-    ("ed-layout", &["ed-base", "ed-model"], &[]),
-    ("ed-text", &["ed-base", "ed-layout"], &["harfrust", "icu_segmenter", "unicode-bidi"]),
-    ("ed-api", &["ed-base", "ed-layout", "ed-model"], &[]),
+    ("ed-display", &["ed-base"], &[]),
+    ("ed-layout", &["ed-base", "ed-display", "ed-model"], &[]),
+    ("ed-text", &["ed-base"], &["harfrust", "icu_segmenter", "unicode-bidi"]),
+    ("ed-inline", &["ed-base", "ed-display", "ed-layout", "ed-model", "ed-text"], &[]),
+    ("ed-api", &["ed-base", "ed-display", "ed-inline", "ed-layout", "ed-model"], &[]),
     ("ed-engine", &["ed-api", "ed-base", "ed-layout", "ed-model"], &[]),
     ("ed-testkit", &["ed-api", "ed-base", "ed-layout", "ed-model"], &[]),
+    ("ed-plugin-paragraph", &["ed-api"], &[]),
+    ("ed-plugin-document", &["ed-api", "ed-plugin-paragraph"], &[]),
+    ("ed-plugin-marks", &["ed-api"], &[]),
+    ("ed-product-clm", &["ed-api", "ed-plugin-document", "ed-plugin-marks", "ed-plugin-paragraph"], &[]),
     ("xtask", &[], &["serde_json"]),
 ];
 
@@ -35,6 +41,12 @@ const CI_STEPS: &[&[&str]] = &[
         "ed-api",
         "-p",
         "ed-engine",
+        "-p",
+        "ed-display",
+        "-p",
+        "ed-inline",
+        "-p",
+        "ed-product-clm",
         "--target",
         "wasm32-unknown-unknown",
     ],
@@ -157,72 +169,65 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn package(name: &str, dependencies: &[(&str, Option<&str>)]) -> serde_json::Value {
+    /// The crates one crate depends on, each with its kind.
+    type Needs<'a> = &'a [(&'a str, Option<&'a str>)];
+
+    fn package(name: &str, dependencies: Needs<'_>) -> serde_json::Value {
         let dependencies: Vec<_> =
             dependencies.iter().map(|(name, kind)| json!({ "name": name, "kind": kind })).collect();
         json!({ "name": name, "dependencies": dependencies })
     }
 
-    fn workspace(model_dependencies: &[(&str, Option<&str>)]) -> serde_json::Value {
-        json!({ "packages": [
-            package("ed-base", &[]),
-            package("ed-model", model_dependencies),
-            package("ed-sync", &[("ed-model", None)]),
-            package("ed-layout", &[("ed-model", None)]),
-            package("ed-text", &[("ed-layout", None), ("harfrust", None)]),
-            package("ed-api", &[("ed-model", None)]),
-            package("ed-engine", &[("ed-api", None), ("ed-model", None), ("ed-sync", Some("dev"))]),
-            package("ed-testkit", &[("ed-api", None)]),
-            package("xtask", &[("serde_json", None)]),
-        ]})
+    /// Every listed crate with no dependencies, but for the ones given here.
+    fn workspace(given: &[(&str, Needs<'_>)]) -> serde_json::Value {
+        let packages: Vec<_> = LAYERS
+            .iter()
+            .map(|(name, ..)| {
+                let found = given.iter().find(|(crate_name, _)| crate_name == name);
+                package(name, found.map_or(&[], |(_, dependencies)| dependencies))
+            })
+            .collect();
+        json!({ "packages": packages })
     }
 
     #[test]
     fn accepts_the_allowed_graph() {
-        assert_eq!(
-            violations(&workspace(&[("ed-base", None), ("proptest", Some("dev"))])),
-            Vec::<String>::new()
-        );
+        let metadata = workspace(&[
+            ("ed-model", &[("ed-base", None), ("proptest", Some("dev"))]),
+            ("ed-text", &[("ed-base", None), ("harfrust", None)]),
+            ("ed-engine", &[("ed-api", None), ("ed-model", None), ("ed-sync", Some("dev"))]),
+            ("ed-plugin-document", &[("ed-api", None), ("ed-plugin-paragraph", None)]),
+        ]);
+        assert_eq!(violations(&metadata), Vec::<String>::new());
     }
 
     #[test]
     fn rejects_an_external_dependency_in_the_model() {
         assert_eq!(
-            violations(&workspace(&[("serde", None)])),
+            violations(&workspace(&[("ed-model", &[("serde", None)])])),
             ["ed-model: dependency on serde is not allowed"]
         );
     }
 
     #[test]
     fn rejects_an_upward_dependency() {
-        let metadata = json!({ "packages": [
-            package("ed-base", &[("ed-model", None)]),
-            package("ed-model", &[]),
-            package("ed-sync", &[]),
-            package("ed-layout", &[]),
-            package("ed-text", &[]),
-            package("ed-api", &[]),
-            package("ed-engine", &[]),
-            package("ed-testkit", &[]),
-            package("xtask", &[]),
-        ]});
+        let metadata = workspace(&[("ed-base", &[("ed-model", None)])]);
         assert_eq!(violations(&metadata), ["ed-base: dependency on ed-model is not allowed"]);
     }
 
     #[test]
+    fn rejects_a_plugin_that_reaches_past_the_plugin_surface() {
+        let metadata = workspace(&[("ed-plugin-marks", &[("ed-api", None), ("ed-model", None)])]);
+        assert_eq!(violations(&metadata), ["ed-plugin-marks: dependency on ed-model is not allowed"]);
+    }
+
+    #[test]
     fn rejects_an_unlisted_crate() {
-        let metadata = json!({ "packages": [
-            package("ed-base", &[]),
-            package("ed-model", &[]),
-            package("ed-sync", &[]),
-            package("ed-layout", &[]),
-            package("ed-text", &[]),
-            package("ed-api", &[]),
-            package("ed-engine", &[]),
-            package("ed-testkit", &[]),
-            package("xtask", &[]),
-            package("ed-surprise", &[]),
-        ]});
+        let mut metadata = workspace(&[]);
+        let packages = metadata.get_mut("packages").and_then(|p| p.as_array_mut());
+        if let Some(packages) = packages {
+            packages.push(package("ed-surprise", &[]));
+        }
         assert_eq!(violations(&metadata), ["ed-surprise: not listed in LAYERS (tools/xtask/src/main.rs)"]);
     }
 }

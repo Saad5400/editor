@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use ed_base::ActorId;
+use ed_inline::{BlockStyle, Styles, TextBlock, TextStyle};
 use ed_layout::{Layouts, Model};
 use ed_model::{AttrKey, Document, KindId, Op, PropKey, RangeKind, Repair, Shape};
 
@@ -84,7 +85,15 @@ struct Build {
     filters: Vec<Hook<FilterFn>>,
     normalisers: Vec<Hook<NormaliseFn>>,
     states: Vec<(Name, Arc<StateInit>)>,
-    layouts: BTreeMap<KindId, (Name, Name, Model)>,
+    layouts: BTreeMap<KindId, (Name, Name, Laid)>,
+    styles: Styles,
+}
+
+/// How a kind of node is laid out, as its plugin said it.
+enum Laid {
+    Model(Model),
+    /// In lines of text, starting from this look.
+    Text(TextStyle, BlockStyle),
 }
 
 /// Handed to one plugin while it registers.
@@ -206,6 +215,45 @@ impl Registrar<'_> {
     /// How a kind of node is laid out. Any plugin may say so, once per kind; the node must be registered
     /// by the time every plugin has run.
     pub fn layout(&mut self, name: &Name, model: Model) -> Result<(), RegisterError> {
+        self.laid(name, Laid::Model(model))
+    }
+
+    /// A kind of node that holds text is laid out in lines. `text` and `block` are the look it starts
+    /// from; what plugins say with [`Registrar::text_style`] and its siblings changes it.
+    pub fn text_layout(
+        &mut self,
+        name: &Name,
+        text: TextStyle,
+        block: BlockStyle,
+    ) -> Result<(), RegisterError> {
+        self.laid(name, Laid::Text(text, block))
+    }
+
+    /// What properties of text do to its look. Runs for every stretch of text with one set of properties.
+    pub fn text_style<F>(&mut self, change: F)
+    where
+        F: Fn(&ed_model::Props, &mut TextStyle) + Send + Sync + 'static,
+    {
+        self.build.styles.text.push(Arc::new(change));
+    }
+
+    /// What a node's attributes do to the way its text is set as a block.
+    pub fn block_style<F>(&mut self, change: F)
+    where
+        F: Fn(&ed_model::Node, &mut BlockStyle) + Send + Sync + 'static,
+    {
+        self.build.styles.block.push(Arc::new(change));
+    }
+
+    /// What a node's attributes do to the look its text starts from.
+    pub fn node_text_style<F>(&mut self, change: F)
+    where
+        F: Fn(&ed_model::Node, &mut TextStyle) + Send + Sync + 'static,
+    {
+        self.build.styles.node_text.push(Arc::new(change));
+    }
+
+    fn laid(&mut self, name: &Name, laid: Laid) -> Result<(), RegisterError> {
         let kind = kind_id(name);
         if let Some((first, ..)) = self.build.layouts.get(&kind) {
             return Err(RegisterError::DuplicateName {
@@ -215,7 +263,7 @@ impl Registrar<'_> {
                 second: self.plugin.clone(),
             });
         }
-        self.build.layouts.insert(kind, (self.plugin.clone(), name.clone(), model));
+        self.build.layouts.insert(kind, (self.plugin.clone(), name.clone(), laid));
         Ok(())
     }
 
@@ -358,6 +406,7 @@ pub struct Registry {
     normalisers: Vec<Hook<NormaliseFn>>,
     states: Vec<(Name, Arc<StateInit>)>,
     layouts: Arc<Layouts>,
+    styles: Arc<Styles>,
 }
 
 impl fmt::Debug for Registry {
@@ -377,12 +426,20 @@ impl Registry {
             plugin.register(&mut Registrar { plugin: plugin.id(), build: &mut build })?;
         }
         let schema = build.schema()?;
+        let styles = Arc::new(core::mem::take(&mut build.styles));
         let mut layouts = Layouts::new();
-        for (kind, (owner, name, model)) in &build.layouts {
+        for (kind, (owner, name, laid)) in &build.layouts {
             if !schema.knows(*kind) {
                 return Err(RegisterError::Unresolved { plugin: owner.clone(), name: name.clone() });
             }
-            layouts.insert(*kind, model.clone());
+            let model = match laid {
+                Laid::Model(model) => model.clone(),
+                Laid::Text(text, block) => {
+                    let styles = Arc::clone(&styles);
+                    Model::Block(Arc::new(TextBlock { styles, text: text.clone(), block: *block }))
+                }
+            };
+            layouts.insert(*kind, model);
         }
         // Stable sorts: within a stage, plugin order and then registration order decide.
         build.filters.sort_by_key(|hook| hook.stage);
@@ -395,12 +452,18 @@ impl Registry {
             normalisers: build.normalisers,
             states: build.states,
             layouts: Arc::new(layouts),
+            styles,
         })
     }
 
     /// The layout of every kind of node whose plugin brought one.
     pub fn layouts(&self) -> &Arc<Layouts> {
         &self.layouts
+    }
+
+    /// What the plugins said about how text looks.
+    pub fn styles(&self) -> &Arc<Styles> {
+        &self.styles
     }
 
     pub fn schema(&self) -> &Schema {

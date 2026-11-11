@@ -6,8 +6,16 @@ mod registry;
 mod schema;
 mod tx;
 
+/// Ids and lengths.
+pub use ed_base as base;
+/// What a plugin's nodes may draw.
+pub use ed_display as display;
+/// What a plugin needs to say how its text looks.
+pub use ed_inline as inline;
 /// What a plugin needs to lay its nodes out.
 pub use ed_layout as layout;
+/// The document a plugin reads and changes.
+pub use ed_model as model;
 pub use name::{Name, attr_key, kind_id, prop_key, range_kind};
 pub use registry::{CommitRepair, Plugin, ROUNDS, RegisterError, Registrar, Registry};
 pub use schema::{AttrSpec, Content, NodeSpec, Problem, PropSpec, Schema, Scope, ValueType};

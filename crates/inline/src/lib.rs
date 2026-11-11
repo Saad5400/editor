@@ -1,0 +1,13 @@
+//! A node of text laid out in lines: the document's text and its properties handed to the text engine,
+//! the lines put on pages. Names no node type and no property: plugins say what each one means.
+
+mod block;
+mod fonts;
+mod para;
+mod style;
+
+pub use block::TextBlock;
+pub use ed_text::{Affinity, Base, Font};
+pub use fonts::Fonts;
+pub use para::{Para, Row, TextPiece};
+pub use style::{Align, BlockFn, BlockStyle, Leading, NodeTextFn, Styles, TextFn, TextStyle};

@@ -3,6 +3,7 @@
 use core::any::Any;
 use std::sync::Arc;
 
+use ed_api::display::{Color, Item, List, Rect};
 use ed_api::layout::{
     Appeal, Au, BlockLayout, Cx, Fragment, Outcome, Paged, Part, Payload, Placed, Prepared, Rest, Rules,
     Size, Space, Token,
@@ -53,6 +54,11 @@ pub struct LinePiece {
 impl Payload for LinePiece {
     fn as_any(&self) -> &dyn Any {
         self
+    }
+
+    /// Its box, filled.
+    fn paint(&self, at: Rect, list: &mut List) {
+        list.push(Item::Fill { rect: at, color: Color(self.first_line) });
     }
 }
 

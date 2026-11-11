@@ -1,6 +1,6 @@
 //! Lines cut from a shaped paragraph, put in the order they are seen, and asked where a caret stands.
 
-use ed_layout::Au;
+use ed_base::Au;
 
 use crate::shape::{Cluster, Glyph, Item, Shaped};
 

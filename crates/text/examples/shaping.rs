@@ -11,7 +11,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use ed_layout::Au;
+use ed_base::Au;
 use ed_text::{Base, Break, Font, Line, Span, Style, next_line, shape};
 
 fn font(file: &str) -> Arc<Font> {

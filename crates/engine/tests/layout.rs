@@ -51,6 +51,7 @@ fn sheet(width: i32, height: i32) -> Geometry {
         bottom: Au::points(10),
         start: Au::points(10),
         end: Au::points(10),
+        rtl: false,
     }
 }
 
@@ -931,4 +932,29 @@ fn a_new_sheet_or_policy_makes_every_page_again() {
     world.pages.update(world.editor.view());
     assert!(world.pages.run(usize::MAX));
     assert_eq!(since(before, world.pages.stats()).prepared, 30, "nothing kept from the old policy");
+}
+
+#[test]
+fn a_sheet_that_starts_at_the_right_puts_the_start_of_every_box_at_the_right() {
+    for rtl in [false, true] {
+        let geometry = Geometry { start: Au::points(30), rtl, ..sheet(300, 400) };
+        let mut world = World::new(11, geometry);
+        world.write(&["one", "two"]);
+        let wrap = world.names.wrap.clone();
+        assert!(world.run(&wrap, &Args::new()));
+        let pages = world.settle();
+        let list = ed_layout::paint(&pages[0], &geometry);
+        let boxes: Vec<(i32, i32, i32)> = list
+            .items
+            .iter()
+            .map(|item| match item {
+                ed_api::display::Item::Fill { rect, .. } => (rect.x.0 / 64, rect.y.0 / 64, rect.width.0 / 64),
+                ed_api::display::Item::Glyphs { .. } => panic!("the toy text draws boxes"),
+            })
+            .collect();
+        // The body is 260 wide between a margin of 30 where lines start and one of 10 where they end. The
+        // second paragraph is in a box that leaves 12 empty where lines start.
+        let expected = if rtl { [(10, 10, 260), (10, 30, 248)] } else { [(30, 10, 260), (42, 30, 248)] };
+        assert_eq!(boxes, expected, "rtl: {rtl}");
+    }
 }

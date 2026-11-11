@@ -1,0 +1,157 @@
+//! The look of text: bold, italic, underline, strike-through, font, size and colour.
+
+use std::sync::Arc;
+
+use ed_api::inline::TextStyle;
+use ed_api::layout::Au;
+use ed_api::model::{AttrValue, PropKey, Props};
+use ed_api::{
+    Applied, Args, CommandError, Name, Plugin, PropSpec, RegisterError, Registrar, Scope, Tx, ValueType,
+    prop_key,
+};
+
+pub const ID: &str = "marks";
+
+pub const BOLD: &str = "bold";
+pub const ITALIC: &str = "italic";
+pub const UNDERLINE: &str = "underline";
+pub const STRIKE: &str = "strike";
+pub const FONT: &str = "font";
+/// In 1/64 point.
+pub const SIZE: &str = "size";
+/// Red, green, blue and opacity, one byte each.
+pub const COLOR: &str = "color";
+
+pub const TOGGLE_BOLD: &str = "toggle-bold";
+pub const TOGGLE_ITALIC: &str = "toggle-italic";
+pub const TOGGLE_UNDERLINE: &str = "toggle-underline";
+pub const TOGGLE_STRIKE: &str = "toggle-strike";
+pub const SET_FONT: &str = "set-font";
+pub const SET_SIZE: &str = "set-size";
+pub const SET_COLOR: &str = "set-color";
+
+/// Text is never set smaller than one point or larger than a thousand.
+const SIZES: (i64, i64) = (64, 1000 * 64);
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Marks;
+
+pub fn plugin() -> Arc<dyn Plugin> {
+    Arc::new(Marks)
+}
+
+fn key(name: &str) -> PropKey {
+    prop_key(&Name::new(name), true)
+}
+
+fn on(props: &Props, name: &str) -> bool {
+    matches!(props.get(key(name)), Some(AttrValue::Bool(true)))
+}
+
+/// What the properties of a stretch of text do to its look.
+fn look(props: &Props, style: &mut TextStyle) {
+    if props.is_empty() {
+        return;
+    }
+    style.bold |= on(props, BOLD);
+    style.italic |= on(props, ITALIC);
+    style.underline |= on(props, UNDERLINE);
+    style.strike |= on(props, STRIKE);
+    if let Some(AttrValue::Str(family)) = props.get(key(FONT)) {
+        style.families.insert(0, Arc::clone(family));
+    }
+    if let Some(AttrValue::Int(size)) = props.get(key(SIZE)) {
+        style.size = Au(i32::try_from((*size).clamp(SIZES.0, SIZES.1)).unwrap_or(style.size.0));
+    }
+    if let Some(AttrValue::Int(color)) = props.get(key(COLOR))
+        && let Ok(color) = u32::try_from(*color)
+    {
+        style.color = ed_api::display::Color(color);
+    }
+}
+
+/// Turn a yes-or-no property off if all of the selected text has it, on otherwise.
+fn toggle(tx: &mut Tx<'_>, name: &str) -> Result<Applied, CommandError> {
+    let Some((node, from, to)) = tx.span().filter(|(_, from, to)| to > from) else {
+        return Ok(Applied::NotApplicable);
+    };
+    let Some(ids) = tx.doc().ids_between(node, from, to) else {
+        return Ok(Applied::NotApplicable);
+    };
+    let key = key(name);
+    let all = ids.iter().all(|range| {
+        tx.doc().char_props(range).iter().all(|(_, props)| props.get(key) == Some(&AttrValue::Bool(true)))
+    });
+    tx.set_props(node, from, to, vec![(key, (!all).then_some(AttrValue::Bool(true)))])?;
+    Ok(Applied::Yes)
+}
+
+/// Give the selected text a value for a property, or clear it when no value is given.
+fn give(
+    tx: &mut Tx<'_>,
+    args: &Args,
+    name: &str,
+    admit: fn(&AttrValue) -> bool,
+) -> Result<Applied, CommandError> {
+    let Some((node, from, to)) = tx.span().filter(|(_, from, to)| to > from) else {
+        return Ok(Applied::NotApplicable);
+    };
+    let value = match args.get("value") {
+        None | Some(AttrValue::Null) => None,
+        Some(value) if admit(value) => Some(value.clone()),
+        Some(_) => return Err(CommandError::BadArg(Arc::from("value"))),
+    };
+    tx.set_props(node, from, to, vec![(key(name), value)])?;
+    Ok(Applied::Yes)
+}
+
+impl Plugin for Marks {
+    fn id(&self) -> Name {
+        Name::new(ID)
+    }
+
+    fn register(&self, r: &mut Registrar<'_>) -> Result<(), RegisterError> {
+        let spec = |name: &str, value| PropSpec {
+            name: Name::new(name),
+            value,
+            inherits: true,
+            on: Scope::Everywhere,
+        };
+        for name in [BOLD, ITALIC, UNDERLINE, STRIKE] {
+            r.prop(spec(name, ValueType::Bool))?;
+        }
+        r.prop(spec(FONT, ValueType::Str))?;
+        r.prop(spec(SIZE, ValueType::Int))?;
+        r.prop(spec(COLOR, ValueType::Int))?;
+        r.text_style(look);
+        let toggles = [
+            (TOGGLE_BOLD, BOLD),
+            (TOGGLE_ITALIC, ITALIC),
+            (TOGGLE_UNDERLINE, UNDERLINE),
+            (TOGGLE_STRIKE, STRIKE),
+        ];
+        for (command, name) in toggles {
+            r.command(&Name::new(command), move |tx, _| toggle(tx, name))?;
+        }
+        r.command(&Name::new(SET_FONT), |tx, args| {
+            give(tx, args, FONT, |value| matches!(value, AttrValue::Str(family) if !family.is_empty()))
+        })?;
+        r.command(&Name::new(SET_SIZE), |tx, args| {
+            give(
+                tx,
+                args,
+                SIZE,
+                |value| matches!(value, AttrValue::Int(size) if (SIZES.0..=SIZES.1).contains(size)),
+            )
+        })?;
+        r.command(&Name::new(SET_COLOR), |tx, args| {
+            give(
+                tx,
+                args,
+                COLOR,
+                |value| matches!(value, AttrValue::Int(color) if u32::try_from(*color).is_ok()),
+            )
+        })?;
+        Ok(())
+    }
+}

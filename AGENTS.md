@@ -5,7 +5,8 @@ compiled-in plugin crate. It will replace the Tiptap editor in CLM.
 
 ## Where the decisions are
 
-- `docs/adr/` — one file per architecture decision. Read `0001` first; `0002` is the plugin layer.
+- `docs/adr/` — one file per architecture decision. Read `0001` first; `0002` is the plugin layer, `0005` the
+  first real plugins and how text reaches a page.
 - Evidence behind the decisions: `/home/saad/code/editor-study/study/` (15 files). File 10 is the core
   specification; file 06 is the crate layout, plugin surface and CI gates.
 
@@ -20,18 +21,24 @@ compiled-in plugin crate. It will replace the Tiptap editor in CLM.
 - Never weaken a gate (lint level, allow-list, snapshot) in the commit that needs it weakened.
 - Every invariant needs a test that fails when the invariant is broken. Check it by breaking the code once.
 - Core crates are tested against a schema with random names, never against real node names.
+- Background runs on copies of the tree must build on the real disk (`CARGO_TARGET_DIR` under `target/bg/`):
+  `/tmp` is small.
 
 ## Layout
 
 | Path | Crate | Holds |
 | --- | --- | --- |
-| `crates/base` | `ed-base` | ids, id-range sets, order keys, the content hash |
+| `crates/base` | `ed-base` | ids, id-range sets, order keys, the content hash, whole-number lengths |
 | `crates/model` | `ed-model` | persistent sequence and map, document tree with grids, element index, ranges, operations, transactions, undo records, suggestions, roles and locks, hashes, byte format, restore and redline between versions |
-| `crates/layout` | `ed-layout` | whole-number lengths, the layout a plugin provides (prepare, fragment), tokens and fragments, the flow that chooses where a page ends, the paginator that keeps pages right after edits |
+| `crates/display` | `ed-display` | the display list: what one page draws, its digest and its bytes for the shell |
+| `crates/layout` | `ed-layout` | the layout a plugin provides (prepare, fragment), tokens and fragments, the flow that chooses where a page ends, the paginator that keeps pages right after edits, resources (fonts and the like), painting a page into a display list |
 | `crates/text` | `ed-text` | fonts by digest, shaping a paragraph into clusters, line breaking, the order a line is seen in, caret place and click |
+| `crates/inline` | `ed-inline` | a node of text laid out in lines: looks and settings as plugins say them, fonts by family, lines on pages, their drawing |
 | `crates/api` | `ed-api` | what a plugin sees: names and handles, schema rules, registrar and registry, transaction builder, commands, normalisers, filters, plugin state, commit repair |
 | `crates/sync` | `ed-sync` | sequencer: orders transactions into a log, records refusals, attaches state hashes, repairs commits; durable store, checkpoints, saved versions |
 | `crates/engine` | `ed-engine` | replica: confirmed state, pending transactions, view, echo rule, reset; session: ids, undo and redo, suggestion mode; editor: runs plugin commands |
+| `plugins/paragraph`, `plugins/document`, `plugins/marks` | `ed-plugin-*` | the first real plugins; each depends on `ed-api` only |
+| `products/clm` | `ed-product-clm` | the one place the set of plugins is named; its tests run the real plugins with real fonts |
 | `tools/testkit` | `ed-testkit` | toy plugins whose every name comes from a seed |
 | `tools/xtask` | `xtask` | `arch-check`, `ci`, `wasm-test` (every test again inside 32-bit wasm under Node; `tools/wasi/run.mjs`) |
 | `fixtures/fonts` | — | two openly licensed fonts the text tests and their digest are tied to |

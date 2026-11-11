@@ -5,14 +5,17 @@ mod flow;
 mod fragment;
 mod layout;
 mod pages;
+mod paint;
+mod resources;
 mod token;
-mod units;
 
+pub use ed_base::{Au, Size};
 pub use fragment::{Fragment, Payload, Placed};
 pub use layout::{
     Appeal, BlockLayout, Cx, Flow, Keep, Layouts, Model, Outcome, Paged, Policy, Prepared, Rest, Rules,
     Space, Stats,
 };
 pub use pages::{Geometry, Page, Paginator};
+pub use paint::paint;
+pub use resources::Resources;
 pub use token::{Part, Token};
-pub use units::{Au, Size};

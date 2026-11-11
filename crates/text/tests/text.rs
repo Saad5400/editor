@@ -14,7 +14,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-use ed_layout::Au;
+use ed_base::Au;
 use ed_text::{Affinity, Base, Break, Font, Line, LineEnd, Shaped, Span, Style, next_line, shape, solid};
 use proptest::prelude::*;
 use unicode_bidi::{BidiInfo, Level};

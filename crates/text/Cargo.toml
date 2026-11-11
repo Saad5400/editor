@@ -8,7 +8,6 @@ license.workspace = true
 
 [dependencies]
 ed-base.workspace = true
-ed-layout.workspace = true
 harfrust.workspace = true
 icu_segmenter.workspace = true
 unicode-bidi.workspace = true

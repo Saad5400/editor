@@ -1,0 +1,225 @@
+//! The paragraph: the plain block of text. Also how any block of text is set: its alignment, direction,
+//! indents, spacing, line height and what keeps it on one page.
+
+use std::sync::Arc;
+
+use ed_api::inline::{Align, Base, BlockStyle, Leading, TextStyle};
+use ed_api::layout::Au;
+use ed_api::model::{AttrKey, AttrValue, Node, NodeId};
+use ed_api::{
+    Applied, Args, AttrSpec, CommandError, Content, Name, NodeSpec, Plugin, RegisterError, Registrar, Scope,
+    Tx, ValueType,
+};
+
+pub const ID: &str = "paragraph";
+pub const NODE: &str = "paragraph";
+/// The group of everything that can stand where a paragraph can.
+pub const BLOCK: &str = "block";
+/// The group of every block that holds text and is set like a paragraph.
+pub const TEXT_BLOCK: &str = "text-block";
+
+pub const ALIGN: &str = "align";
+pub const DIRECTION: &str = "dir";
+pub const INDENT_START: &str = "indent-start";
+pub const INDENT_END: &str = "indent-end";
+pub const FIRST_LINE: &str = "first-line";
+pub const HANGING: &str = "hanging";
+pub const SPACE_BEFORE: &str = "space-before";
+pub const SPACE_AFTER: &str = "space-after";
+pub const LINE_PERCENT: &str = "line-percent";
+pub const LINE_EXACT: &str = "line-exact";
+pub const KEEP_NEXT: &str = "keep-next";
+pub const KEEP_LINES: &str = "keep-lines";
+pub const PAGE_BREAK: &str = "page-break-before";
+
+pub const SET_ALIGN: &str = "set-align";
+pub const SET_DIRECTION: &str = "set-direction";
+pub const SET_INDENT: &str = "set-indent";
+pub const SET_SPACING: &str = "set-spacing";
+pub const SET_LINE_HEIGHT: &str = "set-line-height";
+pub const SET_KEEP: &str = "set-keep";
+
+/// No length in a paragraph's setting is read as more than this.
+const LONGEST: i64 = 4000 * 64;
+/// The command sets no exact line height below a point; layout would not go below it either.
+const SHORTEST_LINE: Au = Au::points(1);
+/// A line is never less than a quarter or more than ten times its font's height.
+const PERCENT: (i64, i64) = (25, 1000);
+
+const LENGTHS: [&str; 6] = [INDENT_START, INDENT_END, FIRST_LINE, HANGING, SPACE_BEFORE, SPACE_AFTER];
+const FLAGS: [&str; 3] = [KEEP_NEXT, KEEP_LINES, PAGE_BREAK];
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Paragraph;
+
+pub fn plugin() -> Arc<dyn Plugin> {
+    Arc::new(Paragraph)
+}
+
+fn key(name: &str) -> AttrKey {
+    ed_api::attr_key(&Name::new(name))
+}
+
+/// A length in 1/64 point, read from an attribute. Whatever is stored, the answer is a sane length.
+fn length(node: &Node, name: &str) -> Option<Au> {
+    match node.attr(key(name)) {
+        Some(AttrValue::Int(value)) => Some(Au(i32::try_from((*value).clamp(0, LONGEST)).unwrap_or(0))),
+        _ => None,
+    }
+}
+
+fn flag(node: &Node, name: &str) -> bool {
+    matches!(node.attr(key(name)), Some(AttrValue::Bool(true)))
+}
+
+fn word<'a>(node: &'a Node, name: &str) -> Option<&'a str> {
+    match node.attr(key(name)) {
+        Some(AttrValue::Str(text)) => Some(text),
+        _ => None,
+    }
+}
+
+/// What a node's attributes say about how its text is set.
+fn set(node: &Node, style: &mut BlockStyle) {
+    match word(node, ALIGN) {
+        Some("start") => style.align = Align::Start,
+        Some("center") => style.align = Align::Center,
+        Some("end") => style.align = Align::End,
+        _ => {}
+    }
+    match word(node, DIRECTION) {
+        Some("ltr") => style.base = Base::Ltr,
+        Some("rtl") => style.base = Base::Rtl,
+        _ => {}
+    }
+    let lengths = [
+        (INDENT_START, &mut style.indent_start),
+        (INDENT_END, &mut style.indent_end),
+        (FIRST_LINE, &mut style.first_line),
+        (HANGING, &mut style.hanging),
+        (SPACE_BEFORE, &mut style.rules.space_before),
+        (SPACE_AFTER, &mut style.rules.space_after),
+    ];
+    for (name, field) in lengths {
+        if let Some(found) = length(node, name) {
+            *field = found;
+        }
+    }
+    if let Some(AttrValue::Int(percent)) = node.attr(key(LINE_PERCENT)) {
+        let percent = (*percent).clamp(PERCENT.0, PERCENT.1);
+        style.leading = Leading::Percent(u32::try_from(percent).unwrap_or(100));
+    }
+    if let Some(exact) = length(node, LINE_EXACT) {
+        style.leading = Leading::Exact(exact);
+    }
+    style.rules.keep.with_next |= flag(node, KEEP_NEXT);
+    style.rules.keep.together |= flag(node, KEEP_LINES);
+    style.rules.keep.break_before |= flag(node, PAGE_BREAK);
+}
+
+/// The block of text the caret is in.
+fn target(tx: &Tx<'_>) -> Option<NodeId> {
+    tx.head().map(|(node, _)| node)
+}
+
+/// Set an attribute to a word from a list, or clear it when no word is given.
+fn set_word(tx: &mut Tx<'_>, args: &Args, name: &str, allowed: &[&str]) -> Result<Applied, CommandError> {
+    let Some(node) = target(tx) else {
+        return Ok(Applied::NotApplicable);
+    };
+    let value = match args.get("value") {
+        None | Some(AttrValue::Null) => None,
+        Some(AttrValue::Str(text)) if allowed.contains(&&**text) => Some(AttrValue::Str(Arc::clone(text))),
+        Some(_) => return Err(CommandError::BadArg(Arc::from("value"))),
+    };
+    tx.set_attr(node, key(name), value)?;
+    Ok(Applied::Yes)
+}
+
+/// Set each named attribute an argument is given for; an argument of nothing clears it.
+fn set_each(
+    tx: &mut Tx<'_>,
+    args: &Args,
+    names: &[&str],
+    admit: fn(&AttrValue) -> bool,
+) -> Result<Applied, CommandError> {
+    let Some(node) = target(tx) else {
+        return Ok(Applied::NotApplicable);
+    };
+    let mut applied = Applied::NotApplicable;
+    for name in names {
+        let value = match args.get(name) {
+            None => continue,
+            Some(AttrValue::Null) => None,
+            Some(value) if admit(value) => Some(value.clone()),
+            Some(_) => return Err(CommandError::BadArg(Arc::from(*name))),
+        };
+        tx.set_attr(node, key(name), value)?;
+        applied = Applied::Yes;
+    }
+    Ok(applied)
+}
+
+fn is_length(value: &AttrValue) -> bool {
+    matches!(value, AttrValue::Int(length) if (0..=LONGEST).contains(length))
+}
+
+fn is_flag(value: &AttrValue) -> bool {
+    matches!(value, AttrValue::Bool(_))
+}
+
+impl Plugin for Paragraph {
+    fn id(&self) -> Name {
+        Name::new(ID)
+    }
+
+    fn register(&self, r: &mut Registrar<'_>) -> Result<(), RegisterError> {
+        let node = Name::new(NODE);
+        let groups = vec![Name::new(BLOCK), Name::new(TEXT_BLOCK)];
+        r.node(NodeSpec { name: node.clone(), content: Content::Text, groups })?;
+        r.text_layout(&node, TextStyle::default(), BlockStyle::default())?;
+        let on = || Scope::Only(vec![Name::new(TEXT_BLOCK)]);
+        for name in [ALIGN, DIRECTION] {
+            r.attr(AttrSpec { name: Name::new(name), value: ValueType::Str, on: on() })?;
+        }
+        for name in LENGTHS.into_iter().chain([LINE_PERCENT, LINE_EXACT]) {
+            r.attr(AttrSpec { name: Name::new(name), value: ValueType::Int, on: on() })?;
+        }
+        for name in FLAGS {
+            r.attr(AttrSpec { name: Name::new(name), value: ValueType::Bool, on: on() })?;
+        }
+        r.block_style(set);
+        r.command(&Name::new(SET_ALIGN), |tx, args| set_word(tx, args, ALIGN, &["start", "center", "end"]))?;
+        r.command(&Name::new(SET_DIRECTION), |tx, args| set_word(tx, args, DIRECTION, &["ltr", "rtl"]))?;
+        r.command(&Name::new(SET_INDENT), |tx, args| {
+            set_each(tx, args, &[INDENT_START, INDENT_END, FIRST_LINE, HANGING], is_length)
+        })?;
+        r.command(&Name::new(SET_SPACING), |tx, args| {
+            set_each(tx, args, &[SPACE_BEFORE, SPACE_AFTER], is_length)
+        })?;
+        r.command(&Name::new(SET_KEEP), |tx, args| set_each(tx, args, &FLAGS, is_flag))?;
+        // A line height is one of two things; setting one clears the other.
+        r.command(&Name::new(SET_LINE_HEIGHT), |tx, args| {
+            let Some(node) = target(tx) else {
+                return Ok(Applied::NotApplicable);
+            };
+            let (percent, exact) = match (args.get("percent"), args.get("exact")) {
+                (Some(AttrValue::Int(percent)), None) if (PERCENT.0..=PERCENT.1).contains(percent) => {
+                    (Some(AttrValue::Int(*percent)), None)
+                }
+                (None, Some(AttrValue::Int(exact)))
+                    if (i64::from(SHORTEST_LINE.0)..=LONGEST).contains(exact) =>
+                {
+                    (None, Some(AttrValue::Int(*exact)))
+                }
+                (None, None) => (None, None),
+                (Some(_), _) => return Err(CommandError::BadArg(Arc::from("percent"))),
+                (None, Some(_)) => return Err(CommandError::BadArg(Arc::from("exact"))),
+            };
+            tx.set_attr(node, key(LINE_PERCENT), percent)?;
+            tx.set_attr(node, key(LINE_EXACT), exact)?;
+            Ok(Applied::Yes)
+        })?;
+        Ok(())
+    }
+}

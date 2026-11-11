@@ -7,7 +7,7 @@ use ed_model::{Body, Node, NodeId};
 use crate::fragment::{Fragment, Placed};
 use crate::layout::{Appeal, Cx, Flow, Outcome, Paged, Rest, Space};
 use crate::token::{Part, Token};
-use crate::units::{Au, Size};
+use ed_base::{Au, Size};
 
 /// A place between two children where the page could end.
 #[derive(Clone, Copy)]

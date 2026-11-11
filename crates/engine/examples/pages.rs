@@ -55,6 +55,7 @@ fn main() {
         bottom: Au::points(72),
         start: Au::points(72),
         end: Au::points(72),
+        rtl: false,
     };
     let mut pages = Paginator::new(Arc::clone(registry.layouts()), Policy::default(), sheet);
     let started = Instant::now();

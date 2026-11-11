@@ -8,8 +8,9 @@ use ed_model::{Body, Document, NodeId};
 use crate::cache::Cache;
 use crate::fragment::Fragment;
 use crate::layout::{Cx, Layouts, Model, Outcome, Paged, Policy, Space, Stats};
+use crate::resources::Resources;
 use crate::token::{Part, Token};
-use crate::units::{Au, Size};
+use ed_base::{Au, Size};
 
 /// The sheet and its margins. `start` and `end` are the margins at the two ends of a line.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -20,6 +21,8 @@ pub struct Geometry {
     pub bottom: Au,
     pub start: Au,
     pub end: Au,
+    /// Lines start at the right edge of the sheet.
+    pub rtl: bool,
 }
 
 impl Geometry {
@@ -71,6 +74,7 @@ pub struct Paginator {
     layouts: Arc<Layouts>,
     policy: Policy,
     geometry: Geometry,
+    resources: Resources,
     cache: Cache,
     doc: Option<Document>,
     pages: Vec<Page>,
@@ -95,6 +99,7 @@ impl Paginator {
             layouts,
             policy,
             geometry,
+            resources: Resources::default(),
             cache: Cache::default(),
             doc: None,
             pages: Vec::new(),
@@ -144,6 +149,13 @@ impl Paginator {
             self.cache.clear();
             self.forget_pages();
         }
+    }
+
+    /// Change what layouts read besides the document: fonts and the like. Nothing made before is kept.
+    pub fn set_resources(&mut self, resources: Resources) {
+        self.resources = resources;
+        self.cache.clear();
+        self.forget_pages();
     }
 
     fn forget_pages(&mut self) {
@@ -286,6 +298,7 @@ impl Paginator {
         let mut cx = Cx {
             doc,
             policy: &self.policy,
+            resources: &self.resources,
             layouts: &self.layouts,
             cache: &mut self.cache,
             stats: &mut self.stats,

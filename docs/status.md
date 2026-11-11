@@ -29,7 +29,7 @@ Updated 2026-11-11 (fourth pass). Stage numbers are those of the methodology.
 | Part of study file 02 | State | Proved by |
 | --- | --- | --- |
 | §3.1 whole-number units | built: `Au`, 1/64 point | no fraction anywhere in `ed-layout` |
-| §3.2 the plugin protocol | built (ADR 0003): `Registrar::layout`, `Model::Flow` or a plugin's `BlockLayout` with `prepare` and `fragment`; tokens, fragments, appeal of a break. Missing: the inline protocol (items a text node's children add to a line), min/max content widths, paint, caret and hit testing | `crates/engine/tests/layout.rs` against toy layouts (text by a made-up measure, a box that never splits, a table whose rows split cell by cell) |
+| §3.2 the plugin protocol | built (ADR 0003): `Registrar::layout`, `Model::Flow` or a plugin's `BlockLayout` with `prepare` and `fragment`; tokens, fragments, appeal of a break. Missing: the inline protocol (items a text node's children add to a line), min/max content widths, caret and hit testing through pages. Painting is built (`Payload::paint`, `ed_layout::paint`), and so are resources handed to layouts (`Paginator::set_resources`) | `crates/engine/tests/layout.rs` against toy layouts (text by a made-up measure, a box that never splits, a table whose rows split cell by cell) |
 | §3.3 tokens and carrying on | built: one call, one fragment; tokens are data and name nodes by id. Missing: repeated content (table header rows) | `pages_after_edits_equal_pages_from_nothing` |
 | §3.4 caches | built: prepared results per node by content hash and width, the whole fragment of a node that fits. Missing: min/max cache, re-breaking only the lines an edit touched | `a_small_edit_lays_out_one_page_again` |
 | §3.5 page driver, restart, taking over old pages | built: `Paginator::update` and `run(budget)`; the restart page comes from how far each page looked; old pages are taken over at the first equal token after the change. Missing: carry (footnotes, floats, sections), idle slices driven by the shell | the random test: edits with half-finished layouts between them, compared page by page with a layout from nothing |
@@ -61,8 +61,22 @@ fonts), and turning the levels of a line in the opposite order (the turns do not
 The long random run (100,000 texts) found what the short one did not: a click on the right edge of a
 cluster one unit wide.
 
-Not yet joined: no plugin feeds a document's text to `ed-text`; the layout tests still measure text by a
-made-up rule.
+## Stage 2 — real text on pages
+
+| Part | State | Proved by |
+| --- | --- | --- |
+| Text nodes in real lines (study 02 §3.11; ADR 0005) | built: `ed-inline::TextBlock`. The node's visible text and its properties go to `ed-text`; lines are broken at the width with indents; pages take lines by their real heights with widows and orphans. Looks and settings are said by plugins (`Registrar::text_style`, `block_style`, `node_text_style`). Fonts by family with fallbacks, handed to layout as a resource. Missing: justification, tab stops, inline objects, re-breaking only the lines an edit touched | `products/clm/tests/pages.rs` (24 tests), the lines compared with the text engine asked directly |
+| Display list (study 02 §3 painting, 06 §3.9) | built: `ed-display` (glyph runs and filled boxes in sheet coordinates, a digest, a byte form of 32-bit words) and `ed_layout::paint`. Missing: a cache per page, sending only what changed, images, borders, selection and caret | `crates/display/tests/wire.rs`; `the_drawing_of_a_fixed_document_is_fixed` |
+| First real plugins (study 06 §3.1) | built: `plugins/paragraph` (the node and the settings of any block of text), `plugins/document` (the root), `plugins/marks` (bold, italic, underline, strike, font, size, colour), named as a set in `products/clm`. Each depends on `ed-api` only. Missing: every other plugin; the editing commands (the tests bring their own typing, erasing and splitting) | `the_set_of_plugins_builds`, `commands_refuse_what_they_cannot_mean`, the `LAYERS` check |
+
+Planted bugs (`tools/mutants/pages_real.py`, 58): all caught. The first round caught 46 of 54; the eight
+that got through led to seven new tests and to three corrections: indents larger than the box put text
+outside it, a line could be asked to have no height (and then any number of lines fit on a page), and a
+plugin could hand the text engine a size of nothing or below. The random test (3,000 documents, written
+and set at random, with layouts left half done) found nothing further.
+
+`tools/draw/draw.py` turns the bytes of a page into a picture; looked at once by eye for Arabic joining,
+the order of mixed text, alignment and the rules under and through text.
 
 Invariants of §4 that hold under test today: 1, 2, 3, 5 (through the reference model), 6 (within one container), 8, 9, 10, 12, 13, 14, 17,
 18, 19, 20, 21, 22, 23, 24, 25 (two cases), 26, 28, 29 (insertion, deletion, split, join), 30, 31, 32, 33 (in the corrected form
@@ -107,6 +121,18 @@ other character (`an_object_inside_a_line_is_one_character_with_a_property`).
 
 The usual key lays out one page and takes the others over. When pages move, only the cheap step runs for
 them (one paragraph is worked out again), and it can stop after the pages on screen.
+
+`cargo run --release -p ed-product-clm --example pages` — the real plugins, real fonts (Amiri and Crimson
+Text, 12 point), A4, contract-like paragraphs of 110 to 150 characters in Arabic, mixed and Latin:
+
+| Document | All pages from nothing | First page | A key in the middle, all pages right again | Drawing one page |
+| --- | --- | --- | --- | --- |
+| 3,000 paragraphs, 201 pages | 253 ms | 1.6 ms | usually 118 µs, 3.5 ms at worst | 54 µs, 75 items, 25 kB for the shell |
+| 12,000 paragraphs, 801 pages | 1.06 s | 1.6 ms | usually 152 µs, 15 ms at worst | 73 µs |
+
+Nearly all of it is shaping: about 90 µs a paragraph, once per paragraph and width. A key shapes its own
+paragraph again and nothing else. A whole long document from nothing takes a second; the first page does
+not wait for it, and the rest can be made in slices (`Paginator::run(budget)`).
 
 `cargo run --release -p ed-text --example shaping` — one paragraph, 12 point, Amiri and Crimson Text:
 
