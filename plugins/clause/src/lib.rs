@@ -1,0 +1,323 @@
+//! Clauses: the numbered parts of a contract. A clause is a title and the blocks after it that say they
+//! belong to it; nothing holds them but the name of the clause each one carries, as the items of a list
+//! are blocks that say their list. The number before a title is counted, never stored.
+
+use std::sync::Arc;
+
+use ed_api::base::Au;
+use ed_api::display::Color;
+use ed_api::inline::{BlockStyle, TextStyle};
+use ed_api::layout::{Keep, Rules};
+use ed_api::model::{AttrKey, AttrValue, Document, Node, NodeId, NodePos};
+use ed_api::{
+    Applied, Args, AttrSpec, CommandError, Content, Name, NodeSpec, Plugin, RegisterError, Registrar, Scope,
+    Tx, ValueType, attr_key, kind_id, text_nodes,
+};
+use ed_plugin_editing as editing;
+use ed_plugin_paragraph as paragraph;
+
+pub const ID: &str = "clause";
+/// The kind of block a clause's title is.
+pub const TITLE: &str = "clause-title";
+/// On the title and on every block of the clause: the name the application knows the clause by.
+pub const CLAUSE: &str = "clause";
+/// On the title: `false` for a clause that is not counted and has no number.
+pub const NUMBERED: &str = "clause-numbered";
+/// On the title: the reader may take the clause or leave it.
+pub const OPTIONAL: &str = "clause-optional";
+/// On the title of a clause that may be left: `true` once taken, `false` once left.
+pub const ACCEPTED: &str = "clause-accepted";
+/// On the title: the clause of the library this one came from, and which wording of it.
+pub const GROUP: &str = "clause-group";
+pub const VARIANT: &str = "clause-variant";
+/// On the title: what the application keeps about the clause for itself; the editor never reads it.
+pub const DATA: &str = "clause-data";
+
+/// Start a clause at the caret: `id`, and if wanted `numbered`, `optional`, `group`, `variant`, `data`.
+/// An empty paragraph becomes its title; otherwise the title goes after the caret's block.
+pub const INSERT_CLAUSE: &str = "insert-clause";
+/// Change the clause named by `id`, or the caret's: any of `numbered`, `optional`, `accepted`, `group`,
+/// `variant`, `data`. Null or an empty word takes a thing away.
+pub const SET_CLAUSE: &str = "set-clause";
+/// Make the clause named by `id`, or the caret's, plain blocks again.
+pub const UNWRAP_CLAUSE: &str = "unwrap-clause";
+/// Take the clause named by `id`, or the caret's, out of the document with everything in it.
+pub const REMOVE_CLAUSE: &str = "remove-clause";
+
+/// The room a title's number stands in.
+pub const NUMBER_ROOM: Au = Au::points(24);
+/// The colour of the title of a clause that was left.
+pub const LEFT: Color = Color(0x8A8A_8AFF);
+const LONGEST_ID: usize = 128;
+const LONGEST_DATA: usize = 1 << 20;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Clause;
+
+pub fn plugin() -> Arc<dyn Plugin> {
+    Arc::new(Clause)
+}
+
+fn key(name: &str) -> AttrKey {
+    attr_key(&Name::new(name))
+}
+
+fn is_title(node: &Node) -> bool {
+    node.kind() == kind_id(&Name::new(TITLE))
+}
+
+/// The clause a block says it belongs to.
+pub fn clause_of(node: &Node) -> Option<&Arc<str>> {
+    match node.attr(key(CLAUSE)) {
+        Some(AttrValue::Str(id)) if !id.is_empty() => Some(id),
+        _ => None,
+    }
+}
+
+fn flag(node: &Node, name: &str) -> Option<bool> {
+    match node.attr(key(name)) {
+        Some(AttrValue::Bool(on)) => Some(*on),
+        _ => None,
+    }
+}
+
+/// A clause the reader left: it may be left and was.
+fn left(title: &Node) -> bool {
+    flag(title, OPTIONAL) == Some(true) && flag(title, ACCEPTED) == Some(false)
+}
+
+/// A title that is counted and has a number before it.
+fn counted(title: &Node) -> bool {
+    flag(title, NUMBERED) != Some(false) && !left(title)
+}
+
+/// What the titles among the children of one node are labelled with.
+fn labels(children: &[Arc<Node>]) -> Vec<Option<Arc<str>>> {
+    let mut count = 0u64;
+    let label = |node: &Arc<Node>| -> Option<Arc<str>> {
+        if !is_title(node) || !counted(node) {
+            return None;
+        }
+        count = count.saturating_add(1);
+        Some(Arc::from(format!("{count}.")))
+    };
+    children.iter().map(label).collect()
+}
+
+/// The blocks of text of a clause, in reading order: its title first if it has one.
+pub fn members(doc: &Document, id: &str) -> Vec<Arc<Node>> {
+    let of = |node: NodeId| doc.node(node).filter(|node| clause_of(node).is_some_and(|named| &**named == id));
+    text_nodes(doc).into_iter().filter_map(of).collect()
+}
+
+/// The names of the clauses of a document, in the order of their titles.
+pub fn clauses(doc: &Document) -> Vec<Arc<str>> {
+    let title = |node: NodeId| {
+        let node = doc.node(node).filter(|node| is_title(node))?;
+        clause_of(&node).cloned()
+    };
+    text_nodes(doc).into_iter().filter_map(title).collect()
+}
+
+fn plain(text: &str, longest: usize) -> bool {
+    text.len() <= longest && !text.chars().any(char::is_control)
+}
+
+/// What a command says about a clause, checked: the attributes of its title to set or take away.
+fn said(args: &Args) -> Result<Vec<(AttrKey, Option<AttrValue>)>, CommandError> {
+    let bad = |name: &str| CommandError::BadArg(Arc::from(name));
+    let mut changes = Vec::new();
+    for (arg, attr) in [("optional", OPTIONAL), ("accepted", ACCEPTED)] {
+        match args.get(arg) {
+            None => {}
+            Some(AttrValue::Null) => changes.push((key(attr), None)),
+            Some(AttrValue::Bool(on)) => changes.push((key(attr), Some(AttrValue::Bool(*on)))),
+            Some(_) => return Err(bad(arg)),
+        }
+    }
+    // Only a clause without a number says so.
+    match args.get("numbered") {
+        None => {}
+        Some(AttrValue::Null | AttrValue::Bool(true)) => changes.push((key(NUMBERED), None)),
+        Some(AttrValue::Bool(false)) => changes.push((key(NUMBERED), Some(AttrValue::Bool(false)))),
+        Some(_) => return Err(bad("numbered")),
+    }
+    for (arg, attr, longest) in
+        [("group", GROUP, LONGEST_ID), ("variant", VARIANT, LONGEST_ID), ("data", DATA, LONGEST_DATA)]
+    {
+        match args.get(arg) {
+            None => {}
+            Some(AttrValue::Null) => changes.push((key(attr), None)),
+            Some(AttrValue::Str(text)) if text.is_empty() => changes.push((key(attr), None)),
+            Some(AttrValue::Str(text)) if plain(text, longest) => {
+                changes.push((key(attr), Some(AttrValue::Str(Arc::clone(text)))));
+            }
+            Some(_) => return Err(bad(arg)),
+        }
+    }
+    Ok(changes)
+}
+
+fn named(args: &Args) -> Result<&str, CommandError> {
+    let id = args.str("id")?;
+    if id.is_empty() || !plain(id, LONGEST_ID) {
+        return Err(CommandError::BadArg(Arc::from("id")));
+    }
+    Ok(id)
+}
+
+/// The clause a command is about: the one it names, or the one the caret's block belongs to.
+fn target(tx: &Tx<'_>, args: &Args) -> Result<Option<Arc<str>>, CommandError> {
+    if args.get("id").is_some() {
+        return Ok(Some(Arc::from(named(args)?)));
+    }
+    let block = tx.head().and_then(|(node, _)| tx.doc().node(node));
+    Ok(block.and_then(|block| clause_of(&block).cloned()))
+}
+
+fn insert(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let id = named(args)?;
+    if !members(tx.doc(), id).is_empty() {
+        return Err(CommandError::BadArg(Arc::from("id")));
+    }
+    let changes = said(args)?;
+    let Some(here) = tx.head().and_then(|(node, _)| tx.doc().node(node)) else {
+        return Ok(Applied::NotApplicable);
+    };
+    let (title_kind, plain_kind) = (kind_id(&Name::new(TITLE)), kind_id(&Name::new(paragraph::NODE)));
+    let empty = here.kind() == plain_kind && tx.doc().text_len(here.id()) == Some(0);
+    let title = if empty {
+        tx.set_kind(here.id(), title_kind)?;
+        here.id()
+    } else {
+        tx.insert_node(title_kind, NodePos::After(here.id()))?
+    };
+    let body = tx.insert_node(plain_kind, NodePos::After(title))?;
+    let name = Some(AttrValue::Str(Arc::from(id)));
+    tx.set_attr(title, key(CLAUSE), name.clone())?;
+    tx.set_attr(body, key(CLAUSE), name)?;
+    for (attr, value) in changes {
+        tx.set_attr(title, attr, value)?;
+    }
+    tx.place_caret(title, 0)?;
+    Ok(Applied::Yes)
+}
+
+fn set(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let changes = said(args)?;
+    let Some(id) = target(tx, args)? else {
+        return Ok(Applied::NotApplicable);
+    };
+    let Some(title) = members(tx.doc(), &id).into_iter().find(|node| is_title(node)) else {
+        return Ok(Applied::NotApplicable);
+    };
+    if changes.is_empty() {
+        return Ok(Applied::NotApplicable);
+    }
+    for (attr, value) in changes {
+        tx.set_attr(title.id(), attr, value)?;
+    }
+    Ok(Applied::Yes)
+}
+
+const OF_TITLE: [&str; 6] = [NUMBERED, OPTIONAL, ACCEPTED, GROUP, VARIANT, DATA];
+
+fn unwrap(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let Some(id) = target(tx, args)? else {
+        return Ok(Applied::NotApplicable);
+    };
+    let blocks = members(tx.doc(), &id);
+    for block in &blocks {
+        tx.set_attr(block.id(), key(CLAUSE), None)?;
+        if is_title(block) {
+            tx.set_kind(block.id(), kind_id(&Name::new(paragraph::NODE)))?;
+            for name in OF_TITLE {
+                tx.set_attr(block.id(), key(name), None)?;
+            }
+        }
+    }
+    Ok(if blocks.is_empty() { Applied::NotApplicable } else { Applied::Yes })
+}
+
+fn remove(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let Some(id) = target(tx, args)? else {
+        return Ok(Applied::NotApplicable);
+    };
+    let blocks = members(tx.doc(), &id);
+    for block in &blocks {
+        tx.delete_node(block.id())?;
+    }
+    Ok(if blocks.is_empty() { Applied::NotApplicable } else { Applied::Yes })
+}
+
+/// A new block asked for in a title: the title is not cut in two; the caret goes to a new first block of
+/// the clause.
+fn leave_title(tx: &mut Tx<'_>) -> Result<Applied, CommandError> {
+    let Some((node, from, to)) = tx.span() else {
+        return Ok(Applied::NotApplicable);
+    };
+    let in_title = tx.doc().node(node).is_some_and(|node| is_title(&node));
+    let Some(end) = tx.doc().text_len(node).filter(|_| in_title && from == to) else {
+        return Ok(Applied::NotApplicable);
+    };
+    let new = tx.split(node, end)?;
+    tx.set_kind(new, kind_id(&Name::new(paragraph::NODE)))?;
+    for name in OF_TITLE {
+        tx.set_attr(new, key(name), None)?;
+    }
+    tx.place_caret(new, 0)?;
+    Ok(Applied::Yes)
+}
+
+impl Plugin for Clause {
+    fn id(&self) -> Name {
+        Name::new(ID)
+    }
+
+    fn requires(&self) -> Vec<Name> {
+        vec![Name::new(paragraph::ID), Name::new(editing::ID)]
+    }
+
+    fn register(&self, r: &mut Registrar<'_>) -> Result<(), RegisterError> {
+        let title = Name::new(TITLE);
+        let groups = vec![Name::new(paragraph::BLOCK), Name::new(paragraph::TEXT_BLOCK)];
+        r.node(NodeSpec { name: title.clone(), content: Content::Text, groups })?;
+        let blocks = Scope::Only(vec![Name::new(paragraph::TEXT_BLOCK)]);
+        r.attr(AttrSpec { name: Name::new(CLAUSE), value: ValueType::Str, on: blocks })?;
+        let on = || Scope::Only(vec![title.clone()]);
+        for name in [NUMBERED, OPTIONAL, ACCEPTED] {
+            r.attr(AttrSpec { name: Name::new(name), value: ValueType::Bool, on: on() })?;
+        }
+        for name in [GROUP, VARIANT, DATA] {
+            r.attr(AttrSpec { name: Name::new(name), value: ValueType::Str, on: on() })?;
+        }
+        for name in OF_TITLE {
+            r.stays_at_split(&Name::new(name));
+        }
+        let text = TextStyle { bold: true, size: Au::points(14), ..TextStyle::default() };
+        let keep = Keep { with_next: true, ..Keep::default() };
+        let rules = Rules { keep, space_before: Au::points(12), space_after: Au::points(6) };
+        r.text_layout(&title, text, BlockStyle { rules, ..BlockStyle::default() })?;
+        // A title's number stands in room of its own before the title's text.
+        r.block_style(|node, style| {
+            if is_title(node) && counted(node) {
+                style.indent_start = style.indent_start.plus(NUMBER_ROOM);
+            }
+        });
+        // The title of a clause that was left is struck out.
+        r.node_text_style(|node, style| {
+            if is_title(node) && left(node) {
+                style.strike = true;
+                style.color = LEFT;
+            }
+        });
+        r.labels(labels);
+        r.followed_by(&title, &Name::new(paragraph::NODE));
+        r.command(&Name::new(INSERT_CLAUSE), insert)?;
+        r.command(&Name::new(SET_CLAUSE), set)?;
+        r.command(&Name::new(UNWRAP_CLAUSE), unwrap)?;
+        r.command(&Name::new(REMOVE_CLAUSE), remove)?;
+        r.before(&Name::new(editing::SPLIT_BLOCK), |tx, _| leave_title(tx));
+        Ok(())
+    }
+}

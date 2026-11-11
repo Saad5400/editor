@@ -72,6 +72,23 @@ REDS = """(page) => {
     return { width: (right - left + 1) * k, height: (bottom - top + 1) * k };
 }"""
 
+# The box around the pixels of one colour on a page's canvas, in CSS pixels, and how many they are.
+COLOURED = """([page, r, g, b]) => {
+    const canvas = document.querySelector(`.ed-page[data-page="${page}"] canvas`);
+    const { width, height } = canvas;
+    const data = canvas.getContext('2d').getImageData(0, 0, width, height).data;
+    let left = width, top = height, right = 0, bottom = 0, count = 0;
+    for (let y = 0; y < height; y += 1) for (let x = 0; x < width; x += 1) {
+        const at = (y * width + x) * 4;
+        if (Math.abs(data[at] - r) < 4 && Math.abs(data[at + 1] - g) < 4 && Math.abs(data[at + 2] - b) < 4) {
+            count += 1;
+            left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y);
+        }
+    }
+    const k = canvas.clientWidth / width;
+    return { count, width: (right - left + 1) * k, height: (bottom - top + 1) * k };
+}"""
+
 # How many pixels have ink in the bottom half inch of a page's canvas.
 FOOT = """(page) => {
     const canvas = document.querySelector(`.ed-page[data-page="${page}"] canvas`);
@@ -284,6 +301,53 @@ def main():
         check('the picture is drawn at its size', abs(red['width'] - 120 * pt) < 3 and abs(red['height'] - 60 * pt) < 3, red)
         page.keyboard.press('Shift+ArrowLeft')
         check('it is one character of the text', picked() == '￼', picked())
+        # A field: a box in the line that waits to be filled, then shows what it was filled with.
+        page.keyboard.press('ArrowRight')
+        page.keyboard.press('Enter')
+        page.evaluate("window.editor.run('insert-field', { id: 'party', name: 'اسم الطرف', type: 'text', width: 150 * 64, height: 30 * 64 })")
+        last = state()['pages'] - 1
+        waits = page.evaluate(COLOURED, [last, 0xFF, 0xF1, 0xC2])
+        check('an empty field is a box of its size', abs(waits['width'] - 150 * pt) < 3 and abs(waits['height'] - 30 * pt) < 3, waits)
+        check('its name is written in it', waits['count'] < 150 * pt * 30 * pt * page.evaluate('devicePixelRatio ** 2') * 0.97, waits)
+        page.keyboard.press('Shift+ArrowLeft')
+        seen = page.evaluate('window.editor.look()')['props']
+        check('a field that is picked says what it is', seen.get('field') == 'party' and seen.get('field-type') == 'text', seen)
+        page.keyboard.press('ArrowRight')
+        page.evaluate("window.editor.run('set-field', { id: 'party', value: 'شركة المثال' })")
+        filled = page.evaluate(COLOURED, [last, 0xE4, 0xEC, 0xF7])
+        left = page.evaluate(COLOURED, [last, 0xFF, 0xF1, 0xC2])
+        check('filled by its name, it changes colour', filled['count'] > 1000 and left['count'] == 0, (filled, left))
+        if SHOTS:
+            page.screenshot(path=f'{SHOTS}/field.png')
+        page.keyboard.press('Control+End')
+        # A rule: a grey line across the text area.
+        page.keyboard.press('Enter')
+        page.click('button[data-run="insert-rule"]')
+        line = page.evaluate(COLOURED, [state()['pages'] - 1, 0x80, 0x80, 0x80])
+        check('a rule is a line across the page', line['width'] > 300 and line['height'] < 3, line)
+        page.keyboard.type('after the rule')
+        # A clause: a title with its number, counted from the titles before it.
+        page.keyboard.press('Enter')
+        before = state()['pages']
+        page.click('#clause')
+        page.keyboard.type('Term')
+        page.keyboard.press('Enter')
+        page.keyboard.type('One year.')
+        page.click('#clause')
+        page.keyboard.type('Payment')
+        inside = page.evaluate('window.editor.look()')
+        check('the caret is in the title of the new clause', inside['kind'] == 'clause-title' and bool(inside['attrs'].get('clause')), inside)
+        page.keyboard.press('Shift+Home')
+        check('the second title holds what was typed', picked() == 'Payment', picked())
+        page.keyboard.press('ArrowUp')
+        page.keyboard.press('Home')
+        page.keyboard.press('Shift+End')
+        check('a new line in a title starts the body of its clause', picked() == 'One year.', picked())
+        if SHOTS:
+            page.screenshot(path=f'{SHOTS}/clause.png')
+        page.click('button[data-run="remove-clause"]')
+        page.click('button[data-run="remove-clause"]')
+        page.keyboard.press('Control+End')
         # A look and a setting given to everything at once.
         page.keyboard.press('Control+a')
         page.click('button[data-run="toggle-underline"]')

@@ -6,13 +6,16 @@ use ed_api::base::{ActorId, ElemId};
 use ed_api::model::{Document, NodePos, Op, Shape};
 use ed_api::{Name, Plugin, kind_id};
 
+pub use ed_plugin_clause as clause;
 pub use ed_plugin_document as document;
 pub use ed_plugin_editing as editing;
+pub use ed_plugin_field as field;
 pub use ed_plugin_heading as heading;
 pub use ed_plugin_image as image;
 pub use ed_plugin_list as list;
 pub use ed_plugin_marks as marks;
 pub use ed_plugin_paragraph as paragraph;
+pub use ed_plugin_rule as rule;
 pub use ed_plugin_table as table;
 
 pub fn plugins() -> Vec<Arc<dyn Plugin>> {
@@ -24,6 +27,9 @@ pub fn plugins() -> Vec<Arc<dyn Plugin>> {
         table::plugin(),
         marks::plugin(),
         image::plugin(),
+        field::plugin(),
+        clause::plugin(),
+        rule::plugin(),
         editing::plugin(),
     ]
 }

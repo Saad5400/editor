@@ -23,16 +23,33 @@ pub struct TextStyle {
     pub strike: bool,
     /// A colour laid behind the text, as tall as its line.
     pub highlight: Option<Color>,
-    /// Each character of the stretch is a picture, not a letter.
+    /// Each character of the stretch is an object, not a letter.
     pub object: Option<Object>,
 }
 
-/// A picture in a line: where it is fetched from, and how large it stands.
+/// What stands in a line in place of a character, and how large.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Object {
-    pub src: Arc<str>,
+    pub shown: Shown,
     pub width: Au,
     pub height: Au,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Shown {
+    /// A picture, fetched from this address, drawn as large as the object.
+    Picture(Arc<str>),
+    /// A box of one colour with a line of text in it, in the look of the text around it. The box grows
+    /// to hold its text as far as the line has room; text longer than that is cut short.
+    Boxed { text: Arc<str>, fill: Color },
+}
+
+/// An address a picture may be fetched from: on the web, or on the server the editor came from.
+pub fn picture_address(src: &str) -> bool {
+    let starts = |start: &str| src.get(..start.len()).is_some_and(|head| head.eq_ignore_ascii_case(start));
+    let web = (starts("https://") && src.len() > 8) || (starts("http://") && src.len() > 7);
+    let own = src.starts_with('/') && !src.starts_with("//") && src.len() > 1;
+    (web || own) && src.len() <= 2048 && !src.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
 impl Default for TextStyle {
@@ -88,6 +105,8 @@ pub struct BlockStyle {
     pub hanging: Au,
     pub leading: Leading,
     pub rules: Rules,
+    /// A line of this colour is drawn across the block, through the middle of its first line.
+    pub ruled: Option<Color>,
 }
 
 impl Default for BlockStyle {
@@ -101,6 +120,7 @@ impl Default for BlockStyle {
             hanging: Au::ZERO,
             leading: Leading::Font,
             rules: Rules::default(),
+            ruled: None,
         }
     }
 }

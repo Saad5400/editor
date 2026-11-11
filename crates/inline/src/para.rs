@@ -20,8 +20,22 @@ pub(crate) struct Paint {
     pub(crate) strike: bool,
     pub(crate) highlight: Option<Color>,
     pub(crate) size: Au,
-    /// The picture each character of the stretch stands for, as it is drawn: source, width, height.
-    pub(crate) object: Option<(Arc<str>, Au, Au)>,
+    /// What each character of the stretch stands for, as it is drawn.
+    pub(crate) object: Option<Drawn>,
+}
+
+/// An object as it is drawn.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) struct Drawn {
+    pub(crate) what: What,
+    pub(crate) width: Au,
+    pub(crate) height: Au,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) enum What {
+    Picture(Arc<str>),
+    Boxed { text: Arc<Para>, fill: Color },
 }
 
 impl Paint {
@@ -56,7 +70,12 @@ pub struct Para {
     pub rtl: bool,
     /// The room left empty before the text of the first line, from the edge where lines start.
     pub lead: Au,
+    /// A line of this colour is drawn across the block, through the middle of its first line.
+    pub ruled: Option<Color>,
 }
+
+/// How thick the line across a ruled block is.
+pub const RULE: Au = Au(48);
 
 /// The room between a label and the text it stands beside.
 pub const LABEL_GAP: Au = Au::points(6);
@@ -167,7 +186,7 @@ impl Para {
             rows.push(row);
         }
         let (rtl, lead) = (setting.rtl, setting.lead(true));
-        Self { text: Arc::from(text), shaped, rows, paints, height: top, rtl, lead }
+        Self { text: Arc::from(text), shaped, rows, paints, height: top, rtl, lead, ruled: style.ruled }
     }
 
     /// A byte offset of the text as an offset in UTF-16 units.
@@ -277,6 +296,15 @@ impl Para {
     /// Draw some of the rows into a box whose top is the top of the first of them.
     pub fn paint(&self, rows: &Range<usize>, at: Rect, list: &mut List) {
         let first_top = self.rows.get(rows.start).map_or(Au::ZERO, |row| row.top);
+        if let (Some(color), Some(first)) = (self.ruled, self.rows.first().filter(|_| rows.start == 0)) {
+            let rect = Rect {
+                x: at.x,
+                y: at.y.plus(Au(half(first.height.minus(RULE).0))),
+                width: at.width,
+                height: RULE,
+            };
+            list.push(Item::Fill { rect, color });
+        }
         for row in self.rows.get(rows.clone()).unwrap_or(&[]) {
             let x = Au(at.x.0.saturating_add(row.x.0));
             let baseline = at.y.plus(row.top.minus(first_top)).plus(row.baseline);
@@ -335,16 +363,8 @@ impl Para {
             if cluster.tab {
                 continue;
             }
-            if let Some((src, width, height)) = self.paints.get(paint).and_then(|paint| paint.object.as_ref())
-            {
-                // A picture stands on the baseline, where its character is.
-                let rect = Rect {
-                    x: Au(x.0.saturating_add(seen.x.0)),
-                    y: baseline.minus(*height),
-                    width: *width,
-                    height: *height,
-                };
-                list.push(Item::Image { src: Arc::clone(src), rect });
+            if let Some(drawn) = self.paints.get(paint).and_then(|paint| paint.object.as_ref()) {
+                drawn.paint(Au(x.0.saturating_add(seen.x.0)), baseline, list);
                 continue;
             }
             if run.as_ref().is_none_or(|run| (run.item, run.paint) != (cluster.item, paint)) {
@@ -406,6 +426,42 @@ impl Para {
                 glyphs: run.glyphs,
             };
             list.push_run(glyphs, &self.text, run.ranges);
+        }
+    }
+}
+
+impl Drawn {
+    /// Draw the object with its left edge at `x` on a line with this baseline.
+    fn paint(&self, x: Au, baseline: Au, list: &mut List) {
+        match &self.what {
+            // A picture stands on the baseline.
+            What::Picture(src) => {
+                let rect = Rect { x, y: baseline.minus(self.height), width: self.width, height: self.height };
+                list.push(Item::Image { src: Arc::clone(src), rect });
+            }
+            // A box reaches as far under the baseline as its text does, so that text in a box no taller
+            // than its line reads on the line.
+            What::Boxed { text, fill } => {
+                let row = text.rows.first();
+                let under = row.map_or(Au::ZERO, |row| row.height.minus(row.baseline));
+                let rect = Rect {
+                    x,
+                    y: baseline.plus(under).minus(self.height),
+                    width: self.width,
+                    height: self.height,
+                };
+                list.push(Item::Fill { rect, color: *fill });
+                if let Some(row) = row {
+                    let left = half(self.width.minus(row.line.width).0);
+                    let down = half(self.height.minus(row.height).0);
+                    text.paint_row(
+                        row,
+                        Au(x.0.saturating_add(left)),
+                        rect.y.plus(Au(down)).plus(row.baseline),
+                        list,
+                    );
+                }
+            }
         }
     }
 }

@@ -9,5 +9,8 @@ mod style;
 pub use block::{TextBlock, one_line};
 pub use ed_text::{Affinity, Base, Font, graphemes};
 pub use fonts::Fonts;
-pub use para::{LABEL_GAP, Para, Row, TextPiece};
-pub use style::{Align, BlockFn, BlockStyle, Leading, NodeTextFn, Object, Styles, TextFn, TextStyle};
+pub use para::{LABEL_GAP, Para, RULE, Row, TextPiece};
+pub use style::{
+    Align, BlockFn, BlockStyle, Leading, NodeTextFn, Object, Shown, Styles, TextFn, TextStyle,
+    picture_address,
+};

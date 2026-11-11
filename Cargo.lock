@@ -388,6 +388,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ed-plugin-clause"
+version = "0.0.0"
+dependencies = [
+ "ed-api",
+ "ed-plugin-editing",
+ "ed-plugin-paragraph",
+]
+
+[[package]]
 name = "ed-plugin-document"
 version = "0.0.0"
 dependencies = [
@@ -397,6 +406,13 @@ dependencies = [
 
 [[package]]
 name = "ed-plugin-editing"
+version = "0.0.0"
+dependencies = [
+ "ed-api",
+]
+
+[[package]]
+name = "ed-plugin-field"
 version = "0.0.0"
 dependencies = [
  "ed-api",
@@ -441,6 +457,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ed-plugin-rule"
+version = "0.0.0"
+dependencies = [
+ "ed-api",
+ "ed-plugin-paragraph",
+]
+
+[[package]]
 name = "ed-plugin-table"
 version = "0.0.0"
 dependencies = [
@@ -460,13 +484,16 @@ dependencies = [
  "ed-layout",
  "ed-model",
  "ed-pdf",
+ "ed-plugin-clause",
  "ed-plugin-document",
  "ed-plugin-editing",
+ "ed-plugin-field",
  "ed-plugin-heading",
  "ed-plugin-image",
  "ed-plugin-list",
  "ed-plugin-marks",
  "ed-plugin-paragraph",
+ "ed-plugin-rule",
  "ed-plugin-table",
  "ed-testkit",
  "ed-text",

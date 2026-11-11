@@ -71,6 +71,14 @@
             <button data-run="set-highlight" data-int="4293853312">تظليل أصفر</button>
             <button data-run="set-highlight">إزالة التظليل</button>
             <button id="link">رابط</button>
+            <button data-run="insert-rule">خط فاصل عبر الصفحة</button>
+            <button id="clause">بند جديد</button>
+            <button data-run="unwrap-clause">تحويل البند إلى نص عادي</button>
+            <button data-run="remove-clause">حذف البند</button>
+            <button id="field" data-type="text">حقل يُملأ بنص</button>
+            <button id="field-date" data-type="date">حقل تاريخ</button>
+            <button id="field-sign" data-type="signature">حقل توقيع</button>
+            <button id="fill">تعبئة الحقل المحدد</button>
             <button id="footer">ترقيم الصفحات في التذييل</button>
             <button data-run="toggle-bold">خط عريض</button>
             <button data-run="toggle-italic">خط مائل</button>
@@ -147,6 +155,26 @@
                 button.addEventListener('click', () => {
                     if (button.id === 'footer') {
                         view.run('set-footer', { text: 'صفحة {page} من {pages}', align: 'center' });
+                    } else if (button.id === 'clause') {
+                        view.run('insert-clause', { id: crypto.randomUUID() });
+                    } else if (button.id.startsWith('field')) {
+                        const name = window.prompt('اسم الحقل كما يظهر للقارئ', '');
+                        if (name) {
+                            const tall = button.dataset.type === 'signature' ? 60 : 18;
+                            view.run('insert-field', {
+                                id: crypto.randomUUID(),
+                                name,
+                                type: button.dataset.type,
+                                width: 150 * 64,
+                                height: tall * 64,
+                            });
+                        }
+                    } else if (button.id === 'fill') {
+                        const now = view.look().props['field-value'] ?? '';
+                        const value = window.prompt('قيمة الحقل (اتركها فارغة لتفريغه)', now);
+                        if (value !== null) {
+                            view.run('set-field', { value });
+                        }
                     } else if (button.id === 'link') {
                         const now = view.look().props.link ?? 'https://';
                         const address = window.prompt('عنوان الرابط (اتركه فارغاً لإزالة الرابط)', now);

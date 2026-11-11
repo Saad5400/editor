@@ -8,8 +8,8 @@ use ed_model::{Body, Node};
 use ed_text::{Base, Span, Style};
 
 use crate::fonts::Fonts;
-use crate::para::{Paint, Para, Ready, TextPiece};
-use crate::style::{BlockStyle, Styles, TextStyle};
+use crate::para::{Drawn, Paint, Para, Ready, TextPiece, What};
+use crate::style::{BlockStyle, Shown, Styles, TextStyle};
 
 /// Lays a text node out in lines. `text` and `block` are what the node starts from; what the plugins said
 /// in `styles` changes them per node and per stretch of text.
@@ -43,33 +43,86 @@ struct Looks<'a> {
     paints: Vec<Paint>,
 }
 
+/// The room between the sides of a box and the text in it.
+const BOX_PAD: Au = Au(4 * 64);
+/// What ends a text cut short.
+const CUT: char = '\u{2026}';
+
 impl Looks<'_> {
-    fn style(&mut self, look: &TextStyle) -> Arc<Style> {
+    fn style(&mut self, look: &TextStyle, drawn: Option<&Drawn>) -> Arc<Style> {
         if let Some((_, style)) = self.made.iter().find(|(made, _)| made == look) {
             return Arc::clone(style);
         }
         let fonts = self.fonts.map(|fonts| fonts.chain(&look.families, look.bold, look.italic));
-        let object = self.object(look).map(|(_, width, height)| (width, height));
+        let object = drawn.map(|drawn| (drawn.width, drawn.height));
         let style = Arc::new(Style { fonts: fonts.unwrap_or_default(), size: sane(look.size), object });
         self.made.push((look.clone(), Arc::clone(&style)));
         style
     }
 
-    /// The picture a look stands for, as large as it is set: no wider than a line, keeping its shape,
-    /// and never of no size.
-    fn object(&self, look: &TextStyle) -> Option<(Arc<str>, Au, Au)> {
+    /// What a look stands for, as large as it is set: never of no size and no wider than a line.
+    fn object(&self, look: &TextStyle) -> Option<Drawn> {
         let object = look.object.as_ref()?;
         let least = Au::points(1);
+        let room = self.widest.max(least);
         let (asked, height) = (object.width.max(least), object.height.max(least));
-        let width = asked.min(self.widest.max(least));
-        let scaled = i64::from(height.0).saturating_mul(i64::from(width.0)).div_euclid(i64::from(asked.0));
-        let height = Au(i32::try_from(scaled).unwrap_or(i32::MAX)).max(least);
-        Some((Arc::clone(&object.src), width, height))
+        match &object.shown {
+            // A picture keeps its shape.
+            Shown::Picture(src) => {
+                let width = asked.min(room);
+                let scaled =
+                    i64::from(height.0).saturating_mul(i64::from(width.0)).div_euclid(i64::from(asked.0));
+                let height = Au(i32::try_from(scaled).unwrap_or(i32::MAX)).max(least);
+                Some(Drawn { what: What::Picture(Arc::clone(src)), width, height })
+            }
+            Shown::Boxed { text, fill } => {
+                let inner = TextStyle { object: None, highlight: None, ..look.clone() };
+                let pad = BOX_PAD.times(2);
+                let (line, across) = self.fitted(text, &inner, room.minus(pad));
+                let tall = line.rows.first().map_or(Au::ZERO, |row| row.height);
+                let width = asked.max(across.plus(pad)).min(room);
+                Some(Drawn {
+                    what: What::Boxed { text: Arc::new(line), fill: *fill },
+                    width,
+                    height: height.max(tall),
+                })
+            }
+        }
+    }
+
+    /// `text` as one line no wider than `room`, cut short if it must be, and how wide it came out.
+    fn fitted(&self, text: &str, look: &TextStyle, room: Au) -> (Para, Au) {
+        let set = |text: &str| {
+            let line = one_line(text, look, Base::Auto, self.fonts);
+            let across = line.rows.first().map_or(Au::ZERO, |row| row.line.width);
+            (line, across)
+        };
+        let whole = set(text);
+        if whole.1 <= room {
+            return whole;
+        }
+        // The most characters that fit with the sign of a cut after them.
+        let ends: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
+        let (mut fits, mut over) = (0usize, ends.len());
+        let mut best = set("");
+        while fits.saturating_add(1) < over {
+            let middle = fits.midpoint(over);
+            let mut cut = text.get(..ends.get(middle).copied().unwrap_or(0)).unwrap_or("").to_owned();
+            cut.push(CUT);
+            let tried = set(&cut);
+            if tried.1 <= room {
+                (fits, best) = (middle, tried);
+            } else {
+                over = middle;
+            }
+        }
+        best
     }
 
     /// The text up to byte `end` has this look.
     fn push(&mut self, look: &TextStyle, end: usize) {
-        let style = self.style(look);
+        let object = self.object(look);
+        let style = self.style(look, object.as_ref());
         match self.spans.last_mut() {
             Some(last) if Arc::ptr_eq(&last.style, &style) => last.end = end,
             _ => self.spans.push(Span { end, style }),
@@ -82,7 +135,7 @@ impl Looks<'_> {
             strike: look.strike,
             highlight: look.highlight,
             size,
-            object: self.object(look),
+            object,
         };
         match self.paints.last_mut() {
             Some(last) if last.same_look(&paint) => last.end = end,

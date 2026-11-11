@@ -23,7 +23,9 @@ use ed_display::{Color, Item, List};
 use ed_engine::{Editor, Motion, Ran, Replica, View};
 use ed_layout::{Fragment, Geometry, Hit, Page, Paginator, Policy, Resources, Step as Go, paint};
 use ed_model::{AllowAll, AttrValue, Document, Fail, NodeId, NodePos, Op, Shape, Side};
-use ed_product_clm::{document, editing, heading, image, list, marks, paragraph, plugins, table};
+use ed_product_clm::{
+    clause, document, editing, field, heading, image, list, marks, paragraph, plugins, rule, table,
+};
 use ed_testkit::{Toy, text_blocks};
 use ed_text::{Base, Break, Font, Span, Style, next_line, shape};
 use proptest::prelude::*;
@@ -198,7 +200,11 @@ fn tools() -> Arc<dyn Plugin> {
         r.text_style(move |props, style| {
             if let Some(AttrValue::Int(width)) = props.get(object) {
                 let width = Au(i32::try_from(*width).unwrap_or(i32::MAX));
-                style.object = Some(ed_api::inline::Object { src: Arc::from("/x"), width, height: Au::ZERO });
+                style.object = Some(ed_api::inline::Object {
+                    shown: ed_api::inline::Shown::Picture(Arc::from("/x")),
+                    width,
+                    height: Au::ZERO,
+                });
             }
         });
         // A plugin that asks for whatever size its property holds, checking nothing.
@@ -450,8 +456,19 @@ const MIXED: &str = "يلتزم الطرف الثاني (Second Party) بسدا�
 fn the_set_of_plugins_builds() {
     let registry = Registry::build(&plugins()).unwrap();
     let names: Vec<&str> = registry.plugins().iter().map(Name::as_str).collect();
-    let expected =
-        [paragraph::ID, document::ID, heading::ID, list::ID, table::ID, marks::ID, image::ID, editing::ID];
+    let expected = [
+        paragraph::ID,
+        document::ID,
+        heading::ID,
+        list::ID,
+        table::ID,
+        marks::ID,
+        image::ID,
+        field::ID,
+        rule::ID,
+        editing::ID,
+        clause::ID,
+    ];
     assert_eq!(names, expected);
 }
 
@@ -3706,4 +3723,600 @@ fn pages_are_written_as_a_pdf_file_or_the_reason_is_said() {
     assert_eq!(lists[0].text_of(run.item), Some(run));
     let picture_item = lists[0].items.iter().position(|item| matches!(item, Item::Image { .. })).unwrap();
     assert_eq!(lists[0].text_of(picture_item), None);
+}
+
+impl World {
+    fn field(&mut self, block: usize, offset: usize, id: &str, name: &str, kind: &str) {
+        self.caret(block, offset);
+        let length = |points: i32| int(i64::from(pt(points).0));
+        let args = Args::new().with("id", word(id)).with("name", word(name)).with("type", word(kind));
+        self.run(field::INSERT_FIELD, &args.with("width", length(60)).with("height", length(20)));
+    }
+
+    fn fill(&mut self, id: &str, value: &str) {
+        self.run(field::SET_FIELD, &Args::new().with("id", word(id)).with("value", word(value)));
+    }
+}
+
+/// The boxes of fields on a page: each one's colour and box.
+fn boxes(list: &List) -> Vec<(Color, ed_display::Rect)> {
+    let filled = |item: &Item| match item {
+        Item::Fill { rect, color } if [field::EMPTY, field::FILLED].contains(color) => Some((*color, *rect)),
+        _ => None,
+    };
+    list.items.iter().filter_map(filled).collect()
+}
+
+/// The runs of letters of a page: where each starts, its baseline, how many glyphs, and its text.
+fn lettered(list: &List) -> Vec<(Au, Au, usize, String)> {
+    let mut found = Vec::new();
+    for (at, item) in list.items.iter().enumerate() {
+        if let Item::Glyphs { x, y, glyphs, .. } = item {
+            let first = glyphs.first().map_or(Au::ZERO, |glyph| glyph.x);
+            let text = list.text_of(at).map_or_else(String::new, |run| run.text.to_string());
+            found.push((x.plus(first), *y, glyphs.len(), text));
+        }
+    }
+    found
+}
+
+#[test]
+fn a_field_is_a_box_in_its_line_that_shows_its_name_until_it_is_filled() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["abcd", "Name", "Saad", "A much longer value"]);
+    let geometry = world.pages.geometry();
+    let before = world.settle();
+    let rows: Vec<_> =
+        pieces(&before[0], &geometry).iter().map(|piece| piece.text.para.rows[0].clone()).collect();
+    let (plain, under) = (&rows[0], rows[0].height.minus(rows[0].baseline));
+    world.field(0, 2, "f1", "Name", "text");
+    assert_eq!((world.texts()[0].as_str(), world.head()), ("ab\u{FFFC}cd", (0, 3)));
+    let pages = world.settle();
+    let found = pieces(&pages[0], &geometry);
+    let row = &found[0].text.para.rows[0];
+    // The line is sixty points wider and as tall above its baseline as the box.
+    assert_eq!(row.line.width, plain.line.width.plus(pt(60)));
+    assert_eq!(row.baseline, pt(20));
+    let list = paint(&pages[0], &geometry);
+    let shown = boxes(&list);
+    assert_eq!(shown.len(), 1);
+    let (color, rect) = shown[0];
+    assert_eq!((color, rect.width, rect.height), (field::EMPTY, pt(60), pt(20)));
+    // The box reaches as far under the baseline as letters do.
+    let baseline = found[0].y.plus(row.baseline);
+    assert_eq!(rect.y.plus(rect.height), baseline.plus(under));
+    // Its name stands in the middle of it, after "ab" and before "cd".
+    let letters = lettered(&list);
+    let inside: Vec<_> = letters.iter().filter(|run| run.3 == "Name" && run.0 >= rect.x).collect();
+    let half = |length: Au| Au(length.0.div_euclid(2));
+    let (x, y, count, _) = inside[0];
+    assert_eq!((inside.len(), *count), (1, 4));
+    assert_eq!(*x, rect.x.plus(half(pt(60).minus(rows[1].line.width))));
+    assert_eq!(*y, rect.y.plus(half(pt(20).minus(plain.height))).plus(plain.baseline));
+    // A caret stands on each side of it.
+    let caret = |world: &World, offset: u64, affinity| {
+        let at = Hit { node: world.block(0), offset, affinity };
+        world.pages.caret(at).unwrap().1.x
+    };
+    assert_eq!(caret(&world, 2, Affinity::After), rect.x);
+    assert_eq!(caret(&world, 3, Affinity::Before), rect.x.plus(pt(60)));
+    // Filled, it shows what it was filled with, in another colour.
+    world.pick(0, 2, 3);
+    world.run(field::SET_FIELD, &Args::new().with("value", word("Saad")));
+    let list = paint(&world.settle()[0], &geometry);
+    assert_eq!(boxes(&list), [(field::FILLED, rect)]);
+    let inside: Vec<_> =
+        lettered(&list).into_iter().filter(|run| run.3 == "Saad" && run.0 >= rect.x).collect();
+    assert_eq!(inside[0].0, rect.x.plus(half(pt(60).minus(rows[2].line.width))));
+    // Emptied again by its name, wherever the caret is, it shows its name again.
+    world.caret(1, 0);
+    world.fill("f1", "");
+    assert_eq!(boxes(&paint(&world.settle()[0], &geometry)), [(field::EMPTY, rect)]);
+    // A box grows to hold its text, with four points on each side.
+    world.fill("f1", "A much longer value");
+    let wide = boxes(&paint(&world.settle()[0], &geometry))[0].1;
+    assert_eq!(wide.width, rows[3].line.width.plus(pt(8)));
+    assert_eq!((wide.x, wide.height), (rect.x, rect.height));
+    // Text typed after it is text; erasing backwards takes the field whole.
+    world.caret(0, 3);
+    world.type_text("x");
+    assert_eq!(world.texts()[0], "ab\u{FFFC}xcd");
+    assert_eq!(field::fields(world.doc()), [Arc::from("f1")]);
+    world.run(editing::DELETE_BACKWARD, &Args::new());
+    world.run(editing::DELETE_BACKWARD, &Args::new());
+    assert_eq!(world.texts()[0], "abcd");
+    assert_eq!(boxes(&paint(&world.settle()[0], &geometry)).len(), 0);
+}
+
+#[test]
+fn a_field_too_long_for_its_line_is_cut_short_and_a_signature_is_a_picture() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["a", "b"]);
+    world.field(0, 1, "long", "Name", "text");
+    world.field(1, 1, "sign", "Signature", "signature");
+    let geometry = world.pages.geometry();
+    world.fill("long", &LATIN.repeat(2));
+    let pages = world.settle();
+    let list = paint(&pages[0], &geometry);
+    // Its text ends with the sign of a cut and fits in a line with its padding.
+    let shown = boxes(&list);
+    let cut: Vec<_> = lettered(&list).into_iter().filter(|run| run.3.ends_with('\u{2026}')).collect();
+    assert_eq!(cut.len(), 1);
+    let kept = cut[0].3.trim_end_matches('\u{2026}');
+    assert!(LATIN.starts_with(kept) && kept.len() > 20, "{kept}");
+    let across = |text: &str| {
+        let mut other = World::new(sheet(2600, 2000));
+        other.write(&[text]);
+        let geometry = other.pages.geometry();
+        pieces(&other.settle()[0], &geometry)[0].text.para.rows[0].line.width
+    };
+    assert!(across(&cut[0].3) <= pt(232));
+    assert_eq!(shown[0].1.width, across(&cut[0].3).plus(pt(8)));
+    // One more letter would not have fitted.
+    let more = format!("{}\u{2026}", &LATIN[..=kept.len()]);
+    assert!(across(&more) > pt(232));
+    assert_eq!(pieces(&pages[0], &geometry)[0].text.para.rows.len(), 2, "on a line of its own");
+    // A box asked wider than its line is as wide as the line.
+    let wide = Args::new().with("id", word("long")).with("value", word("x"));
+    world.run(field::SET_FIELD, &wide.with("width", int(i64::from(pt(480).0))));
+    assert_eq!(boxes(&paint(&world.settle()[0], &geometry))[0].1.width, pt(240));
+    world.fill("long", &LATIN.repeat(2));
+    // A signature waits as a box with its name; signed, it is the picture it was signed with.
+    assert_eq!((shown.len(), shown[1].0), (2, field::EMPTY));
+    assert_eq!(pictures(&list).len(), 0);
+    world.fill("sign", "/signatures/1.png");
+    let list = paint(&world.settle()[0], &geometry);
+    let signed = pictures(&list);
+    assert_eq!(signed.len(), 1);
+    assert_eq!(
+        (signed[0].0.as_str(), signed[0].1.width, signed[0].1.height),
+        ("/signatures/1.png", pt(60), pt(20))
+    );
+    assert_eq!(boxes(&list).len(), 1);
+    // What is no address of a picture is shown as text, and so is an address in a field of text.
+    world.fill("sign", "signed by hand");
+    world.fill("long", "/signatures/1.png");
+    let list = paint(&world.settle()[0], &geometry);
+    assert_eq!(pictures(&list).len(), 0);
+    assert_eq!(boxes(&list).iter().map(|shown| shown.0).collect::<Vec<_>>(), [field::FILLED, field::FILLED]);
+}
+
+#[test]
+fn commands_about_fields_refuse_what_makes_no_sense() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["one two", "three"]);
+    world.field(1, 5, "b", "Second", "date");
+    world.pick(0, 0, 3);
+    world.run(marks::TOGGLE_BOLD, &Args::new());
+    world.field(0, 3, "a", "First", "text");
+    // A field takes the look of the text it is put beside.
+    let bold = ed_api::prop_key(&Name::new(marks::BOLD), true);
+    let ids = world.doc().ids_between(world.block(0), 3, 4).unwrap();
+    assert_eq!(
+        world.doc().char_props(ids.iter().next().unwrap())[0].1.get(bold),
+        Some(&AttrValue::Bool(true))
+    );
+    assert_eq!(field::fields(world.doc()), [Arc::from("a"), Arc::from("b")]);
+    assert_eq!(field::find(world.doc(), "b"), Some((world.block(1), 5, 6)));
+    assert_eq!(field::find(world.doc(), "a"), Some((world.block(0), 3, 4)));
+    assert_eq!(field::find(world.doc(), "c"), None);
+    let bad = |name: &str| Err(CommandError::BadArg(Arc::from(name)));
+    let new = || Args::new().with("id", word("c")).with("type", word("text"));
+    world.caret(0, 0);
+    // A name taken, no name, no kind or a kind nobody knows.
+    assert_eq!(world.try_run(field::INSERT_FIELD, &new().with("id", word("a"))), bad("id"));
+    assert_eq!(world.try_run(field::INSERT_FIELD, &new().with("id", word(""))), bad("id"));
+    assert_eq!(world.try_run(field::INSERT_FIELD, &new().with("id", word("a\nb"))), bad("id"));
+    assert_eq!(world.try_run(field::INSERT_FIELD, &new().with("id", word(&"i".repeat(129)))), bad("id"));
+    assert_eq!(world.try_run(field::INSERT_FIELD, &Args::new().with("type", word("text"))), bad("id"));
+    assert_eq!(world.try_run(field::INSERT_FIELD, &Args::new().with("id", word("c"))), bad("type"));
+    assert_eq!(world.try_run(field::INSERT_FIELD, &new().with("type", word("number"))), bad("type"));
+    assert_eq!(world.try_run(field::INSERT_FIELD, &new().with("type", int(1))), bad("type"));
+    // Words that are no words, sides that are no sides.
+    for (arg, value) in [
+        ("name", word("a\u{0}b")),
+        ("name", word(&"n".repeat(257))),
+        ("name", int(1)),
+        ("value", word(&"v".repeat(4097))),
+        ("party", word(&"p".repeat(129))),
+        ("data", word(&"d".repeat(16385))),
+        ("data", int(1)),
+        ("width", int(63)),
+        ("width", int(4000 * 64 + 1)),
+        ("height", int(0)),
+        ("height", word("tall")),
+    ] {
+        assert_eq!(world.try_run(field::INSERT_FIELD, &new().with(arg, value.clone())), bad(arg), "{arg}");
+        let set = Args::new().with("id", word("a")).with(arg, value);
+        assert_eq!(world.try_run(field::SET_FIELD, &set), bad(arg), "{arg}");
+    }
+    assert_eq!(field::fields(world.doc()).len(), 2);
+    // The longest words and the largest sides are taken.
+    let most = new()
+        .with("name", word(&"n".repeat(256)))
+        .with("value", word(&"v".repeat(4096)))
+        .with("party", word(&"p".repeat(128)))
+        .with("data", word(&"d".repeat(16384)))
+        .with("width", int(4000 * 64))
+        .with("height", int(64));
+    world.run(field::INSERT_FIELD, &most);
+    assert!(matches!(
+        world.try_run(field::REMOVE_FIELD, &Args::new().with("id", word("c"))),
+        Ok(Ran::Sent(_))
+    ));
+    assert_eq!(world.texts(), ["one\u{FFFC} two", "three\u{FFFC}"]);
+    // Nothing to change, nobody to change.
+    let nobody = Args::new().with("id", word("c")).with("value", word("x"));
+    assert_eq!(world.try_run(field::SET_FIELD, &nobody), Ok(Ran::NotApplicable));
+    assert_eq!(world.try_run(field::SET_FIELD, &Args::new().with("id", word("a"))), Ok(Ran::NotApplicable));
+    assert_eq!(
+        world.try_run(field::REMOVE_FIELD, &Args::new().with("id", word("c"))),
+        Ok(Ran::NotApplicable)
+    );
+    assert_eq!(world.try_run(field::REMOVE_FIELD, &Args::new()), bad("id"));
+    assert_eq!(
+        world.try_run(field::SET_FIELD, &Args::new().with("id", int(1)).with("value", word("x"))),
+        bad("id")
+    );
+    let value = Args::new().with("value", word("x"));
+    world.caret(0, 3);
+    assert_eq!(world.try_run(field::SET_FIELD, &value), Ok(Ran::NotApplicable), "nothing is picked");
+    world.pick(0, 2, 4);
+    assert_eq!(world.try_run(field::SET_FIELD, &value), Ok(Ran::NotApplicable), "a letter is picked too");
+    world.pick(0, 2, 3);
+    assert_eq!(world.try_run(field::SET_FIELD, &value), Ok(Ran::NotApplicable), "a letter is no field");
+    world.field(0, 4, "d", "Next", "text");
+    world.pick(0, 3, 5);
+    assert_eq!(world.try_run(field::SET_FIELD, &value), Ok(Ran::NotApplicable), "two fields are picked");
+    world.run(field::REMOVE_FIELD, &Args::new().with("id", word("d")));
+    world.pick(0, 3, 4);
+    assert!(matches!(world.try_run(field::SET_FIELD, &value), Ok(Ran::Sent(_))));
+    // Every part of a field can be changed, and what is taken away is gone.
+    let all = Args::new()
+        .with("id", word("b"))
+        .with("name", word("Day"))
+        .with("type", word("single"))
+        .with("party", word("p-1"))
+        .with("data", word(r#"{"required":true}"#))
+        .with("value", AttrValue::Null)
+        .with("width", int(i64::from(pt(90).0)))
+        .with("height", int(i64::from(pt(30).0)));
+    world.run(field::SET_FIELD, &all);
+    let said = |world: &World, name: &str| {
+        let ids = world.doc().ids_between(world.block(1), 5, 6).unwrap();
+        let props = world.doc().char_props(ids.iter().next().unwrap());
+        props[0].1.get(ed_api::prop_key(&Name::new(name), false)).cloned()
+    };
+    assert_eq!(said(&world, field::NAME), Some(word("Day")));
+    assert_eq!(said(&world, field::KIND), Some(word("single")));
+    assert_eq!(said(&world, field::PARTY), Some(word("p-1")));
+    assert_eq!(said(&world, field::VALUE), None);
+    assert_eq!(said(&world, field::DATA), Some(word(r#"{"required":true}"#)));
+    world.run(field::SET_FIELD, &Args::new().with("id", word("b")).with("party", word("")));
+    assert_eq!(said(&world, field::PARTY), None);
+    let geometry = world.pages.geometry();
+    let shown = boxes(&paint(&world.settle()[0], &geometry));
+    assert_eq!((shown[1].1.width, shown[1].1.height), (pt(90), pt(30)));
+    assert_eq!(shown[0].0, field::FILLED);
+}
+
+#[test]
+fn a_field_with_nothing_sensible_stored_still_has_a_box() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["ab"]);
+    let key = |name: &str| ed_api::prop_key(&Name::new(name), false);
+    let changes = vec![
+        (key(field::FIELD), Some(word("odd"))),
+        (key(field::NAME), Some(int(7))),
+        (key(field::WIDTH), Some(word("wide"))),
+        (key(field::HEIGHT), Some(int(i64::MIN))),
+        (key(field::KIND), Some(word("signature"))),
+        (key(field::VALUE), Some(word("javascript:alert(1)"))),
+    ];
+    let node = world.block(0);
+    let elems = world.doc().ids_between(node, 0, 1).unwrap();
+    let doc = world.doc().apply(&Op::SetPropsOn { elems, changes }).unwrap().0;
+    // A word stored empty is as if not stored: no field without a name of its own, no value.
+    let elems = doc.ids_between(node, 1, 2).unwrap();
+    let nameless = vec![(key(field::FIELD), Some(word(""))), (key(field::NAME), Some(word("n")))];
+    let unnamed = doc.apply(&Op::SetPropsOn { elems: elems.clone(), changes: nameless }).unwrap().0;
+    assert_eq!(field::fields(&unnamed), [Arc::from("odd")]);
+    let changes = vec![(key(field::FIELD), Some(word("bare"))), (key(field::VALUE), Some(word("")))];
+    let doc = doc.apply(&Op::SetPropsOn { elems, changes }).unwrap().0;
+    let mut pages = Paginator::new(Arc::clone(world.registry.layouts()), Policy::default(), sheet(260, 2000));
+    pages.set_resources(Resources::new().with(book()));
+    pages.update(&doc);
+    assert!(pages.run(usize::MAX));
+    let list = paint(&pages.pages()[0], &sheet(260, 2000));
+    // No picture is fetched from what is no address; the box has the width nobody said and is no
+    // shorter than its text.
+    assert_eq!(pictures(&list).len(), 0);
+    let shown = boxes(&list);
+    assert_eq!(shown.len(), 2);
+    assert_eq!((shown[0].0, shown[0].1.width), (field::FILLED, pt(150)));
+    assert!(shown[0].1.height > pt(10) && shown[0].1.height < pt(20));
+    assert_eq!(shown[1].0, field::EMPTY);
+    assert_eq!(field::find(&doc, "odd"), Some((node, 0, 1)));
+}
+
+impl World {
+    fn kinds(&self) -> Vec<&'static str> {
+        let title = kind_id(&Name::new(clause::TITLE));
+        let kind =
+            |block: &NodeId| if self.doc().node(*block).unwrap().kind() == title { "title" } else { "-" };
+        text_blocks(self.doc()).iter().map(kind).collect()
+    }
+
+    fn clause_of(&self) -> Vec<String> {
+        let name = |block: usize| match self.attr(block, clause::CLAUSE) {
+            Some(AttrValue::Str(name)) => name.to_string(),
+            _ => String::new(),
+        };
+        (0..text_blocks(self.doc()).len()).map(name).collect()
+    }
+
+    fn clause(&mut self, block: usize, offset: usize, id: &str) {
+        self.caret(block, offset);
+        self.run(clause::INSERT_CLAUSE, &Args::new().with("id", word(id)));
+    }
+}
+
+#[test]
+fn a_clause_is_a_numbered_title_and_the_blocks_that_say_they_belong_to_it() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["intro", ""]);
+    // In an empty paragraph the paragraph becomes the title; a first block of the clause follows it.
+    world.clause(1, 0, "c1");
+    assert_eq!(
+        (world.texts(), world.head()),
+        (vec!["intro".to_owned(), String::new(), String::new()], (1, 0))
+    );
+    assert_eq!(
+        (world.kinds(), world.clause_of()),
+        (vec!["-", "title", "-"], vec![String::new(), "c1".into(), "c1".into()])
+    );
+    world.type_text("Payment");
+    // A new block asked for inside the title does not cut the title: it starts a block after it.
+    world.caret(1, 3);
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    assert_eq!(world.texts(), ["intro", "Payment", "", ""]);
+    assert_eq!((world.kinds(), world.head()), (vec!["-", "title", "-", "-"], (2, 0)));
+    assert_eq!(world.clause_of(), ["", "c1", "c1", "c1"]);
+    world.type_text("Body");
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    world.type_text("More");
+    assert_eq!(world.clause_of(), ["", "c1", "c1", "c1", "c1"], "a block split off stays in the clause");
+    // Beside a block with text the title goes after that block.
+    world.clause(0, 2, "c2");
+    assert_eq!(world.texts(), ["intro", "", "", "Payment", "Body", "More", ""]);
+    assert_eq!(world.kinds(), ["-", "title", "-", "title", "-", "-", "-"]);
+    assert_eq!(world.clause_of(), ["", "c2", "c2", "c1", "c1", "c1", "c1"]);
+    assert_eq!(world.head(), (1, 0));
+    world.type_text("Term");
+    // Titles are counted in the order they stand in; the number is nowhere stored.
+    assert_eq!(world.labels(), ["", "1.", "", "2.", "", "", ""]);
+    assert_eq!(clause::clauses(world.doc()), [Arc::from("c2"), Arc::from("c1")]);
+    let ids = |nodes: Vec<Arc<ed_model::Node>>| nodes.iter().map(|node| node.id()).collect::<Vec<_>>();
+    assert_eq!(ids(clause::members(world.doc(), "c1")), text_blocks(world.doc())[3..]);
+    assert_eq!(world.attr(1, "order"), None);
+    // The title is bold and larger, and its text starts after the room of its number.
+    let geometry = world.pages.geometry();
+    let pages = world.settle();
+    let found = pieces(&pages[0], &geometry);
+    let x = |piece: &Piece<'_>| piece.x.plus(piece.text.para.rows[0].x);
+    assert_eq!(x(&found[1]), x(&found[0]).plus(clause::NUMBER_ROOM));
+    assert_eq!(x(&found[2]), x(&found[0]));
+    assert!(found[1].text.para.rows[0].height > found[0].text.para.rows[0].height);
+    // A clause that is not numbered is not counted, and its title starts where text does.
+    world.run(clause::SET_CLAUSE, &Args::new().with("numbered", AttrValue::Bool(false)));
+    assert_eq!(world.labels(), ["", "", "", "1.", "", "", ""]);
+    let pages = world.settle();
+    let found = pieces(&pages[0], &geometry);
+    assert_eq!(x(&found[1]), x(&found[0]));
+    world.run(clause::SET_CLAUSE, &Args::new().with("numbered", AttrValue::Bool(true)));
+    assert_eq!((world.labels()[1].as_str(), world.attr(1, clause::NUMBERED)), ("1.", None));
+    // A clause that may be left is counted until it is left; then its title is struck out in grey.
+    let named = || Args::new().with("id", word("c2"));
+    world.caret(0, 0);
+    world.run(clause::SET_CLAUSE, &named().with("optional", AttrValue::Bool(true)));
+    assert_eq!(world.labels()[1], "1.");
+    world.run(clause::SET_CLAUSE, &named().with("accepted", AttrValue::Bool(true)));
+    assert_eq!(world.labels()[1], "1.");
+    world.run(clause::SET_CLAUSE, &named().with("accepted", AttrValue::Bool(false)));
+    assert_eq!(world.labels(), ["", "", "", "1.", "", "", ""]);
+    let list = paint(&world.settle()[0], &geometry);
+    let grey: Vec<_> = list
+        .items
+        .iter()
+        .filter(|item| matches!(item, Item::Fill { color, .. } if *color == clause::LEFT))
+        .collect();
+    assert_eq!(grey.len(), 1, "struck out");
+    assert!(glyph_runs(&list).iter().any(|run| run.2 == clause::LEFT));
+    // Left but not one that may be left: counted all the same.
+    world.run(clause::SET_CLAUSE, &named().with("optional", AttrValue::Null));
+    assert_eq!(world.labels()[1], "1.");
+    assert_eq!(world.attr(1, clause::OPTIONAL), None);
+    // What the application keeps about a clause stays on its title.
+    let kept = named().with("group", word("g-1")).with("variant", word("v-2")).with("data", word("{}"));
+    world.run(clause::SET_CLAUSE, &kept);
+    assert_eq!(
+        (world.attr(1, clause::GROUP), world.attr(1, clause::VARIANT), world.attr(1, clause::DATA)),
+        (Some(word("g-1")), Some(word("v-2")), Some(word("{}")))
+    );
+    world.caret(1, 4);
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    assert_eq!((world.attr(2, clause::GROUP), world.attr(2, clause::ACCEPTED)), (None, None));
+    assert_eq!(world.attr(2, clause::CLAUSE), Some(word("c2")));
+    world.run(clause::SET_CLAUSE, &named().with("group", word("")).with("variant", AttrValue::Null));
+    assert_eq!((world.attr(1, clause::GROUP), world.attr(1, clause::VARIANT)), (None, None));
+    // Unwrapped, the caret's clause is plain blocks again with nothing of the clause left on them.
+    world.caret(2, 0);
+    world.run(clause::UNWRAP_CLAUSE, &Args::new());
+    assert_eq!(world.kinds(), ["-", "-", "-", "-", "title", "-", "-", "-"]);
+    assert_eq!(world.clause_of(), ["", "", "", "", "c1", "c1", "c1", "c1"]);
+    assert_eq!((world.attr(1, clause::DATA), world.attr(1, clause::ACCEPTED)), (None, None));
+    assert_eq!(world.texts()[1], "Term");
+    // Removed, a clause is gone with everything in it.
+    world.run(clause::REMOVE_CLAUSE, &Args::new().with("id", word("c1")));
+    assert_eq!(world.texts(), ["intro", "Term", "", ""]);
+    assert_eq!(clause::clauses(world.doc()), Vec::<Arc<str>>::new());
+    world.settle();
+}
+
+#[test]
+fn commands_about_clauses_refuse_what_makes_no_sense() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["one", "two"]);
+    world.clause(1, 3, "a");
+    let bad = |name: &str| Err(CommandError::BadArg(Arc::from(name)));
+    let new = || Args::new().with("id", word("b"));
+    world.caret(0, 0);
+    assert_eq!(world.try_run(clause::INSERT_CLAUSE, &Args::new().with("id", word("a"))), bad("id"));
+    assert_eq!(world.try_run(clause::INSERT_CLAUSE, &Args::new().with("id", word(""))), bad("id"));
+    assert_eq!(world.try_run(clause::INSERT_CLAUSE, &Args::new().with("id", word("a\tb"))), bad("id"));
+    assert_eq!(
+        world.try_run(clause::INSERT_CLAUSE, &Args::new().with("id", word(&"i".repeat(129)))),
+        bad("id")
+    );
+    assert_eq!(world.try_run(clause::INSERT_CLAUSE, &Args::new()), bad("id"));
+    for (arg, value) in [
+        ("numbered", int(1)),
+        ("optional", word("yes")),
+        ("accepted", int(0)),
+        ("group", word(&"g".repeat(129))),
+        ("group", int(1)),
+        ("variant", word("a\nb")),
+        ("data", word(&"d".repeat((1 << 20) + 1))),
+    ] {
+        assert_eq!(world.try_run(clause::INSERT_CLAUSE, &new().with(arg, value.clone())), bad(arg), "{arg}");
+        let set = Args::new().with("id", word("a")).with(arg, value);
+        assert_eq!(world.try_run(clause::SET_CLAUSE, &set), bad(arg), "{arg}");
+    }
+    assert_eq!(clause::clauses(world.doc()), [Arc::from("a")]);
+    // What a new clause is given is on its title from the start.
+    let most = new()
+        .with("numbered", AttrValue::Bool(false))
+        .with("optional", AttrValue::Bool(true))
+        .with("group", word(&"g".repeat(128)))
+        .with("data", word(&"d".repeat(1 << 20)));
+    world.run(clause::INSERT_CLAUSE, &most);
+    assert_eq!(world.kinds(), ["-", "title", "-", "-", "title", "-"]);
+    assert_eq!(
+        (world.attr(1, clause::NUMBERED), world.attr(1, clause::OPTIONAL)),
+        (Some(AttrValue::Bool(false)), Some(AttrValue::Bool(true)))
+    );
+    assert_eq!(world.labels(), ["", "", "", "", "1.", ""]);
+    // Nobody to change, nothing to change.
+    let nobody = Args::new().with("id", word("z"));
+    for command in [clause::UNWRAP_CLAUSE, clause::REMOVE_CLAUSE] {
+        assert_eq!(world.try_run(command, &nobody), Ok(Ran::NotApplicable), "{command}");
+        assert_eq!(world.try_run(command, &Args::new().with("id", int(1))), bad("id"), "{command}");
+    }
+    let change = nobody.clone().with("optional", AttrValue::Bool(true));
+    assert_eq!(world.try_run(clause::SET_CLAUSE, &change), Ok(Ran::NotApplicable));
+    assert_eq!(world.try_run(clause::SET_CLAUSE, &Args::new().with("id", word("a"))), Ok(Ran::NotApplicable));
+    // The caret's block is in no clause.
+    world.caret(0, 1);
+    let on = Args::new().with("optional", AttrValue::Bool(true));
+    for command in [clause::SET_CLAUSE, clause::UNWRAP_CLAUSE, clause::REMOVE_CLAUSE] {
+        assert_eq!(world.try_run(command, &on), Ok(Ran::NotApplicable), "{command}");
+    }
+    // In a clause the caret's clause is meant, from any of its blocks.
+    world.caret(5, 0);
+    world.run(clause::SET_CLAUSE, &on);
+    assert_eq!(world.attr(4, clause::OPTIONAL), Some(AttrValue::Bool(true)));
+    // A name stored empty is no name: such a block is in no clause.
+    let key = attr_key(&Name::new(clause::CLAUSE));
+    let unnamed = Op::SetAttr { op: id(9, 1), node: world.block(0), key, value: Some(word("")) };
+    assert!(clause::members(&world.doc().apply(&unnamed).unwrap().0, "").is_empty());
+    // A clause whose title is gone has nothing to set, and can still be unwrapped.
+    world.caret(4, 0);
+    world.run(editing::DELETE_BACKWARD, &Args::new());
+    assert_eq!(
+        (world.kinds(), world.clause_of()),
+        (
+            vec!["-", "title", "-", "-", "-"],
+            vec![String::new(), "b".into(), "b".into(), String::new(), "a".into()]
+        )
+    );
+    let lost = Args::new().with("id", word("a"));
+    assert_eq!(
+        world.try_run(clause::SET_CLAUSE, &lost.clone().with("optional", AttrValue::Bool(true))),
+        Ok(Ran::NotApplicable)
+    );
+    world.run(clause::UNWRAP_CLAUSE, &lost);
+    assert_eq!(world.clause_of(), ["", "b", "b", "", ""]);
+    world.settle();
+}
+
+/// The lines drawn across a page in the colour of a rule.
+fn ruled(list: &List) -> Vec<ed_display::Rect> {
+    let rule = |item: &Item| match item {
+        Item::Fill { rect, color } if *color == rule::COLOR => Some(*rect),
+        _ => None,
+    };
+    list.items.iter().filter_map(rule).collect()
+}
+
+#[test]
+fn a_rule_is_an_empty_paragraph_with_a_line_across_it() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["above", "below"]);
+    let geometry = world.pages.geometry();
+    // After a block with text: the rule, then a new paragraph with the caret in it.
+    world.caret(0, 2);
+    world.run(rule::INSERT_RULE, &Args::new());
+    assert_eq!(
+        (world.texts(), world.head()),
+        (vec!["above".to_owned(), String::new(), String::new(), "below".into()], (2, 0))
+    );
+    let is_rule = |world: &World, block: usize| world.attr(block, rule::RULE) == Some(AttrValue::Bool(true));
+    assert!(is_rule(&world, 1) && !is_rule(&world, 0) && !is_rule(&world, 2));
+    let pages = world.settle();
+    let found = pieces(&pages[0], &geometry);
+    let lines = ruled(&paint(&pages[0], &geometry));
+    assert_eq!(lines.len(), 1);
+    // The line goes across the whole text area, through the middle of the rule's one line.
+    let row = &found[1].text.para.rows[0];
+    assert_eq!((lines[0].x, lines[0].width), (found[0].x, pt(240)));
+    assert_eq!(lines[0].height, ed_api::inline::RULE);
+    assert_eq!(lines[0].y, found[1].y.plus(Au((row.height.0 - lines[0].height.0).div_euclid(2))));
+    // In an empty paragraph the paragraph becomes the rule.
+    world.run(rule::INSERT_RULE, &Args::new());
+    assert_eq!(world.texts(), ["above", "", "", "", "below"]);
+    assert!(is_rule(&world, 2) && !is_rule(&world, 3));
+    assert_eq!(world.head(), (3, 0));
+    assert_eq!(ruled(&paint(&world.settle()[0], &geometry)).len(), 2);
+    // A new block asked for on a rule is a paragraph, not a second rule.
+    world.caret(1, 0);
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    assert_eq!(world.texts(), ["above", "", "", "", "", "below"]);
+    assert!(is_rule(&world, 1) && !is_rule(&world, 2) && is_rule(&world, 3));
+    // Written into, a rule is a paragraph again; a rule is erased as an empty paragraph is.
+    world.caret(1, 0);
+    world.type_text("x");
+    assert!(!is_rule(&world, 1));
+    world.caret(4, 0);
+    world.run(editing::DELETE_BACKWARD, &Args::new());
+    assert_eq!(world.texts(), ["above", "x", "", "", "below"]);
+    assert!(is_rule(&world, 3), "the empty paragraph after the rule went first");
+    world.run(editing::DELETE_BACKWARD, &Args::new());
+    assert_eq!(world.texts(), ["above", "x", "", "below"]);
+    assert!(!is_rule(&world, 2), "then the rule");
+    assert_eq!(ruled(&paint(&world.settle()[0], &geometry)).len(), 0);
+    // An empty title is not made a rule of: the rule goes after it.
+    world.caret(2, 0);
+    world.run(heading::SET_HEADING, &Args::new().with("level", int(1)));
+    world.run(rule::INSERT_RULE, &Args::new());
+    assert_eq!(world.texts(), ["above", "x", "", "", "", "below"]);
+    assert!(is_rule(&world, 3) && world.attr(2, rule::RULE).is_none());
+    assert_eq!(world.head(), (4, 0));
+    world.settle();
+    // A paragraph that says it is no rule is none.
+    let key = attr_key(&Name::new(rule::RULE));
+    let unruled =
+        Op::SetAttr { op: id(9, 1), node: world.block(4), key, value: Some(AttrValue::Bool(false)) };
+    let doc = world.doc().apply(&unruled).unwrap().0;
+    assert!(!rule::is_rule(&doc.node(world.block(4)).unwrap()));
+    assert!(rule::is_rule(&doc.node(world.block(3)).unwrap()));
 }

@@ -1,7 +1,7 @@
 //! Documents of the editor CLM used before, in the JSON its documents were stored as, made into
 //! documents of this one. What this editor has no like of is left out and counted, never guessed at.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use ed_api::base::{ActorId, Au, ElemId};
@@ -10,7 +10,9 @@ use ed_api::model::{
     cell_id,
 };
 use ed_api::{Name, Registry, attr_key, kind_id, prop_key};
-use ed_product_clm::{FOUNDER, document, heading, image, list, marks, paragraph, plugins, table};
+use ed_product_clm::{
+    FOUNDER, clause, document, field, heading, image, list, marks, paragraph, plugins, rule, table,
+};
 use serde_json::Value;
 
 /// Why nothing was made.
@@ -29,6 +31,10 @@ pub enum ImportError {
 pub struct Report {
     /// How many blocks of text were made.
     pub blocks: usize,
+    /// How many fields were made.
+    pub fields: usize,
+    /// How many clauses were made.
+    pub clauses: usize,
     /// The kinds of node and of mark that were left out, each with how often it was met.
     pub left_out: BTreeMap<String, usize>,
 }
@@ -41,6 +47,12 @@ struct Writer {
     actor: ActorId,
     counter: u64,
     report: Report,
+    /// The names of the fields made so far.
+    fields: BTreeSet<String>,
+    /// The names of the clauses made so far.
+    clauses: BTreeSet<String>,
+    /// What is written now goes into a cell of a table.
+    in_cell: bool,
 }
 
 /// Where the next block goes.
@@ -220,6 +232,7 @@ impl Writer {
                     Some(props) => (image::OBJECT.to_string(), props),
                     None => continue,
                 },
+                "variable" => (field::OBJECT.to_string(), self.field(child)),
                 other => {
                     self.left_out(&format!("node {other}"));
                     continue;
@@ -234,6 +247,65 @@ impl Writer {
             at = Anchor::Elem(id0.offset(last).map_err(|_| ImportError::TooLarge)?, Side::After);
         }
         Ok(())
+    }
+
+    /// The properties of a field's character. A field without a name of its own, or with one another
+    /// field has, is given one.
+    fn field(&mut self, node: &Value) -> Props {
+        let nothing = Value::Null;
+        let attrs = node.get("attrs").unwrap_or(&nothing);
+        // Words as the old editor stored them: text, or a number where it took one.
+        let said = |name: &str| match attrs.get(name) {
+            Some(Value::String(text)) => text.chars().filter(|c| !c.is_control()).collect::<String>(),
+            Some(Value::Number(number)) => number.to_string(),
+            _ => String::new(),
+        };
+        let mut id: String = said("id").chars().take(100).collect();
+        if id.is_empty() || self.fields.contains(&id) {
+            self.left_out("the name of a field (missing, or another field has it)");
+            let mut n = self.fields.len();
+            id = loop {
+                n = n.saturating_add(1);
+                let made = format!("field-{n}");
+                if !self.fields.contains(&made) {
+                    break made;
+                }
+            };
+        }
+        self.fields.insert(id.clone());
+        self.report.fields = self.report.fields.saturating_add(1);
+        let kind = said("type");
+        let kind = if field::KINDS.contains(&kind.as_str()) { kind } else { "text".to_owned() };
+        // What only the application reads goes over as it is.
+        let mut kept = serde_json::Map::new();
+        for name in ["description", "settings", "reference_id"] {
+            let empty = |value: &Value| match value {
+                Value::Null => true,
+                Value::String(text) => text.is_empty(),
+                Value::Object(map) => map.is_empty(),
+                _ => false,
+            };
+            if let Some(value) = attrs.get(name).filter(|value| !empty(value)) {
+                kept.insert(name.to_owned(), value.clone());
+            }
+        }
+        let data = if kept.is_empty() { String::new() } else { Value::Object(kept).to_string() };
+        let key = |name: &str| prop_key(&Name::new(name), false);
+        let text = |name: &str, value: String, longest: usize| {
+            let value: String = value.chars().take(longest).collect();
+            (key(name), (!value.is_empty()).then(|| word(&value)))
+        };
+        let side = |name: &str, fallback: i32| pixels(attrs.get(name)).unwrap_or(Au::points(fallback));
+        Props::default().with(&[
+            (key(field::FIELD), Some(word(&id))),
+            (key(field::KIND), Some(word(&kind))),
+            text(field::NAME, said("name"), 200),
+            text(field::VALUE, said("value"), 4000),
+            text(field::PARTY, said("participant_id"), 100),
+            text(field::DATA, data, 16000),
+            (key(field::WIDTH), Some(length(side("width", 150)))),
+            (key(field::HEIGHT), Some(length(side("height", 18)))),
+        ])
     }
 
     /// The properties of a picture's character, if the picture can be fetched and has a size.
@@ -296,8 +368,20 @@ impl Writer {
         content: Option<&Value>,
         base: &Setting,
     ) -> Result<(), ImportError> {
-        for node in content.and_then(Value::as_array).map_or(&[][..], Vec::as_slice) {
-            let kind = node.get("type").and_then(Value::as_str).unwrap_or("");
+        let nodes = content.and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+        let mut at = 0usize;
+        while let Some(node) = nodes.get(at) {
+            let kind = kind_of(node);
+            // Text that stands where blocks do is a paragraph: the stored contracts have such.
+            if is_inline(kind) {
+                let run: Vec<Value> =
+                    nodes.iter().skip(at).take_while(|node| is_inline(kind_of(node))).cloned().collect();
+                at = at.saturating_add(run.len());
+                let id = self.block(place, paragraph::NODE, base)?;
+                self.inline(id, Some(&Value::Array(run)))?;
+                continue;
+            }
+            at = at.saturating_add(1);
             match kind {
                 "paragraph" | "heading" => {
                     let mut setting = base.clone();
@@ -312,18 +396,41 @@ impl Writer {
                     let id = self.block(place, kind, &setting)?;
                     self.inline(id, node.get("content"))?;
                 }
+                "clause" => self.clause(place, node, base)?,
+                // A body that stands outside any clause is plain blocks.
+                "clauseBody" => self.blocks(place, node.get("content"), base)?,
                 "bulletList" | "orderedList" => self.list(place, node, 0, base)?,
+                // A cell holds no table: a table met inside one is written as the blocks of its cells.
+                "table" | "tableRow" if self.in_cell => {
+                    self.left_out("a table inside a table (written as the blocks of its cells)");
+                    let table = serde_json::json!({ "type": "table", "content": [node] });
+                    let inner = if kind == "table" { node } else { &table };
+                    for cell in rows_of(inner).iter().flatten() {
+                        self.blocks(place, cell.get("content"), base)?;
+                    }
+                }
                 "table" => self.table(place, node)?,
+                // A row that stands outside any table is a table of one row.
+                "tableRow" => {
+                    let table = serde_json::json!({ "type": "table", "content": [node] });
+                    self.table(place, &table)?;
+                }
                 "image" => {
                     let id = self.block(place, paragraph::NODE, base)?;
                     self.inline(id, Some(&Value::Array(vec![node.clone()])))?;
+                }
+                "horizontalRule" => {
+                    let mut ruled = base.clone();
+                    ruled.attrs.push((rule::RULE, AttrValue::Bool(true)));
+                    self.block(place, paragraph::NODE, &ruled)?;
                 }
                 "blockquote" => {
                     let mut inner = base.clone();
                     inner.attrs.push((paragraph::INDENT_START, length(INDENT)));
                     self.blocks(place, node.get("content"), &inner)?;
                 }
-                "codeBlock" => {
+                // Code, and a clause's title that stands outside any clause, are plain text.
+                "codeBlock" | "clauseTitle" => {
                     let id = self.block(place, paragraph::NODE, base)?;
                     self.inline(id, node.get("content"))?;
                 }
@@ -332,6 +439,127 @@ impl Writer {
                     self.left_out(&format!("node {other}"));
                     self.blocks(place, node.get("content"), base)?;
                 }
+            }
+        }
+        Ok(())
+    }
+
+    /// The sheet the old document said: its sides and margins in pixels, and the side it starts at. Left
+    /// and right become the edge where lines start and the one where they end.
+    fn sheet(&mut self, root: NodeId, attrs: &Value) -> Result<(), ImportError> {
+        let rtl = attrs.get("dir").and_then(Value::as_str) == Some("rtl");
+        if rtl {
+            self.set(root, document::PAGE_DIRECTION, word("rtl"))?;
+        }
+        let Some(layout) = attrs.get("pageLayout").and_then(Value::as_object) else {
+            return Ok(());
+        };
+        let (left, right) = if rtl {
+            (document::MARGIN_END, document::MARGIN_START)
+        } else {
+            (document::MARGIN_START, document::MARGIN_END)
+        };
+        for (name, value) in layout {
+            let sides: &[(&str, &str)] = match name.as_str() {
+                "width" => &[("", document::PAGE_WIDTH)],
+                "height" => &[("", document::PAGE_HEIGHT)],
+                "margins" => &[
+                    ("top", document::MARGIN_TOP),
+                    ("bottom", document::MARGIN_BOTTOM),
+                    ("left", left),
+                    ("right", right),
+                ],
+                other => {
+                    self.left_out(&format!("the page layout's {other}"));
+                    continue;
+                }
+            };
+            for (part, attr) in sides {
+                let said = if part.is_empty() { Some(value) } else { value.get(part) };
+                // A margin may be nothing at all; a side of the sheet may not.
+                let none = !part.is_empty() && said.and_then(Value::as_f64).is_some_and(|n| n.abs() < 0.01);
+                if let Some(au) = pixels(said).or_else(|| none.then_some(Au::ZERO)) {
+                    self.set(root, attr, length(au))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A clause: its title, then its blocks, each saying the clause it belongs to. A clause without a
+    /// name of its own, or with one another clause has, is given one.
+    fn clause(&mut self, place: &mut Place, node: &Value, base: &Setting) -> Result<(), ImportError> {
+        let nothing = Value::Null;
+        let attrs = node.get("attrs").unwrap_or(&nothing);
+        let said = |name: &str| -> String {
+            let text = attrs.get(name).and_then(Value::as_str).unwrap_or("");
+            text.chars().filter(|c| !c.is_control()).take(100).collect()
+        };
+        let mut id = said("id");
+        if id.is_empty() || self.clauses.contains(&id) {
+            self.left_out("the name of a clause (missing, or another clause has it)");
+            let mut n = self.clauses.len();
+            id = loop {
+                n = n.saturating_add(1);
+                let made = format!("clause-{n}");
+                if !self.clauses.contains(&made) {
+                    break made;
+                }
+            };
+        }
+        self.clauses.insert(id.clone());
+        self.report.clauses = self.report.clauses.saturating_add(1);
+        // Every block of the clause says so; a clause inside another is a clause of its own.
+        let mut inner = base.clone();
+        inner.attrs.retain(|(name, _)| *name != clause::CLAUSE);
+        inner.attrs.push((clause::CLAUSE, word(&id)));
+        let mut title = inner.clone();
+        if attrs.get("ordered").and_then(Value::as_bool) == Some(false) {
+            title.attrs.push((clause::NUMBERED, AttrValue::Bool(false)));
+        }
+        if attrs.get("optional").and_then(Value::as_bool) == Some(true) {
+            title.attrs.push((clause::OPTIONAL, AttrValue::Bool(true)));
+        }
+        if let Some(taken) = attrs.get("optionalValue").and_then(Value::as_bool) {
+            title.attrs.push((clause::ACCEPTED, AttrValue::Bool(taken)));
+        }
+        let variant = said("activeVariantId");
+        for (name, value) in [(clause::GROUP, said("groupId")), (clause::VARIANT, variant)] {
+            if !value.is_empty() {
+                title.attrs.push((name, word(&value)));
+            }
+        }
+        // What only the application reads goes over as it is.
+        let mut kept = serde_json::Map::new();
+        for name in
+            ["variants", "explanation", "contentHash", "variantCount", "isDefaultVariant", "isTitleHidden"]
+        {
+            if let Some(value) = attrs.get(name).filter(|value| !value.is_null()) {
+                kept.insert(name.to_owned(), value.clone());
+            }
+        }
+        if !kept.is_empty() {
+            title.attrs.push((clause::DATA, word(&Value::Object(kept).to_string())));
+        }
+        let parts = node.get("content").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+        let is = |part: &&Value, kind: &str| part.get("type").and_then(Value::as_str) == Some(kind);
+        // The title comes first whatever the order was, and there is one even if the old clause had none.
+        let block = self.block(place, clause::TITLE, &title)?;
+        if let Some(first) = parts.iter().find(|part| is(part, "clauseTitle")) {
+            self.inline(block, first.get("content"))?;
+        }
+        let mut titles = 0usize;
+        for part in parts {
+            if is(&part, "clauseTitle") {
+                titles = titles.saturating_add(1);
+                if titles > 1 {
+                    self.left_out("a second title in a clause");
+                }
+            } else if is(&part, "clauseBody") {
+                self.blocks(place, part.get("content"), &inner)?;
+            } else {
+                // Whatever else stands in a clause is taken as a block of it.
+                self.blocks(place, Some(&Value::Array(vec![part.clone()])), &inner)?;
             }
         }
         Ok(())
@@ -382,10 +610,8 @@ impl Writer {
     }
 
     fn table(&mut self, place: &mut Place, node: &Value) -> Result<(), ImportError> {
-        let rows: Vec<&Value> =
-            node.get("content").and_then(Value::as_array).map_or(Vec::new(), |rows| rows.iter().collect());
-        let cells = |row: &Value| row.get("content").and_then(Value::as_array).map_or(0, Vec::len);
-        let cols = rows.iter().map(|row| cells(row)).max().unwrap_or(0);
+        let rows = rows_of(node);
+        let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
         if rows.is_empty() || cols == 0 {
             self.left_out("node table (without cells)");
             return Ok(());
@@ -411,8 +637,7 @@ impl Writer {
             }
         }
         let [row_ids, col_ids] = lines;
-        for (row, row_id) in rows.iter().zip(&row_ids) {
-            let old = row.get("content").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+        for (old, row_id) in rows.iter().zip(&row_ids) {
             for (at, col_id) in col_ids.iter().enumerate() {
                 self.apply(&Op::Materialise { grid, row: *row_id, col: *col_id })?;
                 let Some(cell) = old.get(at) else {
@@ -429,7 +654,10 @@ impl Writer {
                 let first = cell_child_id(grid, *row_id, *col_id);
                 let mut inside = Place { holder, after: Some(first) };
                 let before = self.report.blocks;
-                self.blocks(&mut inside, cell.get("content"), &Setting::default())?;
+                self.in_cell = true;
+                let written = self.blocks(&mut inside, cell.get("content"), &Setting::default());
+                self.in_cell = false;
+                written?;
                 if self.report.blocks > before {
                     let mut elems = ed_api::base::IdRangeSet::new();
                     elems.insert_id(first);
@@ -440,6 +668,51 @@ impl Writer {
         }
         Ok(())
     }
+}
+
+fn kind_of(node: &Value) -> &str {
+    node.get("type").and_then(Value::as_str).unwrap_or("")
+}
+
+/// A kind of old node that stands in a line of text.
+fn is_inline(kind: &str) -> bool {
+    matches!(kind, "text" | "hardBreak" | "variable")
+}
+
+fn is_cell(kind: &str) -> bool {
+    matches!(kind, "tableCell" | "tableHeader")
+}
+
+/// The rows of an old table, each a list of cells, whatever the table really held: what stands where a
+/// row should is a row of one cell, and what stands where a cell should is a cell. Text that stands
+/// loose in a row goes into one cell together.
+fn rows_of(table: &Value) -> Vec<Vec<Value>> {
+    let children = |node: &Value| node.get("content").and_then(Value::as_array).cloned().unwrap_or_default();
+    let cell = |content: Vec<Value>| serde_json::json!({ "type": "tableCell", "content": content });
+    let mut rows = Vec::new();
+    for child in children(table) {
+        if kind_of(&child) != "tableRow" {
+            rows.push(vec![cell(vec![child])]);
+            continue;
+        }
+        let mut cells: Vec<Value> = Vec::new();
+        let mut loose: Vec<Value> = Vec::new();
+        for part in children(&child) {
+            if is_inline(kind_of(&part)) {
+                loose.push(part);
+                continue;
+            }
+            if !loose.is_empty() {
+                cells.push(cell(std::mem::take(&mut loose)));
+            }
+            cells.push(if is_cell(kind_of(&part)) { part } else { cell(vec![part]) });
+        }
+        if !loose.is_empty() {
+            cells.push(cell(loose));
+        }
+        rows.push(cells);
+    }
+    rows
 }
 
 /// All the text under a node, for telling which way it reads.
@@ -466,15 +739,28 @@ pub fn import(json: &str) -> Result<(Document, Report), ImportError> {
     let actor = ActorId::new(FOUNDER);
     let root = ElemId::new(actor, 1).map_err(|_| ImportError::TooLarge)?;
     let doc = Document::new(root, kind_id(&Name::new(document::NODE)));
-    let mut writer = Writer { doc, actor, counter: 2, report: Report::default() };
+    let mut writer = Writer {
+        doc,
+        actor,
+        counter: 2,
+        report: Report::default(),
+        fields: BTreeSet::new(),
+        clauses: BTreeSet::new(),
+        in_cell: false,
+    };
     let mut place = Place { holder: root, after: None };
     writer.blocks(&mut place, old.get("content"), &Setting::default())?;
     // A document always has a block to write in.
     if place.after.is_none() {
         writer.block(&mut place, paragraph::NODE, &Setting::default())?;
     }
-    if old.get("attrs").is_some_and(|attrs| attrs.get("pageLayout").is_some_and(|layout| !layout.is_null())) {
-        writer.left_out("the page layout of the document");
+    // Fields that float over the page have no like here yet.
+    let floating = old.get("attrs").and_then(|attrs| attrs.get("blockVariables")).and_then(Value::as_array);
+    for _ in floating.map_or(&[][..], Vec::as_slice) {
+        writer.left_out("a field that floats over the page");
+    }
+    if let Some(attrs) = old.get("attrs") {
+        writer.sheet(root, attrs)?;
     }
     Ok((writer.doc, writer.report))
 }

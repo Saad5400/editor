@@ -1,0 +1,269 @@
+//! Fields: the places of a contract that are filled in, such as a name, a date or a signature. A field is
+//! one character of the text, the object replacement character, carrying what the field is; so a caret
+//! can stand beside it and it is picked, erased and moved like a letter. It is drawn as a box holding
+//! what it was filled with, or its name while it is empty.
+
+use std::sync::Arc;
+
+use ed_api::base::Au;
+use ed_api::display::Color;
+use ed_api::inline::{Object, Shown, TextStyle, picture_address};
+use ed_api::model::{AttrValue, Body, Document, NodeId, PropKey, Props, TextProps};
+use ed_api::{
+    Applied, Args, CommandError, Name, Plugin, PropSpec, RegisterError, Registrar, Scope, Tx, ValueType,
+    prop_key, text_nodes,
+};
+
+pub const ID: &str = "field";
+/// The name the application knows the field by; no two fields of a document share it.
+pub const FIELD: &str = "field";
+/// What a reader calls it.
+pub const NAME: &str = "field-name";
+/// One of `KINDS`.
+pub const KIND: &str = "field-type";
+/// What it was filled with. A signature, initials or a stamp is filled with where its picture is.
+pub const VALUE: &str = "field-value";
+/// Who fills it, as the application names them.
+pub const PARTY: &str = "field-party";
+/// What the application keeps about the field for itself; the editor carries it and never reads it.
+pub const DATA: &str = "field-data";
+/// How large its box stands, in 1/64 point.
+pub const WIDTH: &str = "field-width";
+pub const HEIGHT: &str = "field-height";
+
+/// Put a field at the caret: `id`, `name`, `type`, and if wanted `value`, `party`, `data`, `width`,
+/// `height`.
+pub const INSERT_FIELD: &str = "insert-field";
+/// Change the field named by `id`, or the one field that is picked: any of `name`, `type`, `value`,
+/// `party`, `data`, `width`, `height`. An empty `value`, `party` or `data` takes it away.
+pub const SET_FIELD: &str = "set-field";
+/// Take the field named by `id` out of the text.
+pub const REMOVE_FIELD: &str = "remove-field";
+
+pub const KINDS: [&str; 9] =
+    ["text", "date", "signature", "initials", "stamp", "attachment", "choice", "single", "multi"];
+/// The kinds that are filled with a picture.
+const DRAWN: [&str; 3] = ["signature", "initials", "stamp"];
+
+/// The character a field is in the text.
+pub const OBJECT: char = '\u{FFFC}';
+/// No box stands smaller than a point or larger than four thousand a side.
+const SIDES: (i64, i64) = (64, 4000 * 64);
+/// The box of a field nothing sensible is stored for: 150 points by 18.
+const FALLBACK: (i64, i64) = (150 * 64, 18 * 64);
+/// The colour of a box that waits to be filled, and of one that was.
+pub const EMPTY: Color = Color(0xFFF1_C2FF);
+pub const FILLED: Color = Color(0xE4EC_F7FF);
+const LONGEST_ID: usize = 128;
+const LONGEST_NAME: usize = 256;
+const LONGEST_VALUE: usize = 4096;
+const LONGEST_DATA: usize = 16384;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Field;
+
+pub fn plugin() -> Arc<dyn Plugin> {
+    Arc::new(Field)
+}
+
+fn key(name: &str) -> PropKey {
+    prop_key(&Name::new(name), false)
+}
+
+fn text<'a>(props: &'a Props, name: &str) -> Option<&'a Arc<str>> {
+    match props.get(key(name)) {
+        Some(AttrValue::Str(text)) if !text.is_empty() => Some(text),
+        _ => None,
+    }
+}
+
+/// A side as it is stored, whatever is stored: between the smallest and the largest.
+fn side(props: &Props, name: &str, fallback: i64) -> Au {
+    let stored = match props.get(key(name)) {
+        Some(AttrValue::Int(side)) => (*side).clamp(SIDES.0, SIDES.1),
+        _ => fallback,
+    };
+    Au(i32::try_from(stored).unwrap_or(i32::MAX))
+}
+
+fn look(props: &Props, style: &mut TextStyle) {
+    if text(props, FIELD).is_none() {
+        return;
+    }
+    let value = text(props, VALUE);
+    let drawn = text(props, KIND).is_some_and(|kind| DRAWN.contains(&&**kind));
+    let shown = match value {
+        Some(src) if drawn && picture_address(src) => Shown::Picture(Arc::clone(src)),
+        Some(value) => Shown::Boxed { text: Arc::clone(value), fill: FILLED },
+        None => {
+            let name = text(props, NAME).map_or_else(|| Arc::from(""), Arc::clone);
+            Shown::Boxed { text: name, fill: EMPTY }
+        }
+    };
+    style.object = Some(Object {
+        shown,
+        width: side(props, WIDTH, FALLBACK.0),
+        height: side(props, HEIGHT, FALLBACK.1),
+    });
+}
+
+/// Where the field with this name is: its node and the offsets it lies between.
+pub fn find(doc: &Document, id: &str) -> Option<(NodeId, u64, u64)> {
+    for node in text_nodes(doc) {
+        let Some(found) = doc.node(node) else { continue };
+        let Body::Inline(runs) = found.body() else { continue };
+        let mut at = 0_u64;
+        for run in runs.iter().filter(|run| run.is_live()) {
+            let units = u64::try_from(run.text().encode_utf16().count()).unwrap_or(u64::MAX);
+            let end = at.saturating_add(units);
+            if text(run.props(), FIELD).is_some_and(|named| &**named == id) {
+                return Some((node, at, end));
+            }
+            at = end;
+        }
+    }
+    None
+}
+
+/// The name of every field, in reading order.
+pub fn fields(doc: &Document) -> Vec<Arc<str>> {
+    let mut found = Vec::new();
+    for node in text_nodes(doc) {
+        let Some(node) = doc.node(node) else { continue };
+        let Body::Inline(runs) = node.body() else { continue };
+        found.extend(
+            runs.iter().filter(|run| run.is_live()).filter_map(|run| text(run.props(), FIELD).cloned()),
+        );
+    }
+    found
+}
+
+fn plain(text: &str, longest: usize) -> bool {
+    text.len() <= longest && !text.chars().any(char::is_control)
+}
+
+/// What a command says about a field, checked: the properties to set or take away.
+fn said(args: &Args) -> Result<Vec<(PropKey, Option<AttrValue>)>, CommandError> {
+    let bad = |name: &str| CommandError::BadArg(Arc::from(name));
+    let mut changes = Vec::new();
+    let words = [
+        ("name", NAME, LONGEST_NAME),
+        ("value", VALUE, LONGEST_VALUE),
+        ("party", PARTY, LONGEST_ID),
+        ("data", DATA, LONGEST_DATA),
+    ];
+    for (arg, prop, longest) in words {
+        match args.get(arg) {
+            None => {}
+            Some(AttrValue::Null) => changes.push((key(prop), None)),
+            Some(AttrValue::Str(text)) if text.is_empty() => changes.push((key(prop), None)),
+            Some(AttrValue::Str(text)) if plain(text, longest) => {
+                changes.push((key(prop), Some(AttrValue::Str(Arc::clone(text)))));
+            }
+            Some(_) => return Err(bad(arg)),
+        }
+    }
+    match args.get("type") {
+        None => {}
+        Some(AttrValue::Str(kind)) if KINDS.contains(&&**kind) => {
+            changes.push((key(KIND), Some(AttrValue::Str(Arc::clone(kind)))));
+        }
+        Some(_) => return Err(bad("type")),
+    }
+    for (arg, prop) in [("width", WIDTH), ("height", HEIGHT)] {
+        match args.get(arg) {
+            None => {}
+            Some(AttrValue::Int(side)) if (SIDES.0..=SIDES.1).contains(side) => {
+                changes.push((key(prop), Some(AttrValue::Int(*side))));
+            }
+            Some(_) => return Err(bad(arg)),
+        }
+    }
+    Ok(changes)
+}
+
+fn named(args: &Args) -> Result<&str, CommandError> {
+    let id = args.str("id")?;
+    if id.is_empty() || !plain(id, LONGEST_ID) {
+        return Err(CommandError::BadArg(Arc::from("id")));
+    }
+    Ok(id)
+}
+
+fn insert(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let id = named(args)?;
+    if find(tx.doc(), id).is_some() {
+        return Err(CommandError::BadArg(Arc::from("id")));
+    }
+    args.str("type")?;
+    let changes = said(args)?;
+    let Some((node, at)) = tx.head() else {
+        return Ok(Applied::NotApplicable);
+    };
+    let beside = tx.doc().inherited_at(node, at).unwrap_or_default();
+    let mut all = vec![(key(FIELD), Some(AttrValue::Str(Arc::from(id))))];
+    all.extend(changes);
+    let mut text = [0u8; 4];
+    tx.insert_text(node, at, OBJECT.encode_utf8(&mut text), TextProps::Set(beside.with(&all)))?;
+    tx.place_caret(node, at.saturating_add(1))?;
+    Ok(Applied::Yes)
+}
+
+/// The field a command is about: the one it names, or the one that alone is picked.
+fn target(tx: &Tx<'_>, args: &Args) -> Result<Option<(NodeId, u64, u64)>, CommandError> {
+    if args.get("id").is_some() {
+        return Ok(find(tx.doc(), named(args)?));
+    }
+    let Some((node, from, to)) = tx.span().filter(|(_, from, to)| to.saturating_sub(*from) == 1) else {
+        return Ok(None);
+    };
+    let picked = tx.doc().ids_between(node, from, to);
+    let is_field = picked.is_some_and(|ids| {
+        ids.iter()
+            .all(|range| tx.doc().char_props(range).iter().all(|(_, props)| text(props, FIELD).is_some()))
+    });
+    Ok(is_field.then_some((node, from, to)))
+}
+
+fn set(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let changes = said(args)?;
+    let Some((node, from, to)) = target(tx, args)? else {
+        return Ok(Applied::NotApplicable);
+    };
+    tx.set_props(node, from, to, changes)?;
+    Ok(Applied::Yes)
+}
+
+fn remove(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let Some((node, from, to)) = find(tx.doc(), named(args)?) else {
+        return Ok(Applied::NotApplicable);
+    };
+    tx.delete_text(node, from, to)?;
+    Ok(Applied::Yes)
+}
+
+impl Plugin for Field {
+    fn id(&self) -> Name {
+        Name::new(ID)
+    }
+
+    fn register(&self, r: &mut Registrar<'_>) -> Result<(), RegisterError> {
+        // Text typed beside a field does not become one.
+        let spec = |name: &str, value| PropSpec {
+            name: Name::new(name),
+            value,
+            inherits: false,
+            on: Scope::Everywhere,
+        };
+        for name in [FIELD, NAME, KIND, VALUE, PARTY, DATA] {
+            r.prop(spec(name, ValueType::Str))?;
+        }
+        r.prop(spec(WIDTH, ValueType::Int))?;
+        r.prop(spec(HEIGHT, ValueType::Int))?;
+        r.text_style(look);
+        r.command(&Name::new(INSERT_FIELD), insert)?;
+        r.command(&Name::new(SET_FIELD), set)?;
+        r.command(&Name::new(REMOVE_FIELD), remove)?;
+        Ok(())
+    }
+}

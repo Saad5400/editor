@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use ed_api::base::Au;
-use ed_api::inline::{Object, TextStyle};
+use ed_api::inline::{Object, Shown, TextStyle, picture_address};
 use ed_api::model::{AttrValue, PropKey, Props, TextProps};
 use ed_api::{
     Applied, Args, CommandError, Name, Plugin, PropSpec, RegisterError, Registrar, Scope, Tx, ValueType,
@@ -30,7 +30,6 @@ pub const OBJECT: char = '\u{FFFC}';
 const SIDES: (i64, i64) = (64, 4000 * 64);
 /// The side a picture stands with when none that makes sense is stored.
 const FALLBACK: i64 = 100 * 64;
-const LONGEST: usize = 2048;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Image;
@@ -43,15 +42,8 @@ fn key(name: &str) -> PropKey {
     prop_key(&Name::new(name), false)
 }
 
-/// An address a picture may be fetched from: on the web, or on the server the editor came from.
 fn is_source(value: &AttrValue) -> bool {
-    let AttrValue::Str(src) = value else {
-        return false;
-    };
-    let starts = |start: &str| src.get(..start.len()).is_some_and(|head| head.eq_ignore_ascii_case(start));
-    let web = (starts("https://") && src.len() > 8) || (starts("http://") && src.len() > 7);
-    let own = src.starts_with('/') && !src.starts_with("//") && src.len() > 1;
-    (web || own) && src.len() <= LONGEST && !src.chars().any(|c| c.is_control() || c.is_whitespace())
+    matches!(value, AttrValue::Str(src) if picture_address(src))
 }
 
 /// A side as it is stored, whatever is stored: between the smallest and the largest.
@@ -65,8 +57,11 @@ fn side(props: &Props, name: &str) -> Au {
 
 fn look(props: &Props, style: &mut TextStyle) {
     if let Some(AttrValue::Str(src)) = props.get(key(IMAGE)).filter(|src| is_source(src)) {
-        style.object =
-            Some(Object { src: Arc::clone(src), width: side(props, WIDTH), height: side(props, HEIGHT) });
+        style.object = Some(Object {
+            shown: Shown::Picture(Arc::clone(src)),
+            width: side(props, WIDTH),
+            height: side(props, HEIGHT),
+        });
     }
 }
 

@@ -1,0 +1,57 @@
+# 0016 — Clauses
+
+Status: accepted, 2026-11-12. Source: `editor-study/study/07-current-editor-inventory.md` §2.2,
+`09-parity-to-plugins.md` L9–L11, ADR 0008 (lists as blocks that say their list; labels).
+
+## Decisions
+
+1. A clause is not a box around blocks. It is a title — a block of a kind of its own,
+   `clause-title` — and the blocks of text that carry the same name in their `clause` attribute, as
+   the items of a list are blocks that say their list. Nothing new in the model, and every command
+   that works on blocks works inside a clause.
+2. The name of a clause is the application's; no two clauses share one (`insert-clause` refuses a
+   name that is taken). What belongs to the clause as a whole is on its title: whether it is numbered,
+   whether the reader may leave it and whether they took or left it, the clause and the wording of the
+   library it came from, and a word the application keeps for itself (`clause-data`). These stay with
+   the title when a block is split off it.
+3. The number before a title is counted from the titles before it among the same blocks and is
+   stored nowhere (a label, ADR 0008). A clause that says it is not numbered, and one the reader left,
+   are not counted. A counted title's text starts after room for its number.
+4. A new block asked for in a title never cuts the title in two: it starts a paragraph after the
+   title, in the clause. A block split off any block of a clause stays in the clause.
+5. `set-clause`, `unwrap-clause` and `remove-clause` are about the clause they name, or else the
+   clause of the caret's block. Unwrapped, the blocks are plain blocks with nothing of the clause
+   left on them. Removed, they are gone.
+6. The import (ADR 0014) makes a clause of every `clause` of the old editor: the title first whatever
+   the order was, then every block of its body carrying the clause's name. A clause without a name of
+   its own, or with one another clause has, is given one (`clause-N`). `ordered`, `optional` and
+   `optionalValue` become the three flags; `groupId` and `activeVariantId` the library's names;
+   the wordings, the explanation and what else only the application reads go over untouched in
+   `clause-data`. A clause inside a clause is a clause of its own. A title or a body that stood
+   outside any clause — the stored contracts have such — becomes plain blocks. The stored `order` is
+   not kept: it is counted.
+
+## Enforced by
+
+| Decision | Enforcing artifact |
+| --- | --- |
+| 1, 3, 4, 5 | `a_clause_is_a_numbered_title_and_the_blocks_that_say_they_belong_to_it`; three checks in `cargo xtask web-test` |
+| 2 | `commands_about_clauses_refuse_what_makes_no_sense` |
+| 6 | `clauses_come_over_as_a_title_and_blocks_that_say_their_clause` in `products/clm/import/tests/import.rs` |
+
+## What this gives up, recorded
+
+- A table put inside a clause does not say its clause (only blocks of text carry the name); the
+  blocks after it still do, so the clause goes on after the table.
+- Nothing stops blocks of one clause from standing apart, with blocks of another between them. A
+  clause is whatever carries its name.
+- Titles are counted among the children of one node: titles inside a table cell are counted on their
+  own.
+
+## Not built yet
+
+Other wordings of a clause shown and swapped in (they travel in `clause-data` unread), the
+explanation of a clause, a title that is hidden, the body of a clause that was left shown as left and
+kept out of the exported file, the clause library's panel and the controls beside a clause, clauses
+from the picked blocks, erasing backwards in an empty title taking the clause away, numbers in
+levels (1.1) and in Arabic letters, the number written in the exported JSON for the server.

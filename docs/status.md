@@ -73,6 +73,9 @@ cluster one unit wide.
 | Lists (ADR 0008) | built: `plugins/list` (signs, numbers, Latin and Arabic letters, Roman numbers, numbers of every level as in 2.1.3; levels; a number to start again from) over labels in `ed-layout` (`Registrar::labels`, `Cx::label`), which cost no shaping when they change. Missing: digit policies, user-defined styles, numbered titles, typing a list by its first sign | nine tests in `products/clm/tests/pages.rs`, one in `crates/engine/tests/layout.rs`, the random test, seven checks in the browser |
 | Tables (ADR 0009) | built: `plugins/table` over the core's grids: equal columns, rows split over pages cell by cell, ruled; rows and columns added and taken away; the tab key from cell to cell (`tab`, `back-tab` in the editing plugin). Missing: column widths, merged cells, repeated header rows | five tests in `products/clm/tests/pages.rs`, the random test, two checks in the browser |
 | Pictures (ADR 0010) | built: `plugins/image`: a picture is one character with three properties; objects in the text engine (`Style::object`); `Item::Image` in the display list, fetched and drawn by the shell. Missing: pictures beside the text, picking and resizing by the mouse, uploading | five tests in `products/clm/tests/pages.rs`, the random test, two checks in the browser |
+| Fields (ADR 0015) | built: `plugins/field`: a field is one character with its name, kind, value, party and box; drawn as a box with a line of text in it (`Shown::Boxed` in the inline layout), or as a picture when a signature was filled with one; reached by name from anywhere. Missing: fields that float over the page or stand on the cover, dates and choices shown their own way, who may fill what, where each field stands told to the application | four tests in `products/clm/tests/pages.rs`, four checks in the browser |
+| Clauses (ADR 0016) | built: `plugins/clause`: a clause is a title of its own kind and the blocks that carry the clause's name; the number before a title is counted, never stored; clauses that are not numbered or were left are not counted; a new line in a title starts the clause's body; unwrap and remove by name or at the caret. Missing: other wordings and the explanation, a hidden title, the body of a clause that was left, the library's panel | two tests in `products/clm/tests/pages.rs`, three checks in the browser |
+| Rules across the page (ADR 0017) | built: `plugins/rule`: an empty paragraph that says it is a rule, drawn with a line across it (`BlockStyle::ruled`); written into, it is a paragraph again. Missing: thickness, colour, style | one test in `products/clm/tests/pages.rs`, one check in the browser |
 | Lines on every page (ADR 0011) | built: one line at the head and one at the foot of every page, with the page's number and the number of pages, kept by the document plugin and drawn through `Registrar::furniture`. Missing: heads and feet that are documents of their own, a different first page | one test in `products/clm/tests/pages.rs`, one through the bridge, two checks in the browser |
 | PDF (ADR 0012) | built: `ed-pdf` writes pages as a PDF file from their display lists, with the text of every run so that it can be copied and searched; pictures and fonts are handed to it. Missing: links, an outline, tags (PDF/UA, PDF/A), the best order of text for every reader, a service for CLM | one test in `products/clm/tests/pages.rs`; `cargo xtask pdf-test`, 22 checks with tools from outside |
 | First real plugins (study 06 §3.1) | built: `plugins/paragraph` (the node and the settings of any block of text), `plugins/document` (the root), `plugins/marks` (bold, italic, underline, strike, font, size, colour), `plugins/editing` (typing, line break, erasing both ways, new block, text picked across blocks), named as a set in `products/clm`. Each depends on `ed-api` only. Missing: every other plugin; the tests still bring their own way to put a caret by block number | `the_set_of_plugins_builds`, `commands_refuse_what_they_cannot_mean`, the `LAYERS` check |
@@ -105,7 +108,29 @@ the order of mixed text, alignment and the rules under and through text.
 
 | Part | State | Proved by |
 | --- | --- | --- |
-| Import (ADR 0014) | built for what this editor has a like of: text and looks, titles, lists, tables, pictures; the rest is left out and counted. Missing: variables and clauses, a run over the stored contracts | `products/clm/import/tests/import.rs` (5 tests, on samples written by hand) |
+| Import (ADR 0014) | built for what this editor has a like of: text and looks, titles, lists, tables, pictures, fields, clauses, the sheet; tables and text that are not built as the old rules say keep every letter; the rest is left out and counted. Missing: fields that float, merged cells, two columns, PDF pages, the run over production | `products/clm/import/tests/import.rs` (9 tests); the run over 244 local documents |
+
+Planted bugs in fields (`tools/mutants/field.py`, 67) and in clauses (`tools/mutants/clause.py`, 69),
+each with what the import makes of the old ones: 61 of 68 and 64 of 69 caught in the first round. The
+twelve that got through led to sharper checks (a side stored far out of range, a word stored empty, a
+box asked wider than its line, the look beside a new field, two fields picked at once, made-up names
+that meet a name already there, a clause whose title is gone, a name stored empty, a clause that says
+nothing about being left, a body outside any clause), and one showed a guard that could not matter,
+which was removed. Rules across the page (`tools/mutants/rule.py`, 19): 18 caught, the last after
+a check that a paragraph saying it is no rule is none. The import list, grown to 61 with the sheet
+and the tables that are not built as tables, was run again: 55 caught at first, all after sharper
+samples (a title where a row or a cell should be, a line break in loose text, text at the end of a
+row, a second table after the first, a document that says no direction). The picture list (32) was
+run again after the inline layout's change: all caught.
+
+A run over stored documents (`cargo run --release -p ed-clm-import --example run -- <file>`, one JSON
+document a line): the 244 contract documents of a local CLM database all come over, sound, within the
+plugins' rules, laid out and with every letter they had, in half a second. The first run found what
+samples written by hand had not: text standing where blocks should, paragraphs where rows should, rows
+outside tables and tables inside cells, whose text was lost without a word; and the page layout, left
+out of 153 documents. Both are mended. Left out now, by how many documents: merged cells (62), fields
+that float (22), PDF pages (14), text in two columns side by side (8), tables inside cells (3).
+Rules across the page, in ten documents, came over once there was a like of them (ADR 0017).
 
 Planted bugs in the import (`tools/mutants/import.py`, 38): all caught. The first round caught 33; the
 five that got through led to sharper samples: a block that says its direction against its letters, text
@@ -118,7 +143,7 @@ in it.
 | --- | --- | --- |
 | The bridge (study 06 §3.7; ADR 0006) | built: `ed-bind-wasm::Session` (requests as bytes: clicks, key moves, commands by name, undo, redo, more pages, a new sheet, commits from the server; replies with what changed, the page count and the caret; pages, marks and glyph shapes as bytes; an outbox for the server) and `products/clm/wasm-editor`, the one crate with `wasm-bindgen`. Missing: a new instance after a panic, generated TypeScript, permissions at open | `bindings/wasm/tests/session.rs` (23 tests), also inside 32-bit wasm |
 | Glyph shapes (study 03 §3.2) | built: `Font::outline`, in font units, through the font reader the shaper uses. Fonts with PostScript outlines are read by the same call but no test font has them | `a_glyph_has_a_shape_to_draw_and_a_space_has_none`, `glyph_shapes_are_the_same_everywhere` |
-| The shell (study 06 §3.7) | built: `shell/wire.js` and `shell/editor.js`: only the pages in the window are kept, each drawn on a canvas from glyph shapes, with a second canvas for the caret; keys, mouse with dragging, typed text through an unseen field at the caret, copy, cut, paste, undo and redo; pages not made yet are made a few at a time between the user's doings. Missing: text shown while being composed, touch handles, zoom after start, the transport to the server | `cargo xtask web-test`: 33 checks in a real Chromium |
+| The shell (study 06 §3.7) | built: `shell/wire.js` and `shell/editor.js`: only the pages in the window are kept, each drawn on a canvas from glyph shapes, with a second canvas for the caret; keys, mouse with dragging, typed text through an unseen field at the caret, copy, cut, paste, undo and redo; pages not made yet are made a few at a time between the user's doings. Missing: text shown while being composed, touch handles, zoom after start, the transport to the server | `cargo xtask web-test`: 64 checks in a real Chromium |
 
 Planted bugs in the bridge (`tools/mutants/bridge.py`, 56): 54 caught. The first round caught 36; the
 twenty that got through led to four new tests and sharper checks in five more (which of an overlay's two

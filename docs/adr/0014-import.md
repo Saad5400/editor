@@ -11,12 +11,25 @@ Status: accepted, 2026-11-12. Source: the methodology's one move of all document
    indent; bold, italic, underline, strike, colour, size, font, highlight and links; lists, as blocks
    that say their list and depth; tables; pictures; line breaks; quotes as indented blocks.
 3. What it has no like of is left out and counted by kind in a report (`Report::left_out`), never
-   guessed at; the blocks inside such a node are kept. Today that is the contract editor's own nodes
-   (variables, clauses), merged cells, the page layout, and marks this editor does not have.
+   guessed at; the blocks inside such a node are kept. Today that is fields that float over the
+   page, merged cells, text in two columns side by side, PDF pages, and marks
+   this editor does not have.
 4. Left and right in the old editor are edges of the page; here a line has a start and an end. An
    alignment is turned by the direction the block says, or else by its first letter that has one.
 5. What is made is checked before it is trusted: it keeps the model's own rules and the rules of the
    product's plugins, and it lays out.
+6. The sheet the old document said (`pageLayout`: sides and margins in pixels; `dir`) becomes the
+   document's sheet (ADR 0011). Left and right margins become the margin where lines start and the one
+   where they end, by the side the sheet starts at. A margin may be nothing; a side may not.
+7. No letter is lost to a document that is not built as the old editor's own rules say — and stored
+   contracts are not: text stands where blocks should, paragraphs where rows should, rows outside
+   tables, tables inside cells. Text that stands loose becomes a paragraph; what stands where a row or
+   a cell should becomes a row of one cell or a cell; a row outside a table becomes a table of one
+   row; a table inside a cell, which a cell here may not hold, is written as the blocks of its cells
+   and counted.
+8. `cargo run --release -p ed-clm-import --example run -- <file>` runs the import over a file of
+   stored documents, one a line, and says for each whether it came over, is sound, keeps the plugins'
+   rules, lays out and has every letter it had; and for all of them what was left out and how often.
 
 ## Enforced by
 
@@ -25,13 +38,17 @@ Status: accepted, 2026-11-12. Source: the methodology's one move of all document
 | 1, 5 | every test goes through `made`, which checks the document and lays it out; `what_is_no_document_is_refused_and_an_empty_one_has_a_block_to_write_in` |
 | 2, 4 | `paragraphs_and_titles_come_over_with_their_text_and_looks`, `lists_come_over_as_blocks_that_say_their_list_and_depth`, `tables_and_pictures_come_over` |
 | 3 | `what_has_no_like_here_is_left_out_and_counted_and_its_text_is_kept` |
+| 6 | `the_sheet_the_old_document_said_comes_over` |
+| 7 | `a_table_that_is_not_built_as_one_keeps_all_its_text` |
+| 8 | run by hand; the 244 contract documents of a local CLM database on 2026-11-12: all came over, none unsound, none with a letter missing |
 
 All in `products/clm/import/tests/import.rs`. The samples are written by hand from the old editor's
-extensions; no stored contract has been run through it yet.
+extensions and from the shapes the run over stored documents turned up.
 
 ## Not built yet
 
-Variables and clauses (they need plugins of their own first), pictures that stand beside the text,
-merged cells, column widths, the page layout, the old editor's stored suggestions and versions, a run
-over every stored contract with a report of what was left out, and the way back for a contract that
-does not come over whole.
+Fields that float over the page (variables came with ADR 0015, clauses with ADR 0016), pictures that stand beside the text,
+merged cells, column widths, text in two columns, contracts that are PDF
+pages, the lines Word put at the head and foot of pages, the old editor's stored suggestions and
+versions, the run over the contracts of production, and the way back for a contract that does not
+come over whole.
