@@ -111,6 +111,28 @@ impl TextRun {
         ElemId::new(self.actor, self.start.checked_add(offset)?).ok()
     }
 
+    /// UTF-16 length of the first `chars` characters.
+    pub(crate) fn utf16_before(&self, chars: u64) -> u64 {
+        let take = usize::try_from(chars).unwrap_or(usize::MAX);
+        count(self.text.chars().take(take).map(char::len_utf16).sum())
+    }
+
+    /// The character that starts at UTF-16 offset `units`, if one starts exactly there.
+    pub(crate) fn char_at_utf16(&self, units: u64) -> Option<u64> {
+        let mut seen = 0u64;
+        for (index, c) in self.text.chars().enumerate() {
+            if seen == units {
+                return Some(count(index));
+            }
+            seen = seen.saturating_add(count(c.len_utf16()));
+        }
+        None
+    }
+
+    pub(crate) fn utf16_len(&self) -> u64 {
+        self.utf16
+    }
+
     pub(crate) fn last_id(&self) -> Option<ElemId> {
         self.id_at(self.chars.checked_sub(1)?)
     }
@@ -197,6 +219,20 @@ impl Item for TextRun {
             visible_utf16: if live { self.utf16 } else { 0 },
             total_chars: self.chars,
         }
+    }
+}
+
+/// Seek dimension: UTF-16 units of visible text.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
+pub(crate) struct VisibleUtf16(pub(crate) u64);
+
+impl Dimension<RunSummary> for VisibleUtf16 {
+    fn of(summary: &RunSummary) -> Self {
+        Self(summary.visible_utf16)
+    }
+
+    fn plus(self, other: Self) -> Self {
+        Self(self.0.saturating_add(other.0))
     }
 }
 

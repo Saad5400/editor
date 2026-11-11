@@ -7,8 +7,8 @@ use ed_base::{ElemId, IdRange, IdRangeSet, OrderKey};
 
 use crate::doc::{Document, NodeLoc, RunLoc};
 use crate::node::{Body, Child, MergeRecord, Node, child_index, run_index};
-use crate::seq::Seq;
-use crate::text::{DelSet, RUN_CAP, TextRun};
+use crate::seq::{Bias, Seq};
+use crate::text::{DelSet, RUN_CAP, TextRun, VisibleUtf16};
 use crate::types::{
     Anchor, AttrKey, AttrValue, Fail, KindId, NodeId, NodePos, OpId, Outcome, PropChange, Props, Shape, Side,
     TextProps,
@@ -99,6 +99,16 @@ fn note(run: &TextRun, changes: &[PropChange], edits: &mut Vec<PropEdit>) {
     }
 }
 
+/// Where an anchor resolves.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct AnchorPos {
+    pub container: NodeId,
+    /// UTF-16 units of visible text before the anchor.
+    pub offset: u64,
+    /// False when the anchored character is deleted; the offset is then where it would be.
+    pub on_live_text: bool,
+}
+
 fn inline(node: &Node) -> Result<&Seq<TextRun>, Fail> {
     match &node.body {
         Body::Inline(runs) => Ok(runs),
@@ -172,6 +182,69 @@ impl Document {
             }
         }
         found
+    }
+
+    /// Where an anchor is now: its container and the UTF-16 offset in that container's visible text.
+    pub fn anchor_offset(&self, anchor: &Anchor) -> Option<AnchorPos> {
+        let place = self.resolve(anchor).ok()?;
+        let node = self.fetch(place.container).ok()?;
+        let Body::Inline(runs) = &node.body else {
+            return None;
+        };
+        let Some((key, chars)) = place.run else {
+            return Some(AnchorPos { container: place.container, offset: 0, on_live_text: true });
+        };
+        let index = run_index(runs, &key)?;
+        let run = runs.get(index)?;
+        let before = runs.summary_before(index).visible_utf16;
+        let inside = if run.is_live() { run.utf16_before(chars) } else { 0 };
+        Some(AnchorPos { container: place.container, offset: before.saturating_add(inside), on_live_text: run.is_live() })
+    }
+
+    /// An anchor for UTF-16 offset `offset` of `container`'s visible text. `Side::After` attaches it to the
+    /// character before the offset (typing forwards); `Side::Before` to the character at the offset.
+    /// `None` if the offset is past the end or inside a surrogate pair.
+    pub fn anchor_at(&self, container: NodeId, offset: u64, attach: Side) -> Option<Anchor> {
+        let node = self.fetch(container).ok()?;
+        let Body::Inline(runs) = &node.body else {
+            return None;
+        };
+        let total = runs.summary().visible_utf16;
+        let previous = || {
+            let found = runs.seek(&VisibleUtf16(offset), Bias::Left);
+            let run = runs.get(found.index)?;
+            let chars = if found.start.0.saturating_add(run.utf16_len()) == offset {
+                run.len()
+            } else {
+                run.char_at_utf16(offset.saturating_sub(found.start.0))?
+            };
+            Some(Anchor::Elem(run.id_at(chars.checked_sub(1)?)?, Side::After))
+        };
+        let next = || {
+            let found = runs.seek(&VisibleUtf16(offset), Bias::Right);
+            let run = runs.get(found.index)?;
+            let chars = run.char_at_utf16(offset.saturating_sub(found.start.0))?;
+            Some(Anchor::Elem(run.id_at(chars)?, Side::Before))
+        };
+        if offset > total {
+            return None;
+        }
+        let (first, second) = match attach {
+            Side::After => (offset > 0, offset < total),
+            Side::Before => (offset < total, offset > 0),
+        };
+        let pick = |want_next: bool| if want_next { next() } else { previous() };
+        let wants_next = attach == Side::Before;
+        if first {
+            return pick(wants_next);
+        }
+        if second {
+            return pick(!wants_next);
+        }
+        Some(match runs.first().and_then(|run| run.id_at(0)) {
+            Some(id) => Anchor::Elem(id, Side::Before),
+            None => Anchor::Start(container),
+        })
     }
 
     /// The text container an anchor points into now, following merges.

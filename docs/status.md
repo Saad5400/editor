@@ -20,6 +20,16 @@ Updated 2026-11-11. Stage numbers are those of the methodology.
 Invariants of §4 that hold under test today: 1, 2, 3, 5 (through the reference model), 8, 9, 10, 12, 13, 14, 17,
 18, 19, 21, 23, 24, 25 (two cases), 26.
 
+## Measured
+
+`cargo run --release -p ed-engine --example keystroke` — model only, no layout, node size 4 (the test setting, so
+pessimistic), one machine, informational:
+
+| Document | Local edit | Server commit | Own echo | Split + undo |
+| --- | --- | --- | --- | --- |
+| 3,000 paragraphs, 621,000 characters | 6.7 µs | 3.2 µs | 2.7 µs | 28 µs |
+| 12,000 paragraphs, 2,484,000 characters | 6.4 µs | 3.0 µs | 2.5 µs | 30 µs |
+
 ## Findings that correct the study
 
 - Invariant 17 holds only when the split anchor is `Before(next character)` and the insert anchor is
