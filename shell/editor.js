@@ -121,6 +121,9 @@ export class EditorView {
     send(request, follow = false) {
         const answer = reply(this.engine.dispatch(request.encode()));
         this.state = { pages: answer.pages, caret: answer.caret, complete: answer.complete };
+        // The document may ask for a sheet of its own: the pages are as large as the engine says.
+        this.sheet.width = answer.sheet.width / AU;
+        this.sheet.height = answer.sheet.height / AU;
         this.size();
         if (follow && answer.caret) {
             this.reveal(answer.caret);

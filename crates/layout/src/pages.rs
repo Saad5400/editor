@@ -73,6 +73,9 @@ fn signed(value: u64) -> i64 {
 pub struct Paginator {
     layouts: Arc<Layouts>,
     policy: Policy,
+    /// The sheet for a document that asks for none.
+    base: Geometry,
+    /// The sheet the pages are made on.
     geometry: Geometry,
     resources: Resources,
     cache: Cache,
@@ -100,6 +103,7 @@ impl Paginator {
         Self {
             layouts,
             policy,
+            base: geometry,
             geometry,
             resources: Resources::default(),
             cache: Cache::default(),
@@ -138,7 +142,18 @@ impl Paginator {
     }
 
     /// Change the sheet. Every page is made again; what was worked out per node at a width is kept.
+    /// A document that asks for a sheet of its own keeps to it.
     pub fn set_geometry(&mut self, geometry: Geometry) {
+        self.base = geometry;
+        self.on_sheet();
+    }
+
+    /// Put the pages on the sheet the document asks for, or the one set when it asks for none.
+    fn on_sheet(&mut self) {
+        let geometry = match &self.doc {
+            Some(doc) => self.layouts.geometry(doc, self.base),
+            None => self.base,
+        };
         if geometry != self.geometry {
             self.geometry = geometry;
             self.forget_pages();
@@ -217,7 +232,10 @@ impl Paginator {
             gone.chain(come).filter(known).map(|node| self.pages_of(node).start).min()
         };
         self.labels = labels;
-        let Some(old) = self.doc.replace(doc.clone()) else {
+        let old = self.doc.replace(doc.clone());
+        // On a new sheet no page is kept, and there is nothing left for the change to drop.
+        self.on_sheet();
+        let Some(old) = old else {
             self.forget_pages();
             return;
         };

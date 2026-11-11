@@ -96,7 +96,7 @@ the order of mixed text, alignment and the rules under and through text.
 
 | Part | State | Proved by |
 | --- | --- | --- |
-| The bridge (study 06 §3.7; ADR 0006) | built: `ed-bind-wasm::Session` (requests as bytes: clicks, key moves, commands by name, undo, redo, more pages, a new sheet, commits from the server; replies with what changed, the page count and the caret; pages, marks and glyph shapes as bytes; an outbox for the server) and `products/clm/wasm-editor`, the one crate with `wasm-bindgen`. Missing: a new instance after a panic, generated TypeScript, permissions at open | `bindings/wasm/tests/session.rs` (19 tests), also inside 32-bit wasm |
+| The bridge (study 06 §3.7; ADR 0006) | built: `ed-bind-wasm::Session` (requests as bytes: clicks, key moves, commands by name, undo, redo, more pages, a new sheet, commits from the server; replies with what changed, the page count and the caret; pages, marks and glyph shapes as bytes; an outbox for the server) and `products/clm/wasm-editor`, the one crate with `wasm-bindgen`. Missing: a new instance after a panic, generated TypeScript, permissions at open | `bindings/wasm/tests/session.rs` (21 tests), also inside 32-bit wasm |
 | Glyph shapes (study 03 §3.2) | built: `Font::outline`, in font units, through the font reader the shaper uses. Fonts with PostScript outlines are read by the same call but no test font has them | `a_glyph_has_a_shape_to_draw_and_a_space_has_none`, `glyph_shapes_are_the_same_everywhere` |
 | The shell (study 06 §3.7) | built: `shell/wire.js` and `shell/editor.js`: only the pages in the window are kept, each drawn on a canvas from glyph shapes, with a second canvas for the caret; keys, mouse with dragging, typed text through an unseen field at the caret, copy, cut, paste, undo and redo; pages not made yet are made a few at a time between the user's doings. Missing: text shown while being composed, touch handles, zoom after start, the transport to the server | `cargo xtask web-test`: 33 checks in a real Chromium |
 
@@ -131,6 +131,10 @@ first round, but for one that showed a check that could not matter, which was re
 Planted bugs in tables (`tools/mutants/tables.py`, 45): 44 caught. The first round caught 41; three led
 to sharper checks. The one left changes nothing that is shown: a row that fits is laid out the way a
 split one is, which only costs time.
+
+Planted bugs in the sheet a document asks for (`tools/mutants/sheet.py`, 25): all caught. The first
+round caught 24 of 26; one led to a sharper check and one showed a check that could not matter, which
+was removed.
 
 Measured in Chromium on this machine, 3,000 paragraphs on 273 pages, at two device pixels per pixel: a
 typed letter with the page drawn again takes about 3 ms; the first one after a jump to another part of

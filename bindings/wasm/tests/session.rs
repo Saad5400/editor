@@ -20,7 +20,7 @@ use ed_bind_wasm::{DOC_CHANGED, NOWHERE, PAGES_COMPLETE, SELECTION_CHANGED, Sess
 use ed_engine::{CARET, PICKED};
 use ed_model::AttrValue;
 use ed_model::{AllowAll, Commit, Txn};
-use ed_product_clm::{blank, editing, heading, marks, paragraph, plugins};
+use ed_product_clm::{blank, document, editing, heading, marks, paragraph, plugins};
 use ed_sync::Sequencer;
 use ed_testkit::text_blocks;
 
@@ -100,6 +100,8 @@ const PAGE_DOWN: u32 = 11;
 struct Reply {
     flags: u32,
     pages: u32,
+    /// The width and height of the sheet, in 1/64 point.
+    sheet: (i32, i32),
     /// The page the caret is on and its box, in 1/64 point.
     caret: (u32, [i32; 4]),
     /// Per record: 0 nothing, 1 selection, 2 document, or the reason it was refused.
@@ -113,10 +115,10 @@ fn words(bytes: &[u8]) -> Vec<u32> {
 
 fn reply(bytes: &[u8]) -> Reply {
     let all = words(bytes);
-    assert_eq!(all[..2], [0x5244_4445, 1]);
+    assert_eq!(all[..2], [0x5244_4445, 2]);
     let mut results = Vec::new();
-    let mut at = 10;
-    for _ in 0..all[9] {
+    let mut at = 12;
+    for _ in 0..all[11] {
         let code = all[at];
         at += 1;
         if code == 3 {
@@ -129,8 +131,9 @@ fn reply(bytes: &[u8]) -> Reply {
         }
     }
     assert_eq!(at, all.len(), "nothing follows the results");
-    let caret = [all[5], all[6], all[7], all[8]].map(u32::cast_signed);
-    Reply { flags: all[2], pages: all[3], caret: (all[4], caret), results }
+    let caret = [all[7], all[8], all[9], all[10]].map(u32::cast_signed);
+    let sheet = (all[4].cast_signed(), all[5].cast_signed());
+    Reply { flags: all[2], pages: all[3], sheet, caret: (all[6], caret), results }
 }
 
 fn font(file: &str) -> Vec<u8> {
@@ -852,4 +855,26 @@ fn a_title_is_set_larger_and_the_block_after_it_is_a_paragraph_again() {
     send(&mut session, Request::default().word(4));
     let shown = look(&session);
     assert_eq!((shown.kind.as_str(), shown.attrs), ("heading", vec![pair("level", "2")]));
+}
+
+#[test]
+fn the_sheet_a_document_asks_for_is_the_sheet_it_is_shown_on() {
+    let mut session = open(7);
+    let a4 = (Au::points(595).0, Au::points(842).0);
+    assert_eq!(send(&mut session, Request::default()).sheet, a4);
+    let length = |points: i32| Arg::Int(i64::from(Au::points(points).0));
+    let small = [(document::PAGE_WIDTH, length(300)), (document::MARGIN_START, length(30))];
+    let set = send(&mut session, Request::default().run(document::SET_PAGE, &small));
+    assert_eq!((set.results, set.sheet), (vec![Ok(2)], (Au::points(300).0, a4.1)));
+    assert_eq!(set.caret.1[0], Au::points(30).0);
+    // A sheet set from outside is for what the document does not say: its own width stays.
+    let pt = |points: i32| Au::points(points).0 as u32;
+    let outside =
+        Request::default().word(7).word(pt(400)).word(pt(500)).word(pt(20)).word(pt(20)).word(pt(20));
+    let other = send(&mut session, outside.word(pt(20)).word(0));
+    assert_eq!(other.sheet, (Au::points(300).0, Au::points(500).0));
+    // Another user's copy follows, and undo brings the old sheet back.
+    let mut copy = Session::open(&plugins(), 9, 1, 0, &session.snapshot()).unwrap();
+    assert_eq!(send(&mut copy, Request::default()).sheet, (Au::points(300).0, a4.1));
+    assert_eq!(send(&mut session, Request::default().word(4)).sheet, (Au::points(400).0, Au::points(500).0));
 }

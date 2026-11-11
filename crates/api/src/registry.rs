@@ -90,6 +90,7 @@ struct Build {
     states: Vec<(Name, Arc<StateInit>)>,
     layouts: BTreeMap<KindId, (Name, Name, Laid)>,
     labellers: Vec<Arc<ed_layout::LabelFn>>,
+    sheets: Vec<Arc<ed_layout::SheetFn>>,
     styles: Styles,
 }
 
@@ -265,6 +266,16 @@ impl Registrar<'_> {
         F: Fn(&[Arc<ed_model::Node>]) -> Vec<Option<Arc<str>>> + Send + Sync + 'static,
     {
         self.build.labellers.push(Arc::new(label));
+    }
+
+    /// What sheet a document asks for. The function is handed the document and the sheet it would be
+    /// laid out on otherwise, and answers with the sheet to use; whatever is stored, the answer must be a
+    /// sheet with room on it.
+    pub fn sheet<F>(&mut self, sheet: F)
+    where
+        F: Fn(&ed_model::Document, ed_layout::Geometry) -> ed_layout::Geometry + Send + Sync + 'static,
+    {
+        self.build.sheets.push(Arc::new(sheet));
     }
 
     /// What properties of text do to its look. Runs for every stretch of text with one set of properties.
@@ -490,6 +501,9 @@ impl Registry {
         }
         for labeller in build.labellers.drain(..) {
             layouts.label(labeller);
+        }
+        for sheet in build.sheets.drain(..) {
+            layouts.sheet(sheet);
         }
         for (name, (_, command)) in &mut build.commands {
             let firsts: Vec<Arc<CommandFn>> =

@@ -15,7 +15,8 @@
 //! | 9 pick | page, x, y, what: 0 the word there, 1 the block there |
 //!
 //! An argument's type is 0 nothing, 1 yes or no (a word), 2 a whole number (two words, low first), 3 a
-//! string. The reply is `magic, version, flags, pages, caret page, caret x, y, width, height, results`,
+//! string. The reply is `magic, version, flags, pages, sheet width, sheet height, caret page, caret x, y,
+//! width, height, results`,
 //! then one word per record: 0 nothing to do, 1 the selection changed, 2 the document changed, 3 refused,
 //! followed by the reason as a string.
 
@@ -37,7 +38,7 @@ use ed_text::{Font, Seg};
 use wire::{In, Out};
 
 const MAGIC: u32 = 0x5244_4445;
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// Flags of a reply.
 pub const DOC_CHANGED: u32 = 1;
@@ -279,6 +280,9 @@ impl Session {
         out.word(VERSION);
         out.word(flags);
         out.count(pages.pages().len());
+        let sheet = pages.geometry();
+        out.au(sheet.width);
+        out.au(sheet.height);
         let (page, at) = caret.map_or((NOWHERE, [Au::ZERO; 4]), |(page, at)| {
             (u32::try_from(page).unwrap_or(NOWHERE), [at.x, at.y, at.width, at.height])
         });

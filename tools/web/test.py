@@ -257,6 +257,13 @@ def main():
               and 'underline' not in whole['mixed'], whole)
         page.keyboard.press('Control+Home')
         check('the first block has the setting too', page.evaluate('window.editor.look()')['attrs'].get('align') == 'center')
+        # The sheet is the document's: a narrower one makes every page narrower on screen.
+        wide = page.locator('.ed-page').first.bounding_box()['width']
+        page.evaluate("window.editor.run('set-page', { 'page-width': 400 * 64 })")
+        narrow = page.locator('.ed-page').first.bounding_box()['width']
+        check('a narrower sheet is shown narrower', abs(narrow - 400 * pt) < 1 and wide > narrow + 100, (wide, narrow))
+        page.keyboard.press('Control+z')
+        check('undo brings the sheet back', abs(page.locator('.ed-page').first.bounding_box()['width'] - wide) < 1)
         check('the browser reported no errors', not errors, errors)
         browser.close()
     print(f'web-test: {checks} checks passed in a browser')

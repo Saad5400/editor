@@ -157,6 +157,9 @@ impl fmt::Debug for Model {
 /// none for each.
 pub type LabelFn = dyn Fn(&[Arc<Node>]) -> Vec<Option<Arc<str>>> + Send + Sync;
 
+/// Says what sheet a document asks for, given the sheet it would be laid out on otherwise.
+pub type SheetFn = dyn Fn(&Document, crate::Geometry) -> crate::Geometry + Send + Sync;
+
 /// The label of every node that has one.
 pub type Labels = BTreeMap<NodeId, Arc<str>>;
 
@@ -165,6 +168,7 @@ pub type Labels = BTreeMap<NodeId, Arc<str>>;
 pub struct Layouts {
     by_kind: BTreeMap<KindId, Model>,
     labellers: Vec<Arc<LabelFn>>,
+    sheets: Vec<Arc<SheetFn>>,
 }
 
 impl fmt::Debug for Layouts {
@@ -172,6 +176,7 @@ impl fmt::Debug for Layouts {
         f.debug_struct("Layouts")
             .field("by_kind", &self.by_kind)
             .field("labellers", &self.labellers.len())
+            .field("sheets", &self.sheets.len())
             .finish()
     }
 }
@@ -192,6 +197,16 @@ impl Layouts {
 
     pub fn get(&self, kind: KindId) -> Option<&Model> {
         self.by_kind.get(&kind)
+    }
+
+    /// Add a say in the sheet a document is laid out on. Each is handed what the one before it gave.
+    pub fn sheet(&mut self, sheet: Arc<SheetFn>) {
+        self.sheets.push(sheet);
+    }
+
+    /// The sheet a document is laid out on, `otherwise` being the one for a document that says nothing.
+    pub fn geometry(&self, doc: &Document, otherwise: crate::Geometry) -> crate::Geometry {
+        self.sheets.iter().fold(otherwise, |geometry, sheet| sheet(doc, geometry))
     }
 
     /// Add a say in what nodes are labelled with. Where two give a node a label, the first one's stands.

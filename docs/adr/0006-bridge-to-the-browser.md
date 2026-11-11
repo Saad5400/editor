@@ -42,6 +42,11 @@ Status: accepted, 2026-11-11. Source: `editor-study/study/06-rust-architecture.m
 11. A second click picks the word under it without the white space after it, a third the block
     (`View::pick`); the shell counts the clicks. The page keys go to the same place across and down one
     page on or back, and to the end of the document when there is no such page.
+12. The sheet belongs to the document: the document plugin keeps its width, height, four margins and
+    direction on the root node (`set-page`), and says so to layout through `Registrar::sheet`. The sheet
+    the shell sets is for what a document does not say. Every reply carries the sheet's width and
+    height, so the shell sizes its pages by what the engine says. Whatever is stored, the sheet read has
+    half an inch of room for text across and down.
 
 ## Enforced by
 
@@ -55,6 +60,7 @@ Status: accepted, 2026-11-11. Source: `editor-study/study/06-rust-architecture.m
 | 9 | `a_look_chosen_with_nothing_picked_shows_in_the_next_text_typed`, `a_new_block_carries_on_in_the_look_of_the_text_before_it`, `the_look_said_for_a_place_is_the_look_text_typed_there_gets` (in `products/clm/tests/pages.rs`) |
 | 10 | the same tests read the look back; `the_look_of_picked_text_is_what_all_of_it_shares` |
 | 11 | `a_second_click_picks_the_word_and_a_third_the_block`, the page keys in `a_new_sheet_makes_the_pages_again_and_pages_are_made_in_steps` |
+| 12 | `the_document_says_what_sheet_it_is_written_on`, `a_sheet_that_makes_no_sense_is_read_as_one_with_room_on_it`, `the_sheet_a_document_asks_for_is_the_sheet_it_is_shown_on`; the random test sets sheets too |
 | 7 | `cargo xtask web-test`: the built editor in a real browser, typed into, clicked, dragged over, pasted into and scrolled, with the ink on the canvas measured (`tools/web/test.py`) |
 
 ## Deviations from the study, recorded
@@ -74,6 +80,6 @@ Status: accepted, 2026-11-11. Source: `editor-study/study/06-rust-architecture.m
 
 A fresh instance after a panic, the generated TypeScript API and its version check, permissions at open
 (every user is allowed everything), the transport to the server, text being composed shown before it is
-finished, touch selection handles, zoom and sheet changes after start, the look of an empty block kept
+finished, touch selection handles, zoom after start, sheets that differ from section to section, the look of an empty block kept
 in the document (it is lost when the caret leaves the block), drawing only what changed, a size budget for the
 wasm file (2.3 MB today, not compressed, not run through `wasm-opt`).

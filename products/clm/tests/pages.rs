@@ -1895,7 +1895,7 @@ fn step() -> impl Strategy<Value = Step> {
             .prop_map(|(block, at, to_block, to, which)| Step::Key { block, at, to_block, to, which }),
         2 => (index(), index(), index(), 0u8..7, any::<u8>())
             .prop_map(|(block, from, to, what, value)| Step::Look { block, from, to, what, value }),
-        3 => (index(), 0u8..10, any::<u8>()).prop_map(|(block, what, value)| Step::Setting { block, what, value }),
+        3 => (index(), 0u8..11, any::<u8>()).prop_map(|(block, what, value)| Step::Setting { block, what, value }),
         1 => (0u8..4).prop_map(Step::Pages),
         1 => (index(), 0u8..9, any::<u8>()).prop_map(|(block, what, value)| Step::Table { block, what, value }),
     ]
@@ -2019,6 +2019,18 @@ impl World {
                         (list::TOGGLE_LIST, Args::new().with("kind", word(kind)))
                     }
                     7 => ([list::INDENT_LIST, list::OUTDENT_LIST][value as usize % 2], Args::new()),
+                    9 => {
+                        let name = [
+                            document::PAGE_WIDTH,
+                            document::PAGE_HEIGHT,
+                            document::MARGIN_TOP,
+                            document::MARGIN_START,
+                            document::MARGIN_END,
+                        ][value as usize % 5];
+                        let length =
+                            if name.starts_with("page") { int(64 * (100 + value % 200)) } else { length };
+                        (document::SET_PAGE, Args::new().with(name, length))
+                    }
                     8 if value % 3 == 0 => (list::SET_LIST_START, Args::new()),
                     8 => (list::SET_LIST_START, Args::new().with("value", int(1 + value % 40))),
                     _ => {
@@ -2981,4 +2993,95 @@ fn a_table_goes_over_pages_row_by_row_and_a_tall_row_cell_by_cell() {
         .map(|page| pieces(page, &geometry).iter().filter(|piece| piece.node == beside).count())
         .sum();
     assert_eq!(once, 1);
+}
+
+#[test]
+fn the_document_says_what_sheet_it_is_written_on() {
+    let mut world = World::new(sheet(260, 200));
+    world.write(&[LATIN, ARABIC, MIXED]);
+    let before = world.settle().len();
+    let length = |points: i32| int(i64::from(pt(points).0));
+    // A narrower sheet with wider margins: lines that start further in and are shorter.
+    let args = Args::new().with(document::PAGE_WIDTH, length(200)).with(document::MARGIN_START, length(40));
+    world.run(document::SET_PAGE, &args.with(document::MARGIN_TOP, length(30)));
+    let narrow = Geometry { width: pt(200), start: pt(40), top: pt(30), ..sheet(260, 200) };
+    let pages = world.settle();
+    assert_eq!(world.pages.geometry(), narrow);
+    assert!(pages.len() >= before);
+    let first = &pieces(&pages[0], &narrow)[0];
+    assert_eq!((first.x, first.y, first.fragment.size.inline), (pt(40), pt(30), pt(150)));
+    // From the right: the margin where lines start is the right one.
+    world.run(document::SET_PAGE, &Args::new().with(document::PAGE_DIRECTION, word("rtl")));
+    world.pages.update(world.editor.view());
+    assert!(world.pages.run(usize::MAX) && world.pages.geometry().rtl);
+    let list = paint(&world.pages.pages()[0], &world.pages.geometry());
+    assert_eq!(extent(&list).0, pt(10), "Latin text starts at the left of the box, after the end margin");
+    world.run(document::SET_PAGE, &Args::new().with(document::PAGE_DIRECTION, word("ltr")));
+    // A setting taken away is as on the sheet the pages were given; one of nothing changes nothing.
+    world.run(document::SET_PAGE, &Args::new().with(document::PAGE_WIDTH, AttrValue::Null));
+    world.settle();
+    assert_eq!(world.pages.geometry().width, pt(260));
+    assert_eq!(world.try_run(document::SET_PAGE, &Args::new()), Ok(Ran::NotApplicable));
+    // Lengths that make no sheet are refused.
+    for (name, value) in [
+        (document::PAGE_WIDTH, length(71)),
+        (document::PAGE_HEIGHT, length(5001)),
+        (document::MARGIN_TOP, int(-1)),
+        (document::MARGIN_END, length(2001)),
+        (document::MARGIN_BOTTOM, word("wide")),
+        (document::PAGE_DIRECTION, word("up")),
+        (document::PAGE_DIRECTION, int(1)),
+    ] {
+        let bad = world.try_run(document::SET_PAGE, &Args::new().with(name, value));
+        assert_eq!(bad, Err(CommandError::BadArg(Arc::from(name))), "{name}");
+    }
+    // Undo by undo the old sheets come back.
+    for _ in 0..3 {
+        world.editor.undo().unwrap();
+    }
+    world.settle();
+    assert_eq!(world.pages.geometry(), narrow);
+}
+
+#[test]
+fn a_sheet_that_makes_no_sense_is_read_as_one_with_room_on_it() {
+    let mut world = World::new(sheet(260, 200));
+    world.write(&[LATIN]);
+    let root = world.doc().root().id();
+    let mut doc = world.doc().clone();
+    let mut counter = 800;
+    let mut set = |name: &str, value: AttrValue| {
+        counter += 1;
+        let key = attr_key(&Name::new(name));
+        doc = doc.apply(&Op::SetAttr { op: id(7, counter), node: root, key, value: Some(value) }).unwrap().0;
+    };
+    set(document::PAGE_WIDTH, int(-5));
+    set(document::PAGE_HEIGHT, int(i64::MAX));
+    set(document::MARGIN_START, int(i64::MAX));
+    set(document::MARGIN_END, int(i64::from(pt(50).0)));
+    set(document::MARGIN_TOP, int(i64::from(pt(1990).0)));
+    set(document::MARGIN_BOTTOM, int(i64::MIN));
+    set(document::PAGE_DIRECTION, word("sideways"));
+    let found = world.registry.layouts().geometry(&doc, sheet(260, 200));
+    // The smallest sheet there is across, the largest down; margins that leave half an inch for text.
+    assert_eq!((found.width, found.height), (pt(72), pt(5000)));
+    assert_eq!((found.start, found.end), (pt(18), pt(18)));
+    assert_eq!((found.top, found.bottom, found.rtl), (pt(1990), Au::ZERO, false));
+    assert_eq!(found.body().inline, pt(36));
+    let mut pages = Paginator::new(Arc::clone(world.registry.layouts()), Policy::default(), sheet(260, 200));
+    pages.set_resources(Resources::new().with(book()));
+    pages.update(&doc);
+    assert!(pages.run(usize::MAX) && !pages.gave_up());
+    assert_eq!(pages.geometry(), found);
+    check(&doc, pages.pages(), &found);
+    // The sheet given from outside changes only what the document does not say.
+    pages.set_geometry(Geometry { rtl: true, ..sheet(300, 300) });
+    assert_eq!(pages.geometry(), Geometry { rtl: true, ..found });
+    assert!(pages.pages().is_empty(), "a new sheet makes every page again");
+    // A document that says it starts at the left does, whatever the sheet from outside says.
+    let key = attr_key(&Name::new(document::PAGE_DIRECTION));
+    let op = Op::SetAttr { op: id(7, 899), node: root, key, value: Some(word("ltr")) };
+    let doc = doc.apply(&op).unwrap().0;
+    let left = world.registry.layouts().geometry(&doc, Geometry { rtl: true, ..sheet(300, 300) });
+    assert!(!left.rtl);
 }

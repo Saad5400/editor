@@ -127,13 +127,13 @@ function words(bytes) {
 /** The reply to a request. */
 export function reply(bytes) {
     const all = words(bytes);
-    if (all[0] !== 0x52444445 || all[1] !== 1) {
+    if (all[0] !== 0x52444445 || all[1] !== 2) {
         throw new Error('the engine and the shell are of different versions');
     }
     const signed = new Int32Array(all.buffer, all.byteOffset, all.length);
     const results = [];
-    let at = 10;
-    for (let n = 0; n < all[9]; n += 1) {
+    let at = 12;
+    for (let n = 0; n < all[11]; n += 1) {
         const code = all[at];
         at += 1;
         if (code === 3) {
@@ -152,7 +152,11 @@ export function reply(bytes) {
         complete: (all[2] & PAGES_COMPLETE) !== 0,
         gaveUp: (all[2] & PAGES_GAVE_UP) !== 0,
         pages: all[3],
-        caret: all[4] === NOWHERE ? null : { page: all[4], x: signed[5], y: signed[6], width: signed[7], height: signed[8] },
+        sheet: { width: signed[4], height: signed[5] },
+        caret:
+            all[6] === NOWHERE
+                ? null
+                : { page: all[6], x: signed[7], y: signed[8], width: signed[9], height: signed[10] },
         results,
     };
 }
