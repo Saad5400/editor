@@ -79,4 +79,9 @@ MUTANTS = [
  ('column widths are not kept', I, "                        self.set(cell_id(grid, *row_id, *under_id), table::WIDTH, length(width))?;\n", ''),
  ('a column is as wide as its last cell said', I, 'if let (Some(width), Some(false)) = (width, said.get(under)) {', 'if let (Some(width), Some(_)) = (width, said.get(under)) {'),
  ('every column under a cell is as wide as its first', I, 'let width = cell.widths.get(under.saturating_sub(cell.col)).copied().flatten();', 'let width = cell.widths.first().copied().flatten();'),
+ ('the colour behind a cell is lost', I, '            self.set(holder, table::FILL, AttrValue::Int(fill))?;\n', ''),
+ ('the white of the page is kept as a colour', I, '.filter(|fill| *fill != 0xFFFF_FFFF)', ''),
+ ('the middle is lost', I, '            Some("middle") => self.set(holder, table::ALIGN, word(table::MIDDLE))?,\n', ''),
+ ('the bottom is the middle', I, 'Some("bottom") => self.set(holder, table::ALIGN, word(table::BOTTOM))?,', 'Some("bottom") => self.set(holder, table::ALIGN, word(table::MIDDLE))?,'),
+ ('the height of a row is lost', I, '                self.set(cell_id(grid, *row_id, *col_id), table::HEIGHT, length(height))?;\n', ''),
 ]

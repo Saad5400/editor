@@ -39,11 +39,18 @@ regions (study 10 §3.1), which the table layout did not read (ADR 0009, "Not bu
 8. A table says which of its lines are drawn (`table-lines` on the table): all of them when it says
    nothing, only the lines down between its columns, or none. Text set side by side — a contract in two
    languages — is a table without lines, or with the one line between its halves.
-9. The import (ADR 0014) places old cells by what they lay over: the old editor wrote a merged cell
+9. A cell may say a colour that is laid behind it (`cell-fill`), where its content stands in its room
+   when the room is taller than the content (`cell-align`: the top, the middle or the bottom), and a
+   height its row is not shorter than (`cell-height`, said by every cell of the row). The colour is
+   behind the whole cell, or behind each part of a cell that goes over pages; a row that is split
+   over pages is as tall as its parts, whatever height it says.
+10. The import (ADR 0014) places old cells by what they lay over: the old editor wrote a merged cell
    once and nothing for the places under it. `colspan` and `rowspan` become a region, `colwidth` the
    widths of the columns under the cell. A cell is not let run into one that comes down from above, nor
    below the last row. The old editor's rows of text set side by side (`parallelRow`) that follow one
    another become one table without lines, or with the line between where a row asked for a divider.
+    The colour behind an old cell (but not the white of the page), `verticalAlign` and the height of
+    an old row come over too.
 
 ## Enforced by
 
@@ -54,7 +61,8 @@ regions (study 10 §3.1), which the table layout did not read (ADR 0009, "Not bu
 | 5 | `a_column_is_as_wide_as_it_says_and_the_others_share_what_is_left`, `widths_stored_by_hand_still_give_a_table_that_fits` |
 | 6, 7 | `cells_are_merged_down_and_across_and_rows_under_one_cell_stay_on_one_page`, `rows_a_cell_lies_over_start_a_page_together`, `lines_down_stand_where_cells_start_and_cells_are_as_wide_as_their_columns`, `a_part_of_a_table_on_a_new_page_has_its_top_line_whole_and_a_split_row_keeps_cells_wide`; merging, splitting and widths are among the random edits of `real_pages_after_edits_equal_pages_from_nothing` |
 | 8 | `a_table_is_drawn_with_all_its_lines_or_those_between_its_columns_or_none` |
-| 9 | `cells_that_lay_over_others_stand_where_they_stood_and_columns_keep_their_widths`, `tables_and_pictures_come_over`, `text_set_side_by_side_comes_over_as_a_table_without_lines` in `products/clm/import/tests/import.rs`; the run over 244 stored documents leaves no merged cell and no text set side by side out |
+| 9 | `a_cell_has_a_colour_behind_it_and_its_content_stands_where_it_says`, `what_cells_say_by_hand_still_gives_a_table_and_a_cell_over_pages_keeps_its_colour` |
+| 10 | `the_colour_behind_a_cell_where_its_content_stands_and_the_height_of_its_row_come_over`, `cells_that_lay_over_others_stand_where_they_stood_and_columns_keep_their_widths`, `tables_and_pictures_come_over`, `text_set_side_by_side_comes_over_as_a_table_without_lines` in `products/clm/import/tests/import.rs`; the run over 244 stored documents leaves no merged cell and no text set side by side out |
 
 One check in `cargo xtask web-test`.
 
@@ -72,7 +80,6 @@ One check in `cargo xtask web-test`.
 
 ## Not built yet
 
-Column widths changed by dragging, rows of a set height, a table's own width and place across the
-page, shading and lines a user chooses per cell (the stored contracts have them), the alignment of a
-cell's content up and down, header rows repeated on each page, whole rows and columns picked, blocks
+Column widths changed by dragging, a table's own width and place across the page, the lines and the
+padding of single cells (the stored contracts say them, all alike), header rows repeated on each page, whole rows and columns picked, blocks
 that are not shown outside tables (a clause that was left, a hidden title).

@@ -5030,3 +5030,174 @@ fn merging_widens_until_no_cell_lies_half_inside_and_splitting_takes_the_caret_s
     world.across((first, 0), (at(&world, "c2"), 0));
     assert_eq!(world.try_run(table::MERGE_CELLS, &Args::new()), Ok(Ran::NotApplicable));
 }
+
+/// The coloured boxes of a page that are not black: each one's colour and box, in drawing order.
+fn shades(list: &List, color: Color) -> Vec<ed_display::Rect> {
+    let shade = |item: &Item| match item {
+        Item::Fill { rect, color: found } if *found == color => Some(*rect),
+        _ => None,
+    };
+    list.items.iter().filter_map(shade).collect()
+}
+
+#[test]
+fn a_cell_has_a_colour_behind_it_and_its_content_stands_where_it_says() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["before"]);
+    world.table(0, 2, 2);
+    world.name_cells();
+    world.caret(2, 2);
+    world.type_text(&format!(" {LATIN}"));
+    let geometry = world.pages.geometry();
+    let (green, grey) = (Color(0xE2EF_DAFF), Color(0xF9FA_FBFF));
+    let fill = |color: Color| Args::new().with("value", int(i64::from(color.0)));
+    let tops = |world: &mut World| -> Vec<Au> {
+        ruled_both(&paint(&world.settle()[0], &geometry)).0.iter().map(|rule| rule.y).collect()
+    };
+    let rows = tops(&mut world);
+    // The first cell, with a colour: behind the whole cell, as tall as its row, drawn before its text.
+    world.caret(1, 0);
+    world.run(table::SET_CELL_FILL, &fill(green));
+    let list = paint(&world.settle()[0], &geometry);
+    let behind = shades(&list, green);
+    assert_eq!(behind.len(), 1);
+    assert_eq!((behind[0].x, behind[0].y), (pt(10), rows[0]));
+    assert_eq!((behind[0].width, behind[0].height), (pt(120), rows[1].minus(rows[0])));
+    let at = |wanted: &dyn Fn(&Item) -> bool| list.items.iter().position(wanted).unwrap();
+    let shade = at(&|item| matches!(item, Item::Fill { color, .. } if *color == green));
+    let letters = at(&|item| matches!(item, Item::Glyphs { y, .. } if *y > rows[0]));
+    assert!(shade < letters, "the colour is under the letters");
+    assert_eq!(world.try_run(table::SET_CELL_FILL, &fill(green)), Ok(Ran::NotApplicable), "said already");
+    // Every cell that what is picked reaches into; a merged cell has its colour behind all of it.
+    world.across((3, 0), (4, 1));
+    world.run(table::SET_CELL_FILL, &fill(grey));
+    assert_eq!(shades(&paint(&world.settle()[0], &geometry), grey).len(), 2);
+    world.run(table::MERGE_CELLS, &Args::new());
+    let wide = shades(&paint(&world.settle()[0], &geometry), grey);
+    assert_eq!((wide.len(), wide[0].width, wide[0].y), (1, pt(240), rows[1]));
+    world.run(table::SET_CELL_FILL, &Args::new());
+    assert_eq!(shades(&paint(&world.settle()[0], &geometry), grey).len(), 0);
+    assert_eq!(shades(&paint(&world.settle()[0], &geometry), green).len(), 1, "the other cell keeps its own");
+    // The merged cell holds two blocks now: the second row is taller than it was.
+    let rows = tops(&mut world);
+    // What is no colour.
+    let bad = |name: &str| Err(CommandError::BadArg(Arc::from(name)));
+    for value in [int(-1), int(1 << 32), word("green")] {
+        assert_eq!(world.try_run(table::SET_CELL_FILL, &Args::new().with("value", value)), bad("value"));
+    }
+    // The first cell's one line in a row of several: at the top, in the middle, at the bottom.
+    let line = |world: &mut World| {
+        let pages = world.settle();
+        let found = pieces(&pages[0], &geometry);
+        (found[1].y, found[1].fragment.size.block)
+    };
+    let (top, tall) = line(&mut world);
+    let room = rows[1].minus(rows[0]).minus(table::PAD_V.times(2));
+    assert_eq!(top, rows[0].plus(table::PAD_V));
+    world.caret(1, 0);
+    let stand = |value: &str| Args::new().with("value", word(value));
+    world.run(table::SET_CELL_ALIGN, &stand(table::MIDDLE));
+    assert_eq!(line(&mut world).0, top.plus(Au(room.minus(tall).0.div_euclid(2))));
+    world.run(table::SET_CELL_ALIGN, &stand(table::BOTTOM));
+    assert_eq!(line(&mut world).0, top.plus(room.minus(tall)));
+    assert_eq!(world.try_run(table::SET_CELL_ALIGN, &stand(table::BOTTOM)), Ok(Ran::NotApplicable));
+    world.run(table::SET_CELL_ALIGN, &Args::new());
+    assert_eq!(line(&mut world).0, top);
+    assert_eq!(world.try_run(table::SET_CELL_ALIGN, &stand("sideways")), bad("value"));
+    assert_eq!(world.try_run(table::SET_CELL_ALIGN, &Args::new().with("value", int(1))), bad("value"));
+    assert_eq!(tops(&mut world), rows, "the rows are as tall as they were");
+    // A row is no shorter than it says, and as tall as its cells when it says less.
+    let height = |points: i32| Args::new().with("height", int(i64::from(pt(points).0)));
+    world.caret(3, 0);
+    world.run(table::SET_ROW_HEIGHT, &height(60));
+    let after = tops(&mut world);
+    assert_eq!((after[1], after[2].minus(after[1])), (rows[1], pt(60)));
+    assert_eq!(world.try_run(table::SET_ROW_HEIGHT, &height(60)), Ok(Ran::NotApplicable), "said already");
+    world.run(table::SET_ROW_HEIGHT, &height(2));
+    assert_eq!(tops(&mut world), rows);
+    world.run(table::SET_ROW_HEIGHT, &height(2000));
+    world.run(table::SET_ROW_HEIGHT, &Args::new());
+    assert_eq!(tops(&mut world), rows);
+    for value in [int(63), int(2000 * 64 + 1), word("tall")] {
+        assert_eq!(world.try_run(table::SET_ROW_HEIGHT, &Args::new().with("height", value)), bad("height"));
+    }
+    // The height stays with the row when the column it was said in goes.
+    world.caret(3, 0);
+    world.run(table::SPLIT_CELL, &Args::new());
+    world.run(table::SET_ROW_HEIGHT, &height(60));
+    world.run(table::DELETE_COLUMN, &Args::new());
+    let after = tops(&mut world);
+    assert_eq!(after[2].minus(after[1]), pt(60));
+    // Outside a table there is no cell and no row.
+    world.caret(0, 0);
+    for (name, args) in [
+        (table::SET_CELL_FILL, fill(green)),
+        (table::SET_CELL_ALIGN, stand(table::MIDDLE)),
+        (table::SET_ROW_HEIGHT, height(60)),
+    ] {
+        assert_eq!(world.try_run(name, &args), Ok(Ran::NotApplicable), "{name}");
+    }
+}
+
+#[test]
+fn what_cells_say_by_hand_still_gives_a_table_and_a_cell_over_pages_keeps_its_colour() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["before"]);
+    world.table(0, 1, 2);
+    world.name_cells();
+    let (rows, cols) = lines_of(world.doc(), world.block(1));
+    let table = world.doc().parent_of(world.doc().parent_of(world.block(1)).unwrap()).unwrap();
+    let said = |doc: &Document, col: usize, name: &str, value: AttrValue, counter: u64| {
+        let node = ed_model::cell_id(table, rows[0], cols[col]);
+        let key = attr_key(&Name::new(name));
+        doc.apply(&Op::SetAttr { op: id(9, counter), node, key, value: Some(value) }).unwrap().0
+    };
+    let laid = |doc: &Document| {
+        let mut pages =
+            Paginator::new(Arc::clone(world.registry.layouts()), Policy::default(), sheet(260, 3000));
+        pages.set_resources(Resources::new().with(book()));
+        pages.update(doc);
+        assert!(pages.run(usize::MAX));
+        let list = paint(&pages.pages()[0], &sheet(260, 3000));
+        let found = pieces(&pages.pages()[0], &sheet(260, 3000));
+        let across = ruled_both(&list).0;
+        (list.items.len(), found[1].y, across[1].y.minus(across[0].y))
+    };
+    let plain = laid(world.doc());
+    // A colour that is none, a way of standing nobody knows: as if not said.
+    let doc = said(world.doc(), 0, table::FILL, int(-7), 1);
+    let doc = said(&doc, 0, table::ALIGN, word("sideways"), 2);
+    let doc = said(&doc, 1, table::FILL, word("green"), 3);
+    assert_eq!(laid(&doc), plain);
+    // A height out of range is brought into it; the tallest a cell of the row says counts.
+    let doc = said(world.doc(), 0, table::HEIGHT, int(i64::MAX), 1);
+    let doc = said(&doc, 1, table::HEIGHT, int(i64::from(pt(40).0)), 2);
+    assert_eq!(laid(&doc).2, pt(2000));
+    let doc = said(world.doc(), 0, table::HEIGHT, int(-3), 1);
+    assert_eq!(laid(&doc).2, plain.2);
+    let doc = said(&doc, 1, table::HEIGHT, int(i64::from(pt(40).0)), 2);
+    assert_eq!(laid(&doc).2, pt(40));
+    // A cell that goes over pages has its colour behind each part, and none of it below a page.
+    let mut world = World::new(sheet(260, 100));
+    world.write(&["before"]);
+    world.table(0, 1, 1);
+    world.caret(1, 0);
+    world.type_text(&LATIN.repeat(3));
+    let pink = Color(0xFFDD_DDFF);
+    world.run(table::SET_CELL_FILL, &Args::new().with("value", int(i64::from(pink.0))));
+    let geometry = world.pages.geometry();
+    let bottom = geometry.top.plus(geometry.body().block);
+    let pages = world.settle();
+    assert!(pages.len() > 2);
+    for (number, page) in pages.iter().enumerate() {
+        let list = paint(page, &geometry);
+        let behind = shades(&list, pink);
+        let cell = pieces(page, &geometry).into_iter().find(|piece| piece.node == world.block(1));
+        assert_eq!(behind.len(), usize::from(cell.is_some()), "page {number}");
+        if let (Some(shade), Some(cell)) = (behind.first(), cell) {
+            assert!(shade.y.plus(shade.height) <= bottom, "page {number}");
+            let part = cell.fragment.size.block.plus(table::PAD_V.times(2));
+            assert_eq!((shade.y, shade.height), (cell.y.minus(table::PAD_V), part), "page {number}");
+        }
+    }
+}

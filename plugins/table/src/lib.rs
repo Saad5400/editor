@@ -5,6 +5,7 @@ mod layout;
 use std::sync::Arc;
 
 use ed_api::base::{Au, IdRangeSet};
+use ed_api::display::Color;
 use ed_api::layout::{Flow, Model};
 use ed_api::model::{
     AttrKey, AttrValue, Axis, Body, Document, LineId, Node, NodeId, NodePos, Op, RegionId, TextProps,
@@ -17,7 +18,7 @@ use ed_api::{
 use ed_plugin_editing as editing;
 use ed_plugin_paragraph as paragraph;
 
-pub use layout::{Lines, PAD, PAD_V, RULE, Ruled, TableLayout};
+pub use layout::{Lines, PAD, PAD_V, RULE, Ruled, Shade, TableLayout};
 
 pub const ID: &str = "table";
 pub const NODE: &str = "table";
@@ -47,6 +48,23 @@ pub const SET_TABLE_LINES: &str = "set-table-lines";
 pub const LINES: &str = "table-lines";
 pub const NO_LINES: &str = "none";
 pub const LINES_BETWEEN: &str = "between";
+/// Lay a colour behind the cells that what is picked reaches into: `value`, or nothing for none.
+pub const SET_CELL_FILL: &str = "set-cell-fill";
+/// Say where in their room those cells' content stands: `value` is `middle`, `bottom`, or nothing for
+/// the top.
+pub const SET_CELL_ALIGN: &str = "set-cell-align";
+/// Say that the caret's row is no shorter than `height`, in 1/64 point; without one it is as tall as
+/// its cells.
+pub const SET_ROW_HEIGHT: &str = "set-row-height";
+/// On a cell: the colour behind it.
+pub const FILL: &str = "cell-fill";
+/// On a cell: `middle` or `bottom`; a cell that says nothing has its content at the top.
+pub const ALIGN: &str = "cell-align";
+pub const MIDDLE: &str = "middle";
+pub const BOTTOM: &str = "bottom";
+/// On a cell: its row is no shorter than this, in 1/64 point.
+pub const HEIGHT: &str = "cell-height";
+const HEIGHTS: (i64, i64) = (64, 2000 * 64);
 /// On a cell: how wide its column is, in 1/64 point.
 pub const WIDTH: &str = "cell-width";
 /// No column is narrower than this, or said to be wider than the second.
@@ -69,6 +87,38 @@ pub(crate) fn lines_of(node: &Node) -> Lines {
         Some(AttrValue::Str(said)) if &**said == NO_LINES => Lines::None,
         Some(AttrValue::Str(said)) if &**said == LINES_BETWEEN => Lines::Between,
         _ => Lines::All,
+    }
+}
+
+/// Where in its room a cell's content stands.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Upright {
+    Top,
+    Middle,
+    Bottom,
+}
+
+pub(crate) fn align_of(cell: &Node) -> Upright {
+    match cell.attr(key(ALIGN)) {
+        Some(AttrValue::Str(said)) if &**said == MIDDLE => Upright::Middle,
+        Some(AttrValue::Str(said)) if &**said == BOTTOM => Upright::Bottom,
+        _ => Upright::Top,
+    }
+}
+
+/// The colour a cell says is behind it, if what it says is a colour.
+pub(crate) fn fill_of(cell: &Node) -> Option<Color> {
+    match cell.attr(key(FILL)) {
+        Some(AttrValue::Int(color)) => u32::try_from(*color).ok().map(Color),
+        _ => None,
+    }
+}
+
+/// The least height a cell says its row has, whatever is stored: within what a row may be.
+pub(crate) fn height_of(cell: &Node) -> Option<Au> {
+    match cell.attr(key(HEIGHT)) {
+        Some(AttrValue::Int(height)) => i32::try_from((*height).clamp(HEIGHTS.0, HEIGHTS.1)).ok().map(Au),
+        _ => None,
     }
 }
 
@@ -548,6 +598,73 @@ fn set_lines(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     Ok(Applied::Yes)
 }
 
+/// The cells that what is picked reaches into, each once: for a merged cell, the cell it starts at.
+fn picked_cells(tx: &Tx<'_>) -> Vec<Arc<Node>> {
+    let mut found: Vec<Arc<Node>> = Vec::new();
+    for block in tx.blocks() {
+        let Some(at) = place(tx.doc(), block) else { continue };
+        let slot = at.slot(at.row, at.col);
+        if let Some(cell) =
+            at.cell(slot.row, slot.col).filter(|cell| found.iter().all(|seen| seen.id() != cell.id()))
+        {
+            found.push(cell);
+        }
+    }
+    found
+}
+
+/// Say something on every picked cell that does not say it already.
+fn say(tx: &mut Tx<'_>, name: &str, value: Option<&AttrValue>) -> Result<Applied, CommandError> {
+    let cells: Vec<Arc<Node>> =
+        picked_cells(tx).into_iter().filter(|cell| cell.attr(key(name)) != value).collect();
+    for cell in &cells {
+        tx.set_attr(cell.id(), key(name), value.cloned())?;
+    }
+    Ok(if cells.is_empty() { Applied::NotApplicable } else { Applied::Yes })
+}
+
+fn set_fill(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let value = match args.get("value") {
+        None | Some(AttrValue::Null) => None,
+        Some(AttrValue::Int(color)) if u32::try_from(*color).is_ok() => Some(AttrValue::Int(*color)),
+        Some(_) => return Err(CommandError::BadArg(Arc::from("value"))),
+    };
+    say(tx, FILL, value.as_ref())
+}
+
+fn set_align(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let value = match args.get("value") {
+        None | Some(AttrValue::Null) => None,
+        Some(AttrValue::Str(said)) if [MIDDLE, BOTTOM].contains(&&**said) => {
+            Some(AttrValue::Str(Arc::clone(said)))
+        }
+        Some(_) => return Err(CommandError::BadArg(Arc::from("value"))),
+    };
+    say(tx, ALIGN, value.as_ref())
+}
+
+fn set_height(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let height = match args.get("height") {
+        None | Some(AttrValue::Null) => None,
+        Some(AttrValue::Int(height)) if (HEIGHTS.0..=HEIGHTS.1).contains(height) => {
+            Some(AttrValue::Int(*height))
+        }
+        Some(_) => return Err(CommandError::BadArg(Arc::from("height"))),
+    };
+    let Some(at) = here(tx) else {
+        return Ok(Applied::NotApplicable);
+    };
+    // Every cell of the row says the height, so that the row keeps it whichever columns go.
+    let mut changed = false;
+    for col in 0..at.cols.len() {
+        if let Some(cell) = at.cell(at.row, col).filter(|cell| cell.attr(key(HEIGHT)) != height.as_ref()) {
+            tx.set_attr(cell.id(), key(HEIGHT), height.clone())?;
+            changed = true;
+        }
+    }
+    Ok(if changed { Applied::Yes } else { Applied::NotApplicable })
+}
+
 /// Every table of a document.
 fn tables(doc: &Document) -> Vec<Arc<Node>> {
     let table_kind = kind_id(&Name::new(NODE));
@@ -626,8 +743,14 @@ impl Plugin for Table {
         })?;
         let content = Content::Grid { cell: cell.clone(), child: plain.clone() };
         r.node(NodeSpec { name: table.clone(), content, groups: vec![Name::new(paragraph::BLOCK)] })?;
-        let on = Scope::Only(vec![cell.clone()]);
-        r.attr(AttrSpec { name: Name::new(WIDTH), value: ValueType::Int, on })?;
+        for (name, value) in [
+            (WIDTH, ValueType::Int),
+            (HEIGHT, ValueType::Int),
+            (FILL, ValueType::Int),
+            (ALIGN, ValueType::Str),
+        ] {
+            r.attr(AttrSpec { name: Name::new(name), value, on: Scope::Only(vec![cell.clone()]) })?;
+        }
         r.layout(&cell, Model::Flow(Flow { start: PAD, end: PAD }))?;
         r.layout(&table, Model::Block(Arc::new(TableLayout { space: Au::points(6) })))?;
         let (table_kind, plain_kind) = (kind_id(&table), kind_id(&plain));
@@ -691,6 +814,9 @@ impl Plugin for Table {
             on: Scope::Only(vec![table.clone()]),
         })?;
         r.command(&Name::new(SET_TABLE_LINES), set_lines)?;
+        r.command(&Name::new(SET_CELL_FILL), set_fill)?;
+        r.command(&Name::new(SET_CELL_ALIGN), set_align)?;
+        r.command(&Name::new(SET_ROW_HEIGHT), set_height)?;
         r.normaliser(0, mend);
         // In a table the tab key goes from cell to cell.
         r.before(&Name::new(editing::TAB), |tx, _| step(tx, false));

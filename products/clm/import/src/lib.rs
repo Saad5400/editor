@@ -637,6 +637,58 @@ impl Writer {
         Ok(())
     }
 
+    /// A cell that lay over several places is one merged cell; the cells it lies over are there, and say
+    /// that they are not shown.
+    fn merged(
+        &mut self,
+        grid: NodeId,
+        rows: &[Vec<Cell<'_>>],
+        row_ids: &[ElemId],
+        col_ids: &[ElemId],
+    ) -> Result<(), ImportError> {
+        for (row, cell) in
+            rows.iter().enumerate().flat_map(|(row, cells)| cells.iter().map(move |cell| (row, cell)))
+        {
+            if cell.over == 1 && cell.down == 1 {
+                continue;
+            }
+            let (last_row, last_col) = (
+                row.saturating_add(cell.down).saturating_sub(1),
+                cell.col.saturating_add(cell.over).saturating_sub(1),
+            );
+            let corners =
+                (row_ids.get(row), col_ids.get(cell.col), row_ids.get(last_row), col_ids.get(last_col));
+            let (Some(r1), Some(c1), Some(r2), Some(c2)) = corners else { continue };
+            let id = self.fresh(1)?;
+            self.apply(&Op::SetRegion { id, grid, r1: *r1, c1: *c1, r2: *r2, c2: *c2 })?;
+            for (under_row, under_row_id) in row_ids.iter().enumerate().skip(row).take(cell.down) {
+                for (under_col, under_col_id) in col_ids.iter().enumerate().skip(cell.col).take(cell.over) {
+                    if (under_row, under_col) != (row, cell.col) {
+                        let under = cell_id(grid, *under_row_id, *under_col_id);
+                        self.set(under, ed_api::HIDDEN, AttrValue::Bool(true))?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// What an old cell said about itself besides what it held.
+    fn cell_look(&mut self, holder: NodeId, old: &Value) -> Result<(), ImportError> {
+        // The colour behind the cell, unless it is the white of the page, and where its content
+        // stands in its room.
+        let about = |name: &str| old.get("attrs").and_then(|attrs| attrs.get(name)).and_then(Value::as_str);
+        if let Some(fill) = about("backgroundColor").and_then(color).filter(|fill| *fill != 0xFFFF_FFFF) {
+            self.set(holder, table::FILL, AttrValue::Int(fill))?;
+        }
+        match about("verticalAlign") {
+            Some("middle") => self.set(holder, table::ALIGN, word(table::MIDDLE))?,
+            Some("bottom") => self.set(holder, table::ALIGN, word(table::BOTTOM))?,
+            _ => {}
+        }
+        Ok(())
+    }
+
     fn table(&mut self, place: &mut Place, node: &Value) -> Result<Option<NodeId>, ImportError> {
         let old_rows = rows_of(node);
         let rows = placed(&old_rows);
@@ -671,30 +723,11 @@ impl Writer {
                 self.apply(&Op::Materialise { grid, row: *row_id, col: *col_id })?;
             }
         }
-        // A cell that lay over several places is one merged cell; the cells it lies over are there,
-        // and say that they are not shown.
-        for (row, cell) in
-            rows.iter().enumerate().flat_map(|(row, cells)| cells.iter().map(move |cell| (row, cell)))
-        {
-            if cell.over == 1 && cell.down == 1 {
-                continue;
-            }
-            let (last_row, last_col) = (
-                row.saturating_add(cell.down).saturating_sub(1),
-                cell.col.saturating_add(cell.over).saturating_sub(1),
-            );
-            let corners =
-                (row_ids.get(row), col_ids.get(cell.col), row_ids.get(last_row), col_ids.get(last_col));
-            let (Some(r1), Some(c1), Some(r2), Some(c2)) = corners else { continue };
-            let id = self.fresh(1)?;
-            self.apply(&Op::SetRegion { id, grid, r1: *r1, c1: *c1, r2: *r2, c2: *c2 })?;
-            for (under_row, under_row_id) in row_ids.iter().enumerate().skip(row).take(cell.down) {
-                for (under_col, under_col_id) in col_ids.iter().enumerate().skip(cell.col).take(cell.over) {
-                    if (under_row, under_col) != (row, cell.col) {
-                        let under = cell_id(grid, *under_row_id, *under_col_id);
-                        self.set(under, ed_api::HIDDEN, AttrValue::Bool(true))?;
-                    }
-                }
+        self.merged(grid, &rows, &row_ids, &col_ids)?;
+        // A row is no shorter than the old one said.
+        for (height, row_id) in row_heights(node).into_iter().zip(&row_ids) {
+            if let (Some(height), Some(col_id)) = (height, col_ids.first()) {
+                self.set(cell_id(grid, *row_id, *col_id), table::HEIGHT, length(height))?;
             }
         }
         // Which columns have said how wide they are: the first cell that says so speaks for its column.
@@ -712,6 +745,7 @@ impl Writer {
                         }
                     }
                 }
+                self.cell_look(holder, cell.old)?;
                 // The cell's first block is there already; what the old cell held is written after it
                 // and the empty block taken away.
                 let first = cell_child_id(grid, *row_id, *col_id);
@@ -731,6 +765,12 @@ impl Writer {
         }
         Ok(Some(grid))
     }
+}
+
+/// The least height each row of an old table said, in the order `rows_of` gives the rows.
+fn row_heights(table: &Value) -> Vec<Option<Au>> {
+    let rows = table.get("content").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    rows.iter().map(|row| pixels(row.get("attrs").and_then(|attrs| attrs.get("height")))).collect()
 }
 
 /// An old cell and where it stands in the new table.

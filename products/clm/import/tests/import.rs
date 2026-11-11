@@ -628,3 +628,40 @@ fn text_set_side_by_side_comes_over_as_a_table_without_lines() {
     let table = doc.parent_of(doc.parent_of(text_blocks(&doc)[0]).unwrap()).unwrap();
     assert_eq!(attr(&doc, table, table::LINES), None);
 }
+
+#[test]
+fn the_colour_behind_a_cell_where_its_content_stands_and_the_height_of_its_row_come_over() {
+    let cell = |attrs: &str, text: &str| {
+        format!(
+            r#"{{"type":"tableCell","attrs":{{{attrs}}},"content":[{{"type":"paragraph","content":[{{"type":"text","text":"{text}"}}]}}]}}"#
+        )
+    };
+    let rows = [
+        format!(
+            r#"{{"type":"tableRow","attrs":{{"height":"31.4px","heightRule":"atLeast"}},"content":[{},{},{}]}}"#,
+            cell(r##""backgroundColor":"#E2EFDA","verticalAlign":"middle""##, "green"),
+            cell(r##""backgroundColor":"#FFFFFF","verticalAlign":"bottom""##, "white"),
+            cell(r#""backgroundColor":"rgb(249, 250, 251)","verticalAlign":"top""#, "grey")
+        ),
+        format!(
+            r#"{{"type":"tableRow","attrs":{{"height":null}},"content":[{},{},{}]}}"#,
+            cell(r#""backgroundColor":"not a colour""#, "a"),
+            cell(r#""backgroundColor":null,"verticalAlign":null"#, "b"),
+            cell("", "c")
+        ),
+    ];
+    let json = format!(r#"{{"type":"doc","content":[{{"type":"table","content":[{}]}}]}}"#, rows.join(","));
+    let (doc, report) = made(&json);
+    assert!(report.left_out.is_empty(), "{:?}", report.left_out);
+    let blocks = text_blocks(&doc);
+    let said = |at: usize, name: &str| attr(&doc, doc.parent_of(blocks[at]).unwrap(), name);
+    // The white of the page is no colour to keep.
+    let fills: Vec<_> = (0..6).map(|at| said(at, table::FILL)).collect();
+    let (green, grey) = (Some(AttrValue::Int(0xE2EF_DAFF)), Some(AttrValue::Int(0xF9FA_FBFF)));
+    assert_eq!(fills, [green, None, grey, None, None, None]);
+    let stands: Vec<_> = (0..6).map(|at| said(at, table::ALIGN)).collect();
+    assert_eq!(stands, [word(table::MIDDLE), word(table::BOTTOM), None, None, None, None]);
+    // 31.4 pixels are 23.55 points; the row that said nothing says nothing.
+    let heights: Vec<_> = (0..6).map(|at| said(at, table::HEIGHT)).collect();
+    assert_eq!(heights, [Some(AttrValue::Int(1507)), None, None, None, None, None]);
+}
