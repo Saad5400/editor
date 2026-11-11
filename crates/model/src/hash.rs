@@ -9,7 +9,7 @@ use crate::doc::{Document, Slot};
 use crate::grid::GridBody;
 use crate::history::Did;
 use crate::node::{Body, Node};
-use crate::seq::Seq;
+use crate::seq::{Fold, Seq};
 use crate::suggest::{Proposed, Status, Suggestion};
 use crate::text::{DelSet, TextRun};
 use crate::types::{Anchor, AttrValue, NodeId, Props, Side};
@@ -253,11 +253,25 @@ fn text(digest: &mut Digest, runs: &Seq<TextRun>, mode: Mode) {
     digest.u64(u64::MAX);
 }
 
-/// The children whose hashes enter this node's hash, in the order they enter it.
-fn below(node: &Node, mode: Mode) -> Vec<Arc<Node>> {
+impl Mode {
+    /// Where a sequence remembers its fold for this hash.
+    fn slot(self) -> usize {
+        match self {
+            Self::State => 0,
+            Self::Visible => 1,
+        }
+    }
+}
+
+/// The children whose hashes must be known before this node's hash can be computed. With `fresh`, all of
+/// them; otherwise, for a list of blocks, only those in the parts of the list that changed.
+fn below(node: &Node, mode: Mode, fresh: bool) -> Vec<Arc<Node>> {
     match (&node.body, mode) {
         (Body::Leaf | Body::Inline(_), _) => Vec::new(),
-        (Body::Blocks(children), _) => children.iter().map(|child| Arc::clone(&child.0)).collect(),
+        (Body::Blocks(children), _) if fresh => children.iter().map(|child| Arc::clone(&child.0)).collect(),
+        (Body::Blocks(children), _) => {
+            children.pending(mode.slot()).into_iter().map(|child| Arc::clone(&child.0)).collect()
+        }
         (Body::Grid(grid), Mode::State) => grid.cells.iter().map(|(_, cell)| Arc::clone(&cell.0)).collect(),
         (Body::Grid(grid), Mode::Visible) => {
             let mut cells = Vec::new();
@@ -294,7 +308,7 @@ fn grid(digest: &mut Digest, grid: &GridBody, mode: Mode) {
     digest.u64(0);
 }
 
-fn node_hash(node: &Node, mode: Mode, children: &[u128]) -> u128 {
+fn node_hash(node: &Node, mode: Mode, children: &[u128], fresh: bool) -> u128 {
     let all = mode == Mode::State;
     if !all && !node.is_live() {
         return UNSEEN;
@@ -345,9 +359,18 @@ fn node_hash(node: &Node, mode: Mode, children: &[u128]) -> u128 {
             grid(&mut digest, body, mode);
         }
     }
-    for child in children.iter().filter(|child| all || **child != UNSEEN) {
-        digest.u128(*child);
-    }
+    // What is not shown does not enter the visible hash.
+    let seen = |hash: u128| (all || hash != UNSEEN).then_some(hash);
+    let fold = match &node.body {
+        // A list of blocks remembers the fold of its unchanged parts; by now every child that had to be
+        // hashed again has been.
+        Body::Blocks(list) if !fresh => {
+            list.fold(mode.slot(), &|child| child.0.hash.slot(mode).get().copied().and_then(seen))
+        }
+        _ => Fold::of(children.iter().copied().filter_map(seen)),
+    };
+    let [first, second] = fold.words();
+    digest.u64(fold.count()).u64(first).u64(second);
     digest.finish()
 }
 
@@ -361,13 +384,13 @@ fn tree_hash(root: &Arc<Node>, mode: Mode, fresh: bool) -> u128 {
                 values.push(*known);
                 continue;
             }
-            let children = below(&node, mode);
+            let children = below(&node, mode, fresh);
             work.push((node, Some(children.len())));
             work.extend(children.into_iter().rev().map(|child| (child, None)));
             continue;
         };
         let children = values.split_off(values.len().saturating_sub(count));
-        let hash = node_hash(&node, mode, &children);
+        let hash = node_hash(&node, mode, &children, fresh);
         if !fresh {
             let _ = node.hash.slot(mode).set(hash);
         }

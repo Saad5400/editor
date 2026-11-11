@@ -2,7 +2,7 @@
 
 use core::fmt;
 use core::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Most entries a node may hold. Small in tests so that splits and merges are exercised.
 pub const MAX_ENTRIES: usize = if cfg!(any(test, feature = "small-nodes")) { 4 } else { 16 };
@@ -57,9 +57,76 @@ impl fmt::Display for SeqError {
 
 impl core::error::Error for SeqError {}
 
+/// An order-sensitive digest of a sequence of 128-bit values, built so that the digest of two sequences
+/// joined is a function of their two digests. That lets each subtree remember its own.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Fold {
+    count: u64,
+    hash: [u64; 2],
+    power: [u64; 2],
+}
+
+/// Arithmetic is modulo this prime, 2^61 - 1, twice over with different bases.
+const MODULUS: u64 = (1 << 61) - 1;
+const BASES: [u64; 2] = [0x0f3a_91c7_5e2d_4b69, 0x1b7e_44d3_09a6_c8f5];
+
+fn times(a: u64, b: u64) -> u64 {
+    let product = u128::from(a).wrapping_mul(u128::from(b));
+    let reduced = product.checked_rem(u128::from(MODULUS)).unwrap_or(0);
+    u64::try_from(reduced).unwrap_or(0)
+}
+
+fn plus(a: u64, b: u64) -> u64 {
+    // Both are below 2^61, so the sum cannot overflow.
+    let sum = a.wrapping_add(b);
+    if sum >= MODULUS { sum.wrapping_sub(MODULUS) } else { sum }
+}
+
+impl Fold {
+    pub const EMPTY: Self = Self { count: 0, hash: [0, 0], power: [1, 1] };
+
+    pub fn one(value: u128) -> Self {
+        let half = |bits: u128| u64::try_from(bits & u128::from(u64::MAX)).unwrap_or(0).checked_rem(MODULUS);
+        let hash = [half(value).unwrap_or(0), half(value >> 64).unwrap_or(0)];
+        Self { count: 1, hash, power: BASES }
+    }
+
+    /// The digest of this sequence followed by `next`.
+    #[must_use]
+    pub fn then(self, next: Self) -> Self {
+        let pair = |index: usize| {
+            let get = |words: [u64; 2]| words.get(index).copied().unwrap_or(0);
+            let shift = get(next.power);
+            (plus(times(get(self.hash), shift), get(next.hash)), times(get(self.power), shift))
+        };
+        let (first, second) = (pair(0), pair(1));
+        Self {
+            count: self.count.saturating_add(next.count),
+            hash: [first.0, second.0],
+            power: [first.1, second.1],
+        }
+    }
+
+    pub fn of(values: impl IntoIterator<Item = u128>) -> Self {
+        values.into_iter().fold(Self::EMPTY, |all, value| all.then(Self::one(value)))
+    }
+
+    /// How many values went in.
+    pub fn count(&self) -> u64 {
+        self.count
+    }
+
+    pub fn words(&self) -> [u64; 2] {
+        self.hash
+    }
+}
+
+/// What a subtree remembers of its folds, one per slot. A new node remembers nothing.
+type Memo = [OnceLock<Fold>; 2];
+
 enum Node<T: Item> {
-    Leaf { items: Vec<T>, summary: T::Summary },
-    Inner { children: Vec<Arc<Node<T>>>, summary: T::Summary, count: usize, height: usize },
+    Leaf { items: Vec<T>, summary: T::Summary, memo: Memo },
+    Inner { children: Vec<Arc<Node<T>>>, summary: T::Summary, count: usize, height: usize, memo: Memo },
 }
 
 type Joined<T> = (Arc<Node<T>>, Option<Arc<Node<T>>>);
@@ -70,7 +137,7 @@ impl<T: Item> Node<T> {
         for item in &items {
             summary.add(&item.summary());
         }
-        Arc::new(Self::Leaf { items, summary })
+        Arc::new(Self::Leaf { items, summary, memo: Memo::default() })
     }
 
     fn inner(children: Vec<Arc<Self>>) -> Arc<Self> {
@@ -82,7 +149,13 @@ impl<T: Item> Node<T> {
             count = count.saturating_add(child.count());
             height = height.max(child.height());
         }
-        Arc::new(Self::Inner { children, summary, count, height: height.saturating_add(1) })
+        Arc::new(Self::Inner {
+            children,
+            summary,
+            count,
+            height: height.saturating_add(1),
+            memo: Memo::default(),
+        })
     }
 
     fn summary(&self) -> &T::Summary {
@@ -95,6 +168,39 @@ impl<T: Item> Node<T> {
         match self {
             Self::Leaf { items, .. } => items.len(),
             Self::Inner { count, .. } => *count,
+        }
+    }
+
+    fn remembered(&self, slot: usize) -> Option<&OnceLock<Fold>> {
+        match self {
+            Self::Leaf { memo, .. } | Self::Inner { memo, .. } => memo.get(slot),
+        }
+    }
+
+    fn fold(&self, slot: usize, value: &dyn Fn(&T) -> Option<u128>) -> Fold {
+        let memo = self.remembered(slot);
+        if let Some(known) = memo.and_then(OnceLock::get) {
+            return *known;
+        }
+        let fold = match self {
+            Self::Leaf { items, .. } => Fold::of(items.iter().filter_map(value)),
+            Self::Inner { children, .. } => {
+                children.iter().fold(Fold::EMPTY, |all, child| all.then(child.fold(slot, value)))
+            }
+        };
+        if let Some(memo) = memo {
+            let _ = memo.set(fold);
+        }
+        fold
+    }
+
+    fn pending<'a>(&'a self, slot: usize, out: &mut Vec<&'a T>) {
+        if self.remembered(slot).is_some_and(|memo| memo.get().is_some()) {
+            return;
+        }
+        match self {
+            Self::Leaf { items, .. } => out.extend(items),
+            Self::Inner { children, .. } => children.iter().for_each(|child| child.pending(slot, out)),
         }
     }
 
@@ -297,6 +403,23 @@ impl<T: Item> Seq<T> {
 
     pub fn len(&self) -> usize {
         self.root.as_ref().map_or(0, |root| root.count())
+    }
+
+    /// The digest of `value(item)` over every item in order, skipping `None`. Each subtree remembers its
+    /// part under `slot` (0 or 1), so after an edit only the path that was copied is folded again. `value`
+    /// must give the same answer for the same item every time it is used with that slot.
+    pub fn fold(&self, slot: usize, value: &dyn Fn(&T) -> Option<u128>) -> Fold {
+        self.root.as_ref().map_or(Fold::EMPTY, |root| root.fold(slot, value))
+    }
+
+    /// The items whose values [`Seq::fold`] would ask for now: those under subtrees that remember nothing
+    /// for `slot`.
+    pub fn pending(&self, slot: usize) -> Vec<&T> {
+        let mut out = Vec::new();
+        if let Some(root) = &self.root {
+            root.pending(slot, &mut out);
+        }
+        out
     }
 
     pub fn is_empty(&self) -> bool {

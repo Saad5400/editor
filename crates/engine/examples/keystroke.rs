@@ -48,6 +48,10 @@ fn main() {
     let middle = id(0, 1 + (paragraphs / 2) * (1 + chars) + 1 + chars / 2);
     let mut server = Sequencer::new(doc.clone(), Arc::new(AllowAll));
     let mut session = Session::new(Replica::new(ActorId::new(1), doc.clone(), 0, Arc::new(AllowAll)), 1);
+    // The first hash covers the whole document; later ones only what changed. Time it apart.
+    let started = Instant::now();
+    let _ = doc.state_hash();
+    println!("first state hash of the whole document: {:?}", started.elapsed());
     let keys = 2000u32;
     let mut at = Anchor::Elem(middle, Side::After);
     let (mut local, mut commit, mut echo) = (0u128, 0u128, 0u128);

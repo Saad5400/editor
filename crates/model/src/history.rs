@@ -146,6 +146,19 @@ impl Document {
         }
     }
 
+    /// The block that holds what `node` held: `node` itself, or the block it was merged into, followed
+    /// through any further merges.
+    pub fn absorbed_by(&self, node: NodeId) -> NodeId {
+        let mut current = node;
+        for _ in 0..=self.node_count() {
+            match self.node(current).and_then(|found| found.merged().map(|merge| merge.into)) {
+                Some(into) => current = into,
+                None => break,
+            }
+        }
+        current
+    }
+
     /// Apply `op` and say what it did. No record for an operation that changed nothing.
     pub fn apply_noting(&self, op: &Op) -> Result<(Self, Outcome, Option<Did>), crate::types::Fail> {
         let (next, outcome, edits) = self.apply_recording(op)?;
@@ -225,7 +238,9 @@ pub fn invert(
             Some((vec![op], next, undone))
         }
         Did::Split { new_id, from } => {
-            if state.slot_of(*new_id)?.prev_live != Some(*from) {
+            // The block it was split from, or the block that has since absorbed that one, must still be
+            // right before it; otherwise the merge would land in an unrelated block.
+            if state.slot_of(*new_id)?.prev_live != Some(state.absorbed_by(*from)) {
                 return None;
             }
             let op = Op::Merge { op: fresh()?, right: *new_id };
