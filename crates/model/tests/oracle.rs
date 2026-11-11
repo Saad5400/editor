@@ -324,8 +324,16 @@ impl Oracle {
                 self.nodes.insert(*id, ONode::new(kind.0, *shape, None));
                 self.attach(*id, parent, after);
             }
-            Op::Delete { op, elems } => self.set_deleted(*op, elems, true)?,
-            Op::Restore { op, elems } => self.set_deleted(*op, elems, false)?,
+            Op::Delete { op, elems } => {
+                if !self.set_deleted(*op, elems, true)? {
+                    return Ok(Outcome::NoOp);
+                }
+            }
+            Op::Restore { op, elems } => {
+                if !self.set_deleted(*op, elems, false)? {
+                    return Ok(Outcome::NoOp);
+                }
+            }
             Op::Split { at, new_id } => {
                 if self.other(new_id, 0) {
                     return Err(Fail::Invalid);
@@ -561,7 +569,8 @@ impl Oracle {
         }
     }
 
-    fn set_deleted(&mut self, op: Id, elems: &IdRangeSet, deleted: bool) -> Result<(), Fail> {
+    /// True if anything changed.
+    fn set_deleted(&mut self, op: Id, elems: &IdRangeSet, deleted: bool) -> Result<bool, Fail> {
         let ranges = ids_of(elems);
         for range in &ranges {
             if range.iter().any(|i| !self.other(i, 9)) {
@@ -573,6 +582,7 @@ impl Oracle {
             return Err(Fail::Invalid);
         }
         let mut touched = BTreeSet::new();
+        let mut any = false;
         for i in ranges.iter().flatten() {
             let set = if let Some(b) = self.home.get(i) {
                 &mut self.nodes.get_mut(b).unwrap().text.iter_mut().find(|c| c.id == *i).unwrap().del
@@ -587,16 +597,12 @@ impl Oracle {
             } else {
                 &mut self.nodes.get_mut(i).unwrap().del
             };
-            if deleted {
-                set.insert(op);
-            } else {
-                set.remove(&op);
-            }
+            any |= if deleted { set.insert(op) } else { set.remove(&op) };
         }
         if touched.iter().any(|grid| self.nodes[grid].grid.live_regions_overlap()) {
             return Err(Fail::Invalid);
         }
-        Ok(())
+        Ok(any)
     }
 
     fn dump(&self, n: Id) -> Dump {
@@ -1899,4 +1905,273 @@ fn every_kind_of_value_survives_the_wire() {
     bytes.push(0);
     assert!(Document::from_snapshot(&bytes).is_err());
     assert_eq!(Op::decode(&[9, 0]), Err(ed_model::DecodeError::Version));
+}
+
+/// What a reader sees, with no ids in it: kinds, attributes, text with its properties, table shape and
+/// merged cells, and where each live range shows.
+fn content(doc: &Document) -> String {
+    use std::fmt::Write as _;
+    fn walk(doc: &Document, node: &Node, path: &str, out: &mut String, paths: &mut BTreeMap<Id, String>) {
+        if !node.is_live() {
+            return;
+        }
+        paths.insert(node.id(), path.to_owned());
+        let attrs: Vec<String> =
+            node.attrs().filter_map(|(k, v, _)| v.map(|v| format!("{}={v:?}", k.0))).collect();
+        let _ = write!(out, "{path} kind={} {attrs:?}", node.kind().0);
+        match node.body() {
+            Body::Leaf => out.push('\n'),
+            Body::Inline(runs) => {
+                let mut pieces: Vec<(String, String)> = Vec::new();
+                for run in runs.iter().filter(|run| run.is_live()) {
+                    let props = format!(
+                        "{:?}",
+                        run.props().iter().map(|(k, v)| (k.raw(), v.clone())).collect::<Vec<_>>()
+                    );
+                    match pieces.last_mut() {
+                        Some((text, same)) if *same == props => text.push_str(run.text()),
+                        _ => pieces.push((run.text().to_owned(), props)),
+                    }
+                }
+                let _ = writeln!(out, " {pieces:?}");
+            }
+            Body::Blocks(children) => {
+                out.push('\n');
+                let live = children.iter().filter(|child| child.node().is_live());
+                for (index, child) in live.enumerate() {
+                    walk(doc, child.node(), &format!("{path}/{index}"), out, paths);
+                }
+            }
+            Body::Grid(grid) => {
+                let rows: Vec<Id> =
+                    grid.rows().filter(|line| line.is_live()).map(ed_model::Line::id).collect();
+                let cols: Vec<Id> =
+                    grid.cols().filter(|line| line.is_live()).map(ed_model::Line::id).collect();
+                let _ = writeln!(out, " {}x{}", rows.len(), cols.len());
+                for (r, row) in rows.iter().enumerate() {
+                    for (c, col) in cols.iter().enumerate() {
+                        let mut inside = String::new();
+                        if let Some(cell) = grid.cell(*row, *col) {
+                            walk(doc, cell, &format!("{path}/{r}.{c}"), &mut inside, paths);
+                        }
+                        // A cell nobody wrote in reads the same whether or not it was ever created.
+                        let child = format!("{path}/{r}.{c}/0 kind={} [] []\n", grid.child_kind().0);
+                        let blank = format!("{path}/{r}.{c} kind={} []\n", grid.cell_kind().0);
+                        if inside.is_empty() || inside == format!("{blank}{child}") || inside == blank {
+                            inside = format!("{path}/{r}.{c} blank\n");
+                        }
+                        out.push_str(&inside);
+                    }
+                }
+                let mut regions = Vec::new();
+                for (region, found) in grid.regions().filter(|(_, region)| region.is_live()) {
+                    let _ = found;
+                    if let Some((covered_rows, covered_cols)) = doc.region_lines(region) {
+                        let at = |lines: &[Id], all: &[Id]| -> Vec<usize> {
+                            lines
+                                .iter()
+                                .filter_map(|line| all.iter().position(|found| found == line))
+                                .collect()
+                        };
+                        // A merged region whose rows or columns are all deleted is not there for a reader.
+                        let (over_rows, over_cols) = (at(&covered_rows, &rows), at(&covered_cols, &cols));
+                        if !over_rows.is_empty() && !over_cols.is_empty() {
+                            regions.push((over_rows, over_cols));
+                        }
+                    }
+                }
+                regions.sort();
+                let _ = writeln!(out, "{path} regions {regions:?}");
+            }
+        }
+    }
+    let mut out = String::new();
+    let mut paths = BTreeMap::new();
+    walk(doc, doc.root(), "", &mut out, &mut paths);
+    let mut ranges = Vec::new();
+    for (_, range) in doc.ranges() {
+        if let Some(ends) = doc.range_as_seen(range) {
+            let place = |(node, offset): (Id, u64)| {
+                format!("{}@{offset}", paths.get(&node).cloned().unwrap_or_default())
+            };
+            ranges.push(format!("{} {:?} {} {}", range.kind.0, range.data, place(ends[0]), place(ends[1])));
+        }
+    }
+    ranges.sort();
+    let _ = write!(out, "ranges {ranges:?}");
+    out
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: cases(256), ..ProptestConfig::default() })]
+
+    /// Restoring an earlier version makes the document read exactly as it did then, whatever was done
+    /// since, purges included; restoring again has nothing left to do.
+    #[test]
+    fn restoring_a_version_brings_back_what_a_reader_saw(
+        steps in prop::collection::vec(step(), 1..120),
+        cut in any::<Index>(),
+        purge in 0..3u64,
+    ) {
+        let root = id(0, 0);
+        let mut doc = Document::new(root, KindId(0));
+        let mut oracle = Oracle::new(root);
+        let mut generator = Gen { counters: BTreeMap::new(), last_typed: BTreeMap::new(), deletes: vec![], history: vec![] };
+        let mut seq = 0u64;
+        let at = cut.index(steps.len());
+        let mut old = doc.clone();
+        for (index, step) in steps.iter().enumerate() {
+            if index == at {
+                old = doc.clone();
+            }
+            let op = generator.op(&oracle, step);
+            if let Ok((next, _)) = doc.apply_at(&op, seq + 1) {
+                seq += 1;
+                oracle.apply(&op).unwrap();
+                doc = next;
+            }
+        }
+        if purge > 0 {
+            doc = doc.purge_before(if purge == 1 { seq + 1 } else { seq / 2 }).unwrap();
+        }
+        let mut counter = 1u64;
+        let mut fresh = |n: u64| {
+            let first = id(77, counter);
+            counter += n;
+            Some(first)
+        };
+        let ops = doc.restore_ops(&old, &mut fresh).expect("no restore");
+        let restored = doc.apply_all(&ops).map_err(|fail| TestCaseError::fail(format!("{fail}: {ops:?}")))?;
+        restored.check().map_err(TestCaseError::fail)?;
+        prop_assert_eq!(content(&restored), content(&old), "ops: {:?}", ops);
+        // Where everything could be brought back under its own id, a second restore finds nothing to do.
+        // Where something had to be made again, it has a new id and will be made again each time.
+        let remade = |op: &Op| {
+            matches!(
+                op,
+                Op::InsertNode { .. }
+                    | Op::InsertText { .. }
+                    | Op::InsertLine { .. }
+                    | Op::SetRegion { .. }
+                    | Op::PutRange { .. }
+            )
+        };
+        if !ops.iter().any(remade) {
+            let again = restored.restore_ops(&old, &mut fresh).expect("no restore");
+            prop_assert_eq!(again, vec![], "a restored document still differs from the version");
+            prop_assert!(restored.redline(&old).is_empty(), "{:?}", restored.redline(&old));
+        }
+        check_redline(&doc, &old)?;
+        check_redline(&restored, &doc)?;
+        if at == 0 && purge == 0 {
+            prop_assert!(doc.restore_ops(&doc, &mut fresh).unwrap().is_empty());
+        }
+    }
+}
+
+/// Everything a reader sees, id by id: characters with their properties, nodes with kind and attributes,
+/// rows and columns, and the nodes in reading order.
+#[derive(Default)]
+struct SeenIds {
+    chars: BTreeMap<Id, String>,
+    nodes: BTreeMap<Id, String>,
+    lines: BTreeSet<Id>,
+    order: Vec<Id>,
+}
+
+fn seen_ids(doc: &Document) -> SeenIds {
+    fn walk(node: &Node, out: &mut SeenIds) {
+        if !node.is_live() {
+            return;
+        }
+        let attrs: Vec<String> =
+            node.attrs().filter_map(|(k, v, _)| v.map(|v| format!("{}={v:?}", k.0))).collect();
+        out.nodes.insert(node.id(), format!("{} {attrs:?}", node.kind().0));
+        out.order.push(node.id());
+        match node.body() {
+            Body::Leaf => {}
+            Body::Inline(runs) => {
+                for run in runs.iter().filter(|run| run.is_live()) {
+                    let props = format!(
+                        "{:?}",
+                        run.props().iter().map(|(k, v)| (k.raw(), v.clone())).collect::<Vec<_>>()
+                    );
+                    for offset in 0..run.len() {
+                        out.chars.insert(id(run.actor().get(), run.start() + offset), props.clone());
+                    }
+                }
+            }
+            Body::Blocks(children) => children.iter().for_each(|child| walk(child.node(), out)),
+            Body::Grid(grid) => {
+                let live = |lines: Vec<&ed_model::Line>| -> Vec<Id> {
+                    lines.into_iter().filter(|line| line.is_live()).map(ed_model::Line::id).collect()
+                };
+                let (rows, cols) = (live(grid.rows().collect()), live(grid.cols().collect()));
+                out.lines.extend(rows.iter().chain(cols.iter()).copied());
+                for row in &rows {
+                    for col in &cols {
+                        let Some(cell) = grid.cell(*row, *col) else { continue };
+                        // A cell nobody wrote in is left out, as if it had never been created.
+                        let mut inside = SeenIds::default();
+                        walk(cell, &mut inside);
+                        let born = ed_model::cell_child_id(node.id(), *row, *col);
+                        let blank_cell = format!("{} []", grid.cell_kind().0);
+                        let blank_child = format!("{} []", grid.child_kind().0);
+                        let untouched = inside.chars.is_empty()
+                            && inside.nodes.get(&cell.id()) == Some(&blank_cell)
+                            && (inside.order.len() == 1
+                                || (inside.order.len() == 2
+                                    && inside.nodes.get(&born) == Some(&blank_child)));
+                        if !untouched {
+                            walk(cell, out);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut out = SeenIds::default();
+    walk(doc.root(), &mut out);
+    out
+}
+
+/// The redline of `new` against `old` says exactly what an id-by-id comparison of the two says.
+fn check_redline(new: &Document, old: &Document) -> Result<(), TestCaseError> {
+    let redline = new.redline(old);
+    let (then, now) = (seen_ids(old), seen_ids(new));
+    let all = |seen: &SeenIds| -> BTreeSet<Id> {
+        seen.chars.keys().chain(seen.nodes.keys()).chain(seen.lines.iter()).copied().collect()
+    };
+    let flat = |set: &IdRangeSet| -> BTreeSet<Id> { ids_of(set).into_iter().flatten().collect() };
+    let (had, has) = (all(&then), all(&now));
+    prop_assert_eq!(flat(&redline.inserted), has.difference(&had).copied().collect::<BTreeSet<_>>());
+    prop_assert_eq!(flat(&redline.deleted), had.difference(&has).copied().collect::<BTreeSet<_>>());
+    let differs = |a: &BTreeMap<Id, String>, b: &BTreeMap<Id, String>| -> BTreeSet<Id> {
+        a.iter()
+            .filter(|(id, value)| b.get(*id).is_some_and(|other| other != *value))
+            .map(|(id, _)| *id)
+            .collect()
+    };
+    prop_assert_eq!(flat(&redline.restyled), differs(&now.chars, &then.chars));
+    prop_assert_eq!(
+        redline.changed.iter().copied().collect::<BTreeSet<_>>(),
+        differs(&now.nodes, &then.nodes)
+    );
+    // Leaving the moved nodes out, the nodes seen in both are in the same order in both.
+    let moved: BTreeSet<Id> = redline.moved.iter().copied().collect();
+    let stay = |seen: &SeenIds, other: &SeenIds| -> Vec<Id> {
+        seen.order
+            .iter()
+            .filter(|id| other.nodes.contains_key(*id) && !moved.contains(*id))
+            .copied()
+            .collect()
+    };
+    prop_assert_eq!(stay(&now, &then), stay(&then, &now), "moved: {:?}", moved);
+    let common = |seen: &SeenIds, other: &SeenIds| -> Vec<Id> {
+        seen.order.iter().filter(|id| other.nodes.contains_key(*id)).copied().collect()
+    };
+    if common(&now, &then) == common(&then, &now) {
+        prop_assert!(moved.is_empty(), "nothing moved, yet {:?}", moved);
+    }
+    Ok(())
 }

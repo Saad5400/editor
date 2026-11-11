@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-11-11 (third pass). Stage numbers are those of the methodology.
+Updated 2026-11-11 (fourth pass). Stage numbers are those of the methodology.
 
 ## Stage 1 — core
 
@@ -21,7 +21,8 @@ Updated 2026-11-11 (third pass). Stage numbers are those of the methodology.
 | §3.16 permissions and locks | built: `touch` says what an operation would change; `Rules` gives each actor a role (owner, editor, suggest-only, reader) and treats one kind of range as a lock. Missing: node locks (a lock needs at least one character to anchor to), the open list of plugin capabilities, `comment_only`, `fill_only`, `text_only` | `an_editor_cannot_change_what_a_lock_covers` (400,000 cases), `crates/model/tests/locks.rs`, `a_suggest_only_user_cannot_change_the_original`; 27 planted bugs caught |
 | Wire and snapshot format (not a section of the study) | built: operations, transactions, commits and whole documents as bytes (`Op::encode`, `Txn::encode`, `Commit::encode`, `Document::snapshot`). Order keys are not written; a document read back gets new ones and has the same state hash. Missing: a format for the principal table, compression, a versioned upgrade path | the reference-model test reloads from a snapshot every 16 steps and carries on; the simulation sends everything as bytes; `damaged_bytes_are_refused_cleanly` |
 | Plugin layer (study 06 §3.2–3.4, 10 §3.5, §3.18; ADR 0002) | built: `ed-api` (names and hashed handles, schema rules, registrar and registry, `Tx` builder, commands, normalisers, filters, plugin state) and `ed-engine::Editor` (command pipeline, `can`, selection held by ids, suggestion mode). The server repairs commits with the same normalisers (`Sequencer::with_repair`). `tools/testkit` has six toy plugins whose names come from a seed. Missing: key bindings, input rules, layout and codec registration, typed arguments, undo as a plugin, a generic `replace`, selections across several text nodes, the derived change set | `crates/engine/tests/plugins.rs` (16 tests, 60,000 random cases each for the two random ones), 47 planted bugs, 45 caught and the other 2 caught after adding a test |
-| §3.15 history, redline, restore | not started | — |
+| §3.14 durable log (the rest of it) | built in `ed-sync`: `Store` (memory and one directory of files), each commit stored before it is answered, checkpoints that replace the log, reopening from checkpoint plus tail, a torn or damaged tail cut off, `Stale` for a client behind the checkpoint. Missing: the horizon from connected clients, compression, a store on a database | `crates/sync/tests/store.rs` (random restarts, crashes mid-write and checkpoints; a flipped bit anywhere; a directory on disk), `a_client_behind_a_checkpoint_starts_again_and_keeps_its_work`; 15 planted bugs, all caught after two added tests |
+| §3.15 history, redline, restore | built: saved versions beside the log (named ones kept, automatic ones skipped when nothing a reader sees changed, pruned by count); `Document::restore_ops` and `Session::restore` (one undo step); `Document::redline` by id. Missing: redline against an unrelated document (by content), redline as suggestion records, a derived read-only document | `restoring_a_version_brings_back_what_a_reader_saw` (content equal after any history, purges included; redline equal to an id-by-id comparison), `going_back_to_a_version_is_one_step_that_can_be_undone`; planted-bug count in the commit log |
 
 Invariants of §4 that hold under test today: 1, 2, 3, 5 (through the reference model), 6 (within one container), 8, 9, 10, 12, 13, 14, 17,
 18, 19, 20, 21, 22, 23, 24, 25 (two cases), 26, 28, 29 (insertion, deletion, split, join), 30, 31, 32, 33 (in the corrected form
@@ -157,3 +158,21 @@ and the items that need Saad: device checks, production queries, contract sample
     carry counts.
   - Repairs that are right on the server are wrong on the user's machine: there the schema should refuse
     the command, not quietly rewrite it. Normalisers can tell the two apart (`Tx::is_commit`).
+
+- Durable log and versions, found while building them:
+  - After a crash in the middle of a write, the next commit must not be appended after the torn bytes: it
+    would be unreadable for ever. Both stores cut the tail off when they load.
+  - A deletion is taken back by naming the operation that made it. Something deleted twice needs two
+    restores; a restore that names a new operation does nothing and still reports "applied" (not fixed
+    yet; `restore_ops` names the right ones).
+  - Restore cannot always be by id, and the study's three lines on it do not say so. What still exists is
+    brought back under its own id, text a split carried into a following paragraph is joined back, and
+    kept characters must still be in the old order; a node that was merged away, text that now sits in
+    another node, and anything purged are made again with new ids. The guarantee that always holds is
+    about what a reader sees, and that is what the test checks.
+  - A range end must be on a character. To put a range back into a paragraph that has no text left, one
+    character is typed and deleted at once, which is also where a purge leaves such an end.
+  - A range that was live but hidden in the old version and would show after the restore is deleted;
+    there is no other way to hide it.
+  - A table cell nobody wrote in reads the same whether or not it was ever created, so the redline and the
+    restore treat the two as equal.

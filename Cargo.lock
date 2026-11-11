@@ -179,6 +179,7 @@ version = "0.0.0"
 dependencies = [
  "ed-base",
  "ed-model",
+ "proptest",
 ]
 
 [[package]]

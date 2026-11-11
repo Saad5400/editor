@@ -16,6 +16,7 @@ mod suggest;
 mod text;
 mod txn;
 mod types;
+mod version;
 
 pub use codec::DecodeError;
 pub use doc::{Document, Range, Slot};
@@ -31,3 +32,4 @@ pub use types::{
     Anchor, AttrKey, AttrValue, Axis, Fail, KindId, LineId, NodeId, NodePos, OpId, Outcome, PropChange,
     PropKey, Props, RangeId, RangeKind, RegionId, Shape, Side, TextProps,
 };
+pub use version::Redline;

@@ -64,7 +64,7 @@ fn main() {
         let txn = session.edit(vec![op]).unwrap();
         local += started.elapsed().as_nanos();
         let started = Instant::now();
-        let committed = server.submit(&txn);
+        let committed = server.submit(&txn).unwrap();
         commit += started.elapsed().as_nanos();
         let started = Instant::now();
         session.replica_mut().receive(&[committed]).unwrap();
@@ -113,7 +113,7 @@ fn main() {
         };
         local += started.elapsed().as_nanos();
         let started = Instant::now();
-        let committed = server.submit(&txn);
+        let committed = server.submit(&txn).unwrap();
         commit += started.elapsed().as_nanos();
         let started = Instant::now();
         editor.receive(&[committed]).unwrap();

@@ -166,6 +166,14 @@ impl Editor {
         Some(txn)
     }
 
+    /// Go back to an earlier version, as one undo step; see `Session::restore`.
+    pub fn restore(&mut self, old: &Document) -> Option<Txn> {
+        let before = self.view().clone();
+        let txn = self.session.restore(old)?;
+        self.changed(&before, Some(&txn.ops), Origin::Local);
+        Some(txn)
+    }
+
     pub fn undo(&mut self) -> Option<Txn> {
         let before = self.view().clone();
         let txn = self.session.undo()?;

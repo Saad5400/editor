@@ -411,7 +411,7 @@ fn seeded() -> Document {
 }
 
 fn receive(client: &mut Client, server: &Sequencer, upto: usize, lenient: bool) -> Result<(), TestCaseError> {
-    let batch = &server.log_since(client.received as u64)[..upto - client.received];
+    let batch = &server.log_since(client.received as u64).unwrap()[..upto - client.received];
     if batch.is_empty() {
         return Ok(());
     }
@@ -489,7 +489,7 @@ proptest! {
                     if let Some(txn) = client.outbox.pop_front() {
                         let state = server.state().clone();
                         let txn = Txn::decode(&txn.encode()).map_err(|e| TestCaseError::fail(e.to_string()))?;
-                        let commit = server.submit(&txn);
+                        let commit = server.submit(&txn).unwrap();
                         if let CommitBody::Refused { reason, .. } = &commit.body {
                             // Two people merging overlapping cells at once is the one honest edit the
                             // server refuses; what was built on the refused edit then fails with it.
@@ -508,7 +508,7 @@ proptest! {
                             prop_assert!(Arc::ptr_eq(state.root(), server.state().root()), "a refusal changed the state");
                         }
                         let seq = server.seq();
-                        prop_assert_eq!(server.submit(&txn), commit, "resubmission is not idempotent");
+                        prop_assert_eq!(server.submit(&txn).unwrap(), commit, "resubmission is not idempotent");
                         prop_assert_eq!(server.seq(), seq);
                         server.state().check().map_err(TestCaseError::fail)?;
                     }
@@ -522,7 +522,7 @@ proptest! {
         }
         for client in &mut clients {
             while let Some(txn) = client.outbox.pop_front() {
-                server.submit(&txn);
+                server.submit(&txn).unwrap();
             }
         }
         let expected = server.state().dump();
@@ -538,7 +538,7 @@ proptest! {
         // A snapshot taken on the way plus the commits after it is the same document.
         if let Some((seq, bytes)) = saved {
             let mut loaded = Document::from_snapshot(&bytes).map_err(|e| TestCaseError::fail(e.to_string()))?;
-            for commit in server.log_since(seq) {
+            for commit in server.log_since(seq).unwrap() {
                 loaded = match &commit.body {
                     CommitBody::Ops(ops) => loaded.apply_all_at(ops, commit.seq).unwrap(),
                     CommitBody::Purge { horizon } => loaded.purge_before(*horizon).unwrap(),
@@ -555,7 +555,7 @@ fn after(base: &Document, order: &[&[Op]]) -> Document {
     let mut server = Sequencer::new(base.clone(), Arc::new(AllowAll));
     for (index, ops) in order.iter().enumerate() {
         let txn = Txn { actor: ActorId::new(7), id: index as u64, base_seq: 0, ops: Arc::from(*ops) };
-        assert!(matches!(server.submit(&txn).body, CommitBody::Ops(_)), "refused: {ops:?}");
+        assert!(matches!(server.submit(&txn).unwrap().body, CommitBody::Ops(_)), "refused: {ops:?}");
     }
     server.state().clone()
 }
@@ -817,12 +817,12 @@ fn undo_removes_only_the_undoers_own_deletion() {
     for client in [&mut a, &mut b] {
         let op = client.fresh(1);
         let txn = client.session.edit(vec![Op::Delete { op, elems: elems.clone() }]).unwrap();
-        server.submit(&txn);
+        server.submit(&txn).unwrap();
     }
-    server.submit(&a.session.undo().unwrap());
+    server.submit(&a.session.undo().unwrap()).unwrap();
     assert_eq!(text_of(server.state()), ["ad", "efgh"]);
-    b.session.replica_mut().receive(server.log_since(0)).unwrap();
-    server.submit(&b.session.undo().unwrap());
+    b.session.replica_mut().receive(server.log_since(0).unwrap()).unwrap();
+    server.submit(&b.session.undo().unwrap()).unwrap();
     assert_eq!(text_of(server.state()), ["abcd", "efgh"]);
 }
 
@@ -840,10 +840,13 @@ fn undo_of_a_split_is_skipped_when_the_left_block_is_gone() {
     let mut b = Client::new(2, &base);
     let new_id = a.fresh(1);
     server
-        .submit(&a.session.edit(vec![Op::Split { at: Anchor::Elem(ch(22), Side::Before), new_id }]).unwrap());
+        .submit(&a.session.edit(vec![Op::Split { at: Anchor::Elem(ch(22), Side::Before), new_id }]).unwrap())
+        .unwrap();
     let op = b.fresh(1);
-    server.submit(&b.session.edit(vec![Op::Delete { op, elems: node_set(id(P2.0, P2.1)) }]).unwrap());
-    a.session.replica_mut().receive(server.log_since(0)).unwrap();
+    server
+        .submit(&b.session.edit(vec![Op::Delete { op, elems: node_set(id(P2.0, P2.1)) }]).unwrap())
+        .unwrap();
+    a.session.replica_mut().receive(server.log_since(0).unwrap()).unwrap();
     assert_eq!(text_of(a.view()), ["abcd", "gh"]);
     assert!(a.session.undo().is_none(), "the split no longer has its left block to merge into");
     assert_eq!(text_of(a.view()), ["abcd", "gh"]);
@@ -863,10 +866,14 @@ fn undo_of_a_move_is_skipped_when_someone_moved_the_block_again() {
     let mut a = Client::new(1, &base);
     let mut b = Client::new(2, &base);
     let p2 = id(P2.0, P2.1);
-    server.submit(&a.session.edit(vec![Op::Move { node: p2, pos: NodePos::FirstIn(id(0, 0)) }]).unwrap());
-    b.session.replica_mut().receive(server.log_since(0)).unwrap();
-    server.submit(&b.session.edit(vec![Op::Move { node: p2, pos: NodePos::FirstIn(id(0, 3)) }]).unwrap());
-    a.session.replica_mut().receive(server.log_since(0)).unwrap();
+    server
+        .submit(&a.session.edit(vec![Op::Move { node: p2, pos: NodePos::FirstIn(id(0, 0)) }]).unwrap())
+        .unwrap();
+    b.session.replica_mut().receive(server.log_since(0).unwrap()).unwrap();
+    server
+        .submit(&b.session.edit(vec![Op::Move { node: p2, pos: NodePos::FirstIn(id(0, 3)) }]).unwrap())
+        .unwrap();
+    a.session.replica_mut().receive(server.log_since(0).unwrap()).unwrap();
     assert!(a.session.undo().is_none());
     assert_eq!(a.view().parent_of(p2), Some(id(0, 3)));
 }
@@ -970,18 +977,18 @@ fn undo_of_formatting_leaves_a_later_change_by_someone_else() {
         spans: vec![(Anchor::Elem(ch(from), Side::Before), Anchor::Elem(ch(to), Side::After))],
         changes: vec![(key, Some(AttrValue::Int(value)))],
     };
-    server.submit(&a.session.edit(vec![set(10, 13, 1)]).unwrap());
-    b.session.replica_mut().receive(server.log_since(0)).unwrap();
-    server.submit(&b.session.edit(vec![set(12, 13, 2)]).unwrap());
-    a.session.replica_mut().receive(server.log_since(0)).unwrap();
-    server.submit(&a.session.undo().unwrap());
+    server.submit(&a.session.edit(vec![set(10, 13, 1)]).unwrap()).unwrap();
+    b.session.replica_mut().receive(server.log_since(0).unwrap()).unwrap();
+    server.submit(&b.session.edit(vec![set(12, 13, 2)]).unwrap()).unwrap();
+    a.session.replica_mut().receive(server.log_since(0).unwrap()).unwrap();
+    server.submit(&a.session.undo().unwrap()).unwrap();
     let value = |server: &Sequencer, counter: u64| {
         let range = IdRange { actor: ActorId::new(0), start: counter, end: counter + 1 };
         server.state().char_props(range)[0].1.get(key).cloned()
     };
     assert_eq!([value(&server, 10), value(&server, 11)], [None, None]);
     assert_eq!([value(&server, 12), value(&server, 13)], [Some(AttrValue::Int(2)), Some(AttrValue::Int(2))]);
-    server.submit(&a.session.redo().unwrap());
+    server.submit(&a.session.redo().unwrap()).unwrap();
     assert_eq!([value(&server, 10), value(&server, 11)], [Some(AttrValue::Int(1)), Some(AttrValue::Int(1))]);
     assert_eq!([value(&server, 12), value(&server, 13)], [Some(AttrValue::Int(2)), Some(AttrValue::Int(2))]);
 }
@@ -1025,7 +1032,7 @@ fn a_replica_that_differs_from_the_server_finds_out_from_the_hash() {
     let mut honest = Replica::new(ActorId::new(3), base.clone(), 0, Arc::new(AllowAll));
     let mut wrong = Replica::new(ActorId::new(4), drifted, 0, Arc::new(AllowAll));
     let ops: Arc<[Op]> = Arc::from(vec![typed(1, Anchor::Start(id(P2.0, P2.1)), "y")]);
-    let commit = server.submit(&Txn { actor: ActorId::new(2), id: 1, base_seq: 0, ops });
+    let commit = server.submit(&Txn { actor: ActorId::new(2), id: 1, base_seq: 0, ops }).unwrap();
     assert!(commit.state_hash.is_some());
     assert_eq!(honest.receive(std::slice::from_ref(&commit)), Ok(Received::Changed));
     assert_eq!(wrong.receive(&[commit]), Err(ed_engine::ReplicaError::Diverged { seq: 1 }));
@@ -1053,7 +1060,8 @@ fn an_edit_inside_text_that_was_locked_meanwhile_is_refused_and_leaves_the_view(
     let outside = editor.local(vec![typed(2, Anchor::Elem(ch(21), Side::After), "Y")]).unwrap();
     assert_eq!(text_of(editor.view()), ["abXcd", "efYgh"]);
 
-    let commits = [server.submit(&locking), server.submit(&inside), server.submit(&outside)];
+    let commits =
+        [server.submit(&locking).unwrap(), server.submit(&inside).unwrap(), server.submit(&outside).unwrap()];
     assert!(matches!(commits[1].body, CommitBody::Refused { reason: Fail::Denied, op_index: 0 }));
     assert!(matches!(commits[2].body, CommitBody::Ops(_)));
     assert_eq!(editor.receive(&commits), Ok(Received::Changed));
@@ -1171,7 +1179,7 @@ proptest! {
             }
             while let Some(txn) = client.outbox.pop_front() {
                 let before = server.state().clone();
-                let commit = server.submit(&txn);
+                let commit = server.submit(&txn).unwrap();
                 if matches!(commit.body, CommitBody::Ops(_)) {
                     prop_assert_eq!(
                         original(server.state()),
@@ -1243,7 +1251,7 @@ fn a_suggest_only_user_is_held_to_suggesting_by_the_server() {
     let mut send = |server: &mut Sequencer, actor: u64, ops: Vec<Op>| {
         next += 1;
         let txn = Txn { actor: ActorId::new(actor), id: next, base_seq: 0, ops: ops.into() };
-        matches!(server.submit(&txn).body, CommitBody::Ops(_))
+        matches!(server.submit(&txn).unwrap().body, CommitBody::Ops(_))
     };
     let mut chars = IdRangeSet::new();
     chars.insert(IdRange { actor: ActorId::new(0), start: 10, end: 12 });
@@ -1353,7 +1361,7 @@ fn a_suggest_only_user_can_undo_and_redo_their_suggested_edits() {
     }
     assert_eq!(text_of(client.view()), ["abX", "Ycd", "efgh"]);
     for txn in &sent {
-        assert!(matches!(server.submit(txn).body, CommitBody::Ops(_)), "refused: {:?}", txn.ops);
+        assert!(matches!(server.submit(txn).unwrap().body, CommitBody::Ops(_)), "refused: {:?}", txn.ops);
     }
     assert_eq!(text_of(server.state()), ["abX", "Ycd", "efgh"]);
     let reject = Op::Resolve { op: id(2, 1), id: suggestion, accept: false };
@@ -1371,7 +1379,7 @@ fn a_client_that_fell_behind_starts_again_from_a_snapshot_and_keeps_its_work() {
 
     let first = away.fresh(1);
     let sent = away.session.edit(vec![typed_by(first, Anchor::Elem(ch(21), Side::After), "S")]).unwrap();
-    server.submit(&sent);
+    server.submit(&sent).unwrap();
     let unsent_id = away.fresh(1);
     let unsent =
         away.session.edit(vec![typed_by(unsent_id, Anchor::Elem(ch(22), Side::After), "U")]).unwrap();
@@ -1384,7 +1392,7 @@ fn a_client_that_fell_behind_starts_again_from_a_snapshot_and_keeps_its_work() {
     // Meanwhile the first paragraph's text is deleted and purged, so `doomed` names text that is gone.
     let op = busy.fresh(1);
     let delete = busy.session.edit(vec![Op::Delete { op, elems: gone }]).unwrap();
-    server.submit(&delete);
+    server.submit(&delete).unwrap();
     server.purge(server.seq() + 1).unwrap();
 
     let snapshot = Document::from_snapshot(&server.state().snapshot()).unwrap();
@@ -1395,9 +1403,9 @@ fn a_client_that_fell_behind_starts_again_from_a_snapshot_and_keeps_its_work() {
     assert_eq!(queued, [unsent, doomed]);
 
     let from = server.seq();
-    let commits: Vec<Commit> = queued.iter().map(|txn| server.submit(txn)).collect();
+    let commits: Vec<Commit> = queued.iter().map(|txn| server.submit(txn).unwrap()).collect();
     assert!(matches!(commits[1].body, CommitBody::Refused { reason: Fail::Dependency, .. }));
-    assert_eq!(server.log_since(from).len(), 2);
+    assert_eq!(server.log_since(from).unwrap().len(), 2);
     assert_eq!(away.session.replica_mut().receive(&commits), Ok(Received::Unchanged));
     assert_eq!(away.session.replica().pending_len(), 0);
     assert_eq!(text_of(away.view()), ["", "efSgUh"]);
@@ -1425,9 +1433,9 @@ fn undo_leaves_alone_what_someone_else_changed_since() {
     let op = a.fresh(1);
     let kind = a.session.edit(vec![Op::SetKind { op, node: first, kind: KindId(7) }]).unwrap();
     let moved = a.session.edit(vec![Op::Move { node: first, pos: NodePos::After(second) }]).unwrap();
-    server.submit(&kind);
-    server.submit(&moved);
-    b.session.replica_mut().receive(server.log_since(0)).unwrap();
+    server.submit(&kind).unwrap();
+    server.submit(&moved).unwrap();
+    b.session.replica_mut().receive(server.log_since(0).unwrap()).unwrap();
     let op = b.fresh(1);
     let theirs = b
         .session
@@ -1436,8 +1444,8 @@ fn undo_leaves_alone_what_someone_else_changed_since() {
             Op::Move { node: first, pos: NodePos::FirstIn(root) },
         ])
         .unwrap();
-    server.submit(&theirs);
-    a.session.replica_mut().receive(server.log_since(0)).unwrap();
+    server.submit(&theirs).unwrap();
+    a.session.replica_mut().receive(server.log_since(0).unwrap()).unwrap();
     assert_eq!(text_of(a.view()), ["abcd", "efgh"]);
 
     // Neither of A's steps is still what the document shows, so undoing them changes nothing.
@@ -1447,7 +1455,7 @@ fn undo_leaves_alone_what_someone_else_changed_since() {
     assert_eq!(text_of(a.view()), ["abcd", "efgh"]);
 
     // B's own step is still current and is undone in full.
-    server.submit(&b.session.undo().unwrap());
+    server.submit(&b.session.undo().unwrap()).unwrap();
     assert_eq!(server.state().node(first).unwrap().kind(), KindId(7));
     assert_eq!(text_of(server.state()), ["efgh", "abcd"]);
 }
@@ -1468,4 +1476,109 @@ fn a_proposal_withdrawn_directly_comes_back_on_undo() {
     assert_eq!(client.view().suggestion(suggestion).unwrap().proposed, [what]);
     client.session.redo().unwrap();
     assert_eq!(client.view().suggestion(suggestion).unwrap().proposed, []);
+}
+
+#[test]
+fn a_client_behind_a_checkpoint_starts_again_and_keeps_its_work() {
+    let root = id(0, 0);
+    let para = id(0, 1);
+    let doc = Document::new(root, KindId(0));
+    let block =
+        Op::InsertNode { id: para, kind: KindId(1), shape: Shape::Inline, pos: NodePos::FirstIn(root) };
+    let doc = doc.apply(&block).unwrap().0;
+    let mut server = Sequencer::new(doc.clone(), Arc::new(AllowAll));
+    let replica = |actor: u64| Replica::new(ActorId::new(actor), doc.clone(), 0, Arc::new(AllowAll));
+    let (mut online, mut offline) = (Session::new(replica(1), 1), Session::new(replica(2), 1));
+    let typed = |session: &mut Session, text: &str| {
+        let id0 = session.fresh(text.chars().count() as u64).unwrap();
+        let op =
+            Op::InsertText { id0, at: Anchor::Start(para), text: Arc::from(text), props: TextProps::Inherit };
+        session.edit(vec![op]).unwrap()
+    };
+    // The offline user's first transaction reaches the server; its answer never reaches them.
+    let sent = typed(&mut offline, "a");
+    server.submit(&sent).unwrap();
+    let queued = typed(&mut offline, "b");
+    for text in ["x", "y"] {
+        let txn = typed(&mut online, text);
+        server.submit(&txn).unwrap();
+        let log = server.log_since(online.replica().seq()).unwrap().to_vec();
+        online.replica_mut().receive(&log).unwrap();
+    }
+    server.checkpoint().unwrap();
+
+    // Back online: everything they could ask for is gone from the log.
+    assert!(matches!(server.submit(&queued), Err(ed_sync::SubmitError::Stale)));
+    assert!(matches!(server.submit(&sent), Err(ed_sync::SubmitError::Stale)));
+    assert!(server.log_since(offline.replica().seq()).is_none());
+    let acked = server.acked(ActorId::new(2));
+    let dropped = offline.replica_mut().reset(server.state().clone(), server.seq(), acked);
+    assert_eq!(dropped, vec![]);
+    let again: Vec<Txn> = offline.replica().unconfirmed().cloned().collect();
+    assert_eq!(again.len(), 1, "only the transaction the server never saw is sent again");
+    for txn in &again {
+        let resent = Txn { base_seq: server.seq(), ..txn.clone() };
+        let commit = server.submit(&resent).unwrap();
+        offline.replica_mut().receive(&[commit]).unwrap();
+    }
+    let online_log = server.log_since(online.replica().seq()).unwrap().to_vec();
+    online.replica_mut().receive(&online_log).unwrap();
+    assert_eq!(offline.replica().view().visible_hash(), server.state().visible_hash());
+    assert_eq!(online.replica().view().visible_hash(), server.state().visible_hash());
+    assert_eq!(server.state().text(para).unwrap().chars().count(), 4);
+}
+
+#[test]
+fn going_back_to_a_version_is_one_step_that_can_be_undone() {
+    let root = id(0, 0);
+    let para = id(0, 1);
+    let block =
+        Op::InsertNode { id: para, kind: KindId(1), shape: Shape::Inline, pos: NodePos::FirstIn(root) };
+    let doc = Document::new(root, KindId(0)).apply(&block).unwrap().0;
+    let mut server = Sequencer::new(doc.clone(), Arc::new(AllowAll));
+    let mut session = Session::new(Replica::new(ActorId::new(1), doc, 0, Arc::new(AllowAll)), 1);
+    let send = |session: &mut Session, server: &mut Sequencer, txn: Txn| {
+        let commit = server.submit(&txn).unwrap();
+        session.replica_mut().receive(&[commit]).unwrap();
+    };
+    let typed = |session: &mut Session, at: Anchor, text: &str| {
+        let id0 = session.fresh(text.chars().count() as u64).unwrap();
+        let op = Op::InsertText { id0, at, text: Arc::from(text), props: TextProps::Inherit };
+        (id0, session.edit(vec![op]).unwrap())
+    };
+    let (first, txn) = typed(&mut session, Anchor::Start(para), "the agreed text");
+    send(&mut session, &mut server, txn);
+    let version = server.save_version(Some("agreed"), 1).unwrap().unwrap();
+    let agreed = session.replica().view().visible_hash();
+    assert_eq!(version.visible_hash, agreed);
+
+    // Later edits: more text, a deletion, a new paragraph by a split.
+    let (_, txn) = typed(&mut session, Anchor::Elem(first, Side::Before), "NOT ");
+    send(&mut session, &mut server, txn);
+    let op = session.fresh(1).unwrap();
+    let mut elems = IdRangeSet::new();
+    elems.insert(IdRange { actor: ActorId::new(1), start: first.counter(), end: first.counter() + 4 });
+    let txn = session.edit(vec![Op::Delete { op, elems }]).unwrap();
+    send(&mut session, &mut server, txn);
+    let new_id = session.fresh(1).unwrap();
+    let at = Anchor::Elem(first.offset(8).unwrap(), Side::Before);
+    let txn = session.edit(vec![Op::Split { at, new_id }]).unwrap();
+    send(&mut session, &mut server, txn);
+    let edited = session.replica().view().visible_hash();
+    assert_ne!(edited, agreed);
+
+    // Going back reads exactly as the version did, under the same ids, and the server agrees.
+    let old = server.version(version.seq).unwrap().unwrap();
+    let txn = session.restore(&old).unwrap();
+    send(&mut session, &mut server, txn);
+    assert_eq!(session.replica().view().text(para).unwrap(), "the agreed text");
+    assert_eq!(server.state().visible_hash(), agreed);
+    assert!(session.restore(&old).is_none(), "nothing is left to restore");
+    // One undo takes the whole restore back; one redo applies it again.
+    let txn = session.undo().unwrap();
+    send(&mut session, &mut server, txn);
+    assert_eq!(server.state().visible_hash(), edited);
+    let txn = session.redo().unwrap();
+    send(&mut session, &mut server, txn);
+    assert_eq!(server.state().visible_hash(), agreed);
 }

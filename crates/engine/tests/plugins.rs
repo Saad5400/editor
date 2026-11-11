@@ -168,14 +168,14 @@ impl World {
     /// Send one editor's queued work and bring it up to date.
     fn sync(&mut self, at: usize) {
         for txn in std::mem::take(&mut self.queues[at]) {
-            self.server.submit(&txn);
+            self.server.submit(&txn).unwrap();
             // Whatever order transactions arrive in, the server's document keeps every rule.
             if self.repairs {
                 assert_eq!(self.problems(self.server.state()), vec![], "after {:?}", txn.ops);
             }
         }
         let seq = self.editors[at].session().replica().seq();
-        let log = self.server.log_since(seq).to_vec();
+        let log = self.server.log_since(seq).unwrap().to_vec();
         self.editors[at].receive(&log).unwrap();
         self.check(at);
     }
@@ -595,7 +595,7 @@ fn a_kind_from_a_missing_plugin_is_left_alone() {
     let Ran::Sent(txn) = editor.run(&n.type_text, &Args::new().with("text", text("!"))).unwrap() else {
         panic!("typing did nothing");
     };
-    world.server.submit(&txn);
+    world.server.submit(&txn).unwrap();
     let block = text_blocks(world.server.state())[0];
     assert_eq!(world.server.state().text(block).unwrap(), "kept!");
     let holder = world.server.state().parent_of(block).unwrap();

@@ -161,6 +161,26 @@ impl Session {
         self.edit(vec![Op::Resolve { op, id, accept }]).ok()
     }
 
+    /// Go back to an earlier version of this document, as one undo step: everything is put back to read as
+    /// `old` did. `None` when it already does, or the edit is not allowed.
+    pub fn restore(&mut self, old: &Document) -> Option<Txn> {
+        let actor = self.replica.actor();
+        let mut counter = self.counter;
+        let mut fresh = |n: u64| {
+            let first = ElemId::new(actor, counter).ok()?;
+            first.offset(n.checked_sub(1)?).ok()?;
+            counter = counter.checked_add(n)?;
+            Some(first)
+        };
+        let ops = self.replica.view().restore_ops(old, &mut fresh)?;
+        if ops.is_empty() {
+            return None;
+        }
+        let txn = self.edit(ops).ok()?;
+        self.counter = self.counter.max(counter);
+        Some(txn)
+    }
+
     /// Undo the latest step that still applies. `None` when there was nothing to send.
     pub fn undo(&mut self) -> Option<Txn> {
         let entry = self.undo.pop()?;

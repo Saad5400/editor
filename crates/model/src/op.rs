@@ -661,7 +661,13 @@ impl Document {
             return Err(Fail::Invalid);
         }
         let now = self.now;
-        let change = |set: &DelSet| if deleted { set.with(op, now) } else { set.without(op) };
+        // Deleting what this operation already deleted, or restoring what it never deleted, changes nothing.
+        let touched = core::cell::Cell::new(false);
+        let change = |set: &DelSet| {
+            let next = if deleted { set.with(op, now) } else { set.without(op) };
+            touched.set(touched.get() || next != *set);
+            next
+        };
         let change_run = |run: &TextRun| run.with_del(change(&run.del));
         for range in elems.iter() {
             self.mark_chars(range, &mut |run| change_run(run))?;
@@ -703,7 +709,7 @@ impl Document {
             let body = Body::Grid(grid.with_regions(grid.regions.insert(id, changed)));
             self.replace(holder, Node { body, ..(*node).clone() })?;
         }
-        Ok(Outcome::Applied)
+        Ok(if touched.get() { Outcome::Applied } else { Outcome::NoOp })
     }
 
     fn is_line_or_region(&self, id: ElemId) -> bool {
