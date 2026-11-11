@@ -28,6 +28,17 @@ Invariants of §4 that hold under test today: 1, 2, 3, 5 (through the reference 
 18, 19, 20, 21, 22, 23, 24, 25 (two cases), 26, 28, 29 (insertion, deletion, split, join), 30, 31, 32, 33 (in the corrected form
 below), 34, and 7 on one platform.
 
+## Still missing from the core
+
+`Exec` (server-side commands), `MoveLine`, line attributes, stories and parts, the derived change set for
+layout, the per-character index of suggestions, node locks and the other capabilities (`comment_only`,
+`fill_only`, `text_only`), folded hashing for table cells, undo of purged content, undo as a plugin through
+the command pipeline, `cargo deny`, tests on 32-bit and inside wasm, mutation testing in CI.
+
+Inline atoms (an image or a variable inside a line) need no new model part: one object-replacement
+character carrying non-inheriting properties is addressable, deletable, lockable and suggestable like any
+other character (`an_object_inside_a_line_is_one_character_with_a_property`).
+
 ## Known costs
 
 - A command through the plugin layer applies its operations three times: in the builder, in the undo

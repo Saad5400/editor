@@ -550,6 +550,15 @@ impl Work<'_> {
 }
 
 impl Document {
+    /// A node together with every node and character inside it that is not deleted: what to delete so that
+    /// nothing of it comes back when someone splits or moves a part of it at the same time. Table cells
+    /// themselves cannot be deleted and are left out; what they hold is included.
+    pub fn with_everything_inside(&self, id: NodeId) -> Option<IdRangeSet> {
+        let mut found = IdRangeSet::new();
+        live_inside(&self.node(id)?, true, &mut found);
+        Some(found)
+    }
+
     /// The operations that make this document read as `old` did: the same nodes in the same order with the
     /// same kinds and attributes, the same text with the same properties, the same rows, columns and merged
     /// cells, the same ranges. Whatever still exists is brought back under its own id, so comments and

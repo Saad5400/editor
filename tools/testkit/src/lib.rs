@@ -50,6 +50,8 @@ pub struct Names {
     pub drop_block: Name,
     pub add_table: Name,
     pub add_note: Name,
+    pub atom: Name,
+    pub add_atom: Name,
 }
 
 struct Draw(u64);
@@ -113,6 +115,8 @@ impl Names {
             drop_block: next(),
             add_table: next(),
             add_note: next(),
+            atom: next(),
+            add_atom: next(),
         }
     }
 }
@@ -426,6 +430,19 @@ fn marks(names: &Names) -> Arc<dyn Plugin> {
             }
             Ok(())
         });
+        // An object inside a line: one placeholder character whose property says what it is. Text typed
+        // next to it does not take the property.
+        let atom = r.prop(spec(&n.atom, ValueType::Str, false, Scope::Everywhere))?;
+        r.command(&n.add_atom, move |tx, args| {
+            let Some((node, at)) = tx.head() else {
+                return Ok(Applied::NotApplicable);
+            };
+            let what = AttrValue::Str(Arc::from(args.str("what")?));
+            let props = ed_model::Props::default().with(&[(atom, Some(what))]);
+            tx.insert_text(node, at, "\u{FFFC}", TextProps::Set(props))?;
+            tx.place_caret(node, at.saturating_add(1))?;
+            Ok(Applied::Yes)
+        })?;
         r.command(&n.mark, move |tx, _| {
             let Some((node, from, to)) = tx.span().filter(|(_, from, to)| to > from) else {
                 return Ok(Applied::NotApplicable);

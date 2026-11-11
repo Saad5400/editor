@@ -5,7 +5,7 @@ use core::fmt;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use ed_base::{ActorId, ElemId, IdRange, IdRangeSet};
+use ed_base::{ActorId, ElemId, IdRangeSet};
 use ed_model::{
     Anchor, AttrKey, AttrValue, Body, Document, Fail, KindId, Node, NodeId, NodePos, Op, Outcome, PropChange,
     Side, SuggestionId, TextProps,
@@ -478,35 +478,7 @@ impl<'a> Tx<'a> {
     /// Delete a node together with every node and character inside it, so that nothing of it comes back
     /// when someone else splits or moves a part of it at the same time.
     pub fn delete_node(&mut self, id: NodeId) -> Result<Outcome, CommandError> {
-        let mut elems = IdRangeSet::new();
-        let mut stack: Vec<(Arc<Node>, bool)> = vec![(self.doc.node(id).ok_or(Fail::Dependency)?, true)];
-        while let Some((node, deletable)) = stack.pop() {
-            if !node.is_live() {
-                continue;
-            }
-            if deletable {
-                elems.insert_id(node.id());
-            }
-            match node.body() {
-                Body::Leaf => {}
-                Body::Blocks(children) => {
-                    stack.extend(children.iter().map(|child| (Arc::clone(child.node()), true)));
-                }
-                Body::Inline(runs) => {
-                    for run in runs.iter().filter(|run| run.is_live()) {
-                        let end = run.start().saturating_add(run.len());
-                        elems.insert(IdRange { actor: run.actor(), start: run.start(), end });
-                    }
-                }
-                Body::Grid(grid) => {
-                    for row in grid.rows() {
-                        for col in grid.cols() {
-                            stack.extend(grid.cell(row.id(), col.id()).map(|cell| (Arc::clone(cell), false)));
-                        }
-                    }
-                }
-            }
-        }
+        let elems = self.doc.with_everything_inside(id).ok_or(Fail::Dependency)?;
         if elems.is_empty() {
             return Ok(Outcome::NoOp);
         }

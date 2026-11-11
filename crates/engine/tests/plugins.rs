@@ -849,3 +849,31 @@ fn typing_follows_the_caret_and_stays_before_a_concurrent_break() {
     assert_eq!(results[0], ["abX", "Ycd"]);
     assert_eq!(results[0], results[1], "the result depends on who arrived first");
 }
+
+#[test]
+fn an_object_inside_a_line_is_one_character_with_a_property() {
+    let mut world = World::new(43, 1);
+    let n = world.names.clone();
+    let atom = ed_api::prop_key(&n.atom, false);
+    world.caret(0, 0, 0);
+    world.type_text(0, "ab").unwrap();
+    world.caret(0, 0, 1);
+    world.run(0, &n.add_atom, &Args::new().with("what", text("signature"))).unwrap();
+    world.type_text(0, "c").unwrap();
+    let block = text_blocks(world.editors[0].view())[0];
+    let props_at = |world: &World, offset: u64| {
+        let view = world.editors[0].view();
+        let ids = view.ids_between(block, offset, offset + 1).unwrap();
+        view.char_props(ids.iter().next().unwrap())[0].1.clone()
+    };
+    assert_eq!(world.editors[0].view().text(block).unwrap(), "a\u{FFFC}cb");
+    assert_eq!(props_at(&world, 1).get(atom), Some(&text("signature")));
+    assert_eq!(props_at(&world, 2).get(atom), None, "text typed after the object took its property");
+    // It is deleted, and comes back with what it is, like any character.
+    world.caret(0, 0, 2);
+    world.run(0, &n.erase, &Args::new()).unwrap();
+    assert_eq!(world.editors[0].view().text(block).unwrap(), "acb");
+    world.undo(0);
+    assert_eq!(props_at(&world, 1).get(atom), Some(&text("signature")));
+    world.settle();
+}
