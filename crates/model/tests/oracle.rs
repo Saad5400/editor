@@ -1434,6 +1434,9 @@ proptest! {
         purged.check().map_err(TestCaseError::fail)?;
         prop_assert_eq!(seen(&purged), seen(&doc));
         prop_assert_eq!(purged.visible_hash(), doc.visible_hash());
+        let reloaded = Document::from_snapshot(&purged.snapshot()).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        prop_assert_eq!(reloaded.dump(), purged.dump(), "a snapshot of a purged document lost something");
+        prop_assert_eq!(reloaded.state_hash(), purged.state_hash());
         prop_assert_eq!((purged.state_hash(), purged.visible_hash()), purged.hashes_from_scratch());
         prop_assert_eq!(shown_ranges(&purged), shown_ranges(&doc), "a visible range moved or was lost");
         let after: BTreeMap<Id, _> = range_places(&purged).into_iter().map(|place| (place.0, place)).collect();
@@ -1843,4 +1846,43 @@ proptest! {
             }
         }
     }
+}
+
+#[test]
+fn every_kind_of_value_survives_the_wire() {
+    let values = [
+        AttrValue::Null,
+        AttrValue::Bool(true),
+        AttrValue::Bool(false),
+        AttrValue::Int(0),
+        AttrValue::Int(-1),
+        AttrValue::Int(1),
+        AttrValue::Int(-64),
+        AttrValue::Int(64),
+        AttrValue::Int(i64::MIN),
+        AttrValue::Int(i64::MAX),
+        AttrValue::Str(Arc::from("")),
+        AttrValue::Str(Arc::from("بند ١ — clause 😀")),
+    ];
+    for value in values {
+        let op =
+            Op::SetAttr { op: id(1, 1), node: id(0, 0), key: AttrKey(u32::MAX), value: Some(value.clone()) };
+        let bytes = op.encode();
+        assert_eq!(Op::decode(&bytes), Ok(op.clone()), "{value:?}");
+        let mut longer = bytes.clone();
+        longer.push(0);
+        assert!(Op::decode(&longer).is_err(), "bytes after the end were accepted");
+        let txn = Txn { actor: ActorId::new(u64::MAX), id: u64::MAX, base_seq: 0, ops: vec![op].into() };
+        let mut longer = txn.encode();
+        assert_eq!(Txn::decode(&longer), Ok(txn));
+        longer.push(7);
+        assert!(Txn::decode(&longer).is_err());
+    }
+    let doc = table().0;
+    let mut bytes = doc.snapshot();
+    assert_eq!(Document::from_snapshot(&bytes).unwrap().dump(), doc.dump());
+    assert_eq!(cells_text(&Document::from_snapshot(&bytes).unwrap(), id(0, 2)), cells_text(&doc, id(0, 2)));
+    bytes.push(0);
+    assert!(Document::from_snapshot(&bytes).is_err());
+    assert_eq!(Op::decode(&[9, 0]), Err(ed_model::DecodeError::Version));
 }
