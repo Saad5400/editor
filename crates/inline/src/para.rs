@@ -328,7 +328,7 @@ impl Para {
             }
         }
         // Glyphs that follow one another in one font and one look make one item.
-        let mut run: Option<(usize, usize, Vec<GlyphAt>)> = None;
+        let mut run: Option<Run> = None;
         for seen in &row.line.seen {
             let Some(cluster) = self.shaped.clusters.get(seen.cluster) else { continue };
             let paint = self.paint_at(cluster.start);
@@ -347,17 +347,22 @@ impl Para {
                 list.push(Item::Image { src: Arc::clone(src), rect });
                 continue;
             }
-            if run.as_ref().is_none_or(|(item, look, _)| (*item, *look) != (cluster.item, paint)) {
+            if run.as_ref().is_none_or(|run| (run.item, run.paint) != (cluster.item, paint)) {
                 self.flush(run.take(), x, baseline, list);
-                run = Some((cluster.item, paint, Vec::new()));
+                run = Some(Run { item: cluster.item, paint, glyphs: Vec::new(), ranges: Vec::new() });
             }
+            let range = (
+                u32::try_from(cluster.start).unwrap_or(u32::MAX),
+                u32::try_from(cluster.end).unwrap_or(u32::MAX),
+            );
             let glyphs =
                 self.shaped.items.get(cluster.item).and_then(|item| item.glyphs.get(cluster.glyphs.clone()));
             let mut pen = seen.x;
             for glyph in glyphs.unwrap_or(&[]) {
-                if let Some((_, _, placed)) = &mut run {
+                if let Some(run) = &mut run {
                     let at = Au(pen.0.saturating_add(glyph.dx.0));
-                    placed.push(GlyphAt { id: glyph.id, x: at, y: Au(glyph.dy.0.saturating_neg()) });
+                    run.glyphs.push(GlyphAt { id: glyph.id, x: at, y: Au(glyph.dy.0.saturating_neg()) });
+                    run.ranges.push(range);
                 }
                 pen = pen.plus(glyph.advance);
             }
@@ -384,24 +389,34 @@ impl Para {
         }
     }
 
-    fn flush(&self, run: Option<(usize, usize, Vec<GlyphAt>)>, x: Au, y: Au, list: &mut List) {
-        let Some((item, paint, glyphs)) = run.filter(|(_, _, glyphs)| !glyphs.is_empty()) else {
+    fn flush(&self, run: Option<Run>, x: Au, y: Au, list: &mut List) {
+        let Some(run) = run.filter(|run| !run.glyphs.is_empty()) else {
             return;
         };
-        let (Some(item), Some(paint)) = (self.shaped.items.get(item), self.paints.get(paint)) else {
+        let (Some(item), Some(paint)) = (self.shaped.items.get(run.item), self.paints.get(run.paint)) else {
             return;
         };
         if let Some(font) = &item.font {
-            list.push(Item::Glyphs {
+            let glyphs = Item::Glyphs {
                 font: font.digest(),
                 size: item.size,
                 color: paint.color,
                 x,
                 y,
-                glyphs,
-            });
+                glyphs: run.glyphs,
+            };
+            list.push_run(glyphs, &self.text, run.ranges);
         }
     }
+}
+
+/// Glyphs that follow one another on a line in one font and one look.
+struct Run {
+    item: usize,
+    paint: usize,
+    glyphs: Vec<GlyphAt>,
+    /// For each glyph, the bytes of the text its cluster stands for.
+    ranges: Vec<(u32, u32)>,
 }
 
 /// What the layout keeps for a node at a width.

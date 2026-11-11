@@ -1489,7 +1489,10 @@ fn the_drawing_of_a_fixed_document_is_fixed() {
     let drawn = world.drawn();
     let digests: Vec<String> = drawn.iter().map(|list| format!("{:032x}", list.digest())).collect();
     for list in &drawn {
-        assert_eq!(ed_display::decode(&ed_display::encode(list)).as_ref(), Some(list));
+        // The bytes hold what is drawn; the text the glyphs stand for stays behind.
+        let back = ed_display::decode(&ed_display::encode(list)).unwrap();
+        assert_eq!((&back.items, back.texts.len()), (&list.items, 0));
+        assert_ne!(list.texts.len(), 0);
     }
     assert_eq!(digests, ["f1a5bd227850fd01507f0c357f48190d", "46b45fdcb15de52efe93d746ef38daae"]);
 }
@@ -3588,7 +3591,7 @@ fn every_page_has_its_line_at_the_head_and_the_foot_with_its_number() {
         // After the page's own content come the two lines, each one run of letters.
         let content = before.items.len();
         assert_eq!(shown.items[..content], before.items[..]);
-        let runs = glyph_runs(&List { items: shown.items[content..].to_vec() });
+        let runs = glyph_runs(&List { items: shown.items[content..].to_vec(), texts: Vec::new() });
         assert_eq!(runs.iter().map(|run| (run.1, run.3)).collect::<Vec<_>>(), [(pt(10), 9), (pt(10), 11)]);
         // The first at the start margin, the second ending at the end margin; each in the middle of
         // its margin, up and down.
@@ -3643,4 +3646,64 @@ fn every_page_has_its_line_at_the_head_and_the_foot_with_its_number() {
         assert_eq!(bad, Err(CommandError::BadArg(Arc::from(name))), "{text:?} {align}");
     }
     assert!(world.try_run(document::SET_HEADER, &Args::new().with("text", int(3))).is_err());
+}
+
+#[test]
+fn pages_are_written_as_a_pdf_file_or_the_reason_is_said() {
+    let mut world = World::new(sheet(260, 20 + 6 * 16));
+    world.write(&[LATIN, ARABIC, MIXED]);
+    world.picture(0, 3, 30, 20);
+    world.run(document::SET_FOOTER, &Args::new().with("text", word("{page} / {pages}")));
+    world.settle();
+    let count = world.pages.pages().len();
+    let lists: Vec<List> = (0..count).map(|page| world.pages.show(page).unwrap()).collect();
+    let (latin, arabic) = files();
+    let bytes =
+        |name: &str| std::fs::read(format!("{}/../../fixtures/{name}", env!("CARGO_MANIFEST_DIR"))).ok();
+    let font = |digest: u128| {
+        let name = if digest == latin.digest() {
+            "fonts/CrimsonText-Regular.ttf"
+        } else {
+            "fonts/Amiri-Regular.ttf"
+        };
+        (digest == latin.digest() || digest == arabic.digest()).then(|| bytes(name)).flatten()
+    };
+    let picture = |src: &str| src.strip_prefix("/fixtures/").and_then(bytes);
+    let sources = ed_pdf::Sources { font: &font, image: &picture };
+    let (width, height) = (pt(260), pt(20 + 6 * 16));
+    let file = ed_pdf::export(&lists, width, height, &sources).unwrap();
+    assert!(file.starts_with(b"%PDF-") && file.len() > 5000, "{} bytes", file.len());
+    assert_eq!(
+        ed_pdf::export(&lists, width, height, &sources).unwrap(),
+        file,
+        "the same pages, the same file"
+    );
+    // More pages, a larger file; no pages, still a file.
+    let fewer = ed_pdf::export(&lists[..1], width, height, &sources).unwrap();
+    assert!(fewer.len() < file.len());
+    assert!(ed_pdf::export(&[], width, height, &sources).unwrap().starts_with(b"%PDF-"));
+    // A picture that is not at hand, or is no picture, is left out; a font that is not at hand is said.
+    let none = |_: &str| None;
+    let without =
+        ed_pdf::export(&lists, width, height, &ed_pdf::Sources { font: &font, image: &none }).unwrap();
+    assert!(without.len() < file.len());
+    let junk = |_: &str| Some(vec![1, 2, 3, 4, 5]);
+    let same = ed_pdf::export(&lists, width, height, &ed_pdf::Sources { font: &font, image: &junk }).unwrap();
+    assert_eq!(same, without);
+    let only_latin = |digest: u128| font(digest).filter(|_| digest == latin.digest());
+    let missing =
+        ed_pdf::export(&lists, width, height, &ed_pdf::Sources { font: &only_latin, image: &picture });
+    assert_eq!(missing, Err(ed_pdf::ExportError::Font(arabic.digest())));
+    let broken = |_: u128| Some(vec![0u8; 16]);
+    let no_font = ed_pdf::export(&lists, width, height, &ed_pdf::Sources { font: &broken, image: &picture });
+    assert!(matches!(no_font, Err(ed_pdf::ExportError::Font(_))));
+    assert_eq!(ed_pdf::export(&lists, Au::ZERO, height, &sources), Err(ed_pdf::ExportError::Sheet));
+    // Each run of letters carries the text it stands for, glyph by glyph.
+    let run = &lists[0].texts[0];
+    let Item::Glyphs { glyphs, .. } = &lists[0].items[run.item] else { panic!("a run of glyphs") };
+    assert_eq!(run.ranges.len(), glyphs.len());
+    assert_eq!(&run.text[run.ranges[0].0 as usize..run.ranges[0].1 as usize], "T");
+    assert_eq!(lists[0].text_of(run.item), Some(run));
+    let picture_item = lists[0].items.iter().position(|item| matches!(item, Item::Image { .. })).unwrap();
+    assert_eq!(lists[0].text_of(picture_item), None);
 }

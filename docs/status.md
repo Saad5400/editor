@@ -48,7 +48,7 @@ versions, to the page limit and to the removal of two checks that could not fail
 
 | Part of study file 03 | State | Proved by |
 | --- | --- | --- |
-| §3.2 the stack | pinned: `harfrust` 0.15.0, `unicode-bidi` 0.3.18, `icu_segmenter` 2.4.0. Outlines are read through the font reader `harfrust` brings (`Font::outline`), so `skrifa` is not needed. Not yet: `krilla` (PDF), `hypher` | a digest of a fixed text's glyphs and line ends |
+| §3.2 the stack | pinned: `harfrust` 0.15.0, `unicode-bidi` 0.3.18, `icu_segmenter` 2.4.0. Outlines are read through the font reader `harfrust` brings (`Font::outline`), so `skrifa` is not needed. `krilla` 0.8.2 writes PDF files (ADR 0012). Not yet: `hypher` | a digest of a fixed text's glyphs and line ends |
 | §3.3.1 paragraph preparation and the cluster table | built (ADR 0004): direction, script and font runs with fallback, shaping with context across cuts, clusters with break, space, unsafe-to-break and tatweel-safe marks. Objects in a line are built (ADR 0010). Missing: digit substitution, language tags, reshaping only the dirty part | `crates/text/tests/text.rs`, 40,000 random texts per property |
 | §3.3.2 resumable line breaking | built: greedy, per-line room, hanging white space, forced breaks, fixed tab stops, cutting a long word. Missing: hyphenation, shrink, reshaping at a cut, tab stops from the paragraph | `lines_take_all_that_fits` |
 | §3.3.3 justification and kashida | justification by widening spaces is built (ADR 0005, decision 15). Kashida is not; the shaper's tatweel-safe mark is kept per cluster | two tests in `products/clm/tests/pages.rs` |
@@ -74,6 +74,7 @@ cluster one unit wide.
 | Tables (ADR 0009) | built: `plugins/table` over the core's grids: equal columns, rows split over pages cell by cell, ruled; rows and columns added and taken away; the tab key from cell to cell (`tab`, `back-tab` in the editing plugin). Missing: column widths, merged cells, repeated header rows | five tests in `products/clm/tests/pages.rs`, the random test, two checks in the browser |
 | Pictures (ADR 0010) | built: `plugins/image`: a picture is one character with three properties; objects in the text engine (`Style::object`); `Item::Image` in the display list, fetched and drawn by the shell. Missing: pictures beside the text, picking and resizing by the mouse, uploading | five tests in `products/clm/tests/pages.rs`, the random test, two checks in the browser |
 | Lines on every page (ADR 0011) | built: one line at the head and one at the foot of every page, with the page's number and the number of pages, kept by the document plugin and drawn through `Registrar::furniture`. Missing: heads and feet that are documents of their own, a different first page | one test in `products/clm/tests/pages.rs`, one through the bridge, two checks in the browser |
+| PDF (ADR 0012) | built: `ed-pdf` writes pages as a PDF file from their display lists, with the text of every run so that it can be copied and searched; pictures and fonts are handed to it. Missing: links, an outline, tags (PDF/UA, PDF/A), the best order of text for every reader, a service for CLM | one test in `products/clm/tests/pages.rs`; `cargo xtask pdf-test`, 22 checks with tools from outside |
 | First real plugins (study 06 §3.1) | built: `plugins/paragraph` (the node and the settings of any block of text), `plugins/document` (the root), `plugins/marks` (bold, italic, underline, strike, font, size, colour), `plugins/editing` (typing, line break, erasing both ways, new block, text picked across blocks), named as a set in `products/clm`. Each depends on `ed-api` only. Missing: every other plugin; the tests still bring their own way to put a caret by block number | `the_set_of_plugins_builds`, `commands_refuse_what_they_cannot_mean`, the `LAYERS` check |
 
 Planted bugs (`tools/mutants/pages_real.py`, 58): all caught. The first round caught 46 of 54; the eight
@@ -157,6 +158,10 @@ changes an erasure takes).
 
 Planted bugs in the lines on every page (`tools/mutants/furniture.py`, 20): all caught. The first round
 caught 19; one led to a sharper check.
+
+Planted bugs in the PDF exporter (`tools/mutants/pdf.py`, 18): all caught. The first round caught 12 of
+20; six led to sharper checks of the page as a picture (colours, the place of the picture, the left
+margin, the size of the title), and two changed nothing in the file and were dropped from the list.
 
 Measured in Chromium on this machine, 3,000 paragraphs on 273 pages, at two device pixels per pixel: a
 typed letter with the page drawn again takes about 3 ms; the first one after a jump to another part of

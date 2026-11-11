@@ -31,6 +31,7 @@ compiled-in plugin crate. It will replace the Tiptap editor in CLM.
 | `crates/base` | `ed-base` | ids, id-range sets, order keys, the content hash, whole-number lengths |
 | `crates/model` | `ed-model` | persistent sequence and map, document tree with grids, element index, ranges, operations, transactions, undo records, suggestions, roles and locks, hashes, byte format, restore and redline between versions |
 | `crates/display` | `ed-display` | the display list: what one page draws, its digest and its bytes for the shell |
+| `crates/pdf` | `ed-pdf` | pages as a PDF file, from their display lists; the only crate that uses `krilla` |
 | `crates/layout` | `ed-layout` | the layout a plugin provides (prepare, fragment), tokens and fragments, the flow that chooses where a page ends, the paginator that keeps pages right after edits, resources (fonts and the like), painting a page into a display list |
 | `crates/text` | `ed-text` | fonts by digest, shaping a paragraph into clusters, line breaking, the order a line is seen in, caret place and click, glyph outlines |
 | `crates/inline` | `ed-inline` | a node of text laid out in lines: looks and settings as plugins say them, fonts by family, lines on pages, their drawing |
@@ -43,7 +44,7 @@ compiled-in plugin crate. It will replace the Tiptap editor in CLM.
 | `products/clm/wasm-editor` | `ed-clm-wasm` | the contract editor built for the browser: one line, the only crate that may use `wasm-bindgen` |
 | `shell` | — | the browser side, plain JavaScript modules: `wire.js` (requests, replies, lists), `editor.js` (pages on canvases, keys, mouse, clipboard), `index.html` (a page to try it on); `shell/pkg` is build output |
 | `tools/testkit` | `ed-testkit` | toy plugins whose every name comes from a seed |
-| `tools/xtask` | `xtask` | `arch-check`, `ci`, `wasm-test` (every test again inside 32-bit wasm under Node; `tools/wasi/run.mjs`), `web` (build the editor for the browser into `shell/pkg`), `web-test` (drive it in a real browser; `tools/web/test.py`, needs `uv` and a Chromium that Playwright downloaded) |
+| `tools/xtask` | `xtask` | `arch-check`, `ci`, `wasm-test` (every test again inside 32-bit wasm under Node; `tools/wasi/run.mjs`), `web` (build the editor for the browser into `shell/pkg`), `web-test` (drive it in a real browser; `tools/web/test.py`, needs `uv` and a Chromium that Playwright downloaded), `pdf-test` (write the contract example as a PDF and read it back with `qpdf`, `pdftotext`, `pdftoppm`; `tools/pdf/test.py`) |
 | `fixtures/fonts` | — | two openly licensed fonts the text tests and their digest are tied to |
 
 ## Status

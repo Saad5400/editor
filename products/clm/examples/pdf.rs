@@ -1,0 +1,115 @@
+//! Write a small contract as a PDF file: `cargo run -p ed-product-clm --example pdf -- out.pdf`.
+//! What the file holds is checked by `cargo xtask pdf-test`.
+#![allow(clippy::unwrap_used, clippy::print_stdout, reason = "a tool run by hand and by the PDF check")]
+
+use std::sync::Arc;
+
+use ed_api::inline::Fonts;
+use ed_api::{Args, Name, Registry};
+use ed_base::{ActorId, Au};
+use ed_engine::{Editor, Replica, View};
+use ed_layout::{Geometry, Paginator, Policy, Resources};
+use ed_model::{AllowAll, AttrValue};
+use ed_pdf::{Sources, export};
+use ed_product_clm::{blank, document, editing, heading, image, list, marks, paragraph, plugins, table};
+use ed_text::Font;
+
+fn file(path: &str) -> Vec<u8> {
+    std::fs::read(format!("{}/../../fixtures/{path}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+}
+
+fn word(text: &str) -> AttrValue {
+    AttrValue::Str(Arc::from(text))
+}
+
+fn main() {
+    let out = std::env::args().nth(1).unwrap_or_else(|| "contract.pdf".to_owned());
+    let registry = Arc::new(Registry::build(&plugins()).unwrap());
+    let replica = Replica::new(ActorId::new(7), blank().unwrap(), 0, Arc::new(AllowAll));
+    let inch = Au::points(72);
+    let a4 = Geometry {
+        width: Au::points(595),
+        height: Au::points(842),
+        top: inch,
+        bottom: inch,
+        start: inch,
+        end: inch,
+        rtl: false,
+    };
+    let mut pages = Paginator::new(Arc::clone(registry.layouts()), Policy::default(), a4);
+    let files =
+        [("crimson", file("fonts/CrimsonText-Regular.ttf")), ("amiri", file("fonts/Amiri-Regular.ttf"))];
+    let mut fonts = Fonts::new();
+    let mut by_digest = Vec::new();
+    for (family, bytes) in &files {
+        let font = Font::new(bytes.clone()).unwrap();
+        by_digest.push((font.digest(), bytes.clone()));
+        fonts.add(family, false, false, font);
+        fonts.fall_back_to(family);
+    }
+    pages.set_resources(Resources::new().with(Arc::new(fonts)));
+    let mut view = View::new(Editor::new(Arc::clone(&registry), replica, 1), pages);
+    view.press(ed_engine::Motion::DocStart, false);
+    let mut run = |name: &str, args: Args| {
+        view.run(&Name::new(name), &args).unwrap();
+    };
+    let typed = |text: &str| Args::new().with("text", word(text));
+    let none = Args::new;
+    run(document::SET_PAGE, Args::new().with(document::PAGE_DIRECTION, word("rtl")));
+    run(
+        document::SET_FOOTER,
+        Args::new().with("text", word("صفحة {page} من {pages}")).with("align", word("center")),
+    );
+    run(heading::SET_HEADING, Args::new().with("level", AttrValue::Int(1)));
+    run(paragraph::SET_ALIGN, Args::new().with("value", word("center")));
+    run(editing::INSERT_TEXT, typed("عقد تقديم خدمات"));
+    run(editing::SPLIT_BLOCK, none());
+    run(paragraph::SET_ALIGN, Args::new().with("value", word("justify")));
+    let clause = "يلتزم الطرف الثاني (Second Party) بسداد مبلغ 12,500 ريال خلال 30 يوماً من تاريخ الفاتورة دون تأخير، \
+                  ويتفق الطرفان على أن مدة هذا العقد اثنا عشر شهراً تبدأ من تاريخ النفاذ.";
+    for _ in 0..3 {
+        run(editing::INSERT_TEXT, typed(clause));
+        run(editing::SPLIT_BLOCK, none());
+    }
+    run(list::TOGGLE_LIST, Args::new().with("kind", word(list::LEGAL)));
+    run(editing::INSERT_TEXT, typed("البند الأول"));
+    run(editing::SPLIT_BLOCK, none());
+    run(editing::TAB, none());
+    run(editing::INSERT_TEXT, typed("فرع من البند الأول"));
+    run(editing::SPLIT_BLOCK, none());
+    run(editing::SPLIT_BLOCK, none());
+    run(editing::SPLIT_BLOCK, none());
+    run(paragraph::SET_DIRECTION, Args::new().with("value", word("ltr")));
+    // A link, blue and underlined, then a word in a colour of its own.
+    run(marks::SET_LINK, Args::new().with("value", word("https://example.com/terms")));
+    run(editing::INSERT_TEXT, typed("Signed in Riyadh"));
+    run(marks::SET_LINK, none());
+    run(editing::INSERT_TEXT, typed(" "));
+    run(marks::SET_COLOR, Args::new().with("value", AttrValue::Int(0x00A0_30FF)));
+    run(editing::INSERT_TEXT, typed("approved"));
+    run(marks::SET_COLOR, none());
+    run(editing::INSERT_TEXT, typed(" "));
+    let side = |points: i32| AttrValue::Int(i64::from(Au::points(points).0));
+    let picture = Args::new().with("src", word("/fixtures/images/red.png")).with("width", side(60));
+    run(image::INSERT_IMAGE, picture.with("height", side(30)));
+    run(table::INSERT_TABLE, Args::new().with("rows", AttrValue::Int(2)).with("cols", AttrValue::Int(2)));
+    for cell in ["الطرف الأول", "الطرف الثاني", "First Party", "Second Party"] {
+        run(editing::INSERT_TEXT, typed(cell));
+        run(editing::TAB, none());
+    }
+    for _ in 0..40 {
+        view.press(ed_engine::Motion::DocEnd, false);
+        view.run(&Name::new(editing::INSERT_TEXT), &typed(clause)).unwrap();
+        view.run(&Name::new(editing::SPLIT_BLOCK), &none()).unwrap();
+    }
+    view.layout(usize::MAX);
+    let count = view.pages().pages().len();
+    let lists: Vec<_> = (0..count).filter_map(|page| view.pages().show(page)).collect();
+    let font =
+        |digest: u128| by_digest.iter().find(|(found, _)| *found == digest).map(|(_, bytes)| bytes.clone());
+    let picture = |src: &str| src.strip_prefix("/fixtures/").map(file);
+    let sheet = view.pages().geometry();
+    let bytes = export(&lists, sheet.width, sheet.height, &Sources { font: &font, image: &picture }).unwrap();
+    std::fs::write(&out, &bytes).unwrap();
+    println!("{count} pages, {} bytes, written to {out}", bytes.len());
+}

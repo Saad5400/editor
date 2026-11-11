@@ -10,6 +10,7 @@ const LAYERS: &[(&str, &[&str], &[&str])] = &[
     ("ed-model", &["ed-base"], &[]),
     ("ed-sync", &["ed-base", "ed-model"], &[]),
     ("ed-display", &["ed-base"], &[]),
+    ("ed-pdf", &["ed-base", "ed-display"], &["krilla"]),
     ("ed-layout", &["ed-base", "ed-display", "ed-model"], &[]),
     ("ed-text", &["ed-base"], &["harfrust", "icu_segmenter", "unicode-bidi"]),
     ("ed-inline", &["ed-base", "ed-display", "ed-layout", "ed-model", "ed-text"], &[]),
@@ -85,7 +86,8 @@ fn main() -> ExitCode {
         "wasm-test" => wasm_test(),
         "web" => web(),
         "web-test" => web().and_then(|()| web_test()),
-        _ => Err("usage: cargo xtask <arch-check|ci|wasm-test|web|web-test>".to_owned()),
+        "pdf-test" => pdf_test(),
+        _ => Err("usage: cargo xtask <arch-check|ci|wasm-test|web|web-test|pdf-test>".to_owned()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -163,6 +165,16 @@ fn web() -> Result<(), String> {
 /// it fetches Playwright, which needs its Chromium (`playwright install chromium`).
 fn web_test() -> Result<(), String> {
     run("uv", &["run", "--with", "playwright", "python3", "tools/web/test.py"])
+}
+
+/// Write the contract example as a PDF and check the file with tools from outside: its pages, the text
+/// that can be read out of it, its first page as a picture. Needs `qpdf`, `pdftotext`, `pdftoppm`, `uv`.
+fn pdf_test() -> Result<(), String> {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
+    let dir = std::env::var("CARGO_TARGET_DIR").unwrap_or_else(|_| "target".to_owned());
+    let out = format!("{dir}/contract.pdf");
+    run(&cargo, &["run", "-q", "-p", "ed-product-clm", "--example", "pdf", "--", &out])?;
+    run("uv", &["run", "--with", "pillow", "python3", "tools/pdf/test.py", &out])
 }
 
 fn arch_check() -> Result<(), String> {

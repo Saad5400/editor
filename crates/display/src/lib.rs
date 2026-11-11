@@ -46,10 +46,24 @@ pub enum Item {
     Image { src: Arc<str>, rect: Rect },
 }
 
+/// The text a run of glyphs stands for: what a reader of the page can copy and search. Not needed to
+/// draw the page, not part of its bytes for the shell and not part of its digest.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct RunText {
+    /// Which item of the list, a run of glyphs, this is the text of.
+    pub item: usize,
+    /// The whole text the run was shaped from.
+    pub text: Arc<str>,
+    /// For each glyph of the run, in the run's order, the bytes of `text` it stands for.
+    pub ranges: Vec<(u32, u32)>,
+}
+
 /// Everything drawn on one page, in the order it is drawn.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct List {
     pub items: Vec<Item>,
+    /// The text of the runs of glyphs that have one, in the order of the items.
+    pub texts: Vec<RunText>,
 }
 
 fn signed(value: Au) -> u64 {
@@ -63,6 +77,18 @@ impl List {
 
     pub fn push(&mut self, item: Item) {
         self.items.push(item);
+    }
+
+    /// Add a run of glyphs with the text it stands for.
+    pub fn push_run(&mut self, item: Item, text: &Arc<str>, ranges: Vec<(u32, u32)>) {
+        self.texts.push(RunText { item: self.items.len(), text: Arc::clone(text), ranges });
+        self.items.push(item);
+    }
+
+    /// The text of an item, if it is a run of glyphs that has one.
+    pub fn text_of(&self, item: usize) -> Option<&RunText> {
+        let at = self.texts.binary_search_by_key(&item, |text| text.item).ok()?;
+        self.texts.get(at)
     }
 
     /// A digest of everything drawn: the same on every machine for the same page.

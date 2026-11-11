@@ -1,0 +1,89 @@
+"""Check the PDF the contract example writes, with tools from outside: qpdf, pdftotext, pdftoppm.
+Usage: test.py contract.pdf [directory for pictures]"""
+import subprocess, sys, tempfile, os
+from PIL import Image
+
+pdf = sys.argv[1]
+shots = sys.argv[2] if len(sys.argv) > 2 else tempfile.mkdtemp()
+checks = 0
+
+
+def check(what, ok, got=None):
+    global checks
+    checks += 1
+    if not ok:
+        raise SystemExit(f'FAILED: {what}: {got!r}')
+
+
+def run(*args):
+    return subprocess.run(args, capture_output=True, text=True)
+
+
+sound = run('qpdf', '--check', pdf)
+check('the file is a sound PDF', sound.returncode == 0 and 'No syntax or stream encoding errors' in sound.stdout, sound.stdout + sound.stderr)
+pages = int(run('qpdf', '--show-npages', pdf).stdout.strip())
+check('it has several pages', pages >= 3, pages)
+text = run('pdftotext', pdf, '-').stdout
+# Readers of PDF files put spaces where they see gaps and wrap runs in direction marks: what is checked
+# is the letters and their order.
+MARKS = [0x202A, 0x202B, 0x202C, 0x200E, 0x200F]
+plain = ''.join(c for c in text if ord(c) not in MARKS and not c.isspace())
+
+
+def has(words):
+    return ''.join(words.split()) in plain
+
+
+check('the title can be read', has('عقد تقديم خدمات'), plain[:200])
+check('Arabic words come out whole and in order', has('يلتزم الطرف الثاني') and has('تاريخ النفاذ'), plain[:400])
+check('Latin words inside Arabic text come out', has('Second Party') and has('12,500'))
+check('the numbers of the clauses are there', has('1.1') and has('البند الأول'))
+check('the cells of the table are there', has('First Party') and has('الطرف الأول'))
+for number in range(1, pages + 1):
+    check(f'page {number} says which page it is', has(f'صفحة {number} من {pages}'), plain[-300:])
+check('underlined Latin text is there', has('Signed in Riyadh'))
+
+# The first page as a picture: ink where the text is, the red of the picture, the lines of the table.
+subprocess.run(['pdftoppm', '-r', '72', '-f', '1', '-l', '1', '-png', pdf, os.path.join(shots, 'pdf')], check=True)
+name = [f for f in sorted(os.listdir(shots)) if f.startswith('pdf-') and f.endswith('.png')][0]
+page = Image.open(os.path.join(shots, name)).convert('RGB')
+check('the page is A4', abs(page.width - 595) <= 1 and abs(page.height - 842) <= 1, page.size)
+pixels = page.load()
+dark = red = blue = green = 0
+longest = 0
+left, red_left, red_top = page.width, page.width, page.height
+for y in range(page.height):
+    run_length = 0
+    for x in range(page.width):
+        r, g, b = pixels[x, y]
+        if r < 100 and g < 100 and b < 100:
+            dark += 1
+            run_length += 1
+            longest = max(longest, run_length)
+        else:
+            run_length = 0
+        if r > 150 and g < 90 and b < 90:
+            red += 1
+            red_left, red_top = min(red_left, x), min(red_top, y)
+        if b > 150 and r < 110:
+            blue += 1
+        if g > 120 and r < 90 and b < 110:
+            green += 1
+        if r < 200 or g < 200 or b < 200:
+            left = min(left, x)
+check('there is text on the page', dark > 5000, dark)
+# The title is the first thing on the page and is set larger: its ink is taller than a line of text.
+rows = [y for y in range(page.height) if any(pixels[x, y][0] < 120 for x in range(page.width))]
+tall = next(n for n, y in enumerate(rows) if n + 1 == len(rows) or rows[n + 1] != y + 1) + 1
+check('the title is drawn at its own size', tall >= 13, tall)
+check('the picture is drawn at its size', 1500 < red < 2100, red)
+check('the picture stands in the text, not at the corner of the sheet', red_left > 150 and red_top > 250, (red_left, red_top))
+check('the link is drawn in blue', blue > 40, blue)
+check('the word with a colour of its own is drawn in it', green > 30, green)
+check('nothing is drawn in the left margin', left >= 70, left)
+check('the lines of the table cross the text area', longest > 400, longest)
+margin = sum(1 for y in range(0, 60) for x in range(page.width) if pixels[x, y][0] < 200)
+check('the top margin is empty', margin == 0, margin)
+foot = sum(1 for y in range(page.height - 72, page.height) for x in range(page.width) if pixels[x, y][0] < 200)
+check('the line at the foot is in the bottom margin', foot > 30, foot)
+print(f'pdf-test: {checks} checks passed on {pages} pages')
