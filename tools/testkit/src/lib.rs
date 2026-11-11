@@ -1,7 +1,10 @@
 //! A toy set of plugins whose every name is drawn from a seed, so no core test can lean on a real name.
 
+pub mod layout;
+
 use std::sync::Arc;
 
+use ed_api::layout::{Au, Flow, Keep, Model, Rules};
 use ed_api::{
     Applied, Args, AttrSpec, Change, CommandError, Content, Name, NodeSpec, Origin, Plugin, PluginState,
     Problem, PropSpec, RegisterError, Registrar, Scope, Selection, Touched, Tx, ValueType, attr_key, kind_id,
@@ -52,6 +55,8 @@ pub struct Names {
     pub add_note: Name,
     pub atom: Name,
     pub add_atom: Name,
+    pub stamp: Name,
+    pub add_stamp: Name,
 }
 
 struct Draw(u64);
@@ -117,6 +122,8 @@ impl Names {
             add_note: next(),
             atom: next(),
             add_atom: next(),
+            stamp: next(),
+            add_stamp: next(),
         }
     }
 }
@@ -273,6 +280,14 @@ fn base(names: &Names) -> Arc<dyn Plugin> {
             groups: vec![],
         })?;
         r.root(&n.root)?;
+        r.layout(&n.root, Model::Flow(Flow::default()))?;
+        let rules = |node: &Node| Rules {
+            keep: Keep { together: layout::chars_of(node).first() == Some(&'_'), ..Keep::default() },
+            space_before: Au::ZERO,
+            space_after: Au::points(6),
+        };
+        let text = layout::Text { height: Au::points(14), rules: Box::new(rules) };
+        r.layout(&n.para, Model::Block(Arc::new(text)))?;
         r.command(&n.caret, |tx, args| {
             let block = block_at(tx, args)?;
             tx.place_caret(block, offset(args, "offset")?)?;
@@ -354,6 +369,18 @@ fn title(names: &Names) -> Arc<dyn Plugin> {
             r.node(NodeSpec { name: n.head.clone(), content: Content::Text, groups: vec![n.flow.clone()] })?;
         let on = Scope::Only(vec![n.head.clone()]);
         let level = r.attr(AttrSpec { name: n.level.clone(), value: ValueType::Int, on })?;
+        // A title stays with what follows it; every fourth level starts a new page.
+        let rules = move |node: &Node| {
+            let new_page =
+                matches!(node.attr(level), Some(AttrValue::Int(level)) if level.rem_euclid(4) == 3);
+            Rules {
+                keep: Keep { with_next: true, break_before: new_page, together: false },
+                space_before: Au::points(12),
+                space_after: Au::points(4),
+            }
+        };
+        let text = layout::Text { height: Au::points(22), rules: Box::new(rules) };
+        r.layout(&n.head, Model::Block(Arc::new(text)))?;
         r.command(&n.retitle, move |tx, args| {
             let Some((node, _)) = tx.head() else {
                 return Ok(Applied::NotApplicable);
@@ -471,6 +498,17 @@ fn boxes(names: &Names) -> Arc<dyn Plugin> {
         let children = vec![n.flow.clone()];
         let content = Content::Blocks { children, min: 1 };
         let quote = r.node(NodeSpec { name: n.quote.clone(), content, groups: vec![n.flow.clone()] })?;
+        r.layout(&n.quote, Model::Flow(Flow { start: Au::points(12), end: Au::ZERO }))?;
+        let groups = vec![n.flow.clone()];
+        let stamp = r.node(NodeSpec { name: n.stamp.clone(), content: Content::Leaf, groups })?;
+        r.layout(&n.stamp, Model::Block(Arc::new(layout::Stamp { height: Au::points(60) })))?;
+        r.command(&n.add_stamp, move |tx, _| {
+            let Some((node, _)) = tx.head() else {
+                return Ok(Applied::NotApplicable);
+            };
+            tx.insert_node(stamp, NodePos::After(node))?;
+            Ok(Applied::Yes)
+        })?;
         r.command(&n.wrap, move |tx, _| {
             let Some((node, _)) = tx.head() else {
                 return Ok(Applied::NotApplicable);
@@ -512,6 +550,8 @@ fn table(names: &Names) -> Arc<dyn Plugin> {
         })?;
         let content = Content::Grid { cell: n.cell.clone(), child: n.para.clone() };
         let grid = r.node(NodeSpec { name: n.grid.clone(), content, groups: vec![n.flow.clone()] })?;
+        r.layout(&n.cell, Model::Flow(Flow { start: Au::points(2), end: Au::points(2) }))?;
+        r.layout(&n.grid, Model::Block(Arc::new(layout::Table { space: Au::points(8) })))?;
         r.command(&n.add_table, move |tx, _| {
             let Some((node, _)) = tx.head() else {
                 return Ok(Applied::NotApplicable);

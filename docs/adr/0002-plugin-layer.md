@@ -61,6 +61,6 @@ All of these are in `crates/engine/tests/plugins.rs`.
 
 ## Not built yet
 
-Key bindings and input rules (they belong with the shell), layout and codec registration, typed command
+Key bindings and input rules (they belong with the shell), codec registration, typed command
 arguments with generated TypeScript, capabilities by type, undo as a plugin, a generic `replace` that fits a
 slice, selections across several text nodes.

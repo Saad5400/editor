@@ -20,9 +20,22 @@ Updated 2026-11-11 (fourth pass). Stage numbers are those of the methodology.
 | §3.12 suggestions | built, with a different representation from the study (see findings): `OpenSuggestion`, `Suggest`, `Resolve`, `Reopen`, `Retract`; suggestion mode, undo and redo in `Session`. Missing: the per-character index a renderer needs to mark suggested text, grouping, compare as a source of suggestions | `a_suggestion_resolves_to_the_edit_or_to_nothing`, `crates/model/tests/suggest.rs`, `everything_suggested_goes_when_rejected_and_stands_when_accepted`, suggestions inside `replicas_converge`; planted-bug count in the commit log |
 | §3.16 permissions and locks | built: `touch` says what an operation would change; `Rules` gives each actor a role (owner, editor, suggest-only, reader) and treats one kind of range as a lock. Missing: node locks (a lock needs at least one character to anchor to), the open list of plugin capabilities, `comment_only`, `fill_only`, `text_only` | `an_editor_cannot_change_what_a_lock_covers` (400,000 cases), `crates/model/tests/locks.rs`, `a_suggest_only_user_cannot_change_the_original`; 27 planted bugs caught |
 | Wire and snapshot format (not a section of the study) | built: operations, transactions, commits and whole documents as bytes (`Op::encode`, `Txn::encode`, `Commit::encode`, `Document::snapshot`). Order keys are not written; a document read back gets new ones and has the same state hash. Missing: a format for the principal table, compression, a versioned upgrade path | the reference-model test reloads from a snapshot every 16 steps and carries on; the simulation sends everything as bytes; `damaged_bytes_are_refused_cleanly` |
-| Plugin layer (study 06 §3.2–3.4, 10 §3.5, §3.18; ADR 0002) | built: `ed-api` (names and hashed handles, schema rules, registrar and registry, `Tx` builder, commands, normalisers, filters, plugin state) and `ed-engine::Editor` (command pipeline, `can`, selection held by ids, suggestion mode). The server repairs commits with the same normalisers (`Sequencer::with_repair`). `tools/testkit` has six toy plugins whose names come from a seed. Missing: key bindings, input rules, layout and codec registration, typed arguments, undo as a plugin, a generic `replace`, selections across several text nodes, the derived change set | `crates/engine/tests/plugins.rs` (16 tests, 60,000 random cases each for the two random ones), 47 planted bugs, 45 caught and the other 2 caught after adding a test |
+| Plugin layer (study 06 §3.2–3.4, 10 §3.5, §3.18; ADR 0002) | built: `ed-api` (names and hashed handles, schema rules, registrar and registry, `Tx` builder, commands, normalisers, filters, plugin state) and `ed-engine::Editor` (command pipeline, `can`, selection held by ids, suggestion mode). The server repairs commits with the same normalisers (`Sequencer::with_repair`). `tools/testkit` has six toy plugins whose names come from a seed. Missing: key bindings, input rules, codec registration, typed arguments, undo as a plugin, a generic `replace`, selections across several text nodes, the derived change set | `crates/engine/tests/plugins.rs` (16 tests, 60,000 random cases each for the two random ones), 47 planted bugs, 45 caught and the other 2 caught after adding a test |
 | §3.14 durable log (the rest of it) | built in `ed-sync`: `Store` (memory and one directory of files), each commit stored before it is answered, checkpoints that replace the log, reopening from checkpoint plus tail, a torn or damaged tail cut off, `Stale` for a client behind the checkpoint. Missing: the horizon from connected clients, compression, a store on a database | `crates/sync/tests/store.rs` (random restarts, crashes mid-write and checkpoints; a flipped bit anywhere; a directory on disk), `a_client_behind_a_checkpoint_starts_again_and_keeps_its_work`; 15 planted bugs, all caught after two added tests |
 | §3.15 history, redline, restore | built: saved versions beside the log (named ones kept, automatic ones skipped when nothing a reader sees changed, pruned by count); `Document::restore_ops` and `Session::restore` (one undo step); `Document::redline` by id. Missing: redline against an unrelated document (by content), redline as suggestion records, a derived read-only document | `restoring_a_version_brings_back_what_a_reader_saw` (content equal after any history, purges included; redline equal to an id-by-id comparison), `going_back_to_a_version_is_one_step_that_can_be_undone`; 17 planted bugs: 13 caught at 1,500 cases, 3 more at 60,000 (they guard rare histories), and one that changes nothing a reader sees (the order check when joining text back is repeated by the check on kept characters) |
+
+## Stage 2 — layout
+
+| Part of study file 02 | State | Proved by |
+| --- | --- | --- |
+| §3.1 whole-number units | built: `Au`, 1/64 point | no fraction anywhere in `ed-layout` |
+| §3.2 the plugin protocol | built (ADR 0003): `Registrar::layout`, `Model::Flow` or a plugin's `BlockLayout` with `prepare` and `fragment`; tokens, fragments, appeal of a break. Missing: the inline protocol (items a text node's children add to a line), min/max content widths, paint, caret and hit testing | `crates/engine/tests/layout.rs` against toy layouts (text by a made-up measure, a box that never splits, a table whose rows split cell by cell) |
+| §3.3 tokens and carrying on | built: one call, one fragment; tokens are data and name nodes by id. Missing: repeated content (table header rows) | `pages_after_edits_equal_pages_from_nothing` |
+| §3.4 caches | built: prepared results per node by content hash and width, the whole fragment of a node that fits. Missing: min/max cache, re-breaking only the lines an edit touched | `a_small_edit_lays_out_one_page_again` |
+| §3.5 page driver, restart, taking over old pages | built: `Paginator::update` and `run(budget)`; the restart page comes from how far each page looked; old pages are taken over at the first equal token after the change. Missing: carry (footnotes, floats, sections), idle slices driven by the shell | the random test: edits with half-finished layouts between them, compared page by page with a layout from nothing |
+| §3.6 where a page ends | built in one place (`flow::run`): keep with next, keep together, forced break, widows and orphans (in the toy text layout), no space above the first block. Missing: the one re-run with an early break inside a nested container | five scripted tests |
+| §3.7 termination | built as rules: the first node on a page is placed whatever it says; a run that makes no progress ends | `a_box_taller_than_a_page_is_placed_and_layout_ends` |
+| §3.8 page-number fields, §3.9 sections, headers, columns, §3.10 real tables, footnotes, floats, §3.11 real lines, §3.12 stored pagination record, §3.13 versioned policy in the document | not built; `Policy` exists as a value with a version | — |
 
 Invariants of §4 that hold under test today: 1, 2, 3, 5 (through the reference model), 6 (within one container), 8, 9, 10, 12, 13, 14, 17,
 18, 19, 20, 21, 22, 23, 24, 25 (two cases), 26, 28, 29 (insertion, deletion, split, join), 30, 31, 32, 33 (in the corrected form
@@ -41,6 +54,10 @@ other character (`an_object_inside_a_line_is_one_character_with_a_property`).
 
 ## Known costs
 
+- Layout: an edit inside a table cuts every page the table is on again. Taking over old pages copies one
+  record per page. An edit that moves a page end moves every later one until a forced break or a page with
+  room absorbs it; that is the cheap step only, and it can be done in slices.
+
 - A command through the plugin layer applies its operations three times: in the builder, in the undo
   record, and in the replica. 15 µs per typed character against 5 µs for the bare session.
 
@@ -51,6 +68,17 @@ other character (`an_object_inside_a_line_is_one_character_with_a_property`).
   typing is cheap; a suggestion with thousands of separate format changes is not.
 
 ## Measured
+
+`cargo run --release -p ed-engine --example pages` — pages kept right while typing, A4, toy text measure
+(no shaping), one machine, informational:
+
+| Document | All pages from nothing | First page | A key in the middle, all pages right again | A new paragraph near the top |
+| --- | --- | --- | --- | --- |
+| 3,000 paragraphs, 273 pages | 11 ms | 0.06 ms | usually 19 µs; 3 ms when a line is added and half the pages move | first two pages 0.06 ms, all 47 moved pages 0.8 ms |
+| 12,000 paragraphs, 1,091 pages | 46 ms | 0.05 ms | usually 24 µs; 21 ms when half the pages move | first two pages 0.05 ms, all 187 moved pages 3 ms |
+
+The usual key lays out one page and takes the others over. When pages move, only the cheap step runs for
+them (one paragraph is worked out again), and it can stop after the pages on screen.
 
 `cargo run --release -p ed-engine --example keystroke` — model only, no layout, node size 4 (the test setting, so
 pessimistic), one machine, informational:

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/api", "crates/base", "crates/engine", "crates/model", "crates/sync", "tools/testkit", "tools/xtask"]
+members = ["crates/api", "crates/base", "crates/engine", "crates/layout", "crates/model", "crates/sync", "tools/testkit", "tools/xtask"]
 
 [workspace.package]
 version = "0.0.0"
@@ -13,6 +13,7 @@ license = "UNLICENSED"
 ed-api = { path = "crates/api" }
 ed-base = { path = "crates/base" }
 ed-engine = { path = "crates/engine" }
+ed-layout = { path = "crates/layout" }
 ed-model = { path = "crates/model" }
 ed-sync = { path = "crates/sync" }
 ed-testkit = { path = "tools/testkit" }

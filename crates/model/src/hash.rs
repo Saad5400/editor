@@ -399,6 +399,10 @@ fn tree_hash(root: &Arc<Node>, mode: Mode, fresh: bool) -> u128 {
     values.pop().unwrap_or(UNSEEN)
 }
 
+pub(crate) fn content_hash(node: &Arc<Node>) -> u128 {
+    tree_hash(node, Mode::Visible, false)
+}
+
 impl Document {
     /// True if `id` and everything above it is neither deleted nor merged away, and no cell on the way is in
     /// a deleted row or column.

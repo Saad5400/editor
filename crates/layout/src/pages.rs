@@ -1,0 +1,337 @@
+//! Pages made one after another, and after an edit only the pages the edit can have changed.
+
+use core::fmt;
+use std::sync::Arc;
+
+use ed_model::{Body, Document, NodeId};
+
+use crate::cache::Cache;
+use crate::fragment::Fragment;
+use crate::layout::{Cx, Layouts, Model, Outcome, Paged, Policy, Space, Stats};
+use crate::token::{Part, Token};
+use crate::units::{Au, Size};
+
+/// The sheet and its margins. `start` and `end` are the margins at the two ends of a line.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Geometry {
+    pub width: Au,
+    pub height: Au,
+    pub top: Au,
+    pub bottom: Au,
+    pub start: Au,
+    pub end: Au,
+}
+
+impl Geometry {
+    /// The room inside the margins.
+    pub fn body(&self) -> Size {
+        Size {
+            inline: self.width.minus(self.start).minus(self.end),
+            block: self.height.minus(self.top).minus(self.bottom),
+        }
+    }
+}
+
+/// One laid-out page. It depends on the place it starts from and on the content it looked at, and on
+/// nothing else.
+#[derive(Clone, Debug)]
+pub struct Page {
+    pub body: Arc<Fragment>,
+    /// Where the page starts; `None` at the start of the document.
+    pub token_in: Option<Arc<Token>>,
+    /// Where the next page starts; `None` on the last page.
+    pub token_out: Option<Arc<Token>>,
+    /// The first node, counted in reading order, whose content the page depends on.
+    first: u64,
+    /// The last such node; everything, for the last page.
+    examined: u64,
+}
+
+/// Pages of an earlier version that may still be right from some point on.
+struct Tail {
+    pages: Vec<Page>,
+    /// Pages before this one start before the place layout has reached.
+    cursor: usize,
+    /// In the counting of the version these pages were made for: nodes from here on are unchanged.
+    boundary: u64,
+    /// What to add to that counting to get today's.
+    shift: i64,
+}
+
+fn moved(ordinal: u64, shift: i64) -> u64 {
+    if ordinal == u64::MAX { ordinal } else { ordinal.saturating_add_signed(shift) }
+}
+
+fn signed(value: u64) -> i64 {
+    i64::try_from(value).unwrap_or(i64::MAX)
+}
+
+/// Lays a document out into pages and keeps them right as the document changes.
+pub struct Paginator {
+    layouts: Arc<Layouts>,
+    policy: Policy,
+    geometry: Geometry,
+    cache: Cache,
+    doc: Option<Document>,
+    pages: Vec<Page>,
+    tail: Option<Tail>,
+    done: bool,
+    stats: Stats,
+}
+
+impl fmt::Debug for Paginator {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Paginator")
+            .field("pages", &self.pages.len())
+            .field("done", &self.done)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Paginator {
+    pub fn new(layouts: Arc<Layouts>, policy: Policy, geometry: Geometry) -> Self {
+        Self {
+            layouts,
+            policy,
+            geometry,
+            cache: Cache::default(),
+            doc: None,
+            pages: Vec::new(),
+            tail: None,
+            done: false,
+            stats: Stats::default(),
+        }
+    }
+
+    /// The pages made so far; all of them once [`Paginator::is_complete`].
+    pub fn pages(&self) -> &[Page] {
+        &self.pages
+    }
+
+    pub fn is_complete(&self) -> bool {
+        self.done
+    }
+
+    /// Work done since the paginator was made.
+    pub fn stats(&self) -> Stats {
+        self.stats
+    }
+
+    pub fn geometry(&self) -> Geometry {
+        self.geometry
+    }
+
+    /// Change the sheet. Every page is made again; what was worked out per node at a width is kept.
+    pub fn set_geometry(&mut self, geometry: Geometry) {
+        if geometry != self.geometry {
+            self.geometry = geometry;
+            self.forget_pages();
+        }
+    }
+
+    /// Change the policy. Nothing made under the old one is kept.
+    pub fn set_policy(&mut self, policy: Policy) {
+        if policy != self.policy {
+            self.policy = policy;
+            self.cache.clear();
+            self.forget_pages();
+        }
+    }
+
+    fn forget_pages(&mut self) {
+        self.pages.clear();
+        self.tail = None;
+        self.done = false;
+    }
+
+    /// Take a new version of the document. Pages that cannot have changed stay; call [`Paginator::run`]
+    /// for the others.
+    pub fn update(&mut self, doc: &Document) {
+        let Some(old) = self.doc.replace(doc.clone()) else {
+            self.forget_pages();
+            return;
+        };
+        let Some(changed) = doc.changed_since(&old) else {
+            return;
+        };
+        // A page that looked no further than the nodes before the change is still right.
+        let keep = self.pages.partition_point(|page| page.examined < changed.from);
+        let dropped = self.pages.split_off(keep);
+        let shift = signed(changed.new_to).saturating_sub(signed(changed.old_to));
+        match &mut self.tail {
+            Some(tail) => {
+                let still = signed(changed.old_to).saturating_sub(tail.shift).max(0);
+                tail.boundary = tail.boundary.max(u64::try_from(still).unwrap_or(0));
+                tail.shift = tail.shift.saturating_add(shift);
+                tail.cursor = 0;
+            }
+            None if self.done => {
+                self.tail = Some(Tail { pages: dropped, cursor: 0, boundary: changed.old_to, shift });
+            }
+            None => {}
+        }
+        self.done = false;
+    }
+
+    /// Make up to `budget` more pages. `true` once every page is made.
+    pub fn run(&mut self, budget: usize) -> bool {
+        let Some(doc) = self.doc.clone() else {
+            return false;
+        };
+        let mut budget = budget;
+        while !self.done && budget > 0 {
+            let token_in = match self.pages.last() {
+                None => None,
+                Some(last) => match &last.token_out {
+                    None => {
+                        self.finish(&doc);
+                        break;
+                    }
+                    Some(token) => Some(Arc::clone(token)),
+                },
+            };
+            if let Some(token) = &token_in
+                && self.adopt(&doc, token)
+            {
+                self.finish(&doc);
+                break;
+            }
+            let page = self.page(&doc, token_in);
+            let stuck = page.token_out.is_some() && page.token_out == page.token_in;
+            let last = page.token_out.is_none() || stuck;
+            self.pages.push(page);
+            budget = budget.saturating_sub(1);
+            if last {
+                self.finish(&doc);
+            }
+        }
+        self.done
+    }
+
+    fn finish(&mut self, doc: &Document) {
+        self.done = true;
+        self.tail = None;
+        let shown = usize::try_from(doc.root().summary().visible_nodes).unwrap_or(usize::MAX);
+        if self.cache.len() > shown.saturating_mul(2).saturating_add(64) {
+            self.cache.sweep(doc);
+        }
+    }
+
+    /// If an old page started exactly where the next page must start, and everything from there on is
+    /// unchanged, the old pages from there on are the new ones.
+    fn adopt(&mut self, doc: &Document, token: &Arc<Token>) -> bool {
+        let Some(tail) = &mut self.tail else {
+            return false;
+        };
+        let Some(now) = resume_ordinal(doc, &self.layouts, token) else {
+            return false;
+        };
+        // Old pages are in reading order, and so are the places layout reaches: never look back.
+        let starts = |page: &Page| moved(page.first, tail.shift);
+        while tail.pages.get(tail.cursor).is_some_and(|page| starts(page) < now) {
+            tail.cursor = tail.cursor.saturating_add(1);
+        }
+        let here =
+            tail.pages.iter().enumerate().skip(tail.cursor).take_while(|(_, page)| starts(page) == now);
+        let found =
+            here.filter(|(_, page)| page.token_in.as_ref() == Some(token)).map(|(index, _)| index).next();
+        let Some(index) = found else {
+            return false;
+        };
+        let first = tail.pages.get(index).map_or(0, |page| page.first);
+        if first < tail.boundary || now < moved(tail.boundary, tail.shift) {
+            return false;
+        }
+        let shift = tail.shift;
+        for mut page in tail.pages.drain(index..) {
+            page.first = moved(page.first, shift);
+            page.examined = moved(page.examined, shift);
+            self.pages.push(page);
+        }
+        true
+    }
+
+    fn page(&mut self, doc: &Document, token_in: Option<Arc<Token>>) -> Page {
+        let body = self.geometry.body();
+        let space = Space {
+            inline: body.inline,
+            page: Some(Paged { full: body.block, left: body.block, at_start: true }),
+        };
+        let first = match &token_in {
+            None => Some(1),
+            Some(token) => resume_ordinal(doc, &self.layouts, token),
+        };
+        let mut cx = Cx {
+            doc,
+            policy: &self.policy,
+            layouts: &self.layouts,
+            cache: &mut self.cache,
+            stats: &mut self.stats,
+            examined: 0,
+        };
+        let root = doc.root();
+        // The root lays its children one under another unless a plugin says otherwise.
+        let outcome = match cx.layouts.get(root.kind()) {
+            Some(_) => cx.node(root, &space, token_in.as_deref(), Some(0)),
+            None => {
+                crate::flow::run(&mut cx, root, crate::Flow::default(), &space, token_in.as_deref(), Some(0))
+            }
+        };
+        let examined = cx.examined;
+        self.stats.pages = self.stats.pages.saturating_add(1);
+        let (body, token_out) = match outcome {
+            Outcome::Placed { fragment, rest } => (fragment, rest.map(|rest| rest.token)),
+            Outcome::BreakBefore => (empty(root.id(), body), None),
+        };
+        let examined = if token_out.is_none() { u64::MAX } else { examined };
+        Page { body, token_in, token_out, first: first.unwrap_or(0), examined }
+    }
+}
+
+fn empty(node: NodeId, size: Size) -> Arc<Fragment> {
+    let size = Size { inline: size.inline, block: Au::ZERO };
+    Arc::new(Fragment { node, size, children: Vec::new(), payload: None, continues: false, more: false })
+}
+
+/// A node's count in reading order among shown nodes, the root being 0.
+fn ordinal_of(doc: &Document, id: NodeId) -> Option<u64> {
+    let mut total = 0u64;
+    let mut current = id;
+    while let Some((parent, index)) = doc.index_in_parent(current) {
+        let holder = doc.node(parent)?;
+        let Body::Blocks(children) = holder.body() else {
+            return None;
+        };
+        total = total.saturating_add(1).saturating_add(children.summary_before(index).visible_nodes);
+        current = parent;
+    }
+    (current == doc.root().id()).then_some(total)
+}
+
+/// The first node whose content a page starting at `token` depends on: the node the token stops inside,
+/// or the one after the last node it finished.
+fn resume_ordinal(doc: &Document, layouts: &Layouts, token: &Token) -> Option<u64> {
+    let mut token = token;
+    loop {
+        let node = doc.node(token.node)?;
+        let is_flow = match layouts.get(node.kind()) {
+            Some(Model::Flow(_)) => true,
+            Some(Model::Block(_)) => false,
+            None => token.node == doc.root().id(),
+        };
+        if !is_flow {
+            return ordinal_of(doc, token.node);
+        }
+        if let Some(Part::At(inner)) = token.parts.first() {
+            token = inner;
+            continue;
+        }
+        return match token.after {
+            None => ordinal_of(doc, token.node).map(|own| own.saturating_add(1)),
+            Some(after) => {
+                let size = doc.node(after)?.summary().visible_nodes;
+                ordinal_of(doc, after).map(|at| at.saturating_add(size))
+            }
+        };
+    }
+}

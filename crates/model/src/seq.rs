@@ -344,6 +344,66 @@ fn update_node<T: Item, F: FnOnce(&T) -> T>(node: &Arc<Node<T>>, index: usize, f
     }
 }
 
+fn shared_prefix<T: Item>(
+    a: &Arc<Node<T>>,
+    b: &Arc<Node<T>>,
+    same: &dyn Fn(&T, &T) -> bool,
+    found: &mut usize,
+) {
+    if Arc::ptr_eq(a, b) {
+        *found = found.saturating_add(a.count());
+        return;
+    }
+    match (&**a, &**b) {
+        (Node::Leaf { items: x, .. }, Node::Leaf { items: y, .. }) => {
+            let alike = x.iter().zip(y).take_while(|(p, q)| same(p, q)).count();
+            *found = found.saturating_add(alike);
+        }
+        (Node::Inner { children: x, height: left, .. }, Node::Inner { children: y, height: right, .. })
+            if left == right =>
+        {
+            for (p, q) in x.iter().zip(y) {
+                if !Arc::ptr_eq(p, q) {
+                    shared_prefix(p, q, same, found);
+                    return;
+                }
+                *found = found.saturating_add(p.count());
+            }
+        }
+        _ => {}
+    }
+}
+
+fn shared_suffix<T: Item>(
+    a: &Arc<Node<T>>,
+    b: &Arc<Node<T>>,
+    same: &dyn Fn(&T, &T) -> bool,
+    found: &mut usize,
+) {
+    if Arc::ptr_eq(a, b) {
+        *found = found.saturating_add(a.count());
+        return;
+    }
+    match (&**a, &**b) {
+        (Node::Leaf { items: x, .. }, Node::Leaf { items: y, .. }) => {
+            let alike = x.iter().rev().zip(y.iter().rev()).take_while(|(p, q)| same(p, q)).count();
+            *found = found.saturating_add(alike);
+        }
+        (Node::Inner { children: x, height: left, .. }, Node::Inner { children: y, height: right, .. })
+            if left == right =>
+        {
+            for (p, q) in x.iter().rev().zip(y.iter().rev()) {
+                if !Arc::ptr_eq(p, q) {
+                    shared_suffix(p, q, same, found);
+                    return;
+                }
+                *found = found.saturating_add(p.count());
+            }
+        }
+        _ => {}
+    }
+}
+
 /// A persistent sequence. Cloning is a pointer copy; every edit returns a new sequence sharing structure.
 pub struct Seq<T: Item> {
     root: Option<Arc<Node<T>>>,
@@ -522,6 +582,25 @@ impl<T: Item> Seq<T> {
             Some(root) if index < len => Ok(Self { root: Some(update_node(root, index, f)) }),
             _ => Err(SeqError::OutOfBounds { index, len }),
         }
+    }
+
+    /// How many items at the front are the same in both, as `same` sees them. Whole subtrees the two share
+    /// are skipped without being read. May report fewer than there are, never more.
+    pub fn common_prefix(&self, other: &Self, same: &dyn Fn(&T, &T) -> bool) -> usize {
+        let mut found = 0usize;
+        if let (Some(a), Some(b)) = (&self.root, &other.root) {
+            shared_prefix(a, b, same, &mut found);
+        }
+        found
+    }
+
+    /// How many items at the back are the same in both. May report fewer than there are, never more.
+    pub fn common_suffix(&self, other: &Self, same: &dyn Fn(&T, &T) -> bool) -> usize {
+        let mut found = 0usize;
+        if let (Some(a), Some(b)) = (&self.root, &other.root) {
+            shared_suffix(a, b, same, &mut found);
+        }
+        found
     }
 
     /// Summary of the items before `index`.

@@ -98,6 +98,12 @@ impl Node {
         self.attrs.get(&key).map(|(_, writer)| *writer)
     }
 
+    /// Hash of what a reader sees of this node and everything inside it; zero for a node that is not shown.
+    /// Remembered per node, so asking again after an edit elsewhere costs nothing.
+    pub fn content_hash(self: &Arc<Self>) -> u128 {
+        crate::hash::content_hash(self)
+    }
+
     /// How many child nodes are neither deleted nor merged away; `None` if it does not hold child nodes.
     pub fn live_children(&self) -> Option<u64> {
         match &self.body {

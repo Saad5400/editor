@@ -1,0 +1,314 @@
+//! What a kind of node must provide to be laid out, and what it is handed while doing so.
+
+use core::any::Any;
+use core::fmt;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use ed_model::{Document, KindId, Node};
+
+use crate::cache::Cache;
+use crate::flow;
+use crate::fragment::Fragment;
+use crate::token::Token;
+use crate::units::{Au, Size};
+
+/// The choices that change where things land. A document laid out twice under the same policy gives the
+/// same pages.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Policy {
+    pub version: u32,
+    /// Between two blocks, use the larger of the two spaces instead of their sum.
+    pub collapse_spacing: bool,
+    /// The fewest lines of a paragraph left at the bottom of a page.
+    pub orphans: u32,
+    /// The fewest lines of a paragraph carried to the top of the next page.
+    pub widows: u32,
+    /// The height of the box that stands in for a node no plugin lays out.
+    pub placeholder: Au,
+}
+
+impl Default for Policy {
+    fn default() -> Self {
+        Self { version: 1, collapse_spacing: false, orphans: 2, widows: 2, placeholder: Au::points(24) }
+    }
+}
+
+/// The page a node is being placed on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Paged {
+    /// The height of a whole empty page body.
+    pub full: Au,
+    /// The height still free below what has been placed.
+    pub left: Au,
+    /// Nothing has been placed on this page before this node. Such a node must place something.
+    pub at_start: bool,
+}
+
+/// Everything a node may know about where it is being laid out.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Space {
+    pub inline: Au,
+    /// `None` when the node is only being measured: it is then placed whole.
+    pub page: Option<Paged>,
+}
+
+/// How good a place to end the page is. Later is better.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Appeal {
+    LastResort,
+    /// Separates things that asked to stay together.
+    ViolatesKeep,
+    /// Leaves too few lines of a paragraph on one side.
+    ViolatesWidowsOrphans,
+    Perfect,
+    /// The document asks for a new page here.
+    Forced,
+}
+
+/// What is left of a node after the part placed on this page.
+#[derive(Clone, Debug)]
+pub struct Rest {
+    pub token: Arc<Token>,
+    /// How good it is to end the page where this part ends.
+    pub appeal: Appeal,
+}
+
+#[derive(Clone, Debug)]
+pub enum Outcome {
+    /// One fragment for this page. `rest` is `None` when the node is finished.
+    Placed { fragment: Arc<Fragment>, rest: Option<Rest> },
+    /// Nothing placed; the node wants to start on the next page. Not allowed at the start of a page.
+    BreakBefore,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Keep {
+    /// Stay on the same page as the block that follows.
+    pub with_next: bool,
+    /// Do not split across pages if it can be helped.
+    pub together: bool,
+    /// Start on a new page.
+    pub break_before: bool,
+}
+
+/// What the block that holds a node needs to know about it. Read from the node alone.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Rules {
+    pub keep: Keep,
+    pub space_before: Au,
+    pub space_after: Au,
+}
+
+/// The costly part of a node's layout, done once per content and width and kept. It must not depend on
+/// where on a page the node lands.
+pub trait Prepared: Any + Send + Sync + fmt::Debug {
+    /// The height of the node placed whole.
+    fn block_size(&self) -> Au;
+    fn as_any(&self) -> &dyn Any;
+}
+
+/// The layout of one kind of node. Both steps read the node and what they are handed, nothing else.
+pub trait BlockLayout: Send + Sync {
+    fn rules(&self, node: &Node) -> Rules {
+        let _ = node;
+        Rules::default()
+    }
+
+    fn prepare(&self, node: &Arc<Node>, inline: Au, cx: &mut Cx<'_>) -> Arc<dyn Prepared>;
+
+    /// Cut the part for this page out of what was prepared. Cheap.
+    fn fragment(
+        &self,
+        node: &Arc<Node>,
+        prepared: &dyn Prepared,
+        space: &Space,
+        resume: Option<&Token>,
+        cx: &mut Cx<'_>,
+    ) -> Outcome;
+}
+
+/// A node that lays its child nodes one under another.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Flow {
+    /// Room left empty at the start and end of each line of children.
+    pub start: Au,
+    pub end: Au,
+}
+
+#[derive(Clone)]
+pub enum Model {
+    Flow(Flow),
+    Block(Arc<dyn BlockLayout>),
+}
+
+impl fmt::Debug for Model {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Flow(flow) => flow.fmt(f),
+            Self::Block(_) => f.write_str("Block"),
+        }
+    }
+}
+
+/// The layout of every kind of node that has one.
+#[derive(Clone, Debug, Default)]
+pub struct Layouts {
+    by_kind: BTreeMap<KindId, Model>,
+}
+
+impl Layouts {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// `false` if the kind already had a layout; the first one stays.
+    pub fn insert(&mut self, kind: KindId, model: Model) -> bool {
+        if self.by_kind.contains_key(&kind) {
+            return false;
+        }
+        self.by_kind.insert(kind, model);
+        true
+    }
+
+    pub fn get(&self, kind: KindId) -> Option<&Model> {
+        self.by_kind.get(&kind)
+    }
+
+    pub fn rules(&self, node: &Node) -> Rules {
+        match self.by_kind.get(&node.kind()) {
+            Some(Model::Block(layout)) => layout.rules(node),
+            _ => Rules::default(),
+        }
+    }
+}
+
+/// How much work a layout pass did.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Stats {
+    /// Pages laid out, not counting pages taken over unchanged.
+    pub pages: u64,
+    /// Times a node's costly step ran.
+    pub prepared: u64,
+    /// Times a node was asked for one page's part.
+    pub fragmented: u64,
+    /// Times a node was placed whole from what was kept.
+    pub reused: u64,
+}
+
+/// Handed to a layout while it works.
+pub struct Cx<'a> {
+    pub doc: &'a Document,
+    pub policy: &'a Policy,
+    pub(crate) layouts: &'a Layouts,
+    pub(crate) cache: &'a mut Cache,
+    pub(crate) stats: &'a mut Stats,
+    /// The last node, counted in reading order, that was looked at.
+    pub(crate) examined: u64,
+}
+
+impl fmt::Debug for Cx<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Cx").field("examined", &self.examined).finish_non_exhaustive()
+    }
+}
+
+struct Placeholder;
+
+impl crate::fragment::Payload for Placeholder {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+impl fmt::Debug for Placeholder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Placeholder")
+    }
+}
+
+impl Cx<'_> {
+    /// Lay out any node: one part for this page, or the whole of it when `space` has no page.
+    pub fn place(&mut self, node: &Arc<Node>, space: &Space, resume: Option<&Token>) -> Outcome {
+        self.node(node, space, resume, None)
+    }
+
+    /// The height of a node placed whole at this width.
+    pub fn measure(&mut self, node: &Arc<Node>, inline: Au) -> Au {
+        match self.place(node, &Space { inline, page: None }, None) {
+            Outcome::Placed { fragment, .. } => fragment.size.block,
+            Outcome::BreakBefore => Au::ZERO,
+        }
+    }
+
+    /// `ordinal` is the node's count in reading order when the pages should remember how far they looked.
+    pub(crate) fn node(
+        &mut self,
+        node: &Arc<Node>,
+        space: &Space,
+        resume: Option<&Token>,
+        ordinal: Option<u64>,
+    ) -> Outcome {
+        let resume = resume.filter(|token| token.node == node.id());
+        match self.layouts.get(node.kind()) {
+            Some(Model::Flow(spec)) => flow::run(self, node, *spec, space, resume, ordinal),
+            Some(Model::Block(layout)) => {
+                let layout = Arc::clone(layout);
+                self.block(&*layout, node, space, resume)
+            }
+            None => self.placeholder(node, space),
+        }
+    }
+
+    fn block(
+        &mut self,
+        layout: &dyn BlockLayout,
+        node: &Arc<Node>,
+        space: &Space,
+        resume: Option<&Token>,
+    ) -> Outcome {
+        let (id, hash) = (node.id(), node.content_hash());
+        let (prepared, whole) = if let Some(hit) = self.cache.get(id, hash, space.inline) {
+            hit
+        } else {
+            let prepared = layout.prepare(node, space.inline, self);
+            self.stats.prepared = self.stats.prepared.saturating_add(1);
+            self.cache.put(id, hash, space.inline, Arc::clone(&prepared));
+            (prepared, None)
+        };
+        let fits = space.page.is_none_or(|page| prepared.block_size() <= page.left);
+        if resume.is_some() || !fits {
+            self.stats.fragmented = self.stats.fragmented.saturating_add(1);
+            return layout.fragment(node, &*prepared, space, resume, self);
+        }
+        // Placed whole, a node looks the same wherever on the page it lands.
+        if let Some(fragment) = whole {
+            self.stats.reused = self.stats.reused.saturating_add(1);
+            return Outcome::Placed { fragment, rest: None };
+        }
+        self.stats.fragmented = self.stats.fragmented.saturating_add(1);
+        let measure = Space { inline: space.inline, page: None };
+        let outcome = layout.fragment(node, &*prepared, &measure, None, self);
+        if let Outcome::Placed { fragment, rest: None } = &outcome {
+            self.cache.set_whole(id, hash, space.inline, fragment);
+        }
+        outcome
+    }
+
+    /// A node no plugin lays out: a box of a fixed height that is never split.
+    fn placeholder(&self, node: &Node, space: &Space) -> Outcome {
+        let block = self.policy.placeholder;
+        if space.page.is_some_and(|page| !page.at_start && block > page.left) {
+            return Outcome::BreakBefore;
+        }
+        let fragment = Fragment {
+            node: node.id(),
+            size: Size { inline: space.inline, block },
+            children: Vec::new(),
+            payload: Some(Arc::new(Placeholder)),
+            continues: false,
+            more: false,
+        };
+        Outcome::Placed { fragment: Arc::new(fragment), rest: None }
+    }
+}

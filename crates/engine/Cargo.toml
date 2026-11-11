@@ -9,6 +9,7 @@ license.workspace = true
 [dependencies]
 ed-api.workspace = true
 ed-base.workspace = true
+ed-layout.workspace = true
 ed-model.workspace = true
 
 [dev-dependencies]

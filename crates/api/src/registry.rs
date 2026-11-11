@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use ed_base::ActorId;
+use ed_layout::{Layouts, Model};
 use ed_model::{AttrKey, Document, KindId, Op, PropKey, RangeKind, Repair, Shape};
 
 use crate::name::{Name, attr_key, kind_id, prop_key, range_kind};
@@ -83,6 +84,7 @@ struct Build {
     filters: Vec<Hook<FilterFn>>,
     normalisers: Vec<Hook<NormaliseFn>>,
     states: Vec<(Name, Arc<StateInit>)>,
+    layouts: BTreeMap<KindId, (Name, Name, Model)>,
 }
 
 /// Handed to one plugin while it registers.
@@ -199,6 +201,22 @@ impl Registrar<'_> {
         F: Fn(&mut crate::Tx<'_>) -> Result<(), crate::CommandError> + Send + Sync + 'static,
     {
         self.build.normalisers.push(Hook { owner: self.plugin.clone(), stage, run: Arc::new(run) });
+    }
+
+    /// How a kind of node is laid out. Any plugin may say so, once per kind; the node must be registered
+    /// by the time every plugin has run.
+    pub fn layout(&mut self, name: &Name, model: Model) -> Result<(), RegisterError> {
+        let kind = kind_id(name);
+        if let Some((first, ..)) = self.build.layouts.get(&kind) {
+            return Err(RegisterError::DuplicateName {
+                what: "layout",
+                name: name.clone(),
+                first: first.clone(),
+                second: self.plugin.clone(),
+            });
+        }
+        self.build.layouts.insert(kind, (self.plugin.clone(), name.clone(), model));
+        Ok(())
     }
 
     pub fn state<F>(&mut self, init: F)
@@ -339,6 +357,7 @@ pub struct Registry {
     filters: Vec<Hook<FilterFn>>,
     normalisers: Vec<Hook<NormaliseFn>>,
     states: Vec<(Name, Arc<StateInit>)>,
+    layouts: Arc<Layouts>,
 }
 
 impl fmt::Debug for Registry {
@@ -358,6 +377,13 @@ impl Registry {
             plugin.register(&mut Registrar { plugin: plugin.id(), build: &mut build })?;
         }
         let schema = build.schema()?;
+        let mut layouts = Layouts::new();
+        for (kind, (owner, name, model)) in &build.layouts {
+            if !schema.knows(*kind) {
+                return Err(RegisterError::Unresolved { plugin: owner.clone(), name: name.clone() });
+            }
+            layouts.insert(*kind, model.clone());
+        }
         // Stable sorts: within a stage, plugin order and then registration order decide.
         build.filters.sort_by_key(|hook| hook.stage);
         build.normalisers.sort_by_key(|hook| hook.stage);
@@ -368,7 +394,13 @@ impl Registry {
             filters: build.filters,
             normalisers: build.normalisers,
             states: build.states,
+            layouts: Arc::new(layouts),
         })
+    }
+
+    /// The layout of every kind of node whose plugin brought one.
+    pub fn layouts(&self) -> &Arc<Layouts> {
+        &self.layouts
     }
 
     pub fn schema(&self) -> &Schema {

@@ -1,6 +1,7 @@
 //! The document model. Names no node type.
 
 mod codec;
+mod diff;
 mod doc;
 mod grid;
 mod hash;
@@ -19,6 +20,7 @@ mod types;
 mod version;
 
 pub use codec::DecodeError;
+pub use diff::Changed;
 pub use doc::{Document, Range, Slot};
 pub use grid::{GridBody, Line, Region, cell_child_id, cell_id};
 pub use history::{Did, invert};
