@@ -695,6 +695,46 @@ proptest! {
                 generator.history.push(op);
             }
         }
+        for (n, node) in &oracle.nodes {
+            if node.shape != Shape::Inline || node.merged.is_some() {
+                continue;
+            }
+            let mut before = 0u64;
+            let mut live: Vec<(Id, u64, u64)> = Vec::new();
+            for c in &node.text {
+                let len = if c.del.is_empty() { c.c.len_utf16() as u64 } else { 0 };
+                for (side, offset) in [(Side::Before, before), (Side::After, before + len)] {
+                    let got = doc.anchor_offset(&Anchor::Elem(c.id, side)).unwrap();
+                    prop_assert_eq!((got.container, got.offset, got.on_live_text), (*n, offset, c.del.is_empty()));
+                }
+                if c.del.is_empty() {
+                    live.push((c.id, before, len));
+                }
+                before += len;
+            }
+            prop_assert_eq!(doc.anchor_at(*n, before + 1, Side::After), None);
+            for (index, (_, start, len)) in live.iter().enumerate() {
+                if *len == 2 {
+                    prop_assert_eq!(doc.anchor_at(*n, start + 1, Side::After), None, "inside a surrogate pair");
+                    prop_assert_eq!(doc.anchor_at(*n, start + 1, Side::Before), None, "inside a surrogate pair");
+                }
+                let previous = index.checked_sub(1).map(|i| Anchor::Elem(live[i].0, Side::After));
+                let this = Anchor::Elem(live[index].0, Side::Before);
+                prop_assert_eq!(doc.anchor_at(*n, *start, Side::After), Some(previous.unwrap_or(this)));
+                prop_assert_eq!(doc.anchor_at(*n, *start, Side::Before), Some(this));
+            }
+            for side in [Side::After, Side::Before] {
+                let at_end = doc.anchor_at(*n, before, side).unwrap();
+                let expected = match (live.last(), node.text.first()) {
+                    (Some((last, ..)), _) => Anchor::Elem(*last, Side::After),
+                    (None, Some(first)) => Anchor::Elem(first.id, Side::Before),
+                    (None, None) => Anchor::Start(*n),
+                };
+                prop_assert_eq!(at_end, expected);
+                let back = doc.anchor_offset(&at_end).unwrap();
+                prop_assert_eq!((back.container, back.offset), (*n, before));
+            }
+        }
         prop_assume!(applied > 0);
     }
 }

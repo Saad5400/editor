@@ -198,7 +198,11 @@ impl Document {
         let run = runs.get(index)?;
         let before = runs.summary_before(index).visible_utf16;
         let inside = if run.is_live() { run.utf16_before(chars) } else { 0 };
-        Some(AnchorPos { container: place.container, offset: before.saturating_add(inside), on_live_text: run.is_live() })
+        Some(AnchorPos {
+            container: place.container,
+            offset: before.saturating_add(inside),
+            on_live_text: run.is_live(),
+        })
     }
 
     /// An anchor for UTF-16 offset `offset` of `container`'s visible text. `Side::After` attaches it to the
@@ -226,9 +230,6 @@ impl Document {
             let chars = run.char_at_utf16(offset.saturating_sub(found.start.0))?;
             Some(Anchor::Elem(run.id_at(chars)?, Side::Before))
         };
-        if offset > total {
-            return None;
-        }
         let (first, second) = match attach {
             Side::After => (offset > 0, offset < total),
             Side::Before => (offset < total, offset > 0),
