@@ -148,15 +148,20 @@ fn ids_of(elems: &IdRangeSet) -> Vec<Vec<Id>> {
     elems.iter().map(|r| (r.start..r.end).map(|c| ElemId::new(r.actor, c).unwrap()).collect()).collect()
 }
 
-fn change_props(chars: &mut [Ch], changes: &[PropChange]) {
+/// True if any character ended up with different properties.
+fn change_props(chars: &mut [Ch], changes: &[PropChange]) -> bool {
+    let mut any = false;
     for c in chars {
+        let before = c.props.clone();
         for (key, value) in changes {
             match value {
                 Some(value) => c.props.insert(key.raw(), value.clone()),
                 None => c.props.remove(&key.raw()),
             };
         }
+        any |= c.props != before;
     }
+    any
 }
 
 impl Oracle {
@@ -261,11 +266,12 @@ impl Oracle {
                 self.nodes.get_mut(&b).unwrap().text.splice(at..at, chars);
             }
             Op::SetProps { spans, changes } => {
+                let mut changed = false;
                 for (from, to) in spans {
                     let (b1, i1) = self.resolve(*from)?;
                     let (b2, i2) = self.resolve(*to)?;
                     if b1 == b2 {
-                        change_props(
+                        changed |= change_props(
                             &mut self.nodes.get_mut(&b1).unwrap().text[i1.min(i2)..i1.max(i2)],
                             changes,
                         );
@@ -282,8 +288,11 @@ impl Oracle {
                         let text = &mut self.nodes.get_mut(n).unwrap().text;
                         let low = if *n == b1 { i1 } else { 0 };
                         let high = if *n == b2 { i2 } else { text.len() };
-                        change_props(&mut text[low..high], changes);
+                        changed |= change_props(&mut text[low..high], changes);
                     }
+                }
+                if !changed {
+                    return Ok(Outcome::NoOp);
                 }
             }
             Op::SetPropsOn { elems, changes } => {
@@ -291,9 +300,14 @@ impl Oracle {
                 if ids.iter().any(|i| !self.home.contains_key(i)) {
                     return Err(Fail::Dependency);
                 }
+                let mut changed = false;
                 for i in ids {
                     let text = &mut self.nodes.get_mut(&self.home[&i]).unwrap().text;
-                    change_props(std::slice::from_mut(text.iter_mut().find(|c| c.id == i).unwrap()), changes);
+                    let one = std::slice::from_mut(text.iter_mut().find(|c| c.id == i).unwrap());
+                    changed |= change_props(one, changes);
+                }
+                if !changed {
+                    return Ok(Outcome::NoOp);
                 }
             }
             Op::InsertNode { id, kind, shape, pos } => {

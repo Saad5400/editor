@@ -262,6 +262,10 @@ impl Document {
             Op::Reopen { op, id } => next.reopen(*op, *id)?,
             Op::Retract { id, what } => next.retract(*id, what)?,
         };
+        // An operation with no effect hands back the very same document, whatever it rebuilt on the way.
+        if outcome == Outcome::NoOp {
+            return Ok((self.clone(), outcome, edits));
+        }
         Ok((next, outcome, edits))
     }
 
@@ -863,6 +867,7 @@ impl Document {
         changes: &[PropChange],
         edits: &mut Vec<PropEdit>,
     ) -> Result<Outcome, Fail> {
+        let before = edits.len();
         for range in elems.iter() {
             let chars =
                 self.runs_in(range.actor, range.start, range.end).iter().fold(0u64, |total, (first, loc)| {
@@ -879,7 +884,8 @@ impl Document {
                 run.with_props(changes)
             })?;
         }
-        Ok(Outcome::Applied)
+        // Setting what is already set changes nothing.
+        Ok(if edits.len() > before { Outcome::Applied } else { Outcome::NoOp })
     }
 
     /// The node after `id` in document order, deleted ones included.
@@ -956,6 +962,7 @@ impl Document {
         changes: &[PropChange],
         edits: &mut Vec<PropEdit>,
     ) -> Result<Outcome, Fail> {
+        let before = edits.len();
         for (from, to) in spans {
             let (start, end) = (self.resolve(from)?.container, self.resolve(to)?.container);
             if start == end {
@@ -989,7 +996,8 @@ impl Document {
             }
             self.mark_span(end, None, Some(to), changes, edits)?;
         }
-        Ok(Outcome::Applied)
+        // Setting what is already set changes nothing.
+        Ok(if edits.len() > before { Outcome::Applied } else { Outcome::NoOp })
     }
 
     fn nothing_live_between(&self, parent: NodeId, low: &OrderKey, high: &OrderKey) -> Result<bool, Fail> {

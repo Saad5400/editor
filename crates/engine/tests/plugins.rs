@@ -15,11 +15,12 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use ed_api::{
-    Applied, Args, CommandError, Content, Name, NodeSpec, Plugin, Problem, RegisterError, Registry, kind_id,
+    Applied, Args, AttrSpec, CommandError, Content, Name, NodeSpec, Plugin, Problem, RegisterError, Registry,
+    Scope, ValueType, attr_key, kind_id,
 };
 use ed_base::{ActorId, ElemId};
 use ed_engine::{Editor, Ran, Replica};
-use ed_model::{AllowAll, AttrValue, Body, Document, Txn};
+use ed_model::{AllowAll, AttrValue, Body, Document, Fail, NodePos, Op, Policy, Role, Rules, Shape, Txn};
 use ed_sync::Sequencer;
 use ed_testkit::{
     Counted, Names, TITLE_MAX, Toy, blank, handles, level_key, plugins, text_blocks, visible_chars,
@@ -43,6 +44,10 @@ fn text(value: &str) -> AttrValue {
     AttrValue::Str(Arc::from(value))
 }
 
+fn allow_all() -> Arc<dyn Policy> {
+    Arc::new(AllowAll)
+}
+
 struct World {
     names: Names,
     registry: Arc<Registry>,
@@ -53,16 +58,39 @@ struct World {
 
 impl World {
     fn new(seed: u64, editors: usize) -> Self {
+        Self::with(seed, editors, Vec::new(), &allow_all())
+    }
+
+    /// The toy plugins plus `extra`, with every editor under `policy`.
+    fn with(seed: u64, editors: usize, extra: Vec<Arc<dyn Plugin>>, policy: &Arc<dyn Policy>) -> Self {
         let names = Names::new(seed);
-        let registry = Arc::new(Registry::build(&plugins(&names)).unwrap());
+        let mut all = plugins(&names);
+        all.extend(extra);
+        let registry = Arc::new(Registry::build(&all).unwrap());
         let doc = blank(&names, id(1, 1), id(1, 2)).unwrap();
         let server = Sequencer::new(doc.clone(), Arc::new(AllowAll));
         let editor = |index: usize| {
-            let replica = Replica::new(ActorId::new(10 + index as u64), doc.clone(), 0, Arc::new(AllowAll));
+            let replica = Replica::new(ActorId::new(10 + index as u64), doc.clone(), 0, Arc::clone(policy));
             Editor::new(Arc::clone(&registry), replica, 1)
         };
         let all = (0..editors).map(editor).collect();
         Self { names, registry, server, editors: all, queues: vec![Vec::new(); editors] }
+    }
+
+    fn caret(&mut self, at: usize, block: usize, offset: usize) {
+        let name = self.names.caret.clone();
+        self.run(at, &name, &Args::new().with("block", int(block)).with("offset", int(offset))).unwrap();
+    }
+
+    fn pick(&mut self, at: usize, from: usize, to: usize) {
+        let name = self.names.pick.clone();
+        let args = Args::new().with("block", int(0)).with("from", int(from)).with("to", int(to));
+        self.run(at, &name, &args).unwrap();
+    }
+
+    fn type_text(&mut self, at: usize, typed: &str) -> Result<Ran, CommandError> {
+        let name = self.names.type_text.clone();
+        self.run(at, &name, &Args::new().with("text", text(typed)))
     }
 
     fn problems(&self, doc: &Document) -> Vec<Problem> {
@@ -99,7 +127,7 @@ impl World {
         let editor = &self.editors[at];
         let old = self.registry.schema().problems(&before);
         for problem in self.problems(editor.view()) {
-            assert!(old.contains(&problem), "the command left {problem:?}");
+            assert!(old.iter().any(|old| problem.excused_by(old)), "the command left {problem:?}");
         }
         self.check(at);
         result
@@ -555,4 +583,155 @@ fn a_kind_from_a_missing_plugin_is_left_alone() {
     assert_eq!(found.kind(), kind_id(&n.quote));
     assert!(matches!(found.body(), Body::Blocks(_)));
     assert!(editor.run(&n.wrap, &none).is_err(), "the command of a missing plugin is unknown");
+}
+
+#[test]
+fn in_suggestion_mode_commands_suggest() {
+    let mut world = World::new(17, 1);
+    let n = world.names.clone();
+    let none = Args::new();
+    world.caret(0, 0, 0);
+    world.type_text(0, "hello").unwrap();
+    world.settle();
+    let original = world.editors[0].view().visible_hash();
+
+    let opened = world.editors[0].start_suggesting(None).unwrap();
+    world.queues[0].push(opened);
+    let suggestion = world.editors[0].suggesting().unwrap();
+    world.caret(0, 0, 2);
+    world.type_text(0, "XY").unwrap();
+    world.run(0, &n.split, &none).unwrap();
+    world.pick(0, 0, 2);
+    world.run(0, &n.mark, &none).unwrap();
+    world.run(0, &n.erase, &none).unwrap();
+    world.run(0, &n.drop_block, &none).unwrap();
+    assert_ne!(world.editors[0].view().visible_hash(), original);
+    let record = world.editors[0].view().suggestion(suggestion).unwrap().clone();
+    assert!(!record.done.is_empty() && !record.proposed.is_empty(), "nothing went into the suggestion");
+
+    let rejected = world.editors[0].resolve(suggestion, false).unwrap();
+    world.queues[0].push(rejected);
+    assert_eq!(world.editors[0].view().visible_hash(), original, "rejecting did not undo the commands");
+    assert_eq!(world.editors[0].suggesting(), None, "a closed suggestion takes no more edits");
+    // With the suggestion closed, typing edits directly again.
+    world.caret(0, 0, 5);
+    world.type_text(0, "!").unwrap();
+    let block = text_blocks(world.editors[0].view())[0];
+    assert_eq!(world.editors[0].view().text(block).unwrap(), "hello!");
+    world.settle();
+}
+
+#[test]
+fn a_problem_left_by_someone_else_does_not_block_typing() {
+    let mut world = World::new(19, 2);
+    let n = world.names.clone();
+    world.caret(0, 0, 0);
+    world.type_text(0, "abcd").unwrap();
+    world.settle();
+    // One user links text in a paragraph while another turns the paragraph into a title.
+    world.pick(0, 0, 2);
+    world.run(0, &n.set_link, &Args::new().with("url", text("u"))).unwrap();
+    world.caret(1, 0, 0);
+    world.run(1, &n.retitle, &Args::new().with("level", int(1))).unwrap();
+    world.settle();
+    let left = world.problems(world.editors[0].view());
+    assert!(matches!(left[..], [Problem::Prop { .. }]), "{left:?}");
+    // Both can still type in that title; the old problem is not theirs.
+    for at in 0..2 {
+        world.caret(at, 0, 4);
+        assert!(matches!(world.type_text(at, "z"), Ok(Ran::Sent(_))));
+    }
+    // Removing part of the problem is welcome.
+    world.pick(0, 0, 1);
+    world.run(0, &n.erase, &Args::new()).unwrap();
+    // A new problem is still refused: a second link on the title.
+    world.pick(0, 2, 4);
+    let refused = world.run(0, &n.set_link, &Args::new().with("url", text("v")));
+    assert!(matches!(refused, Err(CommandError::Schema(Problem::Prop { .. }))), "{refused:?}");
+    world.settle();
+}
+
+#[test]
+fn a_dropped_block_stays_gone_when_someone_splits_it() {
+    let mut world = World::new(23, 2);
+    let n = world.names.clone();
+    world.caret(0, 0, 0);
+    world.type_text(0, "abcdef").unwrap();
+    world.settle();
+    world.caret(0, 0, 3);
+    world.run(0, &n.drop_block, &Args::new()).unwrap();
+    world.caret(1, 0, 3);
+    world.run(1, &n.split, &Args::new()).unwrap();
+    world.settle();
+    assert_eq!(visible_chars(world.server.state()), 0, "the split brought deleted text back");
+}
+
+#[test]
+fn a_reader_can_do_nothing() {
+    let policy: Arc<dyn Policy> = Arc::new(Rules::new(Role::Reader, None));
+    let mut world = World::with(29, 1, Vec::new(), &policy);
+    world.caret(0, 0, 0);
+    let refused = world.type_text(0, "a");
+    assert_eq!(refused, Err(CommandError::Fail(Fail::Denied)));
+    assert_eq!(world.queues[0], vec![]);
+}
+
+/// A plugin whose commands try what the rules forbid.
+fn rule_breaker(names: &Names) -> Arc<dyn Plugin> {
+    let n = names.clone();
+    Toy::plugin(&Name::new("breaker"), &[&names.title], &[], move |r| {
+        let (root, para, level) = (kind_id(&n.root), kind_id(&n.para), level_key(&n));
+        let spin =
+            r.attr(AttrSpec { name: Name::new("spin"), value: ValueType::Int, on: Scope::Everywhere })?;
+        r.command(&Name::new("misplace"), move |tx, _| {
+            let id = tx.fresh(1)?;
+            let pos = NodePos::FirstIn(tx.doc().root().id());
+            tx.push(Op::InsertNode { id, kind: root, shape: Shape::Blocks, pos })?;
+            tx.insert_node(para, NodePos::FirstIn(id))?;
+            Ok(Applied::Yes)
+        })?;
+        r.command(&Name::new("mislabel"), move |tx, args| {
+            let block = text_blocks(tx.doc())[0];
+            tx.set_attr(block, level, args.get("value").cloned())?;
+            Ok(Applied::Yes)
+        })?;
+        r.command(&Name::new("spin"), move |tx, _| {
+            let root = tx.doc().root().id();
+            tx.set_attr(root, spin, Some(AttrValue::Int(0)))?;
+            Ok(Applied::Yes)
+        })?;
+        // Rewrites its own attribute on every round, so the transaction never settles.
+        r.normaliser(0, move |tx| {
+            let root = tx.doc().root().id();
+            if tx.doc().root().attr(spin).is_some() {
+                tx.set_attr(root, spin, Some(AttrValue::Int(tx.ops().len() as i64)))?;
+            }
+            Ok(())
+        });
+        Ok(())
+    })
+}
+
+#[test]
+fn the_rules_stop_a_command_that_breaks_them() {
+    let names = Names::new(31);
+    let mut world = World::with(31, 1, vec![rule_breaker(&names)], &allow_all());
+    let n = world.names.clone();
+    let run = |world: &mut World, name: &str, args: Args| world.run(0, &Name::new(name), &args);
+    let value = |value: AttrValue| Args::new().with("value", value);
+
+    let refused = run(&mut world, "misplace", Args::new());
+    assert!(matches!(refused, Err(CommandError::Schema(Problem::Child { .. }))), "{refused:?}");
+    // The level attribute belongs on titles only, and holds a number.
+    let refused = run(&mut world, "mislabel", value(int(1)));
+    assert!(matches!(refused, Err(CommandError::Schema(Problem::Attr { .. }))), "{refused:?}");
+    world.caret(0, 0, 0);
+    world.run(0, &n.retitle, &Args::new().with("level", int(1))).unwrap();
+    let refused = run(&mut world, "mislabel", value(text("one")));
+    assert!(matches!(refused, Err(CommandError::Schema(Problem::Attr { .. }))), "{refused:?}");
+    run(&mut world, "mislabel", value(int(4))).unwrap();
+    assert_eq!(run(&mut world, "spin", Args::new()), Err(CommandError::Unsettled));
+    assert_eq!(run(&mut world, "nothing", Args::new()), Err(CommandError::Unknown(Name::new("nothing"))));
+    assert!(world.editors[0].view().root().attr(attr_key(&Name::new("spin"))).is_none());
+    world.settle();
 }

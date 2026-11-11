@@ -119,14 +119,33 @@ pub enum Problem {
         live: usize,
         min: usize,
     },
+    /// `chars` characters of a text node carry a property the node may not have, or a value of the wrong
+    /// type.
     Prop {
         node: NodeId,
         prop: PropKey,
+        chars: u64,
     },
     Attr {
         node: NodeId,
         key: AttrKey,
     },
+}
+
+impl Problem {
+    /// True if `old` is the same problem and this one is no worse. A user is not held to a problem that
+    /// was there before their edit, only to not adding to it.
+    pub fn excused_by(&self, old: &Self) -> bool {
+        match (self, old) {
+            (Self::TooFew { node, live, .. }, Self::TooFew { node: before, live: had, .. }) => {
+                node == before && live >= had
+            }
+            (Self::Prop { node, prop, chars }, Self::Prop { node: before, prop: same, chars: had }) => {
+                node == before && prop == same && chars <= had
+            }
+            _ => self == old,
+        }
+    }
 }
 
 /// Every rule of every registered plugin. A kind, attribute or property nobody registered is left alone:
@@ -210,22 +229,25 @@ impl Schema {
         self.ranges.contains_key(&kind)
     }
 
-    /// The first rule `node` itself breaks. Deleted children do not count; a deleted node breaks nothing.
-    pub fn node_problem(&self, node: &Node) -> Option<Problem> {
+    /// Every rule `node` itself breaks. Deleted children do not count; a deleted node breaks nothing.
+    pub fn node_problems(&self, node: &Node, found: &mut Vec<Problem>) {
         if !node.is_live() {
-            return None;
+            return;
         }
         let id = node.id();
         let kind = node.kind();
         for (key, value, _) in node.attrs() {
             let bad = |rule: &ValueRule| value.is_some_and(|value| !rule.admits(kind, value));
             if self.attrs.get(&key).is_some_and(bad) {
-                return Some(Problem::Attr { node: id, key });
+                found.push(Problem::Attr { node: id, key });
             }
         }
-        let rule = self.nodes.get(&kind)?;
+        let Some(rule) = self.nodes.get(&kind) else {
+            return;
+        };
         if !same_shape(rule.shape, node.body()) {
-            return Some(Problem::Shape { node: id });
+            found.push(Problem::Shape { node: id });
+            return;
         }
         match node.body() {
             Body::Blocks(children) => {
@@ -233,29 +255,36 @@ impl Schema {
                 for child in children.iter().map(ed_model::Child::node).filter(|child| child.is_live()) {
                     live = live.saturating_add(1);
                     if !self.allows_child(kind, child.kind()) {
-                        return Some(Problem::Child { parent: id, child: child.id() });
+                        found.push(Problem::Child { parent: id, child: child.id() });
                     }
                 }
-                (live < rule.min).then_some(Problem::TooFew { node: id, live, min: rule.min })
+                if live < rule.min {
+                    found.push(Problem::TooFew { node: id, live, min: rule.min });
+                }
             }
             Body::Inline(runs) => {
+                let mut bad: BTreeMap<PropKey, u64> = BTreeMap::new();
                 for run in runs.iter().filter(|run| run.is_live()) {
                     for (prop, value) in run.props().iter() {
                         if self.props.get(&prop).is_some_and(|rule| !rule.admits(kind, value)) {
-                            return Some(Problem::Prop { node: id, prop });
+                            let chars = bad.entry(prop).or_default();
+                            *chars = chars.saturating_add(run.len());
                         }
                     }
                 }
-                None
+                found.extend(bad.into_iter().map(|(prop, chars)| Problem::Prop { node: id, prop, chars }));
             }
-            Body::Leaf | Body::Grid(_) => None,
+            Body::Leaf | Body::Grid(_) => {}
         }
     }
 
     /// The problems of the nodes in `ids` that still exist.
     pub fn problems_in(&self, doc: &Document, ids: impl IntoIterator<Item = NodeId>) -> Vec<Problem> {
-        let found = ids.into_iter().filter_map(|id| self.node_problem(&*doc.node(id)?));
-        self.root_problem(doc).into_iter().chain(found).collect()
+        let mut found: Vec<Problem> = self.root_problem(doc).into_iter().collect();
+        for node in ids.into_iter().filter_map(|id| doc.node(id)) {
+            self.node_problems(&node, &mut found);
+        }
+        found
     }
 
     fn root_problem(&self, doc: &Document) -> Option<Problem> {
@@ -272,7 +301,7 @@ impl Schema {
             if !node.is_live() {
                 continue;
             }
-            found.extend(self.node_problem(&node));
+            self.node_problems(&node, &mut found);
             match node.body() {
                 Body::Blocks(children) => {
                     stack.extend(children.iter().map(|child| Arc::clone(child.node())));

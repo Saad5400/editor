@@ -131,7 +131,9 @@ impl Editor {
         }
         // A problem someone else's concurrent edit left behind does not block this user's work.
         let already = problems(&self.registry, view, tx.touched());
-        let new = problems(&self.registry, tx.doc(), tx.touched()).into_iter().find(|p| !already.contains(p));
+        let new = problems(&self.registry, tx.doc(), tx.touched())
+            .into_iter()
+            .find(|new| !already.iter().any(|old| new.excused_by(old)));
         if let Some(problem) = new {
             return Err(CommandError::Schema(problem));
         }
