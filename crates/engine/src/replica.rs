@@ -159,6 +159,9 @@ impl Replica {
                 && self.pending.front().is_some_and(|pending| pending.txn.id == commit.txn);
             let accepted = match &commit.body {
                 CommitBody::Ops(ops) => {
+                    // The server added repairs to this replica's own transaction: the view lacks them.
+                    let sent = self.pending.front().map_or(0, |pending| pending.txn.ops.len());
+                    *stale |= own && ops.len() != sent;
                     self.confirmed = self
                         .confirmed
                         .apply_all_at(ops, commit.seq)

@@ -366,6 +366,21 @@ fn title(names: &Names) -> Arc<dyn Plugin> {
             }
             Ok(Applied::Yes)
         })?;
+        // A level left on a node that is no longer a title is cleared by the server. On the user's own
+        // machine the schema refuses the command instead.
+        r.normaliser(0, move |tx| {
+            if !tx.is_commit() {
+                return Ok(());
+            }
+            for problem in problems(tx) {
+                if let Problem::Attr { node, key } = problem
+                    && key == level
+                {
+                    tx.set_attr(node, level, None)?;
+                }
+            }
+            Ok(())
+        });
         r.filter(0, move |tx| {
             let all;
             let nodes: Vec<NodeId> = match tx.touched() {
@@ -392,6 +407,25 @@ fn marks(names: &Names) -> Arc<dyn Plugin> {
         let bold = r.prop(spec(&n.bold, ValueType::Bool, true, Scope::Everywhere))?;
         let only = Scope::Only(vec![n.para.clone()]);
         let link = r.prop(spec(&n.link, ValueType::Str, false, only))?;
+        // A link on text that is no longer in a paragraph is cleared by the server. On the user's own
+        // machine the schema refuses the command instead.
+        r.normaliser(0, move |tx| {
+            if !tx.is_commit() {
+                return Ok(());
+            }
+            for problem in problems(tx) {
+                let Problem::Prop { node, prop, .. } = problem else { continue };
+                let Some(found) = tx.doc().node(node).filter(|_| prop == link) else { continue };
+                let Body::Inline(runs) = found.body() else { continue };
+                let mut elems = ed_base::IdRangeSet::new();
+                for run in runs.iter().filter(|run| run.is_live() && run.props().get(link).is_some()) {
+                    let end = run.start().saturating_add(run.len());
+                    elems.insert(ed_base::IdRange { actor: run.actor(), start: run.start(), end });
+                }
+                tx.push(Op::SetPropsOn { elems, changes: vec![(link, None)] })?;
+            }
+            Ok(())
+        });
         r.command(&n.mark, move |tx, _| {
             let Some((node, from, to)) = tx.span().filter(|(_, from, to)| to > from) else {
                 return Ok(Applied::NotApplicable);

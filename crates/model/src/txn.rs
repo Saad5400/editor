@@ -50,6 +50,26 @@ pub trait Policy: Send + Sync {
     fn allows(&self, actor: ActorId, op: &Op, state: &Document) -> bool;
 }
 
+/// Adds operations to a commit that put right what concurrent edits broke. Must be deterministic.
+pub trait Repair: Send + Sync {
+    /// `before` and `after` are the server's state around the transaction's `ops`. New ids come from
+    /// `actor`, starting at `counter`, which is moved past the ids used.
+    fn repair(
+        &self,
+        actor: ActorId,
+        before: &Document,
+        after: &Document,
+        ops: &[Op],
+        counter: &mut u64,
+    ) -> Vec<Op>;
+}
+
+impl fmt::Debug for dyn Repair {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Repair")
+    }
+}
+
 /// Allows everything.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AllowAll;

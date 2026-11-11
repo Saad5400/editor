@@ -15,8 +15,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use ed_api::{
-    Applied, Args, AttrSpec, CommandError, Content, Name, NodeSpec, Plugin, Problem, RegisterError, Registry,
-    Scope, ValueType, attr_key, kind_id,
+    Applied, Args, AttrSpec, CommandError, CommitRepair, Content, Name, NodeSpec, Plugin, Problem,
+    RegisterError, Registry, Scope, ValueType, attr_key, kind_id,
 };
 use ed_base::{ActorId, ElemId};
 use ed_engine::{Editor, Ran, Replica};
@@ -51,6 +51,8 @@ fn allow_all() -> Arc<dyn Policy> {
 struct World {
     names: Names,
     registry: Arc<Registry>,
+    /// Whether the server repairs commits.
+    repairs: bool,
     server: Sequencer,
     editors: Vec<Editor>,
     queues: Vec<Vec<Txn>>,
@@ -63,18 +65,32 @@ impl World {
 
     /// The toy plugins plus `extra`, with every editor under `policy`.
     fn with(seed: u64, editors: usize, extra: Vec<Arc<dyn Plugin>>, policy: &Arc<dyn Policy>) -> Self {
+        Self::build(seed, editors, extra, policy, true)
+    }
+
+    /// `repair` is whether the server repairs commits with the plugins' normalisers.
+    fn build(
+        seed: u64,
+        editors: usize,
+        extra: Vec<Arc<dyn Plugin>>,
+        policy: &Arc<dyn Policy>,
+        repair: bool,
+    ) -> Self {
         let names = Names::new(seed);
         let mut all = plugins(&names);
         all.extend(extra);
         let registry = Arc::new(Registry::build(&all).unwrap());
         let doc = blank(&names, id(1, 1), id(1, 2)).unwrap();
-        let server = Sequencer::new(doc.clone(), Arc::new(AllowAll));
+        let mut server = Sequencer::new(doc.clone(), Arc::new(AllowAll));
+        if repair {
+            server = server.with_repair(ActorId::new(2), 1, Arc::new(CommitRepair(Arc::clone(&registry))));
+        }
         let editor = |index: usize| {
             let replica = Replica::new(ActorId::new(10 + index as u64), doc.clone(), 0, Arc::clone(policy));
             Editor::new(Arc::clone(&registry), replica, 1)
         };
         let all = (0..editors).map(editor).collect();
-        Self { names, registry, server, editors: all, queues: vec![Vec::new(); editors] }
+        Self { names, registry, repairs: repair, server, editors: all, queues: vec![Vec::new(); editors] }
     }
 
     fn caret(&mut self, at: usize, block: usize, offset: usize) {
@@ -151,8 +167,12 @@ impl World {
 
     /// Send one editor's queued work and bring it up to date.
     fn sync(&mut self, at: usize) {
-        for txn in self.queues[at].drain(..) {
+        for txn in std::mem::take(&mut self.queues[at]) {
             self.server.submit(&txn);
+            // Whatever order transactions arrive in, the server's document keeps every rule.
+            if self.repairs {
+                assert_eq!(self.problems(self.server.state()), vec![], "after {:?}", txn.ops);
+            }
         }
         let seq = self.editors[at].session().replica().seq();
         let log = self.server.log_since(seq).to_vec();
@@ -623,7 +643,8 @@ fn in_suggestion_mode_commands_suggest() {
 
 #[test]
 fn a_problem_left_by_someone_else_does_not_block_typing() {
-    let mut world = World::new(19, 2);
+    // A server that repairs nothing, so that the problem stays.
+    let mut world = World::build(19, 2, Vec::new(), &allow_all(), false);
     let n = world.names.clone();
     world.caret(0, 0, 0);
     world.type_text(0, "abcd").unwrap();
@@ -679,7 +700,7 @@ fn a_reader_can_do_nothing() {
 /// A plugin whose commands try what the rules forbid.
 fn rule_breaker(names: &Names) -> Arc<dyn Plugin> {
     let n = names.clone();
-    Toy::plugin(&Name::new("breaker"), &[&names.title], &[], move |r| {
+    Toy::plugin(&Name::new("breaker"), &[&names.title, &names.boxes], &[], move |r| {
         let (root, para, level) = (kind_id(&n.root), kind_id(&n.para), level_key(&n));
         let spin =
             r.attr(AttrSpec { name: Name::new("spin"), value: ValueType::Int, on: Scope::Everywhere })?;
@@ -693,6 +714,16 @@ fn rule_breaker(names: &Names) -> Arc<dyn Plugin> {
         r.command(&Name::new("mislabel"), move |tx, args| {
             let block = text_blocks(tx.doc())[0];
             tx.set_attr(block, level, args.get("value").cloned())?;
+            Ok(Applied::Yes)
+        })?;
+        // Holds titles only.
+        let children = vec![n.head.clone()];
+        let content = Content::Blocks { children, min: 0 };
+        let strict = r.node(NodeSpec { name: Name::new("strict"), content, groups: vec![n.flow.clone()] })?;
+        r.command(&Name::new("tighten"), move |tx, _| {
+            let block = text_blocks(tx.doc())[0];
+            let holder = tx.doc().parent_of(block).ok_or(Fail::Invalid)?;
+            tx.set_kind(holder, strict)?;
             Ok(Applied::Yes)
         })?;
         r.command(&Name::new("spin"), move |tx, _| {
@@ -730,8 +761,91 @@ fn the_rules_stop_a_command_that_breaks_them() {
     let refused = run(&mut world, "mislabel", value(text("one")));
     assert!(matches!(refused, Err(CommandError::Schema(Problem::Attr { .. }))), "{refused:?}");
     run(&mut world, "mislabel", value(int(4))).unwrap();
+    // A box may become a kind that holds titles only while it holds a title, not while it holds a paragraph.
+    world.run(0, &n.wrap, &Args::new()).unwrap();
+    run(&mut world, "tighten", Args::new()).unwrap();
+    world.undo(0);
+    world.run(0, &n.retitle, &Args::new()).unwrap();
+    let refused = run(&mut world, "tighten", Args::new());
+    assert!(matches!(refused, Err(CommandError::Schema(Problem::Child { .. }))), "{refused:?}");
     assert_eq!(run(&mut world, "spin", Args::new()), Err(CommandError::Unsettled));
     assert_eq!(run(&mut world, "nothing", Args::new()), Err(CommandError::Unknown(Name::new("nothing"))));
     assert!(world.editors[0].view().root().attr(attr_key(&Name::new("spin"))).is_none());
     world.settle();
+}
+
+#[test]
+fn the_server_repairs_what_two_users_break_together() {
+    let mut world = World::new(37, 2);
+    let n = world.names.clone();
+    let none = Args::new();
+    world.caret(0, 0, 0);
+    world.type_text(0, "one").unwrap();
+    world.run(0, &n.split, &none).unwrap();
+    world.type_text(0, "two").unwrap();
+    world.settle();
+    // Each user deletes a different one of the two paragraphs. Each still sees one, so neither editor
+    // adds anything; together they empty the document.
+    world.caret(0, 0, 0);
+    world.run(0, &n.drop_block, &none).unwrap();
+    world.caret(1, 1, 0);
+    world.run(1, &n.drop_block, &none).unwrap();
+    assert_eq!(world.queues[0][0].ops.len(), 1);
+    assert_eq!(world.queues[1][0].ops.len(), 1);
+    world.settle();
+    let blocks = text_blocks(world.server.state());
+    assert_eq!(blocks.len(), 1, "the server did not fill the empty document");
+    assert_eq!(blocks[0].actor(), ActorId::new(2), "the filler carries the server's id");
+    assert_eq!(visible_chars(world.server.state()), 0);
+    // The user whose commit was repaired got the repair back with their own echo and can type in it.
+    for at in 0..2 {
+        world.caret(at, 0, 0);
+        world.type_text(at, "x").unwrap();
+    }
+    world.settle();
+    assert_eq!(world.server.state().text(blocks[0]).unwrap().len(), 2);
+
+    // A link and a retitle at once: the server takes the link off the new title.
+    world.pick(0, 0, 2);
+    world.run(0, &n.set_link, &Args::new().with("url", text("u"))).unwrap();
+    world.caret(1, 0, 0);
+    world.run(1, &n.retitle, &Args::new().with("level", int(1))).unwrap();
+    world.settle();
+    assert_eq!(world.server.state().node(blocks[0]).unwrap().kind(), kind_id(&n.head));
+}
+
+#[test]
+fn typing_follows_the_caret_and_stays_before_a_concurrent_break() {
+    let none = Args::new();
+    let mut results = Vec::new();
+    for typist_first in [true, false] {
+        let mut world = World::new(41, 2);
+        let n = world.names.clone();
+        world.caret(0, 0, 0);
+        world.type_text(0, "ab").unwrap();
+        world.type_text(0, "cd").unwrap();
+        let first = text_blocks(world.editors[0].view())[0];
+        assert_eq!(
+            world.editors[0].view().text(first).unwrap(),
+            "abcd",
+            "the caret did not follow the typing"
+        );
+        world.settle();
+        // One user types at offset 2 while the other breaks the paragraph there.
+        world.caret(0, 0, 2);
+        world.type_text(0, "X").unwrap();
+        world.caret(1, 0, 2);
+        world.run(1, &n.split, &none).unwrap();
+        // After a break the caret is in the new paragraph.
+        world.type_text(1, "Y").unwrap();
+        for at in if typist_first { [0, 1] } else { [1, 0] } {
+            world.sync(at);
+        }
+        world.settle();
+        let state = world.server.state();
+        let texts: Vec<String> = text_blocks(state).into_iter().map(|id| state.text(id).unwrap()).collect();
+        results.push(texts);
+    }
+    assert_eq!(results[0], ["abX", "Ycd"]);
+    assert_eq!(results[0], results[1], "the result depends on who arrived first");
 }

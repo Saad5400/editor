@@ -5,7 +5,7 @@ compiled-in plugin crate. It will replace the Tiptap editor in CLM.
 
 ## Where the decisions are
 
-- `docs/adr/` — one file per architecture decision. Read `0001` first.
+- `docs/adr/` — one file per architecture decision. Read `0001` first; `0002` is the plugin layer.
 - Evidence behind the decisions: `/home/saad/code/editor-study/study/` (15 files). File 10 is the core
   specification; file 06 is the crate layout, plugin surface and CI gates.
 
@@ -27,8 +27,10 @@ compiled-in plugin crate. It will replace the Tiptap editor in CLM.
 | --- | --- | --- |
 | `crates/base` | `ed-base` | ids, id-range sets, order keys, the content hash |
 | `crates/model` | `ed-model` | persistent sequence and map, document tree with grids, element index, ranges, operations, transactions, undo records, suggestions, roles and locks, hashes, byte format |
+| `crates/api` | `ed-api` | what a plugin sees: names and handles, schema rules, registrar and registry, transaction builder, commands, normalisers, filters, plugin state, commit repair |
 | `crates/sync` | `ed-sync` | sequencer: orders transactions into a log, records refusals, attaches state hashes |
-| `crates/engine` | `ed-engine` | replica: confirmed state, pending transactions, view, echo rule, reset; session: ids, undo and redo, suggestion mode |
+| `crates/engine` | `ed-engine` | replica: confirmed state, pending transactions, view, echo rule, reset; session: ids, undo and redo, suggestion mode; editor: runs plugin commands |
+| `tools/testkit` | `ed-testkit` | toy plugins whose every name comes from a seed |
 | `tools/xtask` | `xtask` | `arch-check`, `ci` |
 
 ## Status

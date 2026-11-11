@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use ed_base::ActorId;
-use ed_model::{Commit, CommitBody, Document, Policy, Txn};
+use ed_model::{Commit, CommitBody, Document, Op, Policy, Repair, Txn};
 
 /// Single writer for one document. It never transforms: operations are applied as submitted, in arrival order.
 #[derive(Debug)]
@@ -14,11 +14,13 @@ pub struct Sequencer {
     by_txn: BTreeMap<(ActorId, u64), usize>,
     policy: Arc<dyn Policy>,
     hash_every: u64,
+    /// Who repairs commits, under which actor, and the first id counter that actor has not used.
+    repair: Option<(ActorId, Arc<dyn Repair>, u64)>,
 }
 
 impl Sequencer {
     pub fn new(state: Document, policy: Arc<dyn Policy>) -> Self {
-        Self { state, log: Vec::new(), by_txn: BTreeMap::new(), policy, hash_every: 64 }
+        Self { state, log: Vec::new(), by_txn: BTreeMap::new(), policy, hash_every: 64, repair: None }
     }
 
     /// Attach the state hash to every `n`th commit so replicas can check theirs; 0 turns it off.
@@ -26,6 +28,33 @@ impl Sequencer {
     pub fn with_hash_every(mut self, n: u64) -> Self {
         self.hash_every = n;
         self
+    }
+
+    /// After each accepted transaction, let `repair` add operations to its commit. Their ids belong to
+    /// `actor`, which no client may use; `first_counter` is the first id counter it has not used.
+    #[must_use]
+    pub fn with_repair(mut self, actor: ActorId, first_counter: u64, repair: Arc<dyn Repair>) -> Self {
+        self.repair = Some((actor, repair, first_counter));
+        self
+    }
+
+    /// The first id counter the repairing actor has not used; to be stored with the log.
+    pub fn repair_counter(&self) -> Option<u64> {
+        self.repair.as_ref().map(|(_, _, counter)| *counter)
+    }
+
+    /// The operations to add to a commit and the state after them. A repair that does not apply is dropped:
+    /// it must never cost a user their transaction.
+    fn repaired(&mut self, after: &Document, ops: &[Op], seq: u64) -> Option<(Vec<Op>, Document)> {
+        let (actor, repair, counter) = self.repair.as_mut()?;
+        let mut next = *counter;
+        let extra = repair.repair(*actor, &self.state, after, ops, &mut next);
+        if extra.is_empty() {
+            return None;
+        }
+        let state = after.apply_all_at(&extra, seq).ok()?;
+        *counter = next;
+        Some((extra, state))
     }
 
     fn sealed(&self, seq: u64, actor: ActorId, txn: u64, body: CommitBody) -> Commit {
@@ -74,8 +103,13 @@ impl Sequencer {
         let seq = self.seq().saturating_add(1);
         let body = match self.state.apply_txn(txn.actor, &txn.ops, &*self.policy, seq) {
             Ok(next) => {
-                self.state = next;
-                CommitBody::Ops(Arc::clone(&txn.ops))
+                if let Some((extra, state)) = self.repaired(&next, &txn.ops, seq) {
+                    self.state = state;
+                    CommitBody::Ops(txn.ops.iter().cloned().chain(extra).collect())
+                } else {
+                    self.state = next;
+                    CommitBody::Ops(Arc::clone(&txn.ops))
+                }
             }
             Err((reason, op_index)) => CommitBody::Refused { reason, op_index },
         };

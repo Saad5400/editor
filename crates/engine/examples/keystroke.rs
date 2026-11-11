@@ -11,10 +11,12 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use ed_api::{Args, CommitRepair, Registry, Selection};
 use ed_base::{ActorId, ElemId};
-use ed_engine::{Replica, Session};
-use ed_model::{AllowAll, Anchor, Document, KindId, NodePos, Op, Shape, Side, TextProps};
+use ed_engine::{Editor, Ran, Replica, Session};
+use ed_model::{AllowAll, Anchor, AttrValue, Document, KindId, NodePos, Op, Shape, Side, TextProps};
 use ed_sync::Sequencer;
+use ed_testkit::{Names, plugins};
 
 fn id(actor: u64, counter: u64) -> ElemId {
     ElemId::new(ActorId::new(actor), counter).unwrap()
@@ -91,4 +93,36 @@ fn main() {
     let started = Instant::now();
     session.replica().view().check().unwrap();
     println!("full invariant check: {:?}", started.elapsed());
+
+    // The same typing as a command through the plugin layer, with the server repairing commits.
+    let names = Names::new(1);
+    // Without the notes plugin: its toy state recounts the whole document on every change.
+    let chosen: Vec<_> = plugins(&names).into_iter().filter(|plugin| plugin.id() != names.notes).collect();
+    let registry = Arc::new(Registry::build(&chosen).unwrap());
+    let repair = Arc::new(CommitRepair(Arc::clone(&registry)));
+    let mut server = Sequencer::new(doc.clone(), Arc::new(AllowAll)).with_repair(ActorId::new(2), 1, repair);
+    let replica = Replica::new(ActorId::new(3), doc, 0, Arc::new(AllowAll));
+    let mut editor = Editor::new(registry, replica, 1);
+    editor.select(Some(Selection::caret(Anchor::Elem(middle, Side::After))));
+    let args = Args::new().with("text", AttrValue::Str(Arc::from("x")));
+    let (mut local, mut commit, mut echo) = (0u128, 0u128, 0u128);
+    for _ in 0..keys {
+        let started = Instant::now();
+        let Ran::Sent(txn) = editor.run(&names.type_text, &args).unwrap() else {
+            return;
+        };
+        local += started.elapsed().as_nanos();
+        let started = Instant::now();
+        let committed = server.submit(&txn);
+        commit += started.elapsed().as_nanos();
+        let started = Instant::now();
+        editor.receive(&[committed]).unwrap();
+        echo += started.elapsed().as_nanos();
+    }
+    println!(
+        "through the plugin layer: command {:.1} µs, server commit with repair {:.1} µs, own echo {:.1} µs",
+        per(local),
+        per(commit),
+        per(echo)
+    );
 }

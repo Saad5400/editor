@@ -11,9 +11,6 @@ use ed_model::{AttrValue, Commit, Document, Op, Status, SuggestionId, Txn};
 use crate::replica::{Received, Replica, ReplicaError};
 use crate::session::Session;
 
-/// How many rounds normalisers get before the transaction is refused as never settling.
-const ROUNDS: usize = 8;
-
 /// What running a command did.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Ran {
@@ -115,18 +112,7 @@ impl Editor {
         if run(&mut tx, args)? == Applied::NotApplicable {
             return Ok(None);
         }
-        let mut settled = false;
-        for _ in 0..ROUNDS {
-            let before = tx.ops().len();
-            for (_, normalise) in self.registry.normalisers() {
-                normalise(&mut tx)?;
-            }
-            if tx.ops().len() == before {
-                settled = true;
-                break;
-            }
-        }
-        if !settled {
+        if !self.registry.normalise(&mut tx)? {
             return Err(CommandError::Unsettled);
         }
         // A problem someone else's concurrent edit left behind does not block this user's work.

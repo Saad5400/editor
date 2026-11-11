@@ -163,7 +163,16 @@ impl Touched {
                     self.node(after, first);
                 }
             }
-            Op::SetAttr { node, .. } | Op::SetKind { node, .. } => self.node(after, Some(*node)),
+            Op::SetAttr { node, .. } => self.node(after, Some(*node)),
+            Op::SetKind { node, .. } => {
+                // Whether a child may be where it is depends on its parent's kind.
+                self.node(after, Some(*node));
+                if let Some(Body::Blocks(children)) = after.node(*node).as_deref().map(Node::body) {
+                    for child in children {
+                        self.node(after, Some(child.node().id()));
+                    }
+                }
+            }
             Op::InsertLine { grid, .. } | Op::SetRegion { grid, .. } | Op::Materialise { grid, .. } => {
                 self.node(after, Some(*grid));
             }
@@ -222,6 +231,7 @@ pub struct Tx<'a> {
     selection: Option<Selection>,
     under: Option<SuggestionId>,
     touched: Touched,
+    at_commit: bool,
 }
 
 /// What a finished transaction leaves for the engine.
@@ -272,7 +282,32 @@ impl<'a> Tx<'a> {
             selection,
             under,
             touched,
+            at_commit: false,
         }
+    }
+
+    /// For the server: a transaction that starts after `ops` took `before` to `after`, so that normalisers
+    /// can repair what the commit left. `ops()` then lists the repairs only.
+    pub fn at_commit(
+        schema: &'a Schema,
+        actor: ActorId,
+        before: &'a Document,
+        after: &Document,
+        ops: &[Op],
+        counter: u64,
+    ) -> Self {
+        let mut tx = Self::new(schema, &[], actor, before, counter, None, None);
+        for op in ops {
+            tx.touched.note(before, after, op);
+        }
+        tx.doc = after.clone();
+        tx.at_commit = true;
+        tx
+    }
+
+    /// True on the server, where only what concurrent edits can break should be put right.
+    pub fn is_commit(&self) -> bool {
+        self.at_commit
     }
 
     pub fn finish(self) -> Built {

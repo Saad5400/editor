@@ -98,6 +98,14 @@ impl Node {
         self.attrs.get(&key).map(|(_, writer)| *writer)
     }
 
+    /// How many child nodes are neither deleted nor merged away; `None` if it does not hold child nodes.
+    pub fn live_children(&self) -> Option<u64> {
+        match &self.body {
+            Body::Blocks(children) => Some(children.summary().live_items),
+            _ => None,
+        }
+    }
+
     pub fn summary(&self) -> NodeSummary {
         let mut summary =
             NodeSummary { max_key: Some(self.key.clone()), total_nodes: 1, ..NodeSummary::default() };
@@ -127,6 +135,7 @@ impl Node {
         }
         if self.is_live() {
             summary.visible_nodes = summary.visible_nodes.saturating_add(1);
+            summary.live_items = 1;
         } else {
             summary.visible_nodes = 0;
             summary.visible_chars = 0;
@@ -151,6 +160,8 @@ impl Child {
 pub struct NodeSummary {
     pub(crate) max_key: Option<OrderKey>,
     pub visible_nodes: u64,
+    /// How many of the items themselves are neither deleted nor merged away, whatever is inside them.
+    pub live_items: u64,
     pub visible_chars: u64,
     pub visible_utf16: u64,
     pub total_nodes: u64,
@@ -163,6 +174,7 @@ impl Summary for NodeSummary {
             self.max_key.clone_from(&other.max_key);
         }
         self.visible_nodes = self.visible_nodes.saturating_add(other.visible_nodes);
+        self.live_items = self.live_items.saturating_add(other.live_items);
         self.visible_chars = self.visible_chars.saturating_add(other.visible_chars);
         self.visible_utf16 = self.visible_utf16.saturating_add(other.visible_utf16);
         self.total_nodes = self.total_nodes.saturating_add(other.total_nodes);

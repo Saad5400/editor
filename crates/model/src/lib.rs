@@ -26,7 +26,7 @@ pub use op::{AnchorPos, Op, PropEdit};
 pub use perm::{DocPos, Role, Rules, Touch};
 pub use suggest::{Proposed, Status, Suggestion, SuggestionId};
 pub use text::{DelSet, RUN_CAP, TextRun, UNSEQUENCED};
-pub use txn::{AllowAll, Commit, CommitBody, Policy, Txn};
+pub use txn::{AllowAll, Commit, CommitBody, Policy, Repair, Txn};
 pub use types::{
     Anchor, AttrKey, AttrValue, Axis, Fail, KindId, LineId, NodeId, NodePos, OpId, Outcome, PropChange,
     PropKey, Props, RangeId, RangeKind, RegionId, Shape, Side, TextProps,

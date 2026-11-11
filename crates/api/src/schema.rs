@@ -229,13 +229,18 @@ impl Schema {
         self.ranges.contains_key(&kind)
     }
 
-    /// Every rule `node` itself breaks. Deleted children do not count; a deleted node breaks nothing.
-    pub fn node_problems(&self, node: &Node, found: &mut Vec<Problem>) {
+    /// Every rule `node` itself breaks, including being somewhere its kind may not be: `parent` is the
+    /// node that holds it as a child, if one does. A deleted node breaks nothing. Each check costs no more
+    /// than the node's own attributes and text, however many children it has.
+    pub fn node_problems(&self, node: &Node, parent: Option<&Node>, found: &mut Vec<Problem>) {
         if !node.is_live() {
             return;
         }
         let id = node.id();
         let kind = node.kind();
+        if let Some(parent) = parent.filter(|parent| !self.allows_child(parent.kind(), kind)) {
+            found.push(Problem::Child { parent: parent.id(), child: id });
+        }
         for (key, value, _) in node.attrs() {
             let bad = |rule: &ValueRule| value.is_some_and(|value| !rule.admits(kind, value));
             if self.attrs.get(&key).is_some_and(bad) {
@@ -249,40 +254,36 @@ impl Schema {
             found.push(Problem::Shape { node: id });
             return;
         }
-        match node.body() {
-            Body::Blocks(children) => {
-                let mut live = 0usize;
-                for child in children.iter().map(ed_model::Child::node).filter(|child| child.is_live()) {
-                    live = live.saturating_add(1);
-                    if !self.allows_child(kind, child.kind()) {
-                        found.push(Problem::Child { parent: id, child: child.id() });
+        if let Some(live) = node.live_children().and_then(|live| usize::try_from(live).ok())
+            && live < rule.min
+        {
+            found.push(Problem::TooFew { node: id, live, min: rule.min });
+        }
+        if let Body::Inline(runs) = node.body() {
+            let mut bad: BTreeMap<PropKey, u64> = BTreeMap::new();
+            for run in runs.iter().filter(|run| run.is_live()) {
+                for (prop, value) in run.props().iter() {
+                    if self.props.get(&prop).is_some_and(|rule| !rule.admits(kind, value)) {
+                        let chars = bad.entry(prop).or_default();
+                        *chars = chars.saturating_add(run.len());
                     }
                 }
-                if live < rule.min {
-                    found.push(Problem::TooFew { node: id, live, min: rule.min });
-                }
             }
-            Body::Inline(runs) => {
-                let mut bad: BTreeMap<PropKey, u64> = BTreeMap::new();
-                for run in runs.iter().filter(|run| run.is_live()) {
-                    for (prop, value) in run.props().iter() {
-                        if self.props.get(&prop).is_some_and(|rule| !rule.admits(kind, value)) {
-                            let chars = bad.entry(prop).or_default();
-                            *chars = chars.saturating_add(run.len());
-                        }
-                    }
-                }
-                found.extend(bad.into_iter().map(|(prop, chars)| Problem::Prop { node: id, prop, chars }));
-            }
-            Body::Leaf | Body::Grid(_) => {}
+            found.extend(bad.into_iter().map(|(prop, chars)| Problem::Prop { node: id, prop, chars }));
         }
     }
 
-    /// The problems of the nodes in `ids` that still exist.
+    /// The problems of the nodes in `ids`. A node inside a deleted one is checked like any other, so that
+    /// what a restore brings back is already in order.
     pub fn problems_in(&self, doc: &Document, ids: impl IntoIterator<Item = NodeId>) -> Vec<Problem> {
         let mut found: Vec<Problem> = self.root_problem(doc).into_iter().collect();
-        for node in ids.into_iter().filter_map(|id| doc.node(id)) {
-            self.node_problems(&node, &mut found);
+        for id in ids {
+            let Some(node) = doc.node(id) else {
+                continue;
+            };
+            let holder = doc.parent_of(id).and_then(|parent| doc.node(parent));
+            let holder = holder.filter(|parent| matches!(parent.body(), Body::Blocks(_)));
+            self.node_problems(&node, holder.as_deref(), &mut found);
         }
         found
     }
@@ -292,24 +293,23 @@ impl Schema {
         self.root.filter(|root| *root != found).map(|_| Problem::Root { found })
     }
 
-    /// Every problem in what a reader can see: deleted nodes and the cells of deleted rows and columns are
-    /// skipped with everything inside them.
+    /// Every problem of every node that is not itself deleted, including nodes inside deleted ones and in
+    /// the cells of deleted rows and columns.
     pub fn problems(&self, doc: &Document) -> Vec<Problem> {
         let mut found: Vec<Problem> = self.root_problem(doc).into_iter().collect();
-        let mut stack: Vec<Arc<Node>> = vec![Arc::clone(doc.root())];
-        while let Some(node) = stack.pop() {
-            if !node.is_live() {
-                continue;
-            }
-            self.node_problems(&node, &mut found);
+        let mut stack: Vec<(Arc<Node>, Option<Arc<Node>>)> = vec![(Arc::clone(doc.root()), None)];
+        while let Some((node, parent)) = stack.pop() {
+            self.node_problems(&node, parent.as_deref(), &mut found);
             match node.body() {
                 Body::Blocks(children) => {
-                    stack.extend(children.iter().map(|child| Arc::clone(child.node())));
+                    let below =
+                        children.iter().map(|child| (Arc::clone(child.node()), Some(Arc::clone(&node))));
+                    stack.extend(below);
                 }
                 Body::Grid(grid) => {
-                    for row in grid.rows().filter(|row| row.is_live()) {
-                        for col in grid.cols().filter(|col| col.is_live()) {
-                            stack.extend(grid.cell(row.id(), col.id()).map(Arc::clone));
+                    for row in grid.rows() {
+                        for col in grid.cols() {
+                            stack.extend(grid.cell(row.id(), col.id()).map(|cell| (Arc::clone(cell), None)));
                         }
                     }
                 }

@@ -4,7 +4,8 @@ use core::fmt;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use ed_model::{AttrKey, KindId, PropKey, RangeKind, Shape};
+use ed_base::ActorId;
+use ed_model::{AttrKey, Document, KindId, Op, PropKey, RangeKind, Repair, Shape};
 
 use crate::name::{Name, attr_key, kind_id, prop_key, range_kind};
 use crate::schema::{AttrSpec, Content, NodeRule, NodeSpec, PropSpec, Schema, Scope, ValueRule};
@@ -398,5 +399,47 @@ impl Registry {
 
     pub fn states(&self) -> impl Iterator<Item = (&Name, &StateInit)> + '_ {
         self.states.iter().map(|(owner, init)| (owner, &**init))
+    }
+}
+
+/// How many rounds normalisers get before a transaction is refused, or a repair dropped, as never settling.
+pub const ROUNDS: usize = 8;
+
+impl Registry {
+    /// Run every normaliser over `tx` until a whole round adds nothing. False if they never settle.
+    pub fn normalise(&self, tx: &mut crate::Tx<'_>) -> Result<bool, crate::CommandError> {
+        for _ in 0..ROUNDS {
+            let before = tx.ops().len();
+            for (_, normalise) in self.normalisers() {
+                normalise(tx)?;
+            }
+            if tx.ops().len() == before {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+/// The plugins' normalisers run by the server on each commit.
+#[derive(Clone, Debug)]
+pub struct CommitRepair(pub Arc<Registry>);
+
+impl Repair for CommitRepair {
+    fn repair(
+        &self,
+        actor: ActorId,
+        before: &Document,
+        after: &Document,
+        ops: &[Op],
+        counter: &mut u64,
+    ) -> Vec<Op> {
+        let mut tx = crate::Tx::at_commit(self.0.schema(), actor, before, after, ops, *counter);
+        if !matches!(self.0.normalise(&mut tx), Ok(true)) {
+            return Vec::new();
+        }
+        let built = tx.finish();
+        *counter = built.counter;
+        built.ops
     }
 }

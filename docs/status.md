@@ -1,6 +1,6 @@
 # Status
 
-Updated 2026-11-11 (second pass). Stage numbers are those of the methodology.
+Updated 2026-11-11 (third pass). Stage numbers are those of the methodology.
 
 ## Stage 1 — core
 
@@ -20,6 +20,7 @@ Updated 2026-11-11 (second pass). Stage numbers are those of the methodology.
 | §3.12 suggestions | built, with a different representation from the study (see findings): `OpenSuggestion`, `Suggest`, `Resolve`, `Reopen`, `Retract`; suggestion mode, undo and redo in `Session`. Missing: the per-character index a renderer needs to mark suggested text, grouping, compare as a source of suggestions | `a_suggestion_resolves_to_the_edit_or_to_nothing`, `crates/model/tests/suggest.rs`, `everything_suggested_goes_when_rejected_and_stands_when_accepted`, suggestions inside `replicas_converge`; planted-bug count in the commit log |
 | §3.16 permissions and locks | built: `touch` says what an operation would change; `Rules` gives each actor a role (owner, editor, suggest-only, reader) and treats one kind of range as a lock. Missing: node locks (a lock needs at least one character to anchor to), the open list of plugin capabilities, `comment_only`, `fill_only`, `text_only` | `an_editor_cannot_change_what_a_lock_covers` (400,000 cases), `crates/model/tests/locks.rs`, `a_suggest_only_user_cannot_change_the_original`; 27 planted bugs caught |
 | Wire and snapshot format (not a section of the study) | built: operations, transactions, commits and whole documents as bytes (`Op::encode`, `Txn::encode`, `Commit::encode`, `Document::snapshot`). Order keys are not written; a document read back gets new ones and has the same state hash. Missing: a format for the principal table, compression, a versioned upgrade path | the reference-model test reloads from a snapshot every 16 steps and carries on; the simulation sends everything as bytes; `damaged_bytes_are_refused_cleanly` |
+| Plugin layer (study 06 §3.2–3.4, 10 §3.5, §3.18; ADR 0002) | built: `ed-api` (names and hashed handles, schema rules, registrar and registry, `Tx` builder, commands, normalisers, filters, plugin state) and `ed-engine::Editor` (command pipeline, `can`, selection held by ids, suggestion mode). The server repairs commits with the same normalisers (`Sequencer::with_repair`). `tools/testkit` has six toy plugins whose names come from a seed. Missing: key bindings, input rules, layout and codec registration, typed arguments, undo as a plugin, a generic `replace`, selections across several text nodes, the derived change set | `crates/engine/tests/plugins.rs` (16 tests, 60,000 random cases each for the two random ones), 47 planted bugs, 45 caught and the other 2 caught after adding a test |
 | §3.15 history, redline, restore | not started | — |
 
 Invariants of §4 that hold under test today: 1, 2, 3, 5 (through the reference model), 6 (within one container), 8, 9, 10, 12, 13, 14, 17,
@@ -27,6 +28,9 @@ Invariants of §4 that hold under test today: 1, 2, 3, 5 (through the reference 
 below), 34, and 7 on one platform.
 
 ## Known costs
+
+- A command through the plugin layer applies its operations three times: in the builder, in the undo
+  record, and in the replica. 15 µs per typed character against 5 µs for the bare session.
 
 - The first hash of a document reads all of it (5 ms for 621,000 characters). After that a hash recomputes
   only the path an edit copied: each subtree of a block list remembers a fold of its children's hashes. The
@@ -45,6 +49,10 @@ pessimistic), one machine, informational:
 | 12,000 paragraphs, 2,484,000 characters | 6.1 µs | 3.0 µs | 2.8 µs | 31 µs | 19 ms |
 
 Server commit and own echo include the state hash attached to, and checked on, every 64th commit.
+
+Typing as a command through the plugin layer (five toy plugins, schema check, filter, server repair), same
+machine: command 15 µs, server commit with repair 6 µs, own echo 2.5 µs, the same at 3,000 and 12,000
+paragraphs.
 
 ## Findings that correct the study
 
@@ -133,3 +141,19 @@ Server commit and own echo include the state hash attached to, and checked on, e
 
 Toy schema with random names (needs `ed-api`), `cargo deny`, 32-bit and wasm test runs, mutation testing in CI,
 and the items that need Saad: device checks, production queries, contract sample, merging #1166.
+
+- Plugin layer, found while building it:
+  - Two operations reported "applied" while changing nothing: setting a property to the value it has, and
+    proposing again what is already proposed. Both are no-ops now, and any no-op returns the very same
+    document.
+  - Checking a touched node's parent by walking its children made every keystroke cost as much as the
+    document is long (1.5 ms at 3,000 paragraphs). A node's summary now counts its live children, and
+    whether a child may be where it is is checked from the child.
+  - A container emptied while it sat inside a deleted container showed up broken when the outer one was
+    restored. Rules are therefore checked, and repaired, for every node that is not itself deleted, hidden
+    or not.
+  - A user must not be blocked by a rule someone else's concurrent edit broke, but must not add to it
+    either; comparing problems for equality let a second violation on the same node through. Problems
+    carry counts.
+  - Repairs that are right on the server are wrong on the user's machine: there the schema should refuse
+    the command, not quietly rewrite it. Normalisers can tell the two apart (`Tx::is_commit`).
