@@ -98,12 +98,19 @@ impl Setting<'_> {
         most.minus(self.style.indent_end.min(most.minus(KEPT)))
     }
 
-    fn row(&self, line: Line, solid: Au, first: bool, top: Au) -> Row {
+    /// `filled`: the line ends because the text went on, not because the text or the paragraph ended.
+    fn row(&self, shaped: &Shaped, mut line: Line, solid: Au, first: bool, filled: bool, top: Au) -> Row {
         let slack = self.room(first).minus(solid).0;
         let shift = match self.style.align {
             Align::Start => 0,
             Align::Center => half(slack),
             Align::End => slack,
+            Align::Justify => {
+                if filled {
+                    line.justify(shaped, self.room(first));
+                }
+                0
+            }
         };
         let from_start = self.lead(first).0.saturating_add(shift);
         // White space at the end of a line stands past the text, on the side the block's lines end.
@@ -143,7 +150,8 @@ impl Para {
         loop {
             let first = rows.is_empty();
             let end = next_line(&shaped, start, setting.room(first));
-            let row = setting.row(Line::new(&shaped, start, end.end), end.width, first, top);
+            let filled = end.kind == Break::Soft;
+            let row = setting.row(&shaped, Line::new(&shaped, start, end.end), end.width, first, filled, top);
             top = top.plus(row.height);
             rows.push(row);
             if end.kind == Break::End || end.end <= start {
@@ -154,7 +162,7 @@ impl Para {
         // Text that ends by asking for a new line has that line, empty.
         if text.chars().next_back().is_some_and(ends_line) {
             let all = shaped.clusters.len();
-            let row = setting.row(Line::new(&shaped, all, all), Au::ZERO, false, top);
+            let row = setting.row(&shaped, Line::new(&shaped, all, all), Au::ZERO, false, false, top);
             top = top.plus(row.height);
             rows.push(row);
         }

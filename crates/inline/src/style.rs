@@ -59,6 +59,8 @@ pub enum Align {
     Start,
     Center,
     End,
+    /// Every line but the last filled from edge to edge by widening its spaces; the last as `Start`.
+    Justify,
 }
 
 /// The height of a line.

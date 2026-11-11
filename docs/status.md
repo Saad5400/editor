@@ -51,7 +51,7 @@ versions, to the page limit and to the removal of two checks that could not fail
 | §3.2 the stack | pinned: `harfrust` 0.15.0, `unicode-bidi` 0.3.18, `icu_segmenter` 2.4.0. Outlines are read through the font reader `harfrust` brings (`Font::outline`), so `skrifa` is not needed. Not yet: `krilla` (PDF), `hypher` | a digest of a fixed text's glyphs and line ends |
 | §3.3.1 paragraph preparation and the cluster table | built (ADR 0004): direction, script and font runs with fallback, shaping with context across cuts, clusters with break, space, unsafe-to-break and tatweel-safe marks. Objects in a line are built (ADR 0010). Missing: digit substitution, language tags, reshaping only the dirty part | `crates/text/tests/text.rs`, 40,000 random texts per property |
 | §3.3.2 resumable line breaking | built: greedy, per-line room, hanging white space, forced breaks, fixed tab stops, cutting a long word. Missing: hyphenation, shrink, reshaping at a cut, tab stops from the paragraph | `lines_take_all_that_fits` |
-| §3.3.3 kashida | not built; the shaper's tatweel-safe mark is kept per cluster | — |
+| §3.3.3 justification and kashida | justification by widening spaces is built (ADR 0005, decision 15). Kashida is not; the shaper's tatweel-safe mark is kept per cluster | two tests in `products/clm/tests/pages.rs` |
 | §3.3.4 caret, selection, hit testing | built: caret place and click, both sides of an offset, inside ligatures. Missing: movement by keys, selection rectangles | `a_click_and_a_caret_agree` |
 | §3.4 determinism | whole-number measures by one rounding rule; fonts by digest; the same glyphs, places and line ends natively and in 32-bit wasm | `shaping_of_a_fixed_text_has_not_changed`, run both ways (`cargo xtask wasm-test`) |
 
@@ -146,6 +146,9 @@ round.
 
 Planted bugs in pictures (`tools/mutants/images.py`, 32): all caught. The first round caught 26 of 33;
 six led to three new tests and one changed nothing that is drawn and was dropped from the list.
+
+Planted bugs in justified lines (`tools/mutants/justify.py`, 14): all caught. The first round caught 12
+of 15; two led to sharper tests and one showed a check that could not matter, which was removed.
 
 Measured in Chromium on this machine, 3,000 paragraphs on 273 pages, at two device pixels per pixel: a
 typed letter with the page drawn again takes about 3 ms; the first one after a jump to another part of

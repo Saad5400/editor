@@ -2016,7 +2016,8 @@ impl World {
                 let (name, args) = match what {
                     0 => (
                         paragraph::SET_ALIGN,
-                        Args::new().with("value", word(["start", "center", "end"][value as usize % 3])),
+                        Args::new()
+                            .with("value", word(["start", "center", "end", "justify"][value as usize % 4])),
                     ),
                     1 => (
                         paragraph::SET_DIRECTION,
@@ -3390,4 +3391,103 @@ fn a_picture_takes_the_look_beside_it_and_two_pictures_are_not_one() {
         "two pictures are picked"
     );
     assert_eq!(pictures(&paint(&world.settle()[0], &world.pages.geometry())).len(), 2);
+}
+
+/// The left and right edge of the letters of a row, white space not counted, from the left of its box.
+fn letters(para: &ed_api::inline::Para, row: &ed_api::inline::Row) -> (Au, Au) {
+    let solid = |seen: &&ed_text::Seen| {
+        let cluster = &para.shaped.clusters[seen.cluster];
+        !cluster.space && !cluster.tab && !cluster.hidden
+    };
+    let left = row.line.seen.iter().filter(solid).map(|seen| row.x.plus(seen.x)).min().unwrap();
+    let right =
+        row.line.seen.iter().filter(solid).map(|seen| row.x.plus(seen.x).plus(seen.width)).max().unwrap();
+    (left, right)
+}
+
+#[test]
+fn a_justified_block_fills_every_line_but_its_last_from_edge_to_edge() {
+    for text in [LATIN, ARABIC, MIXED] {
+        let mut world = World::new(sheet(260, 2000));
+        world.write(&[text]);
+        let geometry = world.pages.geometry();
+        let plain = world.settle();
+        let before = Arc::clone(&pieces(&plain[0], &geometry)[0].text.para);
+        world.run(paragraph::SET_ALIGN, &Args::new().with("value", word("justify")));
+        let pages = world.settle();
+        let para = Arc::clone(&pieces(&pages[0], &geometry)[0].text.para);
+        assert_eq!(para.rows.len(), before.rows.len(), "the same lines, set wider");
+        let last = para.rows.len() - 1;
+        assert!(last >= 2);
+        for (at, row) in para.rows.iter().enumerate() {
+            let (left, right) = letters(&para, row);
+            if at < last {
+                assert_eq!((left, right), (Au::ZERO, pt(240)), "line {at} of {text:?}");
+            } else {
+                // The last line is set as it was: at the edge its block starts from.
+                assert_eq!((left, right), letters(&before, &before.rows[at]), "the last line");
+            }
+            // The same letters on the same lines, and only spaces grew.
+            assert_eq!(
+                (row.line.start, row.line.end),
+                (before.rows[at].line.start, before.rows[at].line.end)
+            );
+            for (seen, was) in row.line.seen.iter().zip(&before.rows[at].line.seen) {
+                let space = para.shaped.clusters[seen.cluster].space;
+                assert_eq!(seen.cluster, was.cluster);
+                assert!(seen.width == was.width || (space && seen.width > was.width));
+            }
+        }
+        // The spaces of a line grow alike: by the same amount, or one unit more.
+        let row = &para.rows[0];
+        let grown: Vec<i32> = row
+            .line
+            .seen
+            .iter()
+            .zip(&before.rows[0].line.seen)
+            .map(|(seen, was)| seen.width.0 - was.width.0)
+            .filter(|grown| *grown > 0)
+            .collect();
+        let (smallest, largest) = (grown.iter().min().unwrap(), grown.iter().max().unwrap());
+        assert!(largest - smallest <= 1 && grown.len() > 2, "{grown:?}");
+    }
+}
+
+#[test]
+fn a_line_that_ends_because_the_text_says_so_is_not_stretched() {
+    let mut world = World::new(sheet(260, 2000));
+    world
+        .write(&["two words\nand a second line that is long enough to go on to a third line of text", "x y"]);
+    world.across((0, 0), (1, 3));
+    world.run(paragraph::SET_ALIGN, &Args::new().with("value", word("justify")));
+    let pages = world.settle();
+    let geometry = world.pages.geometry();
+    let found = pieces(&pages[0], &geometry);
+    let para = &found[0].text.para;
+    assert_eq!(letters(para, &para.rows[0]).1, ed_text::solid(&para.shaped, 0, para.rows[0].line.end));
+    assert_eq!(letters(para, &para.rows[1]), (Au::ZERO, pt(240)));
+    let short = &found[1].text.para;
+    assert!(letters(short, &short.rows[0]).1 < pt(30), "one line is a last line");
+    // Between its indents: a line is filled to where its room ends, not to the edge of the box.
+    world.caret(0, 0);
+    let length = |points: i32| int(i64::from(pt(points).0));
+    let indents =
+        Args::new().with(paragraph::INDENT_START, length(20)).with(paragraph::INDENT_END, length(10));
+    world.run(paragraph::SET_INDENT, &indents);
+    let pages = world.settle();
+    let para = &pieces(&pages[0], &geometry)[0].text.para;
+    assert_eq!(letters(para, &para.rows[1]), (pt(20), pt(230)));
+    // A tab keeps what stands before it where it is: only the spaces after it grow.
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["a b c\tand a line that is long enough to go on to a second line of text here"]);
+    let plain = Arc::clone(&pieces(&world.settle()[0], &geometry)[0].text.para);
+    world.run(paragraph::SET_ALIGN, &Args::new().with("value", word("justify")));
+    let para = Arc::clone(&pieces(&world.settle()[0], &geometry)[0].text.para);
+    let widths = |para: &ed_api::inline::Para| -> Vec<Au> {
+        para.rows[0].line.seen.iter().map(|seen| seen.width).collect()
+    };
+    let (now, was) = (widths(&para), widths(&plain));
+    assert_eq!(now[..6], was[..6], "up to and with the tab");
+    assert!(now[6..].iter().zip(&was[6..]).any(|(now, was)| now > was));
+    assert_eq!(letters(&para, &para.rows[0]).1, pt(240));
 }

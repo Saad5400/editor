@@ -85,6 +85,7 @@ fn set(node: &Node, style: &mut BlockStyle) {
         Some("start") => style.align = Align::Start,
         Some("center") => style.align = Align::Center,
         Some("end") => style.align = Align::End,
+        Some("justify") => style.align = Align::Justify,
         _ => {}
     }
     match word(node, DIRECTION) {
@@ -189,7 +190,9 @@ impl Plugin for Paragraph {
         // A page break before a block is before its first half.
         r.stays_at_split(&Name::new(PAGE_BREAK));
         r.block_style(set);
-        r.command(&Name::new(SET_ALIGN), |tx, args| set_word(tx, args, ALIGN, &["start", "center", "end"]))?;
+        r.command(&Name::new(SET_ALIGN), |tx, args| {
+            set_word(tx, args, ALIGN, &["start", "center", "end", "justify"])
+        })?;
         r.command(&Name::new(SET_DIRECTION), |tx, args| set_word(tx, args, DIRECTION, &["ltr", "rtl"]))?;
         r.command(&Name::new(SET_INDENT), |tx, args| {
             set_each(tx, args, &[INDENT_START, INDENT_END, FIRST_LINE, HANGING], is_length)

@@ -194,6 +194,47 @@ impl Line {
         Self { start, end, seen, width: pen, ascent, descent }
     }
 
+    /// Widen the spaces between the words so that the line's text fills `room`, white space at the end
+    /// of the line not counted and not widened. A line that already fills the room, or has no space to
+    /// widen, is left as it is. A tab and what stands before it stay where they are.
+    pub fn justify(&mut self, shaped: &Shaped, room: Au) {
+        let clusters = shaped.clusters.get(self.start..self.end).unwrap_or(&[]);
+        let extra = room.minus(solid(shaped, self.start, self.end));
+        let last_solid =
+            clusters.iter().rposition(|cluster| !cluster.space && !cluster.tab && !cluster.hidden);
+        let first = clusters.iter().rposition(|cluster| cluster.tab).map_or(0, |tab| tab.saturating_add(1));
+        let wide = |index: usize| {
+            let inside = last_solid.is_some_and(|last| index >= first && index < last);
+            inside && clusters.get(index).is_some_and(|cluster| cluster.space)
+        };
+        let count = (0..clusters.len()).filter(|index| wide(*index)).count();
+        let Ok(spaces) = i32::try_from(count) else {
+            return;
+        };
+        // Room for less than the text is room for nothing more: lengths do not go below nothing.
+        if spaces == 0 {
+            return;
+        }
+        // Whole units only: the first spaces of the text take the units that are left over.
+        let (each, over) = (extra.0.div_euclid(spaces), extra.0.rem_euclid(spaces));
+        let mut ordinal = 0_i32;
+        let mut shares = vec![0_i32; clusters.len()];
+        for (index, share) in shares.iter_mut().enumerate() {
+            if wide(index) {
+                *share = each.saturating_add(i32::from(ordinal < over));
+                ordinal = ordinal.saturating_add(1);
+            }
+        }
+        let mut x = Au::ZERO;
+        for seen in &mut self.seen {
+            let share = seen.cluster.checked_sub(self.start).and_then(|index| shares.get(index));
+            seen.x = x;
+            seen.width = Au(seen.width.0.saturating_add(share.copied().unwrap_or(0)));
+            x = x.plus(seen.width);
+        }
+        self.width = self.width.plus(extra);
+    }
+
     /// Every glyph on the line with the item it belongs to and where its origin sits: `x` from the left
     /// edge of the line's text, `y` upwards from the baseline.
     pub fn glyphs<'a>(&self, shaped: &'a Shaped) -> Vec<(usize, &'a Glyph, Au, Au)> {

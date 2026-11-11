@@ -64,6 +64,11 @@ Status: accepted, 2026-11-11. Source: `editor-study/study/02-layout-and-paginati
     with `http://`, `https://` or `mailto:`, has no white space and is not overlong; the command
     refuses anything else, and anything else that is stored all the same has no look and is followed
     by nothing. The shell follows a link on a click with the command key.
+15. A block can be justified: every line that ends because the text went on is filled from edge to edge
+    by widening the spaces between its words, in whole units, the first spaces taking the units left
+    over. White space at the end of a line is not counted and not widened; a line that the text or the
+    block ends, a line with no space, and what stands before a tab are left as they are. Letters are
+    not stretched and no joins are lengthened.
 
 ## Enforced by
 
@@ -83,6 +88,7 @@ Status: accepted, 2026-11-11. Source: `editor-study/study/02-layout-and-paginati
 | 12 | `typing_puts_text_at_the_caret_or_in_place_of_what_is_picked`, `erasing_backwards_takes_a_mark_alone_but_a_joined_sign_whole`, `erasing_forwards_takes_a_whole_sign`, `blocks_are_split_and_joined_at_the_caret`, `what_is_picked_across_blocks_goes_in_one_step`; the random test writes with these commands |
 | 13 | `arrows_move_one_sign_the_way_the_text_is_seen`, `word_keys_go_to_the_start_of_words`, `line_keys_go_to_the_two_ends_of_the_caret_s_line`, `up_and_down_go_line_by_line_and_keep_to_where_they_set_out`, `held_keys_and_clicks_pick_text_and_the_marks_follow`, `the_caret_is_always_somewhere` (random keys, clicks and edits), `moving_down_stays_in_the_column_under_the_caret` (toy table) |
 | 14 | `a_colour_behind_text_fills_its_line_and_a_link_is_blue_and_underlined`, `a_link_leads_only_where_an_address_can`; three checks in the browser |
+| 15 | `a_justified_block_fills_every_line_but_its_last_from_edge_to_edge` (Latin, Arabic and mixed), `a_line_that_ends_because_the_text_says_so_is_not_stretched`; justified blocks are among the random settings |
 
 Tests without a path are in `products/clm/tests/pages.rs`. `tools/draw/draw.py` turns the bytes of a page
 into a picture with the font files, for looking at; it is not a gate.
@@ -105,6 +111,6 @@ into a picture with the font files, for looking at; it is not a gate.
 ## Not built yet
 
 Sending the marks of caret and picked text only when they change, text picked across blocks that are not side by side (into or
-out of a table), justification and kashida, tab stops from the paragraph, hyphenation, inline objects,
+out of a table), lengthened joins (kashida) in justified Arabic, tab stops from the paragraph, hyphenation, inline objects,
 lists, headings, real tables, direction per container, a cache of what a page draws, drawing only what
 changed. The bridge to the browser is in ADR 0006.

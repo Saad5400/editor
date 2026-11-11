@@ -477,3 +477,31 @@ fn glyph_shapes_are_the_same_everywhere() {
         (347_494, "317af7a602797790fa7baeffc74e42bf".to_owned())
     );
 }
+
+#[test]
+fn a_line_is_widened_at_its_spaces_and_never_narrowed() {
+    let shaped = plain("aa bb cc ", Base::Ltr);
+    let line = Line::new(&shaped, 0, shaped.clusters.len());
+    let text = solid(&shaped, 0, shaped.clusters.len());
+    assert!(text < line.width, "the space at the end is not text");
+    // Room for less than the text, or for just the text, changes nothing.
+    for room in [Au(text.0 - 100), text, Au::ZERO] {
+        let mut same = line.clone();
+        same.justify(&shaped, room);
+        assert_eq!(same, line);
+    }
+    // Thirty-one units more: sixteen to the first space and fifteen to the second, none to the last.
+    let mut wide = line.clone();
+    wide.justify(&shaped, Au(text.0 + 31));
+    let grown: Vec<i32> =
+        wide.seen.iter().zip(&line.seen).map(|(now, was)| now.width.0 - was.width.0).collect();
+    assert_eq!(grown, [0, 0, 16, 0, 0, 15, 0, 0, 0]);
+    assert_eq!(wide.width, Au(line.width.0 + 31));
+    assert_eq!(wide.seen[3].x, Au(line.seen[3].x.0 + 16));
+    assert_eq!(wide.seen[8].x, Au(line.seen[8].x.0 + 31));
+    // A line with no space between words stays as it is.
+    let word = plain("aaaa", Base::Ltr);
+    let mut one = Line::new(&word, 0, word.clusters.len());
+    one.justify(&word, Au::points(500));
+    assert_eq!(one, Line::new(&word, 0, word.clusters.len()));
+}
