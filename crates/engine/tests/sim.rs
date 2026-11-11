@@ -728,10 +728,17 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(cases(400)))]
 
     #[test]
-    fn undo_everything_then_redo_everything(steps in prop::collection::vec(step(), 1..60)) {
+    fn undo_everything_then_redo_everything(
+        steps in prop::collection::vec(step(), 1..60),
+        suggesting in any::<bool>(),
+    ) {
         let base = seeded();
         let mut client = Client::new(1, &base);
         let start = shown_doc(client.view());
+        if suggesting {
+            // Undo and redo must work the same when every edit is made under a suggestion.
+            client.suggesting = client.session.open_suggestion(None).map(|(id, _)| id);
+        }
         for step in steps.iter().filter(|step| step.what < 17 || step.what == 19) {
             client.act(step)?;
         }
@@ -1097,7 +1104,7 @@ proptest! {
         let start = original(server.state());
         let mut forged = 1_000_000;
         let mut honest_edits = 0;
-        for step in steps.iter().filter(|step| step.what < 17 || step.what == 19 || step.what >= 32) {
+        for step in steps.iter().filter(|step| step.what < 20 || step.what >= 32) {
             let direct = step.b.index(4) == 0 && step.what < 17;
             if direct {
                 let ops = edit(&mut client, step);
@@ -1160,7 +1167,7 @@ fn in_suggestion_mode_backspacing_your_own_text_really_deletes_it() {
 
     client.session.undo().unwrap();
     assert_eq!(text_of(client.view()), ["abXYZcd", "efgh"]);
-    assert!(client.view().suggestion(suggestion).unwrap().proposed.is_empty(), "the proposal was withdrawn");
+    assert_eq!(client.view().suggestion(suggestion).unwrap().proposed, [], "the proposal was withdrawn");
     client.session.undo().unwrap();
     assert_eq!(text_of(client.view()), ["abcd", "efgh"]);
     client.session.redo().unwrap();
@@ -1244,4 +1251,65 @@ fn a_suggest_only_user_is_held_to_suggesting_by_the_server() {
         !send(&mut server, 1, vec![Op::Resolve { op: id(1, 42), id: own, accept: false }]),
         "withdrawing it"
     );
+}
+
+#[test]
+fn undoing_a_suggested_split_really_rejoins_the_paragraph() {
+    let base = seeded();
+    let mut client = Client::new(1, &base);
+    let (suggestion, _) = client.session.open_suggestion(None).unwrap();
+    let new_id = client.fresh(1);
+    client
+        .session
+        .suggest(suggestion, vec![Op::Split { at: Anchor::Elem(ch(11), Side::After), new_id }])
+        .unwrap();
+    assert_eq!(text_of(client.view()), ["ab", "cd", "efgh"]);
+    client.session.undo().unwrap();
+    assert_eq!(text_of(client.view()), ["abcd", "efgh"], "the join is done, not proposed");
+    assert_eq!(client.view().suggestion(suggestion).unwrap().proposed, []);
+    client.session.redo().unwrap();
+    assert_eq!(text_of(client.view()), ["ab", "cd", "efgh"]);
+    client.session.resolve(suggestion, false).unwrap();
+    assert_eq!(text_of(client.view()), ["abcd", "efgh"]);
+}
+
+#[test]
+fn a_suggest_only_user_can_undo_and_redo_their_suggested_edits() {
+    let base = seeded();
+    let rules: Arc<dyn Policy> =
+        Arc::new(Rules::new(Role::Editor, None).with(ActorId::new(1), Role::Suggester));
+    let mut server = Sequencer::new(base.clone(), Arc::clone(&rules));
+    let mut client = Client::with_policy(1, &base, Arc::clone(&rules));
+    let (suggestion, opening) = client.session.open_suggestion(None).unwrap();
+    let mut sent = vec![opening];
+    let (first, block, op) = (client.fresh(2), client.fresh(1), client.fresh(1));
+    let mut elems = IdRangeSet::new();
+    elems.insert(IdRange { actor: ActorId::new(0), start: 20, end: 22 });
+    let edits = vec![
+        typed_by(first, Anchor::Elem(ch(11), Side::After), "XY"),
+        Op::Split { at: Anchor::Elem(first, Side::After), new_id: block },
+        Op::Delete { op, elems },
+    ];
+    for edit in edits {
+        sent.push(client.session.suggest(suggestion, vec![edit]).unwrap());
+    }
+    assert_eq!(text_of(client.view()), ["abX", "Ycd", "efgh"]);
+    // The first undo only withdraws the proposed deletion, so the text does not change.
+    for expected in [["abX", "Ycd", "efgh"].as_slice(), &["abXYcd", "efgh"], &["abcd", "efgh"]] {
+        sent.push(client.session.undo().expect("a suggest-only user could not undo"));
+        assert_eq!(text_of(client.view()), expected);
+    }
+    assert_eq!(client.view().suggestion(suggestion).unwrap().proposed, []);
+    for _ in 0..3 {
+        sent.push(client.session.redo().expect("a suggest-only user could not redo"));
+    }
+    assert_eq!(text_of(client.view()), ["abX", "Ycd", "efgh"]);
+    for txn in &sent {
+        assert!(matches!(server.submit(txn).body, CommitBody::Ops(_)), "refused: {:?}", txn.ops);
+    }
+    assert_eq!(text_of(server.state()), ["abX", "Ycd", "efgh"]);
+    let reject = Op::Resolve { op: id(2, 1), id: suggestion, accept: false };
+    assert_eq!(text_of(&server.state().apply(&reject).unwrap().0), ["abcd", "efgh"]);
+    let accept = Op::Resolve { op: id(2, 1), id: suggestion, accept: true };
+    assert_eq!(text_of(&server.state().apply(&accept).unwrap().0), ["abX", "Ycd", "gh"]);
 }
