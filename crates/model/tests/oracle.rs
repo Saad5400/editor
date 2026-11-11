@@ -7,6 +7,7 @@
     clippy::arithmetic_side_effects,
     clippy::too_many_lines,
     clippy::cast_possible_truncation,
+    clippy::single_match_else,
     reason = "test code"
 )]
 
