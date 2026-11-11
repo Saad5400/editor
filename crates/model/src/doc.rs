@@ -115,6 +115,8 @@ pub struct Document {
     pub(crate) lines: PMap<LineId, LineLoc>,
     /// Every grid region and the grid that holds it.
     pub(crate) regions: PMap<RegionId, NodeId>,
+    /// Suggestions, open and closed.
+    pub(crate) suggestions: PMap<crate::suggest::SuggestionId, crate::suggest::Suggestion>,
     /// The commit number being applied; stamps deletions and merges. Not part of the state.
     pub(crate) now: u64,
 }
@@ -141,6 +143,7 @@ impl Document {
             kinds: PMap::new(),
             lines: PMap::new(),
             regions: PMap::new(),
+            suggestions: PMap::new(),
             now: UNSEQUENCED,
         }
     }
@@ -399,6 +402,9 @@ impl Document {
                 let _ = write!(out, " del={op}");
             }
             out.push('\n');
+        }
+        for (id, suggestion) in self.suggestions.iter() {
+            let _ = writeln!(out, "suggestion {id} {suggestion:?}");
         }
         out
     }

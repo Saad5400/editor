@@ -10,6 +10,7 @@ use crate::grid::{GridBody, Line, Region, cell_child_id, cell_id, overlaps};
 use crate::hash::Cached;
 use crate::node::{Body, Child, MergeRecord, Node, child_index, run_index};
 use crate::seq::{Bias, Seq};
+use crate::suggest::{Proposed, SuggestionId};
 use crate::text::{DelSet, RUN_CAP, TextRun, UNSEQUENCED, VisibleUtf16};
 use crate::types::{
     Anchor, AttrKey, AttrValue, Axis, Fail, KindId, LineId, NodeId, NodePos, OpId, Outcome, PropChange,
@@ -109,6 +110,33 @@ pub enum Op {
         node: NodeId,
         key: AttrKey,
         value: Option<AttrValue>,
+    },
+    /// A new, open suggestion.
+    OpenSuggestion {
+        id: SuggestionId,
+        data: Option<AttrValue>,
+    },
+    /// `op` as part of suggestion `id`: a deletion or a merge is only proposed, anything else is done and
+    /// recorded so that rejecting the suggestion takes it back.
+    Suggest {
+        id: SuggestionId,
+        op: Box<Op>,
+    },
+    /// Accept or reject an open suggestion. The first to do so wins.
+    Resolve {
+        op: OpId,
+        id: SuggestionId,
+        accept: bool,
+    },
+    /// Open a closed suggestion again.
+    Reopen {
+        op: OpId,
+        id: SuggestionId,
+    },
+    /// Withdraw a proposal from an open suggestion.
+    Retract {
+        id: SuggestionId,
+        what: Proposed,
     },
 }
 
@@ -221,6 +249,11 @@ impl Document {
                 next.set_region(*id, *grid, [*r1, *c1, *r2, *c2])?
             }
             Op::Materialise { grid, row, col } => next.materialise(*grid, *row, *col)?,
+            Op::OpenSuggestion { id, data } => next.open_suggestion(*id, data.clone())?,
+            Op::Suggest { id, op } => next.suggest(*id, op, &mut edits)?,
+            Op::Resolve { op, id, accept } => next.close_suggestion(*op, *id, *accept)?,
+            Op::Reopen { op, id } => next.reopen(*op, *id)?,
+            Op::Retract { id, what } => next.retract(*id, what)?,
         };
         Ok((next, outcome, edits))
     }
@@ -573,7 +606,12 @@ impl Document {
         Ok(Outcome::Applied)
     }
 
-    fn set_deleted(&mut self, op: OpId, elems: &IdRangeSet, deleted: bool) -> Result<Outcome, Fail> {
+    pub(crate) fn set_deleted(
+        &mut self,
+        op: OpId,
+        elems: &IdRangeSet,
+        deleted: bool,
+    ) -> Result<Outcome, Fail> {
         let mut nodes = Vec::new();
         let mut ranges = Vec::new();
         let mut lines = Vec::new();
@@ -1013,7 +1051,7 @@ impl Document {
         Ok(Outcome::Applied)
     }
 
-    fn merge(&mut self, op: OpId, right: NodeId) -> Result<Outcome, Fail> {
+    pub(crate) fn merge(&mut self, op: OpId, right: NodeId) -> Result<Outcome, Fail> {
         let right_loc = self.nodes.get(&right).ok_or(Fail::Dependency)?.clone();
         let right_node = self.fetch(right)?;
         let (Body::Inline(right_runs), true, Some(parent)) =

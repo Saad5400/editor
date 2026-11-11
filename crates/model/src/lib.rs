@@ -10,6 +10,7 @@ mod perm;
 pub mod pmap;
 mod purge;
 pub mod seq;
+mod suggest;
 mod text;
 mod txn;
 mod types;
@@ -20,6 +21,7 @@ pub use history::{Did, invert};
 pub use node::{Body, Child, MergeRecord, Node};
 pub use op::{AnchorPos, Op, PropEdit};
 pub use perm::{DocPos, Role, Rules, Touch};
+pub use suggest::{Proposed, Status, Suggestion, SuggestionId};
 pub use text::{DelSet, RUN_CAP, TextRun, UNSEQUENCED};
 pub use txn::{AllowAll, Commit, CommitBody, Policy, Txn};
 pub use types::{

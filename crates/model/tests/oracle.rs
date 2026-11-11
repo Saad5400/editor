@@ -10,6 +10,7 @@
     clippy::cast_possible_wrap,
     clippy::type_complexity,
     clippy::single_match_else,
+    clippy::unreachable,
     reason = "test code"
 )]
 
@@ -400,6 +401,11 @@ impl Oracle {
                 let n = self.nodes.get_mut(node).ok_or(Fail::Dependency)?;
                 n.attrs.insert(key.0, (value.clone(), *op));
             }
+            Op::OpenSuggestion { .. }
+            | Op::Suggest { .. }
+            | Op::Resolve { .. }
+            | Op::Reopen { .. }
+            | Op::Retract { .. } => unreachable!("the reference model has no suggestions"),
             Op::InsertLine { axis, id, grid, after } => {
                 let row = *axis == Axis::Row;
                 if id.actor().is_derived() {
@@ -1656,6 +1662,99 @@ proptest! {
                 }
                 Err(_) => prop_assert!(oracle.clone().apply(&op).is_err()),
             }
+        }
+    }
+}
+
+/// True for the operations that can be made under a suggestion.
+fn can_be_suggested(op: &Op) -> bool {
+    matches!(
+        op,
+        Op::InsertText { .. }
+            | Op::InsertNode { .. }
+            | Op::InsertLine { .. }
+            | Op::SetRegion { .. }
+            | Op::Split { .. }
+            | Op::Move { .. }
+            | Op::SetProps { .. }
+            | Op::SetPropsOn { .. }
+            | Op::SetAttr { .. }
+            | Op::Delete { .. }
+            | Op::Merge { .. }
+    )
+}
+
+fn well_formed(doc: &Document) -> Result<(), TestCaseError> {
+    doc.check().map_err(TestCaseError::fail)?;
+    prop_assert_eq!((doc.state_hash(), doc.visible_hash()), doc.hashes_from_scratch(), "stale hash");
+    Ok(())
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(cases(400)))]
+
+    /// Accepting a suggestion leaves exactly what doing its edit directly would have; rejecting it leaves
+    /// what a reader saw before; reopening either returns to the open suggestion.
+    #[test]
+    fn a_suggestion_resolves_to_the_edit_or_to_nothing(steps in prop::collection::vec(step(), 1..120)) {
+        let root = id(0, 0);
+        let mut plain = Document::new(root, KindId(0));
+        let mut accepted = plain.clone();
+        let mut used = BTreeSet::new();
+        let mut oracle = Oracle::new(root);
+        let mut generator = Gen { counters: BTreeMap::new(), last_typed: BTreeMap::new(), deletes: vec![], history: vec![] };
+        for (n, step) in steps.iter().enumerate() {
+            let op = generator.op(&oracle, step);
+            let Ok((next, _)) = plain.apply(&op) else { continue };
+            oracle.apply(&op).unwrap();
+            generator.history.push(op.clone());
+            if !can_be_suggested(&op) {
+                accepted = accepted.apply(&op).unwrap().0;
+                plain = next;
+                continue;
+            }
+            let n = n as u64 + 1;
+            let suggestion = id(6, n);
+            // Resolving with the id the edit itself would have used makes the two documents comparable in full.
+            let (resolver, other) = match &op {
+                Op::Delete { op, .. } | Op::Merge { op, .. } => (*op, id(7, 2 * n)),
+                _ => (id(7, 2 * n), id(7, 2 * n + 1)),
+            };
+            let open = [Op::OpenSuggestion { id: suggestion, data: None }, Op::Suggest { id: suggestion, op: Box::new(op.clone()) }];
+            let resolve = |accept| Op::Resolve { op: resolver, id: suggestion, accept };
+            let reopen = Op::Reopen { op: other, id: suggestion };
+
+            let pending = accepted.apply_all(&open).map_err(|e| TestCaseError::fail(format!("{e} suggesting {op:?}")))?;
+            well_formed(&pending)?;
+            let done = pending.apply(&resolve(true)).unwrap().0;
+            well_formed(&done)?;
+            prop_assert_eq!(dump_real(done.root()), dump_real(next.root()), "accepted {:?}", &op);
+            prop_assert_eq!(done.apply(&resolve(false)).unwrap().1, Outcome::NoOp, "closed twice");
+            let back = done.apply(&reopen).unwrap().0;
+            well_formed(&back)?;
+            // The generator repeats deletions under one id; reopening then also lifts the earlier one.
+            if used.insert(resolver) {
+                prop_assert_eq!(reader_view(&back), reader_view(&pending), "accepted then reopened {:?}", &op);
+            }
+
+            // A split inside a deleted block, or one that brings a merged block back, cannot be taken back
+            // exactly: the model leaves the tail in a live block.
+            let exact = match &op {
+                Op::Split { at, new_id } => {
+                    !accepted.contains_node(*new_id) && accepted.anchor_container(at).is_some_and(|c| accepted.node(c).unwrap().is_live())
+                }
+                _ => true,
+            };
+            let undone = pending.apply(&resolve(false)).unwrap().0;
+            well_formed(&undone)?;
+            if exact {
+                prop_assert_eq!(seen(&undone), seen(&accepted), "rejected {:?}", &op);
+                let again = undone.apply(&reopen).unwrap().0;
+                well_formed(&again)?;
+                prop_assert_eq!(seen(&again), seen(&pending), "rejected then reopened {:?}", &op);
+            }
+            accepted = done;
+            plain = next;
         }
     }
 }

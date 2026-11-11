@@ -3,12 +3,14 @@
 use core::fmt;
 use std::sync::{Arc, OnceLock};
 
-use ed_base::{ActorId, Digest};
+use ed_base::{ActorId, Digest, IdRangeSet};
 
-use crate::doc::Document;
+use crate::doc::{Document, Slot};
 use crate::grid::GridBody;
+use crate::history::Did;
 use crate::node::{Body, Node};
 use crate::seq::Seq;
+use crate::suggest::{Proposed, Status, Suggestion};
 use crate::text::{DelSet, TextRun};
 use crate::types::{Anchor, AttrValue, NodeId, Props, Side};
 
@@ -92,6 +94,101 @@ fn props(digest: &mut Digest, props: &Props) {
     for (key, found) in props.iter() {
         digest.u64(u64::from(key.raw()));
         value(digest, found);
+    }
+}
+
+fn id_set(digest: &mut Digest, elems: &IdRangeSet) {
+    digest.count(elems.iter().count());
+    for range in elems.iter() {
+        digest.u64(range.actor.get()).u64(range.start).u64(range.end);
+    }
+}
+
+fn slot(digest: &mut Digest, slot: &Slot) {
+    digest.id(slot.parent);
+    for sibling in [slot.prev, slot.prev_live] {
+        match sibling {
+            None => digest.u64(0),
+            Some(sibling) => digest.u64(1).id(sibling),
+        };
+    }
+}
+
+fn did(digest: &mut Digest, did: &Did) {
+    match did {
+        Did::Props { writes } => {
+            digest.u64(1).count(writes.len());
+            for (changes, edits) in writes {
+                digest.count(changes.len());
+                for (key, found) in changes {
+                    digest.u64(u64::from(key.raw()));
+                    optional(digest, found.as_ref());
+                }
+                digest.count(edits.len());
+                for edit in edits {
+                    digest.u64(edit.range.actor.get()).u64(edit.range.start).u64(edit.range.end);
+                    props(digest, &edit.old);
+                }
+            }
+        }
+        Did::Visibility { op, elems, deleted } => {
+            digest.u64(2).u64(u64::from(*deleted));
+            match op {
+                None => digest.u64(0),
+                Some(op) => digest.u64(1).id(*op),
+            };
+            id_set(digest, elems);
+        }
+        Did::Split { new_id, from } => {
+            digest.u64(3).id(*new_id).id(*from);
+        }
+        Did::Merge { right } => {
+            digest.u64(4).id(*right);
+        }
+        Did::Move { node, from, placed } => {
+            digest.u64(5).id(*node);
+            slot(digest, from);
+            slot(digest, placed);
+        }
+        Did::Attr { op, node, key, old, old_writer } => {
+            digest.u64(6).id(*op).id(*node).u64(u64::from(key.0));
+            optional(digest, old.as_ref());
+            match old_writer {
+                None => digest.u64(0),
+                Some(writer) => digest.u64(1).id(*writer),
+            };
+        }
+        Did::RangeData { op, id, old, old_writer } => {
+            digest.u64(7).id(*op).id(*id).id(*old_writer);
+            optional(digest, old.as_ref());
+        }
+    }
+}
+
+fn suggestion(digest: &mut Digest, found: &Suggestion) {
+    match found.status {
+        Status::Open => digest.u64(0),
+        Status::Accepted { op, seq } => digest.u64(1).id(op).u64(seq),
+        Status::Rejected { op, seq } => digest.u64(2).id(op).u64(seq),
+    };
+    optional(digest, found.data.as_ref());
+    for list in [&found.done, &found.resolved] {
+        digest.count(list.len());
+        for entry in list {
+            did(digest, entry);
+        }
+    }
+    digest.count(found.proposed.len());
+    for proposed in &found.proposed {
+        match proposed {
+            Proposed::Delete(elems) => {
+                digest.u64(1);
+                id_set(digest, elems);
+            }
+            Proposed::Join(right) => {
+                digest.u64(2).id(*right);
+            }
+        }
     }
 }
 
@@ -337,6 +434,12 @@ impl Document {
                 digest.id(start.0).u64(start.1).id(end.0).u64(end.1);
                 optional(&mut digest, range.data.as_ref());
             }
+        }
+        digest.u64(0);
+        // A closed suggestion shows nothing; an open one marks what it covers.
+        for (id, found) in self.suggestions.iter().filter(|(_, found)| all || found.status == Status::Open) {
+            digest.u64(1).id(*id);
+            suggestion(&mut digest, found);
         }
         digest.finish()
     }

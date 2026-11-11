@@ -80,7 +80,15 @@ impl Document {
                 old: range.data.clone(),
                 old_writer: range.data_writer,
             }),
-            Op::Materialise { .. } => None,
+            Op::Materialise { .. }
+            | Op::OpenSuggestion { .. }
+            | Op::Resolve { .. }
+            | Op::Reopen { .. }
+            | Op::Retract { .. } => None,
+            Op::Suggest { op, .. } => match &**op {
+                Op::Delete { .. } | Op::Merge { .. } | Op::Suggest { .. } => None,
+                inner => self.did(inner, next, edits),
+            },
             Op::InsertNode { id, .. }
             | Op::PutRange { id, .. }
             | Op::InsertLine { id, .. }

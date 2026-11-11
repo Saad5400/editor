@@ -9,6 +9,7 @@ use crate::doc::{Document, Range};
 use crate::grid::{GridBody, Line};
 use crate::node::{Body, MergeRecord, Node, child_index};
 use crate::seq::Seq;
+use crate::suggest::Status;
 use crate::text::{DelSet, TextRun};
 use crate::types::{Anchor, Axis, Fail, LineId, NodeId, Side};
 
@@ -195,6 +196,18 @@ impl Document {
                 }
                 Some(_) => {}
             }
+        }
+        let closed: Vec<ElemId> = next
+            .suggestions
+            .iter()
+            .filter(|(_, found)| match found.status {
+                Status::Open => false,
+                Status::Accepted { seq, .. } | Status::Rejected { seq, .. } => gone(seq),
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for id in closed {
+            next.suggestions = next.suggestions.remove(&id);
         }
         Ok(next)
     }

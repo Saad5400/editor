@@ -340,6 +340,17 @@ impl Document {
                 let at = self.start_of(*grid)?.cell(row, col);
                 touch.spans.push((at.clone(), at));
             }
+            Op::OpenSuggestion { .. } | Op::Retract { .. } => {}
+            // A suggestion inside a suggestion is refused when applied; do not follow it down.
+            Op::Suggest { op, .. } if matches!(**op, Op::Suggest { .. }) => {}
+            Op::Suggest { op, .. } => self.touch_into(op, touch)?,
+            Op::Resolve { id, .. } | Op::Reopen { id, .. } => {
+                let (elems, nodes) = self.suggestion_reach(*id);
+                self.elems(&elems, touch)?;
+                for node in nodes {
+                    touch.spans.push(self.whole(node)?);
+                }
+            }
         }
         Ok(())
     }
