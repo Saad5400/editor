@@ -3,6 +3,7 @@
 mod doc;
 mod grid;
 mod hash;
+mod history;
 mod node;
 mod op;
 mod perm;
@@ -15,6 +16,7 @@ mod types;
 
 pub use doc::{Document, Range, Slot};
 pub use grid::{GridBody, Line, Region, cell_child_id, cell_id};
+pub use history::{Did, invert};
 pub use node::{Body, Child, MergeRecord, Node};
 pub use op::{AnchorPos, Op, PropEdit};
 pub use perm::{DocPos, Role, Rules, Touch};

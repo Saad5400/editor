@@ -300,3 +300,49 @@ fn positions_compare_in_reading_order() {
     assert_eq!(doc.position(&Anchor::Start(block(1))), doc.position(&before(11)));
     assert!(doc.position(&after(12)).unwrap() < doc.position(&before(100)).unwrap());
 }
+
+#[test]
+fn a_lock_across_cells_follows_the_table_row_by_row() {
+    let (doc, grid, rows, cols) = with_table();
+    let delete =
+        |line: Id| Op::Delete { op: id(EDITOR, 1), elems: ids(0, line.counter(), line.counter() + 1) };
+    let line = |axis, after| Op::InsertLine { axis, id: id(EDITOR, 1), grid, after };
+
+    let second = doc.apply(&lock(1, before(101), after(101))).unwrap().0;
+    check(
+        &second,
+        &[
+            (false, delete(rows[0])),
+            (true, delete(rows[1])),
+            (true, delete(cols[0])),
+            (false, delete(cols[1])),
+            (true, typed(1, after(102))),
+        ],
+    );
+
+    let first_row = doc.apply(&lock(1, before(100), after(101))).unwrap().0;
+    check(
+        &first_row,
+        &[
+            (false, typed(1, after(100))),
+            (true, typed(1, after(102))),
+            (true, typed(1, after(103))),
+            (false, line(Axis::Col, Some(cols[0]))),
+            (true, line(Axis::Col, Some(cols[1]))),
+            (true, line(Axis::Row, Some(rows[0]))),
+        ],
+    );
+
+    let first_col = doc.apply(&lock(1, before(100), after(102))).unwrap().0;
+    check(
+        &first_col,
+        &[
+            (false, typed(1, after(101))),
+            (true, typed(1, after(103))),
+            (false, line(Axis::Row, Some(rows[0]))),
+            (true, line(Axis::Row, Some(rows[1]))),
+            (true, line(Axis::Row, None)),
+            (false, delete(cols[1])),
+        ],
+    );
+}
