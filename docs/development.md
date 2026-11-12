@@ -42,6 +42,21 @@ and chaining `&& git commit` commits on a red gate.
 `ED_CASES=24 cargo test …` sets how many cases the random tests try — fewer while you work, many
 more for a long soak; without it each test tries its usual number.
 
+### Many documents at once
+
+Three tools run by hand try the editor on documents it has not seen. None is part of the gate:
+they need files that are not in the repository.
+
+| Tool | What it does |
+| --- | --- |
+| `uv run --with playwright==… python3 tools/web/corpus.py <directory> [table.json]` | opens every `.docx` of a directory in the built editor and says of each whether it was read and laid out, how many blocks, pages, tables and pictures it made, how long it took, and how many of the words LibreOffice reads in it came over; with `ED_SNAPSHOTS=<directory>` it stores each document as the editor stores one |
+| `cargo run --release -p ed-clm-server --example files -- <fonts> <snapshot>…` | makes the PDF and the Word file the server would make of each stored document |
+| `cargo run --release -p ed-clm-import --example run -- <file>` and `--example drift -- …` | runs the old editor's stored documents through the import; `drift` measures where each block stands against where the old editor's page showed it (ADR 0049) |
+
+On 2026-11-12, over 69 contracts gathered from public sources (41 Arabic, 4 in two languages, 24
+English; from one page to 840): all read and laid out without a fault, all 69 PDFs sound, all 69
+Word files opened by LibreOffice.
+
 ## Where things are
 
 `AGENTS.md` has the table of crates. The short version:
