@@ -110,6 +110,10 @@ pub enum Leading {
     /// That, times so many hundredths.
     Percent(u32),
     Exact(Au),
+    /// So many thousandths of the size of the largest text on the line, whatever its font asks
+    /// for — as a web page counts a line's height. An object taller than that makes its line
+    /// taller.
+    OfSize(u32),
 }
 
 /// How a block of text is set.

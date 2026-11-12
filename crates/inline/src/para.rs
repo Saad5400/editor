@@ -151,6 +151,10 @@ impl Setting<'_> {
             Leading::Font => natural,
             Leading::Percent(hundredths) => scaled(natural, hundredths),
             Leading::Exact(height) => height,
+            Leading::OfSize(thousandths) => {
+                let asked = i64::from(line.size.0).saturating_mul(i64::from(thousandths)).div_euclid(1000);
+                Au(i32::try_from(asked).unwrap_or(i32::MAX)).max(line.tall)
+            }
         };
         let height = height.max(LEAST);
         // Room added to a line, or taken from it, is shared equally above and below the text.

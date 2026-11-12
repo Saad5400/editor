@@ -105,6 +105,8 @@ pub struct Shaped {
     pub text_len: usize,
     /// The height above and depth below the baseline of an empty line in the first style.
     pub strut: (Au, Au),
+    /// The size of text in the first style: what an empty line is as large as.
+    pub strut_size: Au,
 }
 
 struct Char {
@@ -370,6 +372,7 @@ pub fn shape(text: &str, spans: &[Span], base: Base) -> Shaped {
     }
     let first = spans.first().and_then(|span| Some((span.style.fonts.first()?, span.style.size)));
     let strut = first.map_or((Au::ZERO, Au::ZERO), |(font, size)| (font.ascent(size), font.descent(size)));
+    let strut_size = spans.first().map_or(Au::ZERO, |span| span.style.size);
     Shaped {
         clusters,
         items,
@@ -377,6 +380,7 @@ pub fn shape(text: &str, spans: &[Span], base: Base) -> Shaped {
         graphemes,
         text_len: text.len(),
         strut,
+        strut_size,
     }
 }
 

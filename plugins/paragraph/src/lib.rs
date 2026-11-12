@@ -28,6 +28,8 @@ pub const SPACE_BEFORE: &str = "space-before";
 pub const SPACE_AFTER: &str = "space-after";
 pub const LINE_PERCENT: &str = "line-percent";
 pub const LINE_EXACT: &str = "line-exact";
+/// The height of a line in thousandths of the size of its largest text, as a web page counts it.
+pub const LINE_OF_SIZE: &str = "line-of-size";
 pub const KEEP_NEXT: &str = "keep-next";
 pub const KEEP_LINES: &str = "keep-lines";
 pub const PAGE_BREAK: &str = "page-break-before";
@@ -71,6 +73,8 @@ const LONGEST: i64 = 4000 * 64;
 const SHORTEST_LINE: Au = Au::points(1);
 /// A line is never less than a quarter or more than ten times its font's height.
 const PERCENT: (i64, i64) = (25, 1000);
+/// Nor less than a quarter or more than ten times the size of its text, in thousandths.
+const OF_SIZE: (i64, i64) = (250, 10_000);
 
 const LENGTHS: [&str; 6] = [INDENT_START, INDENT_END, FIRST_LINE, HANGING, SPACE_BEFORE, SPACE_AFTER];
 const FLAGS: [&str; 3] = [KEEP_NEXT, KEEP_LINES, PAGE_BREAK];
@@ -410,6 +414,10 @@ fn set(node: &Node, style: &mut BlockStyle) {
     if let Some(exact) = length(node, LINE_EXACT) {
         style.leading = Leading::Exact(exact);
     }
+    if let Some(AttrValue::Int(share)) = node.attr(key(LINE_OF_SIZE)) {
+        let share = (*share).clamp(OF_SIZE.0, OF_SIZE.1);
+        style.leading = Leading::OfSize(u32::try_from(share).unwrap_or(1000));
+    }
     style.rules.keep.with_next |= flag(node, KEEP_NEXT);
     style.rules.keep.together |= flag(node, KEEP_LINES);
     style.rules.keep.break_before |= flag(node, PAGE_BREAK);
@@ -478,7 +486,7 @@ impl Plugin for Paragraph {
         for name in [ALIGN, DIRECTION] {
             r.attr(AttrSpec { name: Name::new(name), value: ValueType::Str, on: on() })?;
         }
-        for name in LENGTHS.into_iter().chain([LINE_PERCENT, LINE_EXACT]) {
+        for name in LENGTHS.into_iter().chain([LINE_PERCENT, LINE_EXACT, LINE_OF_SIZE]) {
             r.attr(AttrSpec { name: Name::new(name), value: ValueType::Int, on: on() })?;
         }
         for name in FLAGS {
@@ -528,25 +536,32 @@ impl Plugin for Paragraph {
             set_each(tx, args, &[SPACE_BEFORE, SPACE_AFTER], is_length)
         })?;
         r.command(&Name::new(SET_KEEP), |tx, args| set_each(tx, args, &FLAGS, is_flag))?;
-        // A line height is one of two things; setting one clears the other.
+        // A line height is one of three things; setting one clears the others.
         r.command(&Name::new(SET_LINE_HEIGHT), |tx, args| {
-            let (percent, exact) = match (args.get("percent"), args.get("exact")) {
-                (Some(AttrValue::Int(percent)), None) if (PERCENT.0..=PERCENT.1).contains(percent) => {
-                    (Some(AttrValue::Int(*percent)), None)
-                }
-                (None, Some(AttrValue::Int(exact)))
-                    if (i64::from(SHORTEST_LINE.0)..=LONGEST).contains(exact) =>
-                {
-                    (None, Some(AttrValue::Int(*exact)))
-                }
-                (None, None) => (None, None),
-                (Some(_), _) => return Err(CommandError::BadArg(Arc::from("percent"))),
-                (None, Some(_)) => return Err(CommandError::BadArg(Arc::from("exact"))),
+            let lengths = (i64::from(SHORTEST_LINE.0), LONGEST);
+            let kinds = [
+                ("percent", LINE_PERCENT, PERCENT),
+                ("exact", LINE_EXACT, lengths),
+                ("of-size", LINE_OF_SIZE, OF_SIZE),
+            ];
+            let said: Vec<_> = kinds.iter().filter(|(arg, ..)| args.get(arg).is_some()).collect();
+            let set = match said.as_slice() {
+                [] => None,
+                [(arg, attr, (least, most))] => match args.get(arg) {
+                    Some(AttrValue::Int(value)) if (*least..=*most).contains(value) => {
+                        Some((*attr, AttrValue::Int(*value)))
+                    }
+                    _ => return Err(CommandError::BadArg(Arc::from(*arg))),
+                },
+                [(arg, ..), ..] => return Err(CommandError::BadArg(Arc::from(*arg))),
             };
             let blocks = tx.blocks();
             for node in &blocks {
-                tx.set_attr(*node, key(LINE_PERCENT), percent.clone())?;
-                tx.set_attr(*node, key(LINE_EXACT), exact.clone())?;
+                for (_, attr, _) in kinds {
+                    let value =
+                        set.as_ref().filter(|(name, _)| *name == attr).map(|(_, value)| value.clone());
+                    tx.set_attr(*node, key(attr), value)?;
+                }
             }
             Ok(if blocks.is_empty() { Applied::NotApplicable } else { Applied::Yes })
         })?;

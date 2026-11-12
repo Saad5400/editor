@@ -105,6 +105,10 @@ pub struct Line {
     pub width: Au,
     pub ascent: Au,
     pub descent: Au,
+    /// The size of the largest text on the line; of the first style where the line has no text.
+    pub size: Au,
+    /// The height of the tallest object on the line, if it has one.
+    pub tall: Au,
 }
 
 /// The order clusters with these levels are seen in: the rule of the bidirectional algorithm.
@@ -173,6 +177,7 @@ impl Line {
             x = x.plus(width);
         }
         let (mut ascent, mut descent) = if clusters.is_empty() { shaped.strut } else { (Au::ZERO, Au::ZERO) };
+        let (mut size, mut tall) = (Au::ZERO, Au::ZERO);
         let mut last = None;
         for cluster in clusters {
             if last == Some(cluster.item) {
@@ -185,13 +190,20 @@ impl Line {
             // An object stands on the baseline: the line is at least as tall above it as the object.
             if let Some(height) = item.object {
                 ascent = ascent.max(height);
+                tall = tall.max(height);
+            } else {
+                size = size.max(item.size);
             }
             if let Some(font) = &item.font {
                 ascent = ascent.max(font.ascent(item.size));
                 descent = descent.max(font.descent(item.size));
             }
         }
-        Self { start, end, seen, width: pen, ascent, descent }
+        // A line without text of its own is as large as the first style's.
+        if size == Au::ZERO {
+            size = shaped.strut_size;
+        }
+        Self { start, end, seen, width: pen, ascent, descent, size, tall }
     }
 
     /// Widen the spaces between the words so that the line's text fills `room`, white space at the end

@@ -119,7 +119,10 @@ fn look(props: &Props, style: &mut TextStyle) {
     {
         style.highlight = Some(ed_api::display::Color(color));
     }
-    style.bold |= on(props, BOLD);
+    // Text that says it is not bold is not, also where its block's text is: a title's.
+    if let Some(AttrValue::Bool(bold)) = props.get(key(BOLD)) {
+        style.bold = *bold;
+    }
     style.italic |= on(props, ITALIC);
     style.underline |= on(props, UNDERLINE);
     style.strike |= on(props, STRIKE);

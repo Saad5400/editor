@@ -541,6 +541,14 @@ impl<'a> Book<'a> {
             Leading::Exact(height) => {
                 let _ = write!(out, r#" w:line="{}" w:lineRule="exact""#, twips(height).clamp(20, 31680));
             }
+            // Word has no line of a share of the text's size: the least height that is, for the
+            // size the block's text starts from; a larger stretch makes its line taller there too.
+            Leading::OfSize(thousandths) => {
+                let size = i64::from(passage.look.size.0);
+                let height = size.saturating_mul(i64::from(thousandths)).div_euclid(1000);
+                let height = Au(i32::try_from(height).unwrap_or(i32::MAX));
+                let _ = write!(out, r#" w:line="{}" w:lineRule="atLeast""#, twips(height).clamp(20, 31680));
+            }
         }
         out.push_str("/>");
         let _ = write!(out, r#"<w:ind w:left="{left}" w:right="{}""#, twips(block.indent_end));
