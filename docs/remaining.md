@@ -27,7 +27,7 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 - Heads and feet: other words on the first page (it can be left without: `skip-first`) or on even
   pages; sections with their own sheets.
 - Footnotes; columns.
-- A line under text being composed.
+- The line under text being composed, where that text runs over more than one line.
 
 ## Contracts
 

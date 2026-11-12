@@ -115,6 +115,8 @@ export class EditorView {
         this.composing = false;
         // How many UTF-16 units of the text being composed stand in the document.
         this.composed = 0;
+        // Where the caret stood when composing began: the text since then has a line under it.
+        this.under = null;
         this.settled = true;
 
         styleOnce(host.ownerDocument);
@@ -229,6 +231,8 @@ export class EditorView {
             this.compose(event.data);
             this.composing = false;
             this.composed = 0;
+            this.under = null;
+            this.draw();
             // Some browsers say once more, after the end, that the field changed: that is not typing.
             this.input.value = '';
             this.settled = false;
@@ -884,7 +888,12 @@ export class EditorView {
         const marks = this.engine.overlay(page);
         // Drawn again only when what the page shows, its marks, the others' names or its size differ.
         const paper = this.backdrop ? this.picture(this.backdrop) : null;
-        const stamp = `${width}x${height} ${digest} ${signature(marks)} ${this.focused} ${this.othersStamp} ${this.backdrop} ${paper?.ready}`;
+        // Text being composed has a line under it, from where composing began to the caret, while
+        // both stand on one line.
+        const { caret } = this.state;
+        const under = this.under;
+        const lined = under && caret && under.page === page && caret.page === page && under.y === caret.y && under.x !== caret.x;
+        const stamp = `${width}x${height} ${digest} ${signature(marks)} ${this.focused} ${this.othersStamp} ${this.backdrop} ${paper?.ready} ${lined ? `${under.x}-${caret.x}` : ''}`;
         if (entry.drawn === stamp) {
             return;
         }
@@ -912,6 +921,12 @@ export class EditorView {
         this.paint(main, behind, k);
         this.paint(main, items, k);
         this.nameOthers(main, page, k, ratio);
+        if (lined) {
+            const thick = Math.max(1, Math.round(ratio));
+            main.setTransform(1, 0, 0, 1, 0, 0);
+            main.fillStyle = '#212529';
+            main.fillRect(Math.min(under.x, caret.x) * k, Math.round((caret.y + caret.height) * k) - thick, Math.abs(caret.x - under.x) * k, thick);
+        }
         const top = entry.front.getContext('2d');
         top.setTransform(1, 0, 0, 1, 0, 0);
         top.clearRect(0, 0, width, height);
@@ -1444,6 +1459,9 @@ export class EditorView {
             return;
         }
         // A pause before composing starts a step to undo; a pause while composing does not.
+        if (this.composed === 0 && this.state.caret) {
+            this.under = { ...this.state.caret };
+        }
         const request = this.composed > 0 ? new Request() : this.request();
         const args = this.composed > 0 ? { text: now, replace: this.composed } : { text: now };
         const [done] = this.send(request.run('insert-text', args), true).results.slice(-1);

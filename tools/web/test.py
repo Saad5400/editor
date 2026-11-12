@@ -757,7 +757,24 @@ def main():
         compose('かんじ')
         spelt = last_line()
         check('text being composed is seen as it changes', (first, spelt) == ('xか', 'xかんじ'), (first, spelt))
+        # What is being composed has a line under it, from where composing began to the caret, and
+        # none once it is chosen.
+        dark = """() => {
+            const editor = window.editor;
+            const { caret } = editor.state;
+            const from = editor.under ?? window.underWas;
+            window.underWas = from;
+            const canvas = editor.shown.get(caret.page).main;
+            const k = canvas.width / editor.pageWidth * editor.scale / 64;
+            const [left, right] = [Math.min(from.x, caret.x) * k, Math.max(from.x, caret.x) * k];
+            const y = Math.round((caret.y + caret.height) * k) - 1;
+            const row = (x0, x1) => { const data = canvas.getContext('2d').getImageData(Math.round(x0), y, Math.max(1, Math.round(x1 - x0)), 1).data; let n = 0; for (let i = 0; i < data.length; i += 4) { if (data[i] < 80 && data[i + 1] < 80 && data[i + 2] < 80) n += 1; } return n / (data.length / 4); };
+            return [row(left + 1, right - 1), row(right + 4, right + 40), right - left];
+        }"""
+        lined = page.evaluate(dark)
         ime.send('Input.insertText', {'text': '漢字'})
+        plain = page.evaluate(dark)
+        check('what is being composed has a line under it, and none once chosen', lined[0] > 0.95 and lined[1] == 0 and lined[2] > 20 and plain[0] < 0.5, (lined, plain))
         page.wait_for_timeout(50)
         chosen = last_line()
         check('and the word chosen takes its place, once', chosen == 'x漢字', chosen)
