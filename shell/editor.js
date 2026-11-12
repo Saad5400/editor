@@ -1,7 +1,7 @@
 // The editor in a web page: pages drawn on canvases, the keyboard and the mouse handed to the engine.
 // The engine decides everything; this file draws what it says and tells it what the user did.
 
-import { MOTION, PICK, Request, list, look, outlines, overlay, reply } from './wire.js';
+import { MOTION, PICK, Request, answers, list, look, outlines, overlay, reply } from './wire.js';
 
 const AU = 64;
 const GAP = 16;
@@ -106,6 +106,15 @@ export class EditorView {
     /** Run a command of a plugin by its name. */
     run(name, args = {}) {
         return this.send(new Request().run(name, args), true).results[0];
+    }
+
+    /**
+     * Ask a plugin about the document, which changes nothing: `ask('fields')` gives every field,
+     * `ask('fields', { waiting: true })` those still to be filled before signing. Null for a question
+     * nobody answers.
+     */
+    ask(name, args = {}) {
+        return answers(this.engine.ask(new Request().named(name, args).encode()));
     }
 
     /** What a toolbar shows: `{canUndo, canRedo, props, mixed, attrs}` at the caret or of the picked text. */

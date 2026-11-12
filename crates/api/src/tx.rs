@@ -90,6 +90,11 @@ impl Args {
             _ => Err(CommandError::BadArg(Arc::from(key))),
         }
     }
+
+    /// Every argument, by name.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &AttrValue)> + '_ {
+        self.0.iter().map(|(key, value)| (&**key, value))
+    }
 }
 
 /// The nodes a transaction changed, for checking only those against the schema.
@@ -213,6 +218,9 @@ pub trait PluginState: Any + Send + Sync + fmt::Debug {
 }
 
 pub type CommandFn = dyn Fn(&mut Tx<'_>, &Args) -> Result<Applied, CommandError> + Send + Sync;
+/// What a plugin tells the application about a document when asked: a row of records, each named
+/// values as the arguments of a command are.
+pub type AnswerFn = dyn Fn(&Document, &Args) -> Vec<Args> + Send + Sync;
 pub type FilterFn = dyn Fn(&Tx<'_>) -> Result<(), Arc<str>> + Send + Sync;
 pub type NormaliseFn = dyn Fn(&mut Tx<'_>) -> Result<(), CommandError> + Send + Sync;
 pub type StateInit = dyn Fn(&Document) -> Arc<dyn PluginState> + Send + Sync;

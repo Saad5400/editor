@@ -100,6 +100,27 @@ fn motion(code: u32) -> Option<Motion> {
     })
 }
 
+/// A value as it is written out: its type, then itself.
+fn value(out: &mut Out, value: &AttrValue) {
+    match value {
+        AttrValue::Null => out.word(0),
+        AttrValue::Bool(yes) => {
+            out.word(1);
+            out.word(u32::from(*yes));
+        }
+        AttrValue::Int(int) => {
+            let bits = int.cast_unsigned();
+            out.word(2);
+            out.word(u32::try_from(bits & 0xFFFF_FFFF).unwrap_or(0));
+            out.word(u32::try_from(bits >> 32).unwrap_or(0));
+        }
+        AttrValue::Str(text) => {
+            out.word(3);
+            out.bytes(text.as_bytes());
+        }
+    }
+}
+
 fn args(input: &mut In<'_>) -> Option<Args> {
     let mut args = Args::new();
     for _ in 0..input.word()? {
@@ -388,25 +409,6 @@ impl Session {
     /// properties only part of the picked text has. The attributes of the caret's block: name, type,
     /// value.
     pub fn look(&self) -> Vec<u8> {
-        fn value(out: &mut Out, value: &AttrValue) {
-            match value {
-                AttrValue::Null => out.word(0),
-                AttrValue::Bool(yes) => {
-                    out.word(1);
-                    out.word(u32::from(*yes));
-                }
-                AttrValue::Int(int) => {
-                    let bits = int.cast_unsigned();
-                    out.word(2);
-                    out.word(u32::try_from(bits & 0xFFFF_FFFF).unwrap_or(0));
-                    out.word(u32::try_from(bits >> 32).unwrap_or(0));
-                }
-                AttrValue::Str(text) => {
-                    out.word(3);
-                    out.bytes(text.as_bytes());
-                }
-            }
-        }
         let editor = self.view.editor();
         let schema = editor.registry().schema();
         let look = self.view.look();
@@ -433,6 +435,32 @@ impl Session {
         for (name, found) in attrs {
             out.bytes(name.as_str().as_bytes());
             value(&mut out, found);
+        }
+        out.0
+    }
+
+    /// What a plugin says about the document. The request is the question's name and its arguments, as
+    /// a command's are written. The reply: a word that is 1, the count of records, and each record a
+    /// count of names with their values; or a single word 0 for a question nobody answers, or one that
+    /// cannot be read.
+    pub fn ask(&self, request: &[u8]) -> Vec<u8> {
+        let mut input = In(request);
+        let asked = input.str().map(Name::new).zip(args(&mut input));
+        let editor = self.view.editor();
+        let answer = asked.and_then(|(name, args)| editor.registry().ask(&name, editor.view(), &args));
+        let mut out = Out::default();
+        let Some(records) = answer else {
+            out.word(0);
+            return out.0;
+        };
+        out.word(1);
+        out.count(records.len());
+        for record in &records {
+            out.count(record.iter().count());
+            for (name, found) in record.iter() {
+                out.bytes(name.as_bytes());
+                value(&mut out, found);
+            }
         }
         out.0
     }
@@ -517,6 +545,10 @@ macro_rules! export {
 
             pub fn picked_text(&self) -> String {
                 self.0.picked_text()
+            }
+
+            pub fn ask(&self, request: &[u8]) -> Vec<u8> {
+                self.0.ask(request)
             }
 
             pub fn look(&self) -> Vec<u8> {

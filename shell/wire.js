@@ -71,8 +71,13 @@ export class Request {
 
     /** `args`: an object of strings, whole numbers, booleans and nulls. */
     run(name, args = {}) {
+        return this.word(3).named(name, args);
+    }
+
+    /** A name and its arguments: what a command is run with and a question asked with. */
+    named(name, args = {}) {
         const entries = Object.entries(args);
-        this.word(3).str(name).word(entries.length);
+        this.str(name).word(entries.length);
         for (const [key, value] of entries) {
             this.str(key);
             if (value === null) {
@@ -207,6 +212,41 @@ export function look(bytes) {
         mixed.push(text());
     }
     return { canUndo: (all[0] & 1) !== 0, canRedo: (all[0] & 2) !== 0, kind, props, mixed, attrs: pairs() };
+}
+
+/** What a question was answered with: an array of records, or null for a question nobody answers. */
+export function answers(bytes) {
+    const all = words(bytes);
+    if (all[0] === 0) {
+        return null;
+    }
+    let at = 2;
+    const text = () => {
+        const length = all[at];
+        const found = decoder.decode(new Uint8Array(bytes.buffer, bytes.byteOffset + (at + 1) * 4, length));
+        at += 1 + Math.ceil(length / 4);
+        return found;
+    };
+    const records = [];
+    for (let n = all[1]; n > 0; n -= 1) {
+        const record = {};
+        for (let pairs = all[at++]; pairs > 0; pairs -= 1) {
+            const name = text();
+            const kind = all[at++];
+            if (kind === 0) {
+                record[name] = null;
+            } else if (kind === 1) {
+                record[name] = all[at++] !== 0;
+            } else if (kind === 2) {
+                record[name] = Number(BigInt.asIntN(64, BigInt(all[at]) | (BigInt(all[at + 1]) << 32n)));
+                at += 2;
+            } else {
+                record[name] = text();
+            }
+        }
+        records.push(record);
+    }
+    return records;
 }
 
 function hex(all, at) {

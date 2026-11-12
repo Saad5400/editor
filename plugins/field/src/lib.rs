@@ -31,6 +31,21 @@ pub const DATA: &str = "field-data";
 pub const WIDTH: &str = "field-width";
 pub const HEIGHT: &str = "field-height";
 
+/// On a field of dates: the order its day, month and year are written in — one of `FORMATS`; a field
+/// that says none writes day, month, year.
+pub const FORMAT: &str = "field-format";
+pub const FORMATS: [&str; 3] = ["dd/mm/yyyy", "mm/dd/yyyy", "yyyy-mm-dd"];
+/// On a field of dates: `ltr` if its parts are written from the left; a field that says nothing writes
+/// them from the right, the first part rightmost, as a line of Arabic reads.
+pub const DIRECTION: &str = "field-dir";
+
+/// Words shown in a filled field in place of what it was filled with: the name of a file, where the
+/// field is filled with the file's address.
+pub const SHOWN: &str = "field-shown";
+/// True on a field that must be filled before the document is signed. A signature, initials and a
+/// stamp must be, whatever they say.
+pub const REQUIRED: &str = "field-required";
+
 /// On a field that floats: how far its box stands across from the edge where its block's lines start,
 /// and how far down from the block's top, in 1/64 point. A field that says both takes no room in its
 /// line and is drawn over the page.
@@ -41,8 +56,9 @@ pub const Y: &str = "field-y";
 /// `height`, and `x` and `y` for a field that floats.
 pub const INSERT_FIELD: &str = "insert-field";
 /// Change the field named by `id`, or the one field that is picked: any of `name`, `type`, `value`,
-/// `party`, `data`, `width`, `height`, `x`, `y`. An empty `value`, `party` or `data` takes it away;
-/// nothing for `x` or `y` puts a field that floats back into its line.
+/// `party`, `data`, `shown`, `required`, `width`, `height`, `x`, `y`, `format`, `dir`. An empty `value`,
+/// `party`, `data` or `shown` takes it away; nothing for `x` or `y` puts a field that floats back into
+/// its line.
 pub const SET_FIELD: &str = "set-field";
 /// Take the field named by `id` out of the text.
 pub const REMOVE_FIELD: &str = "remove-field";
@@ -51,6 +67,11 @@ pub const KINDS: [&str; 9] =
     ["text", "date", "signature", "initials", "stamp", "attachment", "choice", "single", "multi"];
 /// The kinds that are filled with a picture.
 const DRAWN: [&str; 3] = ["signature", "initials", "stamp"];
+
+/// A question: every field of the document in reading order, each with its `id`, `name`, `type`,
+/// `value`, `party`, `shown` and `data` where it has them, and whether it is `required`, `filled` and
+/// `floats`. Asked with `waiting` true: only the fields the document waits for before it is signed.
+pub const FIELDS: &str = "fields";
 
 /// The character a field is in the text.
 pub const OBJECT: char = '\u{FFFC}';
@@ -95,6 +116,28 @@ fn side(props: &Props, name: &str, fallback: i64) -> Au {
     Au(i32::try_from(stored).unwrap_or(i32::MAX))
 }
 
+/// A date as its field shows it. What a field of dates is filled with is the date's year, month and
+/// day as digits (`2026-09-08`), in the field's own calendar; shown, they are put in the order the
+/// field says, and the other way round when its parts are written from the right. What is not such a
+/// date is shown as it is.
+pub fn date_text(value: &str, format: Option<&str>, from_left: bool) -> String {
+    let day_part = value.split('T').next().unwrap_or(value);
+    let parts: Vec<Option<u32>> = day_part.split('-').map(|part| part.trim().parse().ok()).collect();
+    let [Some(year), Some(month), Some(day)] = parts.as_slice() else {
+        return value.to_owned();
+    };
+    let (year, month, day) = (year.to_string(), format!("{month:02}"), format!("{day:02}"));
+    let (mut parts, separator) = match format {
+        Some("mm/dd/yyyy") => ([month, day, year], "/"),
+        Some("yyyy-mm-dd") => ([year, month, day], "-"),
+        _ => ([day, month, year], "/"),
+    };
+    if !from_left {
+        parts.reverse();
+    }
+    parts.join(separator)
+}
+
 fn look(props: &Props, style: &mut TextStyle) {
     if text(props, FIELD).is_none() {
         return;
@@ -103,22 +146,31 @@ fn look(props: &Props, style: &mut TextStyle) {
     let drawn = text(props, KIND).is_some_and(|kind| DRAWN.contains(&&**kind));
     let shown = match value {
         Some(src) if drawn && picture_address(src) => Shown::Picture(Arc::clone(src)),
-        Some(value) => Shown::Boxed { text: Arc::clone(value), fill: FILLED },
+        Some(value) if text(props, KIND).is_some_and(|kind| &**kind == "date") => {
+            let format = text(props, FORMAT).map(|format| &**format);
+            let from_left = text(props, DIRECTION).is_some_and(|dir| &**dir == "ltr");
+            Shown::Boxed { text: Arc::from(date_text(value, format, from_left)), fill: FILLED }
+        }
+        Some(value) => Shown::Boxed { text: Arc::clone(text(props, SHOWN).unwrap_or(value)), fill: FILLED },
         None => {
             let name = text(props, NAME).map_or_else(|| Arc::from(""), Arc::clone);
             Shown::Boxed { text: name, fill: EMPTY }
         }
     };
-    let far = |name: &str| match props.get(key(name)) {
-        Some(AttrValue::Int(far)) => i32::try_from((*far).clamp(-FAR, FAR)).ok().map(Au),
-        _ => None,
-    };
     style.object = Some(Object {
         shown,
         width: side(props, WIDTH, FALLBACK.0),
         height: side(props, HEIGHT, FALLBACK.1),
-        float: far(X).zip(far(Y)),
+        float: far(props, X).zip(far(props, Y)),
     });
+}
+
+/// How far a field that floats stands from its block's corner one way, whatever is stored.
+fn far(props: &Props, name: &str) -> Option<Au> {
+    match props.get(key(name)) {
+        Some(AttrValue::Int(far)) => i32::try_from((*far).clamp(-FAR, FAR)).ok().map(Au),
+        _ => None,
+    }
 }
 
 /// Where the field with this name is: its node and the offsets it lies between.
@@ -152,6 +204,53 @@ pub fn fields(doc: &Document) -> Vec<Arc<str>> {
     found
 }
 
+/// The names of the fields the document waits for before it is signed, in reading order: those that
+/// must be filled and are not.
+pub fn waiting(doc: &Document) -> Vec<Arc<str>> {
+    let waited = told(doc, &Args::new().with("waiting", AttrValue::Bool(true)));
+    waited.iter().filter_map(|field| field.str("id").ok().map(Arc::from)).collect()
+}
+
+/// The answer to `FIELDS`.
+fn told(doc: &Document, args: &Args) -> Vec<Args> {
+    let only_waiting = matches!(args.get("waiting"), Some(AttrValue::Bool(true)));
+    let mut found = Vec::new();
+    for node in text_nodes(doc) {
+        let Some(node) = doc.node(node) else { continue };
+        let Body::Inline(runs) = node.body() else { continue };
+        for run in runs.iter().filter(|run| run.is_live()) {
+            let props = run.props();
+            let Some(id) = text(props, FIELD) else { continue };
+            let must = text(props, KIND).is_some_and(|kind| DRAWN.contains(&&**kind))
+                || matches!(props.get(key(REQUIRED)), Some(AttrValue::Bool(true)));
+            let filled = text(props, VALUE).is_some();
+            if only_waiting && (filled || !must) {
+                continue;
+            }
+            let mut field = Args::new()
+                .with("id", AttrValue::Str(Arc::clone(id)))
+                .with("required", AttrValue::Bool(must))
+                .with("filled", AttrValue::Bool(filled))
+                .with("floats", AttrValue::Bool(far(props, X).zip(far(props, Y)).is_some()));
+            let words = [
+                ("name", NAME),
+                ("type", KIND),
+                ("value", VALUE),
+                ("party", PARTY),
+                ("shown", SHOWN),
+                ("data", DATA),
+            ];
+            for (arg, prop) in words {
+                if let Some(said) = text(props, prop) {
+                    field = field.with(arg, AttrValue::Str(Arc::clone(said)));
+                }
+            }
+            found.push(field);
+        }
+    }
+    found
+}
+
 fn plain(text: &str, longest: usize) -> bool {
     text.len() <= longest && !text.chars().any(char::is_control)
 }
@@ -165,6 +264,7 @@ fn said(args: &Args) -> Result<Vec<(PropKey, Option<AttrValue>)>, CommandError> 
         ("value", VALUE, LONGEST_VALUE),
         ("party", PARTY, LONGEST_ID),
         ("data", DATA, LONGEST_DATA),
+        ("shown", SHOWN, LONGEST_NAME),
     ];
     for (arg, prop, longest) in words {
         match args.get(arg) {
@@ -177,12 +277,28 @@ fn said(args: &Args) -> Result<Vec<(PropKey, Option<AttrValue>)>, CommandError> 
             Some(_) => return Err(bad(arg)),
         }
     }
+    match args.get("required") {
+        None => {}
+        Some(AttrValue::Bool(true)) => changes.push((key(REQUIRED), Some(AttrValue::Bool(true)))),
+        Some(AttrValue::Bool(false) | AttrValue::Null) => changes.push((key(REQUIRED), None)),
+        Some(_) => return Err(bad("required")),
+    }
     match args.get("type") {
         None => {}
         Some(AttrValue::Str(kind)) if KINDS.contains(&&**kind) => {
             changes.push((key(KIND), Some(AttrValue::Str(Arc::clone(kind)))));
         }
         Some(_) => return Err(bad("type")),
+    }
+    for (arg, prop, known) in [("format", FORMAT, &FORMATS[..]), ("dir", DIRECTION, &["ltr", "rtl"][..])] {
+        match args.get(arg) {
+            None => {}
+            Some(AttrValue::Null) => changes.push((key(prop), None)),
+            Some(AttrValue::Str(said)) if known.contains(&&**said) => {
+                changes.push((key(prop), Some(AttrValue::Str(Arc::clone(said)))));
+            }
+            Some(_) => return Err(bad(arg)),
+        }
     }
     for (arg, prop) in [("x", X), ("y", Y)] {
         match args.get(arg) {
@@ -279,9 +395,10 @@ impl Plugin for Field {
             inherits: false,
             on: Scope::Everywhere,
         };
-        for name in [FIELD, NAME, KIND, VALUE, PARTY, DATA] {
+        for name in [FIELD, NAME, KIND, VALUE, PARTY, DATA, FORMAT, DIRECTION, SHOWN] {
             r.prop(spec(name, ValueType::Str))?;
         }
+        r.prop(spec(REQUIRED, ValueType::Bool))?;
         for name in [WIDTH, HEIGHT, X, Y] {
             r.prop(spec(name, ValueType::Int))?;
         }
@@ -289,6 +406,7 @@ impl Plugin for Field {
         r.command(&Name::new(INSERT_FIELD), insert)?;
         r.command(&Name::new(SET_FIELD), set)?;
         r.command(&Name::new(REMOVE_FIELD), remove)?;
+        r.answer(&Name::new(FIELDS), told)?;
         Ok(())
     }
 }

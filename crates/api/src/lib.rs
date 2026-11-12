@@ -20,6 +20,6 @@ pub use name::{Name, attr_key, kind_id, prop_key, range_kind};
 pub use registry::{CORE, CommitRepair, Plugin, ROUNDS, RegisterError, Registrar, Registry};
 pub use schema::{AttrSpec, Content, NodeSpec, Problem, PropSpec, Schema, Scope, ValueType};
 pub use tx::{
-    Applied, Args, Built, Change, CommandError, CommandFn, FilterFn, HIDDEN, NormaliseFn, Origin,
+    AnswerFn, Applied, Args, Built, Change, CommandError, CommandFn, FilterFn, HIDDEN, NormaliseFn, Origin,
     PluginState, Selection, StateInit, Touched, Tx, is_hidden, text_nodes,
 };

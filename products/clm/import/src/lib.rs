@@ -316,22 +316,55 @@ impl Writer {
             }
         }
         let data = if kept.is_empty() { String::new() } else { Value::Object(kept).to_string() };
+        // How a field of dates writes its date: the order of its parts, and from which side.
+        let setting = |name: &str| {
+            let said = attrs.get("settings").and_then(|settings| settings.get(name)).and_then(Value::as_str);
+            said.unwrap_or("").to_owned()
+        };
+        let dated = kind == "date";
+        let format =
+            Some(setting("dateFormat")).filter(|format| dated && field::FORMATS.contains(&format.as_str()));
+        let direction = Some(setting("direction")).filter(|dir| dated && dir == "ltr");
+        let (format, direction) = (format.unwrap_or_default(), direction.unwrap_or_default());
+        // A field of files shows the name of its file; any field may say it must be filled.
+        let shown = if kind == "attachment" { setting("attachmentFileName") } else { String::new() };
+        let shown: String = shown.chars().filter(|c| !c.is_control()).collect();
+        let settings = attrs.get("settings");
+        let required = settings.and_then(|settings| settings.get("required")) == Some(&Value::Bool(true));
+        // The look the old editor kept for the words in the field.
+        let look = |name: &str| prop_key(&Name::new(name), true);
+        let is = |name: &str, value: &str| setting(name) == value;
+        let written = [
+            (look(marks::COLOR), color(&setting("color")).map(AttrValue::Int)),
+            (look(marks::SIZE), css_length(&setting("fontSize")).map(length)),
+            (look(marks::FONT), first_family(&setting("fontFamily")).map(|family| word(&family))),
+            (look(marks::BOLD), is("fontWeight", "bold").then_some(AttrValue::Bool(true))),
+            (look(marks::ITALIC), is("fontStyle", "italic").then_some(AttrValue::Bool(true))),
+            (look(marks::UNDERLINE), is("textDecoration", "underline").then_some(AttrValue::Bool(true))),
+        ];
+        let written: Vec<_> = written.into_iter().filter(|(_, value)| value.is_some()).collect();
         let key = |name: &str| prop_key(&Name::new(name), false);
         let text = |name: &str, value: String, longest: usize| {
             let value: String = value.chars().take(longest).collect();
             (key(name), (!value.is_empty()).then(|| word(&value)))
         };
         let side = |name: &str, fallback: i32| pixels(attrs.get(name)).unwrap_or(Au::points(fallback));
-        Props::default().with(&[
-            (key(field::FIELD), Some(word(&id))),
-            (key(field::KIND), Some(word(&kind))),
-            text(field::NAME, said("name"), 200),
-            text(field::VALUE, said("value"), 4000),
-            text(field::PARTY, said("participant_id"), 100),
-            text(field::DATA, data, 16000),
-            (key(field::WIDTH), Some(length(side("width", 150)))),
-            (key(field::HEIGHT), Some(length(side("height", 18)))),
-        ])
+        Props::default()
+            .with(&[
+                (key(field::FIELD), Some(word(&id))),
+                (key(field::KIND), Some(word(&kind))),
+                text(field::NAME, said("name"), 200),
+                text(field::VALUE, said("value"), 4000),
+                text(field::PARTY, said("participant_id"), 100),
+                text(field::DATA, data, 16000),
+                text(field::FORMAT, format, 20),
+                text(field::DIRECTION, direction, 3),
+                text(field::SHOWN, shown, 200),
+                (key(field::REQUIRED), required.then_some(AttrValue::Bool(true))),
+                (key(field::WIDTH), Some(length(side("width", 150)))),
+                (key(field::HEIGHT), Some(length(side("height", 18)))),
+            ])
+            .with(&written)
     }
 
     /// How wide the text of a page is on the sheet the document says, or on an A4 sheet with margins of

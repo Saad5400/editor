@@ -44,6 +44,21 @@ Status: accepted, 2026-11-12. Source: `editor-study/study/07-current-editor-inve
    is where they stood while the document is one page, and near it otherwise. Left becomes the edge
    where the first block's lines start. In a contract that is PDF pages they stood on those pages,
    which have no like here: they are left out and counted.
+10. A field of dates is filled with the date's year, month and day as digits (`2026-09-08`, and what
+   follows a `T` is not shown), in whichever calendar the application keeps for it. Shown, the parts
+   stand in the order `field-format` says (`dd/mm/yyyy` when it says nothing, `mm/dd/yyyy`,
+   `yyyy-mm-dd`), month and day in two digits, and the other way round unless `field-dir` is `ltr` —
+   as the old editor wrote them. What is not such a date is shown as it was filled. The import brings
+   over `settings.dateFormat` and `settings.direction` of old date variables, and of no others.
+11. A field may say words to show (`field-shown`) in place of what it was filled with: a field of files
+    is filled with the file's address and shows the file's name. They are shown only once the field
+    is filled, and saying them fills nothing. The import takes them from `settings.attachmentFileName`
+    of old fields of files.
+12. A field may say it must be filled (`field-required`); a signature, initials and a stamp must be,
+    whatever they say — the old application's rule. `field::waiting` names, in reading order, the
+    fields the document still waits for before it may be signed. The mark is nothing drawn.
+13. The words in a field are in the look of its character, like any letter. The import writes there
+    the look the old editor kept in the field's settings: colour, size, font, bold, italic, underline.
 
 ## Enforced by
 
@@ -56,13 +71,17 @@ Status: accepted, 2026-11-12. Source: `editor-study/study/07-current-editor-inve
 | 7 | `fields_come_over_with_what_they_are_and_each_has_a_name_of_its_own` in `products/clm/import/tests/import.rs` |
 | 8 | `a_field_that_floats_takes_no_room_and_is_drawn_over_the_page_from_its_block_s_corner`, `a_field_floats_once_from_a_block_on_two_pages_and_stored_by_hand_stays_near`; two checks in `cargo xtask web-test` |
 | 9 | `fields_that_floated_over_the_page_float_from_the_first_block` in `products/clm/import/tests/import.rs`; the run over 244 stored documents: 57 fields that float come over |
+| 10 | `a_field_of_dates_shows_its_date_in_the_order_and_from_the_side_it_says`; `a_field_of_dates_comes_over_with_the_way_it_writes_its_date` in `products/clm/import/tests/import.rs`; `tools/mutants/dates.py` |
+| 11, 12 | `a_field_says_what_it_shows_and_whether_the_document_waits_for_it` |
+| 11, 12, 13 | `a_field_comes_over_with_its_look_its_file_s_name_and_whether_it_must_be_filled` in `products/clm/import/tests/import.rs`; `tools/mutants/dates.py` |
 
 ## Not built yet
 
 A field that floats moved by the mouse and picked by a click on its box, fields on the cover, a
-field's own way of showing its kind (a date in its calendar and format, the choices of `single` and
-`multi`), who may fill which field when signing, values shown from the application's own records
+field's own way of showing its kind (a date turned from one calendar to another, the choices of
+`single` and `multi`), who may fill which field when signing, values shown from the application's own records
 without writing them into the document, where each field stands on its page told to the application,
-a border and a mark for fields that must be filled, copying a field (a copy would share the name),
+a border and a mark drawn on fields that must be filled, the list of fields waited for told to the
+application through the bindings, copying a field (a copy would share the name),
 the block a floating field of an old document really belonged to (the old editor can say, while it
 runs), text that makes way for what floats, pictures that float.

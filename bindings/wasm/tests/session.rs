@@ -20,7 +20,7 @@ use ed_bind_wasm::{DOC_CHANGED, NOWHERE, PAGES_COMPLETE, SELECTION_CHANGED, Sess
 use ed_engine::{CARET, PICKED};
 use ed_model::AttrValue;
 use ed_model::{AllowAll, Commit, Txn};
-use ed_product_clm::{blank, document, editing, heading, marks, paragraph, plugins};
+use ed_product_clm::{blank, document, editing, field, heading, marks, paragraph, plugins};
 use ed_sync::Sequencer;
 use ed_testkit::text_blocks;
 
@@ -966,4 +966,101 @@ fn what_another_user_writes_between_two_letters_is_not_undone_with_them() {
     assert_eq!(together.len(), 3);
     send(&mut ann, Request::default().word(4));
     assert_eq!(texts(&ann), ["B"], "both of her letters go in one step, his stays");
+}
+
+/// What a question is answered with: the records, each its names and values in the order they came.
+fn ask(session: &Session, name: &str, args: &[(&str, Arg<'_>)]) -> Option<Vec<Vec<(String, String)>>> {
+    let request = Request::default().run(name, args).0;
+    let bytes = session.ask(&request[4..]);
+    let all = words(&bytes);
+    if all[0] == 0 {
+        assert_eq!(all.len(), 1);
+        return None;
+    }
+    let mut at = 2;
+    let text = |at: &mut usize| {
+        let len = all[*at] as usize;
+        let start = (*at + 1) * 4;
+        *at += 1 + len.div_ceil(4);
+        String::from_utf8(bytes[start..start + len].to_vec()).unwrap()
+    };
+    let mut records = Vec::new();
+    for _ in 0..all[1] {
+        let count = all[at];
+        at += 1;
+        let mut record = Vec::new();
+        for _ in 0..count {
+            let name = text(&mut at);
+            at += 1;
+            let value = match all[at - 1] {
+                1 => {
+                    at += 1;
+                    (all[at - 1] != 0).to_string()
+                }
+                3 => text(&mut at),
+                other => panic!("a value of type {other}"),
+            };
+            record.push((name, value));
+        }
+        records.push(record);
+    }
+    assert_eq!(at, all.len(), "nothing follows the last record");
+    Some(records)
+}
+
+#[test]
+fn the_application_asks_a_plugin_about_the_document_and_is_told() {
+    let mut session = open(7);
+    assert_eq!(ask(&session, field::FIELDS, &[]), Some(vec![]), "a document without fields");
+    let put = |id, name, kind| {
+        let said = [("id", Arg::Str(id)), ("name", Arg::Str(name)), ("type", Arg::Str(kind))];
+        Request::default().run(field::INSERT_FIELD, &said)
+    };
+    send(
+        &mut session,
+        put("who", "Buyer", "text").typed(" and ").run(
+            field::INSERT_FIELD,
+            &[
+                ("id", Arg::Str("sign")),
+                ("name", Arg::Str("Signature")),
+                ("type", Arg::Str("signature")),
+                ("party", Arg::Str("4")),
+            ],
+        ),
+    );
+    let filled = [("id", Arg::Str("who")), ("value", Arg::Str("Ali"))];
+    send(&mut session, Request::default().run(field::SET_FIELD, &filled));
+    let record =
+        |pairs: &[(&str, &str)]| pairs.iter().map(|(name, value)| pair(name, value)).collect::<Vec<_>>();
+    let who = record(&[
+        ("filled", "true"),
+        ("floats", "false"),
+        ("id", "who"),
+        ("name", "Buyer"),
+        ("required", "false"),
+        ("type", "text"),
+        ("value", "Ali"),
+    ]);
+    let sign = record(&[
+        ("filled", "false"),
+        ("floats", "false"),
+        ("id", "sign"),
+        ("name", "Signature"),
+        ("party", "4"),
+        ("required", "true"),
+        ("type", "signature"),
+    ]);
+    assert_eq!(ask(&session, field::FIELDS, &[]), Some(vec![who.clone(), sign.clone()]));
+    assert_eq!(ask(&session, field::FIELDS, &[("waiting", Arg::Yes(true))]), Some(vec![sign.clone()]));
+    let all = ask(&session, field::FIELDS, &[("waiting", Arg::Yes(false))]);
+    assert_eq!(all, Some(vec![who, sign]), "waiting said as no");
+    // A question whose arguments are cut off is not one.
+    let cut = Request::default().bytes(field::FIELDS.as_bytes()).0;
+    assert_eq!(words(&session.ask(&cut)), [0]);
+    // Asking changes nothing, and a question nobody answers has no answer.
+    let before = session.snapshot();
+    assert_eq!(ask(&session, "weather", &[]), None);
+    assert_eq!(words(&session.ask(&[1, 2, 3])), [0], "a request that cannot be read");
+    assert_eq!(words(&session.ask(&[])), [0]);
+    assert_eq!(session.snapshot(), before);
 }

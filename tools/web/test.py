@@ -352,6 +352,11 @@ def main():
         check('a field that floats takes no room in its line', after['x'] == before['x'] and after['y'] == before['y'], (before, after))
         floats = page.evaluate(COLOURED, [last, 0xFF, 0xF1, 0xC2])
         check('and is drawn over the page', abs(floats['width'] - 100 * pt) < 3 and abs(floats['height'] - 40 * pt) < 3, floats)
+        told = page.evaluate("window.editor.ask('fields')")
+        party = {'id': 'party', 'name': 'اسم الطرف', 'type': 'text', 'value': 'شركة المثال', 'required': False, 'filled': True, 'floats': False}
+        check('the application is told the fields', len(told) == 2 and told[0] == party and told[1]['floats'] is True, told)
+        waited = page.evaluate("[window.editor.ask('fields', { waiting: true }).map((field) => field.id), window.editor.ask('weather')]")
+        check('and which of them the document waits for', waited == [['float'], None], waited)
         page.evaluate("window.editor.run('remove-field', { id: 'float' })")
         if SHOTS:
             page.screenshot(path=f'{SHOTS}/field.png')

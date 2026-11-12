@@ -5856,3 +5856,154 @@ fn a_table_in_a_cell_is_written_in_and_laid_out_like_any_table() {
     let pages = small.settle();
     assert!(pages.len() > 2);
 }
+
+#[test]
+fn a_field_of_dates_shows_its_date_in_the_order_and_from_the_side_it_says() {
+    // The rule itself: year, month and day as digits in, the parts in the field's order out, the other
+    // way round when written from the right; what is no such date as it is.
+    let shown =
+        |value: &str, format: Option<&str>, from_left: bool| field::date_text(value, format, from_left);
+    assert_eq!(shown("2026-09-08", None, true), "08/09/2026");
+    assert_eq!(shown("2026-09-08", None, false), "2026/09/08");
+    assert_eq!(shown("2026-9-8", Some("mm/dd/yyyy"), true), "09/08/2026");
+    assert_eq!(shown("2026-09-08", Some("mm/dd/yyyy"), false), "2026/08/09");
+    assert_eq!(shown("1448-03-25T00:00:00Z", Some("yyyy-mm-dd"), true), "1448-03-25");
+    assert_eq!(shown("1448-03-25", Some("yyyy-mm-dd"), false), "25-03-1448");
+    assert_eq!(shown("2026-09-08", Some("whatever"), true), "08/09/2026");
+    for odd in ["", "soon", "2026-09", "2026-09-08-01", "2026-xx-08", "-1-2-3"] {
+        assert_eq!(shown(odd, None, true), odd, "{odd:?}");
+    }
+    // On the page: the field's box holds the date as the field writes it.
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["on "]);
+    world.field(0, 3, "day", "Date", "date");
+    let geometry = world.pages.geometry();
+    let named = || Args::new().with("id", word("day"));
+    let inside = |world: &mut World| {
+        let list = paint(&world.settle()[0], &geometry);
+        lettered(&list).into_iter().find(|run| !run.3.starts_with("on")).unwrap().3
+    };
+    world.run(field::SET_FIELD, &named().with("value", word("2026-09-08")));
+    assert_eq!(inside(&mut world), "2026/09/08", "from the right, as a field that says nothing writes");
+    world.run(field::SET_FIELD, &named().with("dir", word("ltr")));
+    assert_eq!(inside(&mut world), "08/09/2026");
+    world.run(field::SET_FIELD, &named().with("format", word("yyyy-mm-dd")));
+    assert_eq!(inside(&mut world), "2026-09-08");
+    world.run(field::SET_FIELD, &named().with("dir", word("rtl")));
+    assert_eq!(inside(&mut world), "08-09-2026", "from the right when it says so");
+    world.run(field::SET_FIELD, &named().with("format", AttrValue::Null).with("dir", AttrValue::Null));
+    assert_eq!(inside(&mut world), "2026/09/08");
+    let colours = |world: &mut World| {
+        boxes(&paint(&world.settle()[0], &geometry)).iter().map(|found| found.0).collect::<Vec<_>>()
+    };
+    assert_eq!(colours(&mut world), [field::FILLED], "a date filled in is a field filled in");
+    // Each thing a field says is a property of the text this plugin owns.
+    let owned = [
+        field::FIELD,
+        field::NAME,
+        field::KIND,
+        field::VALUE,
+        field::PARTY,
+        field::DATA,
+        field::FORMAT,
+        field::DIRECTION,
+        field::SHOWN,
+        field::REQUIRED,
+        field::WIDTH,
+        field::HEIGHT,
+        field::X,
+        field::Y,
+    ];
+    for name in owned {
+        let found = world.registry.schema().prop(ed_api::prop_key(&Name::new(name), false));
+        assert_eq!(found.map(|(_, owner)| owner.to_string()), Some(field::ID.to_owned()), "{name}");
+    }
+    // A field of text filled with the same shows it as it is.
+    world.run(field::SET_FIELD, &named().with("type", word("text")));
+    assert_eq!(inside(&mut world), "2026-09-08");
+    // What is no order of a date, and no side.
+    for (arg, value) in [("format", word("dd.mm.yyyy")), ("format", int(1)), ("dir", word("up"))] {
+        let bad = Err(CommandError::BadArg(Arc::from(arg)));
+        assert_eq!(world.try_run(field::SET_FIELD, &named().with(arg, value)), bad, "{arg}");
+    }
+}
+
+#[test]
+fn a_field_says_what_it_shows_and_whether_the_document_waits_for_it() {
+    let mut world = World::new(sheet(400, 2000));
+    world.write(&["on    "]);
+    world.field(0, 3, "file", "Licence", "attachment");
+    world.field(0, 5, "note", "Note", "text");
+    world.field(0, 7, "sign", "Sign", "signature");
+    let geometry = world.pages.geometry();
+    let named = |id: &str| Args::new().with("id", word(id));
+    let inside = |world: &mut World| {
+        let list = paint(&world.settle()[0], &geometry);
+        let texts = lettered(&list).into_iter().map(|run| run.3).filter(|text| !text.starts_with("on"));
+        texts.collect::<Vec<_>>()
+    };
+    let waiting =
+        |world: &World| field::waiting(world.doc()).iter().map(ToString::to_string).collect::<Vec<_>>();
+    // A signature is waited for whatever it says; other fields only once they say so.
+    assert_eq!(waiting(&world), ["sign"]);
+    world.run(field::SET_FIELD, &named("note").with("required", AttrValue::Bool(true)));
+    world.run(field::SET_FIELD, &named("file").with("required", AttrValue::Bool(true)));
+    assert_eq!(waiting(&world), ["file", "note", "sign"], "in reading order");
+    world.run(field::SET_FIELD, &named("note").with("required", AttrValue::Bool(false)));
+    assert_eq!(waiting(&world), ["file", "sign"]);
+    world.run(field::SET_FIELD, &named("note").with("required", AttrValue::Bool(true)));
+    world.run(field::SET_FIELD, &named("note").with("required", AttrValue::Null));
+    assert_eq!(waiting(&world), ["file", "sign"]);
+    // Words to show are not shown while the field is empty: its name is.
+    world.run(field::SET_FIELD, &named("file").with("shown", word("licence.pdf")));
+    assert_eq!(inside(&mut world), ["Licence", "Note", "Sign"]);
+    assert_eq!(waiting(&world), ["file", "sign"], "words to show fill nothing");
+    // Filled, it shows them in place of what it was filled with, and is waited for no longer.
+    world.run(field::SET_FIELD, &named("file").with("value", word("b2a08be6")));
+    assert_eq!(inside(&mut world), ["licence.pdf", "Note", "Sign"]);
+    assert_eq!(waiting(&world), ["sign"]);
+    // Asked, the plugin tells all of it: what each field has, and nothing it has not.
+    world.run(field::SET_FIELD, &named("file").with("data", word("{}")).with("x", int(640)));
+    let told =
+        |world: &World| world.registry.ask(&Name::new(field::FIELDS), world.doc(), &Args::new()).unwrap();
+    let yes = |yes: bool| AttrValue::Bool(yes);
+    let file = Args::new()
+        .with("id", word("file"))
+        .with("name", word("Licence"))
+        .with("type", word("attachment"))
+        .with("value", word("b2a08be6"))
+        .with("shown", word("licence.pdf"))
+        .with("data", word("{}"))
+        .with("required", yes(true))
+        .with("filled", yes(true))
+        .with("floats", yes(false));
+    let note = Args::new()
+        .with("id", word("note"))
+        .with("name", word("Note"))
+        .with("type", word("text"))
+        .with("required", yes(false))
+        .with("filled", yes(false))
+        .with("floats", yes(false));
+    assert_eq!(
+        told(&world)[..2],
+        [file.clone(), note],
+        "a field that says how far across only does not float"
+    );
+    world.run(field::SET_FIELD, &named("file").with("y", int(0)));
+    assert_eq!(told(&world)[0], file.with("floats", yes(true)));
+    world.run(field::SET_FIELD, &named("file").with("x", AttrValue::Null).with("y", AttrValue::Null));
+    world.run(field::SET_FIELD, &named("file").with("shown", word("")));
+    assert_eq!(inside(&mut world), ["b2a08be6", "Note", "Sign"]);
+    world.run(field::SET_FIELD, &named("sign").with("value", word("/files/sign.png")));
+    assert_eq!(waiting(&world), Vec::<String>::new());
+    // A field taken out is waited for no longer.
+    world.run(field::SET_FIELD, &named("sign").with("value", word("")));
+    world.run(field::REMOVE_FIELD, &named("sign"));
+    assert_eq!(waiting(&world), Vec::<String>::new());
+    // What is neither yes nor no, and words too long to show.
+    let long = "x".repeat(257);
+    for (arg, value) in [("required", word("yes")), ("required", int(1)), ("shown", word(&long))] {
+        let bad = Err(CommandError::BadArg(Arc::from(arg)));
+        assert_eq!(world.try_run(field::SET_FIELD, &named("note").with(arg, value)), bad, "{arg}");
+    }
+}

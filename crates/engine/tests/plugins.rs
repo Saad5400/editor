@@ -504,6 +504,45 @@ fn a_bad_plugin_set_is_refused_with_the_reason() {
 }
 
 #[test]
+fn a_plugin_answers_questions_about_a_document_and_two_cannot_answer_one() {
+    let name = Name::new;
+    let answers = |id: &str, question: &'static str| {
+        let said = id.to_owned();
+        Toy::plugin(&name(id), &[], &[], move |r| {
+            let said = said.clone();
+            r.answer(&Name::new(question), move |doc, args| {
+                let told = Args::new().with("by", AttrValue::Str(Arc::from(&*said)));
+                let root = i64::try_from(doc.root().id().counter()).unwrap();
+                vec![told.with("root", AttrValue::Int(root)), args.clone()]
+            })
+        })
+    };
+    let registry = Registry::build(&[answers("a", "who"), answers("b", "what")]).unwrap();
+    let doc = Document::new(ElemId::new(ActorId::new(1), 7).unwrap(), kind_id(&name("root")));
+    let asked = Args::new().with("more", AttrValue::Bool(true));
+    let by = |id: &str| Args::new().with("by", AttrValue::Str(Arc::from(id))).with("root", AttrValue::Int(7));
+    assert_eq!(registry.ask(&name("who"), &doc, &asked), Some(vec![by("a"), asked.clone()]));
+    assert_eq!(registry.ask(&name("what"), &doc, &Args::new()), Some(vec![by("b"), Args::new()]));
+    assert_eq!(registry.ask(&name("why"), &doc, &asked), None);
+    let asked: Vec<_> =
+        registry.questions().map(|(question, owner)| (question.clone(), owner.clone())).collect();
+    assert_eq!(asked, [(name("what"), name("b")), (name("who"), name("a"))]);
+    assert_eq!(asked_names(&Args::new().with("b", AttrValue::Null).with("a", AttrValue::Int(2))), ["a", "b"]);
+    let refused = Registry::build(&[answers("a", "who"), answers("b", "who")]).map(|_| ()).unwrap_err();
+    let twice = RegisterError::DuplicateName {
+        what: "question",
+        name: name("who"),
+        first: name("a"),
+        second: name("b"),
+    };
+    assert_eq!(refused, twice);
+}
+
+fn asked_names(args: &Args) -> Vec<String> {
+    args.iter().map(|(name, _)| name.to_owned()).collect()
+}
+
+#[test]
 fn two_names_with_one_handle_are_refused() {
     let mut seen: BTreeMap<u32, Name> = BTreeMap::new();
     let mut pair = None;

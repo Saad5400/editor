@@ -930,3 +930,73 @@ fn a_contract_that_is_pdf_pages_is_a_block_a_page_with_its_fields_on_them() {
     assert_eq!(pages.pages().len(), 3);
     assert_eq!((pages.geometry().top, pages.geometry().start), (Au::ZERO, Au::ZERO));
 }
+
+#[test]
+fn a_field_of_dates_comes_over_with_the_way_it_writes_its_date() {
+    let field = |id: &str, kind: &str, settings: &str| {
+        format!(
+            r#"{{"type":"variable","attrs":{{"id":"{id}","type":"{kind}","value":"2026-09-08","settings":{settings}}}}}"#
+        )
+    };
+    let json = format!(
+        r#"{{"type":"doc","content":[{{"type":"paragraph","content":[{},{},{},{}]}}]}}"#,
+        field("a", "date", r#"{"calendarType":"gregorian","dateFormat":"mm/dd/yyyy","direction":"ltr"}"#),
+        field("b", "date", r#"{"calendarType":"hijri","dateFormat":"dd.mm.yyyy","direction":"rtl"}"#),
+        field("c", "date", "{}"),
+        field("d", "text", r#"{"dateFormat":"yyyy-mm-dd","direction":"ltr"}"#)
+    );
+    let (doc, _) = made(&json);
+    let block = text_blocks(&doc)[0];
+    let said = |at: u64, name: &str| prop(&doc, block, at, name, false);
+    assert_eq!((said(0, field::FORMAT), said(0, field::DIRECTION)), (word("mm/dd/yyyy"), word("ltr")));
+    // An order nobody knows is not said, and from the right is what a field writes without saying.
+    assert_eq!((said(1, field::FORMAT), said(1, field::DIRECTION)), (None, None));
+    assert_eq!((said(2, field::FORMAT), said(2, field::DIRECTION)), (None, None));
+    // Only a field of dates writes a date.
+    assert_eq!((said(3, field::FORMAT), said(3, field::DIRECTION)), (None, None));
+}
+
+#[test]
+fn a_field_comes_over_with_its_look_its_file_s_name_and_whether_it_must_be_filled() {
+    let field = |id: &str, kind: &str, settings: &str| {
+        format!(
+            r#"{{"type":"variable","attrs":{{"id":"{id}","type":"{kind}","value":"v","settings":{settings}}}}}"#
+        )
+    };
+    let json = format!(
+        r#"{{"type":"doc","content":[{{"type":"paragraph","content":[{},{},{},{}]}}]}}"#,
+        field(
+            "a",
+            "attachment",
+            r##"{"required":true,"attachmentFileName":"deed\u0007.pdf","color":"#ff0000","fontSize":"12pt","fontFamily":"Arial, sans-serif","fontWeight":"bold","fontStyle":"italic","textDecoration":"underline"}"##
+        ),
+        field(
+            "b",
+            "text",
+            r#"{"required":"true","attachmentFileName":"other.pdf","fontWeight":"normal","fontStyle":"normal","textDecoration":"none","color":"none","fontSize":"big"}"#
+        ),
+        field("c", "text", r#"{"required":false}"#),
+        field("d", "signature", "null")
+    );
+    let (doc, _) = made(&json);
+    let block = text_blocks(&doc)[0];
+    let said = |at: u64, name: &str| prop(&doc, block, at, name, false);
+    let look = |at: u64, name: &str| prop(&doc, block, at, name, true);
+    let yes = Some(AttrValue::Bool(true));
+    assert_eq!((said(0, field::SHOWN), said(0, field::REQUIRED)), (word("deed.pdf"), yes.clone()));
+    assert_eq!(look(0, marks::COLOR), Some(AttrValue::Int(0xFF00_00FF)));
+    assert_eq!(look(0, marks::SIZE), Some(AttrValue::Int(12 * 64)));
+    assert_eq!(look(0, marks::FONT), word("arial"));
+    assert_eq!(
+        (look(0, marks::BOLD), look(0, marks::ITALIC), look(0, marks::UNDERLINE)),
+        (yes.clone(), yes.clone(), yes)
+    );
+    // Only a field of files shows a file's name; only yes is yes; a plain look says nothing.
+    for at in 1..4 {
+        assert_eq!((said(at, field::SHOWN), said(at, field::REQUIRED)), (None, None), "{at}");
+        for name in [marks::COLOR, marks::SIZE, marks::FONT, marks::BOLD, marks::ITALIC, marks::UNDERLINE] {
+            assert_eq!(look(at, name), None, "{at} {name}");
+        }
+    }
+    assert_eq!(field::waiting(&doc), Vec::<Arc<str>>::new(), "all four are filled");
+}

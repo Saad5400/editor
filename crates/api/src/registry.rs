@@ -11,7 +11,7 @@ use ed_model::{AttrKey, Document, KindId, Op, PropKey, RangeKind, Repair, Shape}
 
 use crate::name::{Name, attr_key, kind_id, prop_key, range_kind};
 use crate::schema::{AttrSpec, Content, NodeRule, NodeSpec, PropSpec, Schema, Scope, ValueRule, ValueType};
-use crate::tx::{CommandFn, FilterFn, NormaliseFn, StateInit};
+use crate::tx::{AnswerFn, CommandFn, FilterFn, NormaliseFn, StateInit};
 
 pub trait Plugin: Send + Sync {
     /// Stable, namespaced id. Everything the plugin registers is tagged with it.
@@ -85,6 +85,7 @@ struct Build {
     unsplit: Vec<Name>,
     firsts: Vec<(Name, Arc<CommandFn>)>,
     commands: BTreeMap<Name, (Name, Arc<CommandFn>)>,
+    answers: BTreeMap<Name, (Name, Arc<AnswerFn>)>,
     filters: Vec<Hook<FilterFn>>,
     normalisers: Vec<Hook<NormaliseFn>>,
     states: Vec<(Name, Arc<StateInit>)>,
@@ -227,6 +228,23 @@ impl Registrar<'_> {
             });
         }
         self.build.commands.insert(name.clone(), (self.plugin.clone(), Arc::new(run)));
+        Ok(())
+    }
+
+    /// A question the application may ask about a document, which changes nothing.
+    pub fn answer<F>(&mut self, name: &Name, answer: F) -> Result<(), RegisterError>
+    where
+        F: Fn(&Document, &crate::Args) -> Vec<crate::Args> + Send + Sync + 'static,
+    {
+        if let Some((first, _)) = self.build.answers.get(name) {
+            return Err(RegisterError::DuplicateName {
+                what: "question",
+                name: name.clone(),
+                first: first.clone(),
+                second: self.plugin.clone(),
+            });
+        }
+        self.build.answers.insert(name.clone(), (self.plugin.clone(), Arc::new(answer)));
         Ok(())
     }
 
@@ -483,6 +501,7 @@ pub struct Registry {
     schema: Schema,
     plugins: Vec<Name>,
     commands: BTreeMap<Name, (Name, Arc<CommandFn>)>,
+    answers: BTreeMap<Name, (Name, Arc<AnswerFn>)>,
     filters: Vec<Hook<FilterFn>>,
     normalisers: Vec<Hook<NormaliseFn>>,
     states: Vec<(Name, Arc<StateInit>)>,
@@ -562,6 +581,7 @@ impl Registry {
             schema,
             plugins: names,
             commands: build.commands,
+            answers: build.answers,
             filters: build.filters,
             normalisers: build.normalisers,
             states: build.states,
@@ -595,6 +615,17 @@ impl Registry {
 
     pub fn commands(&self) -> impl Iterator<Item = (&Name, &Name)> + '_ {
         self.commands.iter().map(|(name, (owner, _))| (name, owner))
+    }
+
+    /// What the plugin that answers this question says about the document; `None` for a question
+    /// nobody answers.
+    pub fn ask(&self, name: &Name, doc: &Document, args: &crate::Args) -> Option<Vec<crate::Args>> {
+        self.answers.get(name).map(|(_, answer)| answer(doc, args))
+    }
+
+    /// Every question, with the plugin that answers it.
+    pub fn questions(&self) -> impl Iterator<Item = (&Name, &Name)> + '_ {
+        self.answers.iter().map(|(name, (owner, _))| (name, owner))
     }
 
     /// Filters in running order, each with the plugin that owns it.
