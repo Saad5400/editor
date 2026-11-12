@@ -8072,7 +8072,7 @@ fn content_brought_from_elsewhere_goes_in_with_its_looks_and_kinds() {
     world.pick(0, 6, 11);
     world.run(paste::PASTE, &brought(&[("n", int(1)), ("0.n", int(1)), ("0.0.text", word("there"))]));
     assert_eq!(world.texts()[0], "hello there");
-    assert!(kind_of(&world, 0) != title);
+    assert_ne!(kind_of(&world, 0), title);
     // A title brought into a block with text is words in that block, which keeps its kind.
     world.caret(0, 5);
     world.run(paste::PASTE, &headed);
