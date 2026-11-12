@@ -8193,6 +8193,42 @@ fn a_field_of_choices_is_filled_only_with_what_may_be_chosen() {
 }
 
 #[test]
+fn the_line_down_a_quote_stands_before_the_number_of_an_item_not_over_it() {
+    let mut world = World::new(sheet(300, 2000));
+    world.write(&["quoted item"]);
+    world.caret(0, 0);
+    world.run(quote::TOGGLE_QUOTE, &Args::new());
+    let bar = |world: &mut World| -> ed_api::display::Rect {
+        let list = &world.drawn()[0];
+        let bars = list.items.iter().filter_map(|item| match item {
+            Item::Fill { rect, color } if *color == quote::COLOR => Some(*rect),
+            _ => None,
+        });
+        bars.max_by_key(|rect| rect.height).unwrap()
+    };
+    let first_glyph = |world: &mut World| -> Au {
+        let drawn = world.drawn();
+        let xs = drawn[0].items.iter().filter_map(|item| match item {
+            Item::Glyphs { x, .. } => Some(*x),
+            _ => None,
+        });
+        xs.min().unwrap()
+    };
+    // Alone, the line stands four points in and the words eighteen.
+    let alone = bar(&mut world);
+    assert_eq!((alone.x, first_glyph(&mut world)), (pt(10 + 4), pt(10 + 18)));
+    // An item of a list: the line stays where it stood, and the number is written after it.
+    world.list(0, list::DECIMAL);
+    let listed = bar(&mut world);
+    assert_eq!(listed.x, alone.x);
+    assert!(
+        first_glyph(&mut world) >= listed.x.plus(listed.width).plus(pt(2)),
+        "the number is clear of the line"
+    );
+    world.doc().check().unwrap();
+}
+
+#[test]
 fn things_to_tick_have_a_drawn_box_that_is_ticked_and_unticked() {
     let mut world = World::new(sheet(300, 2000));
     world.write(&["buy paper", "sign it", "plain"]);

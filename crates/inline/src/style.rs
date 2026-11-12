@@ -154,6 +154,9 @@ pub struct BlockStyle {
     pub fill: Option<Color>,
     /// Lines of this colour along the block's edges: which of them, as `EDGE_*` added up.
     pub edges: Option<(Color, u8)>,
+    /// How much of the room before the lines is there for a label to stand in — an item's
+    /// number, its dot: what is drawn in the room before the lines keeps out of it.
+    pub label_room: Au,
 }
 
 /// The edges of a block a line may be drawn along: above it, below it, at the side its lines
@@ -180,6 +183,7 @@ impl Default for BlockStyle {
             barred: None,
             fill: None,
             edges: None,
+            label_room: Au::ZERO,
         }
     }
 }

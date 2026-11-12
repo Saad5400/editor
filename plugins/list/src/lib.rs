@@ -412,6 +412,13 @@ impl Plugin for List {
             if kind(node).is_some() {
                 let steps = i32::try_from(level(node)).unwrap_or(0).saturating_add(1);
                 style.indent_start = style.indent_start.plus(Au(STEP.0.saturating_mul(steps)));
+                // The last step is where the item's label stands.
+                style.label_room = STEP;
+                // A line down the block that stood in that room stands before it instead.
+                if let Some((color, far)) = style.barred {
+                    style.barred =
+                        Some((color, far.min(style.indent_start.minus(STEP).minus(Au::points(6)))));
+                }
             }
         });
         r.labels(labels);

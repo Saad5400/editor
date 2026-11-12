@@ -92,7 +92,10 @@ impl Plugin for Quote {
         // The line stands in the room the quote is set in by, whatever else sets the block in.
         r.block_style(|node, style| {
             if is_quote(node) {
-                style.barred = Some((COLOR, style.indent_start.plus(LINE_AT)));
+                // Where the block has a label — an item of a list — the line stands before the
+                // label's room, and the label between the line and the words.
+                let before = style.indent_start.minus(style.label_room);
+                style.barred = Some((COLOR, before.plus(LINE_AT)));
                 style.indent_start = style.indent_start.plus(ROOM);
             }
         });
