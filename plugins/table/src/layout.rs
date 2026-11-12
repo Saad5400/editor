@@ -319,7 +319,7 @@ impl Piece<'_> {
                 .all(|c| table.slot(r, c).is_none_or(|slot| slot.row.saturating_add(slot.rows) <= head))
         });
         let short = full.is_none_or(|full| table.down(0, head).0 <= full.0.div_euclid(3));
-        if !self.continues || head == 0 || first < head || !within || !short {
+        if head == 0 || first < head || !within || !short {
             return;
         }
         for (r, row) in rows.iter().enumerate().take(head) {

@@ -14,8 +14,8 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 
 - Typing shortcuts beyond lists and titles (ADR 0037): a key for a title's level, three dashes for
   a rule, signs changed as they are typed.
-- Picking across blocks that are not side by side: from outside a table into it; a whole row or
-  column of a table.
+- Picking across blocks that are not side by side: from outside a table into it; a whole
+  column of a table (`pick-row` and `pick-table` pick a row and the table).
 - Tables: the height of a row dragged, lines and padding of a
   single cell, a table wider than the page.
 - Pictures: text flowing round one, moved by the mouse when it floats,

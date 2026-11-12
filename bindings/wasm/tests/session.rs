@@ -1935,4 +1935,13 @@ fn prose_says_what_suggestions_did_and_where_comments_stand() {
     assert_eq!((&*prose.notes[0].who, &*prose.notes[0].text), ("Ben", "Which?"));
     let Piece::Text(second) = &prose.body[1] else { panic!() };
     assert!(second.marks.is_empty() && second.text.iter().all(|stretch| stretch.change.is_none()));
+    // Once the suggestion is accepted its words are text like any other: no change is told.
+    send(&mut session, suggesting(false, ""));
+    send(&mut session, Request::default().run(ed_product_clm::suggest::ACCEPT, &[]));
+    let registry = session.view().editor().registry();
+    let prose = registry.prose(session.view().editor().view(), session.view().pages().geometry());
+    let Piece::Text(first) = &prose.body[0] else { panic!() };
+    let whole: String = first.text.iter().map(|stretch| &*stretch.text).collect();
+    assert_eq!(whole, "The price is fair");
+    assert!(first.text.iter().all(|stretch| stretch.change.is_none()), "{:?}", first.text);
 }

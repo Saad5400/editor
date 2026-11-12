@@ -6990,3 +6990,46 @@ fn another_wording_takes_the_place_of_a_clause_s_and_the_clauses_are_told() {
     world.doc().check().unwrap();
     world.settle();
 }
+
+#[test]
+fn a_row_of_a_table_and_the_whole_table_are_picked() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["before", "after"]);
+    world.table(0, 3, 2);
+    world.name_cells();
+    assert_eq!(world.texts(), ["before", "c1", "c2", "c3", "c4", "c5", "c6", "after"]);
+    // From the second cell of the second row: the whole row, from its first cell's start to its
+    // last cell's end.
+    world.caret(4, 1);
+    world.run(table::PICK_ROW, &Args::new());
+    let picked = |world: &World| {
+        let selection = world.editor.selection().unwrap();
+        let doc = world.doc();
+        let (from, to) =
+            (doc.anchor_offset(&selection.anchor).unwrap(), doc.anchor_offset(&selection.head).unwrap());
+        ((from.container, from.offset), (to.container, to.offset))
+    };
+    assert_eq!(picked(&world), ((world.block(3), 0), (world.block(4), 2)));
+    // A command about cells is then about both, and no other.
+    world.run(table::SET_CELL_FILL, &Args::new().with("value", int(0x00FF_00FF)));
+    let filled: Vec<bool> = (1..=6)
+        .map(|block| {
+            let cell = world.doc().parent_of(world.block(block)).unwrap();
+            world.doc().node(cell).unwrap().attr(attr_key(&Name::new(table::FILL))).is_some()
+        })
+        .collect();
+    assert_eq!(filled, [false, false, true, true, false, false]);
+    // The whole table: from its first cell to its last, and nothing outside it.
+    world.run(table::PICK_TABLE, &Args::new());
+    assert_eq!(picked(&world), ((world.block(1), 0), (world.block(6), 2)));
+    // A cell with two blocks is picked to the end of its second.
+    world.caret(4, 2);
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    world.type_text("more");
+    world.run(table::PICK_ROW, &Args::new());
+    assert_eq!(picked(&world), ((world.block(3), 0), (world.block(5), 4)));
+    // Outside a table there is nothing to pick.
+    world.caret(0, 0);
+    assert_eq!(world.try_run(table::PICK_ROW, &Args::new()), Ok(Ran::NotApplicable));
+    assert_eq!(world.try_run(table::PICK_TABLE, &Args::new()), Ok(Ran::NotApplicable));
+}

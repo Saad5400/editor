@@ -8,7 +8,7 @@ use ed_api::base::{Au, IdRangeSet};
 use ed_api::display::Color;
 use ed_api::layout::{Flow, Model};
 use ed_api::model::{
-    AttrKey, AttrValue, Axis, Body, Document, LineId, Node, NodeId, NodePos, Op, RegionId, TextProps,
+    AttrKey, AttrValue, Axis, Body, Document, LineId, Node, NodeId, NodePos, Op, RegionId, Side, TextProps,
     cell_child_id,
 };
 use ed_api::{
@@ -44,6 +44,11 @@ pub const SET_COLUMN_WIDTH: &str = "set-column-width";
 /// Say which lines the caret's table is drawn with: `value` is `none`, `between` (only the lines down
 /// between its columns) or nothing for all of them.
 pub const SET_TABLE_LINES: &str = "set-table-lines";
+/// Pick the whole row the caret is in, from the start of its first cell to the end of its last: what
+/// a command about cells, or the erase key, then acts on.
+pub const PICK_ROW: &str = "pick-row";
+/// Pick every cell of the caret's table.
+pub const PICK_TABLE: &str = "pick-table";
 /// On a table: how many rows at its head are shown again at the top of every page it goes on to.
 pub const HEADER: &str = "table-header";
 /// Say how many rows at the head of the caret's table are shown again on each page: `rows`, or
@@ -714,6 +719,44 @@ fn set_header(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     Ok(Applied::Yes)
 }
 
+/// Pick from the start of one cell to the end of another: the caret's row, or the whole table.
+fn pick(tx: &mut Tx<'_>, whole: bool) -> Applied {
+    let Some(at) = here(tx) else {
+        return Applied::NotApplicable;
+    };
+    let last_col = at.cols.len().saturating_sub(1);
+    let (first_row, last_row) = if whole { (0, at.rows.len().saturating_sub(1)) } else { (at.row, at.row) };
+    // The last block of text under a cell, in reading order.
+    let last_text = |cell: &Arc<Node>| -> Option<NodeId> {
+        let inside = ed_api::text_nodes(tx.doc());
+        let under = |node: &NodeId| {
+            let mut above = Some(*node);
+            while let Some(id) = above {
+                if id == cell.id() {
+                    return true;
+                }
+                above = tx.doc().parent_of(id);
+            }
+            false
+        };
+        inside.into_iter().rfind(under)
+    };
+    let from = at.text(first_row, at.slot(first_row, 0).col);
+    let to =
+        at.cell(last_row, last_col).and_then(|cell| last_text(&cell)).or_else(|| at.text(last_row, last_col));
+    let (Some(from), Some(to)) = (from, to) else {
+        return Applied::NotApplicable;
+    };
+    let end = tx.doc().text_len(to).unwrap_or(0);
+    let doc = tx.doc();
+    let ends = doc.anchor_at(from, 0, Side::Before).zip(doc.anchor_at(to, end, Side::After));
+    let Some((anchor, head)) = ends else {
+        return Applied::NotApplicable;
+    };
+    tx.select(Some(ed_api::Selection { anchor, head }));
+    Applied::Yes
+}
+
 /// The cells that what is picked reaches into, each once: for a merged cell, the cell it starts at.
 fn picked_cells(tx: &Tx<'_>) -> Vec<Arc<Node>> {
     let mut found: Vec<Arc<Node>> = Vec::new();
@@ -945,6 +988,8 @@ impl Plugin for Table {
             on: Scope::Only(vec![table.clone()]),
         })?;
         r.command(&Name::new(SET_TABLE_HEADER), set_header)?;
+        r.command(&Name::new(PICK_ROW), |tx, _| Ok(pick(tx, false)))?;
+        r.command(&Name::new(PICK_TABLE), |tx, _| Ok(pick(tx, true)))?;
         r.command(&Name::new(SET_CELL_FILL), set_fill)?;
         r.command(&Name::new(SET_CELL_ALIGN), set_align)?;
         r.command(&Name::new(SET_ROW_HEIGHT), set_height)?;

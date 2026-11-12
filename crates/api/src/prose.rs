@@ -166,12 +166,9 @@ impl Walk<'_> {
                     }
                     let change = cuts.changes.iter().find(|(start, end, ..)| *start <= from && from < *end);
                     let change = change.map(|(_, _, change, who)| (*change, Arc::clone(who)));
-                    let joins = |last: &Stretch| {
-                        last.look == look
-                            && last.link == link
-                            && last.change == change
-                            && !edges.contains(&from)
-                    };
+                    // Where a suggestion's stretch starts or ends is an edge: text is cut there.
+                    let joins =
+                        |last: &Stretch| last.look == look && last.link == link && !edges.contains(&from);
                     match found.last_mut() {
                         Some(last) if joins(last) => last.text = Arc::from(format!("{}{piece}", last.text)),
                         _ => found.push(Stretch {
