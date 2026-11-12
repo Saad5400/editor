@@ -671,6 +671,43 @@ fn lists_are_copied_by_what_they_count_with_and_how_deep_they_are() {
 }
 
 #[test]
+fn an_address_typed_out_leads_where_it_says_once_a_space_follows() {
+    let mut session = open(7);
+    let linked = |session: &Session| -> Vec<(String, String)> {
+        look(session).props.into_iter().filter(|(name, _)| name == "link").collect()
+    };
+    send(&mut session, Request::default().typed("see https://example.com/terms").typed(" "));
+    assert_eq!(texts(&session), ["see https://example.com/terms "]);
+    // The caret after the space is in no link; a step left it is, and so is the whole address.
+    assert_eq!(linked(&session), vec![]);
+    send(&mut session, Request::default().press(LEFT, false).press(LEFT, false));
+    assert_eq!(linked(&session), [("link".to_owned(), "https://example.com/terms".to_owned())]);
+    send(&mut session, Request::default().press(LINE_START, false).press(RIGHT, false));
+    assert_eq!(linked(&session), vec![], "the word before the address is no link");
+    // One step back takes the link and the space together.
+    send(&mut session, Request::default().word(4));
+    assert_eq!(texts(&session), ["see https://example.com/terms"]);
+    send(&mut session, Request::default().press(DOC_END, false).press(LEFT, false));
+    assert_eq!(linked(&session), vec![]);
+    // What is no address stays words: a word, an address that leads nowhere, one in the middle of
+    // a word; and an address that is a link already is left as it is.
+    send(&mut session, Request::default().press(DOC_END, false).typed(" plain").typed(" "));
+    send(&mut session, Request::default().typed("javascript:alert(1)").typed(" "));
+    send(&mut session, Request::default().typed("https://").typed(" "));
+    send(&mut session, Request::default().press(LEFT, false).press(LEFT, false));
+    assert_eq!(linked(&session), vec![]);
+    assert!(texts(&session)[0].ends_with("plain javascript:alert(1) https:// "));
+    // The session says whether the document has nothing in it, and whether a command would do anything.
+    assert!(!session.is_empty());
+    let fresh = open(8);
+    assert!(fresh.is_empty());
+    let asked = |name: &str| Request::default().bytes(name.as_bytes()).word(0).0;
+    assert!(fresh.can(&asked(marks::TOGGLE_BOLD)));
+    assert!(!fresh.can(&asked(table::PICK_ROW)), "no table to pick a row of");
+    assert!(!fresh.can(&asked("no-such-command")));
+}
+
+#[test]
 fn picked_text_is_what_lies_between_the_two_ends_block_by_block() {
     let mut session = open(7);
     let split = |request: Request| request.run(editing::SPLIT_BLOCK, &[]);

@@ -757,7 +757,7 @@ def main():
         page.keyboard.press('Control+Home')
         page.evaluate("(number) => window.editor.revealPage(number)", before['caret']['page'])
         page.wait_for_selector(f".ed-page[data-page=\"{before['caret']['page']}\"]", state='attached')
-        page.wait_for_timeout(100)
+        page.wait_for_timeout(300)
         spot = page.evaluate("""(caret) => {
             const k = window.editor.scale / 64;
             const box = document.querySelector(`.ed-page[data-page="${caret.page}"]`).getBoundingClientRect();
@@ -1189,6 +1189,45 @@ def main():
         after = texts()
         filled = [text for text in after[-6:] if text]
         check('cells copied are written into the cells they are pasted on', row.startswith('<table><tr><td>') and len(after) == count and page.evaluate("window.editor.ask('cells').length") == cells_before and filled[-4:] == ['p', 'q', 'p', 'q'], (row[:80], count, len(after), filled))
+        # A page of its own: words in grey say what to write while the document is empty; the page
+        # lets its user write or only read; a toolbar asks whether a command would do anything; the
+        # pages are shown as wide as the window.
+        own = page.evaluate("""async () => {
+            const { mount } = await import('/shell/mount.js');
+            const fonts = [{ family: 'amiri', url: '/fixtures/fonts/Amiri-Regular.ttf' }, { family: 'crimson', url: '/fixtures/fonts/CrimsonText-Regular.ttf' }];
+            const host = document.createElement('div');
+            host.style.cssText = 'position:fixed;left:0;top:0;width:500px;height:400px;overflow:auto;opacity:0.01';
+            document.body.append(host);
+            const { view } = await mount(host, { fonts, placeholder: 'Write the contract here' });
+            const grey = () => {
+                const canvas = view.shown.get(0).main;
+                const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+                let count = 0;
+                for (let at = 0; at < data.length; at += 4) {
+                    if (Math.abs(data[at] - 173) < 12 && Math.abs(data[at + 1] - 181) < 12 && Math.abs(data[at + 2] - 189) < 12) count += 1;
+                }
+                return count;
+            };
+            const texts = () => view.ask('blocks').map((block) => block.text);
+            const hinted = grey();
+            const could = [view.can('toggle-bold'), view.can('pick-row'), view.can('no-such-command')];
+            view.run('insert-text', { text: 'x' });
+            const written = grey();
+            view.setEditable(false);
+            view.run('insert-text', { text: 'y' });
+            const read = [texts(), view.can('insert-text', { text: 'q' })];
+            view.setEditable(true);
+            view.run('insert-text', { text: 'z' });
+            const again = texts();
+            view.fitWidth();
+            const fitted = [view.pageWidth, host.clientWidth - 2 * view.gap];
+            host.remove();
+            return { hinted, written, could, read, again, fitted };
+        }""")
+        check('words in grey say what to write while the document is empty', own['hinted'] > 200 and own['written'] < 30, (own['hinted'], own['written']))
+        check('a toolbar is told whether a command would do anything', own['could'] == [True, False, False], own['could'])
+        check('a page lets its user write or only read', own['read'] == [['x'], False] and own['again'] == ['xz'], (own['read'], own['again']))
+        check('the pages are shown as wide as the window', abs(own['fitted'][0] - own['fitted'][1]) < 2, own['fitted'])
         # With the shift key the words alone go in.
         page.keyboard.press('Control+End')
         page.evaluate("document.querySelector('.ed-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'V', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))")

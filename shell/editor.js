@@ -83,6 +83,11 @@ export class EditorView {
         // The words on the menu a finger gets beside what it picked.
         this.words = { copy: 'Copy', cut: 'Cut', paste: 'Paste', all: 'Select all', link: 'Link address', ok: 'OK', remove: 'Remove', ...options.words };
         this.asking = null;
+        // The seat the user holds, as the server named it; '' where everyone does everything.
+        this.seat = options.seat ?? '';
+        this.editable = true;
+        // Words shown in grey where a document has nothing in it yet.
+        this.placeholder = options.placeholder ?? '';
         this.menu = null;
         this.scale = (96 / 72) * (options.zoom ?? 1);
         // The sheet the pages are printed on where the document asks for none, and whether the
@@ -346,6 +351,30 @@ export class EditorView {
 
     focus() {
         this.input.focus({ preventScroll: true });
+    }
+
+    /**
+     * Whether a command would do something if it were run now — it has something to do where the
+     * caret is, and the user may: what a toolbar greys its button by. Nothing is changed.
+     */
+    can(name, args = {}) {
+        return this.engine.can(new Request().named(name, args).encode());
+    }
+
+    /**
+     * Let the user write, or only read: with `false` nothing they do changes the document, as in a
+     * reader's seat; with `true` they are back in the seat they hold. What the application runs
+     * itself (`run`) is refused the same way while it is off.
+     */
+    setEditable(on) {
+        this.engine.reseat(on ? this.seat : 'reader');
+        this.editable = on;
+    }
+
+    /** Show the pages as wide as the window is, less a little room at their sides. */
+    fitWidth() {
+        const room = this.host.clientWidth - 2 * this.gap;
+        this.setZoom((room / this.pageWidth) * this.zoom);
     }
 
     /** Run a command of a plugin by its name. */
@@ -937,7 +966,9 @@ export class EditorView {
         const { caret } = this.state;
         const under = this.under;
         const lined = under && caret && under.page === page && caret.page === page && under.y === caret.y && under.x !== caret.x;
-        const stamp = `${width}x${height} ${digest} ${signature(marks)} ${this.focused} ${this.othersStamp} ${this.backdrop} ${paper?.ready} ${lined ? `${under.x}-${caret.x}` : ''}`;
+        // Words that say what to write, in grey, while the document has nothing in it.
+        const hint = page === 0 && this.placeholder && caret?.page === 0 && this.engine.is_empty() ? this.placeholder : '';
+        const stamp = `${width}x${height} ${digest} ${signature(marks)} ${this.focused} ${this.othersStamp} ${this.backdrop} ${paper?.ready} ${lined ? `${under.x}-${caret.x}` : ''} ${hint}`;
         if (entry.drawn === stamp) {
             return;
         }
@@ -965,6 +996,17 @@ export class EditorView {
         this.paint(main, behind, k);
         this.paint(main, items, k);
         this.nameOthers(main, page, k, ratio);
+        if (hint) {
+            main.setTransform(1, 0, 0, 1, 0, 0);
+            main.fillStyle = '#adb5bd';
+            main.font = `${caret.height * k * 0.72}px system-ui, sans-serif`;
+            main.textBaseline = 'alphabetic';
+            // From the caret on: to the left of it on a sheet that starts at the right.
+            const fromRight = caret.x * k > width / 2;
+            main.textAlign = fromRight ? 'right' : 'left';
+            main.direction = fromRight ? 'rtl' : 'ltr';
+            main.fillText(hint, caret.x * k, (caret.y + caret.height * 0.78) * k);
+        }
         if (lined) {
             const thick = Math.max(1, Math.round(ratio));
             main.setTransform(1, 0, 0, 1, 0, 0);

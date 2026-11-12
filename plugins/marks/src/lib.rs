@@ -233,6 +233,42 @@ impl Plugin for Marks {
         r.prop(spec(COLOR, ValueType::Int))?;
         r.prop(spec(HIGHLIGHT, ValueType::Int))?;
         r.prop(spec(LINK, ValueType::Str))?;
+        // An address typed out, then a space: the address leads where it says. The space after it
+        // does not; one step back takes both.
+        r.before(&Name::new("insert-text"), |tx, args| {
+            let spaced = matches!(args.get("text"), Some(AttrValue::Str(text)) if &**text == " ");
+            let Some((node, from, to)) = tx.span().filter(|_| spaced && args.get("replace").is_none()) else {
+                return Ok(Applied::NotApplicable);
+            };
+            let text = tx.doc().text(node).unwrap_or_default();
+            // The word that ends at the caret, counted in UTF-16 units as places in text are.
+            let mut units = 0_u64;
+            let mut word = (0_u64, String::new());
+            for c in text.chars() {
+                if units >= from {
+                    break;
+                }
+                units = units.saturating_add(u64::try_from(c.len_utf16()).unwrap_or(1));
+                if c.is_whitespace() || c == '\u{FFFC}' {
+                    word = (units, String::new());
+                } else {
+                    word.1.push(c);
+                }
+            }
+            let (start, address) = word;
+            let web = ["http://", "https://"].iter().any(|head| address.starts_with(head));
+            let value = AttrValue::Str(Arc::from(address.as_str()));
+            let linked =
+                tx.doc().inherited_at(node, from).is_some_and(|props| props.get(key(LINK)).is_some());
+            if from != to || !web || linked || !is_address(&value) {
+                return Ok(Applied::NotApplicable);
+            }
+            tx.set_props(node, start, from, vec![(key(LINK), Some(value))])?;
+            let after = tx.doc().inherited_at(node, from).unwrap_or_default().with(&[(key(LINK), None)]);
+            tx.insert_text(node, from, " ", ed_api::model::TextProps::Set(after.with(tx.carried())))?;
+            tx.place_caret(node, from.saturating_add(1))?;
+            Ok(Applied::Yes)
+        });
         r.command(&Name::new(SET_HIGHLIGHT), |tx, args| give(tx, args, HIGHLIGHT, is_color))?;
         r.command(&Name::new(SET_LINK), |tx, args| give(tx, args, LINK, is_address))?;
         // Where text leads, for a file that keeps its links.

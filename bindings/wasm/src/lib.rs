@@ -828,6 +828,22 @@ impl Session {
         self.view.picked_text()
     }
 
+    /// Whether the document has nothing in it: one block of text, and that empty. Where a page
+    /// shows words that say what to write.
+    pub fn is_empty(&self) -> bool {
+        let doc = self.view.editor().view();
+        let texts = ed_api::text_nodes(doc);
+        texts.len() == 1 && texts.first().is_some_and(|only| doc.text_len(*only) == Some(0))
+    }
+
+    /// Whether a command, asked for as a question is, would do something if it were run now: what
+    /// a toolbar greys its button by. Nothing is changed.
+    pub fn can(&self, request: &[u8]) -> bool {
+        let mut input = In(request);
+        let asked = input.str().map(Name::new).zip(args(&mut input));
+        asked.is_some_and(|(name, args)| self.view.editor().can(&name, &args))
+    }
+
     /// The text of the caret's block from the block's start to the caret, where nothing is picked:
     /// what a page reads to know that a sign was typed at the start of a line — a `/` that opens a
     /// menu. Nothing where text is picked or there is no caret.
@@ -995,6 +1011,14 @@ macro_rules! export {
 
             pub fn before_caret(&self) -> String {
                 self.0.before_caret()
+            }
+
+            pub fn can(&self, request: &[u8]) -> bool {
+                self.0.can(request)
+            }
+
+            pub fn is_empty(&self) -> bool {
+                self.0.is_empty()
             }
 
             pub fn ask(&self, request: &[u8]) -> Vec<u8> {

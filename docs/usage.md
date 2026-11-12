@@ -140,6 +140,18 @@ makes the caret's block a title of that level and Ctrl/⌘+Alt+0 a paragraph; Ct
 numbered list, +8 a list of dots; Ctrl/⌘+Shift+L, E, R, J put the lines at the start, the middle,
 the end, or from edge to edge; Ctrl/⌘+K makes or changes a link; Alt+Shift+↑/↓ moves the block.
 
+## A toolbar's state, a page to read only, a hint
+
+- `view.can(name, args)` says whether a command would do anything now — where the caret is, and
+  for this user: grey your button where it is `false`.
+- `view.setEditable(false)` shows the document to be read only, whatever seat the user holds;
+  `true` gives them their seat back.
+- `view.fitWidth()` shows the pages as wide as the window; `setZoom`, the wheel and the keys
+  change it from there.
+- `mount(host, { placeholder: 'اكتب نص العقد هنا' })` shows those words in grey while the
+  document has nothing in it.
+- An address typed out — `https://…` — and a space after it make the address a link.
+
 ## A menu of your own at the caret
 
 After a change, `view.before()` is the text of the caret's block up to the caret (empty where text

@@ -37,6 +37,8 @@ const NARROW = 640;
  * `words`: the words on the menu a finger gets beside what it picked — `{ copy, cut, paste, all }` —
  * and in the box that asks for a link's address — `{ link, ok, remove }`; English where not said.
  *
+ * `placeholder`: words shown in grey on the first page while the document has nothing in it.
+ *
  * `onSeat`: called with the seat the user holds from then on, when the application gives them
  * another while they are in the room.
  *
@@ -65,7 +67,7 @@ export async function mount(host, options = {}) {
     for (const family of new Set(fonts.map((font) => font.family))) {
         engine.fall_back_to(family);
     }
-    const view = new EditorView(host, engine, options);
+    const view = new EditorView(host, engine, { ...options, seat: room ? room.seat : (options.seat ?? '') });
     // On a narrow window — a telephone — the document is shown to be read, not as it is printed,
     // where the application asks for that; `view.setReading(false)` shows the printed pages.
     if (options.reading === true || (options.reading === 'auto' && host.clientWidth < NARROW)) {
@@ -82,6 +84,12 @@ export async function mount(host, options = {}) {
         }
         // Given another seat while here, the user suggests or not as that seat does.
         room.link.onSeat = (seat) => {
+            // The seat to go back to when the page lets the user write again; a page that shows
+            // the document to be read only stays so.
+            view.seat = seat;
+            if (!view.editable) {
+                engine.reseat('reader');
+            }
             view.suggest(seat === 'suggester', options.who ?? '');
             options.onSeat?.(seat);
         };
