@@ -21,7 +21,7 @@ MUTANTS = [
  ('what stood after the caret goes before the table', P, "                let tail =\n                    if at < tx.doc().text_len(node).unwrap_or(0) { Some(tx.split(node, at)?) } else { None };", "                let tail: Option<NodeId> = None;"),
  ('a picture brought is its address as words', P, "        return Ok(Run { text: Arc::from(image::OBJECT.to_string()), looks });", "        return Ok(Run { text: Arc::from(image::OBJECT.to_string()), looks: Vec::new() });"),
  ('a picture is brought whatever it says', 'plugins/image/src/lib.rs', "    if !is_source(src) || !side(width) || !side(height) {\n        return None;\n    }\n", ''),
- ('a picture is copied as nothing', H, "                Shown::Picture(src) => {\n                    let _ = write!(", "                Shown::Picture(src) if src.is_empty() => {\n                    let _ = write!("),
+ ('a picture is copied as nothing', H, '                Shown::Picture(src) if src.starts_with("fill:") => {}', '                Shown::Picture(src) if !src.is_empty() => {}'),
  ('every cell is written into the first', P, "                    tx.place_caret(*cell, 0)?;\n                    put(tx, inside)?;", "                    put(tx, inside)?;"),
  ('after a table the block that was there is written into', P, "                strange = tail.is_none();", "                strange = false;"),
  ('tables go as deep as one likes', P, "            if depth >= DEEPEST {\n                return Err(bad(&format!(\"{under}kind\")));\n            }\n", ''),
