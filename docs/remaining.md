@@ -20,8 +20,6 @@ version shown on the pages, the Word file, handles for a finger — are built (A
   single cell, a table wider than the page.
 - Pictures: text flowing round one, moved by the mouse when it floats, a text read out in its
   place, cropping.
-- Touch: the window scrolling while a handle is held at its edge, a menu beside what is picked
-  (copy, cut, paste).
 - Lists: numbered titles, an outline of titles beside the pages (the PDF has one).
 - Text: lengthened joins (kashida) in justified Arabic, tab stops, hyphenation.
 - Links: a way to make and change one from the editor's page (the command exists).

@@ -31,6 +31,9 @@ const NARROW = 640;
  * window — instead of as it is printed; `'auto'` to do so in a window narrower than 640 pixels.
  * `view.setReading(true | false)` changes it at any time; `view.reading` says which it is.
  *
+ * `words`: the words on the menu a finger gets beside what it picked — `{ copy, cut, paste, all }`,
+ * English where not said.
+ *
  * `names`: a function from who the application says someone is to the name shown over their caret.
  * `cover`, `backdrop`, `zoom`, `resolve`, `sheet`: as the view takes them.
  *

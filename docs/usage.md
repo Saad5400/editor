@@ -125,6 +125,15 @@ passes), and anything it wants to say *about* a document without it being part o
 give blocks names (`set-ref`), ask where they stand (`ask('blocks')`), and lay your own colours
 over text (`view.mark(group, [{ ref, from, to, color }])`).
 
+## On a telephone
+
+A finger held in place picks the word under it, with a handle at each end to draw elsewhere; a handle
+held at the window's upper or lower edge scrolls it. Beside what is picked stands a small menu: copy,
+cut, paste, pick everything. Its words are English unless `mount` is given others:
+`words: { copy: 'نسخ', cut: 'قص', paste: 'لصق', all: 'تحديد الكل' }`. Paste reads the clipboard, which a
+browser allows only on a secure page and may ask the user about. `reading: 'auto'` shows the document
+in a narrow window as text to read rather than as sheets ([ADR 0042](adr/0042-reading-layout.md)).
+
 ## Pictures
 
 A picture's file that the user pastes or drops on a page is put in where the caret is; for a button,

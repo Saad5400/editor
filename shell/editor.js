@@ -30,6 +30,10 @@ const STYLE = `
   background: radial-gradient(circle, #868e96 1.2px, transparent 1.6px) 0 0 / 7px 6px; opacity: 0.55; touch-action: none; }
 .ed-grip:hover { opacity: 1; background-color: rgb(0 0 0 / 0.06); }
 .ed-drop { position: absolute; height: 2px; background: #1c7ed6; pointer-events: none; z-index: 2; }
+.ed-menu { position: absolute; z-index: 4; display: flex; gap: 2px; padding: 3px; border-radius: 8px; background: #212529;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.3); touch-action: none; white-space: nowrap; }
+.ed-menu button { border: 0; border-radius: 6px; padding: 8px 12px; background: transparent; color: #fff; font: inherit; font-size: 14px; }
+.ed-menu button:active { background: rgb(255 255 255 / 0.2); }
 .ed-ghost { position: absolute; border: 1px dashed #1c7ed6; background: rgb(28 126 214 / 0.08); pointer-events: none; box-sizing: border-box; }
 .ed-front.ed-blink { animation: ed-blink 1.06s steps(1) infinite; }
 @keyframes ed-blink { 50% { visibility: hidden; } }
@@ -67,6 +71,9 @@ export class EditorView {
         // Where the application keeps a picture the user brings: handed the file, it answers the
         // address the document is to name it by. Without it a small picture is kept in the document.
         this.upload = options.upload ?? null;
+        // The words on the menu a finger gets beside what it picked.
+        this.words = { copy: 'Copy', cut: 'Cut', paste: 'Paste', all: 'Select all', ...options.words };
+        this.menu = null;
         this.scale = (96 / 72) * (options.zoom ?? 1);
         // The sheet the pages are printed on where the document asks for none, and whether the
         // document is shown to be read on a small screen instead: one column as wide as the window.
@@ -699,6 +706,7 @@ export class EditorView {
                 handle.remove();
             }
             this.handles = [];
+            this.menu?.remove();
             return;
         }
         const doc = this.host.ownerDocument;
@@ -729,6 +737,55 @@ export class EditorView {
             handle.style.left = `${end.x * k}px`;
             handle.style.top = `${this.top(end.page) + (end.y + end.height) * k}px`;
         });
+        this.placeMenu(found);
+    }
+
+    /**
+     * Beside what a finger picked stands a small menu, above its first line: copy, cut, paste, and
+     * pick everything. A finger has no keys for these. Its words are the application's to say
+     * (`options.words`); the clipboard is the browser's, which may ask the user before it is read.
+     */
+    placeMenu(found) {
+        if (!this.menu) {
+            const doc = this.host.ownerDocument;
+            this.menu = doc.createElement('div');
+            this.menu.className = 'ed-menu';
+            const does = {
+                copy: () => navigator.clipboard.writeText(this.engine.picked_text()),
+                cut: async () => {
+                    await navigator.clipboard.writeText(this.engine.picked_text());
+                    this.send(new Request().run('delete-backward'), true);
+                },
+                paste: async () => this.insert(await navigator.clipboard.readText()),
+                all: () => this.send(new Request().press(MOTION.docStart, false).press(MOTION.docEnd, true)),
+            };
+            for (const [name, run] of Object.entries(does)) {
+                const button = doc.createElement('button');
+                button.type = 'button';
+                button.dataset.does = name;
+                button.textContent = this.words[name];
+                // The finger's press must not put the caret elsewhere or take the keyboard away.
+                button.addEventListener('pointerdown', (event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                });
+                // It does its work as the finger lifts: a browser tells no click of a press so kept.
+                button.addEventListener('pointerup', (event) => {
+                    event.stopPropagation();
+                    Promise.resolve(run()).catch(() => {});
+                });
+                this.menu.append(button);
+            }
+        }
+        const k = this.scale / AU;
+        const upper = found[0].page < found[1].page || (found[0].page === found[1].page && found[0].y <= found[1].y) ? found[0] : found[1];
+        // Put again where it already stands, it would lose the press a finger has begun on it.
+        if (this.menu.parentNode !== this.pages) {
+            this.pages.append(this.menu);
+        }
+        const left = Math.min(Math.max(upper.x * k - this.menu.offsetWidth / 2, 4), this.pageWidth - this.menu.offsetWidth - 4);
+        this.menu.style.left = `${left}px`;
+        this.menu.style.top = `${Math.max(this.top(upper.page) + upper.y * k - this.menu.offsetHeight - 8, 0)}px`;
     }
 
     /** A finger takes hold of a handle: the end it stands at is the one that moves from now on. */
@@ -757,9 +814,44 @@ export class EditorView {
             return;
         }
         event.preventDefault();
-        const aimed = { clientX: event.clientX - this.handle.dx, clientY: event.clientY - this.handle.dy };
-        const { page, x, y } = this.place(aimed);
+        this.handle.at = { clientX: event.clientX - this.handle.dx, clientY: event.clientY - this.handle.dy };
+        this.handle.finger = event.clientY;
+        this.aimHandle();
+        this.creep();
+    }
+
+    aimHandle() {
+        const { page, x, y } = this.place(this.handle.at);
         this.send(new Request().click(page, x, y, true));
+    }
+
+    /**
+     * A handle held near the window's upper or lower edge: the window scrolls under the finger for as
+     * long as it is held there, and the end follows, so more can be picked than the window shows.
+     */
+    creep() {
+        if (this.creeping) {
+            return;
+        }
+        const step = () => {
+            this.creeping = 0;
+            if (!this.handle?.at) {
+                return;
+            }
+            const box = this.host.getBoundingClientRect();
+            const near = 48;
+            const way = this.handle.finger > box.bottom - near ? 1 : this.handle.finger < box.top + near ? -1 : 0;
+            if (way === 0) {
+                return;
+            }
+            const before = this.host.scrollTop;
+            this.host.scrollTop = before + way * 10;
+            if (this.host.scrollTop !== before) {
+                this.aimHandle();
+            }
+            this.creeping = requestAnimationFrame(step);
+        };
+        this.creeping = requestAnimationFrame(step);
     }
 
     entry(page) {
