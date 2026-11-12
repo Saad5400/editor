@@ -2689,3 +2689,42 @@ fn words_are_looked_for_and_a_place_found_is_picked_and_stays_on_its_words() {
     assert_eq!(find(&mut session, "", 0), 0);
     assert_eq!(session.find(&[1, 2, 3]), 0, "a request that cannot be read");
 }
+
+#[test]
+fn a_line_is_drawn_under_stretches_of_text_and_no_colour_over_them() {
+    let mut session = open(7);
+    send(
+        &mut session,
+        Request::default()
+            .typed("one agrement here")
+            .run(editing::SPLIT_BLOCK, &[])
+            .typed("second bindng")
+            .layout(4),
+    );
+    let red = 0xE031_31FF_u32;
+    let under = |session: &mut Session, stretches: &[(u32, u32, u32)]| {
+        let mut request = Request::default().bytes(b"spelt").word(red).word(stretches.len() as u32);
+        for (block, from, to) in stretches {
+            request = request.word(*block).word(*from).word(*to);
+        }
+        session.underline(&request.0)
+    };
+    let own = |fills: &Fills| -> Vec<[i32; 4]> {
+        fills.iter().filter(|(color, _)| color.0 >> 8 == red >> 8).map(|(_, rect)| *rect).collect()
+    };
+    // Two words, each in its block; a block that is not there and a stretch of nothing are left out.
+    assert_eq!(under(&mut session, &[(0, 4, 12), (1, 7, 13), (9, 0, 3), (0, 5, 5)]), 2);
+    let (behind, front) = marks(&session);
+    assert!(own(&behind).is_empty(), "no colour is laid over the words: {behind:?}");
+    let lines = own(&front);
+    assert_eq!(lines.len(), 2, "{front:?}");
+    assert!(lines.iter().all(|[_, _, wide, tall]| *tall <= 64 && *wide > 64 * 20), "{lines:?}");
+    assert!(lines[1][1] > lines[0][1], "each under its own line of text");
+    // Text written before a word leaves the line under the word; the group shown anew replaces it.
+    send(&mut session, Request::default().press(DOC_START, false).typed("And "));
+    let moved = own(&marks(&session).1);
+    assert!(moved[0][0] > lines[0][0] && moved[0][2] == lines[0][2], "{moved:?} {lines:?}");
+    assert_eq!(under(&mut session, &[]), 0);
+    assert!(own(&marks(&session).1).is_empty());
+    assert_eq!(session.underline(&[1, 2, 3]), 0, "a request that cannot be read");
+}
