@@ -361,7 +361,9 @@ impl Walk<'_> {
         if let Some(grid) = self.registry.said().grids.get(&node.kind()) {
             let mut inside = |cell: &Arc<Node>, room: Au| self.children(cell, room);
             if let Some(grid) = grid(node, room, &mut inside) {
-                let grid = Grid { rtl: self.rtl, ..grid };
+                // A table that starts at the other side than its page starts at the left on a page
+                // that starts at the right, and the other way round.
+                let grid = Grid { rtl: self.rtl != grid.rtl, ..grid };
                 // Read in part, a grid is the cells that are read.
                 if self.only.is_some() {
                     found.extend(part(grid));

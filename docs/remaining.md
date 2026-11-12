@@ -16,10 +16,9 @@ version shown on the pages, the Word file, handles for a finger — are built (A
   a level, a list, and say where lines stand): signs changed as they are typed.
 - Picking: from outside a table into it as whole cells (ADR 0043 picks cells from corner to
   corner, and `pick-column` a column).
-- Tables: a table that starts at the other side than its page (the old documents' four such are
-  told when they come over), lines and padding of a single cell, a table wider than the page, a
-  column of titles
-  (rows and columns are made once more and moved a place; rows at the head are titles).
+- Tables: lines and padding of a single cell, a table wider than the page, a column of titles
+  (rows and columns are made once more and moved a place; rows at the head are titles; a table
+  may start at the other side than its page: `set-table-side`).
 - Pictures: text flowing round one, cropping; its
   words (`alt`) are kept in the Word file and not yet in the PDF, which has no tags.
 - Titles: numbers in other shapes than `1.1.` (titles that say so are numbered by their levels;

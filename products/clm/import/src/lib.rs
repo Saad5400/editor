@@ -1291,9 +1291,7 @@ impl Writer {
         }
         // A table's first column is at the side its page starts at; the old one may have said the other.
         let said = node.get("attrs").and_then(|attrs| attrs.get("dir")).and_then(Value::as_str);
-        if matches!((said, self.rtl), (Some("ltr"), true) | (Some("rtl"), false)) {
-            self.left_out("the side of a table (it starts at the other side than its page)");
-        }
+        let other = matches!((said, self.rtl), (Some("ltr"), true) | (Some("rtl"), false));
         let grid = self.fresh(1)?;
         let pos = place.after.map_or(NodePos::FirstIn(place.holder), NodePos::After);
         let shape = Shape::Grid {
@@ -1307,6 +1305,9 @@ impl Writer {
         self.set(grid, table::SPACE_BEFORE, AttrValue::Int(units(above)))?;
         self.set(grid, table::SPACE_AFTER, AttrValue::Int(0))?;
         self.set(grid, table::PAD_DOWN, AttrValue::Int(units(11.0)))?;
+        if other {
+            self.set(grid, table::SIDE, word(table::OTHER))?;
+        }
         // And it never ended a page inside a row.
         self.set(grid, table::ROWS_WHOLE, AttrValue::Bool(true))?;
         let mut lines: [Vec<ElemId>; 2] = [Vec::new(), Vec::new()];

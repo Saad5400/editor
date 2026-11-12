@@ -7632,6 +7632,81 @@ fn a_field_of_choices_is_filled_only_with_what_may_be_chosen() {
 }
 
 #[test]
+fn a_table_may_start_at_the_other_side_than_its_page() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["before"]);
+    world.table(0, 2, 3);
+    world.name_cells();
+    // The first column is forty points wide, the two after it share the rest; the last two cells
+    // of the second row are one.
+    world.caret(1, 0);
+    world.run(table::SET_COLUMN_WIDTH, &Args::new().with("width", int(i64::from(pt(40).0))));
+    world.across((5, 0), (6, 0));
+    world.run(table::MERGE_CELLS, &Args::new());
+    world.caret(1, 0);
+    let geometry = world.pages.geometry();
+    let seen = |world: &mut World| {
+        let pages = world.settle();
+        let cells: Vec<(String, Au, Au)> = pieces(&pages[0], &geometry)
+            .iter()
+            .skip(1)
+            .take(5)
+            .map(|piece| (world.doc().text(piece.node).unwrap(), piece.x, piece.fragment.size.inline))
+            .collect();
+        let (across, down) = ruled_both(&paint(&pages[0], &geometry));
+        let mut lines: Vec<(Au, Au)> = across.iter().map(|rule| (rule.x, rule.width)).collect();
+        lines.extend(down.iter().map(|rule| (rule.x, rule.height)));
+        lines.sort_unstable();
+        (cells, lines)
+    };
+    let (plain, lines) = seen(&mut world);
+    let names: Vec<&str> = plain.iter().map(|cell| cell.0.as_str()).collect();
+    assert_eq!(names, ["c1", "c2", "c3", "c4", "c5"]);
+    assert!(plain[0].1 < plain[1].1 && plain[1].1 < plain[2].1);
+    let other = Args::new().with("value", word(table::OTHER));
+    world.run(table::SET_TABLE_SIDE, &other);
+    let (turned, turned_lines) = seen(&mut world);
+    // Each cell is as wide as it was and stands as far from the right edge as it stood from the left.
+    let edges = (pt(10), pt(250));
+    for (was, now) in plain.iter().zip(&turned) {
+        assert_eq!((was.0.as_str(), was.2), (now.0.as_str(), now.2));
+        assert_eq!(now.1.plus(now.2).minus(edges.0), edges.1.minus(was.1), "{was:?} {now:?}");
+    }
+    assert!(turned[0].1 > turned[1].1 && turned[1].1 > turned[2].1, "{turned:?}");
+    // The lines are those of the table seen in a mirror.
+    let mirrored = |lines: &[(Au, Au)]| {
+        let mut found: Vec<Au> = lines.iter().map(|line| line.0).collect();
+        found.dedup();
+        found.len()
+    };
+    assert_eq!((lines.len(), mirrored(&lines)), (turned_lines.len(), mirrored(&turned_lines)));
+    assert_ne!(lines, turned_lines);
+    // With lines only between its columns, the two at its sides are still the ones left out.
+    world.run(table::SET_TABLE_LINES, &Args::new().with("value", word(table::LINES_BETWEEN)));
+    let pages = world.settle();
+    let (_, down) = ruled_both(&paint(&pages[0], &geometry));
+    assert!(
+        !down.is_empty() && down.iter().all(|rule| rule.x > edges.0 && rule.x < edges.1.minus(pt(2))),
+        "{down:?}"
+    );
+    world.run(table::SET_TABLE_LINES, &Args::new());
+    // The files are told, and whoever asks about its cells.
+    let prose = world.registry.prose(world.doc(), geometry).body;
+    let Some(ed_api::inline::Piece::Grid(grid)) = prose.get(1) else { panic!("a table") };
+    assert!(grid.rtl, "on a page that starts at the left it starts at the right");
+    let told = world.registry.ask(&Name::new(table::CELLS), world.doc(), &Args::new()).unwrap();
+    assert!(told.iter().all(|cell| cell.said.get("side") == Some(&word(table::OTHER))));
+    // Said again it is nothing to do; taken back the table is as it was; another word is refused.
+    assert_eq!(world.try_run(table::SET_TABLE_SIDE, &other), Ok(Ran::NotApplicable));
+    world.run(table::SET_TABLE_SIDE, &Args::new());
+    assert_eq!(seen(&mut world), (plain, lines));
+    let bad = Args::new().with("value", word("left"));
+    assert_eq!(world.try_run(table::SET_TABLE_SIDE, &bad), Err(CommandError::BadArg(Arc::from("value"))));
+    world.caret(0, 0);
+    assert_eq!(world.try_run(table::SET_TABLE_SIDE, &other), Ok(Ran::NotApplicable));
+}
+
+#[test]
 fn a_table_that_says_so_keeps_each_row_on_one_page() {
     // Four rows of some lines each after a line of text: on some sheet a row goes on over two pages.
     let made = |height: i32, lines: usize| {

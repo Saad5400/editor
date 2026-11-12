@@ -41,6 +41,9 @@ Status: accepted, 2026-11-12. Source: measuring. The old editor's page of a cont
      what was written in by hand one more choice; several chosen with `|` between), and what a
      clause is for as one line of words (`clause-explanation`; with its looks it stays in
      `clause-data`);
+   - a table that started at the other side than its page (`dir` on the table against the
+     document's) as one that does (`table-side`: `other`; `set-table-side`): its first column
+     at the far side, its cells as wide as they were; Word is told the same;
    - a table's rows each on one page (`table-rows-whole`, `set-rows-whole`): a row that does
      not fit what is left of a page starts the next, where a page can hold it; Word is told
      the same (`cantSplit`), and a Word file whose every row says so is read so;

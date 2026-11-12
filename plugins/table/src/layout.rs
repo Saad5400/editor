@@ -33,12 +33,24 @@ struct Rows {
     pad: Au,
     /// A row stays on one page where a page can hold it.
     whole: bool,
+    /// Its first column stands at the other side than its page's text starts at.
+    flipped: bool,
 }
 
 impl Rows {
     /// From the table's edge to where column `c` starts; for the count of columns, the table's width.
     fn offset(&self, c: usize) -> Au {
         self.widths.iter().take(c).fold(Au::ZERO, |all, width| all.plus(*width))
+    }
+
+    /// From the table's edge to where a cell stands that starts at column `c` and lies over `span`
+    /// columns: counted from the other edge in a table that starts at the other side.
+    fn start(&self, c: usize, span: usize) -> Au {
+        if self.flipped {
+            self.offset(self.widths.len()).minus(self.offset(c.saturating_add(span)))
+        } else {
+            self.offset(c)
+        }
     }
 
     /// The width of a cell that starts at column `c` and lies over `span` columns.
@@ -88,9 +100,11 @@ impl Rows {
     /// Where the upright lines of a row stand: where each cell that is in the row starts, and at the
     /// table's end.
     fn edges(&self, r: usize) -> Vec<Au> {
-        let starts = |c: &usize| self.slot(r, *c).is_some_and(|slot| slot.col == *c);
-        let mut edges: Vec<Au> = (0..self.widths.len()).filter(starts).map(|c| self.offset(c)).collect();
+        let starts = |c: usize| self.slot(r, c).filter(|slot| slot.col == c);
+        let mut edges: Vec<Au> =
+            (0..self.widths.len()).filter_map(starts).map(|slot| self.start(slot.col, slot.cols)).collect();
         edges.push(self.offset(self.widths.len()));
+        edges.sort_unstable();
         edges
     }
 
@@ -102,13 +116,19 @@ impl Rows {
             if self.slot(r, c).is_none_or(|slot| slot.row != r) {
                 continue;
             }
-            let (from, to) = (self.offset(c), self.offset(c.saturating_add(1)));
-            match stretches.last_mut() {
+            let from = self.start(c, 1);
+            stretches.push((from, from.plus(self.across(c, 1))));
+        }
+        // Side by side they are one stretch, from whichever side the columns are counted.
+        stretches.sort_unstable();
+        let mut joined: Vec<(Au, Au)> = Vec::new();
+        for (from, to) in stretches {
+            match joined.last_mut() {
                 Some(last) if last.1 == from => last.1 = to,
-                _ => stretches.push((from, to)),
+                _ => joined.push((from, to)),
             }
         }
-        stretches
+        joined
     }
 }
 
@@ -305,7 +325,7 @@ impl Piece<'_> {
             Upright::Middle => Au(free.0.div_euclid(2)),
             Upright::Bottom => free,
         };
-        let x = table.offset(slot.col);
+        let x = table.start(slot.col, slot.cols);
         self.shade(cell, x, space.inline, room);
         self.placed.push(Placed { inline: x, block: self.block.plus(table.pad).plus(drop), fragment });
     }
@@ -404,6 +424,7 @@ impl BlockLayout for TableLayout {
             shape: shape(node, &rows, &cols),
             pad: crate::pad_of(node),
             whole: crate::whole_of(node),
+            flipped: crate::flipped(node),
         };
         let Body::Grid(grid) = node.body() else {
             return Arc::new(table);
@@ -517,9 +538,9 @@ impl BlockLayout for TableLayout {
                 match cx.place(cell, &within, token) {
                     Outcome::Placed { fragment, rest } => {
                         any = true;
-                        shaded.push((cell, table.offset(c), within.inline));
+                        shaded.push((cell, table.start(c, slot.cols), within.inline));
                         tallest = tallest.max(fragment.size.block);
-                        piece.placed.push(Placed { inline: table.offset(c), block: top, fragment });
+                        piece.placed.push(Placed { inline: table.start(c, slot.cols), block: top, fragment });
                         next.push(rest.map_or(Part::Done, |rest| {
                             appeal = appeal.min(rest.appeal);
                             Part::At(rest.token)

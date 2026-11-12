@@ -1246,20 +1246,29 @@ fn the_side_the_pages_start_at_is_what_the_document_says_or_shows() {
         let json = format!(r#"{{"type":"doc"{attrs},"content":[{}]}}"#, blocks.join(","));
         let (doc, report) = made(&json);
         let rtl = attr(&doc, doc.root().id(), document::PAGE_DIRECTION) == word("rtl");
-        (rtl, report.left_out.into_keys().collect::<Vec<_>>())
+        assert!(report.left_out.is_empty(), "{:?}", report.left_out);
+        // The tables that say they start at the other side than the page, by their place among the blocks.
+        let ed_api::model::Body::Blocks(children) = doc.root().body() else { panic!("blocks") };
+        let others: Vec<usize> = children
+            .iter()
+            .map(ed_api::model::Child::node)
+            .enumerate()
+            .filter(|(_, child)| attr(&doc, child.id(), table::SIDE) == word(table::OTHER))
+            .map(|(at, _)| at)
+            .collect();
+        (rtl, others)
     };
-    let other = "the side of a table (it starts at the other side than its page)".to_owned();
     let (rtl, ltr, none) = (table(r#""rtl""#), table(r#""ltr""#), table("null"));
-    // What the document says stands, whatever is in it; a table that says the other side is told.
+    // What the document says stands, whatever is in it; a table that says the other side starts there.
     assert_eq!(side(r#","attrs":{"dir":"rtl"}"#, &[words("plain")]), (true, vec![]));
-    assert_eq!(side(r#","attrs":{"dir":"ltr"}"#, &[words("عقد"), rtl.clone()]), (false, vec![other.clone()]));
-    assert_eq!(side(r#","attrs":{"dir":"rtl"}"#, &[ltr.clone(), rtl.clone()]), (true, vec![other.clone()]));
+    assert_eq!(side(r#","attrs":{"dir":"ltr"}"#, &[words("عقد"), rtl.clone()]), (false, vec![1]));
+    assert_eq!(side(r#","attrs":{"dir":"rtl"}"#, &[ltr.clone(), rtl.clone()]), (true, vec![0]));
     // A document that says nothing starts where its tables say, where they agree.
     assert_eq!(side("", &[words("plain"), rtl.clone(), none.clone()]), (true, vec![]));
     assert_eq!(side(r#","attrs":{}"#, &[words("عقد"), ltr.clone()]), (false, vec![]));
     // Where they do not, or say nothing, where its first letter reads from.
-    assert_eq!(side("", &[words("12 عقد"), rtl.clone(), ltr.clone()]), (true, vec![other.clone()]));
-    assert_eq!(side("", &[words("deal"), rtl, ltr]), (false, vec![other]));
+    assert_eq!(side("", &[words("12 عقد"), rtl.clone(), ltr.clone()]), (true, vec![2]));
+    assert_eq!(side("", &[words("deal"), rtl, ltr]), (false, vec![1]));
     assert_eq!(side("", &[none.clone(), words("عقد")]), (false, vec![]), "the first letter is the cell's");
     assert_eq!(side("", &[words("عقد"), none]), (true, vec![]));
     assert_eq!(side("", &[words("12 ...")]), (false, vec![]));

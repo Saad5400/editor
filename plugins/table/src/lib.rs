@@ -77,6 +77,12 @@ pub const SET_TABLE_ROOM: &str = "set-table-room";
 pub const ROWS_WHOLE: &str = "table-rows-whole";
 /// Say whether the rows of the caret's table stay whole: `value`, true or false.
 pub const SET_ROWS_WHOLE: &str = "set-rows-whole";
+/// On a table: `other` where its first column stands at the other side than the text of its page
+/// starts at — a table read from the left in a document read from the right, or the other way.
+pub const SIDE: &str = "table-side";
+pub const OTHER: &str = "other";
+/// Say which side the caret's table starts at: `value` `other`, or nothing for its page's own.
+pub const SET_TABLE_SIDE: &str = "set-table-side";
 /// None of them is more than this.
 const MOST_ROOM: i64 = 200 * 64;
 
@@ -91,6 +97,24 @@ pub(crate) fn length_of(node: &Node, name: &str) -> Option<Au> {
 /// The room above and below what a cell of this table holds.
 pub(crate) fn pad_of(node: &Node) -> Au {
     length_of(node, PAD_DOWN).unwrap_or(layout::PAD_V)
+}
+
+/// Whether a table's first column stands at the other side than its page's text starts at.
+pub(crate) fn flipped(node: &Node) -> bool {
+    matches!(node.attr(key(SIDE)), Some(AttrValue::Str(side)) if &**side == OTHER)
+}
+
+fn set_side(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let value = match args.get("value") {
+        None | Some(AttrValue::Null) => None,
+        Some(AttrValue::Str(side)) if &**side == OTHER => Some(AttrValue::Str(Arc::clone(side))),
+        Some(_) => return Err(CommandError::BadArg(Arc::from("value"))),
+    };
+    let Some(at) = here(tx).filter(|at| flipped(&at.table) != value.is_some()) else {
+        return Ok(Applied::NotApplicable);
+    };
+    tx.set_attr(at.table.id(), key(SIDE), value)?;
+    Ok(Applied::Yes)
 }
 
 /// Whether a table says its rows stay on one page.
@@ -126,6 +150,8 @@ fn room(r: &mut Registrar<'_>, table: &Name) -> Result<(), RegisterError> {
         on: Scope::Only(vec![table.clone()]),
     })?;
     r.command(&Name::new(SET_ROWS_WHOLE), set_whole)?;
+    r.attr(AttrSpec { name: Name::new(SIDE), value: ValueType::Str, on: Scope::Only(vec![table.clone()]) })?;
+    r.command(&Name::new(SET_TABLE_SIDE), set_side)?;
     r.command(&Name::new(SET_TABLE_ROOM), set_room)
 }
 
@@ -417,7 +443,7 @@ fn prose(
         asked: asked(node, &rows, &cols).into_iter().map(|width| width.map(Au)).collect(),
         rows: found,
         lines,
-        rtl: false,
+        rtl: flipped(node),
         header: header_of(node),
         pad: PAD,
         pad_down: pad_of(node),
@@ -520,6 +546,9 @@ fn told(doc: &Document, _: &Args) -> Vec<Told> {
         }
         if whole_of(&at.table) {
             said = said.with("whole", AttrValue::Bool(true));
+        }
+        if flipped(&at.table) {
+            said = said.with("side", AttrValue::Str(Arc::from(OTHER)));
         }
         found.push(Told { said, at: None, of: Some(cell.id()) });
     }
