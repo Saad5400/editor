@@ -130,7 +130,7 @@ fn main() {
             bottom: inch,
             start: inch,
             end: inch,
-            rtl: true,
+            rtl: false,
         };
         // Every letter of the old document is in the new one.
         let old = serde_json::from_str::<serde_json::Value>(line).map_or(0, |old| letters(&old));

@@ -62,6 +62,9 @@ struct Writer {
     clauses: BTreeSet<String>,
     /// The names of blocks given so far.
     names: BTreeSet<String>,
+    /// The pages start at the right: what the old document said, or what its tables and its words
+    /// show (`page_rtl`).
+    rtl: bool,
     /// The block made of each page of a contract that is a PDF, by the page's number.
     pdf_pages: BTreeMap<u64, NodeId>,
     /// While the blocks for the head or the foot of pages are written: the block made of each of the
@@ -90,6 +93,39 @@ fn word(text: &str) -> AttrValue {
 
 fn length(au: Au) -> AttrValue {
     AttrValue::Int(i64::from(au.0))
+}
+
+/// The side the first letter of an old node's text reads from, if any of it has one.
+fn first(node: &Value) -> Option<bool> {
+    if let Some(rtl) = node.get("text").and_then(Value::as_str).and_then(reads_rtl) {
+        return Some(rtl);
+    }
+    node.get("content").and_then(Value::as_array)?.iter().find_map(first)
+}
+
+/// Whether the pages of an old document start at the right. The old editor kept that for some
+/// documents only; the others were shown as the application's language reads, and their tables
+/// said their own side. So: what the document says; else the side its tables say, where they
+/// agree; else the side its first letter reads from.
+fn page_rtl(old: &Value) -> bool {
+    let said = |node: &Value| {
+        let dir = node.get("attrs").and_then(|attrs| attrs.get("dir")).and_then(Value::as_str);
+        dir.and_then(|dir| match dir {
+            "rtl" => Some(true),
+            "ltr" => Some(false),
+            _ => None,
+        })
+    };
+    if let Some(rtl) = said(old) {
+        return rtl;
+    }
+    let blocks = old.get("content").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    let tables: BTreeSet<bool> =
+        blocks.iter().filter(|node| kind_of(node) == "table").filter_map(said).collect();
+    if tables.len() == 1 {
+        return tables.contains(&true);
+    }
+    first(old).unwrap_or(false)
 }
 
 /// The direction of the first letter that has one.
@@ -810,7 +846,7 @@ impl Writer {
     /// The sheet the old document said: its sides and margins in pixels, and the side it starts at. Left
     /// and right become the edge where lines start and the one where they end.
     fn sheet(&mut self, root: NodeId, attrs: &Value) -> Result<(), ImportError> {
-        let rtl = attrs.get("dir").and_then(Value::as_str) == Some("rtl");
+        let rtl = self.rtl;
         if rtl {
             self.set(root, document::PAGE_DIRECTION, word("rtl"))?;
         }
@@ -1040,6 +1076,11 @@ impl Writer {
         if rows.is_empty() || cols == 0 {
             self.left_out("node table (without cells)");
             return Ok(None);
+        }
+        // A table's first column is at the side its page starts at; the old one may have said the other.
+        let said = node.get("attrs").and_then(|attrs| attrs.get("dir")).and_then(Value::as_str);
+        if matches!((said, self.rtl), (Some("ltr"), true) | (Some("rtl"), false)) {
+            self.left_out("the side of a table (it starts at the other side than its page)");
         }
         let grid = self.fresh(1)?;
         let pos = place.after.map_or(NodePos::FirstIn(place.holder), NodePos::After);
@@ -1314,6 +1355,7 @@ pub fn import(json: &str) -> Result<(Document, Report), ImportError> {
         names: BTreeSet::new(),
         story: None,
         pdf_pages: BTreeMap::new(),
+        rtl: page_rtl(&old),
     };
     let mut place = Place { holder: root, after: None };
     writer.blocks(&mut place, old.get("content"), &Setting::default())?;
@@ -1321,9 +1363,7 @@ pub fn import(json: &str) -> Result<(Document, Report), ImportError> {
     if place.after.is_none() {
         writer.block(&mut place, paragraph::NODE, &Setting::default())?;
     }
-    if let Some(attrs) = old.get("attrs") {
-        writer.sheet(root, attrs)?;
-    }
+    writer.sheet(root, old.get("attrs").unwrap_or(&Value::Null))?;
     writer.floating(&old)?;
     for (name, kind) in [("wordPageHeader", document::PAGE_HEAD), ("wordPageFooter", document::PAGE_FOOT)] {
         if let Some(story) =

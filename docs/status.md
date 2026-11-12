@@ -209,7 +209,13 @@ page, in 58 documents, was not even counted as left out until it had a like (ADR
 stored contract written as a PDF shows its logo, its bars, its tables and its page numbers. Contracts
 that are PDF pages, in 14 documents, came over as a block a page with their fields at their shares
 of the page. Tables inside cells, in three documents, came over once a cell could hold a table.
-Nothing of the 244 documents is left out now. Rules across the page, in ten documents,
+Nothing of the 244 documents is left out but the side of four tables, which start at the other
+side than their page (told since 2026-11-12, when three things the pictures hid were found by
+reading the old editor's style sheets against the import: a document that did not say which side
+its pages start at — most of those Word made — had its tables' columns the wrong way round under
+the bindings' own sheet, and now takes the side its tables and its words show; the old cells of
+titles, 420 in 13 documents, were shown on grey with bold words and come over so; a field of the
+old cover is left to the application). Rules across the page, in ten documents,
 merged cells, in 62, and text set side by side, in eight, came over once there was a like of them
 (ADR 0017, ADR 0018).
 
