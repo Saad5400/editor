@@ -4,11 +4,13 @@
 use std::sync::Arc;
 
 use ed_api::inline::graphemes;
-use ed_api::model::{Body, Document, Node, NodeId, Op, TextProps};
+use ed_api::model::{AttrValue, Body, Document, Node, NodeId, Op, TextProps};
 use ed_api::{Applied, CommandError, Name, Plugin, RegisterError, Registrar, Tx};
 
 pub const ID: &str = "editing";
 
+/// Put `text` at the caret, in place of what is picked. With `replace`, in place of that many UTF-16
+/// units before the caret instead: for text that changes while it is being composed.
 pub const INSERT_TEXT: &str = "insert-text";
 pub const INSERT_LINE_BREAK: &str = "insert-line-break";
 pub const DELETE_BACKWARD: &str = "delete-backward";
@@ -166,6 +168,34 @@ fn insert(tx: &mut Tx<'_>, text: &str, typed: bool) -> Result<Applied, CommandEr
     Ok(Applied::Yes)
 }
 
+/// Put text in place of the `replace` UTF-16 units before the caret: what a keyboard that composes
+/// — a word being spelt out, an accent waiting for its letter — does as the composed text changes.
+/// The new text has the look of what it replaces, and all of it is one step to undo with the typing
+/// around it. Only at a caret, with that much text before it in its block, and never cutting a sign
+/// in two; no text at all takes what was composed away.
+fn recompose(tx: &mut Tx<'_>, text: &str, replace: u64) -> Result<Applied, CommandError> {
+    let bad = |name: &str| CommandError::BadArg(Arc::from(name));
+    if !text.is_empty() && !typable(text) {
+        return Err(bad("text"));
+    }
+    let [(node, from, to)] = tx.spans()[..] else {
+        return Ok(Applied::NotApplicable);
+    };
+    let start = to.checked_sub(replace).filter(|_| from == to).ok_or_else(|| bad("replace"))?;
+    let whole = tx.doc().text(node).is_some_and(|written| byte(&written, start).is_some());
+    if !whole {
+        return Err(bad("replace"));
+    }
+    tx.step("type", true);
+    let look = tx.doc().inherited_at(node, to).unwrap_or_default();
+    tx.delete_text(node, start, to)?;
+    if !text.is_empty() {
+        tx.insert_text(node, start, text, TextProps::Set(look.with(tx.carried())))?;
+    }
+    tx.place_caret(node, start.saturating_add(units(text)))?;
+    Ok(Applied::Yes)
+}
+
 /// Characters that make one sign out of several: erasing one of them alone would leave a broken sign.
 fn bound(c: char) -> bool {
     matches!(c, '\u{200D}' | '\u{FE00}'..='\u{FE0F}' | '\u{20E3}' | '\r') || u32::from(c) > 0xFFFF
@@ -274,6 +304,14 @@ impl Plugin for Editing {
     fn register(&self, r: &mut Registrar<'_>) -> Result<(), RegisterError> {
         r.command(&Name::new(INSERT_TEXT), |tx, args| {
             let text = args.str("text")?;
+            let replace = match args.get("replace") {
+                None => 0,
+                Some(AttrValue::Int(units)) if *units >= 0 => u64::try_from(*units).unwrap_or(0),
+                Some(_) => return Err(CommandError::BadArg(Arc::from("replace"))),
+            };
+            if replace > 0 {
+                return recompose(tx, text, replace);
+            }
             if !typable(text) {
                 return Err(CommandError::BadArg(Arc::from("text")));
             }

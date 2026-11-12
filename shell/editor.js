@@ -53,6 +53,9 @@ export class EditorView {
         this.othersStamp = 0;
         this.dragging = false;
         this.composing = false;
+        // How many UTF-16 units of the text being composed stand in the document.
+        this.composed = 0;
+        this.settled = true;
 
         styleOnce(host.ownerDocument);
         host.classList.add('ed-host');
@@ -74,10 +77,21 @@ export class EditorView {
         this.pages.addEventListener('pointerup', () => (this.dragging = false));
         this.input.addEventListener('keydown', (event) => this.keyDown(event));
         this.input.addEventListener('input', () => this.typed());
-        this.input.addEventListener('compositionstart', () => (this.composing = true));
-        this.input.addEventListener('compositionend', () => {
+        // Text being composed — a word spelt out, an accent waiting for its letter — stands in the
+        // document while it changes: each change takes the place of what was composed so far.
+        this.input.addEventListener('compositionstart', () => {
+            this.composing = true;
+            this.composed = 0;
+        });
+        this.input.addEventListener('compositionupdate', (event) => this.compose(event.data));
+        this.input.addEventListener('compositionend', (event) => {
+            this.compose(event.data);
             this.composing = false;
-            this.typed();
+            this.composed = 0;
+            // Some browsers say once more, after the end, that the field changed: that is not typing.
+            this.input.value = '';
+            this.settled = false;
+            setTimeout(() => (this.settled = true), 0);
         });
         this.input.addEventListener('copy', (event) => this.copy(event, false));
         this.input.addEventListener('cut', (event) => this.copy(event, true));
@@ -571,10 +585,30 @@ export class EditorView {
         if (this.composing) {
             return;
         }
-        const text = this.input.value;
+        const text = this.settled ? this.input.value : '';
         this.input.value = '';
         if (text) {
             this.insert(text);
+        }
+    }
+
+    /** The text being composed is now this: put it in place of what was composed so far. */
+    compose(text) {
+        const now = (text ?? '').replace(/[\r\n]/g, '');
+        if (this.composed === 0 && !now) {
+            return;
+        }
+        // A pause before composing starts a step to undo; a pause while composing does not.
+        const request = this.composed > 0 ? new Request() : this.request();
+        const args = this.composed > 0 ? { text: now, replace: this.composed } : { text: now };
+        const [done] = this.send(request.run('insert-text', args), true).results.slice(-1);
+        if (!done.refused) {
+            this.composed = now.length;
+        } else if (now) {
+            // What was composed is no longer before the caret — someone else wrote there: the text
+            // goes in as typed.
+            const [typed] = this.send(new Request().run('insert-text', { text: now }), true).results;
+            this.composed = typed.refused ? 0 : now.length;
         }
     }
 

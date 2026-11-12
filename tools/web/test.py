@@ -428,6 +428,45 @@ def main():
         page.keyboard.up('Control')
         check('a click with the command key follows it', page.evaluate('window.followed') == ['https://example.com/terms'],
               page.evaluate('window.followed'))
+        # Text composed by the keyboard — a word spelt out before it is chosen — stands in the document
+        # while it changes, through the browser's own way of composing.
+        page.keyboard.press('Control+End')
+        page.keyboard.press('Enter')
+        page.keyboard.type('x')
+        last_line = lambda: page.evaluate("""() => {
+            const { Request, MOTION } = window.wire;
+            window.editor.send(new Request().press(MOTION.lineStart, true));
+            const text = window.editor.engine.picked_text();
+            window.editor.send(new Request().press(MOTION.right, false));
+            return text;
+        }""")
+        ime = page.context.new_cdp_session(page)
+        compose = lambda text: ime.send('Input.imeSetComposition', {'text': text, 'selectionStart': len(text), 'selectionEnd': len(text)})
+        compose('か')
+        first = last_line()
+        compose('かん')
+        compose('かんじ')
+        spelt = last_line()
+        check('text being composed is seen as it changes', (first, spelt) == ('xか', 'xかんじ'), (first, spelt))
+        ime.send('Input.insertText', {'text': '漢字'})
+        page.wait_for_timeout(50)
+        chosen = last_line()
+        check('and the word chosen takes its place, once', chosen == 'x漢字', chosen)
+        page.keyboard.type('y')
+        check('typing goes on after it', last_line() == 'x漢字y', last_line())
+        compose('é')
+        compose('')
+        ime.send('Input.insertText', {'text': ''})
+        page.wait_for_timeout(50)
+        check('a composition given up leaves nothing', last_line() == 'x漢字y', last_line())
+        # Typed, composed and chosen without the caret being put anywhere between: one step to undo.
+        page.keyboard.type('q')
+        compose('か')
+        compose('かん')
+        ime.send('Input.insertText', {'text': '漢'})
+        page.wait_for_timeout(50)
+        page.keyboard.press('Control+z')
+        check('one step back takes the composed text with the typing', last_line() == 'x漢字y', last_line())
         check('the browser reported no errors', not errors, errors)
         browser.close()
     print(f'web-test: {checks} checks passed in a browser')

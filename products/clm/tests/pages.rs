@@ -6225,3 +6225,71 @@ fn a_party_seated_to_sign_fills_its_own_fields_and_nothing_else() {
     assert_eq!(run(&mut editor, field::SET_FIELD, &named("buyer").with("party", word("44"))), denied);
     assert_eq!(run(&mut editor, field::REMOVE_FIELD, &named("buyer")), denied);
 }
+
+#[test]
+fn text_being_composed_is_replaced_as_it_changes_and_undone_with_the_typing() {
+    let mut world = World::new(sheet(400, 2000));
+    world.write(&["ab"]);
+    world.caret(0, 1);
+    let put = |text: &str, replace: i64| Args::new().with("text", word(text)).with("replace", int(replace));
+    let state = |world: &World| (world.texts().concat(), world.head().1);
+    // A word spelt out: each change takes the place of what was composed so far.
+    world.run(editing::INSERT_TEXT, &Args::new().with("text", word("k")));
+    world.run(editing::INSERT_TEXT, &put("か", 1));
+    assert_eq!(state(&world), ("aかb".to_owned(), 2));
+    world.run(editing::INSERT_TEXT, &put("かん", 1));
+    assert_eq!(state(&world), ("aかんb".to_owned(), 3));
+    world.run(editing::INSERT_TEXT, &put("漢", 2));
+    assert_eq!(state(&world), ("a漢b".to_owned(), 2));
+    // A sign of two units is replaced whole, and is not cut in two.
+    world.run(editing::INSERT_TEXT, &put("𝒳", 1));
+    assert_eq!(state(&world), ("a𝒳b".to_owned(), 3));
+    let bad = |name: &str| Err(CommandError::BadArg(Arc::from(name)));
+    assert_eq!(world.try_run(editing::INSERT_TEXT, &put("x", 1)).map(|_| ()), bad("replace"));
+    world.run(editing::INSERT_TEXT, &put("x", 2));
+    assert_eq!(state(&world), ("axb".to_owned(), 2));
+    // No more than stands before the caret in its block; none of it with text picked; a number of
+    // units.
+    assert_eq!(world.try_run(editing::INSERT_TEXT, &put("y", 3)).map(|_| ()), bad("replace"));
+    for odd in [int(-1), int(1025), word("1"), AttrValue::Null] {
+        let args = Args::new().with("text", word("y")).with("replace", odd.clone());
+        assert_eq!(world.try_run(editing::INSERT_TEXT, &args).map(|_| ()), bad("replace"), "{odd:?}");
+    }
+    assert_eq!(world.try_run(editing::INSERT_TEXT, &put("a\u{7}", 1)).map(|_| ()), bad("text"));
+    world.pick(0, 0, 2);
+    assert_eq!(world.try_run(editing::INSERT_TEXT, &put("y", 1)).map(|_| ()), bad("replace"));
+    assert_eq!(state(&world).0, "axb");
+    // Nothing to replace is plain typing; no text takes what was composed away.
+    world.caret(0, 2);
+    world.run(editing::INSERT_TEXT, &put("y", 0));
+    assert_eq!(state(&world), ("axyb".to_owned(), 3));
+    world.run(editing::INSERT_TEXT, &put("", 2));
+    assert_eq!(state(&world), ("ab".to_owned(), 1));
+    assert_eq!(world.try_run(editing::INSERT_TEXT, &put("", 0)).map(|_| ()), bad("text"));
+    // What takes the place of bold text is bold, though the letter before it is not.
+    world.run(marks::TOGGLE_BOLD, &Args::new());
+    world.run(editing::INSERT_TEXT, &Args::new().with("text", word("q")));
+    world.run(editing::INSERT_TEXT, &put("QR", 1));
+    assert_eq!(state(&world), ("aQRb".to_owned(), 3));
+    let bold = |world: &World, at: u64| {
+        let ids = world.doc().ids_between(world.block(0), at, at + 1).unwrap();
+        let props = world.doc().char_props(ids.iter().next().unwrap());
+        props[0].1.get(ed_api::prop_key(&Name::new(marks::BOLD), true)).cloned()
+    };
+    let yes = Some(AttrValue::Bool(true));
+    assert_eq!(
+        [bold(&world, 0), bold(&world, 1), bold(&world, 2), bold(&world, 3)],
+        [None, yes.clone(), yes, None]
+    );
+    // Composing is typing: one step back takes away all that was typed and composed since the caret
+    // was last put somewhere, and the next all before it.
+    assert!(world.editor.undo().is_some());
+    assert_eq!(state(&world).0, "axb");
+    assert!(world.editor.undo().is_some());
+    assert_eq!(state(&world).0, "ab");
+    // In Arabic too, counted in the order it is written, not as it is seen.
+    world.caret(0, 2);
+    world.run(editing::INSERT_TEXT, &Args::new().with("text", word(" عق")));
+    world.run(editing::INSERT_TEXT, &put("عقد", 2));
+    assert_eq!(state(&world), ("ab عقد".to_owned(), 6));
+}
