@@ -38,7 +38,8 @@ version shown on the pages, the Word file, handles for a finger — are built (A
   numbers in levels and in Arabic letters, the library's panel. (A clause that was left is
   struck out on the pages and is not in the file that is signed; another wording is put in its
   place with its looks, lists and fields: `put-clause-wording`, `view.putClauseWording`.)
-- Fields: fields on the cover; a date checked against its calendar's own months (a field of
+- Fields: fields on the cover (the cover is the application's, ADR 0032; the old documents' cover
+  fields are told as left out when they come over); a date checked against its calendar's own months (a field of
   dates takes a year, a month of twelve and a day up to 31; a field chosen from takes its choices).
 - Suggestions (ADR 0038 shows and answers them, each maker's in a colour of their own): one answered in part.
 - PDF pages of another size than A4 in contracts that are a PDF.

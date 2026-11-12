@@ -406,6 +406,12 @@ impl Writer {
         let rtl = stated.or_else(|| reads_rtl(&self.doc.text(first).unwrap_or_default())).unwrap_or(false);
         let mut at = Anchor::Start(first);
         for old_field in fields {
+            // A field of the cover is the application's, with its cover: no page of the document
+            // has a place for it.
+            if old_field.get("surface").and_then(Value::as_str) == Some("cover") {
+                self.left_out("a field on the cover (the cover is the application's)");
+                continue;
+            }
             let node = serde_json::json!({ "attrs": old_field });
             let far = |name: &str| {
                 old_field.get(name).and_then(Value::as_f64).map_or(0, |pixels| {

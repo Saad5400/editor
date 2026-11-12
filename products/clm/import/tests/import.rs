@@ -1037,3 +1037,22 @@ fn a_field_comes_over_with_its_look_its_file_s_name_and_whether_it_must_be_fille
     }
     assert_eq!(field::waiting(&doc), Vec::<Arc<str>>::new(), "all four are filled");
 }
+
+#[test]
+fn a_field_of_the_cover_is_left_to_the_application_and_told() {
+    let field = |id: &str, more: &str| {
+        format!(r#"{{"id":"{id}","name":"Party","type":"text","x":40,"y":60,"width":120,"height":30{more}}}"#)
+    };
+    let json = format!(
+        r#"{{"type":"doc","attrs":{{"blockVariables":[{},{}]}},"content":[
+            {{"type":"paragraph","content":[{{"type":"text","text":"words"}}]}}]}}"#,
+        field("on-cover", r#","surface":"cover""#),
+        field("on-page", "")
+    );
+    let (doc, report) = made(&json);
+    // The field of the page floats in the document; the cover's is not in it, and that is told.
+    assert_eq!(texts(&doc), ["\u{FFFC}words"]);
+    assert_eq!((report.fields, report.floating), (1, 1));
+    assert_eq!(report.left_out.get("a field on the cover (the cover is the application's)"), Some(&1));
+    assert_eq!(report.left_out.len(), 1);
+}
