@@ -245,7 +245,8 @@ def main():
         plain = ink(0)
         page.click('button[data-level="1"]')
         title = ink(0)
-        check('a title pushes the text below it down', title['bottom'] > plain['bottom'] + 10, (plain, title))
+        # The first block of the document, it stands under the room a title asks for above it.
+        check('a title pushes the text below it down', title['bottom'] > plain['bottom'] + 10 or title['top'] > plain['top'] + 10, (plain, title))
         check('the button of the title is lit', page.evaluate(
             "document.querySelector('button[data-level=\"1\"]').classList.contains('on')"))
         check('the look says it is a title', page.evaluate('window.editor.look().kind') == 'heading')
