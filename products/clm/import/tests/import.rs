@@ -346,6 +346,8 @@ fn a_field_that_is_chosen_from_comes_over_with_its_choices_and_a_clause_with_wha
         {"type":"variable","attrs":{"id":"comma","type":"multi","value":"one, two",
           "settings":{"options":["one, two","three"]}}},
         {"type":"variable","attrs":{"id":"none","type":"single","value":"kept"}},
+        {"type":"variable","attrs":{"id":"stray","type":"single","value":"elsewhere","settings":{"options":["here"]}}},
+        {"type":"variable","attrs":{"id":"when","type":"date","value":"1448-03-30","settings":{"calendarType":"hijri"}}},
         {"type":"variable","attrs":{"id":"words","type":"text","value":"a,b","settings":{"options":["x"]}}}
       ]},
       {"type":"clause","attrs":{"id":"c1","explanation":{"type":"doc","content":[
@@ -363,13 +365,21 @@ fn a_field_that_is_chosen_from_comes_over_with_its_choices_and_a_clause_with_wha
     assert_eq!((said(0, field::CHOICES), said(0, field::VALUE)), (word("نقداً|تحويل|ab"), word("نقداً")));
     // Choices that are things say their words; several chosen are written as this editor writes them.
     assert_eq!((said(1, field::CHOICES), said(1, field::VALUE)), (word("red|green|blue"), word("red|blue")));
-    // What was written in by hand is one more choice.
-    assert_eq!((said(2, field::CHOICES), said(2, field::VALUE)), (word("yes|no|by hand"), word("by hand")));
+    // What was written in by hand where the field lets that be is no choice: the field still lets it.
+    assert_eq!((said(2, field::CHOICES), said(2, field::VALUE)), (word("yes|no"), word("by hand")));
+    assert_eq!((said(2, field::OTHER), said(1, field::OTHER)), (Some(AttrValue::Bool(true)), None));
     // A choice with a comma in it is one choice.
     assert_eq!((said(3, field::CHOICES), said(3, field::VALUE)), (word("one, two|three"), word("one, two")));
     // Without choices the value stays as it was; a field of words has none.
     assert_eq!((said(4, field::CHOICES), said(4, field::VALUE)), (None, word("kept")));
-    assert_eq!((said(5, field::CHOICES), said(5, field::VALUE)), (None, word("a,b")));
+    // A value that is none of the choices of a field that takes only those is one more choice.
+    assert_eq!((said(5, field::CHOICES), said(5, field::VALUE)), (word("here|elsewhere"), word("elsewhere")));
+    // A date says whose months it is counted in.
+    assert_eq!((said(6, field::CALENDAR), said(6, field::VALUE)), (word("hijri"), word("1448-03-30")));
+    assert_eq!(
+        (said(7, field::CHOICES), said(7, field::VALUE), said(7, field::CALENDAR)),
+        (None, word("a,b"), None)
+    );
     // The clause says what it is for in one line of words.
     let title = blocks[1];
     assert_eq!(attr(&doc, title, clause::EXPLANATION), word("Why it is here. Second line"));

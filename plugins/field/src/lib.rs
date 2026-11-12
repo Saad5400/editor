@@ -65,6 +65,12 @@ pub const SHOWN: &str = "field-shown";
 /// True on a field that must be filled before the document is signed. A signature, initials and a
 /// stamp must be, whatever they say.
 pub const REQUIRED: &str = "field-required";
+/// On a field of dates: `hijri` where its date is one of the Hijri calendar — a month there has
+/// thirty days at most. Without it the date is of the Gregorian one.
+pub const CALENDAR: &str = "field-calendar";
+pub const HIJRI: &str = "hijri";
+/// True on a field that is chosen from and may also be filled with words of the filler's own.
+pub const OTHER: &str = "field-other";
 
 /// On a field that floats: how far its box stands across from the edge where its block's lines start,
 /// and how far down from the block's top, in 1/64 point. A field that says both takes no room in its
@@ -217,6 +223,7 @@ fn carried(props: &Props) -> String {
         ("choices", CHOICES),
         ("format", FORMAT),
         ("dir", DIRECTION),
+        ("calendar", CALENDAR),
     ];
     let mut told: Vec<(&str, AttrValue)> = Vec::new();
     for (arg, prop) in words {
@@ -229,8 +236,10 @@ fn carried(props: &Props) -> String {
             told.push((arg, AttrValue::Int(*value)));
         }
     }
-    if props.get(key(REQUIRED)) == Some(&AttrValue::Bool(true)) {
-        told.push(("required", AttrValue::Bool(true)));
+    for (arg, prop) in [("required", REQUIRED), ("other", OTHER)] {
+        if props.get(key(prop)) == Some(&AttrValue::Bool(true)) {
+            told.push((arg, AttrValue::Bool(true)));
+        }
     }
     ed_api::carried::write(INSERT_FIELD, &told)
 }
@@ -360,11 +369,15 @@ fn told(doc: &Document, args: &Args) -> Vec<Told> {
                 ("shown", SHOWN),
                 ("data", DATA),
                 ("choices", CHOICES),
+                ("calendar", CALENDAR),
             ];
             for (arg, prop) in words {
                 if let Some(said) = text(props, prop) {
                     field = field.with(arg, AttrValue::Str(Arc::clone(said)));
                 }
+            }
+            if props.get(key(OTHER)) == Some(&AttrValue::Bool(true)) {
+                field = field.with("other", AttrValue::Bool(true));
             }
             found.push(Told { said: field, at: Some((node, at)), of: None });
         }
@@ -463,11 +476,13 @@ fn said(args: &Args) -> Result<Vec<(PropKey, Option<AttrValue>)>, CommandError> 
         Some(AttrValue::Bool(false) | AttrValue::Null) => changes.push((key(SETTLED), None)),
         Some(_) => return Err(bad("settled")),
     }
-    match args.get("required") {
-        None => {}
-        Some(AttrValue::Bool(true)) => changes.push((key(REQUIRED), Some(AttrValue::Bool(true)))),
-        Some(AttrValue::Bool(false) | AttrValue::Null) => changes.push((key(REQUIRED), None)),
-        Some(_) => return Err(bad("required")),
+    for (arg, prop) in [("required", REQUIRED), ("other", OTHER)] {
+        match args.get(arg) {
+            None => {}
+            Some(AttrValue::Bool(true)) => changes.push((key(prop), Some(AttrValue::Bool(true)))),
+            Some(AttrValue::Bool(false) | AttrValue::Null) => changes.push((key(prop), None)),
+            Some(_) => return Err(bad(arg)),
+        }
     }
     match args.get("type") {
         None => {}
@@ -476,7 +491,12 @@ fn said(args: &Args) -> Result<Vec<(PropKey, Option<AttrValue>)>, CommandError> 
         }
         Some(_) => return Err(bad("type")),
     }
-    for (arg, prop, known) in [("format", FORMAT, &FORMATS[..]), ("dir", DIRECTION, &["ltr", "rtl"][..])] {
+    let known = [
+        ("format", FORMAT, &FORMATS[..]),
+        ("dir", DIRECTION, &["ltr", "rtl"][..]),
+        ("calendar", CALENDAR, &[HIJRI][..]),
+    ];
+    for (arg, prop, known) in known {
         match args.get(arg) {
             None => {}
             Some(AttrValue::Null) => changes.push((key(prop), None)),
@@ -511,11 +531,12 @@ fn said(args: &Args) -> Result<Vec<(PropKey, Option<AttrValue>)>, CommandError> 
 /// Whether a field of this kind with these choices may be filled with this value: a field that is
 /// chosen from, and says what may be chosen, takes one of its choices — a `multi` any of them, each
 /// once.
-fn chosen(kind: Option<&str>, choices: Option<&str>, value: Option<&str>) -> bool {
+fn chosen(kind: Option<&str>, choices: Option<&str>, value: Option<&str>, other: bool) -> bool {
     let (Some(kind), Some(choices), Some(value)) = (kind, choices, value) else {
         return true;
     };
-    if !CHOSEN.contains(&kind) {
+    // A field that also takes the filler's own words takes any.
+    if !CHOSEN.contains(&kind) || other {
         return true;
     }
     let known = |one: &str| choices.split(BETWEEN).any(|choice| choice == one);
@@ -533,7 +554,7 @@ fn chosen(kind: Option<&str>, choices: Option<&str>, value: Option<&str>) -> boo
 /// Whether a field of this kind may be filled with this value as a date: a field of dates takes a
 /// year of four digits, a month and a day, as digits with `-` between (`2026-09-08`) — a month there
 /// is, and a day no month is longer than, in whatever calendar the field keeps.
-fn dated(kind: Option<&str>, value: Option<&str>) -> bool {
+fn dated(kind: Option<&str>, value: Option<&str>, hijri: bool) -> bool {
     let (Some("date"), Some(value)) = (kind, value) else {
         return true;
     };
@@ -549,7 +570,7 @@ fn dated(kind: Option<&str>, value: Option<&str>) -> bool {
     parts.next().is_none()
         && year.is_some()
         && month.is_some_and(|month| (1..=12).contains(&month))
-        && day.is_some_and(|day| (1..=31).contains(&day))
+        && day.is_some_and(|day| (1..=if hijri { 30 } else { 31 }).contains(&day))
 }
 
 /// What a field would say of its kind, its choices and its value once `changes` are made to `now`,
@@ -563,8 +584,14 @@ fn fits(now: &Props, changes: &[(PropKey, Option<AttrValue>)]) -> bool {
             None => text(now, name).map(ToString::to_string),
         }
     };
-    chosen(after(KIND).as_deref(), after(CHOICES).as_deref(), after(VALUE).as_deref())
-        && dated(after(KIND).as_deref(), after(VALUE).as_deref())
+    // Whether it also takes the filler's own words, as it will say once the changes are made.
+    let other = changes.iter().rev().find(|(prop, _)| *prop == key(OTHER)).map_or_else(
+        || now.get(key(OTHER)) == Some(&AttrValue::Bool(true)),
+        |(_, said)| *said == Some(AttrValue::Bool(true)),
+    );
+    let hijri = after(CALENDAR).as_deref() == Some(HIJRI);
+    chosen(after(KIND).as_deref(), after(CHOICES).as_deref(), after(VALUE).as_deref(), other)
+        && dated(after(KIND).as_deref(), after(VALUE).as_deref(), hijri)
 }
 
 fn named(args: &Args) -> Result<&str, CommandError> {
@@ -657,10 +684,11 @@ impl Plugin for Field {
             inherits: false,
             on: Scope::Everywhere,
         };
-        for name in [FIELD, NAME, KIND, VALUE, PARTY, DATA, FORMAT, DIRECTION, SHOWN, CHOICES] {
+        for name in [FIELD, NAME, KIND, VALUE, PARTY, DATA, FORMAT, DIRECTION, SHOWN, CHOICES, CALENDAR] {
             r.prop(spec(name, ValueType::Str))?;
         }
         r.prop(spec(REQUIRED, ValueType::Bool))?;
+        r.prop(spec(OTHER, ValueType::Bool))?;
         r.prop(spec(SETTLED, ValueType::Bool))?;
         r.command(&Name::new(SETTLE_FIELDS), settle)?;
         for name in [WIDTH, HEIGHT, X, Y] {

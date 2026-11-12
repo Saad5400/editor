@@ -89,8 +89,9 @@ a reader who had not written it. What it found and the groups above did not say,
   or groups' names in them, a list that opens to the side for a table's size.
 - **Fields**: (one is dragged from the application's list onto the page and stands in the line
   or floats where it fell: `DRAGGED`, `view.putAt`); a filled field's words go on over lines inside its box where they
-  are longer than a line, and do not flow with the text around it; no least and most size by kind; Hijri dates are digits only; no "other"
-  among choices.
+  are longer than a line, and do not flow with the text around it; no least and most size by kind; a calendar to pick a Hijri date from is the
+  application's (a field says its date is Hijri — `calendar: 'hijri'` — and takes thirty days
+  a month at most; a field chosen from may take the filler's own words too: `other`).
 - **Whole-document words and HTML** are built (`/v1/docs/<doc>/text`, `/html`; `view.text()`,
   `view.html()`). Left: HTML with a style sheet of an e-mail's own, words with a separator the
   application chooses.

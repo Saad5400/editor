@@ -484,6 +484,12 @@ impl Writer {
             Some(setting("dateFormat")).filter(|format| dated && field::FORMATS.contains(&format.as_str()));
         let direction = Some(setting("direction")).filter(|dir| dated && dir == "ltr");
         let (format, direction) = (format.unwrap_or_default(), direction.unwrap_or_default());
+        // Whose months its date is counted in, and whether a field that is chosen from also takes
+        // words of the filler's own.
+        let hijri = dated && setting("calendarType") == field::HIJRI;
+        let calendar = if hijri { field::HIJRI.to_owned() } else { String::new() };
+        let own = attrs.get("settings").and_then(|settings| settings.get("allowOther"));
+        let other = matches!(kind.as_str(), "choice" | "single" | "multi") && own == Some(&Value::Bool(true));
         // A field of files shows the name of its file; any field may say it must be filled.
         let shown = if kind == "attachment" { setting("attachmentFileName") } else { String::new() };
         let shown: String = shown.chars().filter(|c| !c.is_control()).collect();
@@ -522,6 +528,8 @@ impl Writer {
                 text(field::FORMAT, format, 20),
                 text(field::DIRECTION, direction, 3),
                 text(field::SHOWN, shown, 200),
+                text(field::CALENDAR, calendar, 10),
+                (key(field::OTHER), other.then_some(AttrValue::Bool(true))),
                 (key(field::REQUIRED), required.then_some(AttrValue::Bool(true))),
                 (key(field::WIDTH), Some(length(side("width", 150)))),
                 (key(field::HEIGHT), Some(length(side("height", 18)))),
@@ -1533,8 +1541,8 @@ fn inside_picture(src: &str) -> Option<String> {
 /// The choices of an old field that was chosen from, with `|` between them, and its value written
 /// the same way. The old editor kept the choices as a list in the field's settings — words, or
 /// things with a `label` or a `value` — and what was chosen of several with `,` between. A value
-/// that is none of the choices was written in by hand where the field let it be: it is one more
-/// choice, so that it stays one the field may hold.
+/// that is none of the choices is one more choice, so that it stays one the field may hold —
+/// unless the field lets its filler write words of their own, which it then still does.
 fn chosen(kind: &str, settings: Option<&Value>, value: String) -> (String, String) {
     if !matches!(kind, "choice" | "single" | "multi") {
         return (String::new(), value);
@@ -1569,9 +1577,14 @@ fn chosen(kind: &str, settings: Option<&Value>, value: String) -> (String, Strin
     if choices.is_empty() {
         return (String::new(), value);
     }
+    // Where the field let its filler write words of their own it still does (`field-other`), and
+    // those words are no choice.
+    let other = settings.and_then(|settings| settings.get("allowOther")) == Some(&Value::Bool(true));
     let mut picked: Vec<String> = Vec::new();
     for part in parts {
-        add(&mut choices, &part);
+        if !other {
+            add(&mut choices, &part);
+        }
         if !picked.contains(&part) {
             picked.push(part);
         }

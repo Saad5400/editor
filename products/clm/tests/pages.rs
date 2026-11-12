@@ -7565,6 +7565,58 @@ fn a_field_of_dates_is_filled_only_with_a_date() {
 }
 
 #[test]
+fn a_date_of_the_hijri_calendar_and_a_choice_of_the_filler_s_own_words_are_taken() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["On ", "By "]);
+    world.field(0, 3, "when", "Date", "date");
+    world.field(1, 3, "how", "Payment", "single");
+    let run = |world: &mut World, id: &str, pairs: &[(&str, AttrValue)]| {
+        let args = pairs
+            .iter()
+            .fold(Args::new().with("id", word(id)), |args, (key, value)| args.with(key, value.clone()));
+        world.try_run(field::SET_FIELD, &args)
+    };
+    let bad = |name: &str| Err(CommandError::BadArg(Arc::from(name)));
+    let told = |world: &World, id: &str, key: &str| {
+        let fields = world.registry.ask(&Name::new(field::FIELDS), world.doc(), &Args::new()).unwrap();
+        let found = fields.iter().find(|told| told.said.get("id") == Some(&word(id))).unwrap();
+        match found.said.get(key) {
+            Some(AttrValue::Str(said)) => said.to_string(),
+            _ => String::new(),
+        }
+    };
+    // A Gregorian month may have thirty-one days; a Hijri one has thirty at most.
+    assert!(run(&mut world, "when", &[("value", word("2026-01-31"))]).is_ok());
+    assert_eq!(
+        run(&mut world, "when", &[("calendar", word("hijri"))]),
+        bad("value"),
+        "the date it holds is none"
+    );
+    assert!(run(&mut world, "when", &[("calendar", word("hijri")), ("value", word("1448-03-30"))]).is_ok());
+    assert_eq!(run(&mut world, "when", &[("value", word("1448-03-31"))]), bad("value"));
+    assert_eq!(run(&mut world, "when", &[("calendar", word("lunar"))]), bad("calendar"));
+    assert_eq!(told(&world, "when", "calendar"), "hijri");
+    assert!(run(&mut world, "when", &[("calendar", AttrValue::Null), ("value", word("2026-01-31"))]).is_ok());
+    assert_eq!(told(&world, "when", "calendar"), "");
+    // A field that is chosen from takes only its choices, until it says it takes other words too.
+    assert!(run(&mut world, "how", &[("choices", word("cash|card"))]).is_ok());
+    assert_eq!(run(&mut world, "how", &[("value", word("in kind"))]), bad("value"));
+    assert!(run(&mut world, "how", &[("other", AttrValue::Bool(true)), ("value", word("in kind"))]).is_ok());
+    assert_eq!(told(&world, "how", "value"), "in kind");
+    assert!(run(&mut world, "how", &[("value", word("barter"))]).is_ok(), "it goes on taking them");
+    // It may not stop taking them while it holds such words.
+    assert_eq!(run(&mut world, "how", &[("other", AttrValue::Bool(false))]), bad("value"));
+    assert!(run(&mut world, "how", &[("other", AttrValue::Bool(false)), ("value", word("card"))]).is_ok());
+    assert_eq!(run(&mut world, "how", &[("other", word("yes"))]), bad("other"));
+    // Whoever asks about the fields is told both.
+    let fields = world.registry.ask(&Name::new(field::FIELDS), world.doc(), &Args::new()).unwrap();
+    assert!(run(&mut world, "how", &[("other", AttrValue::Bool(true))]).is_ok());
+    let again = world.registry.ask(&Name::new(field::FIELDS), world.doc(), &Args::new()).unwrap();
+    assert_eq!(fields[1].said.get("other"), None);
+    assert_eq!(again[1].said.get("other"), Some(&AttrValue::Bool(true)));
+}
+
+#[test]
 fn a_field_of_choices_is_filled_only_with_what_may_be_chosen() {
     let mut world = World::new(sheet(260, 2000));
     world.write(&["Pay by ", "Days: ", "Any: "]);
