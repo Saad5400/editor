@@ -213,6 +213,12 @@ impl Session {
         &self.view
     }
 
+    /// From now on the user may do what this allows: the seat they hold was changed while they
+    /// sat in it. What else they try is refused here at once, as the server refuses it.
+    pub fn seat_as(&mut self, may: Arc<dyn ed_model::Policy>) {
+        self.view.edit(|editor| editor.set_policy(may));
+    }
+
     fn fonts_changed(&mut self) {
         let fonts = Arc::new(self.fonts.clone());
         self.view.set_up(|pages| pages.set_resources(Resources::new().with(fonts)));
@@ -897,6 +903,11 @@ macro_rules! export {
                 $crate::Session::open_as(&$plugins(), $seated(seat), actor, first_counter, seq, snapshot)
                     .map(Engine)
                     .map_err(|reason| JsError::new(&reason))
+            }
+
+            /// The user holds another seat from now on: what the server said.
+            pub fn reseat(&mut self, seat: &str) {
+                self.0.seat_as($seated(seat));
             }
 
             /// The snapshot of an empty document.

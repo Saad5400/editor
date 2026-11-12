@@ -9,7 +9,7 @@ ready to copy, and says which of them were tried and how. The general guides are
 | File | Goes to | Tried |
 | --- | --- | --- |
 | `php/EditorPass.php` | `app/Services/Editor/` | yes — `php/check.php`, run with CLM's own PHP against a running editor server |
-| `php/EditorServer.php`, `php/EditorServerException.php` | `app/Services/Editor/` | yes — the same check: 13 checks (ask, run, a refused seat, a wrong secret, versions, restore, copy, remove, Word and PDF files) |
+| `php/EditorServer.php`, `php/EditorServerException.php` | `app/Services/Editor/` | yes — the same check: 17 checks (ask, run, a refused seat, a wrong secret, versions, restore, copy, remove, Word and PDF files, a file's title, the outline, seats given at once) |
 | `php/EditorServiceProvider.php` | `app/Services/Editor/`, and a line in `bootstrap/providers.php` | syntax only |
 | `php/config-editor.php` | `config/editor.php` | syntax only |
 | `php/EditorPassController.php` | `app/Http/Controllers/` | syntax only; a sketch — who may open a contract, and in which seat, is CLM's rule to write |
@@ -83,6 +83,7 @@ outside the application.
    $pdf = $server->pdf("contract-{$contract->id}", pictures: [$signatureUrl => $bytes], clean: true,
        title: $contract->title, author: $workspace->name);
    $outline = $server->ask("contract-{$contract->id}", 'titles');           // titles, for a list beside the pages
+   $server->reseat("contract-{$contract->id}", 'reader');                   // signed: everyone reads, at once
    ```
 
 ## Trying the PHP side
@@ -98,7 +99,8 @@ files, and takes what it made away again.
 
 ## What CLM still has to decide or write
 
-- Who gets which seat, and when a contract becomes read-only (after signing: hand out `reader`).
+- Who gets which seat, and when a contract becomes read-only (after signing: `reseat(…, 'reader')`
+  for those in the room, and `reader` in the passes handed out from then on).
 - Where pictures are kept (`upload`), and how their bytes reach `pdf()` when the file is made.
 - The panels beside the pages: fields, comments, suggestions, versions, the outline of titles.
   The editor tells what they show (`ask`) and does what their buttons ask (`run`); drawing them

@@ -60,7 +60,9 @@ function commitsAt(bytes, data, from) {
  * `{ actor, counter, seq, snapshot, seat, link }` once the server has answered; `seat` is what the pass
  * lets its bearer do there. `link.attach(view, engine)` then sends what the editor makes and applies
  * what arrives; `link.onState` is called with `'live'` and `'away'` as the connection comes and goes,
- * and `link.close()` leaves for good. What is written while away is sent on coming back.
+ * and `link.close()` leaves for good. What is written while away is sent on coming back. Where the
+ * application gives the user another seat while they are in the room, the editor allows from then
+ * on what that seat allows, `link.seat` says it, and `link.onSeat(seat)` is called.
  *
  * The others in the room are shown where they write, each under the name `link.nameOf(who, actor)`
  * gives for who the application says they are — replace it to show names the application knows.
@@ -108,6 +110,17 @@ export function join(url, doc, pass = '') {
             early: [],
             telling: null,
             onState: () => {},
+            /** Called with the seat the user holds from now on, when the server says it changed. */
+            onSeat: () => {},
+            /** The server says which seat the user holds: if it is another, the editor is told. */
+            reseat(seat) {
+                if (seat === this.seat) {
+                    return;
+                }
+                this.seat = seat;
+                this.engine?.reseat(seat);
+                this.onSeat(seat);
+            },
             nameOf: (who) => who,
             /** From now on the editor's changes go to the server and the server's come to the editor. */
             attach(view, engine) {
@@ -257,7 +270,7 @@ export function join(url, doc, pass = '') {
                     // page's the server has not confirmed is sent again.
                     const length = data.getUint32(4, true);
                     let at = 8 + Math.ceil(length / 4) * 4;
-                    link.seat = decoder.decode(bytes.subarray(8, 8 + length));
+                    link.reseat(decoder.decode(bytes.subarray(8, 8 + length)));
                     const acked = data.getBigUint64(at, true);
                     at += 8;
                     if (data.getUint32(at, true) === 0) {
@@ -272,6 +285,9 @@ export function join(url, doc, pass = '') {
                     link.send(link.engine.unconfirmed());
                     link.tellSoon();
                     link.onState('live');
+                } else if (kind === 10) {
+                    // The application gave this user another seat while they sat here.
+                    link.reseat(decoder.decode(bytes.subarray(8, 8 + data.getUint32(4, true))));
                 } else if (kind === 5) {
                     // Where another one in the room is: their actor, who they are, and their own
                     // editor's word for the place.

@@ -564,6 +564,90 @@ fn a_pass_is_what_the_application_signed_and_nothing_else() {
 }
 
 #[test]
+fn a_seat_is_taken_away_while_its_holder_sits_in_it() {
+    let dir = fresh("reseat");
+    let hub = guarded(&dir);
+    let keeper = pass_for("deal", "app", "owner");
+    let mut ann = come_in(&hub, "deal", 0, "ann", "editor").unwrap();
+    let ben = come_in(&hub, "deal", 0, "ben", "editor").unwrap();
+    ann.session.dispatch(&typed("draft"));
+    let mut both = [ann, ben];
+    settle(&hub, &mut both);
+    let [mut ann, mut ben] = both;
+    assert_eq!(texts(&ben.session), ["draft"]);
+    // The seats a connection is told of since it last looked.
+    let told = |member: &Member| -> Vec<String> {
+        let waiting: Vec<Vec<u8>> = member.seat.inbox.try_iter().collect();
+        let seats = waiting.iter().filter(|message| words(message)[0] == 10);
+        seats
+            .map(|message| String::from_utf8(message[8..8 + words(message)[1] as usize].to_vec()).unwrap())
+            .collect()
+    };
+    // Ann reads from now on: she is told at once, Ben is told nothing.
+    assert_eq!(hub.reseat("deal", &keeper, Some("ann"), "reader"), Ok(1));
+    assert_eq!((told(&ann), told(&ben)), (vec!["reader".to_owned()], vec![]));
+    assert_eq!(hub.reseat("deal", &keeper, Some("ann"), "reader"), Ok(0), "she holds it already");
+    assert_eq!(told(&ann), Vec::<String>::new());
+    // Her page, told so, refuses her writing itself.
+    ann.session.seat_as(ed_product_clm::seated("reader"));
+    ann.session.dispatch(&typed("more"));
+    assert_eq!(outbox(&mut ann.session), Vec::<Vec<u8>>::new());
+    assert_eq!(texts(&ann.session), ["draft"]);
+    // Everyone reads: Ben is the one who did not yet. A page that takes no notice still writes —
+    // and the server refuses it.
+    assert_eq!(hub.reseat("deal", &keeper, None, "reader"), Ok(1));
+    assert_eq!((told(&ann), told(&ben)), (vec![], vec!["reader".to_owned()]));
+    ben.session.dispatch(&typed("late"));
+    assert_eq!(texts(&ben.session).concat().len(), 9, "his own page shows it for now");
+    let mut both = [ann, ben];
+    settle(&hub, &mut both);
+    assert!(
+        both.iter().all(|member| texts(&member.session) == ["draft"]),
+        "refused: nobody has it, he neither"
+    );
+    let [ann, mut ben] = both;
+    // Given a seat that writes again, he writes.
+    assert_eq!(hub.reseat("deal", &keeper, Some("ben"), "editor"), Ok(1));
+    assert_eq!(told(&ben), ["editor"]);
+    // His caret went with what was refused: he puts it at the document's end and writes.
+    let mut at_end = [2u32, 9, 0].iter().flat_map(|word| word.to_le_bytes()).collect::<Vec<u8>>();
+    at_end.extend(typed("late"));
+    ben.session.dispatch(&at_end);
+    let mut both = [ann, ben];
+    settle(&hub, &mut both);
+    assert!(
+        both.iter().all(|member| texts(&member.session).concat().len() == 9),
+        "{:?}",
+        both.iter().map(|member| texts(&member.session)).collect::<Vec<_>>()
+    );
+    let [ann, ben] = both;
+    // Only the application's keeper gives seats, known ones, in a document there is.
+    let editor = pass_for("deal", "ben", "editor");
+    assert!(matches!(hub.reseat("deal", &editor, None, "reader"), Err(Refusal::Door(_))));
+    assert!(matches!(hub.reseat("deal", &[], None, "reader"), Err(Refusal::Door(_))));
+    assert!(matches!(hub.reseat("deal", &keeper, None, "king"), Err(Refusal::Room(_))));
+    let elsewhere = pass_for("nothing", "app", "owner");
+    assert!(matches!(hub.reseat("nothing", &elsewhere, None, "reader"), Err(Refusal::Room(_))));
+    assert!(!dir.join("nothing").exists());
+    // After the server starts again the seat given stands: Ann, come back as herself with nothing
+    // new said, is told nothing and is still refused.
+    let was = ann.actor;
+    hub.leave(&ann.seat);
+    hub.leave(&ben.seat);
+    drop(hub);
+    let hub = guarded(&dir);
+    let info = |hub: &Hub| hub.info("deal", &keeper).unwrap().people;
+    assert_eq!(info(&hub), vec![]);
+    let back = come_in(&hub, "deal", was, "ann", "reader").unwrap();
+    assert_eq!(info(&hub), [("ann".to_owned(), "reader".to_owned())]);
+    hub.leave(&back.seat);
+    // A server without a door seats nobody.
+    let open = Hub::new(fresh("reseat-open"), &plugins(), blank().unwrap()).unwrap();
+    assert!(matches!(open.reseat("deal", &[], None, "reader"), Err(Refusal::Room(_))));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn only_who_the_application_vouches_for_comes_in_to_do_what_their_seat_allows() {
     let dir = fresh("door");
     let hub = guarded(&dir);

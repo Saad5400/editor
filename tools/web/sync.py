@@ -318,6 +318,24 @@ def main():
             olga.evaluate(f"window.editor.run('remove-comment', {{ id: '{seen[0]['id']}' }})")
             sam.wait_for_timeout(600)
             check('a suggester answers it; taken away, the thread is gone from every page', thread == [['Olga', 'Which price?'], ['Sam', 'The fixed one.']] and sam.evaluate("window.editor.ask('comments')") == [] and whole(sam) == 'The price is fixed.', (thread, whole(sam)))
+            # The application gives the owner a reader's seat while she is in the room: her page is
+            # told at once and writes no more, nor does the server take what a page might still send;
+            # given her seat back, she writes again.
+            status, moved = application('review', 'seats', {'who': 'olga', 'seat': 'reader'})
+            olga.wait_for_timeout(500)
+            seat = olga.evaluate("window.link.seat")
+            olga.keyboard.press('Control+End')
+            olga.keyboard.type(' More.')
+            olga.wait_for_timeout(500)
+            check('a seat taken away while its holder is in the room stops her writing at once', (status, moved.get('moved'), seat) == (200, 1, 'reader') and whole(olga) == whole(sam) == 'The price is fixed.', (status, moved, seat, whole(olga), whole(sam)))
+            status, moved = application('review', 'seats', {'who': 'olga', 'seat': 'owner'})
+            olga.wait_for_timeout(500)
+            olga.keyboard.press('Control+End')
+            olga.keyboard.type(' More.')
+            sam.wait_for_timeout(700)
+            check('given the seat back, she writes again', (status, olga.evaluate("window.link.seat")) == (200, 'owner') and whole(olga) == whole(sam) == 'The price is fixed. More.', (status, whole(olga), whole(sam)))
+            status, said = application('review', 'seats', {'seat': 'king'})
+            check('a seat nobody knows is given to nobody', status in (400, 422) and 'error' in said, (status, said))
             sam.close()
             olga.close()
             # A document of several pages is a file of as many, with its last words on its last page.

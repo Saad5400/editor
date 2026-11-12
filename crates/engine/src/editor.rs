@@ -58,6 +58,11 @@ impl Editor {
         &self.session
     }
 
+    /// From now on the user may do what this allows.
+    pub fn set_policy(&mut self, policy: Arc<dyn ed_model::Policy>) {
+        self.session.replica_mut().set_policy(policy);
+    }
+
     /// What the user sees.
     pub fn view(&self) -> &Document {
         self.session.replica().view()

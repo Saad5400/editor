@@ -55,6 +55,16 @@ try {
 } catch (EditorServerException $none) {
     $check('a server without fonts says it makes no files', $none->getCode() === 404, $none->getCode());
 }
+$named = $server->word($doc, title: 'عقد', author: 'Qanoniah');
+$check('a file is told what it is called and who wrote it', str_contains($named, 'docProps/core.xml') && ! str_contains($word, 'docProps/core.xml'));
+$check('the outline of titles is told', $server->ask($doc, 'titles') === []);
+$check('everyone is given a seat at once', $server->reseat($doc, 'reader') === 0, 'nobody sat in it');
+try {
+    $server->reseat($doc, 'king');
+    $check('a seat nobody knows is given to nobody', false);
+} catch (EditorServerException $refused) {
+    $check('a seat nobody knows is given to nobody', $refused->getCode() === 422, $refused->getCode());
+}
 $check('the copy is taken away', $server->remove($copy) === true && $server->remove($copy) === false);
 $server->remove($doc);
 echo "editor check: {$passed} checks passed against {$address}\n";

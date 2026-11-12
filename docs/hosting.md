@@ -113,6 +113,7 @@ Over HTTP on the application's address, the pass in `Authorization: Bearer <pass
 | `GET /v1/docs/<doc>` | how it stands: `{"stored": true, "seq": 41, "people": [{"who": "…", "seat": "…"}]}`; `seq` grows with every change |
 | `GET /v1/docs/<doc>/versions`, `POST` there `{"name": "…"}` | saved versions listed, one saved |
 | `POST /v1/docs/<doc>/restore` `{"seq": 7}` | the document made to read as that version did |
+| `POST /v1/docs/<doc>/seats` `{"seat": "reader", "who": "<who>"}` | everyone the application names `who` — or, with no `who`, everyone who ever sat in the document — holds that seat from now on: those in the room are told and write no more than it allows, at once [0045]. Answers `{"moved": 3}` |
 
 A new empty document needs no request: it comes into being when its room is first entered.
 Errors are `{"error": "…"}` with 400 (cannot be read), 401 (the door), 404, 422 (refused).

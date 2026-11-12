@@ -34,6 +34,9 @@ const NARROW = 640;
  * `words`: the words on the menu a finger gets beside what it picked — `{ copy, cut, paste, all }`,
  * English where not said.
  *
+ * `onSeat`: called with the seat the user holds from then on, when the application gives them
+ * another while they are in the room.
+ *
  * `names`: a function from who the application says someone is to the name shown over their caret.
  * `cover`, `backdrop`, `zoom`, `resolve`, `sheet`: as the view takes them.
  *
@@ -74,6 +77,11 @@ export async function mount(host, options = {}) {
         if (room.seat === 'suggester') {
             view.suggest(true, options.who ?? '');
         }
+        // Given another seat while here, the user suggests or not as that seat does.
+        room.link.onSeat = (seat) => {
+            view.suggest(seat === 'suggester', options.who ?? '');
+            options.onSeat?.(seat);
+        };
     }
     return { view, engine, link: room ? room.link : null, seat: room ? room.seat : null };
 }

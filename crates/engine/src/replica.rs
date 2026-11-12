@@ -62,6 +62,12 @@ impl Replica {
         self.actor
     }
 
+    /// From now on the user may do what this allows: their seat was changed while they sat in it.
+    /// What they did before and the server has not confirmed is the server's to judge.
+    pub fn set_policy(&mut self, policy: Arc<dyn Policy>) {
+        self.policy = policy;
+    }
+
     /// What the user sees: confirmed state plus own unconfirmed work.
     pub fn view(&self) -> &Document {
         &self.view

@@ -73,6 +73,18 @@ final class EditorServer
         return $this->file('docx', $document, $pictures, $clean, $version, $title, $author);
     }
 
+    /**
+     * Give the people of a document another seat, at once: everyone the application names `$who`,
+     * or with nobody named everyone who ever sat in it — after signing, `reseat($document, 'reader')`.
+     * Answers how many were given it.
+     */
+    public function reseat(string $document, string $seat, ?string $who = null): int
+    {
+        $said = array_filter(['seat' => $seat, 'who' => $who], fn (?string $word) => $word !== null);
+
+        return (int) ($this->json('POST', "/v1/docs/{$document}/seats", 'owner', $document, $said)['moved'] ?? 0);
+    }
+
     /** A new document made out of another: a contract out of a template. */
     public function copy(string $from, string $to): void
     {

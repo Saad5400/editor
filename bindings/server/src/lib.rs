@@ -56,6 +56,8 @@ const GONE: u32 = 6;
 const VERSIONS: u32 = 7;
 const VERSION: u32 = 8;
 const SAVE: u32 = 9;
+/// To a connection: the seat it holds from now on.
+const SEAT: u32 = 10;
 /// The longest a client's word about where it is may be, in bytes.
 const LONGEST_WHERE: usize = 64;
 /// A room found empty and unasked for by this many sweeps in a row is closed.
@@ -717,6 +719,41 @@ impl Hub {
             room.seat(actor, who, None).map_err(Refusal::Room)?;
         }
         done.map_err(Refusal::Room)
+    }
+
+    /// Give the people of a document another seat, at once: everyone the application names `who`,
+    /// or with nobody named everyone who ever sat in it. From then on they do what that seat
+    /// allows — the ones in the room are told, and whoever comes back as one of them holds it
+    /// until a pass says otherwise. What the application does when a contract is signed: everyone
+    /// reads. For a pass in a seat that keeps documents; how many actors were given the seat.
+    pub fn reseat(&self, doc: &str, pass: &[u8], who: Option<&str>, seat: &str) -> Result<usize, Refusal> {
+        self.keeper(doc, pass)?;
+        let Some(door) = &self.door else {
+            return Err(Refusal::Room("a server without a door seats nobody".to_owned()));
+        };
+        if !(door.known)(seat) {
+            return Err(Refusal::Room("a seat nobody knows".to_owned()));
+        }
+        if !self.dir.join(doc).is_dir() {
+            return Err(Refusal::Room("no such document".to_owned()));
+        }
+        let room = self.room(doc).map_err(Refusal::Room)?;
+        let mut room = locked(&room);
+        let moved: Vec<(u64, String)> = locked(&room.seated)
+            .iter()
+            .filter(|(_, (named, held))| who.is_none_or(|who| who == named) && held != seat)
+            .map(|(actor, (named, _))| (*actor, named.clone()))
+            .collect();
+        for (actor, named) in &moved {
+            room.seat(*actor, named, Some(seat)).map_err(Refusal::Room)?;
+        }
+        let mut told = Out::default();
+        told.word(SEAT);
+        told.bytes(seat.as_bytes());
+        for peer in room.peers.values().filter(|peer| moved.iter().any(|(actor, _)| *actor == peer.actor)) {
+            let _ = peer.sender.send(told.0.clone());
+        }
+        Ok(moved.len())
     }
 
     /// The names of the documents stored, in order. Where there is a door: for a pass made out for

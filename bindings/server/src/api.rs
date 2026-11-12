@@ -177,6 +177,16 @@ fn answer(hub: &Hub, asked: &Asked) -> (u16, Answer) {
                     .map(|saved| json!({ "saved": saved.as_ref().map(version) })),
             )
         }
+        (["", "v1", "docs", doc, "seats"], "POST") => match body_word(&asked.body, "seat") {
+            Some(seat) => {
+                let who = body_word(&asked.body, "who");
+                kept(
+                    hub.reseat(doc, &asked.pass, who.as_deref(), &seat)
+                        .map(|moved| json!({ "moved": moved })),
+                )
+            }
+            None => (400, json!({ "error": "a seat is given by its name" })),
+        },
         (["", "v1", "docs", doc, "restore"], "POST") => match body_number(&asked.body, "seq") {
             Some(seq) => {
                 kept(hub.restore(doc, &asked.pass, seq).map(|changed| json!({ "changed": changed })))

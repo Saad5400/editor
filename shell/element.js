@@ -84,6 +84,10 @@ class EdEditor extends HTMLElement {
                 upload: this.upload ?? undefined,
                 names: this.names ?? undefined,
                 words: this.words ?? undefined,
+                onSeat: (seat) => {
+                    this.seat = seat;
+                    this.tell('seat', { seat });
+                },
             });
             // Taken off the page while it opened: nothing is left standing.
             if (!this.isConnected) {

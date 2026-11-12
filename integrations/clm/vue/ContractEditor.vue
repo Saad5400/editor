@@ -38,6 +38,8 @@ const emit = defineEmits<{
     field: [field: any];
     people: [people: { name: string; color: string }[]];
     state: [state: { state: 'live' | 'away' | 'refused'; reason?: string }];
+    // The application gave the user another seat while they were in the room.
+    seat: [seat: string];
     failed: [reason: string];
 }>();
 
@@ -81,6 +83,7 @@ onMounted(async () => {
     element.addEventListener('field', (event: CustomEvent) => emit('field', event.detail));
     element.addEventListener('people', (event: CustomEvent) => emit('people', event.detail));
     element.addEventListener('state', (event: CustomEvent) => emit('state', event.detail));
+    element.addEventListener('seat', (event: CustomEvent) => emit('seat', event.detail.seat));
     element.addEventListener('failed', (event: CustomEvent) => emit('failed', event.detail.reason));
     host.value?.append(element);
 });
