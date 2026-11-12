@@ -13,7 +13,8 @@
 // Properties, set before the element is put on the page or at any time before `ready`: `upload`
 // (a function that keeps a picture's file and resolves with its address), `names` (a function
 // from who someone is to the name shown over their caret), `words` (the words on a finger's menu:
-// `{ copy, cut, paste, all }`) and `askLink` (a function that, given the address a link leads to
+// `{ copy, cut, paste, all }`), `snapshot` (for a document of the page alone: a saved version to
+// show, in the seat the attribute `seat` names) and `askLink` (a function that, given the address a link leads to
 // now, answers the one it should lead to, `''` for none, `null` for never mind — the
 // application's own box in place of the browser's).
 //
@@ -35,6 +36,7 @@ class EdEditor extends HTMLElement {
         this.names = null;
         this.words = null;
         this.askLink = null;
+        this.snapshot = null;
         this.opening = null;
     }
 
@@ -84,6 +86,8 @@ class EdEditor extends HTMLElement {
                 upload: this.upload ?? undefined,
                 names: this.names ?? undefined,
                 words: this.words ?? undefined,
+                snapshot: this.snapshot ?? undefined,
+                seat: said('seat') ?? undefined,
                 onSeat: (seat) => {
                     this.seat = seat;
                     this.tell('seat', { seat });

@@ -1032,6 +1032,31 @@ def main():
         }""")
         copied = re.sub(r' (dir|style)="[^"]*"', '', copied[copied.rfind('<table'):])
         check('a table whose cells lie over others is put in and copied so', cells_after == cells_before + 4 and copied.startswith('<table><tr><td colspan="2"><p>wide</p></td><td rowspan="2"><p>tall</p></td></tr><tr><td><p>m1</p></td><td><p>m2</p></td></tr></table>'), (cells_before, cells_after, copied[:300]))
+        # A saved version is shown on a page of its own, to be looked at and not written in, and how
+        # it differs from another is shown there: two earlier versions compared.
+        versions = page.evaluate("""async () => {
+            const { mount } = await import('/shell/mount.js');
+            const fonts = [{ family: 'amiri', url: '/fixtures/fonts/Amiri-Regular.ttf' }, { family: 'crimson', url: '/fixtures/fonts/CrimsonText-Regular.ttf' }];
+            const start = async (options) => {
+                const host = document.createElement('div');
+                host.style.cssText = 'position:fixed;left:-3000px;top:0;width:900px;height:700px;overflow:auto';
+                document.body.append(host);
+                return (await mount(host, { fonts, ...options })).view;
+            };
+            // Two versions made here: one says more than the other.
+            const first = await start({});
+            first.run('insert-text', { text: 'The price is fixed.' });
+            const older = first.engine.snapshot();
+            first.run('insert-text', { text: ' It is paid monthly.' });
+            const newer = first.engine.snapshot();
+            const shown = await start({ snapshot: newer, seat: 'reader' });
+            const texts = (view) => view.ask('blocks').map((block) => block.text);
+            const refused = shown.run('insert-text', { text: 'no' });
+            const differs = shown.compare(older);
+            return { read: texts(shown), refused: Boolean(refused.refused) || !refused.changed, still: texts(shown), differs };
+        }""")
+        wrote = [found for found in (versions['differs'] or []) if found.get('what') == 'inserted']
+        check('a saved version is shown to be read, and how it differs from an earlier one', versions['read'] == ['The price is fixed. It is paid monthly.'] and versions['refused'] and versions['still'] == versions['read'] and len(wrote) == 1 and wrote[0].get('text') == ' It is paid monthly.', versions)
         # With the shift key the words alone go in.
         page.keyboard.press('Control+End')
         page.evaluate("document.querySelector('.ed-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'V', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))")

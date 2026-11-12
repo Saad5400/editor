@@ -18,7 +18,10 @@ const NARROW = 640;
  * For a document the server keeps: `server` (the address its rooms are reached at, `wss://…`), `doc`
  * (the document's name) and `pass` (what the application signed for this user and document, or a
  * function that gives a fresh one — asked again whenever the page comes back after its connection
- * was cut). Without `server` the document is a new one of this page alone.
+ * was cut). Without `server` the document is one of this page alone: a new one, or the one
+ * `snapshot` holds — a saved version, as `link.version(seq)` gives it — shown in the seat `seat`
+ * names (`'reader'` to only look at it). Two such pages show two versions side by side, and
+ * `view.compare(snapshot)` on one shows how it differs from the other.
  *
  * `who`: the name this user's suggestions are made under. In the seat of a suggester the user
  * suggests from the start; anyone else does once the application says `view.suggest(true, who)`.
@@ -50,7 +53,7 @@ export async function mount(host, options = {}) {
     const room = server ? await join(server, doc, pass) : null;
     const engine = room
         ? new Engine(room.actor, room.counter, room.seq, room.snapshot, room.seat)
-        : new Engine(7n, 1n, 0n, Engine.blank(), '');
+        : new Engine(7n, 1n, 0n, options.snapshot ?? Engine.blank(), options.seat ?? '');
     const fetched = await Promise.all(
         fonts.map(async (font) => new Uint8Array(await (await fetch(font.url)).arrayBuffer())),
     );

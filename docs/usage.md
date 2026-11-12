@@ -115,6 +115,9 @@ buttons there. `shell/index.html` is a complete small toolbar to copy from.
   on from the start.
 - **Comments**: `view.run('add-comment', { text, who })` about what is picked; `reply-comment`,
   `edit-comment`, `remove-comment` with `{ id }`.
+- **Two earlier versions side by side**: `mount(host, { snapshot: await link.version(seq),
+  seat: 'reader', fonts })` shows a saved version on a page of its own, to be read and not
+  written in; `view.compare(otherSnapshot)` there shows how it differs from another.
 - **Versions**: `link.saveVersion(name)`, `link.versions()`, `link.version(seq)`;
   `view.compare(snapshot)` shows what differs on the pages, `view.restoreTo(snapshot)` goes back.
 - **The connection**: `link.onState = (state) => …` with `live`, `away`, `refused`. A page whose
