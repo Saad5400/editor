@@ -680,6 +680,12 @@ fn line_height_and_spacing_move_what_follows() {
     };
     assert_eq!(rows(&mut world), vec![pt(24); lines as usize]);
     assert_eq!(world.attr(0, paragraph::LINE_PERCENT), None);
+    // A line with larger text on it is as much taller: the first line alone.
+    world.pick(0, 0, 3);
+    world.run(marks::SET_SIZE, &Args::new().with("value", int(i64::from(pt(20).0))));
+    let mixed = rows(&mut world);
+    assert_eq!((mixed[0], mixed[1]), (pt(40), pt(24)));
+    world.run(marks::SET_SIZE, &Args::new());
     // The block's own size is what its text is as large as where the text says none: the lines
     // follow it.
     world.run(paragraph::SET_TEXT_SIZE, &Args::new().with("value", int(i64::from(pt(8).0))));
@@ -8422,6 +8428,60 @@ fn text_made_code_is_set_in_a_family_of_one_width_on_grey() {
     assert_eq!(looks(&world), [plain("run cargo test now"), code("!x", marks::CODE_BEHIND)]);
     world.doc().check().unwrap();
     world.settle();
+}
+
+#[test]
+fn a_table_says_the_room_around_it_and_in_its_cells() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["before", "after"]);
+    world.table(0, 2, 2);
+    world.name_cells();
+    let geometry = world.pages.geometry();
+    // Where the blocks stand: before, the four cells, after.
+    let tops = |world: &mut World| {
+        let pages = world.settle();
+        pieces(&pages[0], &geometry).iter().map(|piece| piece.y).collect::<Vec<_>>()
+    };
+    let usual = tops(&mut world);
+    let line = usual[3].minus(usual[1]).minus(table::PAD_V.times(2));
+    world.caret(1, 0);
+    let room = |pad: i32, before: i32, after: i32| {
+        Args::new()
+            .with("pad-down", int(i64::from(pt(pad).0)))
+            .with("before", int(i64::from(pt(before).0)))
+            .with("after", int(i64::from(pt(after).0)))
+    };
+    world.run(table::SET_TABLE_ROOM, &room(10, 20, 0));
+    let said = tops(&mut world);
+    // The first cell's text: under the block before, the table's room, and the cell's own.
+    let first_row =
+        usual[0].plus(usual[1].minus(usual[0]).minus(pt(6)).minus(table::PAD_V)).plus(pt(20)).plus(pt(10));
+    assert_eq!(said[1], first_row);
+    assert_eq!(said[3], said[1].plus(line).plus(pt(20)), "a row is its text and the room above and below it");
+    // No room under the table: what follows stands right under its last row.
+    assert_eq!(
+        said[5].minus(said[3]),
+        usual[5].minus(usual[3]).plus(pt(10).minus(table::PAD_V)).minus(pt(6))
+    );
+    // Read as prose, for the files: the room in its cells.
+    let prose = world.registry.prose(world.doc(), geometry).body;
+    let Some(ed_api::inline::Piece::Grid(grid)) = prose.get(1) else { panic!("a table") };
+    assert_eq!(grid.pad_down, pt(10));
+    // Nothing said takes a setting away; outside a table there is nothing to do; a length that is
+    // none is refused.
+    world.run(
+        table::SET_TABLE_ROOM,
+        &Args::new()
+            .with("pad-down", AttrValue::Null)
+            .with("before", AttrValue::Null)
+            .with("after", AttrValue::Null),
+    );
+    assert_eq!(tops(&mut world), usual);
+    assert_eq!(world.try_run(table::SET_TABLE_ROOM, &Args::new()), Ok(Ran::NotApplicable));
+    let bad = Args::new().with("before", int(-1));
+    assert_eq!(world.try_run(table::SET_TABLE_ROOM, &bad), Err(CommandError::BadArg(Arc::from("before"))));
+    world.caret(0, 0);
+    assert_eq!(world.try_run(table::SET_TABLE_ROOM, &room(1, 1, 1)), Ok(Ran::NotApplicable));
 }
 
 /// Content to put in, said as the command is told it: named values.
