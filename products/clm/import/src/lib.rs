@@ -58,6 +58,9 @@ struct Writer {
     in_cell: bool,
     /// The names of blocks given so far.
     names: BTreeSet<String>,
+    /// While the blocks for the head or the foot of pages are written: the block made of each of the
+    /// old paragraphs, by the number Word gave the paragraph.
+    story: Option<BTreeMap<u64, NodeId>>,
 }
 
 /// Where the next block goes.
@@ -232,6 +235,11 @@ impl Writer {
                 "text" => {
                     let text = child.get("text").and_then(Value::as_str).unwrap_or("");
                     let shown: String = text.chars().filter(|c| !c.is_control() || *c == '\t').collect();
+                    // At the head and the foot of pages, the number of the page is asked for another way.
+                    let shown = match self.story {
+                        Some(_) => shown.replace("{{PAGE}}", "{page}").replace("{{NUMPAGES}}", "{pages}"),
+                        None => shown,
+                    };
                     (shown, self.look(child.get("marks"), base))
                 }
                 "hardBreak" => ("\n".to_owned(), Props::default()),
@@ -379,6 +387,96 @@ impl Writer {
         Ok(())
     }
 
+    /// The blocks Word set at the head or the foot of every page: a holder outside the document's flow,
+    /// with the old blocks in it and the old pictures floating from the paragraph each belonged to.
+    fn story(&mut self, root: NodeId, kind: &str, old: &Value) -> Result<(), ImportError> {
+        let holder = self.fresh(1)?;
+        let pos = NodePos::FirstIn(root);
+        self.apply(&Op::InsertNode {
+            id: holder,
+            kind: kind_id(&Name::new(kind)),
+            shape: Shape::Blocks,
+            pos,
+        })?;
+        self.set(holder, ed_api::HIDDEN, AttrValue::Bool(true))?;
+        if let Some(edge) = pixels(old.get("distance")) {
+            self.set(holder, document::STORY_EDGE, length(edge))?;
+        }
+        let mut place = Place { holder, after: None };
+        let before = self.report.blocks;
+        self.story = Some(BTreeMap::new());
+        let written = self.blocks(&mut place, old.get("content"), &Setting::default());
+        let blocks = self.story.take().unwrap_or_default();
+        written?;
+        // A holder always holds a block.
+        if place.after.is_none() {
+            self.block(&mut place, paragraph::NODE, &Setting::default())?;
+        }
+        // What stands at the head and the foot is no block of the document's text.
+        self.report.blocks = before;
+        let Some(first) = self.doc.node(holder).and_then(|holder| match holder.body() {
+            ed_api::model::Body::Blocks(children) => children
+                .iter()
+                .map(ed_api::model::Child::node)
+                .find(|child| child.is_live())
+                .map(|child| child.id()),
+            _ => None,
+        }) else {
+            return Ok(());
+        };
+        // Where the text area ends, for pictures said to stand so far from its left.
+        let said = |name: &str, otherwise: i64| match self.doc.root().attr(attr_key(&Name::new(name))) {
+            Some(AttrValue::Int(units)) => *units,
+            _ => otherwise,
+        };
+        let (a4, inch) = (i64::from(Au::points(595).0), i64::from(Au::points(72).0));
+        let text_area = said(document::PAGE_WIDTH, a4)
+            .saturating_sub(said(document::MARGIN_START, inch))
+            .saturating_sub(said(document::MARGIN_END, inch));
+        for picture in old.get("images").and_then(Value::as_array).map_or(&[][..], Vec::as_slice) {
+            let block = picture.get("paragraphIndex").and_then(Value::as_u64).and_then(|at| blocks.get(&at));
+            let block = block.copied().unwrap_or(first);
+            let Some(src) = picture.get("src").and_then(Value::as_str).and_then(inside_picture) else {
+                self.left_out("a picture at the head or foot of pages (of a kind that cannot be kept)");
+                continue;
+            };
+            let units = |name: &str| {
+                picture.get(name).and_then(Value::as_f64).map_or(0, |pixels| {
+                    #[allow(
+                        clippy::cast_possible_truncation,
+                        reason = "kept within how far a picture may float"
+                    )]
+                    let units = (pixels * 48.0).round().clamp(-256_000.0, 256_000.0) as i64;
+                    units
+                })
+            };
+            let (wide, tall) = (units("width").clamp(64, 256_000), units("height").clamp(64, 256_000));
+            let rtl = self.doc.node(block).is_some_and(|block| {
+                let stated = block.attr(attr_key(&Name::new(paragraph::DIRECTION)));
+                matches!(stated, Some(AttrValue::Str(dir)) if &**dir == "rtl")
+            });
+            let across =
+                if rtl { text_area.saturating_sub(units("x")).saturating_sub(wide) } else { units("x") };
+            let key = |name: &str| prop_key(&Name::new(name), false);
+            let props = Props::default().with(&[
+                (key(image::IMAGE), Some(word(&src))),
+                (key(image::WIDTH), Some(AttrValue::Int(wide))),
+                (key(image::HEIGHT), Some(AttrValue::Int(tall))),
+                (key(image::X), Some(AttrValue::Int(across.clamp(-256_000, 256_000)))),
+                (key(image::Y), Some(AttrValue::Int(units("y")))),
+            ]);
+            let id0 = self.fresh(1)?;
+            let text = Arc::from(image::OBJECT.to_string());
+            self.apply(&Op::InsertText {
+                id0,
+                at: Anchor::Start(block),
+                text,
+                props: TextProps::Set(props),
+            })?;
+        }
+        Ok(())
+    }
+
     /// The properties of a picture's character, if the picture can be fetched and has a size.
     fn picture(&mut self, node: &Value) -> Option<Props> {
         let attrs = node.get("attrs")?;
@@ -501,6 +599,10 @@ impl Writer {
                     }
                     let kind = if title.is_some() { heading::NODE } else { paragraph::NODE };
                     let id = self.block(place, kind, &setting)?;
+                    let number = node.get("attrs").and_then(|attrs| attrs.get("wordParagraphIndex"));
+                    if let (Some(blocks), Some(number)) = (&mut self.story, number.and_then(Value::as_u64)) {
+                        blocks.insert(number, id);
+                    }
                     self.inline(id, node.get("content"), &setting.text)?;
                 }
                 "clause" => self.clause(place, node, base)?,
@@ -831,6 +933,17 @@ impl Writer {
             }
         }
         self.merged(grid, &rows, &row_ids, &col_ids)?;
+        // A table whose every cell says it has no line on any side is drawn without lines.
+        let bare = |cell: &Cell<'_>| {
+            let said =
+                |side: &str| cell.old.get("attrs").and_then(|attrs| attrs.get(side)).and_then(Value::as_str);
+            ["borderTop", "borderBottom", "borderLeft", "borderRight"]
+                .iter()
+                .all(|side| said(side) == Some("none"))
+        };
+        if rows.iter().flatten().all(bare) {
+            self.set(grid, table::LINES, word(table::NO_LINES))?;
+        }
         // A row is no shorter than the old one said.
         for (height, row_id) in row_heights(node).into_iter().zip(&row_ids) {
             if let (Some(height), Some(col_id)) = (height, col_ids.first()) {
@@ -934,6 +1047,48 @@ fn placed(rows: &[Vec<Value>]) -> Vec<Vec<Cell<'_>>> {
     all
 }
 
+/// The bytes a text stands for that is written with the 64 letters a picture inside a document is
+/// written with; `None` if a letter is none of them.
+fn unwritten(text: &str) -> Option<Vec<u8>> {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut bytes = Vec::new();
+    let (mut held, mut bits) = (0u32, 0u32);
+    for letter in text.bytes().filter(|letter| *letter != b'=') {
+        let value = u32::try_from(LETTERS.iter().position(|known| *known == letter)?).ok()?;
+        held = (held << 6) | value;
+        bits = bits.saturating_add(6);
+        if bits >= 8 {
+            bits = bits.saturating_sub(8);
+            bytes.push(u8::try_from((held >> bits) & 0xFF).ok()?);
+        }
+    }
+    Some(bytes)
+}
+
+/// The bytes of a picture that is written into a document itself (`data:image/…;base64,`): what a
+/// program that draws the document's pages hands to whatever reads pictures.
+pub fn picture_bytes(src: &str) -> Option<Vec<u8>> {
+    let written = src.get(src.find(";base64,")?.saturating_add(8)..)?;
+    ed_api::inline::picture_address(src).then(|| unwritten(written)).flatten()
+}
+
+/// A picture written into the old document, as this editor keeps it: one that is only a picture as it
+/// is, and one that is a drawing of a single box of one colour — as Word's lines and bars arrive — as
+/// that colour. Any other drawing is not kept: a drawing can hold more than a picture.
+fn inside_picture(src: &str) -> Option<String> {
+    // A drawing is written with or without the words that say it is one; either way it starts so.
+    let written = src.strip_prefix("data:image/svg+xml;base64,").unwrap_or(src);
+    if written.starts_with("PHN2Zy") {
+        let drawing = String::from_utf8(unwritten(written)?).ok()?;
+        let one_box =
+            drawing.matches('<').count() == 3 && drawing.contains("<rect ") && drawing.ends_with("</svg>");
+        let colour = drawing.split("fill=\"#").nth(1)?.split('"').next()?;
+        let whole = colour.len() == 6 && colour.bytes().all(|digit| digit.is_ascii_hexdigit());
+        return (one_box && whole).then(|| format!("{}{}FF", image::FILL, colour.to_uppercase()));
+    }
+    ed_api::inline::picture_address(src).then(|| src.to_owned())
+}
+
 fn kind_of(node: &Value) -> &str {
     node.get("type").and_then(Value::as_str).unwrap_or("")
 }
@@ -1012,6 +1167,7 @@ pub fn import(json: &str) -> Result<(Document, Report), ImportError> {
         clauses: BTreeSet::new(),
         in_cell: false,
         names: BTreeSet::new(),
+        story: None,
     };
     let mut place = Place { holder: root, after: None };
     writer.blocks(&mut place, old.get("content"), &Setting::default())?;
@@ -1023,5 +1179,12 @@ pub fn import(json: &str) -> Result<(Document, Report), ImportError> {
         writer.sheet(root, attrs)?;
     }
     writer.floating(&old)?;
+    for (name, kind) in [("wordPageHeader", document::PAGE_HEAD), ("wordPageFooter", document::PAGE_FOOT)] {
+        if let Some(story) =
+            old.get("attrs").and_then(|attrs| attrs.get(name)).filter(|story| story.is_object())
+        {
+            writer.story(root, kind, story)?;
+        }
+    }
     Ok((writer.doc, writer.report))
 }

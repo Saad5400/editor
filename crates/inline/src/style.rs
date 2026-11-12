@@ -47,9 +47,22 @@ pub enum Shown {
     Boxed { text: Arc<str>, fill: Color },
 }
 
-/// An address a picture may be fetched from: on the web, or on the server the editor came from.
+/// The longest picture carried inside the document itself, in bytes of its address.
+const LONGEST_INSIDE: usize = 4 << 20;
+
+/// An address a picture may be had from: on the web, on the server the editor came from, or the picture
+/// itself written into the address (`data:`), of a kind that is only a picture: PNG, JPEG, GIF, WebP.
 pub fn picture_address(src: &str) -> bool {
     let starts = |start: &str| src.get(..start.len()).is_some_and(|head| head.eq_ignore_ascii_case(start));
+    for kind in ["png", "jpeg", "gif", "webp"] {
+        let head = format!("data:image/{kind};base64,");
+        if starts(&head) {
+            let inside = src.get(head.len()..).unwrap_or("");
+            let written = !inside.is_empty()
+                && inside.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b));
+            return written && src.len() <= LONGEST_INSIDE;
+        }
+    }
     let web = (starts("https://") && src.len() > 8) || (starts("http://") && src.len() > 7);
     let own = src.starts_with('/') && !src.starts_with("//") && src.len() > 1;
     (web || own) && src.len() <= 2048 && !src.chars().any(|c| c.is_control() || c.is_whitespace())

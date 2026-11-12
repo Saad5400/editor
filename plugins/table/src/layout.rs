@@ -167,6 +167,10 @@ impl Payload for Ruled {
         self
     }
 
+    fn laid_from_start(&self) -> bool {
+        true
+    }
+
     fn paint(&self, at: Rect, list: &mut List) {
         for shade in &self.shades {
             let rect = Rect {

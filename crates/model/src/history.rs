@@ -209,6 +209,30 @@ fn invert_props(
     (!ops.is_empty()).then_some((ops, next, Did::Props { writes: undone }))
 }
 
+/// For a suggestion that is rejected: take back a split whose first half is gone. What was split off
+/// goes too, as it would have gone with that block had it never been split off. (An undo leaves it:
+/// it does not take away what somebody else's change left standing.)
+pub(crate) fn drop_split_off(
+    state: &Document,
+    new_id: NodeId,
+    from: NodeId,
+    op: OpId,
+) -> Option<(Document, Did)> {
+    let left = state.absorbed_by(from);
+    let gone = state.node(left).is_none_or(|left| !left.is_live());
+    if !gone || !state.node(new_id)?.is_live() {
+        return None;
+    }
+    let mut elems = IdRangeSet::new();
+    elems.insert_id(new_id);
+    match state.apply_recording(&Op::Delete { op, elems: elems.clone() }) {
+        Ok((next, Outcome::Applied, _)) => {
+            Some((next, Did::Visibility { op: Some(op), elems, deleted: true }))
+        }
+        _ => None,
+    }
+}
+
 /// The operations that take `did` back in `state`, the state after them, and the record of what they did,
 /// which `invert` in turn takes back. `None` when `did` no longer applies. `fresh` supplies operation ids.
 ///

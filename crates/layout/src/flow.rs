@@ -112,6 +112,10 @@ pub(crate) fn run(
             let seen = if is_flow { at } else { at.saturating_add(size.saturating_sub(1)) };
             cx.examined = cx.examined.max(seen);
         }
+        // A child that says it is not shown is counted and left out.
+        if cx.layouts.hides(child) {
+            continue;
+        }
         let rules = cx.layouts.rules(child);
         let child_resume = inner.take();
         let gap = match previous {
@@ -194,7 +198,9 @@ fn whole(
 ) -> Outcome {
     let space = Space { inline, page: None };
     let mut after: Option<Au> = None;
-    for child in children.iter().map(ed_model::Child::node).filter(|child| child.is_live()) {
+    let shown = |child: &&Arc<Node>| child.is_live() && !cx.layouts.hides(child);
+    let shown: Vec<&Arc<Node>> = children.iter().map(ed_model::Child::node).filter(shown).collect();
+    for child in shown {
         let rules = cx.layouts.rules(child);
         let gap = match after {
             None => Au::ZERO,

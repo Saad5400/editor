@@ -734,6 +734,29 @@ fn an_empty_paragraph_has_one_line_and_a_final_line_break_adds_one() {
     assert_eq!(found[0].fragment.size.block, tall);
     assert_eq!(found[1].fragment.size.block, tall.times(2));
     assert_eq!(found[1].text.para.rows[1].line.seen.len(), 0);
+    // A line break is no glyph: two letters are drawn for "ab" and its break, four for the last block.
+    let drawn: usize = paint(&pages[0], &geometry)
+        .items
+        .iter()
+        .map(|item| match item {
+            Item::Glyphs { glyphs, .. } => glyphs.len(),
+            _ => 0,
+        })
+        .sum();
+    assert_eq!(drawn, 6);
+    // Nor is a mark that only says which way text runs, also where a block holds nothing else.
+    let mut marked = World::new(sheet(260, 2000));
+    marked.write(&["a\u{200F}b\u{200E}", "\n", "\u{200F}"]);
+    let pages = marked.settle();
+    let drawn: usize = paint(&pages[0], &geometry)
+        .items
+        .iter()
+        .map(|item| match item {
+            Item::Glyphs { glyphs, .. } => glyphs.len(),
+            _ => 0,
+        })
+        .sum();
+    assert_eq!(drawn, 2);
 }
 
 #[test]
@@ -1512,7 +1535,7 @@ fn the_drawing_of_a_fixed_document_is_fixed() {
         assert_eq!((&back.items, back.texts.len()), (&list.items, 0));
         assert_ne!(list.texts.len(), 0);
     }
-    assert_eq!(digests, ["f1a5bd227850fd01507f0c357f48190d", "46b45fdcb15de52efe93d746ef38daae"]);
+    assert_eq!(digests, ["f1a5bd227850fd01507f0c357f48190d", "687abbc224c87e870f11b11ba6b3faa8"]);
 }
 
 /// A view of a document of the given paragraphs, the caret at the very start.
@@ -3342,7 +3365,13 @@ fn a_picture_is_fetched_only_from_where_one_can_be_and_has_a_size_that_makes_sen
     let long = format!("/{}", "a".repeat(2048));
     for src in [
         "javascript:alert(1)",
-        "data:image/png;base64,AAAA",
+        "data:image/svg+xml;base64,AAAA",
+        "data:text/html;base64,AAAA",
+        "data:image/png;base64,",
+        "data:image/png;base64,AA AA",
+        "data:image/png,AAAA",
+        "fill:12345",
+        "fill:GGGGGGGG",
         "//other.example/a.png",
         "a.png",
         "",
@@ -3368,6 +3397,21 @@ fn a_picture_is_fetched_only_from_where_one_can_be_and_has_a_size_that_makes_sen
         world.run(image::INSERT_IMAGE, &sized().with("src", word(src)));
     }
     assert_eq!(pictures(&paint(&world.settle()[0], &world.pages.geometry())).len(), 3);
+    // A picture written into the document itself, of a kind that is only a picture.
+    let mut inside = World::new(sheet(260, 2000));
+    inside.write(&["a"]);
+    for src in [
+        "data:image/png;base64,iVBORw0KGgo=",
+        "DATA:image/jpeg;base64,/9j/4AAQ+w==",
+        "data:image/webp;base64,UklGR",
+        "data:image/gif;base64,R0lG",
+    ] {
+        inside.run(image::INSERT_IMAGE, &sized().with("src", word(src)));
+    }
+    assert_eq!(pictures(&paint(&inside.settle()[0], &inside.pages.geometry())).len(), 4);
+    let huge = format!("data:image/png;base64,{}", "A".repeat(4 << 20));
+    let bad = inside.try_run(image::INSERT_IMAGE, &sized().with("src", word(&huge)));
+    assert_eq!(bad, Err(CommandError::BadArg(Arc::from("src"))), "more than four million letters");
     // Whatever is stored, a picture has a size, and what is no address is no picture.
     let prop = |name: &str| ed_api::prop_key(&Name::new(name), false);
     let mut doc = world.doc().clone();
@@ -5368,4 +5412,324 @@ fn a_field_floats_once_from_a_block_on_two_pages_and_stored_by_hand_stays_near()
         rect.x > found[1].x.plus(pt(10)) && rect.y >= found[1].y,
         "in the first line, after five letters"
     );
+}
+
+/// A world whose document has blocks for the head and the foot of every page, on a sheet with margins
+/// tall enough for them.
+fn with_stories(rtl: bool) -> World {
+    let kind = |name: &str| kind_id(&Name::new(name));
+    let hidden = attr_key(&Name::new(ed_api::HIDDEN));
+    let node = |at: u64, name: &str, shape: Shape, pos: NodePos| Op::InsertNode {
+        id: id(1, at),
+        kind: kind(name),
+        shape,
+        pos,
+    };
+    let text = |at: u64, block: u64, text: &str| Op::InsertText {
+        id0: id(1, at),
+        at: ed_model::Anchor::Start(id(1, block)),
+        text: Arc::from(text),
+        props: ed_model::TextProps::Inherit,
+    };
+    let said = |at: u64, block: u64| Op::SetAttr {
+        op: id(1, at),
+        node: id(1, block),
+        key: hidden,
+        value: Some(AttrValue::Bool(true)),
+    };
+    let ops = [
+        node(10, document::PAGE_HEAD, Shape::Blocks, NodePos::FirstIn(id(1, 1))),
+        node(11, paragraph::NODE, Shape::Inline, NodePos::FirstIn(id(1, 10))),
+        text(20, 11, "HEAD LINE"),
+        node(12, paragraph::NODE, Shape::Inline, NodePos::After(id(1, 11))),
+        text(40, 12, "second head line"),
+        said(60, 10),
+        node(13, document::PAGE_FOOT, Shape::Blocks, NodePos::After(id(1, 2))),
+        node(14, paragraph::NODE, Shape::Inline, NodePos::FirstIn(id(1, 13))),
+        text(70, 14, "FOOT"),
+        said(80, 13),
+    ];
+    let doc = ops.iter().fold(blank(), |doc, op| doc.apply(op).unwrap().0);
+    let registry = registry();
+    let replica = Replica::new(ActorId::new(10), doc, 0, Arc::new(AllowAll));
+    let editor = Editor::new(Arc::clone(&registry), replica, 1);
+    let geometry = Geometry {
+        width: pt(260),
+        height: pt(300),
+        top: pt(80),
+        bottom: pt(80),
+        start: pt(10),
+        end: pt(30),
+        rtl,
+    };
+    let mut pages = Paginator::new(Arc::clone(registry.layouts()), Policy::default(), geometry);
+    pages.set_resources(Resources::new().with(book()));
+    World { registry, editor, pages }
+}
+
+#[test]
+fn blocks_at_the_head_and_the_foot_of_every_page_are_no_part_of_the_text() {
+    let mut world = with_stories(false);
+    // The document's text is its one block: what stands at the head and the foot is not walked.
+    assert_eq!(world.texts(), [""]);
+    world.write(&[LATIN; 6]);
+    assert_eq!(world.texts().len(), 6);
+    let pages = world.settle();
+    assert!(pages.len() >= 3);
+    let geometry = world.pages.geometry();
+    let line = pieces(&pages[0], &geometry)[0].text.para.rows[0].height;
+    for (number, page) in pages.iter().enumerate() {
+        // The page's own content first, as without them; then the head, then the foot.
+        let content = paint(page, &geometry);
+        let shown = world.pages.show(number).unwrap();
+        assert_eq!(shown.items[..content.items.len()], content.items[..], "page {number}");
+        let extra = List { items: shown.items[content.items.len()..].to_vec(), texts: shown.texts.clone() };
+        let runs = lettered(&shown);
+        let runs = &runs[runs.len() - 3..];
+        assert_eq!(extra.items.len(), 3, "page {number}");
+        assert_eq!(
+            runs.iter().map(|run| run.3.as_str()).collect::<Vec<_>>(),
+            ["HEAD LINE", "second head line", "FOOT"]
+        );
+        // The head starts thirty-six points from the top, at the edge of the text; its lines follow
+        // one another; the foot's last line ends thirty-six points from the bottom.
+        assert_eq!(runs[0].0, pt(10), "page {number}");
+        assert!(runs[0].1 > pt(36) && runs[0].1 < pt(36).plus(line));
+        assert_eq!(runs[1].1, runs[0].1.plus(line));
+        assert!(runs[2].1 < pt(300 - 36) && runs[2].1 > Au(pt(300 - 36).0 - line.0));
+    }
+    // A caret never goes into them: from the start of the text, left stays; from its end, right stays.
+    let mut view = View::new(world.editor, world.pages);
+    view.layout(usize::MAX);
+    assert!(view.press(Motion::DocStart, false) || view.head().is_some());
+    let start = view.head().unwrap();
+    assert!(!key(&mut view, Go::Left));
+    assert_eq!(view.head().unwrap(), start);
+    view.press(Motion::DocEnd, false);
+    let end = view.head().unwrap();
+    assert!(!key(&mut view, Go::Right));
+    assert_eq!(view.head().unwrap(), end);
+    assert_eq!(text_blocks(view.editor().view()).last(), Some(&end.node));
+}
+
+#[test]
+fn the_blocks_at_the_head_of_pages_are_taken_away_and_say_they_are_not_shown() {
+    // On a sheet that starts at the right they are set from the left edge of the text there, which is
+    // the margin where lines end.
+    let mut right = with_stories(true);
+    right.pages.update(right.editor.view());
+    assert!(right.pages.run(usize::MAX));
+    let runs = lettered(&right.pages.show(0).unwrap());
+    assert_eq!((runs.len(), runs[0].3.as_str(), runs[0].0), (3, "HEAD LINE", pt(30)));
+    let mut world = with_stories(false);
+    world.write(&["text"]);
+    let geometry = world.pages.geometry();
+    world.settle();
+    let content = lettered(&paint(&world.pages.pages()[0], &geometry)).len();
+    assert_eq!(lettered(&world.pages.show(0).unwrap()).len(), content + 3);
+    assert!(document::story(world.doc(), true).is_some() && document::story(world.doc(), false).is_some());
+    // Taken away one at a time; twice is nothing to do.
+    world.run(document::REMOVE_PAGE_HEAD, &Args::new());
+    world.settle();
+    let runs = lettered(&world.pages.show(0).unwrap());
+    assert_eq!(runs.iter().map(|run| run.3.as_str()).collect::<Vec<_>>()[content..], ["FOOT"]);
+    assert_eq!(world.try_run(document::REMOVE_PAGE_HEAD, &Args::new()), Ok(Ran::NotApplicable));
+    assert!(document::story(world.doc(), true).is_none());
+    // One that does not say it is not shown would have its text walked as the document's.
+    let foot = document::story(world.doc(), false).unwrap().id();
+    let hidden = attr_key(&Name::new(ed_api::HIDDEN));
+    let loose = Op::SetAttr { op: id(9, 1), node: foot, key: hidden, value: None };
+    let doc = world.doc().apply(&loose).unwrap().0;
+    assert_eq!(text_blocks(&doc).len(), 2);
+    world.run(document::REMOVE_PAGE_FOOT, &Args::new());
+    world.settle();
+    assert_eq!(lettered(&world.pages.show(0).unwrap()).len(), content);
+    assert_eq!(world.try_run(document::REMOVE_PAGE_FOOT, &Args::new()), Ok(Ran::NotApplicable));
+    assert_eq!(world.texts(), ["text"]);
+    // Made anew: one paragraph with the text given, not shown from the start, and only one of a kind.
+    world.run(document::ADD_PAGE_HEAD, &Args::new().with("text", word("New head")));
+    world.run(document::ADD_PAGE_FOOT, &Args::new());
+    assert_eq!(world.try_run(document::ADD_PAGE_HEAD, &Args::new()), Ok(Ran::NotApplicable));
+    assert_eq!(world.texts(), ["text"], "not part of the text");
+    world.settle();
+    let runs = lettered(&world.pages.show(0).unwrap());
+    assert_eq!(runs.iter().map(|run| run.3.as_str()).collect::<Vec<_>>()[content..], ["New head"]);
+    let head = document::story(world.doc(), true).unwrap();
+    assert!(ed_api::is_hidden(&head) && ed_api::is_hidden(&document::story(world.doc(), false).unwrap()));
+    world.run(document::REMOVE_PAGE_HEAD, &Args::new());
+    let bad = Err(CommandError::BadArg(Arc::from("text")));
+    assert_eq!(world.try_run(document::ADD_PAGE_HEAD, &Args::new().with("text", word("a\nb"))), bad);
+    assert_eq!(world.try_run(document::ADD_PAGE_HEAD, &Args::new().with("text", int(1))), bad);
+    assert_eq!(
+        world.try_run(document::ADD_PAGE_HEAD, &Args::new().with("text", word(&"x".repeat(501)))),
+        bad
+    );
+    world.run(document::ADD_PAGE_HEAD, &Args::new().with("text", word(&"x".repeat(500))));
+    assert_eq!(world.texts(), ["text"], "still no part of the text");
+}
+
+#[test]
+fn a_picture_may_float_and_may_be_one_colour() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["abcd", "below"]);
+    let geometry = world.pages.geometry();
+    let before = world.settle();
+    let plain = pieces(&before[0], &geometry)[0].text.para.rows[0].clone();
+    let far = |points: i32| int(i64::from(pt(points).0));
+    let sized = || Args::new().with("width", far(40)).with("height", far(30));
+    // A picture that floats: no room in its line, its corner where it says from its block's corner.
+    world.caret(0, 2);
+    world.run(
+        image::INSERT_IMAGE,
+        &sized().with("src", word("/logo.png")).with("x", far(150)).with("y", far(-20)),
+    );
+    let pages = world.settle();
+    let found = pieces(&pages[0], &geometry);
+    assert_eq!(found[0].text.para.rows[0].line.width, plain.line.width);
+    let shown = pictures(&paint(&pages[0], &geometry));
+    assert_eq!(shown.len(), 1);
+    assert_eq!((shown[0].1.x, shown[0].1.y), (found[0].x.plus(pt(150)), Au(found[0].y.0 - pt(20).0)));
+    assert_eq!((shown[0].1.width, shown[0].1.height), (pt(40), pt(30)));
+    // One that says only how far across is in its line.
+    world.run(image::INSERT_IMAGE, &sized().with("src", word("/b.png")).with("x", far(5)));
+    let pages = world.settle();
+    assert_eq!(pieces(&pages[0], &geometry)[0].text.para.rows[0].line.width, plain.line.width.plus(pt(40)));
+    // A picture that is one colour is a box of that colour: nothing is fetched for it.
+    let green = Color(0x007A_51FF);
+    world.caret(1, 0);
+    world.run(
+        image::INSERT_IMAGE,
+        &sized().with("src", word("fill:007A51FF")).with("x", far(0)).with("y", far(0)),
+    );
+    let pages = world.settle();
+    let found = pieces(&pages[0], &geometry);
+    let list = paint(&pages[0], &geometry);
+    assert_eq!(pictures(&list).len(), 2, "no third picture to fetch");
+    let boxes = shades(&list, green);
+    assert_eq!(boxes.len(), 1);
+    assert_eq!(
+        (boxes[0].x, boxes[0].y, boxes[0].width, boxes[0].height),
+        (found[1].x, found[1].y, pt(40), pt(30))
+    );
+    // How far is no further than four thousand points; what is no number is refused.
+    for (arg, value) in [("x", int(4000 * 64 + 1)), ("y", word("down"))] {
+        let args = sized().with("src", word("/c.png")).with("x", far(1)).with("y", far(1)).with(arg, value);
+        assert_eq!(world.try_run(image::INSERT_IMAGE, &args), Err(CommandError::BadArg(Arc::from(arg))));
+    }
+    // Stored further than that: brought back to as far as a picture may float.
+    let key = |name: &str| ed_api::prop_key(&Name::new(name), false);
+    let elems = world.doc().ids_between(world.block(1), 0, 1).unwrap();
+    let changes = vec![(key(image::X), Some(int(i64::MAX))), (key(image::Y), Some(int(i64::MIN)))];
+    let doc = world.doc().apply(&Op::SetPropsOn { elems, changes }).unwrap().0;
+    let mut other = Paginator::new(Arc::clone(world.registry.layouts()), Policy::default(), sheet(260, 2000));
+    other.set_resources(Resources::new().with(book()));
+    other.update(&doc);
+    assert!(other.run(usize::MAX));
+    let far_box = shades(&paint(&other.pages()[0], &geometry), green)[0];
+    assert_eq!((far_box.x, far_box.y), (found[1].x.plus(pt(4000)), Au(found[1].y.0 - pt(4000).0)));
+}
+
+#[test]
+fn on_a_sheet_that_starts_at_the_right_a_table_s_lines_stand_where_its_cells_do() {
+    // One row of two columns, the first forty points wide, on a sheet that starts at the right.
+    let geometry = Geometry {
+        width: pt(260),
+        height: pt(2000),
+        top: pt(10),
+        bottom: pt(10),
+        start: pt(10),
+        end: pt(10),
+        rtl: true,
+    };
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["before"]);
+    world.table(0, 1, 2);
+    world.name_cells();
+    world.caret(1, 0);
+    world.run(table::SET_COLUMN_WIDTH, &Args::new().with("width", int(i64::from(pt(40).0))));
+    let green = Color(0xE2EF_DAFF);
+    world.run(table::SET_CELL_FILL, &Args::new().with("value", int(i64::from(green.0))));
+    let mut pages = Paginator::new(Arc::clone(world.registry.layouts()), Policy::default(), geometry);
+    pages.set_resources(Resources::new().with(book()));
+    pages.update(world.doc());
+    assert!(pages.run(usize::MAX));
+    let list = paint(&pages.pages()[0], &geometry);
+    // The first column is at the right: its two lines stand forty points apart from the right edge of
+    // the text, and the colour behind its cell lies between them.
+    let (_, down) = ruled_both(&list);
+    let mut stands: Vec<Au> = down.iter().map(|rule| rule.x.plus(rule.width)).collect();
+    stands.sort();
+    assert_eq!(stands, [pt(10), pt(210), pt(250)]);
+    let behind = shades(&list, green);
+    assert_eq!((behind[0].x, behind[0].width), (pt(210), pt(40)));
+    // The first cell's text is set in that column.
+    let first = lettered(&list).into_iter().find(|run| run.3 == "c1").unwrap();
+    assert!(first.0 > pt(210) && first.0 < pt(250), "{:?}", first.0);
+}
+
+#[test]
+fn the_text_of_a_page_starts_under_a_tall_head_and_the_foot_says_the_page_s_number() {
+    // Margins of ten points: the head, thirty-six points from the top, would lie over the text.
+    let mut world = World::new(sheet(260, 400));
+    world.write(&[LATIN; 12]);
+    let geometry = world.pages.geometry();
+    let plain = world.settle();
+    let first = pieces(&plain[0], &geometry)[0].y;
+    assert_eq!(first, pt(10));
+    world.run(document::ADD_PAGE_HEAD, &Args::new().with("text", word("Head of {pages} pages")));
+    world.run(document::ADD_PAGE_FOOT, &Args::new().with("text", word("page {page} of {pages}")));
+    // The sheet the pages are made on has room for both: the text starts six points under the head
+    // and ends six points above the foot.
+    let pages = world.settle();
+    let made = world.pages.geometry();
+    let line = pieces(&pages[0], &made)[0].text.para.rows[0].height;
+    assert_eq!((made.top, made.bottom), (pt(36).plus(line).plus(pt(6)), pt(36).plus(line).plus(pt(6))));
+    assert_eq!(pieces(&pages[0], &made)[0].y, made.top);
+    assert!(pages.len() > plain.len(), "less room for text on each page");
+    // Every page's foot says its own number and how many pages there are.
+    let count = pages.len();
+    for number in 0..count {
+        let shown = world.pages.show(number).unwrap();
+        let runs = lettered(&shown);
+        let texts: Vec<&str> = runs.iter().rev().take(2).map(|run| run.3.as_str()).collect();
+        assert_eq!(texts, [format!("page {} of {count}", number + 1), format!("Head of {count} pages")]);
+        let foot = runs.last().unwrap();
+        assert!(foot.1 > pt(400 - 36).minus(line) && foot.1 < pt(400 - 36), "page {number}");
+    }
+    // In the document's own text the same words are words.
+    world.caret(0, 0);
+    world.type_text("{page} ");
+    world.settle();
+    assert!(lettered(&world.pages.show(0).unwrap()).iter().any(|run| run.3.starts_with("{page} ")));
+    // Without the foot the text ends at the sheet's own margin, and still starts under the head.
+    world.run(document::REMOVE_PAGE_FOOT, &Args::new());
+    world.settle();
+    assert_eq!((world.pages.geometry().top, world.pages.geometry().bottom), (made.top, pt(10)));
+    // A head that says how far it stands from the top stands there, and the text makes room for that.
+    let head = document::story(world.doc(), true).unwrap().id();
+    let edge = Op::SetAttr {
+        op: id(9, 1),
+        node: head,
+        key: attr_key(&Name::new(document::STORY_EDGE)),
+        value: Some(int(i64::from(pt(50).0))),
+    };
+    let doc = world.doc().apply(&edge).unwrap().0;
+    let mut other = Paginator::new(Arc::clone(world.registry.layouts()), Policy::default(), sheet(260, 400));
+    other.set_resources(Resources::new().with(book()));
+    other.update(&doc);
+    assert!(other.run(usize::MAX));
+    assert_eq!(other.geometry().top, pt(50).plus(line).plus(pt(6)));
+    let runs = lettered(&other.show(0).unwrap());
+    let head_line = runs.last().unwrap();
+    assert!(head_line.1 > pt(50) && head_line.1 < pt(50).plus(line), "{:?}", head_line.1);
+    // Taken away, the sheet has its own margins again.
+    world.run(document::REMOVE_PAGE_HEAD, &Args::new());
+    world.settle();
+    assert_eq!((world.pages.geometry().top, world.pages.geometry().bottom), (pt(10), pt(10)));
+    // What stands at the head never takes more than two thirds of the sheet from the text.
+    let mut small = World::new(sheet(260, 60));
+    small.write(&["text"]);
+    small.run(document::ADD_PAGE_HEAD, &Args::new().with("text", word("Head")));
+    small.settle();
+    assert_eq!(small.pages.geometry().top, pt(10), "asked for more than the sheet can give: not given");
 }

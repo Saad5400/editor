@@ -76,6 +76,7 @@ cluster one unit wide.
 | Fields (ADR 0015) | built: `plugins/field`: a field is one character with its name, kind, value, party and box; drawn as a box with a line of text in it (`Shown::Boxed` in the inline layout), or as a picture when a signature was filled with one; reached by name from anywhere; a field may float over the page from its block's corner, taking no room in its line. Missing: floats moved by the mouse, fields on the cover, dates and choices shown their own way, who may fill what, where each field stands told to the application | six tests in `products/clm/tests/pages.rs`, six checks in the browser |
 | Clauses (ADR 0016) | built: `plugins/clause`: a clause is a title of its own kind and the blocks that carry the clause's name; the number before a title is counted, never stored; clauses that are not numbered or were left are not counted; a new line in a title starts the clause's body; unwrap and remove by name or at the caret. Missing: other wordings and the explanation, a hidden title, the body of a clause that was left, the library's panel | two tests in `products/clm/tests/pages.rs`, three checks in the browser |
 | Rules across the page (ADR 0017) | built: `plugins/rule`: an empty paragraph that says it is a rule, drawn with a line across it (`BlockStyle::ruled`); written into, it is a paragraph again. Missing: thickness, colour, style | one test in `products/clm/tests/pages.rs`, one check in the browser |
+| Heads and feet of pages (ADR 0019) | built: blocks at the head and the foot of every page, held in the document outside its flow and its text, laid out when a page is drawn; `{page}` and `{pages}` in their text; the text of a page starts under them; pictures that float, pictures carried in the document, pictures of one colour. Missing: writing in them with the caret, another head for the first page or for even pages, sections | four tests in `products/clm/tests/pages.rs`; a stored contract looked at as a PDF |
 | Lines on every page (ADR 0011) | built: one line at the head and one at the foot of every page, with the page's number and the number of pages, kept by the document plugin and drawn through `Registrar::furniture`. Missing: heads and feet that are documents of their own, a different first page | one test in `products/clm/tests/pages.rs`, one through the bridge, two checks in the browser |
 | PDF (ADR 0012) | built: `ed-pdf` writes pages as a PDF file from their display lists, with the text of every run so that it can be copied and searched; pictures and fonts are handed to it. Missing: links, an outline, tags (PDF/UA, PDF/A), the best order of text for every reader, a service for CLM | one test in `products/clm/tests/pages.rs`; `cargo xtask pdf-test`, 22 checks with tools from outside |
 | First real plugins (study 06 §3.1) | built: `plugins/paragraph` (the node and the settings of any block of text), `plugins/document` (the root), `plugins/marks` (bold, italic, underline, strike, font, size, colour), `plugins/editing` (typing, line break, erasing both ways, new block, text picked across blocks), named as a set in `products/clm`. Each depends on `ed-api` only. Missing: every other plugin; the tests still bring their own way to put a caret by block number | `the_set_of_plugins_builds`, `commands_refuse_what_they_cannot_mean`, the `LAYERS` check |
@@ -108,7 +109,7 @@ the order of mixed text, alignment and the rules under and through text.
 
 | Part | State | Proved by |
 | --- | --- | --- |
-| Import (ADR 0014) | built for what this editor has a like of: text and looks, titles, lists, tables, pictures, fields, clauses, the sheet; tables and text that are not built as the old rules say keep every letter; the rest is left out and counted. Missing: contracts that are PDF pages, the run over production | `products/clm/import/tests/import.rs` (14 tests); the run over 244 local documents |
+| Import (ADR 0014) | built for what this editor has a like of: text and looks, titles, lists, tables, pictures, fields, clauses, the sheet; tables and text that are not built as the old rules say keep every letter; the rest is left out and counted. Missing: contracts that are PDF pages, the run over production | `products/clm/import/tests/import.rs` (15 tests); the run over 244 local documents |
 
 Planted bugs in fields (`tools/mutants/field.py`, 67) and in clauses (`tools/mutants/clause.py`, 69),
 each with what the import makes of the old ones: 61 of 68 and 64 of 69 caught in the first round. The
@@ -144,6 +145,16 @@ Planted bugs in fields that float (`tools/mutants/floats.py`, 28) and in the nam
 floats as a picture, a field that says how far across but not how far down, and a name too long to
 be one.
 
+The random test of suggestions in the core (`a_suggest_only_user_cannot_change_the_original`) found,
+with a seed it had not met, a fault older than this stage: rejecting a suggestion that had split a
+block left the split-off half standing when the first half had been deleted meanwhile. It is mended
+in `crates/model` (the half goes with the block it was split from; an undo still leaves it), the seed
+is kept, and the 29 tests of `crates/engine/tests/sim.rs` pass at 3,000 cases each.
+
+Planted bugs in the heads and feet of pages, pictures that float and Word's heads brought over
+(`tools/mutants/stories.py`, 53): two got through, answered by a head that says its own distance and
+a page with a head and no foot.
+
 A run over stored documents (`cargo run --release -p ed-clm-import --example run -- <file>`, one JSON
 document a line): the 244 contract documents of a local CLM database all come over, sound, within the
 plugins' rules, laid out and with every letter they had, in half a second. The first run found what
@@ -151,7 +162,9 @@ samples written by hand had not: text standing where blocks should, paragraphs w
 outside tables and tables inside cells, whose text was lost without a word; and the page layout, left
 out of 153 documents. Both are mended. Left out now, by how many documents: PDF pages (14) with the
 fields that stood on them (5), and tables inside cells (3). Fields that float, in 22 documents, came
-over once fields could float (ADR 0015, decisions 8 and 9). Rules across the page, in ten documents,
+over once fields could float (ADR 0015, decisions 8 and 9). What Word set at the head and foot of every
+page, in 58 documents, was not even counted as left out until it had a like (ADR 0019); with it, a
+stored contract written as a PDF shows its logo, its bars, its tables and its page numbers. Rules across the page, in ten documents,
 merged cells, in 62, and text set side by side, in eight, came over once there was a like of them
 (ADR 0017, ADR 0018).
 

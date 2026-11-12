@@ -43,6 +43,24 @@ struct Looks<'a> {
     paints: Vec<Paint>,
 }
 
+/// The page a block is being set for, when it is set for one page: the blocks at the head and the foot
+/// of pages. In their text `{page}` stands for the page's number and `{pages}` for how many there are.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct PageNumbers {
+    pub number: usize,
+    pub pages: usize,
+}
+
+impl PageNumbers {
+    /// A text with the numbers written in.
+    pub fn written(&self, text: &str) -> String {
+        if !text.contains('{') {
+            return text.to_owned();
+        }
+        text.replace("{page}", &self.number.to_string()).replace("{pages}", &self.pages.to_string())
+    }
+}
+
 /// The room between the sides of a box and the text in it.
 const BOX_PAD: Au = Au(4 * 64);
 /// What ends a text cut short.
@@ -171,7 +189,11 @@ impl TextBlock {
                     Some((props, look)) if props == run.props() => look,
                     _ => self.styles.text(run.props(), &start),
                 };
-                text.push_str(run.text());
+                // Text set for one page says the page's number where it asks for it.
+                match cx.resources.get::<PageNumbers>() {
+                    Some(numbers) => text.push_str(&numbers.written(run.text())),
+                    None => text.push_str(run.text()),
+                }
                 looks.push(&look, text.len());
                 last = Some((run.props(), look));
             }

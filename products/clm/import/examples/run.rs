@@ -2,6 +2,9 @@
 //! many came over, what was left out and how often, and how many pages they make.
 //!
 //! `cargo run --release -p ed-clm-import --example run -- contracts.jsonl`
+//!
+//! With a line number and a file name after that, the document on that line is also written as a PDF
+//! file, in the fonts of `fixtures/fonts`: to look at what came over.
 
 #![allow(clippy::print_stdout, reason = "a tool run by hand")]
 
@@ -21,6 +24,40 @@ fn letters(node: &serde_json::Value) -> usize {
     let own = own.map_or(0, |text| text.chars().filter(|c| !c.is_control() || *c == '\t').count());
     let inside = node.get("content").and_then(serde_json::Value::as_array);
     inside.map_or(own, |children| children.iter().map(letters).fold(own, usize::saturating_add))
+}
+
+/// Write one document as a PDF file, set in the two test fonts.
+fn write_pdf(
+    doc: &ed_api::model::Document,
+    registry: &ed_api::Registry,
+    sheet: Geometry,
+    out: &str,
+) -> Option<usize> {
+    let file = |name: &str| {
+        std::fs::read(format!("{}/../../../fixtures/fonts/{name}", env!("CARGO_MANIFEST_DIR"))).ok()
+    };
+    let mut fonts = ed_api::inline::Fonts::new();
+    let mut by_digest = Vec::new();
+    for (family, name) in [("crimson", "CrimsonText-Regular.ttf"), ("amiri", "Amiri-Regular.ttf")] {
+        let bytes = file(name)?;
+        let font = ed_text::Font::new(bytes.clone())?;
+        by_digest.push((font.digest(), bytes));
+        fonts.add(family, false, false, font);
+        fonts.fall_back_to(family);
+    }
+    let mut pages = Paginator::new(Arc::clone(registry.layouts()), Policy::default(), sheet);
+    pages.set_resources(ed_api::layout::Resources::new().with(Arc::new(fonts)));
+    pages.update(doc);
+    pages.run(usize::MAX);
+    let lists: Vec<_> = (0..pages.pages().len()).filter_map(|page| pages.show(page)).collect();
+    let font =
+        |digest: u128| by_digest.iter().find(|(found, _)| *found == digest).map(|(_, bytes)| bytes.clone());
+    let picture = |src: &str| ed_clm_import::picture_bytes(src);
+    let sheet = pages.geometry();
+    let sources = ed_pdf::Sources { font: &font, image: &picture };
+    let bytes = ed_pdf::export(&lists, sheet.width, sheet.height, &sources).ok()?;
+    std::fs::write(out, bytes).ok()?;
+    Some(lists.len())
 }
 
 fn main() {
@@ -85,6 +122,13 @@ fn main() {
             );
             unsound = unsound.saturating_add(1);
             continue;
+        }
+        let wanted = std::env::args().nth(2).and_then(|line| line.parse::<usize>().ok());
+        if let (true, Some(out)) = (wanted == Some(number.saturating_add(1)), std::env::args().nth(3)) {
+            match write_pdf(&doc, &registry, sheet, &out) {
+                Some(pages) => println!("line {}: {pages} pages written to {out}", number.saturating_add(1)),
+                None => println!("line {}: could not be written to {out}", number.saturating_add(1)),
+            }
         }
         let mut paginator = Paginator::new(Arc::clone(registry.layouts()), Policy::default(), sheet);
         paginator.update(&doc);

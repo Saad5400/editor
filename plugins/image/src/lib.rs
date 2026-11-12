@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use ed_api::base::Au;
+use ed_api::display::Color;
 use ed_api::inline::{Object, Shown, TextStyle, picture_address};
 use ed_api::model::{AttrValue, PropKey, Props, TextProps};
 use ed_api::{
@@ -19,7 +20,16 @@ pub const IMAGE: &str = "image";
 pub const WIDTH: &str = "image-width";
 pub const HEIGHT: &str = "image-height";
 
-/// Put a picture at the caret: `src`, `width`, `height`.
+/// On a picture that floats: how far it stands across from the edge where its block's lines start, and
+/// how far down from the block's top, in 1/64 point. A picture that says both takes no room in its line
+/// and is drawn over the page.
+pub const X: &str = "image-x";
+pub const Y: &str = "image-y";
+/// What a picture that is one colour is written as instead of an address: this, then the colour as
+/// eight digits of sixteen, red, green, blue and how solid.
+pub const FILL: &str = "fill:";
+
+/// Put a picture at the caret: `src`, `width`, `height`, and `x` and `y` for one that floats.
 pub const INSERT_IMAGE: &str = "insert-image";
 /// Give the one picture that is picked another `width` and `height`.
 pub const SET_IMAGE_SIZE: &str = "set-image-size";
@@ -42,9 +52,18 @@ fn key(name: &str) -> PropKey {
     prop_key(&Name::new(name), false)
 }
 
-fn is_source(value: &AttrValue) -> bool {
-    matches!(value, AttrValue::Str(src) if picture_address(src))
+/// The colour a picture is, if it is written as one colour.
+fn colour(src: &str) -> Option<Color> {
+    let digits = src.strip_prefix(FILL).filter(|digits| digits.len() == 8)?;
+    u32::from_str_radix(digits, 16).ok().map(Color)
 }
+
+fn is_source(value: &AttrValue) -> bool {
+    matches!(value, AttrValue::Str(src) if picture_address(src) || colour(src).is_some())
+}
+
+/// How far a picture floats, either way.
+const FAR: i64 = 4000 * 64;
 
 /// A side as it is stored, whatever is stored: between the smallest and the largest.
 fn side(props: &Props, name: &str) -> Au {
@@ -57,11 +76,19 @@ fn side(props: &Props, name: &str) -> Au {
 
 fn look(props: &Props, style: &mut TextStyle) {
     if let Some(AttrValue::Str(src)) = props.get(key(IMAGE)).filter(|src| is_source(src)) {
+        let far = |name: &str| match props.get(key(name)) {
+            Some(AttrValue::Int(far)) => i32::try_from((*far).clamp(-FAR, FAR)).ok().map(Au),
+            _ => None,
+        };
+        let shown = match colour(src) {
+            Some(fill) => Shown::Boxed { text: Arc::from(""), fill },
+            None => Shown::Picture(Arc::clone(src)),
+        };
         style.object = Some(Object {
-            shown: Shown::Picture(Arc::clone(src)),
+            shown,
             width: side(props, WIDTH),
             height: side(props, HEIGHT),
-            float: None,
+            float: far(X).zip(far(Y)),
         });
     }
 }
@@ -82,12 +109,20 @@ fn insert(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let Some((node, at)) = tx.head() else {
         return Ok(Applied::NotApplicable);
     };
+    let mut far = Vec::new();
+    for (arg, prop) in [("x", X), ("y", Y)] {
+        match args.get(arg) {
+            None | Some(AttrValue::Null) => {}
+            Some(AttrValue::Int(units)) if (-FAR..=FAR).contains(units) => {
+                far.push((key(prop), Some(AttrValue::Int(*units))));
+            }
+            Some(_) => return Err(CommandError::BadArg(Arc::from(arg))),
+        }
+    }
     let beside = tx.doc().inherited_at(node, at).unwrap_or_default();
-    let props = beside.with(&[
-        (key(IMAGE), Some(src.clone())),
-        (key(WIDTH), Some(width)),
-        (key(HEIGHT), Some(height)),
-    ]);
+    let props = beside
+        .with(&[(key(IMAGE), Some(src.clone())), (key(WIDTH), Some(width)), (key(HEIGHT), Some(height))])
+        .with(&far);
     let mut text = [0u8; 4];
     tx.insert_text(node, at, OBJECT.encode_utf8(&mut text), TextProps::Set(props))?;
     tx.place_caret(node, at.saturating_add(1))?;
@@ -126,8 +161,9 @@ impl Plugin for Image {
             on: Scope::Everywhere,
         };
         r.prop(spec(IMAGE, ValueType::Str))?;
-        r.prop(spec(WIDTH, ValueType::Int))?;
-        r.prop(spec(HEIGHT, ValueType::Int))?;
+        for name in [WIDTH, HEIGHT, X, Y] {
+            r.prop(spec(name, ValueType::Int))?;
+        }
         r.text_style(look);
         r.command(&Name::new(INSERT_IMAGE), insert)?;
         r.command(&Name::new(SET_IMAGE_SIZE), resize)?;

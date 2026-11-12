@@ -151,7 +151,20 @@ impl Paginator {
     /// Put the pages on the sheet the document asks for, or the one set when it asks for none.
     fn on_sheet(&mut self) {
         let geometry = match &self.doc {
-            Some(doc) => self.layouts.geometry(doc, self.base),
+            Some(doc) => {
+                let geometry = self.layouts.geometry(doc, self.base);
+                let sheet = crate::layout::Sheet {
+                    doc,
+                    resources: &self.resources,
+                    geometry,
+                    number: 1,
+                    pages: 1,
+                    layouts: &self.layouts,
+                    policy: &self.policy,
+                    labels: &self.labels,
+                };
+                self.layouts.with_room(&sheet)
+            }
             None => self.base,
         };
         if geometry != self.geometry {
@@ -174,6 +187,8 @@ impl Paginator {
         self.resources = resources;
         self.cache.clear();
         self.forget_pages();
+        // What stands on every page may need other room in other fonts.
+        self.on_sheet();
     }
 
     /// The pages, among those made, that may hold part of a node: found from how far each page looked,
@@ -209,6 +224,9 @@ impl Paginator {
                 geometry: self.geometry,
                 number: page.saturating_add(1),
                 pages: self.pages.len(),
+                layouts: &self.layouts,
+                policy: &self.policy,
+                labels: &self.labels,
             };
             self.layouts.furniture(&sheet, &mut list);
         }

@@ -92,6 +92,7 @@ struct Build {
     labellers: Vec<Arc<ed_layout::LabelFn>>,
     sheets: Vec<Arc<ed_layout::SheetFn>>,
     furniture: Vec<Arc<ed_layout::FurnishFn>>,
+    rooms: Vec<Arc<ed_layout::RoomFn>>,
     styles: Styles,
 }
 
@@ -279,6 +280,15 @@ impl Registrar<'_> {
         F: Fn(&ed_layout::Sheet<'_>, &mut ed_display::List) + Send + Sync + 'static,
     {
         self.build.furniture.push(Arc::new(furnish));
+    }
+
+    /// How much room what a plugin draws on every page needs at the top of the sheet and at its bottom:
+    /// the text of every page starts below the first and ends above the second.
+    pub fn room<F>(&mut self, room: F)
+    where
+        F: Fn(&ed_layout::Sheet<'_>) -> (ed_base::Au, ed_base::Au) + Send + Sync + 'static,
+    {
+        self.build.rooms.push(Arc::new(room));
     }
 
     /// What sheet a document asks for. The function is handed the document and the sheet it would be
@@ -503,6 +513,7 @@ impl Registry {
         let schema = build.schema()?;
         let styles = Arc::new(core::mem::take(&mut build.styles));
         let mut layouts = Layouts::new();
+        layouts.hide_by(attr_key(&Name::new(crate::HIDDEN)));
         for (kind, (owner, name, laid)) in &build.layouts {
             if !schema.knows(*kind) {
                 return Err(RegisterError::Unresolved { plugin: owner.clone(), name: name.clone() });
@@ -524,6 +535,9 @@ impl Registry {
         }
         for furnish in build.furniture.drain(..) {
             layouts.furnish(furnish);
+        }
+        for room in build.rooms.drain(..) {
+            layouts.room(room);
         }
         for (name, (_, command)) in &mut build.commands {
             let firsts: Vec<Arc<CommandFn>> =

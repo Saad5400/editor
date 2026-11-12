@@ -380,7 +380,11 @@ impl Para {
         for seen in &row.line.seen {
             let Some(cluster) = self.shaped.clusters.get(seen.cluster) else { continue };
             let paint = self.paint_at(cluster.start);
-            if cluster.tab {
+            // A tab, a line break and a mark that only steers the text show nothing, whatever glyph a
+            // font has for them.
+            let unseen = |text: &str| !text.is_empty() && text.chars().all(char::is_control);
+            if cluster.tab || cluster.hidden || self.text.get(cluster.start..cluster.end).is_some_and(unseen)
+            {
                 continue;
             }
             if let Some(drawn) = self.paints.get(paint).and_then(|paint| paint.object.as_ref()) {

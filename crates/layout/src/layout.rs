@@ -160,6 +160,10 @@ pub type LabelFn = dyn Fn(&[Arc<Node>]) -> Vec<Option<Arc<str>>> + Send + Sync;
 /// Says what sheet a document asks for, given the sheet it would be laid out on otherwise.
 pub type SheetFn = dyn Fn(&Document, crate::Geometry) -> crate::Geometry + Send + Sync;
 
+/// Says how much room what stands on every page needs at the top of the sheet and at its bottom: the
+/// text of a page starts no higher and ends no lower.
+pub type RoomFn = dyn Fn(&Sheet<'_>) -> (Au, Au) + Send + Sync;
+
 /// One page among the pages of a document, for whoever draws what stands on every page.
 #[derive(Clone, Copy, Debug)]
 pub struct Sheet<'a> {
@@ -169,6 +173,43 @@ pub struct Sheet<'a> {
     /// The page's number, from 1, and how many pages are made so far.
     pub number: usize,
     pub pages: usize,
+    pub(crate) layouts: &'a Layouts,
+    pub(crate) policy: &'a Policy,
+    pub(crate) labels: &'a Labels,
+}
+
+impl Sheet<'_> {
+    /// Lay a node of the document out whole at a width, as it would stand in no page: for what is
+    /// drawn on every page, such as the blocks at its head. Nothing of this is kept; it is for nodes
+    /// that are small.
+    pub fn lay(&self, node: &Arc<Node>, inline: Au) -> Option<Arc<crate::Fragment>> {
+        self.lay_with(node, inline, self.resources)
+    }
+
+    /// The same, with other things for layouts to read than the document's own: what the page being
+    /// drawn adds, such as its number.
+    pub fn lay_with(
+        &self,
+        node: &Arc<Node>,
+        inline: Au,
+        resources: &Resources,
+    ) -> Option<Arc<crate::Fragment>> {
+        let (mut cache, mut stats) = (Cache::default(), Stats::default());
+        let mut cx = Cx {
+            doc: self.doc,
+            policy: self.policy,
+            resources,
+            labels: self.labels,
+            layouts: self.layouts,
+            cache: &mut cache,
+            stats: &mut stats,
+            examined: 0,
+        };
+        match cx.place(node, &Space { inline, page: None }, None) {
+            Outcome::Placed { fragment, .. } => Some(fragment),
+            Outcome::BreakBefore => None,
+        }
+    }
 }
 
 /// Draws what stands on a page besides the document's content: the lines at its head and foot.
@@ -184,6 +225,9 @@ pub struct Layouts {
     labellers: Vec<Arc<LabelFn>>,
     sheets: Vec<Arc<SheetFn>>,
     furniture: Vec<Arc<FurnishFn>>,
+    rooms: Vec<Arc<RoomFn>>,
+    /// The attribute by which a node says that it is not shown.
+    hidden: Option<ed_model::AttrKey>,
 }
 
 impl fmt::Debug for Layouts {
@@ -193,6 +237,8 @@ impl fmt::Debug for Layouts {
             .field("labellers", &self.labellers.len())
             .field("sheets", &self.sheets.len())
             .field("furniture", &self.furniture.len())
+            .field("rooms", &self.rooms.len())
+            .field("hidden", &self.hidden)
             .finish()
     }
 }
@@ -215,6 +261,17 @@ impl Layouts {
         self.by_kind.get(&kind)
     }
 
+    /// Name the attribute by which a node says that it is there but not shown. A flow leaves such a
+    /// child out.
+    pub fn hide_by(&mut self, attr: ed_model::AttrKey) {
+        self.hidden = Some(attr);
+    }
+
+    /// Whether a node says that it is not shown.
+    pub fn hides(&self, node: &Node) -> bool {
+        self.hidden.is_some_and(|attr| node.attr(attr) == Some(&ed_model::AttrValue::Bool(true)))
+    }
+
     /// Add something drawn on every page besides its content.
     pub fn furnish(&mut self, furnish: Arc<FurnishFn>) {
         self.furniture.push(furnish);
@@ -225,6 +282,28 @@ impl Layouts {
         for furnish in &self.furniture {
             furnish(sheet, list);
         }
+    }
+
+    /// Add a say in how much room what stands on every page needs at the top and the bottom.
+    pub fn room(&mut self, room: Arc<RoomFn>) {
+        self.rooms.push(room);
+    }
+
+    /// The sheet with margins at the top and the bottom no smaller than what stands on every page
+    /// needs, as far as that leaves the text the room every sheet has.
+    pub(crate) fn with_room(&self, sheet: &Sheet<'_>) -> crate::Geometry {
+        let mut geometry = sheet.geometry;
+        let (mut top, mut bottom) = (geometry.top, geometry.bottom);
+        for room in &self.rooms {
+            let (above, below) = room(sheet);
+            (top, bottom) = (top.max(above), bottom.max(below));
+        }
+        // The text keeps a third of the sheet at least, whatever is asked for.
+        let most = Au(geometry.height.0.saturating_sub(geometry.height.0.div_euclid(3)));
+        if top.plus(bottom) <= most {
+            (geometry.top, geometry.bottom) = (top, bottom);
+        }
+        geometry
     }
 
     /// Add a say in the sheet a document is laid out on. Each is handed what the one before it gave.

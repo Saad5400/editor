@@ -1,7 +1,7 @@
 //! One page's fragments on the sheet: what to draw, and which text is where.
 
 use ed_base::{Affinity, Au};
-use ed_display::{List, Rect};
+use ed_display::{Item, List, Rect};
 use ed_model::NodeId;
 
 use crate::fragment::{Fragment, Payload, Step, Stepped};
@@ -10,15 +10,20 @@ use crate::pages::{Geometry, Page};
 /// Every fragment of the page with its box on the sheet, parents before their children. Children are
 /// placed from the edge where lines start: the left one, or the right one on a right-to-left sheet.
 fn boxes<'a>(page: &'a Page, geometry: &Geometry) -> Vec<(&'a Fragment, Rect)> {
-    let mut found = Vec::new();
     let left = if geometry.rtl { geometry.end } else { geometry.start };
-    let mut waiting: Vec<(&Fragment, Au, Au)> = vec![(&page.body, left, geometry.top)];
+    boxes_of(&page.body, left, geometry.top, geometry.rtl)
+}
+
+/// Every fragment under one, itself first, with its box when the one's corner is at `x` and `y`.
+fn boxes_of(top: &Fragment, x: Au, y: Au, rtl: bool) -> Vec<(&Fragment, Rect)> {
+    let mut found = Vec::new();
+    let mut waiting: Vec<(&Fragment, Au, Au)> = vec![(top, x, y)];
     while let Some((fragment, x, y)) = waiting.pop() {
         let size = fragment.size;
         found.push((fragment, Rect { x, y, width: size.inline, height: size.block }));
         // Last child first, so that the first child is the next one taken.
         for child in fragment.children.iter().rev() {
-            let from_start = if geometry.rtl {
+            let from_start = if rtl {
                 size.inline.minus(child.inline).minus(child.fragment.size.inline)
             } else {
                 child.inline
@@ -32,19 +37,45 @@ fn boxes<'a>(page: &'a Page, geometry: &Geometry) -> Vec<(&'a Fragment, Rect)> {
 /// Everything the page shows.
 pub fn paint(page: &Page, geometry: &Geometry) -> List {
     let mut list = List::new();
-    let found = boxes(page, geometry);
-    for (fragment, at) in &found {
-        if let Some(payload) = &fragment.payload {
-            payload.paint(*at, &mut list);
+    draw(&boxes(page, geometry), geometry.rtl, &mut list);
+    list
+}
+
+/// Draw a fragment and everything under it with its corner at `x` and `y` of the sheet: what stands on
+/// a page besides the document's own flow. On a sheet that starts at the right, children are placed
+/// from the right.
+pub fn paint_fragment(fragment: &Fragment, x: Au, y: Au, rtl: bool, list: &mut List) {
+    draw(&boxes_of(fragment, x, y, rtl), rtl, list);
+}
+
+fn draw(found: &[(&Fragment, Rect)], rtl: bool, list: &mut List) {
+    for (fragment, at) in found {
+        let Some(payload) = &fragment.payload else { continue };
+        if !(rtl && payload.laid_from_start()) {
+            payload.paint(*at, list);
+            continue;
+        }
+        // Drawn from the left, then turned round in the fragment's box.
+        let mut own = List::new();
+        payload.paint(*at, &mut own);
+        let turned = |rect: Rect| {
+            let far = at.x.0.saturating_add(at.x.0).saturating_add(at.width.0);
+            Rect { x: Au(far.saturating_sub(rect.x.0).saturating_sub(rect.width.0)), ..rect }
+        };
+        for item in own.items {
+            list.push(match item {
+                Item::Fill { rect, color } => Item::Fill { rect: turned(rect), color },
+                Item::Image { src, rect } => Item::Image { src, rect: turned(rect) },
+                glyphs @ Item::Glyphs { .. } => glyphs,
+            });
         }
     }
     // What floats is drawn last, over the text of every block.
-    for (fragment, at) in &found {
+    for (fragment, at) in found {
         if let Some(payload) = &fragment.payload {
-            payload.over(*at, &mut list);
+            payload.over(*at, list);
         }
     }
-    list
 }
 
 /// A place in a node's text.

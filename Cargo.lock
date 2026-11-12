@@ -306,8 +306,10 @@ name = "ed-clm-import"
 version = "0.0.0"
 dependencies = [
  "ed-api",
+ "ed-pdf",
  "ed-product-clm",
  "ed-testkit",
+ "ed-text",
  "serde_json",
 ]
 

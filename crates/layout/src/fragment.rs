@@ -18,6 +18,13 @@ pub trait Payload: Any + Send + Sync + fmt::Debug {
         let _ = (at, list);
     }
 
+    /// Whether what `paint` draws is laid out from the edge where lines start, as the fragment's children
+    /// are: on a sheet that starts at the right it is then drawn the other way round in the fragment's
+    /// box. The lines of a table are; text, which knows its own direction, is not.
+    fn laid_from_start(&self) -> bool {
+        false
+    }
+
     /// Add what the fragment shows over everything else on the page: what floats. Called for every
     /// fragment of the page after all of them have been painted.
     fn over(&self, at: Rect, list: &mut List) {

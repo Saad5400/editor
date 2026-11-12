@@ -755,3 +755,90 @@ fn fields_that_floated_over_the_page_float_from_the_first_block() {
     assert_eq!((report.fields, report.floating), (0, 0));
     assert_eq!(report.left_out.get("a field on a PDF page"), Some(&2));
 }
+
+#[test]
+fn what_word_set_at_the_head_and_foot_of_pages_comes_over_outside_the_text() {
+    let bar = "BAR";
+    let drawing = "DRAWING";
+    let picture = |src: &str, at: &str| {
+        format!(
+            r#"{{"x":-10,"y":6.5,"src":"{src}","width":100,"height":2,"paragraphIndex":{at},"verticalRelative":"paragraph","horizontalRelative":"column"}}"#
+        )
+    };
+    let cell = r#"{"type":"tableCell","attrs":{"borderTop":"none","borderLeft":"none","borderRight":"none","borderBottom":"none"},"content":[{"type":"paragraph","attrs":{"wordParagraphIndex":1},"content":[{"type":"text","text":"in a cell"}]}]}"#;
+    let head = format!(
+        r#"{{"distance":47.2,"content":[
+            {{"type":"paragraph","attrs":{{"dir":"rtl","wordParagraphIndex":0}},"content":[{{"type":"text","text":"رأس الصفحة"}}]}},
+            {{"type":"table","content":[{{"type":"tableRow","content":[{cell},{cell}]}}]}},
+            {{"type":"paragraph","attrs":{{"wordParagraphIndex":3}},"content":[{{"type":"text","text":"Page {{{{PAGE}}}} of {{{{NUMPAGES}}}}"}}]}}
+          ],"images":[{},{},{},{},{}]}}"#,
+        picture(&format!("data:image/svg+xml;base64,{bar}"), "3"),
+        picture(bar, "0"),
+        picture("data:image/png;base64,iVBORw0KGgo=", "99"),
+        picture(drawing, "3"),
+        picture("https://example.com/logo.png", "null")
+    );
+    let json = format!(
+        r#"{{"type":"doc","attrs":{{"wordPageHeader":{head},"wordPageFooter":{{"content":[],"images":[]}},"wordSections":[{{}}]}},
+           "content":[{{"type":"paragraph","content":[{{"type":"text","text":"The text has {{{{PAGE}}}} as it is."}}]}}]}}"#
+    )
+    .replace("BAR", "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxIDEiIHByZXNlcnZlQXNwZWN0UmF0aW89Im5vbmUiPjxyZWN0IHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMwMDdBNTEiLz48L3N2Zz4=")
+    .replace("DRAWING", "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPjxyZWN0IHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMwMDdBNTEiLz48c2NyaXB0PmFsZXJ0KDEpPC9zY3JpcHQ+PC9zdmc+");
+    let (doc, report) = made(&json);
+    // The text of the document is its own block alone, and only that is counted.
+    assert_eq!(texts(&doc), ["The text has {{PAGE}} as it is."]);
+    assert_eq!(report.blocks, 1);
+    let counted: Vec<(&str, usize)> =
+        report.left_out.iter().map(|(what, count)| (what.as_str(), *count)).collect();
+    assert_eq!(counted, [("a picture at the head or foot of pages (of a kind that cannot be kept)", 1)]);
+    // The head: a holder that is not shown, as far from the top as Word said, with the old blocks.
+    let (head, foot) = (document::story(&doc, true).unwrap(), document::story(&doc, false).unwrap());
+    assert!(ed_api::is_hidden(&head) && ed_api::is_hidden(&foot));
+    assert_eq!(attr(&doc, head.id(), document::STORY_EDGE), Some(AttrValue::Int(2266)));
+    assert_eq!(attr(&doc, foot.id(), document::STORY_EDGE), None);
+    let inside = |holder: &ed_api::model::Node| -> Vec<NodeId> {
+        let ed_api::model::Body::Blocks(children) = holder.body() else { panic!("a holder of blocks") };
+        children.iter().map(|child| child.node().id()).collect()
+    };
+    let blocks = inside(&head);
+    assert_eq!(blocks.len(), 3);
+    assert_eq!(inside(&foot).len(), 1, "an empty foot still holds a block");
+    // The number of the page is asked for the way this editor asks; a table whose cells said they
+    // have no lines is drawn without.
+    assert_eq!(doc.text(blocks[2]).unwrap(), "\u{FFFC}Page {page} of {pages}");
+    assert_eq!(attr(&doc, blocks[1], table::LINES), word(table::NO_LINES));
+    // Pictures float from the paragraph each belonged to, or from the first when that is not known.
+    assert_eq!(doc.text(blocks[0]).unwrap(), "\u{FFFC}\u{FFFC}\u{FFFC}رأس الصفحة");
+    let said = |block: NodeId, at: u64, name: &str| prop(&doc, block, at, name, false);
+    // A drawing of one box of one colour is that colour; a picture is kept as it is.
+    assert_eq!(said(blocks[2], 0, image::IMAGE), word("fill:007A51FF"));
+    let source = |at: u64| match said(blocks[0], at, image::IMAGE) {
+        Some(AttrValue::Str(src)) => src.to_string(),
+        other => panic!("{other:?}"),
+    };
+    let mut first: Vec<String> = (0..3).map(source).collect();
+    first.sort();
+    assert_eq!(
+        first,
+        ["data:image/png;base64,iVBORw0KGgo=", "fill:007A51FF", "https://example.com/logo.png"]
+    );
+    // Pixels become points; in a block that starts at the right, across is from the right of the text
+    // area, which on a sheet that says nothing is 451 points wide.
+    assert_eq!(
+        (said(blocks[2], 0, image::X), said(blocks[2], 0, image::Y)),
+        (Some(AttrValue::Int(-480)), Some(AttrValue::Int(312)))
+    );
+    assert_eq!(
+        (said(blocks[2], 0, image::WIDTH), said(blocks[2], 0, image::HEIGHT)),
+        (Some(AttrValue::Int(4800)), Some(AttrValue::Int(96)))
+    );
+    let room = i64::from(Au::points(451).0);
+    assert_eq!(said(blocks[0], 0, image::X), Some(AttrValue::Int(room + 480 - 4800)));
+    // A picture kept in a document can be had back as bytes.
+    assert_eq!(
+        ed_clm_import::picture_bytes("data:image/png;base64,iVBORw0KGgo="),
+        Some(vec![0x89, b'P', b'N', b'G', 13, 10, 26, 10])
+    );
+    assert_eq!(ed_clm_import::picture_bytes("https://example.com/logo.png"), None);
+    assert_eq!(ed_clm_import::picture_bytes("data:image/svg+xml;base64,AAAA"), None);
+}

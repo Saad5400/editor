@@ -6,7 +6,7 @@ use ed_api::base::Au;
 use ed_api::display::List;
 use ed_api::inline::{Base, Fonts, TextStyle, one_line};
 use ed_api::layout::{Flow, Geometry, Model, Sheet};
-use ed_api::model::{AttrValue, Node, NodePos};
+use ed_api::model::{AttrValue, Body, Node, NodePos};
 use ed_api::{
     Applied, Args, AttrSpec, CommandError, Content, Name, NodeSpec, Plugin, Problem, RegisterError,
     Registrar, Scope, Touched, ValueType, attr_key, kind_id,
@@ -39,6 +39,25 @@ pub const FOOTER_ALIGN: &str = "footer-align";
 /// Set the line at the head of every page: `text` and `align`; with no text there is none.
 pub const SET_HEADER: &str = "set-header";
 pub const SET_FOOTER: &str = "set-footer";
+
+/// Blocks set at the head of every page, and at its foot: a child of the document that holds blocks and
+/// is no part of the document's flow. It says that it is not shown, so nothing in it is walked as the
+/// document's text. A document's first one of each kind counts.
+pub const PAGE_HEAD: &str = "page-head";
+pub const PAGE_FOOT: &str = "page-foot";
+/// Give the document blocks for the head of every page, or for its foot, if it has none: one paragraph,
+/// holding `text` if there is some.
+pub const ADD_PAGE_HEAD: &str = "add-page-head";
+pub const ADD_PAGE_FOOT: &str = "add-page-foot";
+/// Take the blocks at the head of every page away, or those at its foot.
+pub const REMOVE_PAGE_HEAD: &str = "remove-page-head";
+pub const REMOVE_PAGE_FOOT: &str = "remove-page-foot";
+/// How far the blocks at the head stand from the top of the sheet, and those at the foot end from its
+/// bottom, where they do not say (`edge`, on the blocks' holder, in 1/64 point).
+pub const EDGE: Au = Au::points(36);
+pub const STORY_EDGE: &str = "edge";
+/// The room between those blocks and the text of the page.
+pub const STORY_GAP: Au = Au::points(6);
 
 /// The longest line a command sets.
 const LONGEST: usize = 500;
@@ -92,6 +111,52 @@ fn furnish(sheet: &Sheet<'_>, head: bool, list: &mut List) {
         geometry.start.0.saturating_add(from_start)
     };
     line.paint_first(Au(x), y.plus(row.baseline), list);
+}
+
+/// The document's blocks for the head of every page, or for its foot: the first child of that kind.
+pub fn story(doc: &ed_api::model::Document, head: bool) -> Option<Arc<Node>> {
+    let kind = kind_id(&Name::new(if head { PAGE_HEAD } else { PAGE_FOOT }));
+    let Body::Blocks(children) = doc.root().body() else {
+        return None;
+    };
+    children
+        .iter()
+        .map(ed_api::model::Child::node)
+        .find(|child| child.is_live() && child.kind() == kind)
+        .cloned()
+}
+
+/// Draw the blocks at the head or the foot of a page, as wide as the page's text.
+/// The blocks at the head or the foot of a page laid out as wide as the page's text, and how far they
+/// stand from the sheet's edge.
+fn laid_story(sheet: &Sheet<'_>, head: bool) -> Option<(Arc<ed_api::layout::Fragment>, Au)> {
+    let node = story(sheet.doc, head)?;
+    // Their text may ask for the page's number.
+    let numbers = ed_api::inline::PageNumbers { number: sheet.number, pages: sheet.pages };
+    let resources = sheet.resources.clone().with(Arc::new(numbers));
+    let fragment = sheet.lay_with(&node, sheet.geometry.body().inline, &resources)?;
+    Some((fragment, length(&node, STORY_EDGE, 0, MARGIN).unwrap_or(EDGE)))
+}
+
+fn furnish_story(sheet: &Sheet<'_>, head: bool, list: &mut List) {
+    let geometry = sheet.geometry;
+    let Some((fragment, edge)) = laid_story(sheet, head) else {
+        return;
+    };
+    let left = if geometry.rtl { geometry.end } else { geometry.start };
+    let from_bottom = geometry.height.0.saturating_sub(edge.0).saturating_sub(fragment.size.block.0);
+    let top = if head { edge } else { Au(from_bottom) };
+    ed_api::layout::paint_fragment(&fragment, left, top, geometry.rtl, list);
+}
+
+/// The room the blocks at the head and at the foot need: from the sheet's edge to their far side, and
+/// a little more before the text.
+fn story_room(sheet: &Sheet<'_>) -> (Au, Au) {
+    let needs = |head: bool| {
+        laid_story(sheet, head)
+            .map_or(Au::ZERO, |(fragment, edge)| edge.plus(fragment.size.block).plus(STORY_GAP))
+    };
+    (needs(true), needs(false))
 }
 
 /// The text and the place a command gives a line; `Ok(None)` when there is to be no line.
@@ -157,6 +222,65 @@ fn sheet(root: &Node, otherwise: Geometry) -> Geometry {
     Geometry { width, height, top, bottom, start, end, rtl }
 }
 
+/// The blocks at the head and the foot of pages: two kinds, and the commands that make them and take
+/// them away.
+fn stories(r: &mut Registrar<'_>) -> Result<(), RegisterError> {
+    // The blocks at the head and the foot of pages: children of the document outside its flow.
+    let stories = [Name::new(PAGE_HEAD), Name::new(PAGE_FOOT)];
+    for name in &stories {
+        let children = vec![Name::new(paragraph::BLOCK)];
+        r.node(NodeSpec {
+            name: name.clone(),
+            content: Content::Blocks { children, min: 1 },
+            groups: vec![Name::new(paragraph::BLOCK)],
+        })?;
+        r.layout(name, Model::Flow(Flow::default()))?;
+    }
+    r.attr(AttrSpec {
+        name: Name::new(STORY_EDGE),
+        value: ValueType::Int,
+        on: Scope::Only(stories.to_vec()),
+    })?;
+    for (command, head) in [(REMOVE_PAGE_HEAD, true), (REMOVE_PAGE_FOOT, false)] {
+        r.command(&Name::new(command), move |tx, _| {
+            let Some(node) = story(tx.doc(), head) else {
+                return Ok(Applied::NotApplicable);
+            };
+            tx.delete_node(node.id())?;
+            Ok(Applied::Yes)
+        })?;
+    }
+    // A new one holds one paragraph, with `text` in it if there is some, and says from the start that it
+    // is not shown: it is never part of the flow.
+    let plain = kind_id(&Name::new(paragraph::NODE));
+    for (command, name) in [(ADD_PAGE_HEAD, PAGE_HEAD), (ADD_PAGE_FOOT, PAGE_FOOT)] {
+        let (kind, head) = (kind_id(&Name::new(name)), name == PAGE_HEAD);
+        r.command(&Name::new(command), move |tx, args| {
+            let text = match args.get("text") {
+                None | Some(AttrValue::Null) => None,
+                Some(AttrValue::Str(text))
+                    if text.len() <= LONGEST && !text.chars().any(char::is_control) =>
+                {
+                    Some(Arc::clone(text)).filter(|text| !text.is_empty())
+                }
+                Some(_) => return Err(CommandError::BadArg(Arc::from("text"))),
+            };
+            if story(tx.doc(), head).is_some() {
+                return Ok(Applied::NotApplicable);
+            }
+            let root = tx.doc().root().id();
+            let made = tx.insert_node(kind, NodePos::FirstIn(root))?;
+            tx.set_attr(made, attr_key(&Name::new(ed_api::HIDDEN)), Some(AttrValue::Bool(true)))?;
+            let block = tx.insert_node(plain, NodePos::FirstIn(made))?;
+            if let Some(text) = text {
+                tx.insert_text(block, 0, &text, ed_api::model::TextProps::Inherit)?;
+            }
+            Ok(Applied::Yes)
+        })?;
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Document;
 
@@ -192,10 +316,14 @@ impl Plugin for Document {
         for name in [HEADER, FOOTER, HEADER_ALIGN, FOOTER_ALIGN] {
             r.attr(AttrSpec { name: Name::new(name), value: ValueType::Str, on: on() })?;
         }
+        r.room(story_room);
         r.furniture(|sheet, list| {
+            furnish_story(sheet, true, list);
+            furnish_story(sheet, false, list);
             furnish(sheet, true, list);
             furnish(sheet, false, list);
         });
+        stories(r)?;
         for (command, text, align) in [(SET_HEADER, HEADER, HEADER_ALIGN), (SET_FOOTER, FOOTER, FOOTER_ALIGN)]
         {
             r.command(&Name::new(command), move |tx, args| {

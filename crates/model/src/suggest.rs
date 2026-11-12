@@ -201,6 +201,11 @@ impl Document {
         if let Some((_, next, inverse)) = invert(did, self, &mut fresh) {
             *self = next;
             resolved.push(inverse);
+        } else if let Did::Split { new_id, from } = did
+            && let Some((next, inverse)) = crate::history::drop_split_off(self, *new_id, *from, op)
+        {
+            *self = next;
+            resolved.push(inverse);
         }
     }
 
