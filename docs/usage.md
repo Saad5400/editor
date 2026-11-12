@@ -129,7 +129,7 @@ over text (`view.mark(group, [{ ref, from, to, color }])`).
 
 ## Links
 
-`view.run('set-link', { value })` makes what is picked a link; with nothing picked and the caret in
+`view.run('set-link', { value })` makes what is picked a link; with nothing picked and the caret inside
 a link, it changes that whole link, and without a `value` takes it away. The command key with K
 does this for the user: it asks for the address through `view.askLink(now)` — the browser's own
 box unless you replace it with your dialog (return the address, `''` to take the link away, `null`

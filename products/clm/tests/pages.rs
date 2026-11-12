@@ -3348,19 +3348,23 @@ fn with_the_caret_in_a_link_the_whole_link_is_changed_or_taken_away() {
     };
     let first = links(&mut world);
     assert_eq!(first.len(), 1);
-    // The caret inside it, at its end and at its start: the whole link leads elsewhere, as wide as before.
+    // The caret inside it, also right after its first letter and right before its last: the whole
+    // link leads elsewhere, as wide as before.
     for (at, address) in
-        [(9, "https://example.com/b"), (14, "https://example.com/c"), (6, "https://example.com/d")]
+        [(9, "https://example.com/b"), (7, "https://example.com/c"), (13, "https://example.com/d")]
     {
         world.caret(0, at);
         world.run(marks::SET_LINK, &to(address));
         assert_eq!(links(&mut world), [(first[0].0, first[0].1, address.to_owned())], "{at}");
     }
-    // The caret outside it: the link is as it was — what is typed next would be a link.
-    world.caret(0, 3);
-    world.run(marks::SET_LINK, &to("https://example.com/e"));
-    world.caret(0, 16);
-    world.run(marks::SET_LINK, &to("https://example.com/e"));
+    // The caret outside it, or at one of its ends: the link is as it was — what is said there is
+    // about what is typed next, so that a link being written can be ended.
+    for at in [3, 16, 6, 14] {
+        world.caret(0, at);
+        world.run(marks::SET_LINK, &to("https://example.com/e"));
+        world.caret(0, at);
+        world.run(marks::SET_LINK, &Args::new());
+    }
     assert_eq!(links(&mut world), [(first[0].0, first[0].1, "https://example.com/d".to_owned())]);
     // Two links side by side are two: the caret in one takes that one away and leaves the other.
     world.pick(0, 0, 6);

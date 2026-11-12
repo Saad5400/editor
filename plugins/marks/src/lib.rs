@@ -121,7 +121,8 @@ fn carry(tx: &mut Tx<'_>, key: PropKey, value: impl FnOnce(&Props) -> Option<Att
 }
 
 /// The stretches of picked text that have something in them.
-/// The link the caret stands in or at an end of: its block, and from where to where it runs.
+/// The link the caret stands inside: its block, and from where to where it runs. At a link's end
+/// the caret is outside it: what is said there is about what is typed next.
 fn link_around(tx: &Tx<'_>) -> Option<(NodeId, u64, u64)> {
     let (block, at) = tx.head()?;
     let node = tx.doc().node(block)?;
@@ -141,7 +142,7 @@ fn link_around(tx: &Tx<'_>) -> Option<(NodeId, u64, u64)> {
         }
         from = to;
     }
-    links.into_iter().find(|(from, to, _)| (*from..=*to).contains(&at)).map(|(from, to, _)| (block, from, to))
+    links.into_iter().find(|(from, to, _)| *from < at && at < *to).map(|(from, to, _)| (block, from, to))
 }
 
 fn picked(tx: &Tx<'_>) -> Vec<(NodeId, u64, u64)> {
@@ -183,7 +184,7 @@ fn give(
         Some(_) => return Err(CommandError::BadArg(Arc::from("value"))),
     };
     let mut spans = picked(tx);
-    // With nothing picked and the caret in a link, the link is what is meant, all of it.
+    // With nothing picked and the caret inside a link, the link is what is meant, all of it.
     if spans.is_empty() && name == LINK {
         spans.extend(link_around(tx));
     }
