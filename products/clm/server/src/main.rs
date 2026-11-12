@@ -73,14 +73,16 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     };
     let (api_address, fonts, tell) = (args.next(), args.next(), args.next());
-    let heard =
-        match tell.map(|address| ed_clm_server::notifier(&address, ed_clm_server::GATHERED)).transpose() {
-            Ok(heard) => heard,
-            Err(reason) => {
-                eprintln!("{reason}");
-                return ExitCode::FAILURE;
-            }
-        };
+    // What the application is told is sealed under the secret it shares with the server.
+    let seal_with = door.as_ref().map(|door| door.secret.clone());
+    let told = |address: String| ed_clm_server::notifier_sealed(&address, ed_clm_server::GATHERED, seal_with);
+    let heard = match tell.map(told).transpose() {
+        Ok(heard) => heard,
+        Err(reason) => {
+            eprintln!("{reason}");
+            return ExitCode::FAILURE;
+        }
+    };
     let printer = match fonts.map(|fonts| ed_clm_server::printer(&PathBuf::from(fonts))).transpose() {
         Ok(printer) => printer,
         Err(reason) => {

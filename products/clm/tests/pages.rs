@@ -6241,6 +6241,7 @@ fn a_party_seated_to_sign_fills_its_own_fields_and_nothing_else() {
     assert_eq!(seat("editor"), Some(Seat::Writer(Role::Editor)));
     assert_eq!(seat("suggester"), Some(Seat::Writer(Role::Suggester)));
     assert_eq!(seat("reader"), Some(Seat::Writer(Role::Reader)));
+    assert_eq!(seat("commenter"), Some(Seat::Commenter));
     assert_eq!(seat("party:4"), Some(party("4")));
     assert_eq!(seat("party:a:b"), Some(party("a:b")));
     for no_seat in ["", "Owner", "party", "party:", "writer", " editor"] {
@@ -7441,4 +7442,31 @@ fn a_party_s_fields_are_settled_once_it_has_signed() {
     world.run(field::SETTLE_FIELDS, &Args::new());
     assert_eq!(settled(&world), [true, true, true, false]);
     assert!(world.try_run(field::SETTLE_FIELDS, &Args::new().with("party", int(1))).is_err());
+}
+
+#[test]
+fn three_dashes_at_the_start_of_a_paragraph_are_a_rule() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["before", "", "after"]);
+    let ruled = |world: &World, block: usize| world.attr(block, rule::RULE) == Some(AttrValue::Bool(true));
+    // Two dashes are two dashes; the third makes the paragraph a rule and the caret goes on below it.
+    world.caret(1, 0);
+    world.type_text("--");
+    assert!(!ruled(&world, 1));
+    world.type_text("-");
+    assert_eq!(world.texts(), ["before", "", "", "after"]);
+    assert!(ruled(&world, 1) && !ruled(&world, 2));
+    assert_eq!(world.head(), (2, 0));
+    // One step back brings the two dashes.
+    world.editor.undo();
+    assert_eq!((world.texts()[1].as_str(), ruled(&world, 1)), ("--", false));
+    // Not where the dashes are not all there is, nor in the middle of them.
+    world.caret(0, 6);
+    world.type_text("---");
+    assert_eq!(world.texts()[0], "before---");
+    world.caret(1, 1);
+    world.type_text("-");
+    assert_eq!((world.texts()[1].as_str(), ruled(&world, 1)), ("---", false));
+    world.doc().check().unwrap();
+    world.settle();
 }

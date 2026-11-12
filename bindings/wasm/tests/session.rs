@@ -1891,6 +1891,21 @@ fn comments_are_written_about_text_answered_changed_and_taken_away() {
     assert!(
         matches!(send(&mut reader, add("mine", "R")).results.as_slice(), [Err(reason)] if reason.contains("Denied"))
     );
+    // One seated to comment writes comments, answers, changes and takes away their own — and no
+    // letter of the text, nor another's comment.
+    let mut commenter = open_as("commenter", 22);
+    send(&mut commenter, Request::default().press(DOC_START, false).press(RIGHT, true).press(RIGHT, true));
+    assert_eq!(send(&mut commenter, add("a reader's note", "C")).results, [Ok(2)]);
+    let theirs = ask(&commenter, comment::COMMENTS, &[]).unwrap();
+    let theirs = said(theirs.iter().find(|record| said(record, "who") == "C").unwrap(), "id");
+    assert_eq!(send(&mut commenter, edit(&theirs, "changed")).results, [Ok(2)]);
+    assert_eq!(send(&mut commenter, reply(&first, "I agree.", "C")).results, [Ok(2)]);
+    let denied =
+        |results: &[Result<u32, String>]| matches!(results, [Err(reason)] if reason.contains("Denied"));
+    assert!(denied(&send(&mut commenter, edit(&first, "not mine")).results));
+    assert!(denied(&send(&mut commenter, remove(&first)).results));
+    assert!(denied(&send(&mut commenter, Request::default().typed("x")).results));
+    assert_eq!(send(&mut commenter, remove(&theirs)).results, [Ok(2)]);
     let mut suggester = open_as("suggester", 21);
     send(&mut suggester, Request::default().press(DOC_START, false).press(RIGHT, true).press(RIGHT, true));
     assert_eq!(send(&mut suggester, add("mine", "S")).results, [Ok(2)]);

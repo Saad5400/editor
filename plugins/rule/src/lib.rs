@@ -84,6 +84,21 @@ impl Plugin for Rule {
             }
         });
         r.command(&Name::new(INSERT_RULE), |tx, _| insert(tx))?;
+        // A third dash typed in a paragraph that holds two dashes and nothing else makes it a rule.
+        r.before(&Name::new("insert-text"), |tx, args| {
+            let dash = matches!(args.get("text"), Some(AttrValue::Str(text)) if &**text == "-");
+            let Some((node, from, to)) = tx.span().filter(|_| dash && args.get("replace").is_none()) else {
+                return Ok(Applied::NotApplicable);
+            };
+            let plain = kind_id(&Name::new(paragraph::NODE));
+            let fits = tx.doc().node(node).is_some_and(|found| found.kind() == plain && !is_rule(&found));
+            if !fits || (from, to) != (2, 2) || tx.doc().text(node).as_deref() != Some("--") {
+                return Ok(Applied::NotApplicable);
+            }
+            tx.delete_text(node, 0, 2)?;
+            tx.place_caret(node, 0)?;
+            insert(tx)
+        });
         r.normaliser(0, mend);
         Ok(())
     }

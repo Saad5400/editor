@@ -31,6 +31,19 @@ fn signer(secret: &[u8]) -> Option<Hmac<Sha256>> {
     Hmac::<Sha256>::new_from_slice(secret).ok()
 }
 
+/// The seal of some bytes under the secret: their HMAC-SHA256 in hexadecimal. What the server puts
+/// on a message to the application, so that the application knows who sent it.
+pub fn seal(secret: &[u8], bytes: &[u8]) -> Option<String> {
+    use core::fmt::Write as _;
+    let mut signer = signer(secret)?;
+    signer.update(bytes);
+    let mut out = String::new();
+    for byte in signer.finalize().into_bytes() {
+        let _ = write!(out, "{byte:02x}");
+    }
+    Some(out)
+}
+
 /// A pass as the application writes it. `None` if a part of it would not read back: a line break in a
 /// name, or nothing where a name must be.
 pub fn write(secret: &[u8], pass: &Pass) -> Option<String> {

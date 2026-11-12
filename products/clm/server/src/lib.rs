@@ -129,6 +129,8 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
             address: address.to_string(),
         };
         let marks = ed_pdf::Marks {
+            // The file is called what the document's first title says.
+            title: found.titles.first().map(|(_, text, ..)| text.clone()),
             links: found.links.into_iter().map(link).collect(),
             titles: found
                 .titles
@@ -140,6 +142,9 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
             .map_err(|error| format!("{error:?}"))
     }))
 }
+
+/// How often a message to the application is tried before it is given up.
+const TRIES: u32 = 3;
 
 /// How long changes are gathered before the application is told: a document being written in is told
 /// once in this time, with its last commit, not once a letter.
@@ -156,8 +161,37 @@ fn parts(address: &str) -> Option<(String, String)> {
 /// What tells the application that documents changed: it sends `{"documents": [{"doc": "…", "seq": 7}]}`
 /// to an address of the application's (`http://host:port/path`, inside its own network) by POST, the
 /// changes of a second gathered into one message with each document's last commit. A message that
-/// does not arrive is not sent again: the application that must not miss one also asks (`seq`).
+/// is not taken — no answer, or an answer that is no 2xx — is sent again, twice at most, a moment
+/// apart; after that it is lost, and the application that must not miss one also asks (`seq`).
 pub fn notifier(address: &str, gathered: Duration) -> Result<Arc<Heard>, String> {
+    notifier_sealed(address, gathered, None)
+}
+
+/// One try at handing a message over: whether the application took it.
+fn handed(host: &str, message: &str) -> bool {
+    let Ok(mut stream) = TcpStream::connect(host) else {
+        return false;
+    };
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    if stream.write_all(message.as_bytes()).is_err() {
+        return false;
+    }
+    // The answer is read to its end so that the application sees the whole message.
+    let mut answer = Vec::new();
+    let _ = stream.read_to_end(&mut answer);
+    let status = String::from_utf8_lossy(&answer);
+    status.split(' ').nth(1).is_some_and(|code| code.starts_with('2'))
+}
+
+/// As [`notifier`], with each message sealed under the secret the application shares with the
+/// server: `x-editor-signature` carries the message body's HMAC-SHA256 in hexadecimal, so that the
+/// application takes news only from its server.
+pub fn notifier_sealed(
+    address: &str,
+    gathered: Duration,
+    secret: Option<Vec<u8>>,
+) -> Result<Arc<Heard>, String> {
     let (host, path) =
         parts(address).ok_or_else(|| format!("{address} is no address of the form http://host:port/path"))?;
     let (news, heard) = channel::<(String, u64)>();
@@ -170,16 +204,20 @@ pub fn notifier(address: &str, gathered: Duration) -> Result<Arc<Heard>, String>
             let documents: Vec<String> =
                 last.iter().map(|(doc, seq)| format!(r#"{{"doc":"{doc}","seq":{seq}}}"#)).collect();
             let body = format!(r#"{{"documents":[{}]}}"#, documents.join(","));
+            let seal =
+                secret.as_deref().and_then(|secret| ed_bind_server::pass::seal(secret, body.as_bytes()));
+            let sealed = seal.map_or_else(String::new, |seal| format!("x-editor-signature: {seal}\r\n"));
             let message = format!(
-                "POST {path} HTTP/1.1\r\nhost: {host}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                "POST {path} HTTP/1.1\r\nhost: {host}\r\ncontent-type: application/json\r\n{sealed}content-length: {}\r\nconnection: close\r\n\r\n{body}",
                 body.len()
             );
-            if let Ok(mut stream) = TcpStream::connect(&host) {
-                let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-                let _ = stream.write_all(message.as_bytes());
-                // The answer is read to its end so that the application sees the whole message.
-                let _ = stream.read_to_end(&mut Vec::new());
+            for again in 0..TRIES {
+                if handed(&host, &message) {
+                    break;
+                }
+                if again.saturating_add(1) < TRIES {
+                    std::thread::sleep(gathered.max(Duration::from_millis(50)));
+                }
             }
         }
     });

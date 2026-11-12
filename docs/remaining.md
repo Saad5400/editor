@@ -12,8 +12,8 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 
 ## Writing and looks (what a user of the old editor would miss)
 
-- Typing shortcuts beyond lists and titles (ADR 0037): a key for a title's level, three dashes for
-  a rule, signs changed as they are typed.
+- Typing shortcuts beyond lists, titles and rules (ADR 0037): a key for a title's level, signs
+  changed as they are typed.
 - Picking across blocks that are not side by side: from outside a table into it; a whole
   column of a table (`pick-row` and `pick-table` pick a row and the table).
 - Tables: the height of a row dragged, lines and padding of a
@@ -38,15 +38,14 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 - Fields: what a field may be filled with by its kind, fields on
   the cover.
 - Suggestions (ADR 0038 shows and answers them): a colour for each maker, one answered in part.
-- Comments (ADR 0039 writes, answers and shows them): a seat that only comments, a thread kept
-  once settled.
+- Comments (ADR 0039 writes, answers and shows them): a thread kept once settled.
 - PDF pages of another size than A4 in contracts that are a PDF.
 
 ## The file
 
 - PDF (ADR 0040 gives it links that are followed and an outline of the titles): tags for readers
-  that read aloud (PDF/UA) and for keeping (PDF/A), the document's title and author, the cover and
-  the picture behind the pages.
+  that read aloud (PDF/UA) and for keeping (PDF/A), the document's author, the cover and the
+  picture behind the pages.
 - Word file: lists as Word's own numbering (their numbers are written out), a suggestion's
   changes of look as tracked changes, WebP pictures, a look in Word itself (checked with LibreOffice only),
   reading a Word file in.
@@ -61,7 +60,6 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 - Rooms closed when nobody has been in them for long; limits on what one connection may send; more
   than one server process for one document; a store on a database.
 - A seat taken away while its holder is in the room; passes good once only; two secrets at a time.
-- The message that documents changed signed and sent again when it did not arrive.
 
 ## Not tried
 

@@ -11,7 +11,8 @@ Status: accepted, 2026-11-12. Source: ADR 0012 left out everything a PDF holds b
 2. `ed-pdf` writes them (`export_with`): each box is a place that leads to its address when
    clicked, and the titles are the reader's outline, each under the title of a lower level before
    it, leading to where the title stands. It still knows nothing of documents.
-3. The server's printer hands them over with every PDF it makes.
+3. The server's printer hands them over with every PDF it makes, and calls the file what the
+   document's first title says.
 
 ## Enforced by
 
@@ -22,4 +23,4 @@ Status: accepted, 2026-11-12. Source: ADR 0012 left out everything a PDF holds b
 ## Not built yet
 
 - Links inside the document (to a clause, a page), tags for readers that read aloud (PDF/UA), the
-  file made for keeping (PDF/A), the document's title and author.
+  file made for keeping (PDF/A), the document's author.

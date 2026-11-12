@@ -211,3 +211,58 @@ fn the_application_is_told_that_documents_changed_once_for_what_a_moment_gathers
         "port 80 when none is said"
     );
 }
+
+#[test]
+fn what_the_application_is_told_is_sealed_and_told_again_when_it_is_not_taken() {
+    use std::io::{Read as _, Write as _};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}/changed", listener.local_addr().unwrap());
+    let secret = b"a secret of thirty-two bytes, or more".to_vec();
+    let gathered = std::time::Duration::from_millis(60);
+    let heard = ed_clm_server::notifier_sealed(&address, gathered, Some(secret.clone())).unwrap();
+    heard("deal", 7);
+    // The whole of one message as it arrives, answered with a status.
+    let take = |status: &str| {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut seen = Vec::new();
+        let mut chunk = [0_u8; 1024];
+        while !String::from_utf8_lossy(&seen).contains("]}") {
+            let got = stream.read(&mut chunk).unwrap();
+            assert!(got > 0);
+            seen.extend_from_slice(&chunk[..got]);
+        }
+        stream.write_all(format!("HTTP/1.1 {status}\r\ncontent-length: 0\r\n\r\n").as_bytes()).unwrap();
+        String::from_utf8(seen).unwrap()
+    };
+    // Refused once, the same message comes again; taken, it comes no more.
+    let first = take("500 Internal Server Error");
+    let second = take("204 No Content");
+    assert_eq!(first, second);
+    let body = r#"{"documents":[{"doc":"deal","seq":7}]}"#;
+    assert!(first.ends_with(body), "{first}");
+    // Its seal is the body's HMAC-SHA256 under the secret, as the application works it out itself.
+    let seal = ed_bind_server::pass::seal(&secret, body.as_bytes()).unwrap();
+    // The value PHP's `hash_hmac('sha256', $body, $secret)` gives for the same body and secret.
+    assert_eq!(seal, "b2094cb77f664ec336dc1aaff8b7ea0aea37cdfedb1094cddf881062997cadd4");
+    assert!(first.contains(&format!("\r\nx-editor-signature: {seal}\r\n")), "{first}");
+    assert_ne!(
+        ed_bind_server::pass::seal(b"another secret of thirty-two bytes!!", body.as_bytes()).unwrap(),
+        seal
+    );
+    assert_ne!(ed_bind_server::pass::seal(&secret, b"another body").unwrap(), seal);
+    // Nothing more arrives for that change: the next message is the next change's.
+    heard("deal", 8);
+    let next = take("200 OK");
+    assert!(next.ends_with(r#"{"documents":[{"doc":"deal","seq":8}]}"#), "{next}");
+    // Never taken, a message is tried three times and then given up.
+    heard("deal", 9);
+    for _ in 0..3 {
+        assert!(take("503 Service Unavailable").contains(r#""seq":9"#));
+    }
+    heard("deal", 10);
+    assert!(take("200 OK").contains(r#""seq":10"#), "the fourth message is the next change");
+    // Without a secret nothing is sealed.
+    let plain = ed_clm_server::notifier(&address, gathered).unwrap();
+    plain("x", 1);
+    assert!(!take("200 OK").contains("x-editor-signature"));
+}

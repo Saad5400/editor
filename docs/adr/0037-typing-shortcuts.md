@@ -12,6 +12,9 @@ Status: accepted, 2026-11-12. Source: the old editor's input rules (Tiptap's `Bu
 3. Nothing happens in a block that is an item or a title already, where text is picked, while a
    word is being composed, or for a marker nobody knows: the space is a space.
 4. It is one step: undone, the paragraph is plain again with its marker in it.
+5. A third dash typed in a paragraph that holds two dashes and nothing else makes it a rule, the
+   caret going on in a new paragraph under it (the rule plugin listens; test
+   `three_dashes_at_the_start_of_a_paragraph_are_a_rule`).
 
 ## Enforced by
 
@@ -21,5 +24,5 @@ Status: accepted, 2026-11-12. Source: the old editor's input rules (Tiptap's `Bu
 
 ## Not built yet
 
-- A key for a title's level, `>` for a quote, three dashes for a rule, `[ ]` for a task.
+- A key for a title's level, `>` for a quote, `[ ]` for a task.
 - Signs changed as they are typed (straight quotes to curved, two dashes to a long one).

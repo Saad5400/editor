@@ -97,4 +97,6 @@ box = boxes[0]['/Rect'] if boxes else None
 check('where it is clicked is where its words are drawn: as tall as its line, a few words wide, at the left margin, in the lower half of the page', box is not None and 5 < box[3] - box[1] < 45 and 40 < box[2] - box[0] < 200 and 60 < box[0] < 90 and 400 < box[1] < 700, box)
 listed = inside.get('outlines', [])
 check('the title is listed beside the pages, and leads to its place at the top of the first', len(listed) == 1 and listed[0]['title'] == 'عقد تقديم خدمات' and listed[0]['destpageposfrom1'] == 1 and listed[0]['dest'][1] == '/XYZ' and 700 < listed[0]['dest'][3] < 800, listed)
+named = [line.split(':', 1)[1].strip() for line in run('pdfinfo', pdf).stdout.splitlines() if line.startswith('Title:')]
+check('the file is called what its first title says', named == ['عقد تقديم خدمات'], named)
 print(f'pdf-test: {checks} checks passed on {pages} pages')

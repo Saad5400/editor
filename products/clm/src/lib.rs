@@ -48,17 +48,42 @@ pub enum Seat {
     /// A party, by the name the fields know it by: it fills its own fields and does nothing else, as
     /// a party does when signing.
     Party(Arc<str>),
+    /// One who reads the contract and writes comments about it: their own comments and answers,
+    /// which they may change and take away, and nothing else.
+    Commenter,
+}
+
+/// Whether an operation is about comments of the actor's own and nothing else: writing one, changing
+/// its words, taking it away.
+fn comments(actor: ActorId, op: &Op, state: &Document) -> bool {
+    let kind = ed_api::range_kind(&Name::new(comment::RANGE));
+    let own = |id: ElemId| id.actor() == actor && state.range(id).is_some_and(|range| range.kind == kind);
+    match op {
+        Op::PutRange { id, kind: made, .. } => *made == kind && id.actor() == actor,
+        Op::SetRangeData { id, .. } => own(*id),
+        // Taken away: every id named is a comment of their own, a few at a time.
+        Op::Delete { elems, .. } => {
+            let named: Vec<_> = elems.iter().collect();
+            let few = named.iter().map(|range| range.end.saturating_sub(range.start)).sum::<u64>() <= 64;
+            few && !named.is_empty()
+                && named.iter().all(|range| {
+                    (range.start..range.end).all(|counter| ElemId::new(range.actor, counter).is_ok_and(own))
+                })
+        }
+        _ => false,
+    }
 }
 
 impl Seat {
     /// The seat of a name, as the application writes it into a pass: `owner`, `editor`, `suggester`,
-    /// `reader`, or `party:` and the party's name.
+    /// `commenter`, `reader`, or `party:` and the party's name.
     pub fn named(name: &str) -> Option<Self> {
         Some(match name {
             "owner" => Self::Writer(Role::Owner),
             "editor" => Self::Writer(Role::Editor),
             "suggester" => Self::Writer(Role::Suggester),
             "reader" => Self::Writer(Role::Reader),
+            "commenter" => Self::Commenter,
             _ => Self::Party(Arc::from(name.strip_prefix("party:").filter(|party| !party.is_empty())?)),
         })
     }
@@ -67,6 +92,7 @@ impl Seat {
         match self {
             Self::Writer(role) => Rules::new(*role, None).allows(actor, op, state),
             Self::Party(party) => field::fills(op, state, party),
+            Self::Commenter => comments(actor, op, state),
         }
     }
 }

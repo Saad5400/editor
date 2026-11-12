@@ -8,7 +8,7 @@ namespace App\Services\Editor;
  */
 final class EditorPass
 {
-    public const SEATS = ['owner', 'editor', 'suggester', 'reader'];
+    public const SEATS = ['owner', 'editor', 'suggester', 'commenter', 'reader'];
 
     public function __construct(private readonly string $secret)
     {

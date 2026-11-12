@@ -197,6 +197,8 @@ impl Writer<'_> {
 /// titles its reader lists beside the pages.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Marks {
+    /// What the document is called, as its reader's window and a search of files show it.
+    pub title: Option<String>,
     pub links: Vec<Link>,
     /// In reading order.
     pub titles: Vec<Title>,
@@ -262,6 +264,9 @@ pub fn export_with(
             page.add_annotation(Annotation::new_link(LinkAnnotation::new(rect, leads), None));
         }
         page.finish();
+    }
+    if let Some(title) = marks.title.as_ref().filter(|title| !title.trim().is_empty()) {
+        document.set_metadata(krilla::metadata::Metadata::new().title(title.clone()));
     }
     let shown: Vec<Title> = marks.titles.iter().filter(|title| title.page < pages.len()).cloned().collect();
     if !shown.is_empty() {

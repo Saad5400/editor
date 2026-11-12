@@ -31,6 +31,8 @@ fn marks(found: ed_api::Landmarks) -> ed_pdf::Marks {
         address: address.to_string(),
     };
     ed_pdf::Marks {
+        // The file is called what the document's first title says.
+        title: found.titles.first().map(|(_, text, ..)| text.clone()),
         links: found.links.into_iter().map(link).collect(),
         titles: found
             .titles

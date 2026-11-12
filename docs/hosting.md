@@ -20,7 +20,9 @@ ed-clm-server <address> <documents> <secret file> [application's address [fonts 
 
 - `[address to tell]`: `http://host:port/path` of the application's; the server POSTs there
   `{"documents": [{"doc": "…", "seq": 7}]}` when documents change, a second's changes in one
-  message [0033].
+  message [0033]. The header `x-editor-signature` is the body's HMAC-SHA256 under the secret, in
+  hexadecimal — in PHP, `hash_equals(hash_hmac('sha256', $body, $secret), $header)`. A message
+  that is not answered with a 2xx is sent twice more, then given up.
 
 Documents of the old editor are moved once with `ed-clm-migrate <file> <documents>` [0020].
 
@@ -46,7 +48,7 @@ This function's output for the test secret is the pass `bindings/server/tests/ro
 - `who`: the application's own name for the user, one line. The room remembers which actor each
   `who` is; it is also what the others are told to show a name by.
 - Seats [0022, 0030]: `owner` (everything, and may copy and remove documents), `editor`,
-  `suggester`, `reader`, `party:<name>` — fills the fields whose `party` is `<name>` and nothing else.
+  `suggester`, `commenter` (its own comments and nothing else), `reader`, `party:<name>` — fills the fields whose `party` is `<name>` and nothing else.
 - Keep passes short-lived (minutes). The page asks for a fresh one whenever it reconnects [0024].
 
 ## 3. The page
@@ -114,5 +116,4 @@ else, and neither can a request made in its name [0022].
 
 ## 5. What is not there yet
 
-See "Not built yet" at the end of each ADR. Chief for an application: the message that documents changed is not signed and not sent again if it
-does not arrive.
+See [`remaining.md`](remaining.md) and "Not built yet" at the end of each ADR.

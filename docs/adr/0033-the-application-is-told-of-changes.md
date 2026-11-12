@@ -16,6 +16,12 @@ Status: accepted, 2026-11-12. Source: the old application knew of every change b
 3. A message that does not arrive is not sent again, and nothing waits for the application: the
    rooms never slow down for it. The application that must not miss a change also asks.
 
+- Added 2026-11-12. The message is sealed: `x-editor-signature` is the body's HMAC-SHA256 under
+  the secret the application shares with the server, so that the application takes news only from
+  its server. One that is not answered with a 2xx is sent twice more, a moment apart, then given
+  up. Enforced by `what_the_application_is_told_is_sealed_and_told_again_when_it_is_not_taken` in
+  `products/clm/server/tests/print.rs`, which holds the value PHP gives for the same seal.
+
 ## Enforced by
 
 | Decision | Enforcing artifact |
