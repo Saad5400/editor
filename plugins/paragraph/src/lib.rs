@@ -228,6 +228,16 @@ pub fn find(doc: &Document, name: &str) -> Option<NodeId> {
 /// record is about the start of its block, so whoever lays the document out adds where it stands.
 pub const BLOCKS: &str = "blocks";
 
+/// The text a block holds.
+fn text_of(block: &Node) -> String {
+    match block.body() {
+        ed_api::model::Body::Inline(runs) => {
+            runs.iter().filter(|run| run.is_live()).map(ed_api::model::TextRun::text).collect()
+        }
+        _ => String::new(),
+    }
+}
+
 /// The answer to `BLOCKS`.
 fn told(doc: &Document, args: &Args) -> Vec<Told> {
     let only = match args.get("ref") {
@@ -235,16 +245,16 @@ fn told(doc: &Document, args: &Args) -> Vec<Told> {
         _ => None,
     };
     let mut found = Vec::new();
-    for node in ed_api::text_nodes(doc) {
-        let name = match doc.node(node).and_then(|block| block.attr(key(REF)).cloned()) {
+    for block in ed_api::text_blocks(doc) {
+        let node = block.id();
+        let name = match block.attr(key(REF)).cloned() {
             Some(AttrValue::Str(name)) => Some(name),
             _ => None,
         };
         if only.is_some_and(|only| name.as_ref() != Some(only)) {
             continue;
         }
-        let mut said =
-            Args::new().with("text", AttrValue::Str(Arc::from(doc.text(node).unwrap_or_default())));
+        let mut said = Args::new().with("text", AttrValue::Str(Arc::from(text_of(&block))));
         if let Some(name) = name {
             said = said.with("ref", AttrValue::Str(name));
         }

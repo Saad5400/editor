@@ -332,6 +332,37 @@ pub fn text_nodes(doc: &Document) -> Vec<NodeId> {
     text_under(Arc::clone(doc.root()), &|_| false)
 }
 
+/// What `text_nodes` finds, each node itself and not its name: for whoever reads them all, since
+/// finding a node by its name goes down from the root every time.
+pub fn text_blocks(doc: &Document) -> Vec<Arc<Node>> {
+    blocks_under(Arc::clone(doc.root()), &|_| false)
+}
+
+/// The text nodes under a node that are shown, in reading order: what `text_nodes` finds of a
+/// part of the document, for whoever has that part in hand already.
+pub fn text_within(top: &Node) -> Vec<NodeId> {
+    let mut found = Vec::new();
+    match top.body() {
+        Body::Inline(_) => found.push(top.id()),
+        Body::Blocks(children) => {
+            for child in children.iter().map(ed_model::Child::node) {
+                found.extend(text_under(Arc::clone(child), &|_| false));
+            }
+        }
+        Body::Grid(grid) => {
+            for row in grid.rows().filter(|row| row.is_live()) {
+                for col in grid.cols().filter(|col| col.is_live()) {
+                    if let Some(cell) = grid.cell(row.id(), col.id()) {
+                        found.extend(text_under(Arc::clone(cell), &|_| false));
+                    }
+                }
+            }
+        }
+        Body::Leaf => {}
+    }
+    found
+}
+
 /// Every node that holds text, in reading order: those shown, and of those not shown the ones
 /// `also` says — a plugin's own, which it must find though no reader sees them.
 pub fn text_nodes_and(doc: &Document, also: &dyn Fn(&Node) -> bool) -> Vec<NodeId> {
@@ -368,8 +399,14 @@ pub fn text_nodes_around(doc: &Document, node: NodeId) -> Vec<NodeId> {
 
 /// The text nodes under a node that are shown, in reading order.
 fn text_under(top: Arc<Node>, also: &dyn Fn(&Node) -> bool) -> Vec<NodeId> {
+    blocks_under(top, also).iter().map(|node| node.id()).collect()
+}
+
+fn blocks_under(top: Arc<Node>, also: &dyn Fn(&Node) -> bool) -> Vec<Arc<Node>> {
     let mut found = Vec::new();
     let mut waiting: Vec<Arc<Node>> = vec![top];
+    let hidden = crate::attr_key(&crate::Name::new(HIDDEN));
+    let is_hidden = |node: &Node| node.attr(hidden) == Some(&AttrValue::Bool(true));
     while let Some(node) = waiting.pop() {
         if !node.is_live() || (is_hidden(&node) && !also(&node)) {
             continue;
@@ -377,7 +414,10 @@ fn text_under(top: Arc<Node>, also: &dyn Fn(&Node) -> bool) -> Vec<NodeId> {
         let before = waiting.len();
         match node.body() {
             Body::Leaf => {}
-            Body::Inline(_) => found.push(node.id()),
+            Body::Inline(_) => {
+                found.push(node);
+                continue;
+            }
             Body::Blocks(children) => waiting.extend(children.iter().map(|child| Arc::clone(child.node()))),
             Body::Grid(grid) => {
                 for row in grid.rows().filter(|row| row.is_live()) {

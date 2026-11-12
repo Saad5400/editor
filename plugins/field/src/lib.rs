@@ -273,8 +273,7 @@ pub fn find(doc: &Document, id: &str) -> Option<(NodeId, u64, u64)> {
 /// The name of every field, in reading order.
 pub fn fields(doc: &Document) -> Vec<Arc<str>> {
     let mut found = Vec::new();
-    for node in text_nodes(doc) {
-        let Some(node) = doc.node(node) else { continue };
+    for node in ed_api::text_blocks(doc) {
         let Body::Inline(runs) = node.body() else { continue };
         found.extend(
             runs.iter().filter(|run| run.is_live()).filter_map(|run| text(run.props(), FIELD).cloned()),
@@ -330,8 +329,8 @@ pub fn waiting(doc: &Document) -> Vec<Arc<str>> {
 fn told(doc: &Document, args: &Args) -> Vec<Told> {
     let only_waiting = matches!(args.get("waiting"), Some(AttrValue::Bool(true)));
     let mut found = Vec::new();
-    for node in text_nodes(doc) {
-        let Some(holder) = doc.node(node) else { continue };
+    for holder in ed_api::text_blocks(doc) {
+        let node = holder.id();
         let Body::Inline(runs) = holder.body() else { continue };
         let mut end = 0_u64;
         for run in runs.iter().filter(|run| run.is_live()) {

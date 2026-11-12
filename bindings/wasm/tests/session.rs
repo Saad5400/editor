@@ -2585,3 +2585,45 @@ fn prose_says_what_suggestions_did_and_where_comments_stand() {
     assert_eq!(whole, "The price is fair");
     assert!(first.text.iter().all(|stretch| stretch.change.is_none()), "{:?}", first.text);
 }
+
+#[test]
+fn asked_about_one_page_only_what_stands_on_it_is_told_with_its_number_among_all() {
+    let mut session = open(7);
+    let own_page = Request::default().run(paragraph::SET_KEEP, &[(paragraph::PAGE_BREAK, Arg::Yes(true))]);
+    let typed = Request::default()
+        .typed("first")
+        .run(editing::SPLIT_BLOCK, &[])
+        .typed("second")
+        .run(editing::SPLIT_BLOCK, &[])
+        .typed("third");
+    send(&mut session, typed);
+    send(
+        &mut session,
+        own_page.run(table::INSERT_TABLE, &[("rows", Arg::Int(1)), ("cols", Arg::Int(2))]).layout(8),
+    );
+    let all = ask_all(&session, "blocks", &[]).unwrap();
+    assert!(all.len() >= 5, "three blocks and two cells: {all:?}");
+    assert!(all.iter().all(|record| !record.iter().any(|(name, _)| name == "index")), "{all:?}");
+    let value = |record: &[(String, String)], name: &str| {
+        record.iter().find(|(known, _)| known == name).map(|(_, value)| value.clone())
+    };
+    for page in 0..2_i64 {
+        let here = ask_all(&session, "blocks", &[("on-page", Arg::Int(page))]).unwrap();
+        let wanted: Vec<_> = all
+            .iter()
+            .enumerate()
+            .filter(|(_, record)| value(record, "page") == Some(page.to_string()))
+            .collect();
+        assert_eq!(here.len(), wanted.len(), "page {page}: {here:?}");
+        assert!(!here.is_empty(), "page {page}");
+        for (told, (index, whole)) in here.iter().zip(wanted) {
+            assert_eq!(value(told, "index"), Some(index.to_string()), "{told:?}");
+            assert_eq!(value(told, "text"), value(whole, "text"));
+            assert_eq!(value(told, "y"), value(whole, "y"));
+        }
+    }
+    assert_eq!(ask_all(&session, "cells", &[("on-page", Arg::Int(0))]).unwrap().len(), 0);
+    assert_eq!(ask_all(&session, "cells", &[("on-page", Arg::Int(1))]).unwrap().len(), 2);
+    assert_eq!(ask_all(&session, "blocks", &[("on-page", Arg::Int(40))]).unwrap().len(), 0, "no such page");
+    assert_eq!(ask_all(&session, "blocks", &[("on-page", Arg::Int(-1))]).unwrap().len(), all.len());
+}

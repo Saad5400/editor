@@ -23,7 +23,7 @@
 
 mod wire;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use ed_api::display::{Color, List, encode};
@@ -282,7 +282,7 @@ fn put_back(
     gone: &[Gone],
 ) -> (Document, Vec<(usize, Anchor, Anchor)>) {
     use ed_model::{NodeId, NodePos, TextProps};
-    let live: std::collections::BTreeSet<NodeId> = ed_api::text_nodes(now).into_iter().collect();
+    let live: BTreeSet<NodeId> = ed_api::text_nodes(now).into_iter().collect();
     let then = ed_api::text_nodes(old);
     let order: BTreeMap<NodeId, usize> = then.iter().enumerate().map(|(at, node)| (*node, at)).collect();
     let mut tx =
@@ -447,7 +447,7 @@ impl Session {
         let doc = self.view.editor().view();
         let records = self.against.iter().map(|(said, place)| place.told(doc, said.clone())).collect();
         let mut out = Out::default();
-        self.told(records, &mut out);
+        self.told(records, None, &mut out);
         out.0
     }
 
@@ -953,35 +953,60 @@ impl Session {
     /// cannot be read.
     /// A record about a place in the text also says the `kind` of the block it is in, and, if its page
     /// is made, where it stands: `page`, `x`, `y`, `width`, `height` — the box of the object there, or
-    /// of a caret at that place.
+    /// of a caret at that place. Asked with `on-page` (a page's number, counted from none), only
+    /// the records about what stands on that page are told, each with the `index` it has among
+    /// all of them: what a page under the mouse is asked about, in a document of any length.
     pub fn ask(&self, request: &[u8]) -> Vec<u8> {
         let mut input = In(request);
         let asked = input.str().map(Name::new).zip(args(&mut input));
         let editor = self.view.editor();
+        let on = asked.as_ref().and_then(|(_, args)| match args.get("on-page") {
+            Some(AttrValue::Int(page)) => usize::try_from(*page).ok(),
+            _ => None,
+        });
         let answer = asked.and_then(|(name, args)| editor.registry().ask(&name, editor.view(), &args));
         let mut out = Out::default();
         let Some(records) = answer else {
             out.word(0);
             return out.0;
         };
-        self.told(records, &mut out);
+        self.told(records, on, &mut out);
         out.0
     }
 
     /// Write records as an answer: a word that is 1, their count, and each with the kind of its block
     /// and where it stands added.
-    fn told(&self, records: Vec<ed_api::Told>, out: &mut Out) {
+    fn told(&self, records: Vec<ed_api::Told>, on: Option<usize>, out: &mut Out) {
         let editor = self.view.editor();
+        // Asked about one page: only what is about a node that has a part on it, each record with
+        // the place it has among all of them.
+        let records: Vec<(usize, ed_api::Told)> = match on {
+            None => records.into_iter().enumerate().collect(),
+            Some(page) => {
+                let pages = self.view.pages();
+                let there: BTreeSet<ed_model::NodeId> =
+                    pages.pages().get(page).map_or_else(BTreeSet::new, |page| {
+                        ed_layout::boxes_of_page(page, &pages.geometry())
+                            .iter()
+                            .map(|(part, _)| part.node)
+                            .collect()
+                    });
+                let about = |record: &ed_api::Told| record.of.or(record.at.map(|(node, _)| node));
+                let on_it = |record: &ed_api::Told| about(record).is_some_and(|node| there.contains(&node));
+                records.into_iter().enumerate().filter(|(_, record)| on_it(record)).collect()
+            }
+        };
         out.word(1);
         out.count(records.len());
-        for record in records {
+        // The records of one answer are about many places of few pages: a page's boxes are made once.
+        let mut pages = self.view.pages().places();
+        for (index, record) in records {
             // Where the record's object stands, if its page is made: in 1/64 point from the sheet's
             // top left corner, as a caret's place is.
             // An object's box; for what is no object, the caret's box at that place.
-            let pages = self.view.pages();
             let placed = record.at.and_then(|(node, offset)| {
-                let caret = || pages.caret(Hit { node, offset, affinity: Affinity::After });
-                pages.object(node, offset).or_else(caret)
+                let object = pages.object(node, offset);
+                object.or_else(|| pages.caret(Hit { node, offset, affinity: Affinity::After }))
             });
             // A record about a whole node stands where the node's box does.
             let stands = record.of.and_then(|node| pages.frame(node)).or(placed);
@@ -989,6 +1014,9 @@ impl Session {
             let kind = about.and_then(|node| editor.view().node(node)).map(|node| node.kind());
             let kind = kind.and_then(|kind| editor.registry().schema().name_of(kind));
             let mut said = record.said;
+            if on.is_some() {
+                said = said.with("index", AttrValue::Int(i64::try_from(index).unwrap_or(i64::MAX)));
+            }
             if let Some(kind) = kind {
                 said = said.with("kind", AttrValue::Str(Arc::from(kind.as_str())));
             }
@@ -1018,7 +1046,7 @@ impl Session {
         let mut out = Out::default();
         if snapshot.is_empty() {
             self.view.set_marked(COMPARED, Vec::new());
-            self.told(Vec::new(), &mut out);
+            self.told(Vec::new(), None, &mut out);
             return out.0;
         }
         let Ok(old) = Document::from_snapshot(snapshot) else {
@@ -1030,7 +1058,7 @@ impl Session {
         let records = differs.records.iter().map(|(said, place)| place.told(&now, said.clone())).collect();
         let marked = differs.marked;
         self.view.set_marked(COMPARED, marked);
-        self.told(records, &mut out);
+        self.told(records, None, &mut out);
         out.0
     }
 

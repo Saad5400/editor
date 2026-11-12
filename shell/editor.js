@@ -1396,22 +1396,31 @@ export class EditorView {
         }
     }
 
+    /** The cells of tables that start on a page, as the engine tells them, until something changes. */
+    cellsOn(page) {
+        this.cells ??= new Map();
+        if (!this.cells.has(page)) {
+            this.cells.set(page, (this.ask('cells', { 'on-page': page }) ?? []).filter((cell) => cell.page === page));
+        }
+        return this.cells.get(page);
+    }
+
     /**
      * The edge of a table's column near a place of a page, if there is one: the cell beside it whose
      * column it ends, and whether the column grows as the edge goes right.
      */
     edgeAt(page, x, y) {
-        this.cells ??= this.ask('cells') ?? [];
+        const cells = this.cellsOn(page);
         const near = (4 * AU) / this.scale;
         const pad = 4 * AU;
-        for (const cell of this.cells) {
+        for (const cell of cells) {
             // A table that keeps its sizes has no edge to take hold of.
-            if (cell.locked || cell.page !== page || y < cell.y - pad || y > cell.y + cell.height + pad) {
+            if (cell.locked || y < cell.y - pad || y > cell.y + cell.height + pad) {
                 continue;
             }
             // Columns run from the left unless the next one of this table stands to the left.
-            const beside = this.cells.find((other) => other.table === cell.table && other.row === cell.row && other.col === cell.col + 1);
-            const before = this.cells.find((other) => other.table === cell.table && other.row === cell.row && other.col === cell.col - 1);
+            const beside = cells.find((other) => other.table === cell.table && other.row === cell.row && other.col === cell.col + 1);
+            const before = cells.find((other) => other.table === cell.table && other.row === cell.row && other.col === cell.col - 1);
             const fromRight = beside ? beside.x < cell.x : before ? before.x > cell.x : false;
             const end = fromRight ? cell.x : cell.x + cell.width;
             if (Math.abs(x - end) <= near) {
@@ -1419,9 +1428,9 @@ export class EditorView {
             }
         }
         // The line under a row is taken hold of to make the row taller or shorter.
-        for (const cell of this.cells) {
+        for (const cell of cells) {
             const under = cell.y + cell.height;
-            if (!cell.locked && cell.page === page && Math.abs(y - under) <= near && x >= cell.x && x <= cell.x + cell.width) {
+            if (!cell.locked && Math.abs(y - under) <= near && x >= cell.x && x <= cell.x + cell.width) {
                 return { cell, row: true, at: under };
             }
         }
@@ -1509,11 +1518,10 @@ export class EditorView {
                 // The caret goes into the cell, whose row is from now on no shorter than this.
                 // What was known of the cells may have been dropped since the line was taken hold of,
                 // and the cell may stand elsewhere now: it is found again by its table, row and column.
-                this.cells ??= this.ask('cells') ?? [];
                 const same = (other) => other.table === edge.cell.table && other.row === edge.cell.row && other.col === edge.cell.col;
-                const cell = this.cells.find(same) ?? edge.cell;
+                const cell = this.cellsOn(edge.cell.page).find(same) ?? this.cellsOn(page).find(same) ?? edge.cell;
                 // A row is as tall as from its cells' tops to the tops of the row under it.
-                const below = this.cells.find((other) => other.table === cell.table && other.row === cell.row + 1 && other.page === cell.page);
+                const below = this.cellsOn(cell.page).find((other) => other.table === cell.table && other.row === cell.row + 1);
                 const tall = below ? below.y - cell.y : cell.height;
                 const height = Math.round(Math.max(10 * AU, tall + box.down));
                 const inside = new Request().click(page, cell.x + cell.width / 2, cell.y + cell.height / 2, false);
@@ -1580,15 +1588,22 @@ export class EditorView {
         this.send(new Request().click(page, x, y, true));
     }
 
-    /** The blocks of text with where each starts, as the engine tells them, until something changes. */
-    blocksNow() {
-        this.blocks ??= (this.ask('blocks') ?? []).map((block, index) => ({ ...block, index }));
-        return this.blocks;
+    /**
+     * The blocks of text on a page with where each starts and its number among all the blocks, as
+     * the engine tells them, until something changes. A page at a time: in a document of a
+     * thousand pages the mouse asks about the page it is over, not about them all.
+     */
+    blocksOn(page) {
+        this.blocks ??= new Map();
+        if (!this.blocks.has(page)) {
+            this.blocks.set(page, (this.ask('blocks', { 'on-page': page }) ?? []).filter((block) => block.page === page));
+        }
+        return this.blocks.get(page);
     }
 
     /** The block a place of a page is in: the last that starts above it, the nearest across. */
     blockAt(page, x, y) {
-        const above = this.blocksNow().filter((block) => block.page === page && block.y <= y);
+        const above = this.blocksOn(page).filter((block) => block.y <= y);
         const lowest = Math.max(...above.map((block) => block.y));
         const level = above.filter((block) => block.y === lowest);
         return level.sort((a, b) => Math.abs(a.x - x) - Math.abs(b.x - x))[0] ?? null;
@@ -1655,7 +1670,7 @@ export class EditorView {
             return;
         }
         const { page, x, y } = this.place(event);
-        const over = this.blockAt(page, x, y) ?? this.blocksNow().find((block) => block.page === page);
+        const over = this.blockAt(page, x, y) ?? this.blocksOn(page)[0];
         if (!over) {
             return;
         }
@@ -1663,7 +1678,8 @@ export class EditorView {
         Object.assign(this.carried, { to: over, after });
         const k = this.scale / AU;
         // After a block the line stands where the next one starts, or a line's height under it.
-        const next = this.blocksNow()[over.index + 1];
+        // The block after it: on its page, or the first of the next.
+        const next = this.blocksOn(page).find((block) => block.index === over.index + 1) ?? this.blocksOn(page + 1).find((block) => block.index === over.index + 1);
         const under = next && next.page === over.page && next.y > over.y ? next.y : over.y + over.height;
         this.dropLine ??= this.host.ownerDocument.createElement('div');
         this.dropLine.className = 'ed-drop';

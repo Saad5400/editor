@@ -35,6 +35,51 @@ impl Geometry {
     }
 }
 
+/// Where things stand on the pages, asked for many at a time (`Paginator::places`): what
+/// `Paginator::caret`, `object` and `frame` answer, without making a page's boxes again for
+/// every question about it.
+pub struct Places<'a> {
+    pages: &'a Paginator,
+    boxes: std::collections::BTreeMap<usize, crate::Boxes<'a>>,
+}
+
+impl fmt::Debug for Places<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Places").field("pages", &self.boxes.len()).finish_non_exhaustive()
+    }
+}
+
+impl<'a> Places<'a> {
+    /// What `find` says of the first page, among those a node may be on, where it says something.
+    fn first<R>(
+        &mut self,
+        node: NodeId,
+        find: impl Fn(&[(&'a Fragment, ed_display::Rect)]) -> Option<R>,
+    ) -> Option<(usize, R)> {
+        let (pages, geometry) = (self.pages, self.pages.geometry);
+        pages.pages_of(node).find_map(|number| {
+            let page = pages.pages.get(number)?;
+            let boxes = self.boxes.entry(number).or_insert_with(|| crate::boxes_of_page(page, &geometry));
+            Some((number, find(boxes)?))
+        })
+    }
+
+    /// As [`Paginator::caret`].
+    pub fn caret(&mut self, at: crate::paint::Hit) -> Option<(usize, ed_display::Rect)> {
+        self.first(at.node, |boxes| crate::caret_in(boxes, at))
+    }
+
+    /// As [`Paginator::object`].
+    pub fn object(&mut self, node: NodeId, offset: u64) -> Option<(usize, ed_display::Rect)> {
+        self.first(node, |boxes| crate::object_in(boxes, node, offset))
+    }
+
+    /// As [`Paginator::frame`].
+    pub fn frame(&mut self, node: NodeId) -> Option<(usize, ed_display::Rect)> {
+        self.first(node, |boxes| crate::frame_in(boxes, node))
+    }
+}
+
 /// One laid-out page. It depends on the place it starts from and on the content it looked at, and on
 /// nothing else.
 #[derive(Clone, Debug)]
@@ -318,6 +363,12 @@ impl Paginator {
             let found = crate::paint::caret(self.pages.get(number)?, &self.geometry, at)?;
             Some((number, found))
         })
+    }
+
+    /// Many places asked for at once: the boxes of a page are made for the first place asked for
+    /// on it and kept for the others.
+    pub fn places(&self) -> Places<'_> {
+        Places { pages: self, boxes: std::collections::BTreeMap::new() }
     }
 
     /// The page the object at an offset of a node's text is on, and its box there. `None` if no object

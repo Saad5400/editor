@@ -562,46 +562,79 @@ fn place(doc: &Document, from: NodeId) -> Option<Place> {
 pub const CELLS: &str = "cells";
 
 fn told(doc: &Document, _: &Args) -> Vec<Told> {
-    let mut tables: Vec<NodeId> = Vec::new();
-    let mut seen: Vec<NodeId> = Vec::new();
+    let table_kind = kind_id(&Name::new(NODE));
+    let mut tables = 0_usize;
     let mut found = Vec::new();
-    for block in ed_api::text_nodes(doc) {
-        let Some(at) = place(doc, block) else { continue };
-        let Some(cell) = at.cell(at.row, at.col).filter(|cell| !seen.contains(&cell.id())) else { continue };
-        seen.push(cell.id());
-        let table = tables.iter().position(|known| *known == at.table.id()).unwrap_or_else(|| {
-            tables.push(at.table.id());
-            tables.len().saturating_sub(1)
-        });
-        let number = |value: usize| AttrValue::Int(i64::try_from(value).unwrap_or(i64::MAX));
-        let mut said =
-            Args::new().with("table", number(table)).with("row", number(at.row)).with("col", number(at.col));
-        if let Some(AttrValue::Int(width)) = cell.attr(key(WIDTH)) {
-            said = said.with("width-said", AttrValue::Int(*width));
+    // The tree is gone down once, in reading order; a table inside a cell comes after that cell.
+    let mut waiting: Vec<Arc<Node>> = vec![Arc::clone(doc.root())];
+    while let Some(node) = waiting.pop() {
+        if !node.is_live() || ed_api::is_hidden(&node) {
+            continue;
         }
-        // What else a toolbar shows of the cell: the least its row is tall, the colour behind it,
-        // where what it holds stands, whether its row is one of those at the table's head, and
-        // whether the table's rows stay on one page.
-        for (told, attr) in [("height-said", HEIGHT), ("fill", FILL), ("stand", ALIGN)] {
-            if let Some(value) = cell.attr(key(attr)).filter(|value| **value != AttrValue::Null) {
-                said = said.with(told, value.clone());
+        let before = waiting.len();
+        match node.body() {
+            Body::Blocks(children) => waiting.extend(children.iter().map(|child| Arc::clone(child.node()))),
+            Body::Grid(grid) if node.kind() == table_kind => {
+                let (rows, cols) = lines(&node);
+                let table = tables;
+                tables = tables.saturating_add(1);
+                for (row, row_id) in rows.iter().enumerate() {
+                    for (col, col_id) in cols.iter().enumerate() {
+                        let Some(cell) = grid.cell(*row_id, *col_id).filter(|cell| shown(cell)) else {
+                            continue;
+                        };
+                        found.push(Told {
+                            said: said_of(&node, cell, table, row, col),
+                            at: None,
+                            of: Some(cell.id()),
+                        });
+                        waiting.push(Arc::clone(cell));
+                    }
+                }
             }
+            Body::Leaf | Body::Inline(_) | Body::Grid(_) => {}
         }
-        if at.row < header_of(&at.table) {
-            said = said.with("head", AttrValue::Bool(true));
+        if let Some(added) = waiting.get_mut(before..) {
+            added.reverse();
         }
-        if whole_of(&at.table) {
-            said = said.with("whole", AttrValue::Bool(true));
-        }
-        if flipped(&at.table) {
-            said = said.with("side", AttrValue::Str(Arc::from(OTHER)));
-        }
-        if locked(&at.table) {
-            said = said.with("locked", AttrValue::Bool(true));
-        }
-        found.push(Told { said, at: None, of: Some(cell.id()) });
     }
     found
+}
+
+/// A cell that is there, is not put out of sight, and holds text a reader sees.
+fn shown(cell: &Node) -> bool {
+    cell.is_live() && !ed_api::is_hidden(cell) && !ed_api::text_within(cell).is_empty()
+}
+
+/// What `CELLS` says of one cell.
+fn said_of(table: &Node, cell: &Node, table_number: usize, row: usize, col: usize) -> Args {
+    let number = |value: usize| AttrValue::Int(i64::try_from(value).unwrap_or(i64::MAX));
+    let mut said =
+        Args::new().with("table", number(table_number)).with("row", number(row)).with("col", number(col));
+    if let Some(AttrValue::Int(width)) = cell.attr(key(WIDTH)) {
+        said = said.with("width-said", AttrValue::Int(*width));
+    }
+    // What else a toolbar shows of the cell: the least its row is tall, the colour behind it,
+    // where what it holds stands, whether its row is one of those at the table's head, and
+    // whether the table's rows stay on one page.
+    for (told, attr) in [("height-said", HEIGHT), ("fill", FILL), ("stand", ALIGN)] {
+        if let Some(value) = cell.attr(key(attr)).filter(|value| **value != AttrValue::Null) {
+            said = said.with(told, value.clone());
+        }
+    }
+    if row < header_of(table) {
+        said = said.with("head", AttrValue::Bool(true));
+    }
+    if whole_of(table) {
+        said = said.with("whole", AttrValue::Bool(true));
+    }
+    if flipped(table) {
+        said = said.with("side", AttrValue::Str(Arc::from(OTHER)));
+    }
+    if locked(table) {
+        said = said.with("locked", AttrValue::Bool(true));
+    }
+    said
 }
 
 fn here(tx: &Tx<'_>) -> Option<Place> {

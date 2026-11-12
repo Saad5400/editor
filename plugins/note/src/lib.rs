@@ -14,7 +14,7 @@ use ed_api::model::{
 };
 use ed_api::{
     Applied, Args, AttrSpec, CommandError, Name, Plugin, PropSpec, RegisterError, Registrar, Scope, Told,
-    Touched, Tx, ValueType, attr_key, kind_id, prop_key, text_nodes,
+    Touched, Tx, ValueType, attr_key, kind_id, prop_key,
 };
 use ed_plugin_paragraph as paragraph;
 
@@ -87,8 +87,8 @@ struct Mark {
 /// paragraph is none: a note has no notes.
 fn marks(doc: &Document) -> Vec<Mark> {
     let mut found = Vec::new();
-    for node in text_nodes(doc) {
-        let Some(holder) = doc.node(node).filter(|holder| of(holder).is_none()) else { continue };
+    for holder in ed_api::text_blocks(doc).into_iter().filter(|holder| of(holder).is_none()) {
+        let node = holder.id();
         let Body::Inline(runs) = holder.body() else { continue };
         let mut at = 0_u64;
         for run in runs.iter().filter(|run| run.is_live()) {

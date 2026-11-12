@@ -71,8 +71,8 @@ pub const IMAGES: &str = "images";
 
 fn told(doc: &Document, _: &Args) -> Vec<Told> {
     let mut found = Vec::new();
-    for node in ed_api::text_nodes(doc) {
-        let Some(holder) = doc.node(node) else { continue };
+    for holder in ed_api::text_blocks(doc) {
+        let node = holder.id();
         let Body::Inline(runs) = holder.body() else { continue };
         let mut end = 0_u64;
         for run in runs.iter().filter(|run| run.is_live()) {

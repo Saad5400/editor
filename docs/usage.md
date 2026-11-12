@@ -90,6 +90,7 @@ view.ask('suggestions');                 // open suggestions: who, what they wro
 view.ask('titles');                      // the outline: each title's level, text, number, page and place
 view.ask('comments');
 view.ask('blocks', { ref: 'opening' });  // a block your application knows by a name
+view.ask('cells', { 'on-page': 3 });    // any question, of one page only: what stands on it, each with its `index` among all
 ```
 
 An answer is an array of records. Where a record is about a place in the text it carries `page`,

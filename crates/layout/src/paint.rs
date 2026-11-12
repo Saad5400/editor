@@ -143,10 +143,40 @@ pub fn hit(page: &Page, geometry: &Geometry, x: Au, y: Au) -> Option<Hit> {
 
 /// Where on the page a caret in a node's text stands. `None` if that place is on another page.
 pub fn caret(page: &Page, geometry: &Geometry, at: Hit) -> Option<Rect> {
+    caret_in(&boxes(page, geometry), at)
+}
+
+/// Every fragment of a page with its box: what many questions about one page are answered from,
+/// made once for them all.
+pub type Boxes<'a> = Vec<(&'a Fragment, Rect)>;
+
+/// The boxes of a page, for [`caret_in`], [`object_in`] and [`frame_in`].
+pub fn boxes_of_page<'a>(page: &'a Page, geometry: &Geometry) -> Boxes<'a> {
     boxes(page, geometry)
-        .into_iter()
+}
+
+/// As [`caret`], from the boxes of the page.
+pub fn caret_in(boxes: &[(&Fragment, Rect)], at: Hit) -> Option<Rect> {
+    boxes
+        .iter()
         .filter(|(fragment, _)| fragment.node == at.node)
-        .find_map(|(fragment, on)| fragment.payload.as_ref()?.caret(on, at.offset, at.affinity))
+        .find_map(|(fragment, on)| fragment.payload.as_ref()?.caret(*on, at.offset, at.affinity))
+}
+
+/// As [`object`], from the boxes of the page.
+pub fn object_in(boxes: &[(&Fragment, Rect)], node: NodeId, offset: u64) -> Option<Rect> {
+    let mut found = Vec::new();
+    for (fragment, at) in boxes {
+        if let (true, Some(payload)) = (fragment.node == node, &fragment.payload) {
+            payload.objects(*at, &mut found);
+        }
+    }
+    found.into_iter().find(|(at, _)| *at == offset).map(|(_, rect)| rect)
+}
+
+/// As [`frame`], from the boxes of the page.
+pub fn frame_in(boxes: &[(&Fragment, Rect)], node: NodeId) -> Option<Rect> {
+    boxes.iter().find(|(fragment, _)| fragment.node == node).map(|(_, at)| *at)
 }
 
 /// The boxes on the page that cover a node's text between two offsets.
