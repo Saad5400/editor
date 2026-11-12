@@ -429,6 +429,11 @@ fn clauses_come_over_as_a_title_and_blocks_that_say_their_clause() {
     assert_eq!(flags(5), [no.clone(), yes.clone(), no]);
     assert_eq!(flags(8), [None, yes.clone(), yes]);
     assert_eq!(flags(9), [None, None, None]);
+    // The blocks of the clause that was left say so; those of a clause that was taken, or that
+    // may not be left, do not.
+    let left_out = |at: usize| attr(&doc, blocks[at], clause::LEFT_OUT);
+    assert_eq!([left_out(6), left_out(7)], [Some(AttrValue::Bool(true)), Some(AttrValue::Bool(true))]);
+    assert_eq!([left_out(5), left_out(2), left_out(9), left_out(10)], [None, None, None, None]);
     assert_eq!(report.left_out.get("node clauseBody"), None);
     assert_eq!(report.left_out.get("node clauseTitle"), None);
     assert_eq!(attr(&doc, blocks[5], clause::DATA), None);

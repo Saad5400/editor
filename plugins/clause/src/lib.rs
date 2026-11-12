@@ -27,6 +27,9 @@ pub const NUMBERED: &str = "clause-numbered";
 pub const OPTIONAL: &str = "clause-optional";
 /// On the title of a clause that may be left: `true` once taken, `false` once left.
 pub const ACCEPTED: &str = "clause-accepted";
+/// On the blocks of a clause that was left, its title aside: `true`, so that they are struck out
+/// as the title is. Kept in step with the title by the commands about clauses.
+pub const LEFT_OUT: &str = "clause-left";
 /// On the title: the clause of the library this one came from, and which wording of it.
 pub const GROUP: &str = "clause-group";
 pub const VARIANT: &str = "clause-variant";
@@ -264,7 +267,22 @@ fn set(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     for (attr, value) in changes {
         tx.set_attr(title.id(), attr, value)?;
     }
+    strike_body(tx, &id)?;
     Ok(Applied::Yes)
+}
+
+/// Say on every block of a clause, its title aside, whether the clause was left: what strikes
+/// them out.
+fn strike_body(tx: &mut Tx<'_>, id: &str) -> Result<(), CommandError> {
+    let blocks = members(tx.doc(), id);
+    let gone = blocks.iter().find(|node| is_title(node)).is_some_and(|title| left(title));
+    let said = gone.then_some(AttrValue::Bool(true));
+    for block in blocks.iter().filter(|node| !is_title(node)) {
+        if block.attr(key(LEFT_OUT)) != said.as_ref() {
+            tx.set_attr(block.id(), key(LEFT_OUT), said.clone())?;
+        }
+    }
+    Ok(())
 }
 
 /// The answer to `CLAUSES`.
@@ -380,6 +398,7 @@ fn set_wording(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
             (None, None) => break,
         }
     }
+    strike_body(tx, &id)?;
     tx.place_caret(title, 0)?;
     Ok(Applied::Yes)
 }
@@ -393,6 +412,7 @@ fn unwrap(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let blocks = members(tx.doc(), &id);
     for block in &blocks {
         tx.set_attr(block.id(), key(CLAUSE), None)?;
+        tx.set_attr(block.id(), key(LEFT_OUT), None)?;
         if is_title(block) {
             tx.set_kind(block.id(), kind_id(&Name::new(paragraph::NODE)))?;
             for name in OF_TITLE {
@@ -449,7 +469,8 @@ impl Plugin for Clause {
         let groups = vec![Name::new(paragraph::BLOCK), Name::new(paragraph::TEXT_BLOCK)];
         r.node(NodeSpec { name: title.clone(), content: Content::Text, groups })?;
         let blocks = Scope::Only(vec![Name::new(paragraph::TEXT_BLOCK)]);
-        r.attr(AttrSpec { name: Name::new(CLAUSE), value: ValueType::Str, on: blocks })?;
+        r.attr(AttrSpec { name: Name::new(CLAUSE), value: ValueType::Str, on: blocks.clone() })?;
+        r.attr(AttrSpec { name: Name::new(LEFT_OUT), value: ValueType::Bool, on: blocks })?;
         let on = || Scope::Only(vec![title.clone()]);
         for name in [NUMBERED, OPTIONAL, ACCEPTED] {
             r.attr(AttrSpec { name: Name::new(name), value: ValueType::Bool, on: on() })?;
@@ -470,9 +491,10 @@ impl Plugin for Clause {
                 style.indent_start = style.indent_start.plus(NUMBER_ROOM);
             }
         });
-        // The title of a clause that was left is struck out.
+        // The title of a clause that was left is struck out, and so are its blocks.
         r.node_text_style(|node, style| {
-            if is_title(node) && left(node) {
+            let body = !is_title(node) && flag(node, LEFT_OUT) == Some(true) && clause_of(node).is_some();
+            if (is_title(node) && left(node)) || body {
                 style.strike = true;
                 style.color = LEFT;
             }

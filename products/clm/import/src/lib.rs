@@ -872,6 +872,10 @@ impl Writer {
         }
         if let Some(taken) = attrs.get("optionalValue").and_then(Value::as_bool) {
             title.attrs.push((clause::ACCEPTED, AttrValue::Bool(taken)));
+            // The blocks of a clause that was left say so, and are struck out with its title.
+            if !taken && attrs.get("optional").and_then(Value::as_bool) == Some(true) {
+                inner.attrs.push((clause::LEFT_OUT, AttrValue::Bool(true)));
+            }
         }
         let variant = said("activeVariantId");
         for (name, value) in [(clause::GROUP, said("groupId")), (clause::VARIANT, variant)] {

@@ -37,7 +37,8 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 
 - Clauses: a swapped-in wording that keeps looks and fields (it is plain paragraphs now), an
   explanation with looks of its own (it is plain words; the old editor's comes over in `data`),
-  the body of a clause that was left, numbers in levels and in Arabic letters, the library's panel.
+  a clause that was left kept out of the file that is signed (it is struck out, title and
+  blocks), numbers in levels and in Arabic letters, the library's panel.
 - Fields: fields on the cover; a date checked against its calendar's own months (a field of
   dates takes a year, a month of twelve and a day up to 31; a field chosen from takes its choices).
 - Suggestions (ADR 0038 shows and answers them, each maker's in a colour of their own): one answered in part.

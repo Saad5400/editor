@@ -4423,6 +4423,38 @@ fn a_clause_is_a_numbered_title_and_the_blocks_that_say_they_belong_to_it() {
         .collect();
     assert_eq!(grey.len(), 1, "struck out");
     assert!(glyph_runs(&list).iter().any(|run| run.2 == clause::LEFT));
+    // So are the blocks of the clause, as long as it is left: text written in them, a block split
+    // off one of them, and a new wording.
+    world.caret(2, 0);
+    world.type_text("Body");
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    world.type_text("More");
+    let struck = |world: &mut World| -> (usize, usize) {
+        let list = paint(&world.settle()[0], &geometry);
+        let lines = list
+            .items
+            .iter()
+            .filter(|item| matches!(item, Item::Fill { color, .. } if *color == clause::LEFT));
+        (lines.count(), glyph_runs(&list).iter().filter(|run| run.2 == clause::LEFT).count())
+    };
+    assert_eq!(struck(&mut world), (3, 3), "the title and the two blocks");
+    assert_eq!(
+        [2, 3, 4].map(|block| world.attr(block, clause::LEFT_OUT)),
+        [Some(AttrValue::Bool(true)), Some(AttrValue::Bool(true)), None]
+    );
+    world.run(clause::SET_CLAUSE_WORDING, &named().with("text", word("One\nTwo\nThree")));
+    assert_eq!(struck(&mut world), (4, 4));
+    // Taken after all, nothing of it is struck out; left again and made plain blocks, neither.
+    world.run(clause::SET_CLAUSE, &named().with("accepted", AttrValue::Bool(true)));
+    assert_eq!(struck(&mut world), (0, 0));
+    assert_eq!(world.attr(2, clause::LEFT_OUT), None);
+    world.run(clause::SET_CLAUSE, &named().with("accepted", AttrValue::Bool(false)));
+    assert_eq!(struck(&mut world), (4, 4));
+    world.run(clause::UNWRAP_CLAUSE, &named());
+    assert_eq!((struck(&mut world), world.attr(2, clause::LEFT_OUT)), ((0, 0), None));
+    world.editor.undo().unwrap();
+    world.run(clause::SET_CLAUSE_WORDING, &named().with("text", word("")));
+    world.caret(0, 0);
     // Left but not one that may be left: counted all the same.
     world.run(clause::SET_CLAUSE, &named().with("optional", AttrValue::Null));
     assert_eq!(world.labels()[1], "1.");
