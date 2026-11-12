@@ -874,11 +874,13 @@ impl Writer {
                 title.attrs.push((name, word(&value)));
             }
         }
+        // A clause the old editor showed without its title is shown without it.
+        if attrs.get("isTitleHidden").and_then(Value::as_bool) == Some(true) {
+            title.attrs.push((ed_api::HIDDEN, AttrValue::Bool(true)));
+        }
         // What only the application reads goes over as it is.
         let mut kept = serde_json::Map::new();
-        for name in
-            ["variants", "explanation", "contentHash", "variantCount", "isDefaultVariant", "isTitleHidden"]
-        {
+        for name in ["variants", "explanation", "contentHash", "variantCount", "isDefaultVariant"] {
             if let Some(value) = attrs.get(name).filter(|value| !value.is_null()) {
                 kept.insert(name.to_owned(), value.clone());
             }

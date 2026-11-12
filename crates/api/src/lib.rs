@@ -25,5 +25,6 @@ pub use registry::{CORE, CommitRepair, Plugin, ROUNDS, RegisterError, Registrar,
 pub use schema::{AttrSpec, Content, NodeSpec, Problem, PropSpec, Schema, Scope, ValueType};
 pub use tx::{
     AnswerFn, Applied, Args, Built, Change, CommandError, CommandFn, FilterFn, HIDDEN, NormaliseFn, Origin,
-    PluginState, Selection, StateInit, Told, Touched, Tx, is_hidden, text_nodes, text_nodes_around,
+    PluginState, Selection, StateInit, Told, Touched, Tx, is_hidden, text_nodes, text_nodes_and,
+    text_nodes_around,
 };

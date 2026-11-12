@@ -288,7 +288,13 @@ pub fn is_hidden(node: &Node) -> bool {
 
 /// Every node that holds text and is shown, in reading order.
 pub fn text_nodes(doc: &Document) -> Vec<NodeId> {
-    text_under(Arc::clone(doc.root()))
+    text_under(Arc::clone(doc.root()), &|_| false)
+}
+
+/// Every node that holds text, in reading order: those shown, and of those not shown the ones
+/// `also` says — a plugin's own, which it must find though no reader sees them.
+pub fn text_nodes_and(doc: &Document, also: &dyn Fn(&Node) -> bool) -> Vec<NodeId> {
+    text_under(Arc::clone(doc.root()), also)
 }
 
 /// The text nodes a place in the text is among, in reading order: the document's own, or — for a
@@ -310,7 +316,7 @@ pub fn text_nodes_around(doc: &Document, node: NodeId) -> Vec<NodeId> {
             Body::Inline(_) => found.push(part.id()),
             Body::Blocks(children) => {
                 for child in children.iter().map(ed_model::Child::node) {
-                    found.extend(text_under(Arc::clone(child)));
+                    found.extend(text_under(Arc::clone(child), &|_| false));
                 }
             }
             Body::Leaf | Body::Grid(_) => {}
@@ -320,11 +326,11 @@ pub fn text_nodes_around(doc: &Document, node: NodeId) -> Vec<NodeId> {
 }
 
 /// The text nodes under a node that are shown, in reading order.
-fn text_under(top: Arc<Node>) -> Vec<NodeId> {
+fn text_under(top: Arc<Node>, also: &dyn Fn(&Node) -> bool) -> Vec<NodeId> {
     let mut found = Vec::new();
     let mut waiting: Vec<Arc<Node>> = vec![top];
     while let Some(node) = waiting.pop() {
-        if !node.is_live() || is_hidden(&node) {
+        if !node.is_live() || (is_hidden(&node) && !also(&node)) {
             continue;
         }
         let before = waiting.len();

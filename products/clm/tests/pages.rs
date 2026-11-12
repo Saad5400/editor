@@ -4231,6 +4231,104 @@ fn a_clause_is_a_numbered_title_and_the_blocks_that_say_they_belong_to_it() {
 }
 
 #[test]
+fn a_clause_is_shown_without_its_title_and_says_what_explains_it() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["intro", ""]);
+    world.clause(1, 0, "c1");
+    world.type_text("Payment");
+    world.caret(2, 0);
+    world.type_text("Body");
+    world.clause(2, 4, "c2");
+    world.type_text("Term");
+    assert_eq!(world.texts(), ["intro", "Payment", "Body", "Term", ""]);
+    assert_eq!(world.labels(), ["", "1.", "", "2.", ""]);
+    let told = |world: &World, id: &str, key: &str| {
+        let asked = Args::new().with("id", word(id));
+        let found = world.registry.ask(&Name::new(clause::CLAUSES), world.doc(), &asked).unwrap();
+        assert_eq!(found.len(), 1);
+        found[0].said.get(key).cloned()
+    };
+    assert_eq!(told(&world, "c1", "hidden"), None);
+    // Hidden, the title is seen no longer; the caret that stood in it goes to the clause's body.
+    world.caret(1, 3);
+    world.run(clause::SET_CLAUSE, &Args::new().with("hidden", AttrValue::Bool(true)));
+    assert_eq!(
+        (world.texts(), world.head()),
+        (vec!["intro".into(), "Body".into(), "Term".into(), String::new()], (1, 0))
+    );
+    // The clause is there as before, with its title's words, and is counted: the next is the second.
+    assert_eq!(clause::clauses(world.doc()), [Arc::from("c1"), Arc::from("c2")]);
+    assert_eq!(clause::members(world.doc(), "c1").len(), 2);
+    assert_eq!(world.labels(), ["", "", "2.", ""]);
+    assert_eq!(told(&world, "c1", "hidden"), Some(AttrValue::Bool(true)));
+    assert_eq!(told(&world, "c1", "title"), Some(word("Payment")));
+    assert_eq!(told(&world, "c2", "hidden"), None);
+    world.settle();
+    let shown = lettered(&world.pages.show(0).unwrap());
+    assert!(
+        shown.iter().any(|run| run.3.contains("Body")),
+        "{:?}",
+        shown.iter().map(|run| &run.3).collect::<Vec<_>>()
+    );
+    assert!(!shown.iter().any(|run| run.3.contains("Payment")), "the title is on no page");
+    // Nor is it in the document read as prose — a Word file — or among the titles of an outline.
+    let prose = format!("{:?}", world.registry.prose(world.doc(), world.pages.geometry()).body);
+    assert!(prose.contains("Body") && prose.contains("Term") && !prose.contains("Payment"), "{prose}");
+    let titles = world.registry.landmarks(world.doc(), &world.pages).titles;
+    assert_eq!(titles.iter().map(|title| &*title.1).collect::<Vec<_>>(), ["Term"]);
+    world.doc().check().unwrap();
+    // Asked for again, nothing changes; a caret elsewhere stays where it is.
+    let hide = |id: &str, on: bool| Args::new().with("id", word(id)).with("hidden", AttrValue::Bool(on));
+    assert_eq!(world.try_run(clause::SET_CLAUSE, &hide("c1", true)), Ok(Ran::NotApplicable));
+    assert_eq!(world.try_run(clause::SET_CLAUSE, &hide("c2", false)), Ok(Ran::NotApplicable));
+    world.caret(0, 2);
+    world.run(clause::SET_CLAUSE, &hide("c2", true));
+    assert_eq!((world.texts(), world.head()), (vec!["intro".into(), "Body".into(), String::new()], (0, 2)));
+    // Shown again, the title is where it was.
+    world.run(clause::SET_CLAUSE, &hide("c1", false));
+    world.run(clause::SET_CLAUSE, &hide("c2", false));
+    assert_eq!(world.texts(), ["intro", "Payment", "Body", "Term", ""]);
+    assert_eq!(told(&world, "c1", "hidden"), None);
+    // What is said must be yes or no.
+    let bad = Err(CommandError::BadArg(Arc::from("hidden")));
+    assert_eq!(
+        world.try_run(clause::SET_CLAUSE, &Args::new().with("id", word("c1")).with("hidden", word("yes"))),
+        bad
+    );
+    // Made plain blocks again while its title is hidden, a clause's title is a paragraph that is seen.
+    world.run(clause::SET_CLAUSE, &hide("c1", true));
+    world.run(clause::UNWRAP_CLAUSE, &Args::new().with("id", word("c1")));
+    assert_eq!(world.texts(), ["intro", "Payment", "Body", "Term", ""]);
+    assert_eq!(world.kinds(), ["-", "-", "-", "title", "-"]);
+    // Taken out while its title is hidden, a clause goes with its title.
+    world.run(clause::SET_CLAUSE, &hide("c2", true));
+    world.run(clause::REMOVE_CLAUSE, &Args::new().with("id", word("c2")));
+    assert_eq!(clause::clauses(world.doc()), Vec::<Arc<str>>::new());
+    assert_eq!(world.texts(), ["intro", "Payment", "Body"]);
+    // What explains a clause is kept on it and told; an empty word takes it away.
+    world.clause(2, 4, "c3");
+    let explain = |text: &str| Args::new().with("id", word("c3")).with("explanation", word(text));
+    world.run(clause::SET_CLAUSE, &explain("Why this is here."));
+    assert_eq!(told(&world, "c3", "explanation"), Some(word("Why this is here.")));
+    let long = "e".repeat(20_001);
+    assert_eq!(
+        world.try_run(clause::SET_CLAUSE, &explain(&long)),
+        Err(CommandError::BadArg(Arc::from("explanation")))
+    );
+    world.run(clause::SET_CLAUSE, &explain(""));
+    assert_eq!(told(&world, "c3", "explanation"), None);
+    // A clause that is only its title keeps it shown: there would be nothing of it to see.
+    let last = world.texts().len() - 1;
+    world.caret(last, 0);
+    world.run(paragraph::SET_REF, &Args::new().with("value", word("body")));
+    world.run(paragraph::REMOVE_BLOCK, &Args::new().with("ref", word("body")));
+    assert_eq!(clause::members(world.doc(), "c3").len(), 1);
+    assert_eq!(world.try_run(clause::SET_CLAUSE, &hide("c3", true)), Ok(Ran::NotApplicable));
+    world.doc().check().unwrap();
+    world.settle();
+}
+
+#[test]
 fn commands_about_clauses_refuse_what_makes_no_sense() {
     let mut world = World::new(sheet(260, 2000));
     world.write(&["one", "two"]);

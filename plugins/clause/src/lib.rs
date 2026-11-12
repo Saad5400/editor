@@ -11,7 +11,7 @@ use ed_api::layout::{Keep, Rules};
 use ed_api::model::{AttrKey, AttrValue, Document, Node, NodeId, NodePos};
 use ed_api::{
     Applied, Args, AttrSpec, CommandError, Content, Name, NodeSpec, Plugin, RegisterError, Registrar, Scope,
-    Tx, ValueType, attr_key, kind_id, text_nodes,
+    Tx, ValueType, attr_key, kind_id,
 };
 use ed_plugin_editing as editing;
 use ed_plugin_paragraph as paragraph;
@@ -32,12 +32,17 @@ pub const GROUP: &str = "clause-group";
 pub const VARIANT: &str = "clause-variant";
 /// On the title: what the application keeps about the clause for itself; the editor never reads it.
 pub const DATA: &str = "clause-data";
+/// On the title: words that explain the clause to whoever reads the contract, shown by the
+/// application beside it; they are no part of the contract's text.
+pub const EXPLANATION: &str = "clause-explanation";
 
 /// Start a clause at the caret: `id`, and if wanted `numbered`, `optional`, `group`, `variant`, `data`.
 /// An empty paragraph becomes its title; otherwise the title goes after the caret's block.
 pub const INSERT_CLAUSE: &str = "insert-clause";
 /// Change the clause named by `id`, or the caret's: any of `numbered`, `optional`, `accepted`, `group`,
-/// `variant`, `data`. Null or an empty word takes a thing away.
+/// `variant`, `data`, `explanation`. Null or an empty word takes a thing away. `hidden` true shows
+/// the clause without its title: the title stays in the document, counted like any other, and is
+/// shown again with `hidden` false; a clause that is only its title cannot hide it.
 pub const SET_CLAUSE: &str = "set-clause";
 /// Make the clause named by `id`, or the caret's, plain blocks again.
 pub const UNWRAP_CLAUSE: &str = "unwrap-clause";
@@ -51,8 +56,8 @@ pub const REMOVE_CLAUSE: &str = "remove-clause";
 /// wording.
 pub const SET_CLAUSE_WORDING: &str = "set-clause-wording";
 /// A question: every clause in the order of their titles — its `id`, its `title`, its body as
-/// `text` (a paragraph a line), `group` and `variant` where it says them, and whether it is
-/// `numbered`, `optional` and `accepted`. Asked with `id`: only that one. Each record is about the
+/// `text` (a paragraph a line), `group`, `variant` and `explanation` where it says them, and whether
+/// it is `numbered`, `optional`, `accepted`, and `hidden` (shown without its title). Asked with `id`: only that one. Each record is about the
 /// clause's title, so whoever lays the document out adds where it stands.
 pub const CLAUSES: &str = "clauses";
 /// The longest wording a command puts in, in bytes.
@@ -64,6 +69,7 @@ pub const NUMBER_ROOM: Au = Au::points(24);
 pub const LEFT: Color = Color(0x8A8A_8AFF);
 const LONGEST_ID: usize = 128;
 const LONGEST_DATA: usize = 1 << 20;
+const LONGEST_EXPLANATION: usize = 20_000;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Clause;
@@ -118,10 +124,16 @@ fn labels(children: &[Arc<Node>]) -> Vec<Option<Arc<str>>> {
     children.iter().map(label).collect()
 }
 
+/// Every block of text shown, and the titles that are not: a clause is found by its title also
+/// where the title is hidden.
+fn blocks(doc: &Document) -> Vec<NodeId> {
+    ed_api::text_nodes_and(doc, &is_title)
+}
+
 /// The blocks of text of a clause, in reading order: its title first if it has one.
 pub fn members(doc: &Document, id: &str) -> Vec<Arc<Node>> {
     let of = |node: NodeId| doc.node(node).filter(|node| clause_of(node).is_some_and(|named| &**named == id));
-    text_nodes(doc).into_iter().filter_map(of).collect()
+    blocks(doc).into_iter().filter_map(of).collect()
 }
 
 /// The names of the clauses of a document, in the order of their titles.
@@ -130,7 +142,7 @@ pub fn clauses(doc: &Document) -> Vec<Arc<str>> {
         let node = doc.node(node).filter(|node| is_title(node))?;
         clause_of(&node).cloned()
     };
-    text_nodes(doc).into_iter().filter_map(title).collect()
+    blocks(doc).into_iter().filter_map(title).collect()
 }
 
 fn plain(text: &str, longest: usize) -> bool {
@@ -156,9 +168,12 @@ fn said(args: &Args) -> Result<Vec<(AttrKey, Option<AttrValue>)>, CommandError> 
         Some(AttrValue::Bool(false)) => changes.push((key(NUMBERED), Some(AttrValue::Bool(false)))),
         Some(_) => return Err(bad("numbered")),
     }
-    for (arg, attr, longest) in
-        [("group", GROUP, LONGEST_ID), ("variant", VARIANT, LONGEST_ID), ("data", DATA, LONGEST_DATA)]
-    {
+    for (arg, attr, longest) in [
+        ("group", GROUP, LONGEST_ID),
+        ("variant", VARIANT, LONGEST_ID),
+        ("data", DATA, LONGEST_DATA),
+        ("explanation", EXPLANATION, LONGEST_EXPLANATION),
+    ] {
         match args.get(arg) {
             None => {}
             Some(AttrValue::Null) => changes.push((key(attr), None)),
@@ -225,8 +240,26 @@ fn set(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let Some(title) = members(tx.doc(), &id).into_iter().find(|node| is_title(node)) else {
         return Ok(Applied::NotApplicable);
     };
-    if changes.is_empty() {
+    let hide = match args.get("hidden") {
+        None => None,
+        Some(AttrValue::Bool(hide)) => Some(*hide).filter(|hide| *hide != ed_api::is_hidden(&title)),
+        Some(_) => return Err(CommandError::BadArg(Arc::from("hidden"))),
+    };
+    if changes.is_empty() && hide.is_none() {
         return Ok(Applied::NotApplicable);
+    }
+    if let Some(hide) = hide {
+        // The caret cannot stay in a title nobody sees: it goes to the clause's first other block,
+        // and a clause without one keeps its title shown.
+        let body = members(tx.doc(), &id).into_iter().find(|node| !is_title(node));
+        let Some(body) = body.filter(|_| hide).map(|body| body.id()).or((!hide).then_some(title.id())) else {
+            return Ok(Applied::NotApplicable);
+        };
+        let inside = tx.spans().iter().any(|span| span.0 == title.id());
+        tx.set_attr(title.id(), key(ed_api::HIDDEN), hide.then_some(AttrValue::Bool(true)))?;
+        if hide && inside {
+            tx.place_caret(body, 0)?;
+        }
     }
     for (attr, value) in changes {
         tx.set_attr(title.id(), attr, value)?;
@@ -259,7 +292,10 @@ fn told(doc: &Document, args: &Args) -> Vec<ed_api::Told> {
         if let Some(accepted) = flag(title, ACCEPTED) {
             said = said.with("accepted", AttrValue::Bool(accepted));
         }
-        for (name, attr) in [("group", GROUP), ("variant", VARIANT)] {
+        if ed_api::is_hidden(title) {
+            said = said.with("hidden", AttrValue::Bool(true));
+        }
+        for (name, attr) in [("group", GROUP), ("variant", VARIANT), ("explanation", EXPLANATION)] {
             if let Some(AttrValue::Str(value)) = title.attr(key(attr)) {
                 said = said.with(name, AttrValue::Str(Arc::clone(value)));
             }
@@ -348,7 +384,7 @@ fn set_wording(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     Ok(Applied::Yes)
 }
 
-const OF_TITLE: [&str; 6] = [NUMBERED, OPTIONAL, ACCEPTED, GROUP, VARIANT, DATA];
+const OF_TITLE: [&str; 7] = [NUMBERED, OPTIONAL, ACCEPTED, GROUP, VARIANT, DATA, EXPLANATION];
 
 fn unwrap(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let Some(id) = target(tx, args)? else {
@@ -362,6 +398,8 @@ fn unwrap(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
             for name in OF_TITLE {
                 tx.set_attr(block.id(), key(name), None)?;
             }
+            // A title that was hidden is a paragraph like the others again, and seen.
+            tx.set_attr(block.id(), key(ed_api::HIDDEN), None)?;
         }
     }
     Ok(if blocks.is_empty() { Applied::NotApplicable } else { Applied::Yes })
@@ -416,7 +454,7 @@ impl Plugin for Clause {
         for name in [NUMBERED, OPTIONAL, ACCEPTED] {
             r.attr(AttrSpec { name: Name::new(name), value: ValueType::Bool, on: on() })?;
         }
-        for name in [GROUP, VARIANT, DATA] {
+        for name in [GROUP, VARIANT, DATA, EXPLANATION] {
             r.attr(AttrSpec { name: Name::new(name), value: ValueType::Str, on: on() })?;
         }
         for name in OF_TITLE {

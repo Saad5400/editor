@@ -317,6 +317,32 @@ fn fields_come_over_with_what_they_are_and_each_has_a_name_of_its_own() {
 }
 
 #[test]
+fn a_clause_shown_without_its_title_comes_over_so() {
+    let json = r#"{"type":"doc","content":[
+      {"type":"clause","attrs":{"id":"quiet","isTitleHidden":true},"content":[
+        {"type":"clauseTitle","content":[{"type":"text","text":"Unseen"}]},
+        {"type":"clauseBody","content":[{"type":"paragraph","content":[{"type":"text","text":"seen"}]}]}
+      ]},
+      {"type":"clause","attrs":{"id":"plain","isTitleHidden":false},"content":[
+        {"type":"clauseTitle","content":[{"type":"text","text":"Title"}]},
+        {"type":"clauseBody","content":[{"type":"paragraph","content":[{"type":"text","text":"body"}]}]}
+      ]}
+    ]}"#;
+    let (doc, report) = made(json);
+    assert_eq!(texts(&doc), ["seen", "Title", "body"]);
+    assert_eq!(report.clauses, 2);
+    let names: Vec<String> = clause::clauses(&doc).iter().map(ToString::to_string).collect();
+    assert_eq!(names, ["quiet", "plain"]);
+    // The title is there, with its words, and counted: the clause after it is the second.
+    let members = clause::members(&doc, "quiet");
+    assert_eq!(members.len(), 2);
+    assert_eq!(doc.text(members[0].id()).as_deref(), Some("Unseen"));
+    assert_eq!(labels(&doc), ["", "2.", ""]);
+    assert_eq!(attr(&doc, members[0].id(), clause::DATA), None);
+    doc.check().unwrap();
+}
+
+#[test]
 fn clauses_come_over_as_a_title_and_blocks_that_say_their_clause() {
     let json = r#"{"type":"doc","content":[
       {"type":"paragraph","content":[{"type":"text","text":"before"}]},
@@ -390,7 +416,7 @@ fn clauses_come_over_as_a_title_and_blocks_that_say_their_clause() {
     // What the title carries: the library's names, and what only the application reads.
     assert_eq!(attr(&doc, blocks[1], clause::GROUP), word("grp-1"));
     assert_eq!(attr(&doc, blocks[1], clause::VARIANT), word("var-1"));
-    let data = r#"{"contentHash":"abc","isDefaultVariant":true,"isTitleHidden":false,"variantCount":2,"variants":[{"bodyContent":[],"id":"var-1"}]}"#;
+    let data = r#"{"contentHash":"abc","isDefaultVariant":true,"variantCount":2,"variants":[{"bodyContent":[],"id":"var-1"}]}"#;
     assert_eq!(attr(&doc, blocks[1], clause::DATA), word(data));
     let flags = |at: usize| {
         [clause::NUMBERED, clause::OPTIONAL, clause::ACCEPTED].map(|name| attr(&doc, blocks[at], name))
