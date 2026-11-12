@@ -503,8 +503,27 @@ fn a_table_that_is_not_built_as_one_keeps_all_its_text() {
     assert_eq!(attr(&doc, blocks[6], heading::LEVEL), Some(AttrValue::Int(2)));
     let counted: Vec<(&str, usize)> =
         report.left_out.iter().map(|(what, count)| (what.as_str(), *count)).collect();
-    let inside = "a table inside a table (written as the blocks of its cells)";
-    assert_eq!(counted, [(inside, 2), ("node tableCell", 1)], "the table after the first is a table");
+    assert_eq!(counted, [("node tableCell", 1)]);
+    // A table in a cell is a table in that cell, and a row in a cell a table of one row: each block
+    // of theirs is in a cell of a table that is itself in a cell of the first table.
+    let table = kind_id(&Name::new(table::NODE));
+    let tables_over = |block: NodeId| {
+        let mut count = 0;
+        let mut at = doc.parent_of(block);
+        while let Some(holder) = at {
+            count += usize::from(doc.node(holder).unwrap().kind() == table);
+            at = doc.parent_of(holder);
+        }
+        count
+    };
+    let depths: Vec<usize> = blocks.iter().map(|block| tables_over(*block)).collect();
+    assert_eq!(depths, [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1]);
+    let (row_in_cell, first_of_table) = (
+        doc.parent_of(doc.parent_of(blocks[10]).unwrap()),
+        doc.parent_of(doc.parent_of(blocks[11]).unwrap()),
+    );
+    assert_ne!(row_in_cell, first_of_table, "two tables in the one cell");
+    assert_eq!(first_of_table, doc.parent_of(doc.parent_of(blocks[12]).unwrap()));
     // A list item that holds text without a paragraph keeps it too.
     let item =
         format!(r#"{{"type":"bulletList","content":[{{"type":"listItem","content":[{}]}}]}}"#, text("item"));

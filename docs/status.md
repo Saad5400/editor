@@ -170,8 +170,8 @@ over once fields could float (ADR 0015, decisions 8 and 9). What Word set at the
 page, in 58 documents, was not even counted as left out until it had a like (ADR 0019); with it, a
 stored contract written as a PDF shows its logo, its bars, its tables and its page numbers. Contracts
 that are PDF pages, in 14 documents, came over as a block a page with their fields at their shares
-of the page. Of the 244 documents the only thing still left out is six tables inside cells, in three
-documents, whose text is kept as blocks. Rules across the page, in ten documents,
+of the page. Tables inside cells, in three documents, came over once a cell could hold a table.
+Nothing of the 244 documents is left out now. Rules across the page, in ten documents,
 merged cells, in 62, and text set side by side, in eight, came over once there was a like of them
 (ADR 0017, ADR 0018).
 

@@ -676,7 +676,14 @@ fn tables(doc: &Document) -> Vec<Arc<Node>> {
         }
         match node.body() {
             Body::Blocks(children) => waiting.extend(children.iter().map(|child| Arc::clone(child.node()))),
-            Body::Grid(_) if node.kind() == table_kind => found.push(node),
+            Body::Grid(grid) if node.kind() == table_kind => {
+                // The tables in its cells too.
+                let (rows, cols) = lines(&node);
+                for (row, col) in rows.iter().flat_map(|row| cols.iter().map(move |col| (*row, *col))) {
+                    waiting.extend(grid.cell(row, col).map(Arc::clone));
+                }
+                found.push(node);
+            }
             _ => {}
         }
     }
@@ -734,8 +741,8 @@ impl Plugin for Table {
     fn register(&self, r: &mut Registrar<'_>) -> Result<(), RegisterError> {
         let (table, cell) = (Name::new(NODE), Name::new(CELL));
         let plain = Name::new(paragraph::NODE);
-        // A cell holds blocks of text, not tables.
-        let children = vec![Name::new(paragraph::TEXT_BLOCK)];
+        // A cell holds blocks of text, and tables: a table may stand in a cell of another.
+        let children = vec![Name::new(paragraph::TEXT_BLOCK), table.clone()];
         r.node(NodeSpec {
             name: cell.clone(),
             content: Content::Blocks { children, min: 1 },

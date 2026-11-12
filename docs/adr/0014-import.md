@@ -11,8 +11,7 @@ Status: accepted, 2026-11-12. Source: the methodology's one move of all document
    indent; bold, italic, underline, strike, colour, size, font, highlight and links; lists, as blocks
    that say their list and depth; tables; pictures; line breaks; quotes as indented blocks.
 3. What it has no like of is left out and counted by kind in a report (`Report::left_out`), never
-   guessed at; the blocks inside such a node are kept. Today that is tables inside cells, which are written
-   as the blocks of their cells, and marks
+   guessed at; the blocks inside such a node are kept. Today that is marks
    this editor does not have.
 4. Left and right in the old editor are edges of the page; here a line has a start and an end. An
    alignment is turned by the direction the block says, or else by its first letter that has one.
@@ -30,8 +29,7 @@ Status: accepted, 2026-11-12. Source: the methodology's one move of all document
    contracts are not: text stands where blocks should, paragraphs where rows should, rows outside
    tables, tables inside cells. Text that stands loose becomes a paragraph; what stands where a row or
    a cell should becomes a row of one cell or a cell; a row outside a table becomes a table of one
-   row; a table inside a cell, which a cell here may not hold, is written as the blocks of its cells
-   and counted.
+   row; a table inside a cell is a table inside that cell.
 9. A contract that is a PDF (`pdfPage` nodes and nothing else) becomes a block a page: each starts
    a page and holds the page's picture, floating over a whole A4 sheet without margins and named by
    the page's number (`/pdf-page/3`); the program that hosts the editor says where that picture is

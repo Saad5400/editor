@@ -3001,12 +3001,15 @@ fn a_table_is_made_where_it_makes_sense_and_goes_whole() {
     assert!(world.try_run(table::INSERT_TABLE, &Args::new().with("rows", int(2))).is_err());
     let bad = world.try_run(table::ADD_ROW, &Args::new().with("before", int(1)));
     assert_eq!(bad, Err(CommandError::BadArg(Arc::from("before"))));
-    // A cell holds blocks of text and no table.
+    // A cell holds blocks of text and tables, and no other kind of block: not the blocks for the head
+    // of pages, nor a cell.
     let (cell, grid) = (kind_id(&Name::new(table::CELL)), kind_id(&Name::new(table::NODE)));
     let schema = world.registry.schema();
     assert!(schema.allows_child(cell, kind_id(&Name::new(paragraph::NODE))));
     assert!(schema.allows_child(cell, kind_id(&Name::new(heading::NODE))));
-    assert!(!schema.allows_child(cell, grid));
+    assert!(schema.allows_child(cell, grid));
+    assert!(!schema.allows_child(cell, kind_id(&Name::new(document::PAGE_HEAD))));
+    assert!(!schema.allows_child(cell, cell));
     // Between two blocks no block is added after it; from inside a table the new one goes after it.
     world.table(0, 1, 2);
     assert_eq!((world.texts().len(), world.head()), (4, (1, 0)));
@@ -5752,4 +5755,104 @@ fn the_text_of_a_page_starts_under_a_tall_head_and_the_foot_says_the_page_s_numb
     small.run(document::ADD_PAGE_HEAD, &Args::new().with("text", word("Head")));
     small.settle();
     assert_eq!(small.pages.geometry().top, pt(10), "asked for more than the sheet can give: not given");
+}
+
+/// A world whose document holds a table of two cells, the second holding a table of two cells itself.
+fn with_a_table_in_a_cell(geometry: Geometry) -> World {
+    let kind = |name: &str| kind_id(&Name::new(name));
+    let grid = |at: u64, pos: NodePos| Op::InsertNode {
+        id: id(1, at),
+        kind: kind(table::NODE),
+        shape: Shape::Grid { cell: kind(table::CELL), child: kind(paragraph::NODE) },
+        pos,
+    };
+    let line = |at: u64, table: u64, axis: ed_model::Axis, after: Option<u64>| Op::InsertLine {
+        axis,
+        id: id(1, at),
+        grid: id(1, table),
+        after: after.map(|after| id(1, after)),
+    };
+    let cell = |table: u64, row: u64, col: u64| Op::Materialise {
+        grid: id(1, table),
+        row: id(1, row),
+        col: id(1, col),
+    };
+    let (row, col) = (ed_model::Axis::Row, ed_model::Axis::Col);
+    let mut doc = blank();
+    // The outer table: one row (11), two columns (12, 13), after the document's first block.
+    for op in [
+        grid(10, NodePos::After(id(1, 2))),
+        line(11, 10, row, None),
+        line(12, 10, col, None),
+        line(13, 10, col, Some(12)),
+        cell(10, 11, 12),
+        cell(10, 11, 13),
+    ] {
+        doc = doc.apply(&op).unwrap().0;
+    }
+    // The inner table, after the block of the outer table's second cell: one row (21), two columns.
+    let second = ed_model::cell_child_id(id(1, 10), id(1, 11), id(1, 13));
+    for op in [
+        grid(20, NodePos::After(second)),
+        line(21, 20, row, None),
+        line(22, 20, col, None),
+        line(23, 20, col, Some(22)),
+        cell(20, 21, 22),
+        cell(20, 21, 23),
+    ] {
+        doc = doc.apply(&op).unwrap().0;
+    }
+    let registry = registry();
+    assert_eq!(registry.schema().problems(&doc), [], "a table may stand in a cell");
+    let replica = Replica::new(ActorId::new(10), doc, 0, Arc::new(AllowAll));
+    let editor = Editor::new(Arc::clone(&registry), replica, 1);
+    let mut pages = Paginator::new(Arc::clone(registry.layouts()), Policy::default(), geometry);
+    pages.set_resources(Resources::new().with(book()));
+    World { registry, editor, pages }
+}
+
+#[test]
+fn a_table_in_a_cell_is_written_in_and_laid_out_like_any_table() {
+    let mut world = with_a_table_in_a_cell(sheet(260, 2000));
+    // In reading order: the first block, the outer first cell, the outer second cell's own block, the
+    // two cells of the table inside it.
+    assert_eq!(world.texts().len(), 5);
+    world.name_cells();
+    assert_eq!(world.texts(), ["c0", "c1", "c2", "c3", "c4"]);
+    let geometry = world.pages.geometry();
+    let pages = world.settle();
+    let found = pieces(&pages[0], &geometry);
+    // The inner table is as wide as the cell it stands in, less the room at the cell's sides: its two
+    // cells share that.
+    let outer = pt(120);
+    let inner = outer.minus(table::PAD.times(2));
+    assert_eq!(found[2].x, pt(10).plus(outer).plus(table::PAD));
+    assert_eq!(found[3].x, found[2].x.plus(table::PAD));
+    assert_eq!(found[4].x, found[3].x.plus(Au(inner.0 / 2)));
+    assert!(found[3].y > found[2].y && found[3].y == found[4].y);
+    // Lines for both tables: three across and three down for each, the inner ones inside the outer cell.
+    let (across, down) = ruled_both(&paint(&pages[0], &geometry));
+    assert_eq!((across.len(), down.len()), (4, 6));
+    // The tab key goes through the cells of the table the caret is in; past its last a row is made in it.
+    world.caret(3, 0);
+    world.run(editing::TAB, &Args::new());
+    assert_eq!(world.head(), (4, 0));
+    world.run(editing::TAB, &Args::new());
+    assert_eq!(world.texts().len(), 7, "a new row of two cells in the inner table");
+    assert_eq!(world.head(), (5, 0));
+    // A column added with the caret in the inner table is the inner table's.
+    world.run(table::ADD_COLUMN, &Args::new());
+    assert_eq!(world.texts().len(), 9);
+    // The inner table is taken away alone.
+    world.run(table::DELETE_TABLE, &Args::new());
+    assert_eq!(world.texts(), ["c0", "c1", "c2"]);
+    world.settle();
+    // On a small sheet both tables go over pages, and nothing is set below a page's end.
+    let mut small = with_a_table_in_a_cell(sheet(260, 100));
+    small.caret(3, 0);
+    small.type_text(&LATIN.repeat(2));
+    small.caret(1, 0);
+    small.type_text(&LATIN.repeat(2));
+    let pages = small.settle();
+    assert!(pages.len() > 2);
 }

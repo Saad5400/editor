@@ -28,7 +28,7 @@ MUTANTS = [
  ('past the last cell nothing happens', T, '    if next >= rows.saturating_mul(cols) {\n        add(tx, &Args::new(), Axis::Row)?;', '    if next >= rows.saturating_mul(cols) {\n        return Ok(Applied::Yes);\n    }\n    if false {\n        add(tx, &Args::new(), Axis::Row)?;'),
  ('the new row is not gone to', T, '        if let Some(target) = grown.text(at.row.saturating_add(1), 0) {\n            tx.place_caret(target, 0)?;\n        }\n', ''),
  ('the tab key goes down a column', T, 'at.text(next.div_euclid(cols.max(1)), next.rem_euclid(cols.max(1)))', 'at.text(next.rem_euclid(cols.max(1)), next.div_euclid(cols.max(1)))'),
- ('a table can hold a table', T, 'let children = vec![Name::new(paragraph::TEXT_BLOCK)];', 'let children = vec![Name::new(paragraph::BLOCK)];'),
+ ('a cell can hold any block', T, 'let children = vec![Name::new(paragraph::TEXT_BLOCK), table.clone()];', 'let children = vec![Name::new(paragraph::BLOCK)];'),
  ('a table in a table goes inside it', T, 'let after = place(tx.doc(), block).map_or(block, |at| at.table.id());', 'let after = block;'),
  ('a table at the end has nothing after it', T, '            if last == Some(true) {\n                tx.insert_node(plain_kind, NodePos::After(grid))?;\n            }\n', ''),
  ('every table gets a block after it', T, '            if last == Some(true) {', '            if last.is_some() {'),
@@ -144,4 +144,5 @@ MUTANTS = [
  ('a colour is drawn at the corner of the sheet', Y, '                x: at.x.plus(shade.x),\n                y: at.y.plus(shade.y),\n                width: shade.width,', '                x: shade.x,\n                y: shade.y,\n                width: shade.width,'),
  ('any word is a way of standing', T, 'Some(AttrValue::Str(said)) if [MIDDLE, BOTTOM].contains(&&**said) => {', 'Some(AttrValue::Str(said)) => {'),
  ('any number is a height', T, 'Some(AttrValue::Int(height)) if (HEIGHTS.0..=HEIGHTS.1).contains(height) => {', 'Some(AttrValue::Int(height)) => {'),
+ ('a cell may hold no table', T, 'let children = vec![Name::new(paragraph::TEXT_BLOCK), table.clone()];', 'let children = vec![Name::new(paragraph::TEXT_BLOCK)];'),
 ]

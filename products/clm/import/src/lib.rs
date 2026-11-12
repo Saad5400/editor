@@ -60,8 +60,6 @@ struct Writer {
     fields: BTreeSet<String>,
     /// The names of the clauses made so far.
     clauses: BTreeSet<String>,
-    /// What is written now goes into a cell of a table.
-    in_cell: bool,
     /// The names of blocks given so far.
     names: BTreeSet<String>,
     /// The block made of each page of a contract that is a PDF, by the page's number.
@@ -694,15 +692,6 @@ impl Writer {
                 // A body that stands outside any clause is plain blocks.
                 "clauseBody" => self.blocks(place, node.get("content"), base)?,
                 "bulletList" | "orderedList" => self.list(place, node, 0, base)?,
-                // A cell holds no table: a table met inside one is written as the blocks of its cells.
-                "table" | "tableRow" | "parallelRow" if self.in_cell => {
-                    self.left_out("a table inside a table (written as the blocks of its cells)");
-                    let table = serde_json::json!({ "type": "table", "content": [node] });
-                    let inner = if kind == "table" { node } else { &table };
-                    for cell in rows_of(inner).iter().flatten() {
-                        self.blocks(place, cell.get("content"), base)?;
-                    }
-                }
                 "table" => {
                     self.table(place, node)?;
                 }
@@ -1057,10 +1046,7 @@ impl Writer {
                 let first = cell_child_id(grid, *row_id, *col_id);
                 let mut inside = Place { holder, after: Some(first) };
                 let before = self.report.blocks;
-                self.in_cell = true;
-                let written = self.blocks(&mut inside, cell.old.get("content"), &Setting::default());
-                self.in_cell = false;
-                written?;
+                self.blocks(&mut inside, cell.old.get("content"), &Setting::default())?;
                 if self.report.blocks > before {
                     let mut elems = ed_api::base::IdRangeSet::new();
                     elems.insert_id(first);
@@ -1251,7 +1237,6 @@ pub fn import(json: &str) -> Result<(Document, Report), ImportError> {
         report: Report::default(),
         fields: BTreeSet::new(),
         clauses: BTreeSet::new(),
-        in_cell: false,
         names: BTreeSet::new(),
         story: None,
         pdf_pages: BTreeMap::new(),

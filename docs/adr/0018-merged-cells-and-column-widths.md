@@ -51,6 +51,11 @@ regions (study 10 §3.1), which the table layout did not read (ADR 0009, "Not bu
     The colour behind an old cell (but not the white of the page), `verticalAlign` and the height of
     an old row come over too.
 
+11. A table may stand in a cell of another table: a cell holds blocks of text and tables. Everything
+    about a table — its layout over pages, the tab key, rows and columns, merging — is about the table
+    the caret is in, the innermost. The stored contracts have such tables, and the import brings them
+    over as they are.
+
 ## Enforced by
 
 | Decision | Enforcing artifact |
@@ -61,6 +66,7 @@ regions (study 10 §3.1), which the table layout did not read (ADR 0009, "Not bu
 | 6, 7 | `cells_are_merged_down_and_across_and_rows_under_one_cell_stay_on_one_page`, `rows_a_cell_lies_over_start_a_page_together`, `lines_down_stand_where_cells_start_and_cells_are_as_wide_as_their_columns`, `a_part_of_a_table_on_a_new_page_has_its_top_line_whole_and_a_split_row_keeps_cells_wide`; merging, splitting and widths are among the random edits of `real_pages_after_edits_equal_pages_from_nothing` |
 | 8 | `a_table_is_drawn_with_all_its_lines_or_those_between_its_columns_or_none` |
 | 9 | `a_cell_has_a_colour_behind_it_and_its_content_stands_where_it_says`, `what_cells_say_by_hand_still_gives_a_table_and_a_cell_over_pages_keeps_its_colour` |
+| 11 | `a_table_in_a_cell_is_written_in_and_laid_out_like_any_table`; `a_table_that_is_not_built_as_one_keeps_all_its_text` in `products/clm/import/tests/import.rs` |
 | 10 | `the_colour_behind_a_cell_where_its_content_stands_and_the_height_of_its_row_come_over`, `cells_that_lay_over_others_stand_where_they_stood_and_columns_keep_their_widths`, `tables_and_pictures_come_over`, `text_set_side_by_side_comes_over_as_a_table_without_lines` in `products/clm/import/tests/import.rs`; the run over 244 stored documents leaves no merged cell and no text set side by side out |
 
 One check in `cargo xtask web-test`.
