@@ -22,7 +22,7 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 - Tables: lines and padding of a single cell, a table wider than the page, a column of titles
   (rows and columns are made once more and moved a place; rows at the head are titles; a table
   may start at the other side than its page: `set-table-side`).
-- Pictures: text flowing round one, cropping; its
+- Pictures: text flowing round one (a picture is cut to a part of itself: `view.cropPicture`); its
   words (`alt`) are kept in the Word file and not yet in the PDF, which has no tags.
 - Titles: numbers in other shapes than `1.1.` (titles that say so are numbered by their levels;
   `ask('titles')` tells the outline for a panel beside the pages).
@@ -94,7 +94,7 @@ a reader who had not written it. What it found and the groups above did not say,
   behind every page and a cover before the first are in it where the application asks:
   `"backdrop"`, `"cover"`.)
 - **Menus on the page** (`shell/menus.js` gives a bar over picked text, a list at a `/`, at a
-  `+` beside a block and at the other mouse button): a menu on a picture, lists with pictures
+  `+` beside a block and at the other mouse button, and a bar at a picture that was pressed on): lists with pictures
   or groups' names in them, a list that opens to the side for a table's size.
 - **Fields**: (one is dragged from the application's list onto the page and stands in the line
   or floats where it fell: `DRAGGED`, `view.putAt`); a filled field's words go on over lines inside its box where they

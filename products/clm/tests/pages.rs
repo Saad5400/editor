@@ -8052,6 +8052,51 @@ fn a_field_of_choices_is_filled_only_with_what_may_be_chosen() {
 }
 
 #[test]
+fn a_picture_is_taken_out_shown_as_another_and_described_by_its_number_or_picked() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["ab"]);
+    let far = |points: i32| int(i64::from(pt(points).0));
+    let sized = |width: i32, height: i32| Args::new().with("width", far(width)).with("height", far(height));
+    world.caret(0, 1);
+    world.run(image::INSERT_IMAGE, &sized(40, 30).with("src", word("/one.png")));
+    world.run(image::INSERT_IMAGE, &sized(40, 30).with("src", word("/two.png")).with("alt", word("second")));
+    let told = |world: &World, name: &str| -> Vec<Option<AttrValue>> {
+        let found = world.registry.ask(&Name::new(image::IMAGES), world.doc(), &Args::new()).unwrap();
+        found.iter().map(|picture| picture.said.get(name).cloned()).collect()
+    };
+    let nth = |index: i64| Args::new().with("index", int(index));
+    // Words about a picture that floats, which cannot be picked: by its number.
+    world.run(image::SET_IMAGE_PLACE, &nth(0).with("x", far(5)).with("y", far(5)));
+    world.run(image::SET_IMAGE_ALT, &nth(0).with("value", word("first")));
+    assert_eq!(told(&world, "alt"), [Some(word("first")), Some(word("second"))]);
+    // Another picture in its place: its address and size change, its words and its place stay.
+    let cut = nth(0).with("src", word("/one-cut.png")).with("width", far(20)).with("height", far(10));
+    world.run(image::SET_IMAGE_SOURCE, &cut);
+    assert_eq!(told(&world, "src"), [Some(word("/one-cut.png")), Some(word("/two.png"))]);
+    assert_eq!(told(&world, "alt")[0], Some(word("first")));
+    assert_eq!(told(&world, "floats"), [Some(AttrValue::Bool(true)), Some(AttrValue::Bool(false))]);
+    let bad = |name: &str| Err(CommandError::BadArg(Arc::from(name)));
+    assert_eq!(world.try_run(image::SET_IMAGE_SOURCE, &nth(0).with("src", word("javascript:x"))), bad("src"));
+    assert_eq!(world.try_run(image::SET_IMAGE_SOURCE, &nth(0).with("src", word("/x.png"))), bad("width"));
+    assert_eq!(world.try_run(image::SET_IMAGE_SOURCE, &cut.clone().with("index", int(9))), bad("index"));
+    // One that is kept as it is shows no other picture, and is taken out all the same.
+    world.run(image::SET_IMAGE_LOCK, &nth(1).with("value", AttrValue::Bool(true)));
+    let other = nth(1).with("src", word("/x.png")).with("width", far(20)).with("height", far(10));
+    assert_eq!(world.try_run(image::SET_IMAGE_SOURCE, &other), Ok(Ran::NotApplicable));
+    world.run(image::REMOVE_IMAGE, &nth(1));
+    assert_eq!(told(&world, "src"), [Some(word("/one-cut.png"))]);
+    assert_eq!(world.texts(), ["a\u{FFFC}b"]);
+    // The one that is left, taken out by its number though it floats; one step back gives it again.
+    world.run(image::REMOVE_IMAGE, &nth(0));
+    assert_eq!((world.texts(), told(&world, "src").len()), (vec!["ab".to_owned()], 0));
+    assert_eq!(world.try_run(image::REMOVE_IMAGE, &nth(0)), bad("index"));
+    assert_eq!(world.try_run(image::REMOVE_IMAGE, &Args::new()), Ok(Ran::NotApplicable), "nothing is picked");
+    world.editor.undo().unwrap();
+    assert_eq!(told(&world, "src"), [Some(word("/one-cut.png"))]);
+    world.doc().check().unwrap();
+}
+
+#[test]
 fn a_picture_that_is_kept_as_it_is_is_neither_moved_nor_made_larger() {
     let mut world = World::new(sheet(260, 2000));
     world.write(&["ab"]);

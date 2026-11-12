@@ -40,6 +40,7 @@ const NARROW = 640;
  * `words`: the words on the menu a finger gets beside what it picked — `{ copy, cut, paste, all }` —
  * and in the box that asks for a link's address — `{ link, ok, remove }`; English where not said.
  *
+ * `lang`: `ar` or `en`, the language of the words the view shows itself (the page's own where it is not said; Arabic unless that is English).
  * `placeholder`: words shown in grey on the first page while the document has nothing in it.
  * `dropFloats`: true where a picture's file dropped on a page should float where it fell (it
  *   stands in the line there otherwise).

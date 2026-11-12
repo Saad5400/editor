@@ -34,8 +34,17 @@ pub const ALT: &str = "image-alt";
 /// Put a picture at the caret: `src`, `width`, `height`, `x` and `y` for one that floats, and `alt`
 /// for what it shows in words.
 pub const INSERT_IMAGE: &str = "insert-image";
-/// Say in words what the one picture that is picked shows: `value`, a line of up to a thousand
-/// bytes; an empty one, or none, takes the words away.
+/// Take a picture out of the document: the one picked, or — one that floats cannot be picked —
+/// the picture that is `index` among the document's pictures, as `images` tells them.
+pub const REMOVE_IMAGE: &str = "remove-image";
+/// Show another picture in a picture's place — what is left of it once it is cut to a part of
+/// itself, kept by the application as a file of its own: `src`, `width` and `height` as
+/// `insert-image` takes them, for the picture picked or the one that is `index`. Where it
+/// stands, what it says in words and whether it floats stay; one that is kept as it is, is.
+pub const SET_IMAGE_SOURCE: &str = "set-image-source";
+/// Say in words what a picture shows — the one that is picked, or the one that is `index` among
+/// the document's —: `value`, a line of up to a thousand bytes; an empty one, or none, takes
+/// the words away.
 pub const SET_IMAGE_ALT: &str = "set-image-alt";
 const LONGEST_ALT: usize = 1000;
 /// Give the one picture that is picked another `width` and `height` — or, with `index`, the picture
@@ -62,14 +71,16 @@ pub const LOCKED: &str = "image-locked";
 pub const SET_IMAGE_LOCK: &str = "set-image-lock";
 
 /// A question: every picture of the document in reading order, each with whether it `floats`, the
-/// address it is had from (`src`), unless the picture itself is written into the document, what
+/// address it is had from (`src`), unless the picture itself is written into the document (asked
+/// with `whole`, that picture too, however long it is), what
 /// it shows in words (`alt`) where that is said, and of one that floats how far `across` and
 /// `down` from its block's corner it stands. Each
 /// record is about the picture's character, so whoever lays the document out adds where its box
 /// stands: what a hand that drags its corner needs.
 pub const IMAGES: &str = "images";
 
-fn told(doc: &Document, _: &Args) -> Vec<Told> {
+fn told(doc: &Document, args: &Args) -> Vec<Told> {
+    let whole = args.get("whole") == Some(&AttrValue::Bool(true));
     let mut found = Vec::new();
     for holder in ed_api::text_blocks(doc) {
         let node = holder.id();
@@ -89,7 +100,7 @@ fn told(doc: &Document, _: &Args) -> Vec<Told> {
                 let mut said = Args::new().with("floats", AttrValue::Bool(floats));
                 // Where the picture is had from, unless the picture itself is written there.
                 if let Some(AttrValue::Str(src)) = run.props().get(key(IMAGE))
-                    && !src.starts_with("data:")
+                    && (whole || !src.starts_with("data:"))
                 {
                     said = said.with("src", AttrValue::Str(Arc::clone(src)));
                 }
@@ -325,10 +336,34 @@ fn stand(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
 
 fn describe(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let said = words(args.get("value")).map_err(|_| CommandError::BadArg(Arc::from("value")))?;
-    let Some((node, from, to)) = picked(tx) else {
+    let found = if args.get("index").is_some() { Some(numbered(tx, args)?) } else { picked(tx) };
+    let Some((node, from, to)) = found else {
         return Ok(Applied::NotApplicable);
     };
     tx.set_props(node, from, to, vec![(key(ALT), said)])?;
+    Ok(Applied::Yes)
+}
+
+fn remove(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let found = if args.get("index").is_some() { Some(numbered(tx, args)?) } else { picked(tx) };
+    let Some((node, from, to)) = found else {
+        return Ok(Applied::NotApplicable);
+    };
+    tx.delete_text(node, from, to)?;
+    tx.place_caret(node, from)?;
+    Ok(Applied::Yes)
+}
+
+fn swap(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let src =
+        args.get("src").filter(|src| is_source(src)).ok_or_else(|| CommandError::BadArg(Arc::from("src")))?;
+    let (width, height) = sides(args)?;
+    let found = if args.get("index").is_some() { Some(numbered(tx, args)?) } else { picked(tx) };
+    let Some((node, from, to)) = found.filter(|found| !kept(tx, *found)) else {
+        return Ok(Applied::NotApplicable);
+    };
+    let now = vec![(key(IMAGE), Some(src.clone())), (key(WIDTH), Some(width)), (key(HEIGHT), Some(height))];
+    tx.set_props(node, from, to, now)?;
     Ok(Applied::Yes)
 }
 
@@ -357,6 +392,8 @@ impl Plugin for Image {
         r.command(&Name::new(SET_IMAGE_SIZE), resize)?;
         r.command(&Name::new(SET_IMAGE_ALT), describe)?;
         r.command(&Name::new(SET_IMAGE_PLACE), stand)?;
+        r.command(&Name::new(REMOVE_IMAGE), remove)?;
+        r.command(&Name::new(SET_IMAGE_SOURCE), swap)?;
         r.answer(&Name::new(IMAGES), told)?;
         Ok(())
     }

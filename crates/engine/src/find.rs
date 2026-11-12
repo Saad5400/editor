@@ -99,6 +99,7 @@ mod tests {
         let whole = Wanted { words: "art", exact_case: false, whole_words: true };
         assert_eq!(find_in("art, party; (art) art2 art", &whole), [(0, 3), (13, 16), (23, 26)]);
         assert_eq!(all("party", "art"), [(1, 4)]);
+        assert_eq!(find_in("cart art", &whole), [(5, 8)], "letters before it make it no word of its own");
     }
 
     #[test]

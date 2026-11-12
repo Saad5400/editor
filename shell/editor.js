@@ -2,6 +2,7 @@
 // The engine decides everything; this file draws what it says and tells it what the user did.
 
 import { brought } from './clip.js';
+import { crop } from './crop.js';
 import { read as readWord } from './docx.js';
 import { MOTION, PICK, Request, answers, ends, list, look, others, outlines, overlay, reply } from './wire.js';
 
@@ -20,6 +21,12 @@ const KEPT_INSIDE = 2_900_000;
 /** No picture is put in wider than this, in points. */
 const WIDEST = 420;
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
+
+/** The words the view shows itself; `words` in the options replace any. */
+export const WORDS = {
+    ar: { copy: 'نسخ', cut: 'قص', paste: 'لصق', all: 'تحديد الكل', link: 'عنوان الرابط', ok: 'موافق', remove: 'إزالة', cancel: 'إلغاء', alt: 'وصف ما تعرضه الصورة بالكلمات' },
+    en: { copy: 'Copy', cut: 'Cut', paste: 'Paste', all: 'Select all', link: 'Link address', ok: 'OK', remove: 'Remove', cancel: 'Cancel', alt: 'What the picture shows, in words' },
+};
 
 const A4 = { width: 595, height: 842, top: 72, bottom: 72, start: 72, end: 72, rtl: false };
 
@@ -101,7 +108,10 @@ export class EditorView {
         // address the document is to name it by. Without it a small picture is kept in the document.
         this.upload = options.upload ?? null;
         // The words on the menu a finger gets beside what it picked.
-        this.words = { copy: 'Copy', cut: 'Cut', paste: 'Paste', all: 'Select all', link: 'Link address', ok: 'OK', remove: 'Remove', ...options.words };
+        // The words the view itself shows, in the language its page is in (`lang` in the options
+        // says otherwise): Arabic unless the page says English.
+        const said = (options.lang ?? host.closest?.('[lang]')?.lang ?? host.ownerDocument.documentElement.lang ?? 'ar').toLowerCase();
+        this.words = { ...(said.startsWith('en') ? WORDS.en : WORDS.ar), ...options.words };
         this.asking = null;
         // The seat the user holds, as the server named it; '' where everyone does everything.
         this.seat = options.seat ?? '';
@@ -139,6 +149,8 @@ export class EditorView {
         // A field's box held by the mouse, and the box that shows where it would stand.
         this.grab = null;
         this.ghost = null;
+        // The picture last pressed on: its number among the document's and where it is had from.
+        this.pictured = null;
         this.cells = null;
         this.holding = null;
         // The two handles at the ends of what a finger picked, and the one a finger holds.
@@ -408,6 +420,10 @@ export class EditorView {
     }
 
     focus() {
+        // While the user is asked for words in a box of the editor's, the keyboard is the box's.
+        if (this.asking?.isConnected) {
+            return;
+        }
         this.input.focus({ preventScroll: true });
     }
 
@@ -1367,26 +1383,30 @@ export class EditorView {
         const atCorner = (box) => x > box.x + box.width - near && y > box.y + box.height - near;
         // A picture in its line is taken hold of by its lower corner to make it larger or smaller.
         const inside = (box) => box.page === page && x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height;
-        const picture = (this.ask('images') ?? []).find((image) => !image.floats && !image.locked && inside(image) && atCorner(image));
+        // The pictures of the page pressed on, each with its number among the document's; the one
+        // pressed on is the one a menu about pictures is about, until something else is pressed.
+        const pictures = this.ask('images', { 'on-page': page }) ?? [];
+        const pressed = pictures.find(inside);
+        this.pictured = pressed ? { index: pressed.index, src: pressed.src ?? null } : null;
+        const picture = pictures.find((image) => !image.floats && !image.locked && inside(image) && atCorner(image));
         if (picture) {
             this.grab = { field: picture, picture: true, corner: true, from: [event.clientX, event.clientY], moved: false, page };
             this.pages.setPointerCapture(event.pointerId);
             return;
         }
         // A picture that floats is taken hold of anywhere and moved.
-        const pictures = this.ask('images') ?? [];
-        const floating = pictures.findIndex((image) => image.floats && inside(image));
+        const floating = pictures.find((image) => image.floats && inside(image));
         // One that is kept as it is takes no hold: a press on it is a press on the page.
-        if (floating >= 0 && !pictures[floating].locked) {
+        if (floating && !floating.locked) {
             // By its lower corner it is made larger or smaller; anywhere else it is moved.
-            const corner = atCorner(pictures[floating]);
-            this.grab = { field: pictures[floating], picture: true, corner, index: floating, from: [event.clientX, event.clientY], moved: false, page };
+            const corner = atCorner(floating);
+            this.grab = { field: floating, picture: true, corner, index: floating.index, from: [event.clientX, event.clientY], moved: false, page };
             this.pages.setPointerCapture(event.pointerId);
             return;
         }
         // A click on a picture in its line picks the picture: what is typed next takes its place, the
         // erase key takes it away, a command about pictures is about it.
-        const clicked = (this.ask('images') ?? []).find((image) => !image.floats && inside(image));
+        const clicked = pictures.find((image) => !image.floats && inside(image));
         if (clicked && !event.shiftKey) {
             const middle = Math.round(clicked.y + clicked.height / 2);
             this.send(new Request().click(page, clicked.x + 1, middle, false).press(MOTION.right, true));
@@ -1768,6 +1788,10 @@ export class EditorView {
             this.setZoom(sized === 0 ? 1 : this.zoom * sized);
             return;
         }
+        // A key is about the text again, not about the picture last pressed on.
+        if (!['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) {
+            this.pictured = null;
+        }
         // The command key with F looks for words, with H replaces them, where a bar for it is there.
         const seeks = (MAC ? event.metaKey : event.ctrlKey) && !event.altKey && !event.shiftKey ? { f: false, h: true }[event.key.toLowerCase()] : undefined;
         if (seeks !== undefined && this.onFind) {
@@ -1808,6 +1832,139 @@ export class EditorView {
         const [done] = this.send(this.request().run('set-link', address === '' ? {} : { value: address }), true).results;
         this.focus();
         return !done.refused;
+    }
+
+    /**
+     * The picture last pressed on — in its line or floating, kept as it is or not — as
+     * `ask('images')` tells it, with its `index` among the document's pictures: what a menu about
+     * a picture is about. Null once something else was pressed or typed, or the picture is gone.
+     */
+    pictureHeld() {
+        if (!this.pictured) {
+            return null;
+        }
+        const found = (this.ask('images') ?? [])[this.pictured.index];
+        if (!found || (found.src ?? null) !== this.pictured.src) {
+            this.pictured = null;
+            return null;
+        }
+        return { ...found, index: this.pictured.index };
+    }
+
+    /**
+     * Let the user say in words what a picture shows — the picture of that number among the
+     * document's —, in a small box at the picture. Resolves with whether the words changed.
+     */
+    async describePicture(index) {
+        const found = (this.ask('images') ?? [])[index];
+        if (!found) {
+            return false;
+        }
+        const said = await this.askWords(found.alt ?? '', { label: this.words.alt, at: found });
+        if (said === null) {
+            return false;
+        }
+        return this.run('set-image-alt', { index, value: said })?.changed === true;
+    }
+
+    /**
+     * Let the user cut a picture to a part of itself: the picture of that number among the
+     * document's is laid over the editor with a frame to draw in. The part is a file of its own,
+     * kept as any picture the user brings (`upload`, or in the document where it is small), and
+     * shown in the picture's place, as large as that part of it was. Resolves with whether the
+     * picture changed: not one that is kept as it is, nor one that cannot be fetched whole.
+     */
+    async cropPicture(index) {
+        const found = (this.ask('images', { whole: true }) ?? [])[index];
+        if (!found?.src || found.locked || found.width === undefined) {
+            return false;
+        }
+        let bitmap;
+        try {
+            const got = await fetch(this.resolve(found.src), { credentials: 'same-origin' });
+            if (!got.ok) {
+                return false;
+            }
+            bitmap = await createImageBitmap(await got.blob());
+        } catch {
+            return false;
+        }
+        const cut = await crop(this.host, bitmap, this.words);
+        this.focus();
+        const src = cut && (await this.keep(cut.file));
+        // The picture may have gone, or another may stand at its number, while the user cut.
+        const now = (this.ask('images', { whole: true }) ?? [])[index];
+        if (!src || now?.src !== found.src) {
+            return false;
+        }
+        const side = (units, share) => Math.max(AU, Math.round(units * share));
+        const size = { width: side(found.width, cut.share.width), height: side(found.height, cut.share.height) };
+        return this.run('set-image-source', { index, src, ...size })?.changed === true;
+    }
+
+    /** The address a picture's file is kept at: the application's, or the file itself where it is small. */
+    async keep(file) {
+        if (this.upload) {
+            return this.upload(file);
+        }
+        if (file.size > KEPT_INSIDE) {
+            return null;
+        }
+        return new Promise((done, failed) => {
+            const reader = new FileReader();
+            reader.onload = () => done(reader.result);
+            reader.onerror = failed;
+            reader.readAsDataURL(file);
+        });
+    }
+
+    /**
+     * How the user is asked for a line of words, given what is there now: a small box of the
+     * editor's own at a place of a page (`at`: `{ page, x, y, height }`; the caret without one).
+     * Resolves with the words, or `null` for never mind.
+     */
+    askWords(now, { label = '', at = null } = {}) {
+        const doc = this.host.ownerDocument;
+        this.asking?.remove();
+        const box = doc.createElement('form');
+        box.className = 'ed-ask';
+        const field = doc.createElement('input');
+        field.type = 'text';
+        field.value = now;
+        field.placeholder = label;
+        field.setAttribute('aria-label', label);
+        field.dir = 'auto';
+        const take = doc.createElement('button');
+        take.type = 'submit';
+        take.textContent = this.words.ok;
+        box.append(field, take);
+        const spot = at ?? this.state.caret;
+        const k = this.scale / AU;
+        box.style.left = `${spot ? Math.min(Math.max(spot.x * k - 20, 4), Math.max(this.pageWidth - 300, 4)) : 4}px`;
+        box.style.top = `${spot ? this.top(spot.page) + (spot.y + spot.height) * k + 6 : 4}px`;
+        this.asking = box;
+        this.pages.append(box);
+        return new Promise((answer) => {
+            const done = (words) => {
+                box.remove();
+                this.asking = null;
+                this.focus();
+                answer(words);
+            };
+            box.addEventListener('submit', (event) => {
+                event.preventDefault();
+                done(field.value.trim());
+            });
+            box.addEventListener('keydown', (event) => {
+                event.stopPropagation();
+                if (event.key === 'Escape') {
+                    done(null);
+                }
+            });
+            box.addEventListener('pointerdown', (event) => event.stopPropagation());
+            field.focus();
+            field.select();
+        });
     }
 
     /**
@@ -2168,17 +2325,7 @@ export class EditorView {
         if (!PICTURES.test(file.type)) {
             return false;
         }
-        let src;
-        if (this.upload) {
-            src = await this.upload(file);
-        } else if (file.size <= KEPT_INSIDE) {
-            src = await new Promise((done, failed) => {
-                const reader = new FileReader();
-                reader.onload = () => done(reader.result);
-                reader.onerror = failed;
-                reader.readAsDataURL(file);
-            });
-        }
+        const src = await this.keep(file);
         if (!src) {
             return false;
         }

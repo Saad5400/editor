@@ -3,7 +3,10 @@
 //   - a small bar over text picked with the mouse (`picked`: names of toolbar items),
 //   - a list at a `/` typed where a block starts, narrowed by what is typed after it (`slash`),
 //   - the same list at a `+` beside the block under the mouse (`plus`),
-//   - a list at the other button of the mouse (`context`).
+//   - a list at the other button of the mouse (`context`),
+//   - a small bar at the picture last pressed on (`picture`: names of `PICTURE`, or items of
+//     the application's own as the toolbar takes them): float it or put it back in its line,
+//     keep it as it is, say what it shows, cut it to a part of itself, take it out.
 //
 //   const menu = menus(view);
 //   const menu = menus(view, { picked: ['bold', 'italic', 'link'], context: false, lang: 'en',
@@ -46,6 +49,7 @@ export const ENTRIES = {
 /** What stands in the bar over picked text, the list at a `/` and the list at the other button. */
 export const PICKED = ['bold', 'italic', 'underline', 'strike', 'link', 'color', 'highlight'];
 export const SLASH = ['paragraph', 'title-1', 'title-2', 'title-3', '|', 'bullets', 'numbers', 'quote', '|', 'table', 'rule', 'picture', 'note'];
+export const PICTURE = ['picture-float', 'picture-lock', 'picture-alt', 'picture-crop', '|', 'picture-remove'];
 export const CONTEXT = [
     'cut', 'copy', 'paste', '|',
     'add-row', 'add-column', 'delete-row', 'delete-column', 'merge-cells', 'split-cell', 'delete-table',
@@ -67,6 +71,11 @@ export const WORDS = {
         'merge-cells': 'دمج الخلايا المحددة',
         'split-cell': 'فك دمج الخلية',
         'delete-table': 'حذف الجدول',
+        'picture-float': 'صورة حرة فوق النص، أو داخل السطر',
+        'picture-lock': 'تثبيت حجم الصورة ومكانها',
+        'picture-alt': 'وصف الصورة بالكلمات',
+        'picture-crop': 'قص جزء من الصورة',
+        'picture-remove': 'حذف الصورة',
         list: 'قائمة الإدراج',
         none: 'لا شيء بهذا الاسم',
     },
@@ -85,6 +94,11 @@ export const WORDS = {
         'merge-cells': 'Merge the picked cells',
         'split-cell': 'Unmerge the cell',
         'delete-table': 'Delete table',
+        'picture-float': 'Float over the text, or back in the line',
+        'picture-lock': 'Keep the picture\'s size and place',
+        'picture-alt': 'Describe the picture in words',
+        'picture-crop': 'Cut the picture to a part of it',
+        'picture-remove': 'Delete the picture',
         list: 'Things to put in',
         none: 'Nothing by that name',
     },
@@ -367,8 +381,75 @@ export function menus(view, options = {}) {
         over?.box.remove();
         over = null;
     };
+    // --- A small bar at the picture last pressed on. ---
+    const pictures = options.picture === false ? null : (options.picture ?? PICTURE);
+    const about = (does) => () => {
+        const found = view.pictureHeld();
+        return found ? does(found) : false;
+    };
+    const PICTURES = {
+        'picture-float': {
+            draw: 'M3 3h7v5H3zM12 6v7H5',
+            on: about((found) => found.floats === true),
+            can: about((found) => !found.locked),
+            run: about(({ index, floats }) => view.run('set-image-place', floats ? { index } : { index, x: 0, y: 0 })),
+        },
+        'picture-lock': {
+            draw: 'M4.5 7.5h7v6h-7zM6 7.5V5.5a2 2 0 0 1 4 0v2',
+            on: about((found) => found.locked === true),
+            run: about(({ index, locked }) => view.run('set-image-lock', { index, value: !locked })),
+        },
+        'picture-alt': {
+            glyph: 'Aa',
+            on: about((found) => Boolean(found.alt)),
+            run: about(({ index }) => view.describePicture(index)),
+        },
+        'picture-crop': {
+            draw: 'M4.5 1.5v10h10M1.5 4.5h10v10',
+            can: about((found) => !found.locked && found.width !== undefined),
+            run: about(({ index }) => view.cropPicture(index)),
+        },
+        'picture-remove': {
+            draw: 'M3 4.5h10M6.5 4.5v-2h3v2M4.5 4.5l.7 9h5.6l.7-9',
+            run: about(({ index }) => {
+                view.run('remove-image', { index });
+                view.pictured = null;
+            }),
+        },
+    };
+    let at_picture = null;
+    const leave = () => {
+        at_picture?.bar.destroy();
+        at_picture?.box.remove();
+        at_picture = null;
+    };
+    const beside = () => {
+        const found = pictures && !view.touching && view.editable !== false && !list ? view.pictureHeld() : null;
+        if (!found || found.page === undefined) {
+            leave();
+            return false;
+        }
+        if (!at_picture) {
+            const box = page.createElement('div');
+            box.className = 'ed-over ed-float ed-at-picture';
+            shield(box);
+            view.pages.append(box);
+            const items = pictures.map((given) => (typeof given === 'string' && PICTURES[given] ? { name: given, ...PICTURES[given] } : given));
+            at_picture = { box, bar: toolbar(view, box, { items, lang, dir, words }) };
+        }
+        const spot = view.spot(found);
+        const wide = view.pages.clientWidth;
+        const { offsetWidth, offsetHeight } = at_picture.box;
+        at_picture.box.style.left = `${Math.min(Math.max(spot.left, 4), Math.max(wide - offsetWidth - 4, 4))}px`;
+        // Over the picture; under it where there is no room above.
+        const above = spot.top - offsetHeight - 8;
+        at_picture.box.style.top = `${above >= 0 ? above : spot.top + found.height * (view.scale / 64) + 8}px`;
+        return true;
+    };
+
     const float = () => {
-        const found = picked && !held && !view.touching && view.editable !== false && !list ? view.picked() : null;
+        // A picture that was pressed on has its own bar, and the text's stays away.
+        const found = picked && !held && !beside() && !view.touching && view.editable !== false && !list ? view.picked() : null;
         if (!found) {
             lift();
             return;
@@ -390,11 +471,12 @@ export function menus(view, options = {}) {
         const above = spot.top - offsetHeight - 8;
         over.box.style.top = `${above >= 0 ? above : spot.top + upper.height * (view.scale / 64) + 8}px`;
     };
-    if (picked) {
+    if (picked || pictures) {
         // While the button is down the text is still being picked: the bar waits for it to lift.
         listen(view.pages, 'pointerdown', () => {
             held = true;
             lift();
+            leave();
         });
         listen(page, 'pointerup', () => {
             if (held) {
@@ -418,6 +500,7 @@ export function menus(view, options = {}) {
             stop();
             close();
             lift();
+            leave();
             for (const one of undo) {
                 one();
             }

@@ -386,6 +386,111 @@ def find_checks(browser, url):
     page.close()
 
 
+def picture_checks(browser, url):
+    """The bar at a picture that was pressed on: floating, keeping, describing, cutting, taking out."""
+    faults = []
+    view = "document.querySelector('ed-editor').view"
+    page = browser.new_page(viewport={'width': 1100, 'height': 700})
+    page.on('console', lambda m: faults.append(m.text) if m.type == 'error' else None)
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'element.html?menus'))
+    page.wait_for_function("window.heard.includes('ready')")
+    images = f"{view}.ask('images', {{ whole: true }})"
+    item = lambda name: f".ed-at-picture button[data-item='picture-{name}']"
+    state = lambda name: f"(() => {{ const b = document.querySelector(\"{item(name)}\"); return b ? [b.getAttribute('aria-pressed') === 'true', b.disabled] : null; }})()"
+    settle = "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))"
+
+    def press(name):
+        page.click(item(name))
+        page.evaluate(settle)
+
+    page.evaluate(f"{view}.focus()")
+    page.keyboard.type('before ')
+    # A picture of two colours, forty dots by twenty, written into the document.
+    page.evaluate(f"""(() => {{
+        const canvas = Object.assign(document.createElement('canvas'), {{ width: 40, height: 20 }});
+        const paint = canvas.getContext('2d');
+        paint.fillStyle = '#c00'; paint.fillRect(0, 0, 20, 20);
+        paint.fillStyle = '#00c'; paint.fillRect(20, 0, 20, 20);
+        {view}.run('insert-image', {{ src: canvas.toDataURL('image/png'), width: 120 * 64, height: 60 * 64 }});
+    }})()""")
+    page.keyboard.type(' after')
+    where = lambda: page.evaluate(f"(() => {{ const image = {images}[0]; const spot = {view}.spot(image); const pages = {view}.pages.getBoundingClientRect(); const k = {view}.scale / 64; return [pages.left + spot.left, pages.top + spot.top, image.width * k, image.height * k]; }})()")
+    box = where()
+    none = page.evaluate("document.querySelectorAll('.ed-at-picture').length")
+    page.mouse.click(box[0] + box[2] / 2, box[1] + box[3] / 2)
+    shown = page.evaluate("[document.querySelectorAll('.ed-at-picture').length, document.querySelectorAll('.ed-float:not(.ed-at-picture)').length, [...document.querySelectorAll('.ed-at-picture button')].map((b) => b.dataset.item)]")
+    check('a picture that is pressed on has a bar of its own, and the bar of picked text stays away',
+          none == 0 and shown == [1, 0, ['picture-float', 'picture-lock', 'picture-alt', 'picture-crop', 'picture-remove']], (none, shown))
+    # Kept as it is: it says so, and is neither floated nor cut until that is taken off.
+    press('lock')
+    kept = page.evaluate(f"[{images}[0].locked === true, {state('lock')}, {state('float')}, {state('crop')}]")
+    press('lock')
+    free = page.evaluate(f"[{images}[0].locked === true, {state('lock')}, {state('float')}]")
+    check('a picture is kept as it is and let go again from its bar',
+          kept == [True, [True, False], [False, True], [False, True]] and free == [False, [False, False], [False, False]], (kept, free))
+    # Floating and back in its line; the bar stays with it.
+    press('float')
+    floats = page.evaluate(f"[{images}[0].floats, {state('float')}]")
+    press('float')
+    inline = page.evaluate(f"[{images}[0].floats, {state('float')}, document.querySelectorAll('.ed-at-picture').length]")
+    check('a picture floats over the text and stands in its line again from its bar',
+          floats == [True, [True, False]] and inline == [False, [False, False], 1], (floats, inline))
+    # What it shows, in words: a small box at the picture, taken with Enter.
+    page.click(item('alt'))
+    page.keyboard.type('شعار الشركة')
+    page.keyboard.press('Enter')
+    page.evaluate(settle)
+    said = page.evaluate(f"[{images}[0].alt, {state('alt')}, document.querySelectorAll('.ed-ask').length]")
+    check('what a picture shows is said in words in a box at the picture', said == ['شعار الشركة', [True, False], 0], said)
+    # Cut to its left half: the frame's lower right corner is drawn to the middle of the picture.
+    page.click(item('crop'))
+    page.wait_for_selector('.ed-crop')
+    frame = page.evaluate("(() => { const r = document.querySelector('.ed-crop-frame').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()")
+    page.mouse.move(frame[0] + frame[2], frame[1] + frame[3])
+    page.mouse.down()
+    page.mouse.move(frame[0] + frame[2] / 2, frame[1] + frame[3], steps=4)
+    page.mouse.up()
+    before = page.evaluate(f"{images}[0]")
+    page.click(".ed-crop button[data-does='take']")
+    page.wait_for_function(f"{images}[0].src !== {repr(before['src'])}")
+    cut = page.evaluate(f"""(async () => {{
+        const image = {images}[0];
+        const bitmap = await createImageBitmap(await (await fetch(image.src)).blob());
+        const canvas = Object.assign(document.createElement('canvas'), {{ width: bitmap.width, height: bitmap.height }});
+        canvas.getContext('2d').drawImage(bitmap, 0, 0);
+        const dot = (x) => [...canvas.getContext('2d').getImageData(x, 5, 1, 1).data].slice(0, 3);
+        return [bitmap.width, bitmap.height, dot(1), dot(bitmap.width - 2), Math.round(image.width / 64), Math.round(image.height / 64), image.alt, document.querySelectorAll('.ed-crop').length];
+    }})()""")
+    check('a picture is cut to a part of itself, which stands as large as that part did and keeps its words',
+          cut == [20, 20, [204, 0, 0], [204, 0, 0], 60, 60, 'شعار الشركة', 0], cut)
+    # Escape gives the cutting up and nothing changes; one step back gives the whole picture again.
+    page.mouse.click(*[where()[0] + 10, where()[1] + 10])
+    page.click(item('crop'))
+    page.wait_for_selector('.ed-crop')
+    page.keyboard.press('Escape')
+    page.evaluate(f"{view}.undo()")
+    whole = page.evaluate(f"[{images}[0].src === {repr(before['src'])}, Math.round({images}[0].width / 64), document.querySelectorAll('.ed-crop').length]")
+    check('Escape gives the cutting up, and one step back gives the whole picture again', whole == [True, 120, 0], whole)
+    # A key is about the text again; the bar goes. Pressed on again, the picture is taken out.
+    page.keyboard.press('ArrowLeft')
+    gone = page.evaluate("document.querySelectorAll('.ed-at-picture').length")
+    box = where()
+    page.mouse.click(box[0] + box[2] / 2, box[1] + box[3] / 2)
+    page.click(item('remove'))
+    out = page.evaluate(f"[{images}.length, document.querySelectorAll('.ed-at-picture').length, {view}.ask('blocks')[0].text]")
+    check('a key sends the bar away, and the picture is taken out from its bar', gone == 0 and out == [0, 0, 'before  after'], (gone, out))
+    # Read only, a picture has no bar.
+    page.evaluate(f"{view}.undo()")
+    page.evaluate(f"{view}.setEditable(false)")
+    box = where()
+    page.mouse.click(box[0] + box[2] / 2, box[1] + box[3] / 2)
+    read = page.evaluate(f"[{images}.length, document.querySelectorAll('.ed-at-picture').length]")
+    check('read only, a picture has no bar', read == [1, 0], read)
+    check('the bar at a picture raises no fault', not faults, faults)
+    page.close()
+
+
 def put_checks(browser, url):
     """What an application's user drags onto the pages, the words in an empty paragraph, and the keyboard taken and given up."""
     faults = []
@@ -1984,6 +2089,7 @@ def main():
             menu_checks(browser, url)
             put_checks(browser, url)
             find_checks(browser, url)
+            picture_checks(browser, url)
             # Fingers that hold and draw are driven through Chromium's own tools: tried there only.
             browser.close()
             print(f"web-test: {checks} checks passed in {'Firefox' if asked == 'firefox' else 'WebKit'} {browser.version}")
@@ -2199,6 +2305,7 @@ def main():
         menu_checks(browser, url)
         put_checks(browser, url)
         find_checks(browser, url)
+        picture_checks(browser, url)
         browser.close()
     print(f'web-test: {checks} checks passed in a browser')
 

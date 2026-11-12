@@ -408,6 +408,20 @@ document when small); a file pasted or dropped on a page goes the same way. With
 picture's corner is drawn to make it larger or smaller: it keeps its shape and is never less
 than thirty points across; with the shift key it takes any shape.
 
+A picture that was pressed on has a small bar of its own where the menus are on (`menus`): it
+floats over the text or stands in its line again, is kept as it is, says in words what it shows,
+is cut to a part of itself, is taken out. `menus(view, { picture: [...] })` chooses what the
+bar holds (`PICTURE` in `menus.js`, or items of your own), `picture: false` leaves it out. The
+same by hand: `view.pictureHeld()` (the picture last pressed on, with its `index`),
+`view.describePicture(index)`, `view.cropPicture(index)` — the part that is kept goes to your
+`upload` as a PNG file of its own, so the picture is fetched with the page's own leave —, and
+the commands `set-image-place`, `set-image-lock`, `set-image-alt`, `set-image-source`,
+`remove-image`, each with the picture's `index`.
+
+The words the view shows itself — on a finger's menu, in the box that asks for a link or for a
+picture's words — are Arabic unless the page (`lang`) or the option `lang` says English;
+`words` replaces any of them.
+
 ## On a telephone
 
 A finger held in place picks the word under it, with a handle at each end to draw elsewhere; a handle

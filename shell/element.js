@@ -119,6 +119,7 @@ class EdEditor extends HTMLElement {
                 upload: this.upload ?? undefined,
                 names: this.names ?? undefined,
                 words: this.words ?? undefined,
+                lang: said('lang') ?? undefined,
                 snapshot: this.snapshot ?? undefined,
                 placeholder: said('placeholder') ?? undefined,
                 hint: said('hint') ?? undefined,
