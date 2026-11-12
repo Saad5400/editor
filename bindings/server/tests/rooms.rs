@@ -138,8 +138,11 @@ fn a_message_longer_than_any_change_ends_the_connection() {
         socket.read().unwrap();
         socket
     };
-    // Just under the limit, nonsense is answered as nonsense and the connection stays.
+    // A change with a picture of three megabytes in it is well within what may be sent.
     let mut socket = connect();
+    socket.send(tungstenite::Message::Binary(vec![77u8; 4 << 20].into())).unwrap();
+    assert!(refusal(&socket.read().unwrap().into_data()).contains("cannot be read"));
+    // Just under the limit, nonsense is answered as nonsense and the connection stays.
     let long = vec![77u8; ed_bind_server::LONGEST_MESSAGE - 64];
     socket.send(tungstenite::Message::Binary(long.into())).unwrap();
     assert!(refusal(&socket.read().unwrap().into_data()).contains("cannot be read"));
