@@ -159,9 +159,10 @@ nothing is sent anywhere. For a button: `<input type="file" accept=".docx">` and
 
 `view.run('set-link', { value })` makes what is picked a link; with nothing picked and the caret inside
 a link, it changes that whole link, and without a `value` takes it away. The command key with K
-does this for the user: it asks for the address through `view.askLink(now)` — the browser's own
-box unless you replace it with your dialog (return the address, `''` to take the link away, `null`
-for never mind; a promise is fine). A click with the command key follows a link through
+does this for the user: it asks for the address through `view.askLink(now)` — a small box of the
+editor's own beside the caret (its words are `words.link`, `words.ok`, `words.remove`), unless
+you replace it with your dialog (return the address, `''` to take the link away, `null` for
+never mind; a promise is fine). A click with the command key follows a link through
 `view.onLink(address)`.
 
 ## Pictures

@@ -38,6 +38,11 @@ const STYLE = `
   box-shadow: 0 2px 8px rgb(0 0 0 / 0.3); touch-action: none; white-space: nowrap; }
 .ed-menu button { border: 0; border-radius: 6px; padding: 8px 12px; background: transparent; color: #fff; font: inherit; font-size: 14px; }
 .ed-menu button:active { background: rgb(255 255 255 / 0.2); }
+.ed-ask { position: absolute; z-index: 5; display: flex; gap: 4px; padding: 6px; border-radius: 8px; background: #fff;
+  box-shadow: 0 2px 12px rgb(0 0 0 / 0.25); font: 14px system-ui, sans-serif; }
+.ed-ask input { width: 220px; padding: 5px 8px; border: 1px solid #ced4da; border-radius: 6px; font: inherit; }
+.ed-ask button { padding: 5px 10px; border: 0; border-radius: 6px; background: #212529; color: #fff; font: inherit; cursor: pointer; }
+.ed-ask button[data-does='remove'] { background: #f1f3f5; color: #c92a2a; }
 .ed-ghost { position: absolute; border: 1px dashed #1c7ed6; background: rgb(28 126 214 / 0.08); pointer-events: none; box-sizing: border-box; }
 .ed-front.ed-blink { animation: ed-blink 1.06s steps(1) infinite; }
 @keyframes ed-blink { 50% { visibility: hidden; } }
@@ -76,7 +81,8 @@ export class EditorView {
         // address the document is to name it by. Without it a small picture is kept in the document.
         this.upload = options.upload ?? null;
         // The words on the menu a finger gets beside what it picked.
-        this.words = { copy: 'Copy', cut: 'Cut', paste: 'Paste', all: 'Select all', ...options.words };
+        this.words = { copy: 'Copy', cut: 'Cut', paste: 'Paste', all: 'Select all', link: 'Link address', ok: 'OK', remove: 'Remove', ...options.words };
+        this.asking = null;
         this.menu = null;
         this.scale = (96 / 72) * (options.zoom ?? 1);
         // The sheet the pages are printed on where the document asks for none, and whether the
@@ -1476,12 +1482,64 @@ export class EditorView {
     }
 
     /**
-     * How the user is asked for a link's address, given the one there is (`''` for none): the
-     * browser's own small box. Replace it to show the application's — it may answer later, with a
-     * promise; `null` is "never mind".
+     * How the user is asked for a link's address, given the one there is (`''` for none): a small
+     * box of the editor's own beside the caret, with the address to write, a button that takes it
+     * and — where there is a link — one that takes the link away. Enter takes, Escape gives up.
+     * Resolves with the address, `''` for no link, `null` for never mind. Replace it to show the
+     * application's own box; its words are `options.words` (`link`, `ok`, `remove`).
      */
     askLink(now) {
-        return window.prompt('Link', now);
+        const doc = this.host.ownerDocument;
+        this.asking?.remove();
+        const box = doc.createElement('form');
+        box.className = 'ed-ask';
+        const field = doc.createElement('input');
+        field.type = 'url';
+        field.value = now;
+        field.placeholder = this.words.link;
+        field.setAttribute('aria-label', this.words.link);
+        field.dir = 'ltr';
+        const take = doc.createElement('button');
+        take.type = 'submit';
+        take.textContent = this.words.ok;
+        box.append(field, take);
+        const { caret } = this.state;
+        const k = this.scale / AU;
+        const left = caret ? Math.min(Math.max(caret.x * k - 20, 4), Math.max(this.pageWidth - 300, 4)) : 4;
+        box.style.left = `${left}px`;
+        box.style.top = `${caret ? this.top(caret.page) + (caret.y + caret.height) * k + 6 : 4}px`;
+        this.asking = box;
+        this.pages.append(box);
+        return new Promise((answer) => {
+            const done = (address) => {
+                box.remove();
+                this.asking = null;
+                this.focus();
+                answer(address);
+            };
+            if (now) {
+                const none = doc.createElement('button');
+                none.type = 'button';
+                none.dataset.does = 'remove';
+                none.textContent = this.words.remove;
+                none.addEventListener('click', () => done(''));
+                box.append(none);
+            }
+            box.addEventListener('submit', (event) => {
+                event.preventDefault();
+                done(field.value.trim());
+            });
+            box.addEventListener('keydown', (event) => {
+                event.stopPropagation();
+                if (event.key === 'Escape') {
+                    done(null);
+                }
+            });
+            // A press in the box is the box's: it puts no caret on the page under it.
+            box.addEventListener('pointerdown', (event) => event.stopPropagation());
+            field.focus();
+            field.select();
+        });
     }
 
     /** A new request, saying first that the user paused if the last key was a while ago. */

@@ -34,8 +34,8 @@ const NARROW = 640;
  * window — instead of as it is printed; `'auto'` to do so in a window narrower than 640 pixels.
  * `view.setReading(true | false)` changes it at any time; `view.reading` says which it is.
  *
- * `words`: the words on the menu a finger gets beside what it picked — `{ copy, cut, paste, all }`,
- * English where not said.
+ * `words`: the words on the menu a finger gets beside what it picked — `{ copy, cut, paste, all }` —
+ * and in the box that asks for a link's address — `{ link, ok, remove }`; English where not said.
  *
  * `onSeat`: called with the seat the user holds from then on, when the application gives them
  * another while they are in the room.
