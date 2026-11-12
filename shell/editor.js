@@ -112,7 +112,10 @@ export class EditorView {
     constructor(host, engine, options = {}) {
         this.host = host;
         this.engine = engine;
-        this.sheet = { ...A4, ...options.sheet };
+        // A sheet that is not told its side starts where the page around the editor does: at the
+        // right in an Arabic page. A document that says its own side has the last word.
+        const fromRight = host.ownerDocument.defaultView?.getComputedStyle(host).direction === 'rtl';
+        this.sheet = { ...A4, rtl: fromRight, ...options.sheet };
         // Where a picture the document names is really had from, if the page that hosts the editor
         // knows better: the pages of a contract that is a PDF are named `/pdf-page/3` in the document.
         this.resolve = options.resolve ?? ((src) => src);
@@ -142,7 +145,7 @@ export class EditorView {
         this.scale = (96 / 72) * (options.zoom ?? 1);
         // The sheet the pages are printed on where the document asks for none, and whether the
         // document is shown to be read on a small screen instead: one column as wide as the window.
-        this.printSheet = { ...A4, ...options.sheet };
+        this.printSheet = { ...A4, rtl: fromRight, ...options.sheet };
         this.reading = false;
         this.readingWidth = 0;
         this.fonts = new Map();
@@ -1716,9 +1719,19 @@ export class EditorView {
             if (moved) {
                 // The caret goes into the cell, whose column the command is about.
                 const { cell } = edge;
-                const width = Math.round(Math.max(10 * AU, cell.width + edge.grows * box.across));
-                const inside = new Request().click(page, cell.x + cell.width / 2, cell.y + cell.height / 2, false);
-                this.send(inside.run('set-column-width', { width }));
+                const least = 10 * AU;
+                const into = (found) => new Request().click(page, found.x + found.width / 2, found.y + found.height / 2, false);
+                // The column on the edge's other side gives what this one takes, so that the
+                // rest of the table stays as it is; the table's last edge moves alone.
+                const next = this.cellsOn(cell.page).find((other) => other.table === cell.table && other.row === cell.row && other.col === cell.col + 1);
+                const most = next ? next.width - least : Infinity;
+                const by = Math.round(Math.min(Math.max(edge.grows * box.across, least - cell.width), most));
+                this.together(() => {
+                    if (next && by !== 0) {
+                        this.send(into(next).run('set-column-width', { width: Math.round(next.width - by) }));
+                    }
+                    this.send(into(cell).run('set-column-width', { width: Math.round(cell.width + by) }));
+                });
             }
             return;
         }

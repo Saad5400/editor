@@ -832,11 +832,13 @@ def put_checks(browser, url):
         await {settle};
         const blocks = view.ask('blocks').filter((block) => block.page === 0);
         const lefts = [...new Set(blocks.map((block) => block.x))].sort((a, b) => a - b);
-        const far = blocks.find((block) => block.x === lefts[1]);
+        // The second column is the one the text does not start in, whichever side that is.
+        const other = lefts.find((left) => left !== blocks[0].x);
+        const far = blocks.find((block) => block.x === other);
         const pages = view.pages.getBoundingClientRect();
         const spot = view.spot({{ page: 0, x: far.x + 64, y: far.y + 320 }});
         return {{ one, pages: view.state.pages, lefts: lefts.length, first: blocks[0].text, far: far.text, at: [pages.left + spot.left, pages.top + spot.top],
-            last: blocks.filter((block) => block.x === lefts[0]).pop().text }};
+            last: blocks.filter((block) => block.x === blocks[0].x).pop().text }};
     }})()""")
     cols.mouse.click(two['at'][0], two['at'][1])
     cols.keyboard.type('X')
@@ -1468,25 +1470,27 @@ def main():
         cells = lambda: page.evaluate("(() => { const all = window.editor.ask('cells'); const last = Math.max(...all.map((cell) => cell.table)); return all.filter((cell) => cell.table === last); })()")
         before = cells()
         first = before[0]
-        edge = page.evaluate("""(cell) => {
+        # The edge the first column ends at: its right one, or its left in a table that starts at the right.
+        way = -1 if before[1]['x'] < first['x'] else 1
+        edge = page.evaluate("""([cell, way]) => {
             const k = window.editor.scale / 64;
             document.getElementById('host').scrollTop = window.editor.top(cell.page) + cell.y * k - 200;
             window.editor.draw();
             const box = document.querySelector(`.ed-page[data-page="${cell.page}"]`).getBoundingClientRect();
-            return [box.left + (cell.x + cell.width) * k, box.top + (cell.y + cell.height / 2) * k];
-        }""", first)
+            return [box.left + (way > 0 ? cell.x + cell.width : cell.x) * k, box.top + (cell.y + cell.height / 2) * k];
+        }""", [first, way])
         page.mouse.move(edge[0], edge[1])
         pointer = page.evaluate("document.querySelector('.ed-pages').style.cursor")
         page.mouse.down()
-        page.mouse.move(edge[0] + 15, edge[1], steps=3)
-        page.mouse.move(edge[0] + 30, edge[1], steps=3)
+        page.mouse.move(edge[0] + way * 15, edge[1], steps=3)
+        page.mouse.move(edge[0] + way * 30, edge[1], steps=3)
         page.mouse.up()
         page.wait_for_timeout(100)
         after = cells()
         grown = after[0]['width'] - first['width']
         scale = page.evaluate('64 / window.editor.scale')
         check('the edge of a column is dragged to make it wider', pointer == 'col-resize' and abs(grown - 30 * scale) < 3 and abs((before[1]['width'] - after[1]['width']) - grown) < 3 and after[2]['width'] == after[0]['width'], (pointer, grown, before[:2], after[:2]))
-        page.mouse.move(edge[0] - 60, edge[1] )
+        page.mouse.move(edge[0] - way * 60, edge[1])
         check('away from an edge the pointer is as over text', page.evaluate("document.querySelector('.ed-pages').style.cursor") == '')
         # The line under a row is dragged: the row is as tall as it was let go at, its neighbour as before.
         low = page.evaluate("""(cell) => {
@@ -1881,7 +1885,7 @@ def main():
         }""")
         start = copied.find('<h2 dir="ltr">Head</h2>')
         again = copied[start:]
-        check('what is copied is HTML with its looks', start > 0 and '<b>bold</b>' in again and '<a href="https://example.com/z">go</a>' in again and '<ul><li dir="ltr">one</li><li dir="ltr"><b>two</b><img src="/fixtures/images/red.png" width="40" height="20" alt="red"></li></ul>' in again and '<table><tr><td><p dir="ltr">a</p></td><td><p dir="ltr">b</p></td></tr></table>' in again, again[:600])
+        check('what is copied is HTML with its looks', start > 0 and '<b>bold</b>' in again and '<a href="https://example.com/z">go</a>' in again and '<ul><li dir="ltr">one</li><li dir="ltr"><b>two</b><img src="/fixtures/images/red.png" width="40" height="20" alt="red"></li></ul>' in again and '<table dir="rtl"><tr><td><p dir="ltr">a</p></td><td><p dir="ltr">b</p></td></tr></table>' in again, again[:600])
         page.keyboard.press('Control+End')
         count = len(texts())
         page.evaluate(paste, [again, 'words only'])
@@ -1995,7 +1999,7 @@ def main():
             return data.getData('text/html');
         }""")
         copied = re.sub(r' (dir|style)="[^"]*"', '', copied[copied.rfind('<table'):])
-        check('a table whose cells lie over others is put in and copied so', cells_after == cells_before + 4 and copied.startswith('<table><tr><td colspan="2"><p>wide</p></td><td rowspan="2"><p>tall</p></td></tr><tr><td><p>m1</p></td><td><p>m2</p></td></tr></table>'), (cells_before, cells_after, copied[:300]))
+        check('a table whose cells lie over others is put in and copied so', cells_after == cells_before + 4 and copied.replace('<table dir="rtl">', '<table>').startswith('<table><tr><td colspan="2"><p>wide</p></td><td rowspan="2"><p>tall</p></td></tr><tr><td><p>m1</p></td><td><p>m2</p></td></tr></table>'), (cells_before, cells_after, copied[:300]))
         # A Word file's paragraphs are set as its styles say: a style, the style it is based on,
         # what the file says of every paragraph — indents, room, lines, tabs, the size of the text.
         import io, zipfile
@@ -2069,7 +2073,7 @@ def main():
         check('and a note of the file is a note here, with its words', styled['notes'] == [[1, 'Said in a note, in two paragraphs & = 100%.']] and any(text == 'noted\ufffc and on' for text in styled['texts']), (styled['notes'], styled['texts'][-4:]))
         check('and what stands at the head and the foot of its pages, the first page\'s own too, with the numbers it counts', styled['ends'] == [['head', False, False, 'Page {page}\nsecond line'], ['head', True, False, 'First only'], ['foot', False, True, 'of {pages}']], styled['ends'])
         table_said = re.sub(r'</?span[^>]*>| dir="ltr"', '', styled.get('table', ''))
-        check('and its page breaks, its capitals, and what its tables say of their cells, columns and rows', styled['texts'][3:9] == ['before a break', 'SHOUT', 'h1', 'h2', 'c1', 'c2'] and styled['broken'].get('page-break-before') is True and table_said.startswith('<table><colgroup><col style="width:100pt"><col style="width:150pt"></colgroup><tr><td style="background-color:#ffee00;"><p>h1</p></td><td style="vertical-align:middle;"><p>h2</p></td></tr>') and styled.get('head') == 2 and styled.get('whole') == 4 and styled.get('tall') == 30 * 64 and styled.get('fill') == 0xFFEE00FF and styled.get('stand') == 'middle', (styled['texts'], styled['broken'], table_said, styled.get('head'), styled.get('whole'), styled.get('tall'), styled.get('fill'), styled.get('stand')))
+        check('and its page breaks, its capitals, and what its tables say of their cells, columns and rows', styled['texts'][3:9] == ['before a break', 'SHOUT', 'h1', 'h2', 'c1', 'c2'] and styled['broken'].get('page-break-before') is True and table_said.replace('<table dir="rtl">', '<table>').startswith('<table><colgroup><col style="width:100pt"><col style="width:150pt"></colgroup><tr><td style="background-color:#ffee00;"><p>h1</p></td><td style="vertical-align:middle;"><p>h2</p></td></tr>') and styled.get('head') == 2 and styled.get('whole') == 4 and styled.get('tall') == 30 * 64 and styled.get('fill') == 0xFFEE00FF and styled.get('stand') == 'middle', (styled['texts'], styled['broken'], table_said, styled.get('head'), styled.get('whole'), styled.get('tall'), styled.get('fill'), styled.get('stand')))
         # A saved version is shown on a page of its own, to be looked at and not written in, and how
         # it differs from another is shown there: two earlier versions compared.
         versions = page.evaluate("""async () => {
@@ -2152,7 +2156,7 @@ def main():
         page.wait_for_timeout(100)
         after = texts()
         filled = [text for text in after[-6:] if text]
-        check('cells copied are written into the cells they are pasted on', row.startswith('<table><tr><td>') and len(after) == count and page.evaluate("window.editor.ask('cells').length") == cells_before and filled[-4:] == ['p', 'q', 'p', 'q'], (row[:80], count, len(after), filled))
+        check('cells copied are written into the cells they are pasted on', row.replace('<table dir="rtl">', '<table>').startswith('<table><tr><td>') and len(after) == count and page.evaluate("window.editor.ask('cells').length") == cells_before and filled[-4:] == ['p', 'q', 'p', 'q'], (row[:80], count, len(after), filled))
         # A field copied is a field where it is pasted: the same in all but its name.
         page.keyboard.press('Control+End')
         page.keyboard.press('Enter')

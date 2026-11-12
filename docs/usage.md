@@ -459,6 +459,10 @@ this user's view only: the document, the others and the files are not touched.
 
 ## Looks and size
 
+A sheet starts at the side the page around the editor does — at the right where the element's
+direction is `rtl` — unless `sheet: { rtl }` in the options or the document's own page says
+otherwise. Tables start at the sheet's side.
+
 - `view.setZoom(1.25)`; the wheel with Ctrl/⌘ and a pinch do the same.
 - `cover` and `backdrop` options: a picture before the first page and one behind every page.
 - The pages' surroundings are CSS classes of the shell (`.ed-host`, `.ed-page`): restyle them in

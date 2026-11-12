@@ -65,9 +65,9 @@ the window, the page keys by a window's height, F3). Left, all of them polish:
 
 - Picking: a second click held and drawn picks word by word; the arrows with the command key
   go by paragraphs; Tab into a cell picks what it holds; a look taken back picks its text again.
-- Tables: drawing a column's edge changes every column's share, not only its two neighbours';
-  a new table in a paragraph that reads from the right starts at the left unless the sheet
-  itself reads from the right; a list to choose a new table's size from.
+- Tables: a list to choose a new table's size from. (A column's edge now trades width with its
+  neighbour alone, and a sheet that is not told its side starts where the page around the
+  editor does — at the right in an Arabic page — so a new table does too.)
 - Toolbar: the size and line lists show their name, not a number, where the block's own holds;
   colours are the browser's own picker, without ready ones or "automatic"; every control is a
   stop of the Tab key; at four hundred pixels the bar is four rows; hints are the browser's.
