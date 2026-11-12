@@ -663,6 +663,11 @@ fn lists_are_copied_by_what_they_count_with_and_how_deep_they_are() {
         r#"<ul><li dir="ltr">dot</li></ul>"#,
     );
     assert_eq!(session.picked_html(), expected);
+    // An item picked from its start is an item; picked from inside, it is words of a paragraph.
+    send(&mut session, Request::default().press(DOC_START, false).press(RIGHT, true));
+    assert_eq!(session.picked_html(), r#"<ol type="a" data-list="alpha"><li dir="ltr">a</li></ol>"#);
+    send(&mut session, Request::default().press(DOC_END, false).press(LEFT, true).press(LEFT, true));
+    assert_eq!(session.picked_html(), r#"<p dir="ltr">ot</p>"#);
 }
 
 #[test]
