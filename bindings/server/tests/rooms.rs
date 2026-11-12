@@ -879,7 +879,8 @@ fn the_application_is_handed_a_document_as_a_file_over_http() {
         if blocks > 2 {
             Err("too many blocks to print".to_owned())
         } else {
-            Ok(format!("%PDF {blocks}{}{}", if wanted.clean { " clean" } else { "" }, sent.concat())
+            let kind = if wanted.kind == ed_bind_server::FileKind::Word { "WORD" } else { "%PDF" };
+            Ok(format!("{kind} {blocks}{}{}", if wanted.clean { " clean" } else { "" }, sent.concat())
                 .into_bytes())
         }
     });
@@ -917,6 +918,20 @@ fn the_application_is_handed_a_document_as_a_file_over_http() {
     let added = Args::new().with("after", word("first"));
     assert_eq!(hub.run("deal", &owner, "add-block", &added), Ok(true));
     assert!(get("/v1/docs/deal/pdf", Some(&reader)).ends_with("%PDF 2"));
+    // Asked for as a Word file, it is one, and is called one; at the same door.
+    let word_file = get("/v1/docs/deal/docx", Some(&reader));
+    assert!(
+        word_file.starts_with("HTTP/1.1 200 OK\r\n") && word_file.ends_with("\r\n\r\nWORD 2"),
+        "{word_file}"
+    );
+    assert!(
+        word_file.contains(
+            "content-type: application/vnd.openxmlformats-officedocument.wordprocessingml.document\r\n"
+        ),
+        "{word_file}"
+    );
+    assert!(get("/v1/docs/deal/docx", None).starts_with("HTTP/1.1 401 "));
+    assert!(get("/v1/docs/deal/doc", Some(&reader)).starts_with("HTTP/1.1 404 "));
     // No pass, no file; a printer that cannot, says why; another path or way of asking leads nowhere.
     assert!(get("/v1/docs/deal/pdf", None).starts_with("HTTP/1.1 401 "));
     // Asked with POST, the pictures the application keeps go along, each under its address.
