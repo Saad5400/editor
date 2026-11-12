@@ -803,6 +803,8 @@ export class EditorView {
         this.size();
         this.host.scrollTop = Math.max(0, this.top(page) + down * next);
         this.draw();
+        // What a toolbar shows of the size changed, though nothing of the document did.
+        this.told();
     }
 
     /** The room between two pages: none where the document is read as one column. */

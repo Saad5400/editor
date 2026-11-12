@@ -70,9 +70,10 @@ the window, the page keys by a window's height, F3). Left, all of them polish:
 - Picking: a look taken back picks its text again. (A second click held and drawn on picks
   word by word, the word key with the up and down arrows goes by blocks, and the tab key
   picks what the cell it goes into holds.)
-- Tables: a list to choose a new table's size from. (A column's edge now trades width with its
-  neighbour alone, and a sheet that is not told its side starts where the page around the
-  editor does — at the right in an Arabic page — so a new table does too.)
+- Tables: nothing of that reading is left. (A new table's size is chosen from a grid under
+  its button; a column's edge trades width with its neighbour alone; a sheet that is not told
+  its side starts where the page around the editor does — at the right in an Arabic page —
+  so a new table does too.)
 - Toolbar: the line list shows its name where the block's own height holds; at four hundred
   pixels the bar is four rows; hints are the browser's. (The bar is one stop of the Tab key.)
   (Colours are chosen from ready ones, with none at their head; the size list shows the size
@@ -80,8 +81,8 @@ the window, the page keys by a window's height, F3). Left, all of them polish:
 - Looks: a quote on a numbered item hides its number; a list's numbers are set in the Arabic
   font beside Latin text; `a)` becomes `a.`.
 - The find bar lies over the first lines of the page; the picture cut to size is shown in the
-  middle of the window, not where the picture is; the zoom keeps no point still and shows no
-  number.
+  middle of the window, not where the picture is; the zoom keeps no point still (the bar's
+  `zoom` shows and sets how large the pages are).
 - For those who do not see the pages: what is on them is not told to a reader of screens
   beyond the field that takes the keys saying what it is (Escape, then Tab, leaves the pages).
 

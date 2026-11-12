@@ -175,7 +175,19 @@ export const ITEMS = {
             return picked ? [...lines, [say('count-picked'), picked.words]] : lines;
         },
     },
-    table: { draw: 'table', ...command('insert-table', { rows: 3, cols: 3 }) },
+    // A table of as many rows and columns as are chosen from a small grid under the button.
+    // (From a list of things to put in, where there is no grid, it is three by three.)
+    table: { draw: 'table', grid: [6, 8], ...command('insert-table', { rows: 3, cols: 3 }) },
+    // How large the pages are shown.
+    zoom: {
+        options: [['', 'zoom'], ['fit', 'zoom-fit'], ['0.5', '50%'], ['0.75', '75%'], ['1', '100%'], ['1.25', '125%'], ['1.5', '150%'], ['2', '200%']],
+        reads: true,
+        on: (look, view) => {
+            const now = Math.round(view.zoom * 100) / 100;
+            return [0.5, 0.75, 1, 1.25, 1.5, 2].includes(now) ? String(now) : '';
+        },
+        run: (view, value) => (value === 'fit' ? view.fitWidth() : value && view.setZoom(Number(value))),
+    },
     picture: { draw: 'picture', file: 'image/*', run: (view, file) => view.insertPicture(file) },
 };
 
@@ -183,7 +195,7 @@ export const ITEMS = {
 export const STANDARD = [
     'undo', 'redo', 'painter', '|', 'block', 'size', '|', 'bold', 'italic', 'underline', 'strike', 'color', 'highlight', 'link', 'clear',
     '|', 'align-start', 'align-center', 'align-end', 'align-justify', 'line', 'rtl', 'ltr',
-    '|', 'bullets', 'numbers', 'outdent', 'indent', 'quote', '|', 'table', 'picture', 'rule', 'page-break', 'symbols', 'contents', '|', 'find', 'count',
+    '|', 'bullets', 'numbers', 'outdent', 'indent', 'quote', '|', 'table', 'picture', 'rule', 'page-break', 'symbols', 'contents', '|', 'find', 'count', 'zoom',
 ];
 
 /** The words shown, in the two languages the editor speaks; `words` in the options replace any. */
@@ -229,6 +241,9 @@ export const WORDS = {
         clear: 'مسح تنسيق النص المحدد',
         contents: 'إدراج فهرس المحتويات أو تحديثه',
         symbols: 'إدراج رمز خاص',
+        'table-size': 'اختر عدد الصفوف والأعمدة',
+        zoom: 'حجم العرض',
+        'zoom-fit': 'ملء عرض النافذة',
         'color-auto': 'اللون التلقائي',
         'color-none': 'بدون تظليل',
         'color-more': 'ألوان أخرى…',
@@ -285,6 +300,9 @@ export const WORDS = {
         clear: 'Clear the formatting of the picked text',
         contents: 'Insert the table of contents, or bring it up to date',
         symbols: 'Insert a special character',
+        'table-size': 'Choose rows and columns',
+        zoom: 'Zoom',
+        'zoom-fit': 'Fit the window',
         'color-auto': 'Automatic',
         'color-none': 'No highlight',
         'color-more': 'More colours…',
@@ -324,6 +342,11 @@ border-radius:8px;background:var(--ed-bar-back,#fff);color:var(--ed-bar-ink,#212
 .ed-bar-says div{display:flex;justify-content:space-between;gap:16px}
 .ed-bar-signs{display:grid;grid-template-columns:repeat(9,1fr);gap:2px;min-width:0;width:270px}
 .ed-bar-signs button{min-width:0;width:100%;height:28px;padding:0;font-size:15px}
+.ed-bar-sizes{min-width:0;width:max-content}
+.ed-bar-sizes .ed-bar-cells{display:grid;gap:3px;direction:inherit}
+.ed-bar-sizes .ed-bar-cells button{min-width:0;width:18px;height:18px;padding:0;border:1px solid var(--ed-bar-line,#d0d4d9);border-radius:2px;background:transparent}
+.ed-bar-sizes .ed-bar-cells button.ed-lit{background:var(--ed-bar-on,#dbe7ff);border-color:var(--ed-bar-on-line,#7da2e8)}
+.ed-bar-sizes p{margin:6px 0 0;text-align:center;font-size:12px;opacity:.8}
 .ed-bar-colors{min-width:0;width:172px}
 .ed-bar-colors>button{width:100%;height:28px;border:1px solid var(--ed-bar-line,#d0d4d9);border-radius:6px;background:transparent;color:inherit;font:inherit;cursor:pointer}
 .ed-bar-colors .ed-bar-grid{display:grid;grid-template-columns:repeat(6,1fr);gap:4px}
@@ -467,6 +490,66 @@ export function toolbar(view, host, options = {}) {
         };
         page.addEventListener('pointerdown', away, true);
     };
+    // A grid of cells under the table's button: the one pressed says how many rows and columns.
+    const sized = (item, element) => {
+        const was = telling?.item;
+        telling?.box.remove();
+        telling = null;
+        if (was === item) {
+            return;
+        }
+        const [rows, cols] = item.grid;
+        const box = page.createElement('div');
+        box.className = 'ed-bar-says ed-bar-sizes';
+        const cells = page.createElement('div');
+        cells.className = 'ed-bar-cells';
+        cells.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
+        const said = page.createElement('p');
+        said.textContent = say('table-size');
+        const light = (row, col) => {
+            for (const cell of cells.children) {
+                cell.classList.toggle('ed-lit', Number(cell.dataset.row) <= row && Number(cell.dataset.col) <= col);
+            }
+            said.textContent = row ? `${row} × ${col}` : say('table-size');
+        };
+        for (let row = 1; row <= rows; row += 1) {
+            for (let col = 1; col <= cols; col += 1) {
+                const cell = page.createElement('button');
+                cell.type = 'button';
+                cell.dataset.row = String(row);
+                cell.dataset.col = String(col);
+                cell.setAttribute('aria-label', `${row} × ${col}`);
+                cell.addEventListener('pointerenter', () => light(row, col));
+                cell.addEventListener('focus', () => light(row, col));
+                cells.append(cell);
+            }
+        }
+        box.append(cells, said);
+        box.addEventListener('mousedown', (event) => event.preventDefault());
+        box.addEventListener('pointerleave', () => light(0, 0));
+        box.addEventListener('click', (event) => {
+            const cell = event.target.closest('button');
+            if (cell) {
+                box.remove();
+                telling = null;
+                view.run('insert-table', { rows: Number(cell.dataset.row), cols: Number(cell.dataset.col) });
+                view.focus();
+            }
+        });
+        element.after(box);
+        under(box, element);
+        telling = { item, box };
+        const away = (event) => {
+            if (!box.contains(event.target) && event.target.closest?.('[data-item]') !== element) {
+                page.removeEventListener('pointerdown', away, true);
+                if (telling?.box === box) {
+                    box.remove();
+                    telling = null;
+                }
+            }
+        };
+        page.addEventListener('pointerdown', away, true);
+    };
     // The signs no key types, under their button: a press puts one in at the caret.
     const signs = (item, element) => {
         const was = telling?.item;
@@ -507,7 +590,9 @@ export function toolbar(view, host, options = {}) {
         page.addEventListener('pointerdown', away, true);
     };
     const done = (item, value, element) => {
-        if (item.symbols) {
+        if (item.grid) {
+            sized(item, element);
+        } else if (item.symbols) {
             signs(item, element);
         } else if (item.says) {
             tell(item, element);
@@ -550,7 +635,7 @@ export function toolbar(view, host, options = {}) {
             continue;
         }
         const item = typeof entry === 'string' ? { name: entry, ...ITEMS[entry] } : entry;
-        if (!item.run && !item.says && !item.symbols) {
+        if (!item.run && !item.says && !item.symbols && !item.grid) {
             throw new Error(`the toolbar knows no item named ${item.name}`);
         }
         let element;
