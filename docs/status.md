@@ -455,6 +455,16 @@ and the items that need Saad: device checks, production queries, contract sample
   - Two operations reported "applied" while changing nothing: setting a property to the value it has, and
     proposing again what is already proposed. Both are no-ops now, and any no-op returns the very same
     document.
+  - In a Word file of 12,568 blocks on 1,035 pages (2026-11-12) a letter typed in the middle took
+    about 270 ms in the browser: 25 ms for the letter and 230 ms after it. Two things, both the
+    paginator's: when the pages were finished, what stands at the head and the foot of **every**
+    page was set again, though the letter had changed one page and the number of pages was the
+    same (now only where it can have changed: `Page::stood_for`, `Stats::stood`); and the labels
+    of the whole document — list numbers, title numbers, clause numbers — were found afresh for
+    every version (now a part that is the same node as before is not gone through, and a node
+    whose blocks are the same blocks saying the same of themselves keeps the labels they were
+    given: `Layouts::labels_from`). After: 4 ms for the letter, 1 ms after it; natively 0.13 ms
+    for the command, 0.9 ms for telling the pages, 0.3 ms for laying them.
   - Checking a touched node's parent by walking its children made every keystroke cost as much as the
     document is long (1.5 ms at 3,000 paragraphs). A node's summary now counts its live children, and
     whether a child may be where it is is checked from the child.

@@ -42,6 +42,9 @@ pub struct Page {
     pub body: Arc<Fragment>,
     /// What stands on the page outside the flow: the blocks at its head and its foot.
     pub stood: Vec<crate::layout::Stood>,
+    /// How many pages the document was taken to have when that was set: it may name their number.
+    /// Nought where it must be set again whatever their number.
+    stood_for: usize,
     /// Where the page starts; `None` at the start of the document.
     pub token_in: Option<Arc<Token>>,
     /// Where the next page starts; `None` on the last page.
@@ -84,8 +87,9 @@ pub struct Paginator {
     resources: Resources,
     cache: Cache,
     doc: Option<Document>,
-    /// What the nodes of `doc` are labelled with.
+    /// What the nodes of `doc` are labelled with, and what is kept to find the next version's.
     labels: Labels,
+    labels_kept: crate::LabelsKept,
     pages: Vec<Page>,
     tail: Option<Tail>,
     done: bool,
@@ -114,12 +118,18 @@ impl Paginator {
             cache: Cache::default(),
             doc: None,
             labels: Labels::new(),
+            labels_kept: crate::LabelsKept::default(),
             pages: Vec::new(),
             tail: None,
             done: false,
             gave_up: false,
             stats: Stats::default(),
         }
+    }
+
+    /// What the nodes of the document last taken are labelled with.
+    pub fn labels(&self) -> &Labels {
+        &self.labels
     }
 
     /// The pages made so far; all of them once [`Paginator::is_complete`].
@@ -340,7 +350,7 @@ impl Paginator {
     pub fn update(&mut self, doc: &Document) {
         // A label that is no longer what a page shows: the first page any such node is on, by the pages
         // and the document as they still are.
-        let labels = self.layouts.labels(doc);
+        let labels = self.layouts.labels_from(doc, &mut self.labels_kept);
         let relabelled = if labels == self.labels {
             None
         } else {
@@ -371,14 +381,22 @@ impl Paginator {
             let parts = children.iter().map(ed_model::Child::node).filter(|part| self.layouts.hides(part));
             parts.map(Arc::as_ptr).collect()
         };
-        if outside(doc) != outside(&old) {
-            let pages = self.pages.len();
-            for number in 0..pages {
-                let stood = self.stood_on(doc, number.saturating_add(1), pages);
-                if let Some(page) = self.pages.get_mut(number) {
-                    page.stood = stood;
+        // So it is when the document says something else of itself as a whole — the line at the
+        // head of its pages, say. Both are found when the pages are next finished.
+        let said = |doc: &Document| -> Vec<(ed_model::AttrKey, Option<ed_model::AttrValue>)> {
+            doc.root().attrs().map(|(key, value, _)| (key, value.cloned())).collect()
+        };
+        if outside(doc) != outside(&old) || said(doc) != said(&old) {
+            for page in &mut self.pages {
+                page.stood_for = 0;
+            }
+            if let Some(tail) = &mut self.tail {
+                for page in &mut tail.pages {
+                    page.stood_for = 0;
                 }
             }
+            // The pages that are kept show it at once; the others when they are made or taken over.
+            self.restand(doc);
         }
         // From there on every page is made again; what the nodes are inside has not changed and is kept.
         if let Some(first) = relabelled {
@@ -438,6 +456,8 @@ impl Paginator {
             let mut page = self.page(&doc, token_in);
             let number = self.pages.len().saturating_add(1);
             page.stood = self.stood_on(&doc, number, number);
+            page.stood_for = number;
+            self.stats.stood = self.stats.stood.saturating_add(1);
             // Every page takes at least one node or one character with it, so a document cannot fill more
             // pages than it has of those. A layout that goes on regardless is cut off.
             let content = doc.root().summary();
@@ -477,17 +497,30 @@ impl Paginator {
         self.layouts.stood(&sheet)
     }
 
+    /// Set again what stands outside the flow on every page where it was set for another number of
+    /// pages than there are, or must be set again whatever their number. A page that was kept as it
+    /// was, in a document that has as many pages as before, is left as it is: a letter typed into
+    /// a long document does not set the head of every page again.
+    fn restand(&mut self, doc: &Document) {
+        let pages = self.pages.len();
+        for number in 0..pages {
+            if self.pages.get(number).is_some_and(|page| page.stood_for == pages) {
+                continue;
+            }
+            let stood = self.stood_on(doc, number.saturating_add(1), pages);
+            self.stats.stood = self.stats.stood.saturating_add(1);
+            if let Some(page) = self.pages.get_mut(number) {
+                page.stood = stood;
+                page.stood_for = pages;
+            }
+        }
+    }
+
     fn finish(&mut self, doc: &Document) {
         self.done = true;
         self.tail = None;
         // What stands on every page may name the number of pages: now it is known.
-        let pages = self.pages.len();
-        for number in 0..pages {
-            let stood = self.stood_on(doc, number.saturating_add(1), pages);
-            if let Some(page) = self.pages.get_mut(number) {
-                page.stood = stood;
-            }
-        }
+        self.restand(doc);
         let shown = usize::try_from(doc.root().summary().visible_nodes).unwrap_or(usize::MAX);
         if self.cache.len() > shown.saturating_mul(2).saturating_add(64) {
             self.cache.sweep(doc);
@@ -615,7 +648,15 @@ impl Paginator {
             }
         };
         let examined = if token_out.is_none() { u64::MAX } else { examined };
-        Page { body, stood: Vec::new(), token_in, token_out, first: first.unwrap_or(0), examined }
+        Page {
+            body,
+            stood: Vec::new(),
+            stood_for: 0,
+            token_in,
+            token_out,
+            first: first.unwrap_or(0),
+            examined,
+        }
     }
 }
 

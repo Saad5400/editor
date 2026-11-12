@@ -154,7 +154,9 @@ impl fmt::Debug for Model {
 
 /// Says what the children of one node are labelled with, where a label depends on the children before:
 /// the number of a list item. It is handed the shown children in order and answers with one label or
-/// none for each.
+/// none for each. A label is given by what the children are and say of themselves — their kinds
+/// and what they say by name — never by what they hold: where neither changed, the labels given
+/// before are kept without asking again.
 pub type LabelFn = dyn Fn(&[Arc<Node>]) -> Vec<Option<Arc<str>>> + Send + Sync;
 
 /// Says what sheet a document asks for, given the sheet it would be laid out on otherwise.
@@ -232,6 +234,27 @@ pub type StandFn = dyn Fn(&Sheet<'_>) -> Vec<Stood> + Send + Sync;
 
 /// The label of every node that has one.
 pub type Labels = BTreeMap<NodeId, Arc<str>>;
+
+/// The labels found under each node that holds blocks or cells, by where the node is kept: the
+/// node itself is held, so that what is kept is of that very node and no other.
+type Found = Arc<[(NodeId, Arc<str>)]>;
+type Parts = BTreeMap<usize, (Arc<Node>, Found)>;
+
+/// What a paginator keeps of the labels of the document it last saw, to find the next version's
+/// without going through what did not change.
+#[derive(Clone, Default)]
+pub struct LabelsKept {
+    parts: Parts,
+    /// For each node that holds blocks: the node as it was last gone through, and the labels its
+    /// own blocks were given.
+    own: BTreeMap<NodeId, (Arc<Node>, Found)>,
+}
+
+impl core::fmt::Debug for LabelsKept {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("LabelsKept").field("parts", &self.parts.len()).field("own", &self.own.len()).finish()
+    }
+}
 
 /// The layout of every kind of node that has one.
 #[derive(Clone, Default)]
@@ -362,6 +385,108 @@ impl Layouts {
     }
 
     /// The labels of a whole document. Costs nothing when nobody labels anything.
+    /// The labels of a whole document, made from what was kept of the labels of an earlier version
+    /// of it: a part of the document that is the very same as it was — a table nobody wrote in — is
+    /// not gone through again. What is kept afterwards is what this version used.
+    pub fn labels_from(&self, doc: &Document, kept: &mut LabelsKept) -> Labels {
+        let mut labels = Labels::new();
+        if self.labellers.is_empty() {
+            return labels;
+        }
+        let mut used = LabelsKept::default();
+        for (node, label) in self.labels_under(doc.root(), kept, &mut used).iter() {
+            labels.entry(*node).or_insert_with(|| Arc::clone(label));
+        }
+        *kept = used;
+        labels
+    }
+
+    /// The labels of a node's own blocks: those it had when it was last gone through, where its
+    /// blocks are the same in number, each the same block of the same kind saying the same of
+    /// itself — a label is given by what blocks are and say, never by what they hold — and
+    /// otherwise what the plugins give now.
+    fn own_labels(&self, node: &Node, shown: &[Arc<Node>], kept: &LabelsKept) -> Found {
+        let alike = |was: &Arc<Node>, now: &Arc<Node>| {
+            Arc::ptr_eq(was, now)
+                || (was.id() == now.id()
+                    && was.kind() == now.kind()
+                    && was
+                        .attrs()
+                        .map(|(key, value, _)| (key, value))
+                        .eq(now.attrs().map(|(key, value, _)| (key, value))))
+        };
+        if let Some((before, found)) = kept.own.get(&node.id())
+            && let Body::Blocks(children) = before.body()
+        {
+            let mut old = children.iter().map(ed_model::Child::node).filter(|child| child.is_live());
+            let same =
+                shown.iter().all(|now| old.next().is_some_and(|was| alike(was, now))) && old.next().is_none();
+            if same {
+                return Arc::clone(found);
+            }
+        }
+        // Where two give a node a label, the first one's stands.
+        let mut given: Vec<Option<Arc<str>>> = vec![None; shown.len()];
+        for labeller in &self.labellers {
+            for (slot, label) in given.iter_mut().zip(labeller(shown)) {
+                if slot.is_none() {
+                    *slot = label;
+                }
+            }
+        }
+        shown.iter().zip(given).filter_map(|(child, label)| Some((child.id(), label?))).collect()
+    }
+
+    /// The labels of everything under a node, in the order they are found. A node that holds
+    /// blocks or cells and is the same as one gone through before has the labels found then.
+    fn labels_under(
+        &self,
+        node: &Arc<Node>,
+        kept: &LabelsKept,
+        used: &mut LabelsKept,
+    ) -> Arc<[(NodeId, Arc<str>)]> {
+        let key = Arc::as_ptr(node) as usize;
+        if let Some((same, found)) = kept.parts.get(&key).filter(|(same, _)| Arc::ptr_eq(same, node)) {
+            used.parts.insert(key, (Arc::clone(same), Arc::clone(found)));
+            // What it gave its own blocks is kept with it, for when something under it changes.
+            if let Some(own) = kept.own.get(&node.id()) {
+                used.own.insert(node.id(), own.clone());
+            }
+            return Arc::clone(found);
+        }
+        let mut found: Vec<(NodeId, Arc<str>)> = Vec::new();
+        let inner: Vec<Arc<Node>> = match node.body() {
+            Body::Leaf | Body::Inline(_) => return Arc::from(found),
+            Body::Blocks(children) => {
+                let shown: Vec<Arc<Node>> = children
+                    .iter()
+                    .map(|child| Arc::clone(child.node()))
+                    .filter(|child| child.is_live())
+                    .collect();
+                let own = self.own_labels(node, &shown, kept);
+                found.extend(own.iter().cloned());
+                used.own.insert(node.id(), (Arc::clone(node), own));
+                shown
+            }
+            Body::Grid(grid) => {
+                let mut cells = Vec::new();
+                for row in grid.rows().filter(|row| row.is_live()) {
+                    for col in grid.cols().filter(|col| col.is_live()) {
+                        cells.extend(grid.cell(row.id(), col.id()).map(Arc::clone));
+                    }
+                }
+                cells
+            }
+        };
+        // Text holds nothing that is labelled: only what holds blocks or cells is gone into.
+        for child in inner.iter().filter(|child| !matches!(child.body(), Body::Leaf | Body::Inline(_))) {
+            found.extend(self.labels_under(child, kept, used).iter().cloned());
+        }
+        let found: Arc<[(NodeId, Arc<str>)]> = Arc::from(found);
+        used.parts.insert(key, (Arc::clone(node), Arc::clone(&found)));
+        found
+    }
+
     pub fn labels(&self, doc: &Document) -> Labels {
         let mut labels = Labels::new();
         if self.labellers.is_empty() {
@@ -417,6 +542,8 @@ pub struct Stats {
     pub fragmented: u64,
     /// Times a node was placed whole from what was kept.
     pub reused: u64,
+    /// Times what stands outside the flow on a page — its head, its foot — was set.
+    pub stood: u64,
 }
 
 /// Handed to a layout while it works.

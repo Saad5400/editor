@@ -368,6 +368,7 @@ fn since(before: Stats, after: Stats) -> Stats {
         prepared: after.prepared - before.prepared,
         fragmented: after.fragmented - before.fragmented,
         reused: after.reused - before.reused,
+        stood: after.stood - before.stood,
     }
 }
 

@@ -4078,6 +4078,127 @@ fn what_is_picked_goes_wherever_it_reaches_and_whole_blocks_between_go_with_it()
 }
 
 #[test]
+fn labels_kept_from_one_version_to_the_next_are_the_labels_found_afresh() {
+    let mut world = World::new(sheet(400, 300));
+    world.write(&["one", "two", "three", "four", "five", "six"]);
+    let same = |world: &mut World, what: &str| {
+        world.settle();
+        let afresh = world.registry.layouts().labels(world.doc());
+        assert_eq!(*world.pages.labels(), afresh, "{what}");
+        afresh.len()
+    };
+    same(&mut world, "at first");
+    // Lists, numbered titles, a clause, and a table whose cells hold a list of their own.
+    for block in [1, 2] {
+        world.list(block, list::DECIMAL);
+    }
+    world.caret(0, 0);
+    world.run(heading::SET_HEADING, &Args::new().with("level", int(1)));
+    world.run(heading::SET_NUMBERED, &Args::new().with("value", AttrValue::Bool(true)));
+    world.clause(4, 0, "c1");
+    let labelled = same(&mut world, "lists, a title and a clause");
+    assert!(labelled >= 4);
+    world.table(3, 2, 2);
+    let cell = world.head().0;
+    world.list(cell, list::BULLET);
+    world.list(cell + 1, list::DECIMAL);
+    assert!(same(&mut world, "a list in a table") > labelled);
+    // Changes inside the table, beside it, before it and after it; taken back and done again.
+    world.caret(cell + 1, 0);
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    same(&mut world, "an item more in a cell");
+    world.caret(1, 0);
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    same(&mut world, "an item more before the table");
+    world.run(table::ADD_ROW, &Args::new());
+    world.caret(cell, 0);
+    world.run(table::ADD_ROW, &Args::new());
+    same(&mut world, "a row more");
+    let last = world.texts().len() - 1;
+    world.list(last, list::DECIMAL);
+    same(&mut world, "a list after the table");
+    world.caret(cell, 0);
+    world.run(table::DELETE_TABLE, &Args::new());
+    same(&mut world, "the table gone");
+    for _ in 0..4 {
+        world.editor.undo().unwrap();
+        same(&mut world, "a step back");
+    }
+    for _ in 0..4 {
+        world.editor.redo().unwrap();
+        same(&mut world, "a step forward");
+    }
+    // The last block, an item of a list, joined to the one before it: one block fewer, the others
+    // as they were — the item that went has no label left.
+    let last = world.texts().len() - 1;
+    world.caret(last, 0);
+    world.type_text("end");
+    world.caret(last, 0);
+    world.run(editing::DELETE_BACKWARD, &Args::new());
+    world.run(editing::DELETE_BACKWARD, &Args::new());
+    assert_eq!(world.texts().len(), last);
+    same(&mut world, "the last item joined to the block before it");
+    // A block two plugins label — a note's paragraph made an item of a list — has the label of
+    // the one that comes first, kept or found afresh.
+    world.caret(0, 1);
+    world.run(ed_product_clm::note::INSERT_NOTE, &Args::new().with("text", word("noted")));
+    let note = world.texts().len() - 1;
+    world.list(note, list::DECIMAL);
+    same(&mut world, "a note's paragraph in a list");
+    world.caret(1, 0);
+    world.type_text("x");
+    same(&mut world, "and a letter typed elsewhere");
+}
+
+#[test]
+fn a_letter_typed_sets_the_heads_of_the_pages_it_changed_and_no_others() {
+    let mut world = World::new(sheet(260, 20 + 6 * 16));
+    let texts: Vec<String> = (0..60).map(|at| format!("{at} {LATIN}")).collect();
+    let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+    world.write(&refs);
+    // A block at the head of every page that names the page's number and how many there are.
+    world.caret(0, 0);
+    world.run(document::ADD_PAGE_HEAD, &Args::new().with("text", word("page {page} of {pages}")));
+    let pages = world.settle().len();
+    assert!(pages > 30);
+    let head = |world: &World, page: usize| -> String {
+        let shown = world.pages.show(page).unwrap();
+        lettered(&shown)
+            .into_iter()
+            .map(|run| run.3)
+            .find(|text| text.starts_with("page "))
+            .unwrap_or_default()
+    };
+    assert_eq!(head(&world, 4), format!("page 5 of {pages}"));
+    // A letter in the middle that moves no line: one page is made again, and only the heads that
+    // had to be are set again — not every page's.
+    let middle = world.texts().len() / 2;
+    world.caret(middle, 3);
+    let before = world.pages.stats();
+    world.type_text("x");
+    assert_eq!(world.settle().len(), pages);
+    let after = world.pages.stats();
+    let (made, set) = (after.pages - before.pages, after.stood - before.stood);
+    assert!(made <= 4, "pages made again: {made}");
+    assert!(set <= made * 2, "heads set again: {set} for {made} pages made again");
+    assert_eq!(head(&world, pages - 1), format!("page {pages} of {pages}"));
+    // A change that makes more pages names the new number on every page, the first too.
+    world.caret(middle, 0);
+    for _ in 0..12 {
+        world.run(editing::SPLIT_BLOCK, &Args::new());
+    }
+    let more = world.settle().len();
+    assert!(more > pages);
+    assert_eq!(head(&world, 0), format!("page 1 of {more}"));
+    assert_eq!(head(&world, more - 1), format!("page {more} of {more}"));
+    // What the head itself says, changed, is on every page at once.
+    world.run(document::SET_PAGE_HEAD, &Args::new().with("skip-first", AttrValue::Bool(true)));
+    world.settle();
+    assert_eq!(head(&world, 0), "");
+    assert_eq!(head(&world, 1), format!("page 2 of {more}"));
+}
+
+#[test]
 fn every_page_has_its_line_at_the_head_and_the_foot_with_its_number() {
     let mut world = World::new(sheet(260, 20 + 4 * 16));
     world.write(&[LATIN, LATIN, LATIN]);
@@ -7515,6 +7636,26 @@ fn notes_brought_with_what_is_pasted_are_notes_with_their_words() {
     world.run(paste::PASTE, &content);
     assert_eq!(world.texts()[world.texts().len() - 2..], ["first note", "second & last"]);
     world.doc().check().unwrap();
+}
+
+#[test]
+fn a_letter_typed_in_a_long_document_makes_one_page_again() {
+    let mut world = World::new(sheet(400, 300));
+    let texts: Vec<String> = (0..400).map(|at| format!("{at} {LATIN}")).collect();
+    let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+    world.write(&refs);
+    for block in (0..400).rev().step_by(40) {
+        world.table(block, 2, 2);
+    }
+    let pages = world.settle().len();
+    assert!(pages > 40);
+    let before = world.pages.stats();
+    let middle = world.texts().len() / 2;
+    world.caret(middle, 3);
+    world.type_text("x");
+    assert_eq!(world.settle().len(), pages);
+    let after = world.pages.stats();
+    assert!(after.pages - before.pages <= 2, "pages made again: {}", after.pages - before.pages);
 }
 
 #[test]
