@@ -23,7 +23,6 @@ MUTANTS = [
  ('with an id every open one is answered', P, '            vec![id]\n', '            tx.doc().suggestions().map(|(id, _)| id).collect()\n'),
  ("a name that is no suggestion's answers nothing, quietly", P, '            if tx.doc().suggestion(id).is_none() {\n                return Err(bad());\n            }\n', ''),
  ('a name that cannot be read answers every open one', P, 'let id = named(name).ok_or_else(bad)?;', 'let Some(id) = named(name) else { return resolve(tx, &Args::new(), accept) };'),
- ('a closed suggestion is answered again', P, '        if open(tx.doc(), id) {\n            let op = tx.fresh(1)?;', '        if true {\n            let op = tx.fresh(1)?;'),
  ('suggesting asked for, the user writes as before', W, '                self.suggests = on;', '                self.suggests = false;'),
  ('the name given is not kept', W, 'self.suggests_as = (on && !who.is_empty()).then(|| AttrValue::Str(Arc::from(who)));', 'self.suggests_as = None;'),
  ('suggesting turned off, the user still suggests', W, '                if !on {\n                    self.view.edit(Editor::stop_suggesting);\n                }\n', ''),

@@ -1639,6 +1639,11 @@ fn what_is_suggested_is_seen_told_and_accepted_or_rejected() {
     let refused = send(&mut ann, Request::default().press(DOC_END, false).typed("!"));
     assert!(matches!(refused.results.as_slice(), [_, Err(reason)] if reason.contains("Denied")));
     send(&mut ann, suggesting(true, "Ann"));
+    // A command that changes nothing leaves a suggestion with nothing in it: none is told.
+    let nothing =
+        send(&mut ann, Request::default().press(DOC_START, false).run(editing::DELETE_BACKWARD, &[]));
+    assert_eq!(nothing.results.last(), Some(&Ok(0)));
+    assert_eq!(ask(&ann, suggest::SUGGESTIONS, &[]), Some(vec![]));
     let wrote = send(&mut ann, Request::default().press(DOC_END, false).typed(" and tomorrow"));
     assert_eq!(wrote.results.last(), Some(&Ok(2)), "{:?}", wrote.results);
     assert_eq!(texts(&ann), ["The price is high today and tomorrow"]);
@@ -1720,17 +1725,21 @@ fn what_is_suggested_is_seen_told_and_accepted_or_rejected() {
     assert_eq!(send(&mut owner, Request::default().run(suggest::ACCEPT, &[])).results, [Ok(2)]);
     assert_eq!(ask(&owner, suggest::SUGGESTIONS, &[]), Some(vec![]));
     assert_eq!(texts(&owner), ["The price is today and tomorrow"]);
+    assert_eq!(colours(&owner), [] as [u32; 0], "what was accepted is text like any other");
     // Suggesting turned off, an editor writes as before; while it is on, their writing is suggested too.
     let mut editor = open_as("editor", 11, &owner.snapshot());
     send(&mut editor, suggesting(true, ""));
+    // What one suggestion wrote in two looks is told as one text.
     send(&mut editor, Request::default().press(DOC_END, false).typed("?"));
+    send(&mut editor, Request::default().run(marks::TOGGLE_BOLD, &[]).typed("!"));
     let theirs = ask(&editor, suggest::SUGGESTIONS, &[]).unwrap();
     assert_eq!(
         (theirs.len(), said(&theirs[0], "inserted"), said(&theirs[0], "who")),
-        (1, "?".to_owned(), String::new())
+        (1, "?!".to_owned(), String::new())
     );
     send(&mut editor, suggesting(false, ""));
     send(&mut editor, Request::default().typed("."));
-    assert_eq!(ask(&editor, suggest::SUGGESTIONS, &[]).unwrap().len(), 1);
-    assert_eq!(texts(&editor), ["The price is today and tomorrow?."]);
+    let theirs = ask(&editor, suggest::SUGGESTIONS, &[]).unwrap();
+    assert_eq!((theirs.len(), said(&theirs[0], "inserted")), (1, "?!".to_owned()), "the full stop is none");
+    assert_eq!(texts(&editor), ["The price is today and tomorrow?!."]);
 }

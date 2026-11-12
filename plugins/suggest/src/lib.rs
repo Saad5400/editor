@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use ed_api::base::{ActorId, ElemId, IdRange, IdRangeSet};
 use ed_api::model::{
-    Anchor, AttrValue, Did, Document, NodeId, Op, Proposed, Side, Status, Suggestion, SuggestionId,
+    Anchor, AttrValue, Did, Document, NodeId, Op, Outcome, Proposed, Side, Status, Suggestion, SuggestionId,
 };
 use ed_api::{Applied, Args, CommandError, Name, Plugin, RegisterError, Registrar, Told, Tx};
 
@@ -103,9 +103,6 @@ fn told(doc: &Document, args: &Args) -> Vec<Told> {
 /// Accept or reject the suggestion a command names, or every open one where it names none.
 fn resolve(tx: &mut Tx<'_>, args: &Args, accept: bool) -> Result<Applied, CommandError> {
     let bad = || CommandError::BadArg(Arc::from("id"));
-    let open = |doc: &Document, id: SuggestionId| {
-        doc.suggestion(id).is_some_and(|suggestion| suggestion.status == Status::Open)
-    };
     let ids: Vec<SuggestionId> = match args.get("id") {
         None | Some(AttrValue::Null) => tx
             .doc()
@@ -122,13 +119,11 @@ fn resolve(tx: &mut Tx<'_>, args: &Args, accept: bool) -> Result<Applied, Comman
         }
         Some(_) => return Err(bad()),
     };
+    // One that is closed already is left as it was answered: the first answer stands.
     let mut done = false;
     for id in ids {
-        if open(tx.doc(), id) {
-            let op = tx.fresh(1)?;
-            tx.push(Op::Resolve { op, id, accept })?;
-            done = true;
-        }
+        let op = tx.fresh(1)?;
+        done |= tx.push(Op::Resolve { op, id, accept })? == Outcome::Applied;
     }
     Ok(if done { Applied::Yes } else { Applied::NotApplicable })
 }
