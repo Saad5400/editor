@@ -1618,6 +1618,36 @@ fn how_the_document_differs_from_an_earlier_version_is_shown_and_told_and_it_goe
     assert!(matches!(reply(&session.dispatch(&junk)).results.as_slice(), [Err(_)]));
 }
 
+#[test]
+fn where_a_suggestion_would_join_two_blocks_a_stroke_stands() {
+    use ed_product_clm::suggest;
+    let may = ed_product_clm::seated("owner");
+    let mut owner = Session::open_as(&plugins(), may, 7, 1, 0, &blank().unwrap().snapshot()).unwrap();
+    assert!(owner.add_font("crimson", false, false, font("CrimsonText-Regular.ttf")));
+    owner.fall_back_to("crimson");
+    send(&mut owner, Request::default().typed("one").run(editing::SPLIT_BLOCK, &[]).typed("two"));
+    send(&mut owner, suggesting(true, "Ann").layout(2));
+    let strokes = |session: &Session| -> Fills {
+        let (behind, front) = marks(session);
+        behind.into_iter().chain(front).filter(|(color, _)| color.0 == suggest::JOINS).collect()
+    };
+    assert_eq!(strokes(&owner), vec![]);
+    // Backspace at the start of the second block: nothing is joined yet, the join is proposed.
+    let mut back = Request::default().press(DOC_END, false);
+    for _ in 0..3 {
+        back = back.press(LEFT, false);
+    }
+    send(&mut owner, back.run(editing::DELETE_BACKWARD, &[]));
+    assert_eq!(texts(&owner), ["one", "two"]);
+    let told = ask_all(&owner, suggest::SUGGESTIONS, &[]).unwrap();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains(&("joins".to_owned(), "1".to_owned())), "{told:?}");
+    assert_eq!(strokes(&owner).len(), 1, "{:?}", marks(&owner));
+    // Rejected, the stroke is gone.
+    send(&mut owner, Request::default().run(suggest::REJECT, &[]));
+    assert_eq!(strokes(&owner), vec![]);
+}
+
 /// Turn suggesting on under a name, or off.
 fn suggesting(on: bool, who: &str) -> Request {
     Request::default().word(14).word(u32::from(on)).bytes(who.as_bytes())
