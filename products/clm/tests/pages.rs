@@ -7389,7 +7389,7 @@ fn a_party_s_fields_are_settled_once_it_has_signed() {
         let found = fields.iter().find(|told| told.said.get("id") == Some(&word(id))).unwrap();
         found.said.get(key).cloned()
     };
-    assert_eq!(told(&world, "sign", "settled"), Some(AttrValue::Bool(false)));
+    assert_eq!(told(&world, "sign", "settled"), None, "only a settled field says so");
     // The buyer has signed: its filled fields are settled; the seller's, and one it left empty, not.
     world.run(field::SETTLE_FIELDS, &Args::new().with("party", word("buyer")));
     let settled = |world: &World| -> Vec<bool> {

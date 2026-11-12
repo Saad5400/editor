@@ -303,10 +303,13 @@ fn told(doc: &Document, args: &Args) -> Vec<Told> {
             }
             let mut field = Args::new()
                 .with("id", AttrValue::Str(Arc::clone(id)))
-                .with("settled", AttrValue::Bool(settled(props)))
                 .with("required", AttrValue::Bool(must))
                 .with("filled", AttrValue::Bool(filled))
                 .with("floats", AttrValue::Bool(far(props, X).zip(far(props, Y)).is_some()));
+            // Only a settled field says so.
+            if settled(props) {
+                field = field.with("settled", AttrValue::Bool(true));
+            }
             // Where a field that floats is said to stand from its block's corner: what a command that
             // moves it sets.
             if let Some((across, down)) = far(props, X).zip(far(props, Y)) {
