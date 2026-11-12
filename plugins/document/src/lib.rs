@@ -155,6 +155,37 @@ fn story_of(doc: &ed_api::model::Document, head: bool, first: bool) -> Option<Ar
         .cloned()
 }
 
+/// A question: the blocks at the head and the foot of pages — for each there is, `where` it
+/// stands (`head`, `foot`), whether it is the first page's own (`first`), whether the first page
+/// leaves it out (`skip-first`), and its `text`, a block a line. Each record is about the holder
+/// of those blocks.
+pub const ENDS: &str = "ends";
+
+fn told(doc: &ed_api::model::Document, _: &Args) -> Vec<ed_api::Told> {
+    let mut found = Vec::new();
+    for (head, first) in [(true, false), (true, true), (false, false), (false, true)] {
+        let Some(story) = story_of(doc, head, first) else { continue };
+        let Body::Blocks(children) = story.body() else { continue };
+        let lines: Vec<String> = children
+            .iter()
+            .map(ed_api::model::Child::node)
+            .filter(|child| child.is_live())
+            .filter_map(|child| doc.text(child.id()))
+            .collect();
+        let mut said = Args::new()
+            .with("where", AttrValue::Str(Arc::from(if head { "head" } else { "foot" })))
+            .with("text", AttrValue::Str(Arc::from(lines.join("\n"))));
+        if first {
+            said = said.with("first", AttrValue::Bool(true));
+        }
+        if story.attr(attr_key(&Name::new(STORY_SKIP_FIRST))) == Some(&AttrValue::Bool(true)) {
+            said = said.with("skip-first", AttrValue::Bool(true));
+        }
+        found.push(ed_api::Told { said, at: None, of: Some(story.id()) });
+    }
+    found
+}
+
 /// Whether a command is about the blocks of the first page only.
 fn first(args: &Args) -> Result<bool, CommandError> {
     match args.get("first") {
@@ -473,6 +504,7 @@ impl Plugin for Document {
         }
         r.attr(AttrSpec { name: Name::new(PAGE_DIRECTION), value: ValueType::Str, on: on() })?;
         r.sheet(|doc, otherwise| sheet(doc.root(), otherwise));
+        r.answer(&Name::new(ENDS), told)?;
         for name in [HEADER, FOOTER, HEADER_ALIGN, FOOTER_ALIGN] {
             r.attr(AttrSpec { name: Name::new(name), value: ValueType::Str, on: on() })?;
         }

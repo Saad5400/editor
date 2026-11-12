@@ -9,7 +9,7 @@ This page is written by `cargo run -q -p ed-product-clm --example commands`.
 | --- | --- | --- |
 | `clause` | `insert-clause`, `remove-clause`, `set-clause`, `set-clause-wording`, `unwrap-clause` | `clauses` |
 | `comment` | `add-comment`, `edit-comment`, `remove-comment`, `reopen-comment`, `reply-comment`, `settle-comment` | `comments` |
-| `document` | `add-page-foot`, `add-page-head`, `remove-page-foot`, `remove-page-head`, `set-footer`, `set-header`, `set-page`, `set-page-foot`, `set-page-head` |  |
+| `document` | `add-page-foot`, `add-page-head`, `remove-page-foot`, `remove-page-head`, `set-footer`, `set-header`, `set-page`, `set-page-foot`, `set-page-head` | `ends` |
 | `editing` | `back-tab`, `delete-backward`, `delete-forward`, `insert-line-break`, `insert-text`, `split-block`, `tab` |  |
 | `field` | `insert-field`, `remove-field`, `set-field`, `settle-fields` | `fields` |
 | `heading` | `set-heading`, `set-heading-numbered` |  |
