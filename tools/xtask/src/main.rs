@@ -240,9 +240,9 @@ fn web_test() -> Result<(), String> {
     run("uv", &["run", "--with", PLAYWRIGHT, "python3", "tools/web/test.py"])
 }
 
-/// The same checks in WebKit, the engine Safari is built on, as far as they can be driven there:
-/// composing and fingers are driven through Chromium's own tools and are left out. Needs
-/// Playwright's WebKit (`uv run --with playwright==… playwright install webkit`).
+/// The same checks in the engine Safari is built on, as far as they can be driven there: composing
+/// and fingers are driven through Chromium's own tools and are left out. Needs that engine as
+/// Playwright brings it (`uv run --with playwright==… playwright install webkit`).
 fn webkit_test() -> Result<(), String> {
     run("uv", &["run", "--with", PLAYWRIGHT, "python3", "tools/web/test.py", "webkit"])
 }
