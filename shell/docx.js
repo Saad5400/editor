@@ -82,7 +82,7 @@ const on = (element) => element !== null && !['0', 'false', 'off', 'none'].inclu
 /** The kind of list a way of numbering makes. */
 function listed(format) {
     return (
-        { bullet: 'bullet', decimal: 'decimal', lowerLetter: 'alpha', upperLetter: 'alpha', lowerRoman: 'roman', upperRoman: 'roman', arabicAbjad: 'abjad', arabicAlpha: 'abjad', hindiNumbers: 'arabic-indic' }[format] ?? 'decimal'
+        { levelled: 'legal', bullet: 'bullet', decimal: 'decimal', lowerLetter: 'alpha', upperLetter: 'alpha', lowerRoman: 'roman', upperRoman: 'roman', arabicAbjad: 'abjad', arabicAlpha: 'abjad', hindiNumbers: 'arabic-indic' }[format] ?? 'decimal'
     );
 }
 
@@ -111,7 +111,10 @@ async function setting(found) {
     const numbering = await xml(found, 'word/numbering.xml');
     const shapes = new Map();
     for (const shape of children(numbering?.documentElement, 'abstractNum')) {
-        const formats = new Map(children(shape, 'lvl').map((level) => [value(level, 'ilvl'), value(child(level, 'numFmt'))]));
+        // A level whose number is written with the numbers of the levels above it — `1.2.3` — counts
+        // as such, whatever its own number is written in.
+        const levelled = (level) => ((value(child(level, 'lvlText')) ?? '').match(/%\d/g) ?? []).length > 1;
+        const formats = new Map(children(shape, 'lvl').map((level) => [value(level, 'ilvl'), levelled(level) ? 'levelled' : value(child(level, 'numFmt'))]));
         shapes.set(value(shape, 'abstractNumId'), formats);
     }
     for (const list of children(numbering?.documentElement, 'num')) {
