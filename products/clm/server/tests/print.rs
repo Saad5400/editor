@@ -222,8 +222,23 @@ fn what_the_application_is_told_is_sealed_and_told_again_when_it_is_not_taken() 
     let heard = ed_clm_server::notifier_sealed(&address, gathered, Some(secret.clone())).unwrap();
     heard("deal", 7);
     // The whole of one message as it arrives, answered with a status.
+    // A message that never comes fails the test instead of holding it for ever.
+    listener.set_nonblocking(true).unwrap();
     let take = |status: &str| {
-        let (mut stream, _) = listener.accept().unwrap();
+        // Five seconds, in waits of five milliseconds.
+        let mut waits = 0;
+        let mut stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(_) if waits < 1000 => {
+                    waits += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                Err(error) => panic!("no message came: {error}"),
+            }
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
         let mut seen = Vec::new();
         let mut chunk = [0_u8; 1024];
         while !String::from_utf8_lossy(&seen).contains("]}") {
