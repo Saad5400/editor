@@ -5793,6 +5793,56 @@ fn shades(list: &List, color: Color) -> Vec<ed_display::Rect> {
 }
 
 #[test]
+fn text_is_given_all_its_looks_at_once_and_made_plain_again() {
+    let mut world = World::new(sheet(400, 2000));
+    world.write(&["plain bold link"]);
+    let said = |world: &World, at: u64, name: &str| -> Option<AttrValue> {
+        let doc = world.doc();
+        let ids = doc.ids_between(world.block(0), at, at + 1).unwrap();
+        let props = doc.char_props(ids.iter().next().unwrap());
+        props[0].1.get(marks::key(name)).cloned()
+    };
+    world.pick(0, 6, 10);
+    world.run(marks::TOGGLE_BOLD, &Args::new());
+    world.run(marks::SET_COLOR, &Args::new().with("value", int(0xFF00_00FF)));
+    world.pick(0, 11, 15);
+    world.run(marks::SET_LINK, &Args::new().with("value", word("https://example.com/")));
+    world.run(marks::TOGGLE_ITALIC, &Args::new());
+    // The looks of other text, all of them: what is named is so, what is not named goes.
+    let looks = Args::new().with("italic", AttrValue::Bool(true)).with("size", int(i64::from(pt(20).0)));
+    world.pick(0, 0, 10);
+    world.run(marks::SET_LOOKS, &looks);
+    for at in [0, 7] {
+        assert_eq!(said(&world, at, marks::ITALIC), Some(AttrValue::Bool(true)));
+        assert_eq!(said(&world, at, marks::SIZE), Some(int(i64::from(pt(20).0))));
+        assert_eq!((said(&world, at, marks::BOLD), said(&world, at, marks::COLOR)), (None, None));
+    }
+    // Plain again: nothing named. Where the text leads stays.
+    world.pick(0, 0, 15);
+    world.run(marks::SET_LOOKS, &Args::new());
+    for at in [0, 7, 12] {
+        for name in marks::LOOKS {
+            assert_eq!(said(&world, at, name), None, "{name} at {at}");
+        }
+    }
+    assert_eq!(said(&world, 12, marks::LINK), Some(word("https://example.com/")));
+    // A look that makes no sense is refused, and nothing changes.
+    let wrong = Args::new().with("bold", AttrValue::Bool(true)).with("size", word("large"));
+    assert_eq!(world.try_run(marks::SET_LOOKS, &wrong), Err(CommandError::BadArg(Arc::from("size"))));
+    assert_eq!(said(&world, 0, marks::BOLD), None);
+    // With nothing picked the text typed next looks so, and only so.
+    world.caret(0, 5);
+    world.run(marks::TOGGLE_BOLD, &Args::new());
+    world.run(marks::SET_LOOKS, &Args::new().with("underline", AttrValue::Bool(true)));
+    world.type_text("x");
+    assert_eq!(
+        (said(&world, 5, marks::UNDERLINE), said(&world, 5, marks::BOLD)),
+        (Some(AttrValue::Bool(true)), None)
+    );
+    world.doc().check().unwrap();
+}
+
+#[test]
 fn the_first_row_and_the_first_column_of_a_table_are_made_cells_of_titles_and_plain_again() {
     let mut world = World::new(sheet(260, 2000));
     world.write(&["before"]);

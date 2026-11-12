@@ -45,6 +45,14 @@ pub const SET_SIZE: &str = "set-size";
 pub const SET_COLOR: &str = "set-color";
 pub const SET_HIGHLIGHT: &str = "set-highlight";
 pub const SET_LINK: &str = "set-link";
+/// Give the picked text exactly these looks: each look named — `bold`, `italic`, `underline`,
+/// `strike`, `code`, `raise`, `font`, `size`, `color`, `highlight` — takes the value said, and
+/// each that is not named is taken off; with none named the text is plain again. Where the text
+/// leads stays. With nothing picked, the text typed next looks so. What clears the looks of
+/// text, and what gives text the looks of other text.
+pub const SET_LOOKS: &str = "set-looks";
+/// The looks `SET_LOOKS` says: all of this plugin's but where text leads.
+pub const LOOKS: [&str; 10] = [BOLD, ITALIC, UNDERLINE, STRIKE, CODE, RAISE, FONT, SIZE, COLOR, HIGHLIGHT];
 
 /// The family code is set in where the page has it, and the colour behind it; a font or a colour
 /// behind that the text says for itself has the last word.
@@ -258,6 +266,30 @@ fn give(
     Ok(Applied::Yes)
 }
 
+fn set_looks(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let mut looks = Vec::new();
+    for name in LOOKS {
+        let value = match args.get(name) {
+            None | Some(AttrValue::Null | AttrValue::Bool(false)) => None,
+            Some(value) if admits(name, value) => Some(value.clone()),
+            Some(_) => return Err(CommandError::BadArg(Arc::from(name))),
+        };
+        looks.push((key(name), value));
+    }
+    let spans = picked(tx);
+    if spans.is_empty() {
+        if tx.typing().is_none() {
+            return Ok(Applied::NotApplicable);
+        }
+        tx.carry(looks);
+        return Ok(Applied::Yes);
+    }
+    for (node, from, to) in spans {
+        tx.set_props(node, from, to, looks.clone())?;
+    }
+    Ok(Applied::Yes)
+}
+
 /// The signs that, typed around words, say a look: `**bold**`, `~~struck~~`, `` `code` ``,
 /// `*italic*`.
 const SIGNS: [(&str, &str); 4] = [("**", BOLD), ("~~", STRIKE), ("`", CODE), ("*", ITALIC)];
@@ -394,6 +426,7 @@ impl Plugin for Marks {
         r.before(&Name::new("insert-text"), signed);
         r.command(&Name::new(SET_HIGHLIGHT), |tx, args| give(tx, args, HIGHLIGHT, is_color))?;
         r.command(&Name::new(SET_LINK), |tx, args| give(tx, args, LINK, is_address))?;
+        r.command(&Name::new(SET_LOOKS), set_looks)?;
         // Where text leads, for a file that keeps its links.
         r.leads(|props| match props.get(key(LINK)).filter(|address| is_address(address)) {
             Some(AttrValue::Str(address)) => Some(Arc::clone(address)),
