@@ -23,8 +23,9 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 - Titles: numbers in other shapes than `1.1.` (titles that say so are numbered by their levels;
   `ask('titles')` tells the outline for a panel beside the pages).
 - Text: lengthened joins (kashida) in justified Arabic, tab stops, hyphenation.
-- Versions: what was taken out drawn struck through where it was (two earlier versions are
-  compared on a page of their own: `mount` with `snapshot` and `seat: 'reader'`, then `compare`).
+- Versions: rows and columns of a table that were taken out put back struck (a version is read
+  against an earlier one on a page of its own — `mount` with `snapshot` and `against` — with the
+  text and the blocks that went struck through where they were).
 - Heads and feet: other words on even pages; sections with their own sheets (the first page
   has a head and a foot of its own where the document gives it one, or none: `first`,
   `skip-first`).
@@ -73,7 +74,7 @@ version shown on the pages, the Word file, handles for a finger — are built (A
   reading layout, a tap and typing in WebKit set up as an iPhone).
 - Composing with a real Japanese, Chinese or telephone keyboard.
 - The contracts of production (244 local ones come over whole).
-- Firefox, and Safari itself on a telephone (`cargo xtask webkit-test` runs 139 of the browser's
+- Firefox, and Safari itself on a telephone (`cargo xtask webkit-test` runs 143 of the browser's
   checks in WebKit, the engine Safari is built on; composing and fingers that hold and draw are
   driven only in Chromium).
 - The Word file opened in Word itself (LibreOffice opens and prints it).

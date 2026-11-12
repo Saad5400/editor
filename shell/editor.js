@@ -520,6 +520,15 @@ export class EditorView {
     }
 
     /**
+     * How the document differs from the earlier version the page was opened against (`mount` with
+     * `against`), as `compare` tells it: what was taken out is told where it stands struck through.
+     * Nothing for a page opened on one document alone.
+     */
+    differences() {
+        return answers(this.engine.differences());
+    }
+
+    /**
      * From now on what the user writes is a suggestion, under the name given: it is in the text, in
      * green, and what it would take out stays, in red, until someone who may accepts or rejects it
      * (`run('accept-suggestion', { id })`, `run('reject-suggestion', { id })`; with no id, all of

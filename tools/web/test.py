@@ -1166,6 +1166,41 @@ def main():
         }""")
         wrote = [found for found in (versions['differs'] or []) if found.get('what') == 'inserted']
         check('a saved version is shown to be read, and how it differs from an earlier one', versions['read'] == ['The price is fixed. It is paid monthly.'] and versions['refused'] and versions['still'] == versions['read'] and len(wrote) == 1 and wrote[0].get('text') == ' It is paid monthly.', versions)
+        # A version read against an earlier one: what was taken out since stands in the text again,
+        # with a red line through it, and is told where it stands; the page is not written in.
+        against = page.evaluate("""async () => {
+            const { mount } = await import('/shell/mount.js');
+            const fonts = [{ family: 'amiri', url: '/fixtures/fonts/Amiri-Regular.ttf' }, { family: 'crimson', url: '/fixtures/fonts/CrimsonText-Regular.ttf' }];
+            const start = async (options) => {
+                const host = document.createElement('div');
+                host.style.cssText = 'position:fixed;left:0;top:0;width:900px;height:700px;overflow:auto;opacity:0.01';
+                document.body.append(host);
+                return { host, view: (await mount(host, { fonts, ...options })).view };
+            };
+            const first = (await start({})).view;
+            first.run('insert-text', { text: 'The price is fixed and final.' });
+            const older = first.engine.snapshot();
+            for (let times = 0; times < 11; times += 1) {
+                first.run('delete-backward');
+            }
+            first.run('insert-text', { text: '.' });
+            const newer = first.engine.snapshot();
+            const { host, view } = await start({ snapshot: newer, against: older });
+            await new Promise((done) => setTimeout(done, 200));
+            const texts = (shown) => shown.ask('blocks').map((block) => block.text);
+            const refused = view.run('insert-text', { text: 'no' });
+            // Red on the page's own canvases: the line through what went.
+            let red = 0;
+            for (const canvas of host.querySelectorAll('canvas')) {
+                const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+                for (let at = 0; at < data.length; at += 4) {
+                    if (data[at] > 200 && data[at + 1] < 90 && data[at + 2] < 90 && data[at + 3] > 200) red += 1;
+                }
+            }
+            return { now: texts(first), read: texts(view), refused: Boolean(refused.refused) || !refused.changed, differs: view.differences(), alone: first.differences(), red };
+        }""")
+        went = [found for found in against['differs'] if found.get('what') == 'deleted']
+        check('a version read against an earlier one shows what was taken out struck where it was', against['now'] == ['The price is fixed.'] and against['read'] == ['The price is fixed. and final.'] and against['refused'] and len(went) == 1 and went[0].get('text') == ' and final.' and went[0].get('x', 0) > 0 and against['alone'] == [] and against['red'] > 20, against)
         # A row of cells copied and pasted in the row under it: its cells are written into those
         # cells, and no table is made.
         page.keyboard.press('Control+End')

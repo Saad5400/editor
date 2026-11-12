@@ -92,7 +92,7 @@ const { view, link, seat } = await mount(hostElement, {
 | notes, search results, an assistant's findings [0027] | `view.mark(group, [{ ref, from, to, color }])` |
 | a strip of pages | `view.thumbnail(page, canvas, width)`, `view.revealPage(page)`, `view.state.pages` |
 | size | `view.setZoom(zoom)` |
-| versions [0034] | `link.versions()`, `link.saveVersion(name)`, `link.version(seq)` → a snapshot; `view.compare(snapshot)` shows and tells what differs, `view.compare(null)` ends it, `view.restoreTo(snapshot)` goes back |
+| versions [0034] | `link.versions()`, `link.saveVersion(name)`, `link.version(seq)` → a snapshot; `view.compare(snapshot)` shows and tells what differs, `view.compare(null)` ends it, `view.restoreTo(snapshot)` goes back; `mount(host, { snapshot, against })` is a page that reads one version against an earlier one, what went struck through, and `view.differences()` tells it |
 | the connection [0024] | `link.onState = (state) => …` (`live`, `away`, `refused`), `link.close()` |
 
 `seat` is the seat the server gave: show a reader no toolbar, a party only its fields.

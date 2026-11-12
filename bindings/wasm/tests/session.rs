@@ -1773,6 +1773,94 @@ fn the_head_of_the_pages_is_written_in_where_it_stands() {
 }
 
 #[test]
+fn a_version_read_against_an_earlier_one_shows_what_was_taken_out_struck_where_it_was() {
+    let mut session = open(7);
+    let split = |request: Request| request.run(editing::SPLIT_BLOCK, &[]);
+    let bold = |request: Request| request.run(marks::TOGGLE_BOLD, &[]);
+    let first = bold(bold(Request::default().typed("one ")).typed("two")).typed(" three");
+    let second = bold(bold(split(first).typed("gone ")).typed("whole"));
+    let second = second.run(heading::SET_HEADING, &[("level", Arg::Int(3))]);
+    let third = split(second).run(heading::SET_HEADING, &[]).typed("last");
+    assert!(send(&mut session, third.layout(4)).results.iter().all(Result::is_ok));
+    assert_eq!(texts(&session), ["one two three", "gone whole", "last"]);
+    let then = session.snapshot();
+    // Since then: a word taken out of the first block and one written at its end; the second block
+    // taken out whole; the last made bold.
+    let word = Request::default().press(DOC_START, false).press(3, false).press(3, true);
+    let end = word.run(editing::DELETE_BACKWARD, &[]).press(5, false).typed(" four");
+    let whole = end.press(DOWN, false).press(LINE_START, false).press(5, true);
+    let gone = whole.run(editing::DELETE_BACKWARD, &[]).run(editing::DELETE_BACKWARD, &[]);
+    let last = gone.press(DOC_END, false).press(LINE_START, true).run(marks::TOGGLE_BOLD, &[]);
+    assert!(send(&mut session, last.layout(4)).results.iter().all(Result::is_ok));
+    assert_eq!(texts(&session), ["one three four", "last"]);
+    let now = session.snapshot();
+    // Read against the earlier version, what went is in the text again where it was, and the block
+    // that went whole stands under the block it stood under.
+    let mut against = Session::open_against(&plugins(), Arc::new(AllowAll), &now, &then).unwrap();
+    assert!(against.add_font("crimson", false, false, font("CrimsonText-Regular.ttf")));
+    against.fall_back_to("crimson");
+    send(&mut against, Request::default().layout(4));
+    assert_eq!(texts(&against), ["one two three four", "gone whole", "last"]);
+    // What went looks as it did, and a block that went is what it was: a title of its level.
+    send(
+        &mut against,
+        (0..5).fold(Request::default().press(DOC_START, false), |request, _| request.press(RIGHT, false)),
+    );
+    assert_eq!(look(&against).props, [pair("bold", "true")]);
+    send(&mut against, Request::default().press(DOC_START, false).press(DOWN, false));
+    let title = look(&against);
+    assert_eq!(
+        (title.kind.as_str(), title.attrs.contains(&pair("level", "3"))),
+        ("heading", true),
+        "{title:?}"
+    );
+    // Each is told where it stands now: what went, where it is drawn struck.
+    let differs = told(&against.differences()).unwrap();
+    let about = |what: &str| -> Vec<(String, i64, i64)> {
+        let is = |record: &&Vec<(String, String)>| record.contains(&pair("what", what));
+        let said = |record: &Vec<(String, String)>, key: &str| {
+            record.iter().find(|(found, _)| found == key).unwrap().1.clone()
+        };
+        let place = |record: &Vec<(String, String)>| {
+            (said(record, "text"), said(record, "x").parse().unwrap(), said(record, "y").parse().unwrap())
+        };
+        differs.iter().filter(is).map(place).collect()
+    };
+    let (deleted, inserted, restyled) = (about("deleted"), about("inserted"), about("restyled"));
+    let words_of = |all: &[(String, i64, i64)]| all.iter().map(|(text, ..)| text.clone()).collect::<Vec<_>>();
+    assert_eq!(words_of(&deleted), ["two", " ", "gone ", "whole"]);
+    assert_eq!(
+        (words_of(&inserted), words_of(&restyled)),
+        (vec![" four".to_owned()], vec!["last".to_owned()])
+    );
+    assert!(deleted[0].1 < inserted[0].1 && deleted[0].2 == inserted[0].2, "{differs:?}");
+    assert!(deleted[0].1 < deleted[1].1 && deleted[1].1 < inserted[0].1, "{differs:?}");
+    assert!(deleted[0].2 < deleted[2].2 && deleted[2].2 < restyled[0].2, "{differs:?}");
+    // On the page: a red line through each stretch that went, as wide as its words; green behind
+    // what was written.
+    let (red, green) = (0xE031_31FF, 0x2F9E_4455);
+    let (behind, front) = marks(&against);
+    let lines: Vec<[i32; 4]> =
+        front.iter().filter(|(color, _)| *color == Color(red)).map(|found| found.1).collect();
+    assert_eq!(lines.len(), 4, "{front:?}");
+    let mut starts: Vec<i64> = lines.iter().map(|line| i64::from(line[0])).collect();
+    starts.sort_unstable();
+    let mut told_at: Vec<i64> = deleted.iter().map(|found| found.1).collect();
+    told_at.sort_unstable();
+    assert_eq!(starts, told_at);
+    assert!(lines.iter().map(|line| line[2]).max() > Some(64 * 30), "{lines:?}");
+    assert_eq!(behind.iter().filter(|(color, _)| *color == Color(green)).count(), 1);
+    // The document that is written in is as it was, and one opened by itself tells nothing.
+    assert_eq!(session.snapshot(), now);
+    assert_eq!(told(&session.differences()), Some(vec![]));
+    // Against itself nothing was taken out; what is no document is refused.
+    let same = Session::open_against(&plugins(), Arc::new(AllowAll), &now, &now).unwrap();
+    assert_eq!((texts(&same), told(&same.differences())), (texts(&session), Some(vec![])));
+    assert!(Session::open_against(&plugins(), Arc::new(AllowAll), &now, &[1, 2, 3]).is_err());
+    assert!(Session::open_against(&plugins(), Arc::new(AllowAll), &[1, 2, 3], &then).is_err());
+}
+
+#[test]
 fn how_the_document_differs_from_an_earlier_version_is_shown_and_told_and_it_goes_back() {
     let mut session = open(7);
     send(&mut session, Request::default().typed("one two three").layout(4));

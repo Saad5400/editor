@@ -19,16 +19,26 @@ Status: accepted, 2026-11-12. Source: the old editor compared two versions of a 
    save the document as it stands under a name (`link.versions`, `link.version`, `link.saveVersion`).
    Any seat may: none of it changes the document.
 
+6. A version is also read *against* an earlier one, on a page of its own (`mount` with `snapshot`
+   and `against`, `Session::open_against`): what was taken out since stands in the text again
+   where it was, with a red line through it and looking as it did; a block that went whole
+   stands again, as what it was, under the block it stood under; what was written since has green
+   behind it. `view.differences()` tells each, what went where it stands struck. The document on
+   such a page is nobody's — the later version with what went written back into it by nobody's
+   hand — so the page is for reading: it is in no room, and nothing done there is sent. The
+   document people write in is never the one shown this way, so decision 1 holds for it.
+
 ## Enforced by
 
 | Decision | Enforcing artifact |
 | --- | --- |
 | 1–4 | `how_the_document_differs_from_an_earlier_version_is_shown_and_told_and_it_goes_back` in `bindings/wasm/tests/session.rs` |
 | 5 | `the_application_saves_versions_of_a_document_and_goes_back_to_one` in `bindings/server/tests/rooms.rs` |
+| 6 | `a_version_read_against_an_earlier_one_shows_what_was_taken_out_struck_where_it_was` in `bindings/wasm/tests/session.rs`; one check in `web-test`; planted bugs in `tools/mutants/against.py` |
 | 1, 2, 4, 5 | two checks in `cargo xtask sync-test`: a version saved from a page, the differences told, the document sent back to it for two pages |
 
 ## Not built yet
 
-What was taken out shown as struck-through text where it was (it is a stroke and a line in the
-list), two earlier versions compared with each other, the differences of tables' rows and columns
-told, a panel of versions in the trial page, versions saved by the server itself now and then.
+What was taken out shown struck through in the document people are writing in (there it is a
+stroke and a line in the list; a page opened against the version shows it), rows and columns of a
+table that went put back, the differences of tables' rows and columns told, a panel of versions in the trial page, versions saved by the server itself now and then.

@@ -274,23 +274,14 @@ fn dress(tx: &mut Tx<'_>, node: NodeId, words: &Words) -> Result<(), CommandErro
     Ok(())
 }
 
-/// Make the columns of a table just made as wide as they say: each said in the first of the
-/// column's places that is a cell's own. `cells` are the table's places row by row, `shown` the
-/// blocks of text that are seen, `across` how many columns the table has.
-fn widen(
-    tx: &mut Tx<'_>,
-    cells: &[NodeId],
-    shown: &[NodeId],
-    across: usize,
-    widths: &[Option<i64>],
-) -> Result<(), CommandError> {
-    for (col, said) in widths.iter().enumerate() {
-        let mut places = cells.iter().skip(col).step_by(across.max(1));
-        let (Some(said), Some(cell)) = (said, places.find(|cell| shown.contains(cell))) else {
-            continue;
-        };
-        tx.place_caret(*cell, 0)?;
-        tx.run(table::SET_COLUMN_WIDTH, &Args::new().with("width", AttrValue::Int(*said)))?;
+/// Make the columns of a table just made as wide as they say, each said in the column's first
+/// cell. `cells` are the table's cells row by row, none lying over another yet.
+fn widen(tx: &mut Tx<'_>, cells: &[NodeId], widths: &[Option<i64>]) -> Result<(), CommandError> {
+    for (said, cell) in widths.iter().zip(cells) {
+        if let Some(said) = said {
+            tx.place_caret(*cell, 0)?;
+            tx.run(table::SET_COLUMN_WIDTH, &Args::new().with("width", AttrValue::Int(*said)))?;
+        }
     }
     Ok(())
 }
@@ -367,6 +358,7 @@ fn put(tx: &mut Tx<'_>, all: &[Block], brought: &mut Brought) -> Result<(), Comm
                 let count = rows.len().saturating_mul(width);
                 let cells: Vec<NodeId> = order.iter().skip(from).take(count).copied().collect();
                 let after = order.get(from.saturating_add(count)).copied();
+                widen(tx, &cells, widths)?;
                 // Cells that lie over more than their own place are made so first, while all are
                 // empty: from the cell's own place to the last it lies over.
                 for (at, cell) in rows.iter().flatten().enumerate() {
@@ -389,7 +381,6 @@ fn put(tx: &mut Tx<'_>, all: &[Block], brought: &mut Brought) -> Result<(), Comm
                     }
                 }
                 let shown = ed_api::text_nodes(tx.doc());
-                widen(tx, &cells, &shown, width, widths)?;
                 for (cell, inside) in cells.iter().zip(rows.iter().flatten()) {
                     // A place another cell lies over holds nothing, and nothing is written there.
                     if !shown.contains(cell) {

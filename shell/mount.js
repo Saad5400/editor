@@ -21,7 +21,10 @@ const NARROW = 640;
  * was cut). Without `server` the document is one of this page alone: a new one, or the one
  * `snapshot` holds — a saved version, as `link.version(seq)` gives it — shown in the seat `seat`
  * names (`'reader'` to only look at it). Two such pages show two versions side by side, and
- * `view.compare(snapshot)` on one shows how it differs from the other.
+ * `view.compare(snapshot)` on one shows how it differs from the other. With `against` — an earlier
+ * version's snapshot — the page shows `snapshot` read against it: what was taken out since stands
+ * in the text again where it was, struck through in red, what was written since has green behind
+ * it, and `view.differences()` tells each. Such a page is for reading: its document is nobody's.
  *
  * `who`: the name this user's suggestions are made under. In the seat of a suggester the user
  * suggests from the start; anyone else does once the application says `view.suggest(true, who)`.
@@ -55,7 +58,9 @@ export async function mount(host, options = {}) {
     const room = server ? await join(server, doc, pass) : null;
     const engine = room
         ? new Engine(room.actor, room.counter, room.seq, room.snapshot, room.seat)
-        : new Engine(7n, 1n, 0n, options.snapshot ?? Engine.blank(), options.seat ?? '');
+        : options.against
+          ? Engine.against(options.snapshot ?? Engine.blank(), options.against, options.seat ?? 'reader')
+          : new Engine(7n, 1n, 0n, options.snapshot ?? Engine.blank(), options.seat ?? '');
     const fetched = await Promise.all(
         fonts.map(async (font) => new Uint8Array(await (await fetch(font.url)).arrayBuffer())),
     );

@@ -71,6 +71,8 @@ pub struct Session {
     /// The caret was put somewhere else since the last thing suggested: what is written next is a
     /// suggestion of its own.
     elsewhere: bool,
+    /// How the document differs from the version it was opened against, where it was.
+    against: Vec<(Args, Where)>,
 }
 
 /// An A4 sheet with margins of an inch.
@@ -164,6 +166,194 @@ fn sheet(input: &mut In<'_>) -> Option<Geometry> {
     })
 }
 
+/// Where a difference stands: at a character, by its name; at a block; or nowhere the document
+/// still knows.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Where {
+    Char(Anchor),
+    Block(ed_model::NodeId),
+    Nowhere,
+}
+
+impl Where {
+    /// A record of what is said, at this place as a document has it.
+    fn told(&self, doc: &Document, said: Args) -> ed_api::Told {
+        let at = match self {
+            Self::Char(place) => doc.anchor_offset(place).map(|at| (at.container, at.offset)),
+            Self::Block(node) => Some((*node, 0)),
+            Self::Nowhere => None,
+        };
+        ed_api::Told { said, at, of: None }
+    }
+}
+
+/// Text that was taken out since an earlier version: what it read and looked like, the block it
+/// stood in then and how far in, its first character, and which record tells of it.
+struct Gone {
+    text: String,
+    props: ed_model::Props,
+    block: ed_model::NodeId,
+    offset: u64,
+    first: Option<ElemId>,
+    record: usize,
+}
+
+/// How a document differs from an earlier version of it.
+struct Differs {
+    /// What is laid over the text that is there now.
+    marked: Vec<Marked>,
+    /// What is told of each difference, and where it stands.
+    records: Vec<(Args, Where)>,
+    gone: Vec<Gone>,
+}
+
+/// How `now` differs from `old`: what was written since in green, what only changed its look in
+/// yellow, a block whose kind or setting changed or that was moved in blue; with `strokes`, a red
+/// stroke where something was taken out, and the record of it placed there.
+fn differences(now: &Document, old: &Document, strokes: bool) -> Differs {
+    let differs = now.redline(old);
+    let mut found = Differs { marked: Vec::new(), records: Vec::new(), gone: Vec::new() };
+    let word = |text: &str| AttrValue::Str(Arc::from(text));
+    let first_of = |range: ed_base::IdRange| ElemId::new(range.actor, range.start).ok();
+    let last_of = |range: ed_base::IdRange| ElemId::new(range.actor, range.end.saturating_sub(1)).ok();
+    // The text of a run of characters of a document, and the block and the place it starts at.
+    let run = |doc: &Document, piece: ed_base::IdRange| {
+        let at = doc.anchor_offset(&Anchor::Elem(first_of(piece)?, Side::Before))?;
+        let text: Vec<u16> = doc.text(at.container)?.encode_utf16().collect();
+        let from = usize::try_from(at.offset).ok()?;
+        let units = text.get(from..from.checked_add(usize::try_from(piece.len()).ok()?)?)?;
+        Some((String::from_utf16_lossy(units), at.container, at.offset))
+    };
+    let stretches = [(&differs.inserted, "inserted", INSERTED), (&differs.restyled, "restyled", RESTYLED)];
+    for (ranges, what, color) in stretches {
+        for range in ranges.iter() {
+            for (piece, _) in now.char_props(range) {
+                let (Some(first), Some(last)) = (first_of(piece), last_of(piece)) else { continue };
+                let Some((text, ..)) = run(now, piece) else { continue };
+                let ends = (Anchor::Elem(first, Side::Before), Anchor::Elem(last, Side::After));
+                found.marked.push(Marked { from: ends.0, to: ends.1, color: Color(color), struck: false });
+                let said = Args::new().with("what", word(what)).with("text", word(&text));
+                found.records.push((said, Where::Char(ends.0)));
+            }
+        }
+    }
+    for range in differs.deleted.iter() {
+        for (piece, props) in old.char_props(range) {
+            let Some((text, block, offset)) = run(old, piece) else { continue };
+            let said = Args::new().with("what", word("deleted")).with("text", word(&text));
+            // Where it was, if the document still knows: a stroke there.
+            let place = first_of(piece).map(|first| Anchor::Elem(first, Side::Before));
+            let was = place.filter(|place| strokes && now.anchor_offset(place).is_some());
+            if let Some(place) = was {
+                found.marked.push(Marked { from: place, to: place, color: Color(DELETED), struck: false });
+            }
+            let record = found.records.len();
+            found.gone.push(Gone { text, props, block, offset, first: first_of(piece), record });
+            found.records.push((said, was.map_or(Where::Nowhere, Where::Char)));
+        }
+    }
+    for (nodes, what) in [(&differs.changed, "changed"), (&differs.moved, "moved")] {
+        for node in nodes.iter().filter(|node| now.text_len(**node).is_some()) {
+            let text = now.text(*node).unwrap_or_default();
+            let end = now.text_len(*node).unwrap_or(0);
+            let ends = now.anchor_at(*node, 0, Side::Before).zip(now.anchor_at(*node, end, Side::After));
+            if let Some((from, to)) = ends {
+                found.marked.push(Marked { from, to, color: Color(CHANGED), struck: false });
+            }
+            let said = Args::new().with("what", word(what)).with("text", word(&text));
+            found.records.push((said, Where::Block(*node)));
+        }
+    }
+    found
+}
+
+/// The actor that puts back what was taken out, in a document shown against an earlier version:
+/// nobody's, and nothing it does is kept.
+const BACK: u64 = 3;
+
+/// A document with what was taken out since an earlier version in its text again: each stretch
+/// where it stood, and a block that went whole — with what it was and said — under the block it
+/// stood under then, where that block or the one that held both is still there. Told with it:
+/// for each stretch put back, which record tells of it and where it starts and ends.
+fn put_back(
+    registry: &Registry,
+    now: &Document,
+    old: &Document,
+    gone: &[Gone],
+) -> (Document, Vec<(usize, Anchor, Anchor)>) {
+    use ed_model::{NodeId, NodePos, TextProps};
+    let live: std::collections::BTreeSet<NodeId> = ed_api::text_nodes(now).into_iter().collect();
+    let then = ed_api::text_nodes(old);
+    let order: BTreeMap<NodeId, usize> = then.iter().enumerate().map(|(at, node)| (*node, at)).collect();
+    let mut tx =
+        ed_api::Tx::new(registry.schema(), &[], ActorId::new(BACK), now, 1, None, None).within(registry);
+    let mut back = Vec::new();
+    let units = |text: &str| u64::try_from(text.encode_utf16().count()).unwrap_or(u64::MAX);
+    let mut write = |tx: &mut ed_api::Tx<'_>, node: NodeId, at: u64, gone: &Gone| {
+        if tx.insert_text(node, at, &gone.text, TextProps::Set(gone.props.clone())).is_err() {
+            return;
+        }
+        let end = at.saturating_add(units(&gone.text));
+        let ends = tx.doc().anchor_at(node, at, Side::Before).zip(tx.doc().anchor_at(node, end, Side::After));
+        if let Some((from, to)) = ends {
+            back.push((gone.record, from, to));
+        }
+    };
+    // What stood in a block that is still there goes back into it: the later places first, and of
+    // what stood at one place the later first, so that each goes in before what was put there.
+    // A block all of whose text went, and that is not there itself, went whole — also where the
+    // document keeps what it held as part of the block it was joined to.
+    let mut went: BTreeMap<NodeId, u64> = BTreeMap::new();
+    for gone in gone {
+        let sum = went.entry(gone.block).or_default();
+        *sum = sum.saturating_add(units(&gone.text));
+    }
+    let whole = |block: NodeId| !live.contains(&block) && went.get(&block).copied() == old.text_len(block);
+    let place = |gone: &Gone| {
+        let at = now.anchor_offset(&Anchor::Elem(gone.first?, Side::Before))?;
+        (live.contains(&at.container) && !whole(gone.block)).then_some((at.container, at.offset))
+    };
+    let was = |gone: &Gone| (order.get(&gone.block).copied(), gone.offset);
+    let mut inside: Vec<(NodeId, u64, &Gone)> =
+        gone.iter().filter_map(|gone| place(gone).map(|(node, at)| (node, at, gone))).collect();
+    inside.sort_by_key(|found| std::cmp::Reverse((found.0, found.1, was(found.2))));
+    for (node, at, gone) in inside {
+        write(&mut tx, node, at, gone);
+    }
+    // Blocks that went whole, in the order they stood in: each under the block before it then.
+    let mut made: BTreeMap<NodeId, NodeId> = BTreeMap::new();
+    for (at, block) in then.iter().enumerate() {
+        let mut parts: Vec<&Gone> = gone.iter().filter(|gone| gone.block == *block).collect();
+        let (Some(was), true) = (old.node(*block), whole(*block) && !parts.is_empty()) else {
+            continue;
+        };
+        parts.sort_by_key(|gone| gone.offset);
+        let parent = old.parent_of(*block);
+        let before = then.iter().take(at).rev().find(|other| {
+            old.parent_of(**other) == parent && (live.contains(*other) || made.contains_key(*other))
+        });
+        let pos = match (before, parent) {
+            (Some(before), _) => NodePos::After(made.get(before).copied().unwrap_or(*before)),
+            (None, Some(parent)) if now.node(parent).is_some_and(|parent| parent.is_live()) => {
+                NodePos::FirstIn(parent)
+            }
+            _ => continue,
+        };
+        let Ok(new) = tx.insert_node(was.kind(), pos) else { continue };
+        for (attr, value, _) in was.attrs() {
+            if let Some(value) = value {
+                let _ = tx.set_attr(new, attr, Some(value.clone()));
+            }
+        }
+        made.insert(*block, new);
+        for gone in parts {
+            let end = tx.doc().text_len(new).unwrap_or(0);
+            write(&mut tx, new, end, gone);
+        }
+    }
+    (tx.doc().clone(), back)
+}
+
 impl Session {
     /// Open a document as one user. `first_counter` is the first id counter this actor has not used and
     /// `seq` the number of the last commit the snapshot holds.
@@ -188,10 +378,51 @@ impl Session {
         snapshot: &[u8],
     ) -> Result<Self, String> {
         let registry = Registry::build(plugins).map_err(|error| format!("{error:?}"))?;
-        let registry = Arc::new(registry);
         let doc = Document::from_snapshot(snapshot).map_err(|error| format!("{error:?}"))?;
+        Ok(Self::of(&Arc::new(registry), may, actor, first_counter, seq, doc))
+    }
+
+    /// An earlier version's later one opened to be read against it: what was taken out since
+    /// stands in the text again where it was, struck through in red — blocks that went whole
+    /// under the block they stood under — and what was written since is laid over in green, as
+    /// `compare` lays it. `differences` tells them. The document shown is nobody's: it is not the
+    /// one anyone writes in, and nothing done here is for a server.
+    pub fn open_against(
+        plugins: &[Arc<dyn Plugin>],
+        may: Arc<dyn ed_model::Policy>,
+        snapshot: &[u8],
+        old: &[u8],
+    ) -> Result<Self, String> {
+        let registry = Arc::new(Registry::build(plugins).map_err(|error| format!("{error:?}"))?);
+        let now = Document::from_snapshot(snapshot).map_err(|error| format!("{error:?}"))?;
+        let old = Document::from_snapshot(old).map_err(|error| format!("{error:?}"))?;
+        let mut differs = differences(&now, &old, false);
+        let (shown, back) = put_back(&registry, &now, &old, &differs.gone);
+        for (record, from, to) in back {
+            differs.marked.push(Marked { from, to, color: Color(DELETED), struck: true });
+            // What was taken out is told where it stands again; told once, where its first part is.
+            if let Some((_, place)) =
+                differs.records.get_mut(record).filter(|(_, place)| *place == Where::Nowhere)
+            {
+                *place = Where::Char(from);
+            }
+        }
+        let mut session = Self::of(&registry, may, 7, 1, 0, shown);
+        session.view.set_marked(COMPARED, differs.marked);
+        session.against = differs.records;
+        Ok(session)
+    }
+
+    fn of(
+        registry: &Arc<Registry>,
+        may: Arc<dyn ed_model::Policy>,
+        actor: u64,
+        first_counter: u64,
+        seq: u64,
+        doc: Document,
+    ) -> Self {
         let replica = Replica::new(ActorId::new(actor), doc, seq, may);
-        let editor = Editor::new(Arc::clone(&registry), replica, first_counter);
+        let editor = Editor::new(Arc::clone(registry), replica, first_counter);
         let pages = Paginator::new(Arc::clone(registry.layouts()), Policy::default(), a4());
         let mut view = View::new(editor, pages);
         view.press(Motion::DocStart, false);
@@ -203,10 +434,21 @@ impl Session {
             suggests: false,
             suggests_as: None,
             elsewhere: false,
+            against: Vec::new(),
         };
         // What the document came with — open suggestions, comments — shows from the start.
         session.mark_suggested();
-        Ok(session)
+        session
+    }
+
+    /// How the document differs from the earlier version it was opened against (`open_against`),
+    /// told as `compare` tells; nothing for a document opened by itself.
+    pub fn differences(&self) -> Vec<u8> {
+        let doc = self.view.editor().view();
+        let records = self.against.iter().map(|(said, place)| place.told(doc, said.clone())).collect();
+        let mut out = Out::default();
+        self.told(records, &mut out);
+        out.0
     }
 
     pub fn view(&self) -> &View {
@@ -765,60 +1007,9 @@ impl Session {
             return out.0;
         };
         let now = self.view.editor().view().clone();
-        let differs = now.redline(&old);
-        let mut marked = Vec::new();
-        let mut records = Vec::new();
-        let word = |text: &str| AttrValue::Str(Arc::from(text));
-        let first_of = |range: ed_base::IdRange| ElemId::new(range.actor, range.start).ok();
-        let last_of = |range: ed_base::IdRange| ElemId::new(range.actor, range.end.saturating_sub(1)).ok();
-        // The text of a run of characters of a document, and the block and the place it starts at.
-        let run = |doc: &Document, piece: ed_base::IdRange| {
-            let at = doc.anchor_offset(&Anchor::Elem(first_of(piece)?, Side::Before))?;
-            let text: Vec<u16> = doc.text(at.container)?.encode_utf16().collect();
-            let from = usize::try_from(at.offset).ok()?;
-            let units = text.get(from..from.checked_add(usize::try_from(piece.len()).ok()?)?)?;
-            Some((String::from_utf16_lossy(units), at.container, at.offset))
-        };
-        let stretches =
-            [(&differs.inserted, "inserted", INSERTED), (&differs.restyled, "restyled", RESTYLED)];
-        for (ranges, what, color) in stretches {
-            for range in ranges.iter() {
-                for (piece, _) in now.char_props(range) {
-                    let (Some(first), Some(last)) = (first_of(piece), last_of(piece)) else { continue };
-                    let Some((text, node, offset)) = run(&now, piece) else { continue };
-                    let ends = (Anchor::Elem(first, Side::Before), Anchor::Elem(last, Side::After));
-                    marked.push(Marked { from: ends.0, to: ends.1, color: Color(color), struck: false });
-                    let said = Args::new().with("what", word(what)).with("text", word(&text));
-                    records.push(ed_api::Told { said, at: Some((node, offset)), of: None });
-                }
-            }
-        }
-        for range in differs.deleted.iter() {
-            for (piece, _) in old.char_props(range) {
-                let Some((text, _, _)) = run(&old, piece) else { continue };
-                let said = Args::new().with("what", word("deleted")).with("text", word(&text));
-                // Where it was, if the document still knows: a stroke there.
-                let place = first_of(piece).map(|first| Anchor::Elem(first, Side::Before));
-                let was = place.and_then(|place| Some((place, now.anchor_offset(&place)?)));
-                if let Some((place, _)) = was {
-                    marked.push(Marked { from: place, to: place, color: Color(DELETED), struck: false });
-                }
-                let at = was.map(|(_, at)| (at.container, at.offset));
-                records.push(ed_api::Told { said, at, of: None });
-            }
-        }
-        for (nodes, what) in [(&differs.changed, "changed"), (&differs.moved, "moved")] {
-            for node in nodes.iter().filter(|node| now.text_len(**node).is_some()) {
-                let text = now.text(*node).unwrap_or_default();
-                let end = now.text_len(*node).unwrap_or(0);
-                let ends = now.anchor_at(*node, 0, Side::Before).zip(now.anchor_at(*node, end, Side::After));
-                if let Some((from, to)) = ends {
-                    marked.push(Marked { from, to, color: Color(CHANGED), struck: false });
-                }
-                let said = Args::new().with("what", word(what)).with("text", word(&text));
-                records.push(ed_api::Told { said, at: Some((*node, 0)), of: None });
-            }
-        }
+        let differs = differences(&now, &old, true);
+        let records = differs.records.iter().map(|(said, place)| place.told(&now, said.clone())).collect();
+        let marked = differs.marked;
         self.view.set_marked(COMPARED, marked);
         self.told(records, &mut out);
         out.0
@@ -944,6 +1135,18 @@ macro_rules! export {
                 $crate::Session::open_as(&$plugins(), $seated(seat), actor, first_counter, seq, snapshot)
                     .map(Engine)
                     .map_err(|reason| JsError::new(&reason))
+            }
+
+            /// A version of a document opened to be read against an earlier one: what was taken
+            /// out since stands in its text again, struck through. Not a document to write in.
+            pub fn against(snapshot: &[u8], old: &[u8], seat: &str) -> Result<Engine, JsError> {
+                $crate::Session::open_against(&$plugins(), $seated(seat), snapshot, old)
+                    .map(Engine)
+                    .map_err(|reason| JsError::new(&reason))
+            }
+
+            pub fn differences(&self) -> Vec<u8> {
+                self.0.differences()
             }
 
             /// The user holds another seat from now on: what the server said.

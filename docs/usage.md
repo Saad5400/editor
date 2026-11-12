@@ -118,6 +118,9 @@ buttons there. `shell/index.html` is a complete small toolbar to copy from.
 - **Two earlier versions side by side**: `mount(host, { snapshot: await link.version(seq),
   seat: 'reader', fonts })` shows a saved version on a page of its own, to be read and not
   written in; `view.compare(otherSnapshot)` there shows how it differs from another.
+- **A version read against an earlier one**: `mount(host, { snapshot: newer, against: older,
+  fonts })` shows the newer with what was taken out since struck through in red where it was and
+  what was written since in green; `view.differences()` lists each with its page and place.
 - **Versions**: `link.saveVersion(name)`, `link.versions()`, `link.version(seq)`;
   `view.compare(snapshot)` shows what differs on the pages, `view.restoreTo(snapshot)` goes back.
 - **The connection**: `link.onState = (state) => …` with `live`, `away`, `refused`. A page whose

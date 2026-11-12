@@ -85,8 +85,7 @@ MUTANTS = [
  ('how wide columns say they are is not copied', H, "    if grid.asked.iter().any(Option::is_some) {", "    if grid.asked.iter().any(|_| false) {"),
  ('a column that says nothing is not written', H, '                None => out.push_str("<col>"),', '                None => {}'),
  ('the table says nothing of how wide its columns say they are', 'plugins/table/src/lib.rs', "        asked: asked(node, &rows, &cols).into_iter().map(|width| width.map(Au)).collect(),", "        asked: Vec::new(),"),
- ('the widths brought are not said', P, "                widen(tx, &cells, &shown, width, widths)?;\n", ''),
- ('a width is said in a place a cell lies over', P, "let (Some(said), Some(cell)) = (said, places.find(|cell| shown.contains(cell))) else {", "let (Some(said), Some(cell)) = (said, places.next()) else {"),
- ('every width is said in the first column', P, "let mut places = cells.iter().skip(col).step_by(across.max(1));", "let mut places = cells.iter().step_by(across.max(1));"),
+ ('the widths brought are not said', P, "                widen(tx, &cells, widths)?;\n", ''),
+ ('every width is said in the first column', P, "    for (said, cell) in widths.iter().zip(cells) {", "    for (said, cell) in widths.iter().zip(cells.iter().cycle().step_by(cells.len().max(1))) {"),
  ('any width is taken', P, 'number(args, &format!("{under}width.{col}"), table::WIDTHS, Some(0))?;', 'number(args, &format!("{under}width.{col}"), (0, i64::MAX), Some(0))?;'),
 ]
