@@ -326,7 +326,7 @@ fn a_clause_shown_without_its_title_comes_over_so() {
         {"type":"clauseTitle","content":[{"type":"text","text":"Unseen"}]},
         {"type":"clauseBody","content":[{"type":"paragraph","content":[{"type":"text","text":"seen"}]}]}
       ]},
-      {"type":"clause","attrs":{"id":"plain","isTitleHidden":false},"content":[
+      {"type":"clause","attrs":{"id":"plain","isTitleHidden":false,"optionalValue":false},"content":[
         {"type":"clauseTitle","content":[{"type":"text","text":"Title"}]},
         {"type":"clauseBody","content":[{"type":"paragraph","content":[{"type":"text","text":"body"}]}]}
       ]}
@@ -342,6 +342,9 @@ fn a_clause_shown_without_its_title_comes_over_so() {
     assert_eq!(doc.text(members[0].id()).as_deref(), Some("Unseen"));
     assert_eq!(labels(&doc), ["", "2.", ""]);
     assert_eq!(attr(&doc, members[0].id(), clause::DATA), None);
+    // A clause that may not be left was not left, whatever it says of being taken.
+    let plain = clause::members(&doc, "plain");
+    assert_eq!(attr(&doc, plain[1].id(), clause::LEFT_OUT), None);
     doc.check().unwrap();
 }
 
