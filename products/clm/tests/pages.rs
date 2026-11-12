@@ -5992,7 +5992,8 @@ fn a_field_says_what_it_shows_and_whether_the_document_waits_for_it() {
         "a field that says how far across only does not float"
     );
     world.run(field::SET_FIELD, &named("file").with("y", int(0)));
-    assert_eq!(told(&world)[0], file.with("floats", yes(true)));
+    // One that floats also says how far across and down from its block's corner it is said to stand.
+    assert_eq!(told(&world)[0], file.with("floats", yes(true)).with("across", int(640)).with("down", int(0)));
     world.run(field::SET_FIELD, &named("file").with("x", AttrValue::Null).with("y", AttrValue::Null));
     world.run(field::SET_FIELD, &named("file").with("shown", word("")));
     assert_eq!(inside(&mut world), ["b2a08be6", "Note", "Sign"]);

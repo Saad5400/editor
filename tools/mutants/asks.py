@@ -38,6 +38,7 @@ MUTANTS = [
  ('filled is told as required', F, '.with("filled", AttrValue::Bool(filled))', '.with("filled", AttrValue::Bool(must))'),
  ('every field is said to float', F, 'AttrValue::Bool(far(props, X).zip(far(props, Y)).is_some())', 'AttrValue::Bool(true)'),
  ('a field with one distance is said to float', F, 'AttrValue::Bool(far(props, X).zip(far(props, Y)).is_some())', 'AttrValue::Bool(far(props, X).or(far(props, Y)).is_some())'),
+ ('how far down is told as how far across', F, '.with("down", AttrValue::Int(i64::from(down.0)));', '.with("down", AttrValue::Int(i64::from(across.0)));'),
  ('the party is not told', F, '                ("party", PARTY),\n', ''),
  ('the kind is told as the name', F, '("type", KIND)', '("type", NAME)'),
  ('what the application keeps is not told', F, '                ("data", DATA),\n            ];', '            ];'),
