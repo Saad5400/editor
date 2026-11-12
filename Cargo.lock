@@ -525,6 +525,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ed-plugin-paste"
+version = "0.0.0"
+dependencies = [
+ "ed-api",
+ "ed-plugin-editing",
+ "ed-plugin-heading",
+ "ed-plugin-list",
+ "ed-plugin-marks",
+ "ed-plugin-paragraph",
+ "ed-plugin-table",
+]
+
+[[package]]
 name = "ed-plugin-rule"
 version = "0.0.0"
 dependencies = [
@@ -570,6 +583,7 @@ dependencies = [
  "ed-plugin-list",
  "ed-plugin-marks",
  "ed-plugin-paragraph",
+ "ed-plugin-paste",
  "ed-plugin-rule",
  "ed-plugin-suggest",
  "ed-plugin-table",

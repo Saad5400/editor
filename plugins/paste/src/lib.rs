@@ -1,0 +1,302 @@
+//! Content put in at the caret: blocks of text with their looks, titles, items of lists and
+//! tables, as whoever read a clipboard hands them over. The plugins that own those kinds keep
+//! their say: what they would refuse from a user they refuse here.
+
+use std::sync::Arc;
+
+use ed_api::model::{AttrValue, NodeId, PropKey, Props, TextProps};
+use ed_api::{Applied, Args, CommandError, Name, Plugin, RegisterError, Registrar, Tx, attr_key, kind_id};
+use ed_plugin_editing as editing;
+use ed_plugin_heading as heading;
+use ed_plugin_list as list;
+use ed_plugin_marks as marks;
+use ed_plugin_paragraph as paragraph;
+use ed_plugin_table as table;
+
+pub const ID: &str = "paste";
+/// Put content at the caret, in place of what is picked. The content is blocks, said in named
+/// values that start with the block's number and a dot: `n` is how many blocks; `0.kind` is `p`
+/// for a paragraph, `h` for a title (with `0.level`, 1 to 6) or `table`. A block of text may say
+/// `0.list` (a kind of list) with `0.depth`, `0.align` (`center`, `end`, `justify`) and `0.dir`
+/// (`rtl`, `ltr`); its text is `0.n` stretches, each `0.0.text` with, where wanted, `0.0.bold`,
+/// `0.0.italic`, `0.0.underline`, `0.0.strike`, `0.0.color`, `0.0.highlight`, `0.0.size`,
+/// `0.0.font` and `0.0.link`. A table says `0.rows` and `0.cols`, and each cell its own blocks
+/// the same way under `0.<row>.<col>.`.
+///
+/// The first block of text goes into the caret's block, and gives it its kind if that block was
+/// empty; every block after it is a block of its own, and what stood after the caret ends the
+/// last one. A table goes after the caret's block.
+pub const PASTE: &str = "paste";
+
+/// No more blocks than this are put in at once, and no more stretches in one block.
+const MOST_BLOCKS: i64 = 5000;
+const MOST_RUNS: i64 = 2000;
+/// A table inside a table inside a table is as deep as it goes.
+const DEEPEST: usize = 3;
+
+struct Run {
+    text: Arc<str>,
+    looks: Vec<(PropKey, Option<AttrValue>)>,
+}
+
+struct Words {
+    /// A title's level; none for a paragraph.
+    level: Option<i64>,
+    list: Option<(Arc<str>, i64)>,
+    align: Option<Arc<str>>,
+    dir: Option<Arc<str>>,
+    runs: Vec<Run>,
+}
+
+enum Block {
+    Words(Words),
+    /// Rows of cells, each cell its blocks.
+    Table(Vec<Vec<Vec<Block>>>),
+}
+
+fn bad(name: &str) -> CommandError {
+    CommandError::BadArg(Arc::from(name))
+}
+
+/// There is no caret to write at: the content cannot go in.
+fn nowhere() -> CommandError {
+    bad("n")
+}
+
+/// A whole number said under a name, within its bounds; `otherwise` where nothing is said.
+fn number(args: &Args, name: &str, bounds: (i64, i64), otherwise: Option<i64>) -> Result<i64, CommandError> {
+    match (args.get(name), otherwise) {
+        (Some(AttrValue::Int(said)), _) if (bounds.0..=bounds.1).contains(said) => Ok(*said),
+        (None | Some(AttrValue::Null), Some(otherwise)) => Ok(otherwise),
+        _ => Err(bad(name)),
+    }
+}
+
+/// One of a few words said under a name, or nothing.
+fn one_of(args: &Args, name: &str, known: &[&str]) -> Result<Option<Arc<str>>, CommandError> {
+    match args.get(name) {
+        None | Some(AttrValue::Null) => Ok(None),
+        Some(AttrValue::Str(said)) if known.contains(&&**said) => Ok(Some(Arc::clone(said))),
+        Some(_) => Err(bad(name)),
+    }
+}
+
+/// Text a user could have typed: no control characters but the tab and the line break.
+fn typable(text: &str) -> bool {
+    text.chars().all(|c| !c.is_control() || c == '\t' || c == '\n')
+}
+
+fn run(args: &Args, under: &str) -> Result<Run, CommandError> {
+    let name = format!("{under}text");
+    let text = match args.get(&name) {
+        Some(AttrValue::Str(text)) if !text.is_empty() && typable(text) => Arc::clone(text),
+        _ => return Err(bad(&name)),
+    };
+    let mut looks = Vec::new();
+    let all = [
+        marks::BOLD,
+        marks::ITALIC,
+        marks::UNDERLINE,
+        marks::STRIKE,
+        marks::COLOR,
+        marks::HIGHLIGHT,
+        marks::SIZE,
+        marks::FONT,
+        marks::LINK,
+    ];
+    for look in all {
+        let name = format!("{under}{look}");
+        match args.get(&name) {
+            None | Some(AttrValue::Null) => {}
+            Some(value) if marks::admits(look, value) => looks.push((marks::key(look), Some(value.clone()))),
+            Some(_) => return Err(bad(&name)),
+        }
+    }
+    Ok(Run { text, looks })
+}
+
+fn blocks(args: &Args, under: &str, depth: usize) -> Result<Vec<Block>, CommandError> {
+    let count = number(args, &format!("{under}n"), (0, MOST_BLOCKS), None)?;
+    let mut found = Vec::new();
+    for at in 0..count {
+        let under = format!("{under}{at}.");
+        let kind = one_of(args, &format!("{under}kind"), &["p", "h", "table"])?;
+        if kind.as_deref() == Some("table") {
+            if depth >= DEEPEST {
+                return Err(bad(&format!("{under}kind")));
+            }
+            let rows = number(args, &format!("{under}rows"), (1, table::MOST.0), None)?;
+            let cols = number(args, &format!("{under}cols"), (1, table::MOST.1), None)?;
+            let mut all = Vec::new();
+            for row in 0..rows {
+                let mut cells = Vec::new();
+                for col in 0..cols {
+                    cells.push(blocks(args, &format!("{under}{row}.{col}."), depth.saturating_add(1))?);
+                }
+                all.push(cells);
+            }
+            found.push(Block::Table(all));
+            continue;
+        }
+        let level = match kind.as_deref() {
+            Some("h") => Some(number(args, &format!("{under}level"), (1, heading::LEVELS), None)?),
+            _ => None,
+        };
+        let kinds = list::KINDS;
+        let listed = one_of(args, &format!("{under}list"), &kinds)?;
+        let list = match listed {
+            Some(kind) => Some((kind, number(args, &format!("{under}depth"), (0, list::DEEPEST), Some(0))?)),
+            None => None,
+        };
+        let align = one_of(args, &format!("{under}align"), &["center", "end", "justify"])?;
+        let dir = one_of(args, &format!("{under}dir"), &["rtl", "ltr"])?;
+        let count = number(args, &format!("{under}n"), (0, MOST_RUNS), Some(0))?;
+        let mut runs = Vec::new();
+        for at in 0..count {
+            runs.push(run(args, &format!("{under}{at}."))?);
+        }
+        found.push(Block::Words(Words { level, list, align, dir, runs }));
+    }
+    Ok(found)
+}
+
+fn units(text: &str) -> u64 {
+    u64::try_from(text.encode_utf16().count()).unwrap_or(u64::MAX)
+}
+
+/// Give a block the kind and the settings of a block that was brought: a title of its level or a
+/// paragraph, an item of its list or none, where its lines stand. A block that is neither a
+/// paragraph nor a title — the title of a clause — stays the kind it is.
+fn dress(tx: &mut Tx<'_>, node: NodeId, words: &Words) -> Result<(), CommandError> {
+    let (plain, title) = (kind_id(&Name::new(paragraph::NODE)), kind_id(&Name::new(heading::NODE)));
+    let kind = tx.doc().node(node).map(|found| found.kind());
+    let key = |name: &str| attr_key(&Name::new(name));
+    if kind == Some(plain) || kind == Some(title) {
+        tx.set_kind(node, if words.level.is_some() { title } else { plain })?;
+        tx.set_attr(node, key(heading::LEVEL), words.level.map(AttrValue::Int))?;
+        if words.level.is_none() {
+            tx.set_attr(node, key(heading::NUMBERED), None)?;
+        }
+    }
+    let word = |said: &Option<Arc<str>>| said.as_ref().map(|said| AttrValue::Str(Arc::clone(said)));
+    let (listed, depth) = match &words.list {
+        Some((kind, depth)) => {
+            (Some(AttrValue::Str(Arc::clone(kind))), Some(*depth).filter(|depth| *depth > 0))
+        }
+        None => (None, None),
+    };
+    tx.set_attr(node, key(list::LIST), listed)?;
+    tx.set_attr(node, key(list::LEVEL), depth.map(AttrValue::Int))?;
+    tx.set_attr(node, key(list::START), None)?;
+    tx.set_attr(node, key(paragraph::ALIGN), word(&words.align))?;
+    tx.set_attr(node, key(paragraph::DIRECTION), word(&words.dir))?;
+    Ok(())
+}
+
+/// Put blocks in at the caret, one after another; the caret is left after the last.
+fn put(tx: &mut Tx<'_>, all: &[Block]) -> Result<(), CommandError> {
+    // Whether the caret's block is the one to write into: at the start, and after a table.
+    let mut here = true;
+    // After a table that nothing of the caret's block stood after, the caret is at the start of a
+    // block that was there before: what is brought next is no part of it.
+    let mut strange = false;
+    for block in all {
+        let Some((node, at)) = tx.head() else {
+            return Err(nowhere());
+        };
+        match block {
+            Block::Words(words) => {
+                if strange && tx.doc().text_len(node).unwrap_or(0) > 0 {
+                    tx.split(node, 0)?;
+                }
+                strange = false;
+                let (target, mut at) = if here {
+                    // An empty block takes the kind of what is brought; one with text keeps its own.
+                    if tx.doc().text_len(node) == Some(0) {
+                        dress(tx, node, words)?;
+                    }
+                    (node, at)
+                } else {
+                    // What stood after the caret goes on into the new block, after what is brought.
+                    let new = tx.split(node, at)?;
+                    dress(tx, new, words)?;
+                    (new, 0)
+                };
+                for run in &words.runs {
+                    let looks = Props::default().with(&run.looks);
+                    tx.insert_text(target, at, &run.text, TextProps::Set(looks))?;
+                    at = at.saturating_add(units(&run.text));
+                }
+                tx.place_caret(target, at)?;
+                here = false;
+            }
+            Block::Table(rows) => {
+                // What stood after the caret goes after the table.
+                let tail =
+                    if at < tx.doc().text_len(node).unwrap_or(0) { Some(tx.split(node, at)?) } else { None };
+                tx.place_caret(node, at)?;
+                let width = rows.first().map_or(0, Vec::len);
+                let size = |count: usize| AttrValue::Int(i64::try_from(count).unwrap_or(i64::MAX));
+                let made = Args::new().with("rows", size(rows.len())).with("cols", size(width));
+                if tx.run(table::INSERT_TABLE, &made)? != Applied::Yes {
+                    return Err(bad("kind"));
+                }
+                // The new cells, in reading order: each holds one empty block, the caret is in the first.
+                let first = tx.head().map(|(cell, _)| cell).ok_or_else(nowhere)?;
+                let order = ed_api::text_nodes(tx.doc());
+                let from = order.iter().position(|found| *found == first).ok_or_else(nowhere)?;
+                let count = rows.len().saturating_mul(width);
+                let cells: Vec<NodeId> = order.iter().skip(from).take(count).copied().collect();
+                let after = order.get(from.saturating_add(count)).copied();
+                for (cell, inside) in cells.iter().zip(rows.iter().flatten()) {
+                    tx.place_caret(*cell, 0)?;
+                    put(tx, inside)?;
+                }
+                // The caret goes on after the table: into what stood after it, or the block that follows.
+                let Some(next) = tail.or(after) else {
+                    return Ok(());
+                };
+                tx.place_caret(next, 0)?;
+                here = true;
+                strange = tail.is_none();
+            }
+        }
+    }
+    Ok(())
+}
+
+fn paste(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let all = blocks(args, "", 0)?;
+    if all.is_empty() || tx.head().is_none() {
+        return Ok(Applied::NotApplicable);
+    }
+    // What is picked goes first, as when text is typed over it.
+    let picked = tx.spans().iter().any(|(_, from, to)| to > from);
+    if picked {
+        tx.run(editing::DELETE_BACKWARD, &Args::new())?;
+    }
+    put(tx, &all)?;
+    Ok(Applied::Yes)
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Paste;
+
+pub fn plugin() -> Arc<dyn Plugin> {
+    Arc::new(Paste)
+}
+
+impl Plugin for Paste {
+    fn id(&self) -> Name {
+        Name::new(ID)
+    }
+
+    fn requires(&self) -> Vec<Name> {
+        [editing::ID, heading::ID, list::ID, marks::ID, paragraph::ID, table::ID].map(Name::new).to_vec()
+    }
+
+    fn register(&self, r: &mut Registrar<'_>) -> Result<(), RegisterError> {
+        r.command(&Name::new(PASTE), paste)?;
+        Ok(())
+    }
+}

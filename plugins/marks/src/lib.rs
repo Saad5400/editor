@@ -69,8 +69,24 @@ pub fn plugin() -> Arc<dyn Plugin> {
     Arc::new(Marks)
 }
 
-fn key(name: &str) -> PropKey {
+/// The key a look of text is kept under.
+pub fn key(name: &str) -> PropKey {
     prop_key(&Name::new(name), true)
+}
+
+/// Whether a look of text may have this value, as the commands that set it would take it: for
+/// whoever brings text with its looks from elsewhere.
+pub fn admits(name: &str, value: &AttrValue) -> bool {
+    match name {
+        BOLD | ITALIC | UNDERLINE | STRIKE => matches!(value, AttrValue::Bool(true)),
+        COLOR | HIGHLIGHT => is_color(value),
+        SIZE => matches!(value, AttrValue::Int(size) if (SIZES.0..=SIZES.1).contains(size)),
+        FONT => {
+            matches!(value, AttrValue::Str(family) if !family.is_empty() && family.len() <= 200 && !family.chars().any(char::is_control))
+        }
+        LINK => is_address(value),
+        _ => false,
+    }
 }
 
 fn on(props: &Props, name: &str) -> bool {

@@ -24,7 +24,7 @@ use ed_engine::{Editor, Motion, Ran, Replica, View};
 use ed_layout::{Fragment, Geometry, Hit, Page, Paginator, Policy, Resources, Step as Go, paint};
 use ed_model::{AllowAll, AttrValue, Document, Fail, NodeId, NodePos, Op, Shape, Side};
 use ed_product_clm::{
-    clause, comment, document, editing, field, heading, image, list, marks, paragraph, plugins, rule,
+    clause, comment, document, editing, field, heading, image, list, marks, paragraph, paste, plugins, rule,
     suggest, table,
 };
 use ed_testkit::{Toy, text_blocks};
@@ -7961,4 +7961,251 @@ fn three_dashes_at_the_start_of_a_paragraph_are_a_rule() {
     assert_eq!((world.texts()[1].as_str(), ruled(&world, 1)), ("---", false));
     world.doc().check().unwrap();
     world.settle();
+}
+
+/// Content to put in, said as the command is told it: named values.
+fn brought(pairs: &[(&str, AttrValue)]) -> Args {
+    pairs.iter().fold(Args::new(), |args, (name, value)| args.with(name, value.clone()))
+}
+
+#[test]
+fn content_brought_from_elsewhere_goes_in_with_its_looks_and_kinds() {
+    let yes = AttrValue::Bool(true);
+    let start = || {
+        let mut world = World::new(sheet(260, 4000));
+        world.write(&["hello world", "after"]);
+        world
+    };
+    let looks =
+        |world: &World| format!("{:?}", world.registry.prose(world.doc(), world.pages.geometry()).body);
+    // One block of text goes into the caret's block, with its own looks and not those beside it.
+    let mut world = start();
+    world.pick(0, 0, 5);
+    world.run(marks::TOGGLE_ITALIC, &Args::new());
+    world.caret(0, 5);
+    let one = brought(&[
+        ("n", int(1)),
+        ("0.n", int(2)),
+        ("0.0.text", word(" big")),
+        ("0.0.bold", yes.clone()),
+        ("0.0.color", int(0xAA00_00FF)),
+        ("0.1.text", word(" red")),
+        ("0.1.link", word("https://example.com/a")),
+    ]);
+    world.run(paste::PASTE, &one);
+    assert_eq!(
+        (world.texts(), world.head()),
+        (vec!["hello big red world".to_owned(), "after".to_owned()], (0, 13))
+    );
+    world.settle();
+    let found = world.registry.landmarks(world.doc(), &world.pages);
+    assert_eq!(found.links.len(), 1);
+    let said = looks(&world);
+    assert!(said.contains(r#"text: " big""#) && said.contains("bold: true"), "{said}");
+    assert_eq!(
+        said.matches("italic: true").count(),
+        1,
+        "what is brought is not slanted as the text before it"
+    );
+    // One step back takes all of it out.
+    world.editor.undo().unwrap();
+    assert_eq!(world.texts(), ["hello world", "after"]);
+    // Several blocks: the first ends the caret's block, each other is a block of its own kind, and
+    // what stood after the caret ends the last.
+    let mut world = start();
+    world.caret(0, 6);
+    let several = brought(&[
+        ("n", int(4)),
+        ("0.n", int(1)),
+        ("0.0.text", word("A")),
+        ("1.kind", word("h")),
+        ("1.level", int(2)),
+        ("1.align", word("center")),
+        ("1.n", int(1)),
+        ("1.0.text", word("Title")),
+        ("2.list", word("bullet")),
+        ("2.depth", int(1)),
+        ("2.dir", word("rtl")),
+        ("2.n", int(1)),
+        ("2.0.text", word("one")),
+        ("3.kind", word("p")),
+        ("3.n", int(1)),
+        ("3.0.text", word("Z")),
+    ]);
+    world.run(paste::PASTE, &several);
+    assert_eq!(world.texts(), ["hello A", "Title", "one", "Zworld", "after"]);
+    assert_eq!(world.head(), (3, 1));
+    let title = kind_id(&Name::new(heading::NODE));
+    let kind_of = |world: &World, block: usize| world.doc().node(world.block(block)).unwrap().kind();
+    assert_eq!([0, 1, 2, 3].map(|block| kind_of(&world, block) == title), [false, true, false, false]);
+    assert_eq!(
+        (world.attr(1, heading::LEVEL), world.attr(1, paragraph::ALIGN)),
+        (Some(int(2)), Some(word("center")))
+    );
+    assert_eq!(world.attr(2, list::LIST), Some(word("bullet")));
+    assert_eq!(
+        (world.attr(2, list::LEVEL), world.attr(2, paragraph::DIRECTION)),
+        (Some(int(1)), Some(word("rtl")))
+    );
+    // The block after an item of a list is no item, and no title's settings stay on a paragraph.
+    assert_eq!(
+        [world.attr(3, list::LIST), world.attr(3, list::LEVEL), world.attr(3, paragraph::DIRECTION)],
+        [None, None, None]
+    );
+    assert_eq!([world.attr(3, heading::LEVEL), world.attr(2, paragraph::ALIGN)], [None, None]);
+    world.doc().check().unwrap();
+    world.settle();
+    // An empty block takes the kind of what is brought; what is picked goes first.
+    let mut world = start();
+    world.caret(1, 5);
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    let headed = brought(&[
+        ("n", int(1)),
+        ("0.kind", word("h")),
+        ("0.level", int(1)),
+        ("0.n", int(1)),
+        ("0.0.text", word("T")),
+    ]);
+    world.run(paste::PASTE, &headed);
+    assert_eq!((world.texts()[2].as_str(), kind_of(&world, 2) == title), ("T", true));
+    world.pick(0, 6, 11);
+    world.run(paste::PASTE, &brought(&[("n", int(1)), ("0.n", int(1)), ("0.0.text", word("there"))]));
+    assert_eq!(world.texts()[0], "hello there");
+    assert!(kind_of(&world, 0) != title, "a block with text keeps its kind");
+    // A block with no text at all is an empty block.
+    world.caret(0, 5);
+    world.run(paste::PASTE, &brought(&[("n", int(3)), ("2.n", int(1)), ("2.0.text", word("!"))]));
+    assert_eq!(world.texts()[..3], ["hello", "", "! there"]);
+    world.doc().check().unwrap();
+}
+
+#[test]
+fn a_table_brought_from_elsewhere_goes_in_after_the_carets_block() {
+    let mut world = World::new(sheet(260, 4000));
+    world.write(&["before", "after"]);
+    world.caret(0, 3);
+    let content = brought(&[
+        ("n", int(3)),
+        ("0.n", int(1)),
+        ("0.0.text", word("x")),
+        ("1.kind", word("table")),
+        ("1.rows", int(2)),
+        ("1.cols", int(2)),
+        ("1.0.0.n", int(1)),
+        ("1.0.0.0.n", int(1)),
+        ("1.0.0.0.0.text", word("a")),
+        ("1.0.0.0.0.bold", AttrValue::Bool(true)),
+        ("1.0.1.n", int(2)),
+        ("1.0.1.0.n", int(1)),
+        ("1.0.1.0.0.text", word("b")),
+        ("1.0.1.1.kind", word("h")),
+        ("1.0.1.1.level", int(3)),
+        ("1.0.1.1.n", int(1)),
+        ("1.0.1.1.0.text", word("c")),
+        ("1.1.0.n", int(0)),
+        ("1.1.1.n", int(1)),
+        ("1.1.1.0.n", int(1)),
+        ("1.1.1.0.0.text", word("d")),
+        ("2.n", int(1)),
+        ("2.0.text", word("y")),
+    ]);
+    world.run(paste::PASTE, &content);
+    // The text before the caret, then the table, then what is brought after it, then what stood
+    // after the caret.
+    assert_eq!(world.texts(), ["befx", "a", "b", "c", "", "d", "yore", "after"]);
+    assert_eq!(world.head(), (6, 1));
+    let cell_of = |world: &World, block: usize| world.doc().parent_of(world.block(block)).unwrap();
+    assert_eq!(cell_of(&world, 2), cell_of(&world, 3), "two blocks of one cell");
+    assert_ne!(cell_of(&world, 1), cell_of(&world, 2));
+    assert_eq!(world.attr(3, heading::LEVEL), Some(int(3)));
+    world.doc().check().unwrap();
+    world.settle();
+    world.editor.undo().unwrap();
+    assert_eq!(world.texts(), ["before", "after"]);
+    // At the end of a block, with nothing brought after it, the caret goes on after the table.
+    world.caret(0, 6);
+    let only = brought(&[
+        ("n", int(1)),
+        ("0.kind", word("table")),
+        ("0.rows", int(1)),
+        ("0.cols", int(1)),
+        ("0.0.0.n", int(1)),
+        ("0.0.0.0.n", int(1)),
+        ("0.0.0.0.0.text", word("in")),
+    ]);
+    world.run(paste::PASTE, &only);
+    assert_eq!(
+        (world.texts(), world.head()),
+        (vec!["before".to_owned(), "in".to_owned(), "after".to_owned()], (2, 0))
+    );
+    // What is brought after such a table is a block of its own, before the block that was there.
+    world.editor.undo().unwrap();
+    world.caret(0, 6);
+    let mut more = only.clone();
+    for (name, value) in [("n", int(2)), ("1.n", int(1)), ("1.0.text", word("tail"))] {
+        more = more.with(name, value);
+    }
+    world.run(paste::PASTE, &more);
+    assert_eq!(world.texts(), ["before", "in", "tail", "after"]);
+    assert_eq!(world.head(), (2, 4));
+    world.doc().check().unwrap();
+}
+
+#[test]
+fn content_that_makes_no_sense_is_refused_and_nothing_goes_in() {
+    let mut world = World::new(sheet(260, 4000));
+    world.write(&["text"]);
+    world.caret(0, 2);
+    let text = |more: &[(&str, AttrValue)]| {
+        let mut pairs = vec![("n", int(1)), ("0.n", int(1)), ("0.0.text", word("x"))];
+        pairs.extend(more.iter().cloned());
+        brought(&pairs)
+    };
+    let refused = |world: &mut World, args: &Args, name: &str| {
+        assert_eq!(world.try_run(paste::PASTE, args), Err(CommandError::BadArg(Arc::from(name))), "{name}");
+        assert_eq!(world.texts(), ["text"]);
+    };
+    refused(&mut world, &Args::new(), "n");
+    refused(&mut world, &brought(&[("n", int(-1))]), "n");
+    refused(&mut world, &brought(&[("n", int(5001))]), "n");
+    refused(&mut world, &brought(&[("n", word("1"))]), "n");
+    refused(&mut world, &text(&[("0.kind", word("div"))]), "0.kind");
+    refused(&mut world, &text(&[("0.kind", word("h"))]), "0.level");
+    refused(&mut world, &text(&[("0.kind", word("h")), ("0.level", int(7))]), "0.level");
+    refused(&mut world, &text(&[("0.list", word("stars"))]), "0.list");
+    refused(&mut world, &text(&[("0.list", word("bullet")), ("0.depth", int(99))]), "0.depth");
+    refused(&mut world, &text(&[("0.align", word("middle"))]), "0.align");
+    refused(&mut world, &text(&[("0.dir", word("up"))]), "0.dir");
+    refused(&mut world, &text(&[("0.0.text", word(""))]), "0.0.text");
+    refused(&mut world, &text(&[("0.0.text", word("a\u{7}b"))]), "0.0.text");
+    refused(&mut world, &text(&[("0.0.text", int(1))]), "0.0.text");
+    refused(&mut world, &text(&[("0.0.link", word("javascript:alert(1)"))]), "0.0.link");
+    refused(&mut world, &text(&[("0.0.bold", word("yes"))]), "0.0.bold");
+    refused(&mut world, &text(&[("0.0.color", int(-1))]), "0.0.color");
+    refused(&mut world, &text(&[("0.0.size", int(1))]), "0.0.size");
+    refused(&mut world, &text(&[("0.0.font", word(""))]), "0.0.font");
+    refused(&mut world, &text(&[("0.n", int(2))]), "0.1.text");
+    refused(&mut world, &text(&[("0.n", int(2001))]), "0.n");
+    let table = |rows: i64, cols: i64| {
+        brought(&[("n", int(1)), ("0.kind", word("table")), ("0.rows", int(rows)), ("0.cols", int(cols))])
+    };
+    refused(&mut world, &table(0, 1), "0.rows");
+    refused(&mut world, &table(1, 21), "0.cols");
+    refused(&mut world, &table(1, 1), "0.0.0.n");
+    // A table in a table in a table is as deep as it goes.
+    let mut nested = vec![("n".to_owned(), int(1))];
+    let mut under = String::new();
+    for _ in 0..4 {
+        nested.push((format!("{under}0.kind"), word("table")));
+        nested.push((format!("{under}0.rows"), int(1)));
+        nested.push((format!("{under}0.cols"), int(1)));
+        under = format!("{under}0.0.0.");
+        nested.push((format!("{under}n"), int(1)));
+    }
+    let deep = nested.iter().fold(Args::new(), |args, (name, value)| args.with(name, value.clone()));
+    refused(&mut world, &deep, "0.0.0.0.0.0.0.0.0.0.kind");
+    // Nothing to put in is nothing done; a tab and a line's end inside text are text.
+    assert_eq!(world.try_run(paste::PASTE, &brought(&[("n", int(0))])), Ok(Ran::NotApplicable));
+    world.run(paste::PASTE, &text(&[("0.0.text", word("a\tb\nc"))]));
+    assert_eq!(world.texts(), ["tea\tb\ncxt"]);
 }
