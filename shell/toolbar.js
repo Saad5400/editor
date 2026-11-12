@@ -628,17 +628,36 @@ export function toolbar(view, host, options = {}) {
         bar.append(element);
         shown.push({ item, element });
     }
-    // The arrows walk the bar, as a toolbar's keys do everywhere.
+    // The bar is one stop of the Tab key: the arrows walk it, as a toolbar's keys do everywhere,
+    // Home and End go to its ends, and Tab comes back to the item that was left.
+    let stop_at = null;
+    const rove = (to) => {
+        stop_at = to ?? stop_at;
+        const open = shown.map(({ element }) => element).filter((element) => !element.disabled && element.getAttribute('aria-disabled') !== 'true');
+        const held = open.includes(stop_at) ? stop_at : open[0];
+        for (const { element } of shown) {
+            element.tabIndex = element === held ? 0 : -1;
+        }
+    };
+    bar.addEventListener('focusin', (event) => {
+        const item = event.target.closest('[data-item]');
+        if (item && bar.contains(item)) {
+            rove(item);
+        }
+    });
     bar.addEventListener('keydown', (event) => {
         const step = { ArrowRight: bar.dir === 'rtl' ? -1 : 1, ArrowLeft: bar.dir === 'rtl' ? 1 : -1 }[event.key];
-        if (!step || event.target.tagName === 'SELECT') {
+        const edge = { Home: 0, End: -1 }[event.key];
+        // A list of choices keeps its own arrows: only the sideways ones leave it.
+        if ((!step && edge === undefined) || (event.target.tagName === 'SELECT' && edge !== undefined)) {
             return;
         }
-        const stops = shown.map(({ element }) => element).filter((element) => !element.disabled);
+        const stops = shown.map(({ element }) => element).filter((element) => !element.disabled && element.getAttribute('aria-disabled') !== 'true');
         const at = stops.indexOf(event.target.closest('[data-item]'));
         if (at >= 0) {
             event.preventDefault();
-            stops[(at + step + stops.length) % stops.length].focus();
+            const to = edge === undefined ? stops[(at + step + stops.length) % stops.length] : stops.at(edge);
+            to.focus();
         }
     });
     const refresh = () => {
@@ -668,6 +687,7 @@ export function toolbar(view, host, options = {}) {
                 }
             }
         }
+        rove();
     };
     // Many changes in one turn of the page are shown once.
     let waiting = 0;

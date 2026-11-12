@@ -525,6 +525,15 @@ def look_checks(browser, url):
     page.evaluate("document.getElementById('after-the-editor').remove()")
     check('Tab is the text\'s, and Escape then Tab leaves the pages; the field that takes the keys says what it is', stays is True and leaves == [False, 'textbox', True], (stays, leaves))
     page.evaluate(f"{view}.focus()")
+    # The bar is one stop of the Tab key; the arrows walk it and End goes to its last item.
+    stops = page.evaluate("[...document.querySelectorAll('.ed-bar [data-item]')].filter((item) => item.tabIndex === 0).length")
+    page.focus('.ed-bar [data-item=bold]')
+    page.keyboard.press('End')
+    last = page.evaluate("[document.activeElement.dataset.item, [...document.querySelectorAll('.ed-bar [data-item]')].filter((item) => item.tabIndex === 0).map((item) => item.dataset.item)]")
+    page.keyboard.press('Home')
+    first_stop = page.evaluate("document.activeElement.dataset.item")
+    check('the bar is one stop of the Tab key, walked by the arrows, Home and End', stops == 1 and last == ['count', ['count']] and first_stop in ('undo', 'painter', 'redo'), (stops, last, first_stop))
+    page.evaluate(f"{view}.focus()")
     # A reader counts too, and clears nothing.
     page.evaluate(f"{view}.setEditable(false)")
     page.evaluate(settle)
