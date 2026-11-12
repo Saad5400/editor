@@ -34,7 +34,22 @@ pub(crate) struct Drawn {
     pub(crate) height: Au,
     /// Where it floats, from the corner of its block, if it does.
     pub(crate) float: Option<(Au, Au)>,
+    /// Floating, it takes room from the lines of its block.
+    pub(crate) wrap: bool,
 }
+
+/// Room in a block that its lines keep out of: what floats there and asks the text to go round
+/// it. Counted across from the edge the block's lines start at, and down from the block's top.
+#[derive(Clone, Copy, Debug)]
+struct Hole {
+    from: Au,
+    to: Au,
+    top: Au,
+    bottom: Au,
+}
+
+/// The room left between a hole and the text beside it.
+const BESIDE: Au = Au::points(8);
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) enum What {
@@ -131,21 +146,55 @@ impl Setting<'_> {
         most.minus(self.style.indent_end.min(most.minus(KEPT)))
     }
 
+    /// What the holes take from a line that would stand from `top` down for `tall`: how much at
+    /// the edge lines start at and how much at the other. Where what is left is too narrow for
+    /// text, the height under which the line must stand instead.
+    fn beside(&self, holes: &[Hole], top: Au, tall: Au, first: bool) -> Result<(Au, Au), Au> {
+        let (lead, room) = (self.lead(first), self.room(first));
+        let ends = lead.plus(room);
+        let (mut at_start, mut at_end, mut under) = (Au::ZERO, Au::ZERO, top);
+        for hole in holes.iter().filter(|hole| hole.top < top.plus(tall) && hole.bottom > top) {
+            // A hole takes the side its middle is nearer to.
+            let middle = hole.from.0.saturating_add(hole.to.0).div_euclid(2);
+            if middle < self.inline.0.div_euclid(2) {
+                at_start = at_start.max(hole.to.plus(BESIDE).minus(lead));
+            } else {
+                at_end = at_end.max(ends.minus(hole.from.minus(BESIDE)));
+            }
+            under = under.max(hole.bottom);
+        }
+        let (at_start, at_end) = (at_start.max(Au::ZERO), at_end.max(Au::ZERO));
+        if room.minus(at_start).minus(at_end) < KEPT.min(room) && under > top {
+            return Err(under);
+        }
+        Ok((at_start, at_end))
+    }
+
     /// `filled`: the line ends because the text went on, not because the text or the paragraph ended.
-    fn row(&self, shaped: &Shaped, mut line: Line, solid: Au, first: bool, filled: bool, top: Au) -> Row {
-        let slack = self.room(first).minus(solid).0;
+    /// `aside`: the room holes take from the line at the edge lines start at and at the other.
+    fn row(
+        &self,
+        shaped: &Shaped,
+        mut line: Line,
+        solid: Au,
+        (first, filled): (bool, bool),
+        top: Au,
+        aside: (Au, Au),
+    ) -> Row {
+        let room = self.room(first).minus(aside.0).minus(aside.1);
+        let slack = room.minus(solid).0;
         let shift = match self.style.align {
             Align::Start => 0,
             Align::Center => half(slack),
             Align::End => slack,
             Align::Justify => {
                 if filled {
-                    line.justify(shaped, self.room(first));
+                    line.justify(shaped, room);
                 }
                 0
             }
         };
-        let from_start = self.lead(first).0.saturating_add(shift);
+        let from_start = self.lead(first).0.saturating_add(aside.0.0).saturating_add(shift);
         // White space at the end of a line stands past the text, on the side the block's lines end.
         let x = if self.rtl {
             self.inline.0.saturating_sub(from_start).saturating_sub(line.width.0)
@@ -184,14 +233,48 @@ impl Para {
         let setting = Setting { style, inline, rtl: shaped.base_level % 2 == 1, size };
         shaped.tabs = style.tabs;
         shaped.leads = (setting.lead(true), setting.lead(false));
+        // What floats from the block and asks its text to go round it.
+        let holes: Vec<Hole> = paints
+            .iter()
+            .filter_map(|paint| paint.object.as_ref())
+            .filter(|drawn| drawn.wrap)
+            .filter_map(|drawn| {
+                let (across, down) = drawn.float?;
+                Some(Hole {
+                    from: across,
+                    to: across.plus(drawn.width),
+                    top: down,
+                    bottom: down.plus(drawn.height),
+                })
+            })
+            .collect();
         let mut rows: Vec<Row> = Vec::new();
         let (mut start, mut top) = (0usize, Au::ZERO);
+        // The room stepped over since the last line, to stand under a hole.
+        let mut over = Au::ZERO;
         loop {
             let first = rows.is_empty();
-            let end = next_line(&shaped, start, setting.room(first));
+            // A line is taken to be as tall as the one before it, or as its text's size, when it
+            // is asked what stands beside it; one that has no room beside a hole stands under it.
+            let tall = rows.last().map_or(size, |row: &Row| row.height);
+            let aside = match setting.beside(&holes, top, tall, first) {
+                Ok(aside) => aside,
+                Err(under) => {
+                    // The room it steps over is the line's own, above its text: lines stand
+                    // one under another without room that is nobody's.
+                    over = over.plus(under.minus(top));
+                    top = under;
+                    continue;
+                }
+            };
+            let end = next_line(&shaped, start, setting.room(first).minus(aside.0).minus(aside.1));
             let filled = end.kind == Break::Soft;
-            let row = setting.row(&shaped, Line::new(&shaped, start, end.end), end.width, first, filled, top);
-            top = top.plus(row.height);
+            let line = Line::new(&shaped, start, end.end);
+            let mut row = setting.row(&shaped, line, end.width, (first, filled), top.minus(over), aside);
+            row.height = row.height.plus(over);
+            row.baseline = row.baseline.plus(over);
+            over = Au::ZERO;
+            top = row.top.plus(row.height);
             rows.push(row);
             if end.kind == Break::End || end.end <= start {
                 break;
@@ -201,7 +284,14 @@ impl Para {
         // Text that ends by asking for a new line has that line, empty.
         if text.chars().next_back().is_some_and(ends_line) {
             let all = shaped.clusters.len();
-            let row = setting.row(&shaped, Line::new(&shaped, all, all), Au::ZERO, false, false, top);
+            let row = setting.row(
+                &shaped,
+                Line::new(&shaped, all, all),
+                Au::ZERO,
+                (false, false),
+                top,
+                (Au::ZERO, Au::ZERO),
+            );
             top = top.plus(row.height);
             rows.push(row);
         }

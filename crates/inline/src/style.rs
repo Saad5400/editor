@@ -39,6 +39,9 @@ pub struct Object {
     /// The object floats: it takes no room in its line and is drawn over the page, its corner this far
     /// across from the edge where its block's lines start and this far down from the block's top.
     pub float: Option<(Au, Au)>,
+    /// An object that floats takes room from the lines of its own block: they end before it or
+    /// start after it, and none is set under it. Otherwise it lies over the text.
+    pub wrap: bool,
     /// Words for whoever cannot see the object: what a file that keeps such words says of it.
     pub said: Option<Arc<str>>,
     /// What the object is, written out by the plugin whose it is, for whoever copies it: what a

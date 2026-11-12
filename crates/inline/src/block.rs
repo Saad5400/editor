@@ -102,7 +102,8 @@ impl Looks<'_> {
                 let scaled =
                     i64::from(height.0).saturating_mul(i64::from(width.0)).div_euclid(i64::from(asked.0));
                 let height = Au(i32::try_from(scaled).unwrap_or(i32::MAX)).max(least);
-                Some(Drawn { what: What::Picture(Arc::clone(src)), width, height, float })
+                let wrap = object.wrap && float.is_some();
+                Some(Drawn { what: What::Picture(Arc::clone(src)), width, height, float, wrap })
             }
             Shown::Mark(text) => {
                 let inner = TextStyle { object: None, ..look.clone() };
@@ -113,6 +114,7 @@ impl Looks<'_> {
                     width: across.max(least),
                     height: tall,
                     float: None,
+                    wrap: false,
                 })
             }
             Shown::Boxed { text, fill } => {
@@ -131,6 +133,7 @@ impl Looks<'_> {
                     width,
                     height: height.max(tall),
                     float,
+                    wrap: false,
                 })
             }
         }

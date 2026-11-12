@@ -770,7 +770,7 @@ def picture_checks(browser, url):
     page.mouse.click(box[0] + box[2] / 2, box[1] + box[3] / 2)
     shown = page.evaluate("[document.querySelectorAll('.ed-at-picture').length, document.querySelectorAll('.ed-float:not(.ed-at-picture)').length, [...document.querySelectorAll('.ed-at-picture button')].map((b) => b.dataset.item)]")
     check('a picture that is pressed on has a bar of its own, and the bar of picked text stays away',
-          none == 0 and shown == [1, 0, ['picture-float', 'picture-lock', 'picture-alt', 'picture-crop', 'picture-remove']], (none, shown))
+          none == 0 and shown == [1, 0, ['picture-float', 'picture-wrap', 'picture-lock', 'picture-alt', 'picture-crop', 'picture-remove']], (none, shown))
     # A frame stands round it with a handle at each corner; the upper one drawn outward makes it larger.
     frame = page.evaluate("(() => { const f = document.querySelector('.ed-frame'); if (!f) return null; const r = f.getBoundingClientRect(); return [r.left, r.top, r.width, r.height, [...f.querySelectorAll('i')].filter((i) => getComputedStyle(i).display !== 'none').length]; })()")
     page.mouse.move(frame[0], frame[1])
@@ -794,8 +794,16 @@ def picture_checks(browser, url):
     check('a picture is kept as it is and let go again from its bar',
           kept == [True, [True, False], [False, True], [False, True]] and free == [False, [False, False], [False, False]], (kept, free))
     # Floating and back in its line; the bar stays with it.
+    wrap_off = page.evaluate(state('wrap'))
     press('float')
     floats = page.evaluate(f"[{images}[0].floats, {state('float')}]")
+    # Floating, the text of its block goes round it where that is asked, and lies under it again.
+    press('wrap')
+    round_ = page.evaluate(f"[{images}[0].wraps === true, {state('wrap')}]")
+    press('wrap')
+    under_ = page.evaluate(f"[{images}[0].wraps === true, {state('wrap')}]")
+    check('the text goes round a picture that floats, from its bar, and only one that floats',
+          wrap_off == [False, True] and round_ == [True, [True, False]] and under_ == [False, [False, False]], (wrap_off, round_, under_))
     press('float')
     inline = page.evaluate(f"[{images}[0].floats, {state('float')}, document.querySelectorAll('.ed-at-picture').length]")
     check('a picture floats over the text and stands in its line again from its bar',

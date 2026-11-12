@@ -63,6 +63,13 @@ const FALLBACK: i64 = 100 * 64;
 /// reading order, counted from none, as `images` tells them. With `x` and `y` it floats there,
 /// in 1/64 point from its block's corner; with neither it stands in its line again.
 pub const SET_IMAGE_PLACE: &str = "set-image-place";
+/// True on a picture that floats and whose block's text goes round it: its lines end before
+/// the picture or start after it, and none stands under it. Otherwise the picture lies over
+/// the text.
+pub const WRAP: &str = "image-wrap";
+/// Say whether the text of a floating picture's block goes round it: the picture that is
+/// `index` among the document's, `value` true or false.
+pub const SET_IMAGE_WRAP: &str = "set-image-wrap";
 /// True on a picture that keeps its size and its place: nothing makes it larger or moves it
 /// until that is taken off.
 pub const LOCKED: &str = "image-locked";
@@ -111,6 +118,9 @@ fn told(doc: &Document, args: &Args) -> Vec<Told> {
                 }
                 if run.props().get(key(LOCKED)) == Some(&AttrValue::Bool(true)) {
                     said = said.with("locked", AttrValue::Bool(true));
+                }
+                if floats && run.props().get(key(WRAP)) == Some(&AttrValue::Bool(true)) {
+                    said = said.with("wraps", AttrValue::Bool(true));
                 }
                 // Of one that floats: how far from its block's corner, for a hand that moves it.
                 if let (true, Some(AttrValue::Int(across)), Some(AttrValue::Int(down))) =
@@ -173,6 +183,7 @@ fn look(props: &Props, style: &mut TextStyle) {
             width: side(props, WIDTH),
             height: side(props, HEIGHT),
             float: far(X).zip(far(Y)),
+            wrap: props.get(key(WRAP)) == Some(&AttrValue::Bool(true)),
             said: match props.get(key(ALT)) {
                 Some(AttrValue::Str(said)) if !said.is_empty() => Some(Arc::clone(said)),
                 _ => None,
@@ -344,6 +355,28 @@ fn describe(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     Ok(Applied::Yes)
 }
 
+fn wrap(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let value = match args.get("value") {
+        None | Some(AttrValue::Null | AttrValue::Bool(false)) => None,
+        Some(AttrValue::Bool(true)) => Some(AttrValue::Bool(true)),
+        Some(_) => return Err(CommandError::BadArg(Arc::from("value"))),
+    };
+    let (node, from, to) = numbered(tx, args)?;
+    let now = tx.doc().ids_between(node, from, to).is_some_and(|ids| {
+        ids.iter().any(|range| {
+            tx.doc()
+                .char_props(range)
+                .iter()
+                .any(|(_, props)| props.get(key(WRAP)) == Some(&AttrValue::Bool(true)))
+        })
+    });
+    if kept(tx, (node, from, to)) || now == value.is_some() {
+        return Ok(Applied::NotApplicable);
+    }
+    tx.set_props(node, from, to, vec![(key(WRAP), value)])?;
+    Ok(Applied::Yes)
+}
+
 fn remove(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let found = if args.get("index").is_some() { Some(numbered(tx, args)?) } else { picked(tx) };
     let Some((node, from, to)) = found else {
@@ -386,6 +419,8 @@ impl Plugin for Image {
         }
         r.prop(spec(ALT, ValueType::Str))?;
         r.prop(spec(LOCKED, ValueType::Bool))?;
+        r.prop(spec(WRAP, ValueType::Bool))?;
+        r.command(&Name::new(SET_IMAGE_WRAP), wrap)?;
         r.command(&Name::new(SET_IMAGE_LOCK), lock)?;
         r.text_style(look);
         r.command(&Name::new(INSERT_IMAGE), insert)?;

@@ -13,7 +13,7 @@ This page is written by `cargo run -q -p ed-product-clm --example commands`.
 | `editing` | `back-tab`, `delete-backward`, `delete-forward`, `insert-line-break`, `insert-text`, `split-block`, `tab` |  |
 | `field` | `insert-field`, `remove-field`, `set-field`, `settle-fields` | `fields` |
 | `heading` | `set-heading`, `set-heading-numbered` |  |
-| `image` | `insert-image`, `remove-image`, `set-image-alt`, `set-image-lock`, `set-image-place`, `set-image-size`, `set-image-source` | `images` |
+| `image` | `insert-image`, `remove-image`, `set-image-alt`, `set-image-lock`, `set-image-place`, `set-image-size`, `set-image-source`, `set-image-wrap` | `images` |
 | `list` | `indent-list`, `outdent-list`, `set-list-start`, `toggle-list` |  |
 | `marks` | `set-color`, `set-font`, `set-highlight`, `set-link`, `set-looks`, `set-raise`, `set-size`, `toggle-bold`, `toggle-code`, `toggle-italic`, `toggle-strike`, `toggle-underline` |  |
 | `note` | `insert-note`, `remove-note` | `notes` |

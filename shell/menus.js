@@ -53,7 +53,7 @@ export const ENTRIES = {
 /** What stands in the bar over picked text, the list at a `/` and the list at the other button. */
 export const PICKED = ['bold', 'italic', 'underline', 'strike', 'link', 'color', 'highlight'];
 export const SLASH = ['paragraph', 'title-1', 'title-2', 'title-3', '|', 'bullets', 'numbers', 'quote', '|', 'table', 'rule', 'picture', 'note'];
-export const PICTURE = ['picture-float', 'picture-lock', 'picture-alt', 'picture-crop', '|', 'picture-remove'];
+export const PICTURE = ['picture-float', 'picture-wrap', 'picture-lock', 'picture-alt', 'picture-crop', '|', 'picture-remove'];
 export const CONTEXT = [
     'cut', 'copy', 'paste', '|',
     'add-row-above', 'add-row', 'add-column-before', 'add-column', 'delete-row', 'delete-column', '|',
@@ -81,6 +81,7 @@ export const WORDS = {
         'split-cell': 'فك دمج الخلية',
         'delete-table': 'حذف الجدول',
         'picture-float': 'صورة حرة فوق النص، أو داخل السطر',
+        'picture-wrap': 'التفاف النص حول الصورة الحرة',
         'picture-lock': 'تثبيت حجم الصورة ومكانها',
         'picture-alt': 'وصف الصورة بالكلمات',
         'picture-crop': 'قص جزء من الصورة',
@@ -108,6 +109,7 @@ export const WORDS = {
         'split-cell': 'Unmerge the cell',
         'delete-table': 'Delete table',
         'picture-float': 'Float over the text, or back in the line',
+        'picture-wrap': 'Text goes round the floating picture',
         'picture-lock': 'Keep the picture\'s size and place',
         'picture-alt': 'Describe the picture in words',
         'picture-crop': 'Cut the picture to a part of it',
@@ -427,6 +429,13 @@ export function menus(view, options = {}) {
             on: about((found) => found.floats === true),
             can: about((found) => !found.locked),
             run: about(({ index, floats }) => view.run('set-image-place', floats ? { index } : { index, x: 0, y: 0 })),
+        },
+        // The text of its block goes round a picture that floats, or lies under it.
+        'picture-wrap': {
+            draw: 'M2 3h12M2 13h12M9.5 6.5h4.5M9.5 9.5h4.5M2.5 6h5v4h-5z',
+            on: about((found) => found.wraps === true),
+            can: about((found) => found.floats === true && !found.locked),
+            run: about(({ index, wraps }) => view.run('set-image-wrap', { index, value: !wraps })),
         },
         'picture-lock': {
             draw: 'M4.5 7.5h7v6h-7zM6 7.5V5.5a2 2 0 0 1 4 0v2',

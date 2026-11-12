@@ -206,6 +206,7 @@ fn tools() -> Arc<dyn Plugin> {
                     width,
                     height: Au::ZERO,
                     float: None,
+                    wrap: false,
                     said: None,
                     carried: None,
                 });
@@ -8177,6 +8178,70 @@ fn a_field_of_choices_is_filled_only_with_what_may_be_chosen() {
     assert_eq!(world.try_run(field::INSERT_FIELD, &args("c")), bad("value"));
     assert!(world.try_run(field::INSERT_FIELD, &args("b")).is_ok());
     assert_eq!(told(&world, "new", "value"), "b");
+    world.doc().check().unwrap();
+}
+
+#[test]
+fn the_text_of_a_block_goes_round_a_picture_that_floats_and_asks_for_it() {
+    let mut world = World::new(sheet(300, 2000));
+    let long = format!("{LATIN} {LATIN}");
+    world.write(&[long.as_str(), "after"]);
+    let far = |points: i32| int(i64::from(pt(points).0));
+    world.caret(0, 0);
+    world.run(
+        image::INSERT_IMAGE,
+        &Args::new().with("src", word("/p.png")).with("width", far(80)).with("height", far(40)),
+    );
+    let nth = || Args::new().with("index", int(0));
+    world.run(image::SET_IMAGE_PLACE, &nth().with("x", far(0)).with("y", far(0)));
+    // Where each line of text starts and how far it reaches, top to bottom.
+    let lines = |world: &mut World| -> Vec<(Au, Au, Au)> {
+        let mut found: Vec<(Au, Au, Au)> = Vec::new();
+        for item in &world.drawn()[0].items {
+            let Item::Glyphs { x, y, glyphs, .. } = item else { continue };
+            let end = glyphs.iter().map(|glyph| x.plus(glyph.x)).max().unwrap_or(*x);
+            match found.iter_mut().find(|(_, line, _)| line == y) {
+                Some(line) => *line = (line.0.min(*x), *y, line.2.max(end)),
+                None => found.push((*x, *y, end)),
+            }
+        }
+        found.sort_by_key(|(_, y, _)| *y);
+        found
+    };
+    // The sheet's text starts ten points in. Lying over the text, the picture moves no line.
+    let over = lines(&mut world);
+    assert!(over.iter().all(|(x, ..)| *x == pt(10)), "{over:?}");
+    let picture_bottom = over[0].1.plus(pt(40));
+    // Asked to, the lines beside it start after it — eight points clear — and those under it at the edge.
+    world.run(image::SET_IMAGE_WRAP, &nth().with("value", AttrValue::Bool(true)));
+    assert_eq!(
+        world.try_run(image::SET_IMAGE_WRAP, &nth().with("value", AttrValue::Bool(true))),
+        Ok(Ran::NotApplicable)
+    );
+    let round = lines(&mut world);
+    let beside: Vec<_> = round.iter().copied().filter(|(_, y, _)| *y < picture_bottom).collect();
+    let under: Vec<_> = round.iter().copied().filter(|(_, y, _)| *y >= picture_bottom).collect();
+    assert!(beside.len() >= 2 && under.len() >= 2, "{round:?}");
+    assert!(beside.iter().all(|(x, ..)| *x == pt(10 + 80 + 8)), "{round:?}");
+    assert!(under.iter().take(under.len() - 1).all(|(x, ..)| *x == pt(10)), "{round:?}");
+    assert!(round.len() > over.len(), "narrower lines are more lines");
+    let told = world.registry.ask(&Name::new(image::IMAGES), world.doc(), &Args::new()).unwrap();
+    assert_eq!(told[0].said.get("wraps"), Some(&AttrValue::Bool(true)));
+    // At the other edge the lines end before it and start where they always do.
+    world.run(image::SET_IMAGE_PLACE, &nth().with("x", far(200)).with("y", far(0)));
+    let ending = lines(&mut world);
+    let beside: Vec<_> = ending.iter().filter(|(_, y, _)| *y < picture_bottom).collect();
+    assert!(beside.iter().all(|(x, _, end)| *x == pt(10) && *end <= pt(10 + 200 - 8)), "{ending:?}");
+    // In the middle of a narrow sheet nothing fits beside it: the text starts under it.
+    world.run(image::SET_IMAGE_PLACE, &nth().with("x", far(20)).with("y", far(0)));
+    world.run(image::SET_IMAGE_SIZE, &nth().with("width", far(260)).with("height", far(40)));
+    let below = lines(&mut world);
+    assert!(below[0].1 >= picture_bottom.minus(pt(14)), "{below:?}");
+    // Let go of, the text lies under the picture again as it did.
+    world.run(image::SET_IMAGE_SIZE, &nth().with("width", far(80)).with("height", far(40)));
+    world.run(image::SET_IMAGE_PLACE, &nth().with("x", far(0)).with("y", far(0)));
+    world.run(image::SET_IMAGE_WRAP, &nth());
+    assert_eq!(lines(&mut world), over);
     world.doc().check().unwrap();
 }
 
