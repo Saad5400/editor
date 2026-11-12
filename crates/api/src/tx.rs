@@ -445,6 +445,16 @@ impl<'a> Tx<'a> {
         self
     }
 
+    /// The look the text of a block starts from, before what its stretches say: what its kind
+    /// and its own settings give it. Nothing where the plugins have no say here, or the node is
+    /// no block of text.
+    pub fn starts_as(&self, node: NodeId) -> Option<ed_inline::TextStyle> {
+        let registry = self.registry?;
+        let node = self.doc().node(node)?;
+        let (text, _) = registry.said().texts.get(&node.kind())?;
+        Some(registry.styles().node_text(&node, text))
+    }
+
     /// For the server: a transaction that starts after `ops` took `before` to `after`, so that normalisers
     /// can repair what the commit left. `ops()` then lists the repairs only.
     pub fn at_commit(

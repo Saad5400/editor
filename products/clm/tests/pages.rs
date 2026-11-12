@@ -8558,6 +8558,48 @@ fn tabs_go_to_the_stops_a_block_says() {
     world.doc().check().unwrap();
 }
 
+#[test]
+fn bold_is_toggled_as_it_is_seen_in_a_title_whose_text_is_bold_of_itself() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["Title here", "plain here"]);
+    world.caret(0, 0);
+    world.run(heading::SET_HEADING, &Args::new().with("level", int(1)));
+    // Which stretches of a block are bold, as they are read.
+    let bold = |world: &World, block: usize| -> Vec<(String, bool)> {
+        let prose = world.registry.prose(world.doc(), world.pages.geometry()).body;
+        let Some(ed_api::inline::Piece::Text(passage)) = prose.get(block) else { panic!("a block of text") };
+        passage.text.iter().map(|stretch| (stretch.text.to_string(), stretch.look.bold)).collect()
+    };
+    let part = |text: &str, bold: bool| (text.to_owned(), bold);
+    assert_eq!(bold(&world, 0), [part("Title here", true)]);
+    // In the title, toggling makes the word plain: it says it is not bold.
+    world.pick(0, 0, 5);
+    world.run(marks::TOGGLE_BOLD, &Args::new());
+    assert_eq!(bold(&world, 0), [part("Title", false), part(" here", true)]);
+    assert_eq!(
+        world.doc().inherited_at(world.block(0), 2).unwrap().get(marks::key(marks::BOLD)),
+        Some(&AttrValue::Bool(false))
+    );
+    // Toggled again it is bold as the title is, and says nothing.
+    world.run(marks::TOGGLE_BOLD, &Args::new());
+    assert_eq!(bold(&world, 0), [part("Title here", true)]);
+    assert_eq!(world.doc().inherited_at(world.block(0), 2).unwrap().get(marks::key(marks::BOLD)), None);
+    // Part plain and part bold picked together: all bold first.
+    world.pick(0, 0, 5);
+    world.run(marks::TOGGLE_BOLD, &Args::new());
+    world.pick(0, 3, 8);
+    world.run(marks::TOGGLE_BOLD, &Args::new());
+    assert_eq!(bold(&world, 0), [part("Tit", false), part("le here", true)]);
+    // In a paragraph it is as it was: bold says so, plain says nothing.
+    world.pick(1, 0, 5);
+    world.run(marks::TOGGLE_BOLD, &Args::new());
+    assert_eq!(bold(&world, 1), [part("plain", true), part(" here", false)]);
+    world.run(marks::TOGGLE_BOLD, &Args::new());
+    assert_eq!(bold(&world, 1), [part("plain here", false)]);
+    assert_eq!(world.doc().inherited_at(world.block(1), 2).unwrap().get(marks::key(marks::BOLD)), None);
+    world.doc().check().unwrap();
+}
+
 /// Content to put in, said as the command is told it: named values.
 fn brought(pairs: &[(&str, AttrValue)]) -> Args {
     pairs.iter().fold(Args::new(), |args, (name, value)| args.with(name, value.clone()))

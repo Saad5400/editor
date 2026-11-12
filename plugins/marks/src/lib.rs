@@ -186,17 +186,31 @@ fn toggle(tx: &mut Tx<'_>, name: &str) -> Result<Applied, CommandError> {
     if spans.is_empty() {
         return Ok(carry(tx, key, |props| (!on(props, name)).then_some(AttrValue::Bool(true))));
     }
+    // Text is bold where it says so, and where it says nothing in a block whose text is bold of
+    // itself — a title's. Toggling follows what is seen: there, text is made plain by saying it
+    // is not bold, and bold again by saying nothing.
+    let of_itself = |node: NodeId| name == BOLD && tx.starts_as(node).is_some_and(|look| look.bold);
     let has = |(node, from, to): &(NodeId, u64, u64)| {
+        let unsaid = of_itself(*node);
         tx.doc().ids_between(*node, *from, *to).is_some_and(|ids| {
             ids.iter().all(|range| {
                 let props = tx.doc().char_props(range);
-                props.iter().all(|(_, props)| props.get(key) == Some(&AttrValue::Bool(true)))
+                props.iter().all(|(_, props)| match props.get(key) {
+                    Some(AttrValue::Bool(on)) => *on,
+                    _ => unsaid,
+                })
             })
         })
     };
     let all = spans.iter().all(has);
-    for (node, from, to) in spans {
-        tx.set_props(node, from, to, vec![(key, (!all).then_some(AttrValue::Bool(true)))])?;
+    let spans: Vec<_> = spans.into_iter().map(|(node, from, to)| (node, from, to, of_itself(node))).collect();
+    for (node, from, to, unsaid) in spans {
+        let value = match (all, unsaid) {
+            (true, true) => Some(AttrValue::Bool(false)),
+            (true, false) | (false, true) => None,
+            (false, false) => Some(AttrValue::Bool(true)),
+        };
+        tx.set_props(node, from, to, vec![(key, value)])?;
     }
     Ok(Applied::Yes)
 }
