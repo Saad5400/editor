@@ -18,7 +18,8 @@ version shown on the pages, the Word file, handles for a finger — are built (A
   corner, and `pick-column` a column).
 - Copying and pasting (ADR 0044 keeps looks, titles, lists, tables, links and pictures): fields
   and clauses put back as what they were; the widths of a pasted table's columns.
-- Tables: lines and padding of a single cell, a table wider than the page.
+- Tables: lines and padding of a single cell, a table wider than the page, a column of titles
+  (rows and columns are made once more and moved a place; rows at the head are titles).
 - Pictures: text flowing round one, cropping; its
   words (`alt`) are kept in the Word file and not yet in the PDF, which has no tags.
 - Titles: numbers in other shapes than `1.1.` (titles that say so are numbered by their levels;

@@ -1972,7 +1972,7 @@ fn step() -> impl Strategy<Value = Step> {
             .prop_map(|(block, from, to, what, value)| Step::Look { block, from, to, what, value }),
         3 => (index(), 0u8..12, any::<u8>()).prop_map(|(block, what, value)| Step::Setting { block, what, value }),
         1 => (0u8..4).prop_map(Step::Pages),
-        1 => (index(), 0u8..11, any::<u8>()).prop_map(|(block, what, value)| Step::Table { block, what, value }),
+        1 => (index(), 0u8..13, any::<u8>()).prop_map(|(block, what, value)| Step::Table { block, what, value }),
         1 => (index(), index(), index(), index(), any::<u8>())
             .prop_map(|(block, at, to_block, to, shape)| Step::Bring { block, at, to_block, to, shape }),
     ]
@@ -2109,6 +2109,14 @@ impl World {
                     3 => (table::ADD_COLUMN, Args::new().with("before", AttrValue::Bool(value % 2 == 0))),
                     4 => (table::DELETE_ROW, Args::new()),
                     5 => (table::DELETE_COLUMN, Args::new()),
+                    11 => (
+                        [table::DUPLICATE_ROW, table::DUPLICATE_COLUMN][usize::from(*value % 2)],
+                        Args::new(),
+                    ),
+                    12 => (
+                        [table::MOVE_ROW, table::MOVE_COLUMN][usize::from(*value % 2)],
+                        Args::new().with("before", AttrValue::Bool(value % 4 < 2)),
+                    ),
                     6 if value % 4 == 0 => (table::DELETE_TABLE, Args::new()),
                     6 | 7 => (editing::TAB, Args::new()),
                     _ => (editing::BACK_TAB, Args::new()),
@@ -8673,4 +8681,87 @@ fn the_tab_key_pushes_a_block_in_at_its_start_and_is_a_tab_inside_a_line() {
     assert_eq!((world.head(), pushed(&world, cell)), ((cell + 1, 0), 0));
     world.doc().check().unwrap();
     world.settle();
+}
+
+#[test]
+fn a_row_and_a_column_are_made_once_more_and_moved_a_place() {
+    let start = || {
+        let mut world = World::new(sheet(260, 4000));
+        world.write(&["before", "after"]);
+        world.table(0, 3, 3);
+        world.name_cells();
+        world
+    };
+    let cells = |world: &World| -> String {
+        let texts = world.texts();
+        texts[1..texts.len() - 1].join(" ")
+    };
+    let back = || Args::new().with("before", AttrValue::Bool(true));
+    // The caret's row once more under it, with what its cells hold and how they look.
+    let mut world = start();
+    world.pick(5, 0, 1);
+    world.run(marks::TOGGLE_BOLD, &Args::new());
+    world.caret(5, 1);
+    world.run(table::SET_CELL_FILL, &Args::new().with("value", int(0x00FF_00FF)));
+    world.run(table::DUPLICATE_ROW, &Args::new());
+    assert_eq!(cells(&world), "c1 c2 c3 c4 c5 c6 c4 c5 c6 c7 c8 c9");
+    let filled = |world: &World, block: usize| {
+        let cell = world.doc().parent_of(world.block(block)).unwrap();
+        world.doc().node(cell).unwrap().attr(attr_key(&Name::new(table::FILL))).is_some()
+    };
+    assert_eq!([5, 8, 7, 9].map(|block| filled(&world, block)), [true, true, false, false]);
+    let prose = format!("{:?}", world.registry.prose(world.doc(), world.pages.geometry()).body);
+    assert_eq!(prose.matches("bold: true").count(), 2, "the copy's first letter is bold as the first's");
+    world.doc().check().unwrap();
+    world.settle();
+    world.editor.undo().unwrap();
+    assert_eq!(cells(&world), "c1 c2 c3 c4 c5 c6 c7 c8 c9", "one step back");
+    // A column the same way, beside the caret's.
+    world.caret(5, 1);
+    world.run(table::DUPLICATE_COLUMN, &Args::new());
+    assert_eq!(cells(&world), "c1 c2 c2 c3 c4 c5 c5 c6 c7 c8 c8 c9");
+    // A row moved a place down and back up; the caret stays in its cell; no further than the edges.
+    let mut world = start();
+    world.caret(5, 1);
+    world.run(table::MOVE_ROW, &Args::new());
+    assert_eq!((cells(&world), world.head()), ("c1 c2 c3 c7 c8 c9 c4 c5 c6".to_owned(), (8, 0)));
+    assert_eq!(world.try_run(table::MOVE_ROW, &Args::new()), Ok(Ran::NotApplicable), "it is the last");
+    world.run(table::MOVE_ROW, &back());
+    world.run(table::MOVE_ROW, &back());
+    assert_eq!((cells(&world), world.head()), ("c4 c5 c6 c1 c2 c3 c7 c8 c9".to_owned(), (2, 0)));
+    assert_eq!(world.try_run(table::MOVE_ROW, &back()), Ok(Ran::NotApplicable), "it is the first");
+    // A column moved a place on and back.
+    let mut world = start();
+    world.caret(5, 1);
+    world.run(table::MOVE_COLUMN, &Args::new());
+    assert_eq!((cells(&world), world.head()), ("c1 c3 c2 c4 c6 c5 c7 c9 c8".to_owned(), (6, 0)));
+    assert_eq!(world.try_run(table::MOVE_COLUMN, &Args::new()), Ok(Ran::NotApplicable));
+    world.run(table::MOVE_COLUMN, &back());
+    world.run(table::MOVE_COLUMN, &back());
+    assert_eq!(cells(&world), "c2 c1 c3 c5 c4 c6 c8 c7 c9");
+    assert_eq!(world.try_run(table::MOVE_COLUMN, &back()), Ok(Ran::NotApplicable));
+    world.doc().check().unwrap();
+    world.settle();
+    // A row or a column with a cell that lies over others in it is neither made again nor moved;
+    // the others are.
+    let mut world = start();
+    world.across((1, 0), (2, 1));
+    world.run(table::MERGE_CELLS, &Args::new());
+    world.caret(1, 0);
+    for name in [table::DUPLICATE_ROW, table::DUPLICATE_COLUMN, table::MOVE_ROW, table::MOVE_COLUMN] {
+        assert_eq!(world.try_run(name, &Args::new()), Ok(Ran::NotApplicable), "{name}");
+    }
+    let last = world.texts().len() - 2;
+    world.caret(last, 0);
+    world.run(table::DUPLICATE_ROW, &Args::new());
+    assert!(cells(&world).ends_with("c7 c8 c9 c7 c8 c9"), "{}", cells(&world));
+    // Outside a table there is nothing to do; what is no yes or no is refused.
+    world.caret(0, 0);
+    for name in [table::DUPLICATE_ROW, table::DUPLICATE_COLUMN, table::MOVE_ROW, table::MOVE_COLUMN] {
+        assert_eq!(world.try_run(name, &Args::new()), Ok(Ran::NotApplicable), "{name}");
+    }
+    world.caret(last, 0);
+    let bad = Err(CommandError::BadArg(Arc::from("before")));
+    assert_eq!(world.try_run(table::MOVE_ROW, &Args::new().with("before", int(1))), bad);
+    world.doc().check().unwrap();
 }

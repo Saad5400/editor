@@ -30,6 +30,15 @@ pub const INSERT_TABLE: &str = "insert-table";
 pub const ADD_ROW: &str = "add-row";
 /// A new column after the caret's, or before it with `before`.
 pub const ADD_COLUMN: &str = "add-column";
+/// A row like the caret's under it, with what its cells hold and how they look; and a column like
+/// the caret's beside it. Not where a cell that lies over others is among them.
+pub const DUPLICATE_ROW: &str = "duplicate-row";
+pub const DUPLICATE_COLUMN: &str = "duplicate-column";
+/// Move the caret's row one place down, or with `before` true one place up; and the caret's column
+/// one place on, or with `before` true one place back. The caret goes with it. Not where a cell
+/// that lies over others is among its cells, and not past the table's edge.
+pub const MOVE_ROW: &str = "move-row";
+pub const MOVE_COLUMN: &str = "move-column";
 pub const DELETE_ROW: &str = "delete-row";
 pub const DELETE_COLUMN: &str = "delete-column";
 pub const DELETE_TABLE: &str = "delete-table";
@@ -88,6 +97,18 @@ const WIDTHS: (i64, i64) = (10 * 64, 2000 * 64);
 /// The most rows and columns a new table is made with.
 pub const MOST: (i64, i64) = (100, 20);
 
+/// The commands about a table's rows and columns: more of them, fewer, one once more, one moved.
+fn rows_and_columns(r: &mut Registrar<'_>) -> Result<(), RegisterError> {
+    r.command(&Name::new(ADD_ROW), |tx, args| add(tx, args, Axis::Row))?;
+    r.command(&Name::new(ADD_COLUMN), |tx, args| add(tx, args, Axis::Col))?;
+    r.command(&Name::new(DELETE_ROW), |tx, _| delete(tx, Axis::Row))?;
+    r.command(&Name::new(DELETE_COLUMN), |tx, _| delete(tx, Axis::Col))?;
+    r.command(&Name::new(DUPLICATE_ROW), |tx, _| duplicate(tx, Axis::Row))?;
+    r.command(&Name::new(DUPLICATE_COLUMN), |tx, _| duplicate(tx, Axis::Col))?;
+    r.command(&Name::new(MOVE_ROW), |tx, args| shift_line(tx, args, Axis::Row))?;
+    r.command(&Name::new(MOVE_COLUMN), |tx, args| shift_line(tx, args, Axis::Col))?;
+    Ok(())
+}
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Table;
 
@@ -456,6 +477,131 @@ fn beside(doc: &Document, table: NodeId) -> Option<NodeId> {
 }
 
 /// Take the caret's row or column away; the last one takes the table with it.
+/// Write the blocks of one cell into another that holds one empty block: each with its kind, its
+/// settings and its text in its looks.
+fn copy_blocks(tx: &mut Tx<'_>, from: &Node, into: NodeId) -> Result<(), CommandError> {
+    let Body::Blocks(children) = from.body() else {
+        return Ok(());
+    };
+    let mut last = into;
+    for (at, block) in
+        children.iter().map(ed_api::model::Child::node).filter(|block| block.is_live()).enumerate()
+    {
+        let Body::Inline(runs) = block.body() else { continue };
+        let copy = if at == 0 { into } else { tx.insert_node(block.kind(), NodePos::After(last))? };
+        if at == 0 {
+            tx.set_kind(copy, block.kind())?;
+        }
+        last = copy;
+        for (attr, value, _) in block.attrs() {
+            if let Some(value) = value {
+                tx.set_attr(copy, attr, Some(value.clone()))?;
+            }
+        }
+        let mut end = 0u64;
+        for run in runs.iter().filter(|run| run.is_live()) {
+            tx.insert_text(copy, end, run.text(), TextProps::Set(run.props().clone()))?;
+            end = end.saturating_add(u64::try_from(run.text().encode_utf16().count()).unwrap_or(0));
+        }
+    }
+    Ok(())
+}
+
+/// A line like the caret's — its row or its column — put after the line at `after` among the
+/// shown ones, or first with none: a cell for each line it crosses, holding what the caret's
+/// line's cell there holds, looking as it looks. `Ok(None)` where a cell of the caret's line lies
+/// over others or under one: such a line is not copied.
+fn copy_line(
+    tx: &mut Tx<'_>,
+    at: &Place,
+    axis: Axis,
+    after: Option<usize>,
+) -> Result<Option<LineId>, CommandError> {
+    let (own, other) = if axis == Axis::Row { (&at.rows, &at.cols) } else { (&at.cols, &at.rows) };
+    let own_at = if axis == Axis::Row { at.row } else { at.col };
+    let place = |crossing: usize| if axis == Axis::Row { (own_at, crossing) } else { (crossing, own_at) };
+    let whole = (0..other.len()).all(|crossing| {
+        let (row, col) = place(crossing);
+        let slot = at.slot(row, col);
+        (slot.row, slot.col, slot.rows, slot.cols) == (row, col, 1, 1)
+    });
+    if !whole {
+        return Ok(None);
+    }
+    let line = tx.fresh(1)?;
+    let grid = at.table.id();
+    let after = after.and_then(|after| own.get(after)).copied();
+    tx.push(Op::InsertLine { axis, id: line, grid, after })?;
+    for (crossing, other_line) in other.iter().enumerate() {
+        let (row, col) = if axis == Axis::Row { (line, *other_line) } else { (*other_line, line) };
+        tx.push(Op::Materialise { grid, row, col })?;
+        let (from_row, from_col) = place(crossing);
+        let Some(from) = at.cell(from_row, from_col) else { continue };
+        copy_blocks(tx, &from, cell_child_id(grid, row, col))?;
+        // The cell looks as the one it is like: its colour, where its text stands, its sizes.
+        let made = tx.doc().node(grid).and_then(|table| match table.body() {
+            Body::Grid(cells) => cells.cell(row, col).map(|cell| cell.id()),
+            _ => None,
+        });
+        if let Some(made) = made {
+            for (attr, value, _) in from.attrs() {
+                if let Some(value) = value.filter(|_| attr != key(HIDDEN)) {
+                    tx.set_attr(made, attr, Some(value.clone()))?;
+                }
+            }
+        }
+    }
+    Ok(Some(line))
+}
+
+/// The caret's row or column once more, after itself.
+fn duplicate(tx: &mut Tx<'_>, axis: Axis) -> Result<Applied, CommandError> {
+    let Some(at) = here(tx) else {
+        return Ok(Applied::NotApplicable);
+    };
+    let own_at = if axis == Axis::Row { at.row } else { at.col };
+    Ok(if copy_line(tx, &at, axis, Some(own_at))?.is_some() { Applied::Yes } else { Applied::NotApplicable })
+}
+
+/// The caret's row or column a place on or back: one like it is put there, the caret's own goes,
+/// and the caret stands in the cell it stood in.
+fn shift_line(tx: &mut Tx<'_>, args: &Args, axis: Axis) -> Result<Applied, CommandError> {
+    let back = before(args)?;
+    let Some(at) = here(tx) else {
+        return Ok(Applied::NotApplicable);
+    };
+    let (own, own_at) = if axis == Axis::Row { (&at.rows, at.row) } else { (&at.cols, at.col) };
+    // After the line beyond its neighbour: two back for a move back, one on for a move on.
+    let after = if back {
+        match own_at {
+            0 => return Ok(Applied::NotApplicable),
+            1 => None,
+            at => at.checked_sub(2),
+        }
+    } else if own_at.saturating_add(1) < own.len() {
+        Some(own_at.saturating_add(1))
+    } else {
+        return Ok(Applied::NotApplicable);
+    };
+    let Some(old) = own.get(own_at).copied() else {
+        return Ok(Applied::NotApplicable);
+    };
+    let Some(line) = copy_line(tx, &at, axis, after)? else {
+        return Ok(Applied::NotApplicable);
+    };
+    let mut elems = IdRangeSet::new();
+    elems.insert_id(old);
+    let op = tx.fresh(1)?;
+    tx.push(Op::Delete { op, elems })?;
+    let grid = at.table.id();
+    let stays = if axis == Axis::Row { at.cols.get(at.col) } else { at.rows.get(at.row) };
+    if let Some(stays) = stays {
+        let (row, col) = if axis == Axis::Row { (line, *stays) } else { (*stays, line) };
+        tx.place_caret(cell_child_id(grid, row, col), 0)?;
+    }
+    Ok(Applied::Yes)
+}
+
 fn delete(tx: &mut Tx<'_>, axis: Axis) -> Result<Applied, CommandError> {
     let Some(at) = here(tx) else {
         return Ok(Applied::NotApplicable);
@@ -1030,10 +1176,7 @@ impl Plugin for Table {
             }
             Ok(Applied::Yes)
         })?;
-        r.command(&Name::new(ADD_ROW), |tx, args| add(tx, args, Axis::Row))?;
-        r.command(&Name::new(ADD_COLUMN), |tx, args| add(tx, args, Axis::Col))?;
-        r.command(&Name::new(DELETE_ROW), |tx, _| delete(tx, Axis::Row))?;
-        r.command(&Name::new(DELETE_COLUMN), |tx, _| delete(tx, Axis::Col))?;
+        rows_and_columns(r)?;
         r.command(&Name::new(DELETE_TABLE), |tx, _| match here(tx) {
             Some(at) => delete_table(tx, &at),
             None => Ok(Applied::NotApplicable),
