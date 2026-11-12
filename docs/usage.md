@@ -213,13 +213,23 @@ there: a field stands in the line, or with `float` floats with its corner where 
 shift key turns the one into the other — and is given a name of its own where `args` has no
 `id`. `view.putAt(page, x, y, { name, args, float })` does the same by hand.
 
-## Pictures
+## An editor that offers less
 
-`view.insertPicture(file)` puts a picture in at the caret (kept by your `upload`, or inside the
-document when small); a file pasted or dropped on a page goes the same way. With
-`mount(host, { dropFloats: true })` a dropped file floats with its corner where it fell. A
-picture's corner is drawn to make it larger or smaller: it keeps its shape and is never less
-than thirty points across; with the shift key it takes any shape.
+```js
+await mount(host, { profile: 'text', fonts });       // text with titles, lists, quotes, links
+await mount(host, { profile: 'plain', fonts });      // paragraphs with their looks
+await mount(host, { without: ['table', 'clause', 'field'], fonts });
+```
+
+```html
+<ed-editor profile="text" toolbar="bold italic link | bullets numbers"></ed-editor>
+```
+
+For a message, a note, what a clause is for. The plugins named are kept quiet: their commands do
+nothing, nothing typed makes what they make, and what is pasted or read from a Word file comes
+in as what the editor does offer (a table as its cells' paragraphs). A document that holds more
+is still shown whole. Plugin names: `table`, `image`, `field`, `clause`, `rule`, `comment`,
+`suggest`, `heading`, `list`, `quote`, `marks`.
 
 ## Hints, and the keyboard
 
@@ -346,6 +356,12 @@ call `view.insertPicture(file)` with the `File` of a file input. Give `mount` an
 keeps the file and resolves with its address, and the document names the picture by that address;
 without one, a picture under about 3 MB is kept inside the document. A click on a picture picks it;
 its lower corner makes it larger or smaller.
+
+`view.insertPicture(file)` puts a picture in at the caret (kept by your `upload`, or inside the
+document when small); a file pasted or dropped on a page goes the same way. With
+`mount(host, { dropFloats: true })` a dropped file floats with its corner where it fell. A
+picture's corner is drawn to make it larger or smaller: it keeps its shape and is never less
+than thirty points across; with the shift key it takes any shape.
 
 ## On a telephone
 
