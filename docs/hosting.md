@@ -1,0 +1,103 @@
+# Hosting the editor in an application
+
+What an application does to use the editor, in the order it meets it. The decisions behind each
+part are in `docs/adr/` (numbers in brackets); this page only says how.
+
+## 1. The server
+
+```
+ed-clm-server <address> <documents> <secret file> [application's address [fonts]]
+```
+
+- `<address>`: where browsers reach the rooms, over WebSocket. Behind the application's proxy,
+  which brings TLS.
+- `<documents>`: a directory; one directory per document is kept under it. Back it up as files.
+- `<secret file>`: at least 32 bytes, shared with the application and nobody else [0023].
+- `[application's address]`: where the application's own side asks and writes over HTTP [0028].
+  Only the application's machines should reach it.
+- `[fonts]`: a directory of font files (`amiri.ttf`, `amiri-bold.ttf`, …); with it the server makes
+  PDF files [0029].
+
+Documents of the old editor are moved once with `ed-clm-migrate <file> <documents>` [0020].
+
+## 2. Passes
+
+Nobody enters a document's room without a pass the application signed [0023]: five lines — `v1`,
+the document's name, who the bearer is, their seat, the last second (Unix time) the pass is good at —
+in base64 for URLs without padding, a dot, and their HMAC-SHA256 under the secret in hexadecimal.
+
+```php
+function editor_pass(string $secret, string $doc, string $who, string $seat, int $expires): string
+{
+    $words = implode("\n", ['v1', $doc, $who, $seat, $expires]);
+
+    return rtrim(strtr(base64_encode($words), '+/', '-_'), '=').'.'.hash_hmac('sha256', $words, $secret);
+}
+```
+
+This function's output for the test secret is the pass `bindings/server/tests/rooms.rs` reads
+(`a_pass_is_what_the_application_signed_and_nothing_else`).
+
+- A document's name: letters, digits, `-` and `_`, at most 64.
+- `who`: the application's own name for the user, one line. The room remembers which actor each
+  `who` is; it is also what the others are told to show a name by.
+- Seats [0022, 0030]: `owner` (everything, and may copy and remove documents), `editor`,
+  `suggester`, `reader`, `party:<name>` — fills the fields whose `party` is `<name>` and nothing else.
+- Keep passes short-lived (minutes). The page asks for a fresh one whenever it reconnects [0024].
+
+## 3. The page
+
+```js
+import { mount } from './shell/mount.js';
+
+const { view, link, seat } = await mount(hostElement, {
+    server: 'wss://…',
+    doc: 'contract-7',
+    pass: () => fetch('/editor-pass/contract-7').then((answer) => answer.text()),
+    fonts: [{ family: 'amiri', url: '/fonts/amiri.ttf' }],
+    names: (who) => displayNameOf(who),
+    cover: coverUrl,
+    backdrop: paperUrl,
+});
+```
+
+`shell/plain.html` is this and nothing else. What the view offers the application:
+
+| For | Call |
+| --- | --- |
+| a toolbar | `view.run(name, args)`, `view.look()`, `view.onChange(listener)`, `view.undo()`, `view.redo()` |
+| fields [0015, 0021] | `view.ask('fields')` (each with its page and box), `view.ask('fields', { waiting: true })`, `view.onField = (field) => …`, `view.run('set-field', { id, value })` |
+| blocks the application knows by name [0027] | `view.ask('blocks', { ref })`, `view.revealBlock(ref)`, `view.run('write-block' \| 'add-block' \| 'remove-block', …)` |
+| notes, search results, an assistant's findings [0027] | `view.mark(group, [{ ref, from, to, color }])` |
+| a strip of pages | `view.thumbnail(page, canvas, width)`, `view.revealPage(page)`, `view.state.pages` |
+| size | `view.setZoom(zoom)` |
+| the connection [0024] | `link.onState = (state) => …` (`live`, `away`, `refused`), `link.close()` |
+
+`seat` is the seat the server gave: show a reader no toolbar, a party only its fields.
+
+## 4. The application's own side
+
+Over HTTP on the application's address, the pass in `Authorization: Bearer <pass>` [0028–0031]:
+
+| Request | Does |
+| --- | --- |
+| `POST /v1/docs/<doc>/ask` `{"question": "fields", "args": {"waiting": true}}` | answers `{"records": […]}`; also `blocks`, `cells` |
+| `POST /v1/docs/<doc>/run` `{"command": "set-field", "args": {"id": "…", "value": "…"}}` | one transaction in the pass's seat, seen at once by everyone in the room; `{"changed": true}` |
+| `GET /v1/docs/<doc>/pdf` (`?version=<seq>`) | the document as a PDF file |
+| `PUT /v1/docs/<doc>` `{"copy_of": "<other>"}` | a document made out of another (a contract from a template) |
+| `DELETE /v1/docs/<doc>` | the document taken away, once nobody is in it |
+| `GET /v1/docs/<doc>/versions`, `POST` there `{"name": "…"}` | saved versions listed, one saved |
+| `POST /v1/docs/<doc>/restore` `{"seq": 7}` | the document made to read as that version did |
+
+A new empty document needs no request: it comes into being when its room is first entered.
+Errors are `{"error": "…"}` with 400 (cannot be read), 401 (the door), 404, 422 (refused).
+
+To record a party's signature: sign a pass for `party:<name>`, then `run` `set-field` with the
+field's `id` and the signature picture's address as `value`. The party's seat cannot touch anything
+else, and neither can a request made in its name [0022].
+
+## 5. What is not there yet
+
+See "Not built yet" at the end of each ADR. Chief for an application: pictures the application keeps
+are not in the server's PDF (only pictures written into the document), there is no list of stored
+documents, and the application is not told when a document changes — it asks.
