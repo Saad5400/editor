@@ -629,6 +629,23 @@ def main():
         check('the edge of a column is dragged to make it wider', pointer == 'col-resize' and abs(grown - 30 * scale) < 3 and abs((before[1]['width'] - after[1]['width']) - grown) < 3 and after[2]['width'] == after[0]['width'], (pointer, grown, before[:2], after[:2]))
         page.mouse.move(edge[0] - 60, edge[1] )
         check('away from an edge the pointer is as over text', page.evaluate("document.querySelector('.ed-pages').style.cursor") == '')
+        # The line under a row is dragged: the row is as tall as it was let go at, its neighbour as before.
+        low = page.evaluate("""(cell) => {
+            const k = window.editor.scale / 64;
+            const box = document.querySelector(`.ed-page[data-page="${cell.page}"]`).getBoundingClientRect();
+            return [box.left + (cell.x + cell.width / 2) * k, box.top + (cell.y + cell.height) * k];
+        }""", after[0])
+        page.mouse.move(low[0], low[1])
+        pointer = page.evaluate("document.querySelector('.ed-pages').style.cursor")
+        page.mouse.down()
+        page.mouse.move(low[0], low[1] + 20, steps=3)
+        page.mouse.move(low[0], low[1] + 40, steps=3)
+        page.mouse.up()
+        page.wait_for_timeout(100)
+        tall = cells()
+        taller = tall[2]['y'] - after[2]['y']
+        check('the line under a row is dragged to make it taller', pointer == 'row-resize' and abs(taller - 40 * scale) < 3 and tall[0]['y'] == after[0]['y'] and tall[3]['y'] == tall[2]['y'] and tall[2]['height'] == after[2]['height'], (pointer, taller, after[0], tall[0], after[2], tall[2]))
+        page.mouse.move(low[0], low[1] - 12)
         # A small picture of a page, for a strip of pages beside the document, and going to a page.
         small = page.evaluate("""() => {
             const canvas = document.createElement('canvas');

@@ -1162,6 +1162,13 @@ export class EditorView {
                 return { cell, grows: fromRight ? -1 : 1, at: end };
             }
         }
+        // The line under a row is taken hold of to make the row taller or shorter.
+        for (const cell of this.cells) {
+            const under = cell.y + cell.height;
+            if (cell.page === page && Math.abs(y - under) <= near && x >= cell.x && x <= cell.x + cell.width) {
+                return { cell, row: true, at: under };
+            }
+        }
         return null;
     }
 
@@ -1170,6 +1177,10 @@ export class EditorView {
         const { field, corner, from, edge } = this.grab;
         const k = AU / this.scale;
         const [across, down] = [(event.clientX - from[0]) * k, (event.clientY - from[1]) * k];
+        if (edge?.row) {
+            const { cell } = edge;
+            return { x: cell.x, y: edge.at + down, width: cell.width, height: 0, across, down };
+        }
         if (edge) {
             const { cell } = edge;
             return { x: edge.at + across, y: cell.y, width: 0, height: cell.height, across, down };
@@ -1210,6 +1221,19 @@ export class EditorView {
                 const picked = new Request().click(page, field.x + 1, middle, false).click(page, field.x + field.width - 1, middle, true);
                 const size = { width: Math.round(box.width), height: Math.round(box.height) };
                 this.send(picked.run('set-image-size', size));
+            }
+            return;
+        }
+        if (edge?.row) {
+            if (moved) {
+                // The caret goes into the cell, whose row is from now on no shorter than this.
+                const { cell } = edge;
+                // A row is as tall as from its cells' tops to the tops of the row under it.
+                const below = this.cells.find((other) => other.table === cell.table && other.row === cell.row + 1 && other.page === cell.page);
+                const tall = below ? below.y - cell.y : cell.height;
+                const height = Math.round(Math.max(10 * AU, tall + box.down));
+                const inside = new Request().click(page, cell.x + cell.width / 2, cell.y + cell.height / 2, false);
+                this.send(inside.run('set-row-height', { height }));
             }
             return;
         }
@@ -1258,7 +1282,8 @@ export class EditorView {
         if (!this.dragging && event.buttons === 0) {
             // Over the edge of a column the pointer says the edge can be moved.
             const { page, x, y } = this.place(event);
-            this.pages.style.cursor = this.edgeAt(page, x, y) ? 'col-resize' : '';
+            const edge = this.edgeAt(page, x, y);
+            this.pages.style.cursor = edge ? (edge.row ? 'row-resize' : 'col-resize') : '';
             // Beside the block under a mouse stands a grip to take it by and move it.
             if (event.pointerType === 'mouse' && !this.carried) {
                 this.showGrip(this.blockAt(page, x, y));

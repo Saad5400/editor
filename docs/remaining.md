@@ -16,8 +16,7 @@ version shown on the pages, the Word file, handles for a finger — are built (A
   changed as they are typed.
 - Picking: from outside a table into it as whole cells; cells copied and put back as cells
   (ADR 0043 picks cells from corner to corner, and `pick-column` a column).
-- Tables: the height of a row dragged, lines and padding of a
-  single cell, a table wider than the page.
+- Tables: lines and padding of a single cell, a table wider than the page.
 - Pictures: text flowing round one, moved by the mouse when it floats, cropping; its words
   (`alt`) are kept in the Word file and not yet in the PDF, which has no tags.
 - Titles: numbers in other shapes than `1.1.` (titles that say so are numbered by their levels;
