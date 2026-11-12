@@ -1055,9 +1055,14 @@ def main():
         # A look chosen with nothing picked lights its button and shows in the next letter typed.
         lit = lambda: page.evaluate("document.querySelector('button[data-run=\"toggle-bold\"]').classList.contains('on')")
         check('no button is lit over plain text', not lit())
+        was = [state()['caret'], page.evaluate('window.editor.host.scrollTop')]
         page.keyboard.press('PageDown')
-        check('the page key goes one page on', state()['caret']['page'] == 1, state())
+        now = [state()['caret'], page.evaluate('window.editor.host.scrollTop')]
+        further = (now[0]['page'], now[0]['y']) > (was[0]['page'], was[0]['y'])
+        check('the page key goes a window further on, and the pages with it', further and now[1] > was[1], (was, now))
         page.keyboard.press('PageUp')
+        back = [state()['caret'], page.evaluate('window.editor.host.scrollTop')]
+        check('and the other page key goes back', back[0]['page'] == was[0]['page'] and abs(back[0]['y'] - was[0]['y']) < 2000 and back[1] == was[1], (was, back))
         page.click('button[data-run="toggle-bold"]')
         check('the button of a chosen look is lit', lit())
         page.keyboard.type('Z')

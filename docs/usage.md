@@ -352,7 +352,9 @@ makes the caret's block a title of that level and Ctrl/⌘+Alt+0 a paragraph; Ct
 numbered list, +8 a list of dots, +B a quote, +S strikes the text through; Ctrl/⌘+Shift+L, E, R, J put the lines at the start, the middle,
 the end, or from edge to edge; Ctrl/⌘+K makes or changes a link; Alt+Shift+↑/↓ moves the block.
 Ctrl+Backspace and Ctrl+Delete (⌥ on a Mac) erase a whole word; Ctrl/⌘+Enter starts a new page;
-Ctrl/⌘+F looks for words and Ctrl/⌘+H replaces them.
+Ctrl/⌘+F looks for words and Ctrl/⌘+H replaces them. With the find bar open, F3 or Ctrl/⌘+G goes to the next place
+found (with shift, the one before). PageUp and PageDown go a window's height. Picked text is drawn
+to another place with the mouse (with Ctrl, or ⌥ on a Mac, a copy of it).
 
 Typed, not chosen: `- `, `1. `, `# ` and their like at the start of a paragraph make a list or a
 title, `> ` a quote, `---` a line across; `**words**` makes the words bold as the last sign is

@@ -38,7 +38,11 @@ export const ENTRIES = {
     cut: { needs: 'picked', run: (view) => view.toClipboard().then(() => view.picked() && view.run('delete-backward')) },
     paste: { run: (view) => view.fromClipboard() },
     'add-row': does('add-row'),
+    'add-row-above': does('add-row', { before: true }),
     'add-column': does('add-column'),
+    'add-column-before': does('add-column', { before: true }),
+    'title-row': does('set-table-titles', { row: true }),
+    'title-column': does('set-table-titles', { column: true }),
     'delete-row': does('delete-row'),
     'delete-column': does('delete-column'),
     'merge-cells': does('merge-cells'),
@@ -52,7 +56,8 @@ export const SLASH = ['paragraph', 'title-1', 'title-2', 'title-3', '|', 'bullet
 export const PICTURE = ['picture-float', 'picture-lock', 'picture-alt', 'picture-crop', '|', 'picture-remove'];
 export const CONTEXT = [
     'cut', 'copy', 'paste', '|',
-    'add-row', 'add-column', 'delete-row', 'delete-column', 'merge-cells', 'split-cell', 'delete-table',
+    'add-row-above', 'add-row', 'add-column-before', 'add-column', 'delete-row', 'delete-column', '|',
+    'merge-cells', 'split-cell', 'title-row', 'title-column', 'delete-table',
 ];
 
 export const WORDS = {
@@ -65,7 +70,11 @@ export const WORDS = {
         cut: 'قص',
         paste: 'لصق',
         'add-row': 'صف جديد تحت هذا الصف',
+        'add-row-above': 'صف جديد فوق هذا الصف',
         'add-column': 'عمود جديد بعد هذا العمود',
+        'add-column-before': 'عمود جديد قبل هذا العمود',
+        'title-row': 'جعل الصف الأول صف عناوين',
+        'title-column': 'جعل العمود الأول عمود عناوين',
         'delete-row': 'حذف الصف',
         'delete-column': 'حذف العمود',
         'merge-cells': 'دمج الخلايا المحددة',
@@ -88,7 +97,11 @@ export const WORDS = {
         cut: 'Cut',
         paste: 'Paste',
         'add-row': 'Row below',
+        'add-row-above': 'Row above',
         'add-column': 'Column after',
+        'add-column-before': 'Column before',
+        'title-row': 'Make the first row a row of titles',
+        'title-column': 'Make the first column a column of titles',
         'delete-row': 'Delete row',
         'delete-column': 'Delete column',
         'merge-cells': 'Merge the picked cells',
@@ -278,6 +291,13 @@ export function menus(view, options = {}) {
         }
     };
     view.onKey = (event) => {
+        if (!list && event.key === 'Escape' && (over || at_picture)) {
+            hushed = true;
+            view.pictured = null;
+            lift();
+            leave();
+            return true;
+        }
         if (!list) {
             return false;
         }
@@ -388,6 +408,8 @@ export function menus(view, options = {}) {
     const picked = options.picked === false ? null : (options.picked ?? PICKED);
     let over = null;
     let held = false;
+    // Escape sends the bar away until something else is picked.
+    let hushed = false;
     const lift = () => {
         over?.bar.destroy();
         over?.box.remove();
@@ -461,7 +483,8 @@ export function menus(view, options = {}) {
 
     const float = () => {
         // A picture that was pressed on has its own bar, and the text's stays away.
-        const found = picked && !held && !beside() && !view.touching && view.editable !== false && !list ? view.picked() : null;
+        // And while words are looked for, what is picked is a place found, not text to give looks to.
+        const found = picked && !held && !beside() && !view.touching && view.editable !== false && !list && !view.sought && !hushed ? view.picked() : null;
         if (!found) {
             lift();
             return;
@@ -502,6 +525,9 @@ export function menus(view, options = {}) {
         // meanwhile — a key, another's writing — closes it. Pages made in the background change nothing.
         if (list && !slashed && !busy && (change.docChanged || change.selectionChanged)) {
             close();
+        }
+        if (change.selectionChanged) {
+            hushed = false;
         }
         typed();
         float();

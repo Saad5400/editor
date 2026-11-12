@@ -180,6 +180,13 @@ export function finder(view, { lang, words = {}, replace = true } = {}) {
             } else {
                 go(state.at + (event.shiftKey ? -1 : 1));
             }
+        } else if (event.key === 'F3' || ((MAC ? event.metaKey : event.ctrlKey) && event.key.toLowerCase() === 'g')) {
+            event.preventDefault();
+            go(state.at + (event.shiftKey ? -1 : 1));
+        } else if (event.key === 'Tab' && !event.shiftKey && event.target === sought && !second.hidden) {
+            // From what is looked for straight to what it is replaced by.
+            event.preventDefault();
+            put.focus();
         } else if ((MAC ? event.metaKey : event.ctrlKey) && ['f', 'h'].includes(event.key.toLowerCase())) {
             event.preventDefault();
             open(event.key.toLowerCase() === 'h');
@@ -232,6 +239,14 @@ export function finder(view, { lang, words = {}, replace = true } = {}) {
         });
     });
     view.onFind = open;
+    // With the bar open, F3 and the command key with G go on from the pages too.
+    view.onFindNext = (back) => {
+        if (bar.hidden || !state.found) {
+            return false;
+        }
+        go(state.at + (back ? -1 : 1));
+        return true;
+    };
 
     return {
         element: bar,
@@ -242,6 +257,7 @@ export function finder(view, { lang, words = {}, replace = true } = {}) {
             stop?.();
             if (view.onFind === open) {
                 view.onFind = null;
+                view.onFindNext = null;
             }
             view.find('');
             holder.remove();

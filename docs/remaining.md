@@ -54,6 +54,32 @@ bar at a picture with cutting. Not built:
 - A table of contents put into the text (`ask('titles')` tells the outline for a panel).
 - Styles by name beyond the titles' levels.
 
+## From using it by hand against Word and Google Docs (2026-11-12)
+
+A reader who had not written the editor used it in a browser as a user would. What it found
+that blocked or clearly fell short is fixed (a second click on an Arabic word, steps to take
+back word by word and gone to, picked text drawn elsewhere, the pages scrolling while text is
+picked, the keyboard kept beside the pages, a table's edge under the grip, a forgiving link
+box, Word's lists and named colours pasted, a frame and handles on a picture, lists kept in
+the window, the page keys by a window's height, F3). Left, all of them polish:
+
+- Picking: a second click held and drawn picks word by word; the arrows with the command key
+  go by paragraphs; Tab into a cell picks what it holds; a look taken back picks its text again.
+- Tables: drawing a column's edge changes every column's share, not only its two neighbours';
+  a new table in a paragraph that reads from the right starts at the left unless the sheet
+  itself reads from the right; a list to choose a new table's size from.
+- Toolbar: the size and line lists show their name, not a number, where the block's own holds;
+  colours are the browser's own picker, without ready ones or "automatic"; every control is a
+  stop of the Tab key; at four hundred pixels the bar is four rows; hints are the browser's.
+- Links: no hand over one, no small box at a click that offers to open or change it.
+- Looks: a quote on a numbered item hides its number; a list's numbers are set in the Arabic
+  font beside Latin text; `a)` becomes `a.`.
+- The find bar lies over the first lines of the page; the picture cut to size is shown in the
+  middle of the window, not where the picture is; the zoom keeps no point still and shows no
+  number.
+- For those who do not see the pages: the unseen field and the canvases say nothing of
+  themselves, and the Tab key never leaves the editor.
+
 ## Contracts
 
 - Clauses: an explanation with looks of its own (it is plain words; the old editor's comes over in `data`),

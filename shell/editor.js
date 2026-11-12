@@ -27,8 +27,8 @@ const LOOKS = ['bold', 'italic', 'underline', 'strike', 'code', 'raise', 'font',
 
 /** The words the view shows itself; `words` in the options replace any. */
 export const WORDS = {
-    ar: { copy: 'نسخ', cut: 'قص', paste: 'لصق', all: 'تحديد الكل', link: 'عنوان الرابط', ok: 'موافق', remove: 'إزالة', cancel: 'إلغاء', alt: 'وصف ما تعرضه الصورة بالكلمات' },
-    en: { copy: 'Copy', cut: 'Cut', paste: 'Paste', all: 'Select all', link: 'Link address', ok: 'OK', remove: 'Remove', cancel: 'Cancel', alt: 'What the picture shows, in words' },
+    ar: { copy: 'نسخ', cut: 'قص', paste: 'لصق', all: 'تحديد الكل', link: 'عنوان الرابط', ok: 'موافق', remove: 'إزالة', cancel: 'إلغاء', alt: 'وصف ما تعرضه الصورة بالكلمات', grip: 'اسحب لنقل الفقرة', plus: 'إدراج عنصر هنا' },
+    en: { copy: 'Copy', cut: 'Cut', paste: 'Paste', all: 'Select all', link: 'Link address', ok: 'OK', remove: 'Remove', cancel: 'Cancel', alt: 'What the picture shows, in words', grip: 'Drag to move the block', plus: 'Put something in here' },
 };
 
 const A4 = { width: 595, height: 842, top: 72, bottom: 72, start: 72, end: 72, rtl: false };
@@ -546,7 +546,7 @@ export class EditorView {
      * made or broken a place, look again.
      */
     find(words, { exactCase = false, wholeWords = false, color = 0xffd43b66 } = {}) {
-        this.sought = { words, exactCase, wholeWords, color };
+        this.sought = words ? { words, exactCase, wholeWords, color } : null;
         const flags = (exactCase ? 1 : 0) | (wholeWords ? 2 : 0);
         const count = this.engine.find(new Request().str(words).word(flags).word(color).encode());
         this.draw();
@@ -1858,6 +1858,8 @@ export class EditorView {
         if (!this.grip) {
             this.grip = this.host.ownerDocument.createElement('div');
             this.grip.className = 'ed-grip';
+            this.grip.title = this.words.grip;
+            this.grip.setAttribute('aria-label', this.words.grip);
             this.grip.addEventListener('pointerdown', (event) => {
                 event.preventDefault();
                 event.stopPropagation();
@@ -1884,6 +1886,8 @@ export class EditorView {
                 this.plus = this.host.ownerDocument.createElement('button');
                 this.plus.type = 'button';
                 this.plus.className = 'ed-plus';
+                this.plus.title = this.words.plus;
+                this.plus.setAttribute('aria-label', this.words.plus);
                 this.plus.textContent = '+';
                 this.plus.addEventListener('pointerdown', (event) => {
                     event.preventDefault();
@@ -1973,6 +1977,11 @@ export class EditorView {
             this.reveal(this.state.caret);
             return;
         }
+        // F3, or the command key with G: the next place found, or with shift the one before.
+        if ((event.key === 'F3' || ((MAC ? event.metaKey : event.ctrlKey) && event.key.toLowerCase() === 'g')) && this.onFindNext?.(event.shiftKey)) {
+            event.preventDefault();
+            return;
+        }
         // The command key with F looks for words, with H replaces them, where a bar for it is there.
         const seeks = (MAC ? event.metaKey : event.ctrlKey) && !event.altKey && !event.shiftKey ? { f: false, h: true }[event.key.toLowerCase()] : undefined;
         if (seeks !== undefined && this.onFind) {
@@ -1996,7 +2005,12 @@ export class EditorView {
         const request = this.key(event);
         if (request) {
             event.preventDefault();
-            this.send(request, true);
+            // A window's height is scrolled by the key itself; the caret is not run after.
+            this.send(request, !['PageUp', 'PageDown'].includes(event.key));
+            // At the document's start the first page is seen from its top edge.
+            if (event.key === 'Home' && (MAC ? event.metaKey : event.ctrlKey)) {
+                this.host.scrollTop = 0;
+            }
         }
     }
 
@@ -2360,6 +2374,25 @@ export class EditorView {
         });
     }
 
+    /**
+     * The caret a window's height further down or up: a click, in the request, where it would
+     * stand then, and the pages scrolled as far. Null where the caret is not on a page yet.
+     */
+    paged(way, extend, request) {
+        const { caret } = this.state;
+        if (!caret) {
+            return null;
+        }
+        const far = way * Math.max(this.host.clientHeight - 60, 80);
+        const spot = this.spot(caret);
+        const pages = this.pages.getBoundingClientRect();
+        const most = this.pages.offsetHeight - 2;
+        const down = Math.min(Math.max(spot.top + (caret.height * this.scale) / AU / 2 + far, 1), most);
+        const { page, x, y } = this.place({ clientX: pages.left + spot.left, clientY: pages.top + down });
+        this.host.scrollTop += far;
+        return request.click(page, x, y, extend);
+    }
+
     /** A new request, saying first that the user paused if the last key was a while ago. */
     request() {
         const now = performance.now();
@@ -2409,9 +2442,10 @@ export class EditorView {
                 }
                 return move(MAC && event.metaKey ? MOTION.docEnd : MOTION.down);
             case 'PageUp':
-                return move(MOTION.pageUp);
             case 'PageDown':
-                return move(MOTION.pageDown);
+                // A window's height up or down, as far as the pages go; the caret keeps its place
+                // in the window.
+                return this.paged(event.key === 'PageDown' ? 1 : -1, extend, request) ?? move(event.key === 'PageDown' ? MOTION.pageDown : MOTION.pageUp);
             case 'Home':
                 return move(command ? MOTION.docStart : MOTION.lineStart);
             case 'End':
