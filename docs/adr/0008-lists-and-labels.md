@@ -34,6 +34,10 @@ body to be broken into lines again).
 8. An attribute can be said to stay with the first half when a block is split
    (`Registrar::stays_at_split`): the number a list starts again from, and a page break before a block.
 
+- Added 2026-11-12. A seventh kind, `arabic-indic`: numbers in the digits Arabic is written with
+  (١. ٢. ٣.); typing `١.` and a space starts one. Enforced by
+  `a_marker_and_a_space_typed_at_the_start_of_a_paragraph_start_a_list_or_a_title`.
+
 ## Enforced by
 
 | Decision | Enforcing artifact |

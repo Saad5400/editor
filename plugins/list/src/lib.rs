@@ -31,7 +31,15 @@ pub const ROMAN: &str = "roman";
 pub const ABJAD: &str = "abjad";
 /// The numbers of every level down to the item's own: 2.1.3.
 pub const LEGAL: &str = "legal";
-pub const KINDS: [&str; 6] = [BULLET, DECIMAL, ALPHA, ROMAN, ABJAD, LEGAL];
+/// Numbers in the digits Arabic is written with: ١ ٢ ٣.
+pub const INDIC: &str = "arabic-indic";
+pub const KINDS: [&str; 7] = [BULLET, DECIMAL, ALPHA, ROMAN, ABJAD, LEGAL, INDIC];
+
+/// A number in the digits Arabic is written with.
+fn indic(n: u64) -> String {
+    let digit = |c: char| c.to_digit(10).and_then(|digit| char::from_u32(0x660_u32.saturating_add(digit)));
+    n.to_string().chars().filter_map(digit).collect()
+}
 
 /// Make the caret's block an item of the list `kind`, or a plain block again if it is one already.
 pub const TOGGLE_LIST: &str = "toggle-list";
@@ -136,6 +144,7 @@ fn labels(children: &[Arc<Node>]) -> Vec<Option<Arc<str>>> {
             ALPHA => format!("{}.", lettered(n, LETTERS)),
             ABJAD => format!("{}.", lettered(n, ABJAD_LETTERS)),
             ROMAN => format!("{}.", roman(n)),
+            INDIC => format!("{}.", indic(n)),
             LEGAL if level > 0 => {
                 // A level that was skipped counts as its first item.
                 let parts: Vec<String> =
@@ -226,7 +235,7 @@ fn shift(tx: &mut Tx<'_>, by: i64) -> Result<Applied, CommandError> {
 
 /// What a few characters typed at the start of a plain block ask for when a space follows them: the
 /// kind of list, and the number it counts from if they say one. `-`, `*` and `•` are dots; `1.` or
-/// `1)` — in the digits of either script — numbers from that number; `a.` letters; `أ.` the letters
+/// `1)` numbers from that number, and `١.` the same in the digits Arabic is written with; `a.` letters; `أ.` the letters
 /// of the Arabic count.
 fn marker(typed: &str) -> Option<(&'static str, Option<i64>)> {
     if matches!(typed, "-" | "*" | "•") {
@@ -244,7 +253,9 @@ fn marker(typed: &str) -> Option<(&'static str, Option<i64>)> {
             let number = digits
                 .iter()
                 .fold(0_i64, |sum, digit| sum.saturating_mul(10).saturating_add(i64::from(*digit)));
-            (number >= 1).then_some((DECIMAL, Some(number)))
+            // Numbers typed in the digits Arabic is written with are counted in them.
+            let kind = if counted.chars().all(|c| c.is_ascii_digit()) { DECIMAL } else { INDIC };
+            (number >= 1).then_some((kind, Some(number)))
         }
     }
 }

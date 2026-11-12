@@ -6703,10 +6703,15 @@ fn a_marker_and_a_space_typed_at_the_start_of_a_paragraph_start_a_list_or_a_titl
     let kinds: Vec<String> = (0..7).map(|block| list(&world, block)).collect();
     assert_eq!(
         kinds,
-        [list::BULLET, list::BULLET, list::DECIMAL, list::DECIMAL, list::DECIMAL, list::ALPHA, list::ABJAD]
+        [list::BULLET, list::BULLET, list::DECIMAL, list::DECIMAL, list::INDIC, list::ALPHA, list::ABJAD]
     );
     // Each numbered item counts from the number that was typed.
-    assert_eq!(world.labels()[2..5], ["3.", "1.", "2."]);
+    assert_eq!(world.labels()[2..5], ["3.", "1.", "٢."]);
+    // Counted on in those digits: the twelfth item after it is ١٤.
+    world.caret(4, 0);
+    world.run(list::SET_LIST_START, &Args::new().with("value", int(14)));
+    assert_eq!(world.labels()[4], "١٤.");
+    world.run(list::SET_LIST_START, &Args::new().with("value", int(2)));
     assert_eq!(world.attr(1, list::START), None, "the second dot joins the list before it");
     // One to six `#` make a title of that level; seven are seven signs.
     world.caret(7, 0);

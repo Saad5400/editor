@@ -22,7 +22,7 @@ version shown on the pages, the Word file, handles for a finger — are built (A
   place, cropping.
 - Touch: the window scrolling while a handle is held at its edge, a menu beside what is picked
   (copy, cut, paste).
-- Lists: Arabic-Indic digits and other digit policies, numbered titles, an outline of titles.
+- Lists: numbered titles, an outline of titles beside the pages (the PDF has one).
 - Text: lengthened joins (kashida) in justified Arabic, tab stops, hyphenation.
 - Links: a way to make and change one from the editor's page (the command exists).
 - Versions: what was taken out drawn struck through where it was; two earlier versions compared.
@@ -38,7 +38,6 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 - Fields: what a field may be filled with by its kind, fields on
   the cover.
 - Suggestions (ADR 0038 shows and answers them): a colour for each maker, one answered in part.
-- Comments (ADR 0039 writes, answers and shows them): a thread kept once settled.
 - PDF pages of another size than A4 in contracts that are a PDF.
 
 ## The file

@@ -14,6 +14,9 @@ Status: accepted, 2026-11-12. Source: the old editor's comments (`CommentMark`, 
 3. Who may: whoever may write or suggest, by the core's rule for ranges. A reader writes none. The
    seat `commenter` writes, answers, changes and takes away its own comments and touches nothing
    else: for someone who reviews a contract without writing in it.
+5. A thread is settled (`settle-comment`, asked by any of its comments) and opened again
+   (`reopen-comment`): settled, it is kept and still told, as `settled`, and its words are coloured
+   no longer.
 4. Plugins say what they want a colour laid behind on everyone's pages (`Registrar::lays_over`),
    read again whenever the document changes and when it is opened; the comment plugin says the words
    each thread is about. The binding lays them as marks (ADR 0027): no part of the document.
@@ -28,7 +31,6 @@ Status: accepted, 2026-11-12. Source: the old editor's comments (`CommentMark`, 
 ## Not built yet
 
 - Taking away only one's own comments in the other seats.
-- A thread marked settled and kept to be read; the time a comment was written (the application
-  knows when it was told of the change).
+- The time a comment was written (the application knows when it was told of the change).
 - The list beside the pages and the box to write in: the application draws them.
 - Comments in the PDF (the Word file has them: ADR 0035, decision 8).

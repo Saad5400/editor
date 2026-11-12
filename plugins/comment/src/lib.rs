@@ -28,6 +28,14 @@ pub const EDIT_COMMENT: &str = "edit-comment";
 /// is done with.
 pub const REMOVE_COMMENT: &str = "remove-comment";
 
+/// Say that the thread of the comment of this `id` is settled: it is kept and still told, as
+/// `settled`, and its words in the text are coloured no longer.
+pub const SETTLE_COMMENT: &str = "settle-comment";
+/// Open a settled thread again.
+pub const REOPEN_COMMENT: &str = "reopen-comment";
+/// What a settled thread's first comment says after the name of what it answers.
+const SETTLED: &str = ";settled";
+
 /// The colour behind text a comment is about.
 pub const ABOUT: Color = Color(0xFFD4_3B55);
 /// The longest comment, and the longest name of who wrote one, in bytes.
@@ -53,6 +61,35 @@ fn kept(who: &str, re: Option<RangeId>, text: &str) -> AttrValue {
     AttrValue::Str(Arc::from(format!("{who}\n{}\n{text}", re.map(name).unwrap_or_default())))
 }
 
+/// Whether a comment says its thread is settled.
+fn is_settled(range: &Range) -> bool {
+    let Some(AttrValue::Str(data)) = &range.data else {
+        return false;
+    };
+    data.split('\n').nth(1).is_some_and(|line| line.ends_with(SETTLED))
+}
+
+/// Settle the thread a command names, or open it again.
+fn settle(tx: &mut Tx<'_>, args: &Args, settled: bool) -> Result<Applied, CommandError> {
+    let (asked_id, range) = asked(tx.doc(), args)?;
+    // The thread's first comment says it for the thread.
+    let first = said(range).and_then(|(_, re, _)| re).unwrap_or(asked_id);
+    let Some(range) = tx.doc().range(first).filter(|range| range.is_live()) else {
+        return Ok(Applied::NotApplicable);
+    };
+    let Some((who, re, text)) = said(range) else {
+        return Ok(Applied::NotApplicable);
+    };
+    if is_settled(range) == settled {
+        return Ok(Applied::NotApplicable);
+    }
+    let mark = if settled { SETTLED } else { "" };
+    let data = format!("{who}\n{}{mark}\n{text}", re.map(name).unwrap_or_default());
+    let op = tx.fresh(1)?;
+    tx.push(Op::SetRangeData { op, id: first, data: Some(AttrValue::Str(Arc::from(data))) })?;
+    Ok(Applied::Yes)
+}
+
 /// What a comment says, read back: who, what it answers, its words. `None` for data that is no
 /// comment's.
 fn said(range: &Range) -> Option<(&str, Option<RangeId>, &str)> {
@@ -61,7 +98,7 @@ fn said(range: &Range) -> Option<(&str, Option<RangeId>, &str)> {
     };
     let (who, rest) = data.split_once('\n')?;
     let (re, text) = rest.split_once('\n')?;
-    Some((who, named(re), text))
+    Some((who, named(re.strip_suffix(SETTLED).unwrap_or(re)), text))
 }
 
 /// The comments that stand, in the order they were made.
@@ -97,6 +134,9 @@ fn told(doc: &Document, args: &Args) -> Vec<Told> {
         record = record.with("about", word(&about));
         if let Some(re) = re {
             record = record.with("re", word(&name(re)));
+        }
+        if is_settled(range) {
+            record = record.with("settled", AttrValue::Bool(true));
         }
         let at = doc.anchor_offset(&range.start).map(|at| (at.container, at.offset));
         found.push(Told { said: record, at, of: None });
@@ -163,7 +203,10 @@ fn edit(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     if old == text {
         return Ok(Applied::NotApplicable);
     }
-    let data = Some(kept(who, re, text));
+    // What else the comment says — that its thread is settled — stays.
+    let mark = if is_settled(range) { SETTLED } else { "" };
+    let data =
+        Some(AttrValue::Str(Arc::from(format!("{who}\n{}{mark}\n{text}", re.map(name).unwrap_or_default()))));
     let op = tx.fresh(1)?;
     tx.push(Op::SetRangeData { op, id, data })?;
     Ok(Applied::Yes)
@@ -205,9 +248,14 @@ impl Plugin for Comment {
         r.command(&Name::new(REPLY_COMMENT), reply)?;
         r.command(&Name::new(EDIT_COMMENT), edit)?;
         r.command(&Name::new(REMOVE_COMMENT), remove)?;
+        r.command(&Name::new(SETTLE_COMMENT), |tx, args| settle(tx, args, true))?;
+        r.command(&Name::new(REOPEN_COMMENT), |tx, args| settle(tx, args, false))?;
         // The text a comment is about has a colour behind it, on everyone's pages.
         r.lays_over(|doc| {
-            let first = standing(doc).filter(|(_, range)| said(range).is_some_and(|(_, re, _)| re.is_none()));
+            // A thread that is settled is coloured no longer.
+            let first = standing(doc).filter(|(_, range)| {
+                said(range).is_some_and(|(_, re, _)| re.is_none()) && !is_settled(range)
+            });
             first.map(|(_, range)| (range.start, range.end, ABOUT)).collect()
         });
         // Each comment, answers too, is a note about its words in a file that keeps notes.

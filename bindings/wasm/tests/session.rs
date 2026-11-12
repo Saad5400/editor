@@ -1853,6 +1853,28 @@ fn comments_are_written_about_text_answered_changed_and_taken_away() {
     assert_eq!(send(&mut session, edit(&first, "Too high.")).results, [Ok(0)]);
     let told = ask(&session, comment::COMMENTS, &[("id", Arg::Str(&first))]).unwrap();
     assert_eq!((said(&told[0], "text"), said(&told[0], "who")), ("Too high.".to_owned(), "Ann".to_owned()));
+    // A thread is settled, asked by any of its comments: it is still told, as settled, its words are
+    // coloured no longer, and changing its words keeps it settled. Opened again, it is as before.
+    let settle = |id: &str| Request::default().run(comment::SETTLE_COMMENT, &[("id", Arg::Str(id))]);
+    let reopen = |id: &str| Request::default().run(comment::REOPEN_COMMENT, &[("id", Arg::Str(id))]);
+    assert_eq!(send(&mut session, settle(&second)).results, [Ok(2)]);
+    assert_eq!(send(&mut session, settle(&first)).results, [Ok(0)], "settled already");
+    let told = ask(&session, comment::COMMENTS, &[("id", Arg::Str(&first))]).unwrap();
+    assert_eq!(told.len(), 3);
+    let settled: Vec<String> = told.iter().map(|record| said(record, "settled")).collect();
+    assert_eq!(settled, ["true", "", ""]);
+    assert_eq!((said(&told[1], "re"), said(&told[0], "who")), (first.clone(), "Ann".to_owned()));
+    assert_eq!(about(&session), 1, "only the other thread is coloured");
+    assert_eq!(send(&mut session, edit(&first, "Too high!")).results, [Ok(2)]);
+    let told = ask(&session, comment::COMMENTS, &[("id", Arg::Str(&first))]).unwrap();
+    assert_eq!(
+        (said(&told[0], "text"), said(&told[0], "settled")),
+        ("Too high!".to_owned(), "true".to_owned())
+    );
+    assert_eq!(send(&mut session, reopen(&first)).results, [Ok(2)]);
+    assert_eq!(send(&mut session, reopen(&first)).results, [Ok(0)]);
+    assert_eq!(about(&session), 2);
+    assert_eq!(send(&mut session, edit(&first, "Too high.")).results, [Ok(2)]);
     // Taken away, a comment goes with its answers and its colour; the other stands. One step back
     // brings the thread back.
     let remove = |id: &str| Request::default().run(comment::REMOVE_COMMENT, &[("id", Arg::Str(id))]);
