@@ -41,6 +41,19 @@ version shown on the pages, the Word file, handles for a finger — are built (A
   line).
 - The line under text being composed, where that text runs over more than one line.
 
+## What a user of Word or Google Docs reaches for (gone through 2026-11-12)
+
+Built since that reading: finding and replacing (ADR 0057), clearing looks, a brush that copies
+them, a count of words, line spacing, a page break and a paragraph's indent in the toolbar, a
+bar at a picture with cutting. Not built:
+
+- Spelling: the pages are canvases, so the browser underlines nothing; no words are checked.
+- A list of things to tick (boxes before its items).
+- A ruler over the pages for margins, indents and tab stops (the commands are there).
+- A box of signs to put in that no key types.
+- A table of contents put into the text (`ask('titles')` tells the outline for a panel).
+- Styles by name beyond the titles' levels.
+
 ## Contracts
 
 - Clauses: an explanation with looks of its own (it is plain words; the old editor's comes over in `data`),
