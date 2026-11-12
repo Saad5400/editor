@@ -8250,9 +8250,9 @@ fn the_text_of_the_blocks_after_a_floating_picture_goes_round_it_too() {
     let mut world = World::new(sheet(300, 2000));
     let long = format!("{LATIN} {LATIN}");
     // A picture in a block of its own, as it is put in; the words are in the blocks after it.
-    world.write(&["", long.as_str(), "after"]);
+    world.write(&["before", "", long.as_str(), "after"]);
     let far = |points: i32| int(i64::from(pt(points).0));
-    world.caret(0, 0);
+    world.caret(1, 0);
     world.run(
         image::INSERT_IMAGE,
         &Args::new().with("src", word("/p.png")).with("width", far(80)).with("height", far(60)),
@@ -8288,22 +8288,27 @@ fn the_text_of_the_blocks_after_a_floating_picture_goes_round_it_too() {
     let beside: Vec<_> = round.iter().filter(|(_, y)| *y < foot).collect();
     let under: Vec<_> = round.iter().filter(|(_, y)| *y >= foot.plus(pt(12))).collect();
     assert!(beside.len() >= 3 && under.len() >= 2, "{round:?}");
-    assert!(beside.iter().all(|(x, _)| *x == pt(10 + 80 + 8)), "{round:?}");
+    // The block before the picture's is no narrower; the lines beside the picture are, and the
+    // first line at the edge again stands right under the picture's foot, no line further down.
+    assert!(beside.iter().skip(1).all(|(x, _)| *x == pt(10 + 80 + 8)), "{round:?}");
+    assert_eq!(beside[0].0, pt(10), "{round:?}");
     assert!(under.iter().all(|(x, _)| *x == pt(10)), "{round:?}");
+    let first_under = round.iter().find(|(x, y)| *x == pt(10) && *y > top).unwrap();
+    assert!(first_under.1 < foot.plus(pt(28)), "{round:?}");
     // Words written into the block before change nothing of that; taken off, all is as before.
-    world.caret(1, 0);
+    world.caret(2, 0);
     world.type_text("More. ");
     let again = starts(&mut world);
-    assert!(again.iter().filter(|(_, y)| *y < foot).all(|(x, _)| *x == pt(10 + 80 + 8)), "{again:?}");
+    assert!(again.iter().filter(|(_, y)| *y < foot).skip(1).all(|(x, _)| *x == pt(10 + 80 + 8)), "{again:?}");
     world.editor.undo().unwrap();
     // A block that reads from the right ends its lines before the picture, which stands at the
     // left: no letter of the lines beside it is drawn over it.
-    world.caret(2, 0);
+    world.caret(3, 0);
     world.type_text(&format!("{ARABIC} {ARABIC} {ARABIC} "));
-    world.pick(1, 0, long.encode_utf16().count());
+    world.pick(2, 0, long.encode_utf16().count());
     world.run(editing::DELETE_BACKWARD, &Args::new());
     let arabic = starts(&mut world);
-    let beside: Vec<_> = arabic.iter().filter(|(_, y)| *y < foot).collect();
+    let beside: Vec<_> = arabic.iter().filter(|(_, y)| *y < foot && *y > top).collect();
     // (The space a line ends with hangs past its text, into the room left beside the picture.)
     assert!(!beside.is_empty(), "{arabic:?}");
     assert!(beside.iter().all(|(x, _)| *x >= pt(10 + 80)), "{arabic:?}");
