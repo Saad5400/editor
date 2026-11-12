@@ -391,6 +391,21 @@ def look_checks(browser, url):
     closed = page.evaluate("document.querySelectorAll('.ed-ask').length")
     check('an address without its start leads where it says, is written out where nothing is picked, and a press elsewhere closes the box',
           linked == ['see www.example.com now', 'https://www.example.com', 0] and after is None and closed == 0, (linked, after, closed))
+    # What Word copies: its lists by the sign before each item, its colours by their names.
+    page.keyboard.press('ControlOrMeta+a')
+    page.keyboard.press('Backspace')
+    word_html = '''<html><body>
+<p class=MsoListParagraph style='margin-left:36pt;text-indent:-18pt;mso-list:l0 level1 lfo1'><![if !supportLists]><span style='mso-list:Ignore'>1.<span style='font:7.0pt "Times New Roman"'>&nbsp;&nbsp;&nbsp;&nbsp; </span></span><![endif]>First item</p>
+<p class=MsoListParagraph style='margin-left:72pt;text-indent:-18pt;mso-list:l0 level2 lfo1'><![if !supportLists]><span style='mso-list:Ignore'>a.<span style='font:7.0pt "Times New Roman"'>&nbsp;&nbsp; </span></span><![endif]>Nested item</p>
+<p class=MsoListParagraph style='mso-list:l1 level1 lfo2'><![if !supportLists]><span style='font-family:Symbol;mso-list:Ignore'>·<span style='font:7.0pt "Times New Roman"'>&nbsp;&nbsp; </span></span><![endif]>A dot</p>
+<p class=MsoNormal><span style='color:red'>red</span> and <span style='background:yellow;mso-highlight:yellow'>marked</span> and <span style='color:windowtext'>plain</span></p>
+</body></html>'''
+    page.evaluate(f"{view}.bring({word_html!r})")
+    came = page.evaluate(f"[{view}.ask('blocks').map((block) => block.text), {view}.html()]")
+    lists = 'data-list="decimal"' in came[1] or '<ol' in came[1]
+    check('lists and named colours copied from Word come over as lists and colours',
+          came[0][:4] == ['First item', 'Nested item', 'A dot', 'red and marked and plain'] and lists and '<ul' in came[1]
+          and 'color:#ff0000' in came[1] and 'background-color:#ffff00' in came[1] and came[1].count('color:#') == 2, came)
     # A reader counts too, and clears nothing.
     page.evaluate(f"{view}.setEditable(false)")
     page.evaluate(settle)

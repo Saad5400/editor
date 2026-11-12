@@ -8,9 +8,58 @@ const TITLES = { H1: 1, H2: 2, H3: 3, H4: 4, H5: 5, H6: 6 };
 /** As many as the command takes. */
 const MOST = { blocks: 5000, runs: 2000, rows: 100, cols: 20, depth: 8, tables: 3 };
 
+let painter = null;
+/** A colour's name as the six digits the browser knows it by; null for no colour's name. */
+function named(name) {
+    if (typeof document === 'undefined') {
+        return null;
+    }
+    painter ??= document.createElement('canvas').getContext('2d');
+    if (!painter) {
+        return null;
+    }
+    // A name that is none leaves what was there: asked twice from two colours, it gives both back.
+    const asked = (from) => {
+        painter.fillStyle = from;
+        painter.fillStyle = name;
+        return painter.fillStyle;
+    };
+    const [one, other] = [asked('#000000'), asked('#ffffff')];
+    return one === other && /^#[0-9a-f]{6}$/.test(one) ? one : null;
+}
+
+/** The kind of list a paragraph of Word's is an item of, by the sign Word wrote before it. */
+function wordList(sign) {
+    const said = sign.replace(/[\s\u00a0]+/g, '');
+    if (/^[0-9]+[.)]$/.test(said)) {
+        return 'decimal';
+    }
+    if (/^[\u0660-\u0669]+[.)\-]?$/.test(said)) {
+        return 'arabic-indic';
+    }
+    if (/^[0-9]+(\.[0-9]+)+\.?$/.test(said)) {
+        return 'legal';
+    }
+    if (/^(?:[ivx]+)[.)]$/i.test(said)) {
+        return 'roman';
+    }
+    if (/^[a-z][.)]$/i.test(said)) {
+        return 'alpha';
+    }
+    if (/^[\u0621-\u064a][.)\-]?$/.test(said)) {
+        return 'abjad';
+    }
+    return 'bullet';
+}
+
 /** A colour of a stylesheet as red, green, blue and how solid, one byte each; null for none. */
 function colour(said) {
-    const text = (said ?? '').trim().toLowerCase();
+    let text = (said ?? '').trim().toLowerCase();
+    // A colour said by its name — `red`, `yellow`, as Word writes them — is what the browser
+    // makes of the name; a name it does not know, and the colour of the window's own text, is none.
+    if (/^[a-z]+$/.test(text) && !['transparent', 'inherit', 'initial', 'unset', 'currentcolor', 'windowtext', 'auto', 'none'].includes(text)) {
+        text = named(text) ?? text;
+    }
     let parts = null;
     const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(text);
     if (hex) {
@@ -246,6 +295,11 @@ class Reader {
             if (child.nodeType !== 1 || SKIPPED.has(child.tagName.toUpperCase())) {
                 continue;
             }
+            // The sign Word writes before an item of a list, with the room after it: the list's
+            // own label stands there instead.
+            if (/mso-list:\s*ignore/i.test(child.getAttribute('style') ?? '')) {
+                continue;
+            }
             const name = child.tagName.toUpperCase();
             // An object of this editor's, carried as its plugin wrote it out: put in again as itself.
             const carried = child.getAttribute('data-ed-object');
@@ -294,6 +348,13 @@ class Reader {
                     inside = { ...inside, list: place.lists ?? 'bullet' };
                 } else if (name === 'BLOCKQUOTE') {
                     inside = { ...inside, quote: true };
+                }
+                // A paragraph Word made an item of a list says so in its own way: which level,
+                // and before its words the sign it is counted with.
+                const worded = name === 'P' ? /mso-list:\s*(?:\S+\s+)?level(\d+)/i.exec(child.getAttribute('style') ?? '') : null;
+                if (worded) {
+                    const sign = [...child.querySelectorAll('span[style]')].find((span) => /mso-list:\s*ignore/i.test(span.getAttribute('style')));
+                    inside = { ...inside, list: wordList(sign?.textContent ?? ''), depth: Math.min(Math.max(Number(worded[1]) - 1, 0), MOST.depth) };
                 }
                 // A block of this editor's, carried as its plugin wrote it out: made that again.
                 const carried = child.getAttribute('data-ed-block');
