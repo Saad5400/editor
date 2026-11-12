@@ -334,6 +334,14 @@ def main():
         filled = page.evaluate(COLOURED, [last, 0xE4, 0xEC, 0xF7])
         left = page.evaluate(COLOURED, [last, 0xFF, 0xF1, 0xC2])
         check('filled by its name, it changes colour', filled['count'] > 1000 and left['count'] == 0, (filled, left))
+        # A field that floats: over the page, taking no room in its line.
+        before = state()['caret']
+        page.evaluate("window.editor.run('insert-field', { id: 'float', name: 'توقيع', type: 'signature', width: 100 * 64, height: 40 * 64, x: 250 * 64, y: 0 })")
+        after = state()['caret']
+        check('a field that floats takes no room in its line', after['x'] == before['x'] and after['y'] == before['y'], (before, after))
+        floats = page.evaluate(COLOURED, [last, 0xFF, 0xF1, 0xC2])
+        check('and is drawn over the page', abs(floats['width'] - 100 * pt) < 3 and abs(floats['height'] - 40 * pt) < 3, floats)
+        page.evaluate("window.editor.run('remove-field', { id: 'float' })")
         if SHOTS:
             page.screenshot(path=f'{SHOTS}/field.png')
         page.keyboard.press('Control+End')

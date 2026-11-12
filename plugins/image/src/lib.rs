@@ -61,6 +61,7 @@ fn look(props: &Props, style: &mut TextStyle) {
             shown: Shown::Picture(Arc::clone(src)),
             width: side(props, WIDTH),
             height: side(props, HEIGHT),
+            float: None,
         });
     }
 }

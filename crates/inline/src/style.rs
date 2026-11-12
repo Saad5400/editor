@@ -33,6 +33,9 @@ pub struct Object {
     pub shown: Shown,
     pub width: Au,
     pub height: Au,
+    /// The object floats: it takes no room in its line and is drawn over the page, its corner this far
+    /// across from the edge where its block's lines start and this far down from the block's top.
+    pub float: Option<(Au, Au)>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]

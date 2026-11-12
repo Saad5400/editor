@@ -32,9 +32,16 @@ fn boxes<'a>(page: &'a Page, geometry: &Geometry) -> Vec<(&'a Fragment, Rect)> {
 /// Everything the page shows.
 pub fn paint(page: &Page, geometry: &Geometry) -> List {
     let mut list = List::new();
-    for (fragment, at) in boxes(page, geometry) {
+    let found = boxes(page, geometry);
+    for (fragment, at) in &found {
         if let Some(payload) = &fragment.payload {
-            payload.paint(at, &mut list);
+            payload.paint(*at, &mut list);
+        }
+    }
+    // What floats is drawn last, over the text of every block.
+    for (fragment, at) in &found {
+        if let Some(payload) = &fragment.payload {
+            payload.over(*at, &mut list);
         }
     }
     list

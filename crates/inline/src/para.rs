@@ -30,6 +30,8 @@ pub(crate) struct Drawn {
     pub(crate) what: What,
     pub(crate) width: Au,
     pub(crate) height: Au,
+    /// Where it floats, from the corner of its block, if it does.
+    pub(crate) float: Option<(Au, Au)>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -312,6 +314,24 @@ impl Para {
         }
     }
 
+    /// Draw what floats from this block, if `rows` has the block's first line. `at` is the block's box.
+    pub fn paint_over(&self, rows: &Range<usize>, at: Rect, list: &mut List) {
+        if rows.start != 0 {
+            return;
+        }
+        for drawn in self.paints.iter().filter_map(|paint| paint.object.as_ref()) {
+            let Some((across, down)) = drawn.float else { continue };
+            let from_start = Au(at.x.0.saturating_add(across.0));
+            let from_end =
+                Au(at.x.0.saturating_add(at.width.0).saturating_sub(across.0).saturating_sub(drawn.width.0));
+            drawn.paint_box(
+                if self.rtl { from_end } else { from_start },
+                Au(at.y.0.saturating_add(down.0)),
+                list,
+            );
+        }
+    }
+
     /// Draw the first line with its left edge at `x` and its baseline at `baseline`.
     pub fn paint_first(&self, x: Au, baseline: Au, list: &mut List) {
         if let Some(row) = self.rows.first() {
@@ -364,7 +384,10 @@ impl Para {
                 continue;
             }
             if let Some(drawn) = self.paints.get(paint).and_then(|paint| paint.object.as_ref()) {
-                drawn.paint(Au(x.0.saturating_add(seen.x.0)), baseline, list);
+                // What floats is not in the line: it is drawn over the page.
+                if drawn.float.is_none() {
+                    drawn.paint(Au(x.0.saturating_add(seen.x.0)), baseline, list);
+                }
                 continue;
             }
             if run.as_ref().is_none_or(|run| (run.item, run.paint) != (cluster.item, paint)) {
@@ -431,27 +454,27 @@ impl Para {
 }
 
 impl Drawn {
-    /// Draw the object with its left edge at `x` on a line with this baseline.
+    /// Draw the object with its left edge at `x` on a line with this baseline. A picture stands on the
+    /// baseline. A box reaches as far under the baseline as its text does, so that text in a box no
+    /// taller than its line reads on the line.
     fn paint(&self, x: Au, baseline: Au, list: &mut List) {
-        match &self.what {
-            // A picture stands on the baseline.
-            What::Picture(src) => {
-                let rect = Rect { x, y: baseline.minus(self.height), width: self.width, height: self.height };
-                list.push(Item::Image { src: Arc::clone(src), rect });
+        let under = match &self.what {
+            What::Picture(_) => Au::ZERO,
+            What::Boxed { text, .. } => {
+                text.rows.first().map_or(Au::ZERO, |row| row.height.minus(row.baseline))
             }
-            // A box reaches as far under the baseline as its text does, so that text in a box no taller
-            // than its line reads on the line.
+        };
+        self.paint_box(x, baseline.plus(under).minus(self.height), list);
+    }
+
+    /// Draw the object with its corner at `x` and `top`.
+    fn paint_box(&self, x: Au, top: Au, list: &mut List) {
+        let rect = Rect { x, y: top, width: self.width, height: self.height };
+        match &self.what {
+            What::Picture(src) => list.push(Item::Image { src: Arc::clone(src), rect }),
             What::Boxed { text, fill } => {
-                let row = text.rows.first();
-                let under = row.map_or(Au::ZERO, |row| row.height.minus(row.baseline));
-                let rect = Rect {
-                    x,
-                    y: baseline.plus(under).minus(self.height),
-                    width: self.width,
-                    height: self.height,
-                };
                 list.push(Item::Fill { rect, color: *fill });
-                if let Some(row) = row {
+                if let Some(row) = text.rows.first() {
                     let left = half(self.width.minus(row.line.width).0);
                     let down = half(self.height.minus(row.height).0);
                     text.paint_row(
@@ -508,6 +531,10 @@ impl Payload for TextPiece {
             self.para.paint_label(label, at, list);
         }
         self.para.paint(&self.rows, at, list);
+    }
+
+    fn over(&self, at: Rect, list: &mut List) {
+        self.para.paint_over(&self.rows, at, list);
     }
 
     fn hit(&self, at: Rect, x: Au, y: Au) -> Option<(u64, Affinity)> {

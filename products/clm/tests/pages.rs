@@ -204,6 +204,7 @@ fn tools() -> Arc<dyn Plugin> {
                     shown: ed_api::inline::Shown::Picture(Arc::from("/x")),
                     width,
                     height: Au::ZERO,
+                    float: None,
                 });
             }
         });
@@ -5237,4 +5238,134 @@ fn the_name_a_block_is_known_by_stays_with_its_first_half() {
     let key = attr_key(&Name::new(paragraph::REF));
     let twice = Op::SetAttr { op: id(9, 1), node: world.block(2), key, value: Some(word("a")) };
     assert_eq!(paragraph::find(&world.doc().apply(&twice).unwrap().0, "a"), Some(first));
+}
+
+#[test]
+fn a_field_that_floats_takes_no_room_and_is_drawn_over_the_page_from_its_block_s_corner() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["abcd", "below", LATIN]);
+    let geometry = world.pages.geometry();
+    let before = world.settle();
+    let plain: Vec<_> = pieces(&before[0], &geometry)
+        .iter()
+        .map(|piece| (piece.y, piece.text.para.rows[0].clone()))
+        .collect();
+    let far = |points: i32| int(i64::from(pt(points).0));
+    let new = Args::new().with("id", word("sign")).with("name", word("Sign")).with("type", word("signature"));
+    world.caret(0, 2);
+    world.run(
+        field::INSERT_FIELD,
+        &new.with("width", far(60)).with("height", far(20)).with("x", far(100)).with("y", far(30)),
+    );
+    assert_eq!((world.texts()[0].as_str(), world.head()), ("ab\u{FFFC}cd", (0, 3)));
+    let pages = world.settle();
+    let found = pieces(&pages[0], &geometry);
+    // It takes no room: the line is as wide and as tall as it was, and what follows stands where it stood.
+    let row = &found[0].text.para.rows[0];
+    assert_eq!(
+        (row.line.width, row.height, row.baseline),
+        (plain[0].1.line.width, plain[0].1.height, plain[0].1.baseline)
+    );
+    assert_eq!((found[1].y, found[2].y), (plain[1].0, plain[2].0));
+    // Its box stands a hundred points across and thirty down from the corner of its block.
+    let list = paint(&pages[0], &geometry);
+    let shown = boxes(&list);
+    assert_eq!(shown.len(), 1);
+    let rect = shown[0].1;
+    assert_eq!((rect.x, rect.y), (found[0].x.plus(pt(100)), found[0].y.plus(pt(30))));
+    assert_eq!((rect.width, rect.height), (pt(60), pt(20)));
+    // It is drawn after the text of every block, with its name in it: it lies over the third block.
+    let at = |wanted: &dyn Fn(&Item) -> bool| list.items.iter().rposition(wanted).unwrap();
+    let last_plain = at(&|item| matches!(item, Item::Glyphs { glyphs, .. } if glyphs.len() > 10));
+    let its_box = at(&|item| matches!(item, Item::Fill { color, .. } if *color == field::EMPTY));
+    assert!(rect.y.plus(rect.height) > found[2].y && its_box > last_plain);
+    assert_eq!(lettered(&list).last().unwrap().3, "Sign");
+    // A caret stands at one place before and after it.
+    let caret = |world: &World, offset: u64, affinity| {
+        let at = Hit { node: world.block(0), offset, affinity };
+        world.pages.caret(at).unwrap().1.x
+    };
+    assert_eq!(caret(&world, 2, Affinity::After), caret(&world, 3, Affinity::Before));
+    // In a block that starts at the right, across is from the right.
+    world.caret(0, 0);
+    world.run(paragraph::SET_DIRECTION, &Args::new().with("value", word("rtl")));
+    let rtl = boxes(&paint(&world.settle()[0], &geometry))[0].1;
+    assert_eq!((rtl.x, rtl.y), (pt(10 + 240 - 100 - 60), rect.y));
+    world.run(paragraph::SET_DIRECTION, &Args::new());
+    // Moved by its name; a field floats only if it says both how far across and how far down.
+    let named = || Args::new().with("id", word("sign"));
+    world.run(field::SET_FIELD, &named().with("x", far(-5)).with("y", far(0)));
+    let moved = boxes(&paint(&world.settle()[0], &geometry))[0].1;
+    assert_eq!((moved.x, moved.y), (found[0].x.minus(pt(5)), found[0].y));
+    // Signed, it is the picture it was signed with, where it floats.
+    world.run(field::SET_FIELD, &named().with("value", word("/signatures/1.png")));
+    let pages = world.settle();
+    let signed = pictures(&paint(&pages[0], &geometry));
+    assert_eq!((signed.len(), signed[0].1.x, signed[0].1.y), (1, moved.x, moved.y));
+    assert_eq!(pieces(&pages[0], &geometry)[0].text.para.rows[0].line.width, plain[0].1.line.width);
+    world.run(field::SET_FIELD, &named().with("value", word("")));
+    // How far across alone, or how far down alone, is not enough to float.
+    for (gone, kept) in [("x", "y"), ("y", "x")] {
+        world.run(field::SET_FIELD, &named().with(gone, AttrValue::Null).with(kept, far(7)));
+        let pages = world.settle();
+        let inline = pieces(&pages[0], &geometry);
+        let wide = inline[0].text.para.rows[0].line.width;
+        assert_eq!(wide, plain[0].1.line.width.plus(pt(60)), "back in its line without {gone}");
+    }
+    // How far is no further than four thousand points either way.
+    for (arg, value) in [
+        ("x", int(4000 * 64 + 1)),
+        ("y", int(-4000 * 64 - 1)),
+        ("x", word("far")),
+        ("y", AttrValue::Bool(true)),
+    ] {
+        let bad = Err(CommandError::BadArg(Arc::from(arg)));
+        assert_eq!(world.try_run(field::SET_FIELD, &named().with(arg, value)), bad, "{arg}");
+    }
+    world.run(field::SET_FIELD, &named().with("x", int(4000 * 64)).with("y", int(-4000 * 64)));
+}
+
+#[test]
+fn a_field_floats_once_from_a_block_on_two_pages_and_stored_by_hand_stays_near() {
+    // A long block with a field that floats, over two pages: the field is drawn with the block's first
+    // line, not again with the rest.
+    let mut world = World::new(sheet(260, 120));
+    world.write(&["before", &LATIN.repeat(3)]);
+    let far = |points: i32| int(i64::from(pt(points).0));
+    let new = Args::new().with("id", word("f")).with("name", word("N")).with("type", word("text"));
+    world.caret(1, 5);
+    world.run(field::INSERT_FIELD, &new.with("x", far(10)).with("y", far(5)));
+    let geometry = world.pages.geometry();
+    let pages = world.settle();
+    assert!(pages.len() > 1);
+    let counts: Vec<usize> = pages.iter().map(|page| boxes(&paint(page, &geometry)).len()).collect();
+    assert_eq!(counts.iter().sum::<usize>(), 1);
+    assert_eq!(counts[0], 1);
+    // Stored further than a field may float: brought back to as far as it may.
+    let key = |name: &str| ed_api::prop_key(&Name::new(name), false);
+    let elems = world.doc().ids_between(world.block(1), 5, 6).unwrap();
+    let changes = vec![(key(field::X), Some(int(i64::MAX))), (key(field::Y), Some(int(i64::MIN)))];
+    let doc = world.doc().apply(&Op::SetPropsOn { elems: elems.clone(), changes }).unwrap().0;
+    let mut other = Paginator::new(Arc::clone(world.registry.layouts()), Policy::default(), sheet(260, 120));
+    other.set_resources(Resources::new().with(book()));
+    other.update(&doc);
+    assert!(other.run(usize::MAX));
+    let block =
+        pieces(&other.pages()[0], &geometry).into_iter().find(|piece| piece.node == world.block(1)).unwrap();
+    let rect = boxes(&paint(&other.pages()[0], &geometry))[0].1;
+    assert_eq!((rect.x, rect.y), (block.x.plus(pt(4000)), Au(block.y.0 - pt(4000).0)));
+    // What is no number is not said: the field is in its line.
+    let changes = vec![(key(field::X), Some(word("far")))];
+    let doc = world.doc().apply(&Op::SetPropsOn { elems, changes }).unwrap().0;
+    let mut other = Paginator::new(Arc::clone(world.registry.layouts()), Policy::default(), sheet(260, 2000));
+    other.set_resources(Resources::new().with(book()));
+    other.update(&doc);
+    assert!(other.run(usize::MAX));
+    let list = paint(&other.pages()[0], &sheet(260, 2000));
+    let found = pieces(&other.pages()[0], &sheet(260, 2000));
+    let rect = boxes(&list)[0].1;
+    assert!(
+        rect.x > found[1].x.plus(pt(10)) && rect.y >= found[1].y,
+        "in the first line, after five letters"
+    );
 }

@@ -217,7 +217,7 @@ fn tables_and_pictures_come_over() {
 
 #[test]
 fn what_has_no_like_here_is_left_out_and_counted_and_its_text_is_kept() {
-    let json = r#"{"type":"doc","attrs":{"pageLayout":{"margins":{"top":10}},"blockVariables":[{"id":"b1"},{"id":"b2"}]},"content":[
+    let json = r#"{"type":"doc","attrs":{"pageLayout":{"margins":{"top":10}}},"content":[
       {"type":"details","attrs":{"open":true},"content":[
         {"type":"paragraph","content":[
           {"type":"text","text":"paid on "},
@@ -241,7 +241,6 @@ fn what_has_no_like_here_is_left_out_and_counted_and_its_text_is_kept() {
     assert_eq!(
         counted,
         [
-            ("a field that floats over the page", 2),
             ("mark code", 1),
             ("mark link (an address that leads nowhere)", 1),
             ("node details", 1),
@@ -706,4 +705,53 @@ fn what_a_block_says_for_all_its_text_and_the_name_it_is_known_by_come_over() {
     assert_eq!(paragraph::find(&doc, "p-3"), Some(blocks[2]));
     assert_eq!(paragraph::find(&doc, "p-1"), Some(blocks[0]));
     assert_eq!(paragraph::find(&doc, "p-9"), None);
+}
+
+#[test]
+fn fields_that_floated_over_the_page_float_from_the_first_block() {
+    let fields = r#"[
+      {"id":"sig-1","name":"توقيع","type":"signature","value":"","x":320,"y":450,"width":250,"height":80,
+       "display":"block","settings":{"required":true},"participant_id":"1","manuallyResized":false},
+      {"id":"sig-1","name":"second","type":"text","x":"left","y":-10}
+    ]"#;
+    let doc_of = |attrs: &str, first: &str| {
+        format!(
+            r#"{{"type":"doc","attrs":{{"blockVariables":{fields}{attrs}}},"content":[{first},
+              {{"type":"paragraph","content":[{{"type":"text","text":"after"}}]}}]}}"#
+        )
+    };
+    let para =
+        |text: &str| format!(r#"{{"type":"paragraph","content":[{{"type":"text","text":"{text}"}}]}}"#);
+    // A first block that starts at the left: across is what the old field said, in points.
+    let (doc, report) = made(&doc_of("", &para("first")));
+    assert_eq!(texts(&doc), ["\u{FFFC}\u{FFFC}first", "after"]);
+    assert_eq!((report.fields, report.floating), (2, 2));
+    let block = text_blocks(&doc)[0];
+    let said = |doc: &Document, at: u64, name: &str| prop(doc, text_blocks(doc)[0], at, name, false);
+    let units = |pixels: i64| Some(AttrValue::Int(pixels * 48));
+    assert_eq!((said(&doc, 0, field::X), said(&doc, 0, field::Y)), (units(320), units(450)));
+    assert_eq!((said(&doc, 0, field::WIDTH), said(&doc, 0, field::KIND)), (units(250), word("signature")));
+    assert_eq!((said(&doc, 0, field::FIELD), said(&doc, 0, field::PARTY)), (word("sig-1"), word("1")));
+    // A place that is no number is the corner; a name met twice is replaced; the text keeps no place.
+    assert_eq!((said(&doc, 1, field::X), said(&doc, 1, field::Y)), (units(0), units(-10)));
+    assert_eq!(said(&doc, 1, field::FIELD), word("field-2"));
+    assert_eq!(prop(&doc, block, 2, field::X, false), None);
+    // A first block that starts at the right: across is from the right edge of the text area, which
+    // on a sheet that says nothing is 595 points less an inch each side.
+    let (doc, _) = made(&doc_of("", &para("أول")));
+    let room = i64::from(Au::points(595 - 144).0);
+    assert_eq!(said(&doc, 0, field::X), Some(AttrValue::Int(room - 320 * 48 - 250 * 48)));
+    assert_eq!(said(&doc, 1, field::X), Some(AttrValue::Int(room - i64::from(Au::points(150).0))));
+    // The direction the block says counts before its letters, and the sheet the document says.
+    let stated = r#"{"type":"paragraph","attrs":{"dir":"ltr"},"content":[{"type":"text","text":"أول"}]}"#;
+    let (doc, _) = made(&doc_of("", stated));
+    assert_eq!(said(&doc, 0, field::X), units(320));
+    let sheet = r#","dir":"rtl","pageLayout":{"width":800,"margins":{"left":100,"right":50}}"#;
+    let (doc, _) = made(&doc_of(sheet, &para("أول")));
+    assert_eq!(said(&doc, 0, field::X), units(800 - 150 - 320 - 250));
+    // In a contract that is PDF pages they stood on those pages: left out, and counted.
+    let (doc, report) = made(&doc_of("", r#"{"type":"pdfPage","attrs":{"number":1}}"#));
+    assert_eq!(texts(&doc), ["after"]);
+    assert_eq!((report.fields, report.floating), (0, 0));
+    assert_eq!(report.left_out.get("a field on a PDF page"), Some(&2));
 }

@@ -54,7 +54,11 @@ impl Looks<'_> {
             return Arc::clone(style);
         }
         let fonts = self.fonts.map(|fonts| fonts.chain(&look.families, look.bold, look.italic));
-        let object = drawn.map(|drawn| (drawn.width, drawn.height));
+        // What floats takes no room in its line.
+        let object = drawn.map(|drawn| match drawn.float {
+            Some(_) => (Au::ZERO, Au::ZERO),
+            None => (drawn.width, drawn.height),
+        });
         let style = Arc::new(Style { fonts: fonts.unwrap_or_default(), size: sane(look.size), object });
         self.made.push((look.clone(), Arc::clone(&style)));
         style
@@ -73,7 +77,7 @@ impl Looks<'_> {
                 let scaled =
                     i64::from(height.0).saturating_mul(i64::from(width.0)).div_euclid(i64::from(asked.0));
                 let height = Au(i32::try_from(scaled).unwrap_or(i32::MAX)).max(least);
-                Some(Drawn { what: What::Picture(Arc::clone(src)), width, height })
+                Some(Drawn { what: What::Picture(Arc::clone(src)), width, height, float: object.float })
             }
             Shown::Boxed { text, fill } => {
                 let inner = TextStyle { object: None, highlight: None, ..look.clone() };
@@ -85,6 +89,7 @@ impl Looks<'_> {
                     what: What::Boxed { text: Arc::new(line), fill: *fill },
                     width,
                     height: height.max(tall),
+                    float: object.float,
                 })
             }
         }

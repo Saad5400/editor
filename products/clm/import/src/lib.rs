@@ -35,6 +35,9 @@ pub struct Report {
     pub fields: usize,
     /// How many clauses were made.
     pub clauses: usize,
+    /// How many of the fields float: they are set from the first block of the document, as far from its
+    /// corner as the old ones stood from the corner of their page.
+    pub floating: usize,
     /// The kinds of node and of mark that were left out, each with how often it was met.
     pub left_out: BTreeMap<String, usize>,
 }
@@ -310,6 +313,70 @@ impl Writer {
             (key(field::WIDTH), Some(length(side("width", 150)))),
             (key(field::HEIGHT), Some(length(side("height", 18)))),
         ])
+    }
+
+    /// The fields that floated over the old page float from the first block of the document: the old
+    /// editor kept where each stood from the corner of its pages, not which block it belonged to. In a
+    /// contract that is PDF pages they stood on those pages, which have no like here: they are left out.
+    fn floating(&mut self, old: &Value) -> Result<(), ImportError> {
+        let attrs = old.get("attrs");
+        let fields = attrs.and_then(|attrs| attrs.get("blockVariables")).and_then(Value::as_array);
+        let fields = fields.map_or(&[][..], Vec::as_slice);
+        let pages = old.get("content").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+        if pages.iter().any(|node| kind_of(node) == "pdfPage") {
+            for _ in fields {
+                self.left_out("a field on a PDF page");
+            }
+            return Ok(());
+        }
+        let Some(first) = ed_api::text_nodes(&self.doc).first().copied() else {
+            return Ok(());
+        };
+        // The old places are from the left of the text area; here across is from where lines start.
+        let root = self.doc.root();
+        let said = |name: &str, otherwise: i64| match root.attr(attr_key(&Name::new(name))) {
+            Some(AttrValue::Int(units)) => *units,
+            _ => otherwise,
+        };
+        let (a4, inch) = (i64::from(Au::points(595).0), i64::from(Au::points(72).0));
+        let text_area = said(document::PAGE_WIDTH, a4)
+            .saturating_sub(said(document::MARGIN_START, inch))
+            .saturating_sub(said(document::MARGIN_END, inch));
+        let block = self.doc.node(first);
+        let stated =
+            block.as_ref().and_then(|block| match block.attr(attr_key(&Name::new(paragraph::DIRECTION))) {
+                Some(AttrValue::Str(dir)) => Some(&**dir == "rtl"),
+                _ => None,
+            });
+        let rtl = stated.or_else(|| reads_rtl(&self.doc.text(first).unwrap_or_default())).unwrap_or(false);
+        let mut at = Anchor::Start(first);
+        for old_field in fields {
+            let node = serde_json::json!({ "attrs": old_field });
+            let far = |name: &str| {
+                old_field.get(name).and_then(Value::as_f64).map_or(0, |pixels| {
+                    #[allow(
+                        clippy::cast_possible_truncation,
+                        reason = "kept within how far a field may float"
+                    )]
+                    let units = (pixels * 48.0).round().clamp(-256_000.0, 256_000.0) as i64;
+                    units
+                })
+            };
+            let wide = pixels(old_field.get("width"))
+                .map_or(i64::from(Au::points(150).0), |width| i64::from(width.0));
+            let across = if rtl { text_area.saturating_sub(far("x")).saturating_sub(wide) } else { far("x") };
+            let key = |name: &str| prop_key(&Name::new(name), false);
+            let props = self.field(&node).with(&[
+                (key(field::X), Some(AttrValue::Int(across.clamp(-256_000, 256_000)))),
+                (key(field::Y), Some(AttrValue::Int(far("y")))),
+            ]);
+            let id0 = self.fresh(1)?;
+            let text = Arc::from(field::OBJECT.to_string());
+            self.apply(&Op::InsertText { id0, at, text, props: TextProps::Set(props) })?;
+            at = Anchor::Elem(id0, Side::After);
+            self.report.floating = self.report.floating.saturating_add(1);
+        }
+        Ok(())
     }
 
     /// The properties of a picture's character, if the picture can be fetched and has a size.
@@ -952,13 +1019,9 @@ pub fn import(json: &str) -> Result<(Document, Report), ImportError> {
     if place.after.is_none() {
         writer.block(&mut place, paragraph::NODE, &Setting::default())?;
     }
-    // Fields that float over the page have no like here yet.
-    let floating = old.get("attrs").and_then(|attrs| attrs.get("blockVariables")).and_then(Value::as_array);
-    for _ in floating.map_or(&[][..], Vec::as_slice) {
-        writer.left_out("a field that floats over the page");
-    }
     if let Some(attrs) = old.get("attrs") {
         writer.sheet(root, attrs)?;
     }
+    writer.floating(&old)?;
     Ok((writer.doc, writer.report))
 }

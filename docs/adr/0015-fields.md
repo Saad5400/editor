@@ -32,6 +32,19 @@ Status: accepted, 2026-11-12. Source: `editor-study/study/07-current-editor-inve
    as JSON. Pixels become points. The places the old editor stored (`x`, `y`) are not kept: where a
    field stands is what layout says.
 
+8. A field may float: it says how far its box stands across from the edge where its block's lines
+   start and how far down from the block's top (`field-x`, `field-y`; both, or it is in its line). It
+   is still a character of its block's text — erased, moved and undone with it — but takes no room in
+   its line, and is drawn after everything else on the page, with the part of its block that has the
+   block's first line. The inline layout knows objects that float, not fields (`Object::float`); the
+   layout paints every fragment and then asks each for what lies over the page (`Payload::over`).
+9. The import makes fields that float of the old editor's (`blockVariables`). The old editor kept
+   where each stood from the corner of its pages and not which block it belonged to, so they float
+   from the first block of the document, as far from its corner as they stood from the page's — which
+   is where they stood while the document is one page, and near it otherwise. Left becomes the edge
+   where the first block's lines start. In a contract that is PDF pages they stood on those pages,
+   which have no like here: they are left out and counted.
+
 ## Enforced by
 
 | Decision | Enforcing artifact |
@@ -41,12 +54,15 @@ Status: accepted, 2026-11-12. Source: `editor-study/study/07-current-editor-inve
 | 4, 5 | `a_field_too_long_for_its_line_is_cut_short_and_a_signature_is_a_picture` |
 | 6 | `a_field_with_nothing_sensible_stored_still_has_a_box` |
 | 7 | `fields_come_over_with_what_they_are_and_each_has_a_name_of_its_own` in `products/clm/import/tests/import.rs` |
+| 8 | `a_field_that_floats_takes_no_room_and_is_drawn_over_the_page_from_its_block_s_corner`, `a_field_floats_once_from_a_block_on_two_pages_and_stored_by_hand_stays_near`; two checks in `cargo xtask web-test` |
+| 9 | `fields_that_floated_over_the_page_float_from_the_first_block` in `products/clm/import/tests/import.rs`; the run over 244 stored documents: 57 fields that float come over |
 
 ## Not built yet
 
-Fields that float over the page and fields on the cover (the old `blockVariables`; the import counts
-them as left out), a field's own way of showing its kind (a date in its calendar and format, the
-choices of `single` and `multi`), who may fill which field when signing, values shown from the
-application's own records without writing them into the document, where each field stands on its
-page told to the application, the look of the toolbar copied into a field, a border and a mark for
-fields that must be filled, copying a field (a copy would share the name).
+A field that floats moved by the mouse and picked by a click on its box, fields on the cover, a
+field's own way of showing its kind (a date in its calendar and format, the choices of `single` and
+`multi`), who may fill which field when signing, values shown from the application's own records
+without writing them into the document, where each field stands on its page told to the application,
+a border and a mark for fields that must be filled, copying a field (a copy would share the name),
+the block a floating field of an old document really belonged to (the old editor can say, while it
+runs), text that makes way for what floats, pictures that float.

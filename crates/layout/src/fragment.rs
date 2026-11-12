@@ -18,6 +18,12 @@ pub trait Payload: Any + Send + Sync + fmt::Debug {
         let _ = (at, list);
     }
 
+    /// Add what the fragment shows over everything else on the page: what floats. Called for every
+    /// fragment of the page after all of them have been painted.
+    fn over(&self, at: Rect, list: &mut List) {
+        let _ = (at, list);
+    }
+
     /// The place in the node's text nearest to a point of the sheet: an offset in UTF-16 units and the
     /// side of it. `None` if the fragment holds no text.
     fn hit(&self, at: Rect, x: Au, y: Au) -> Option<(u64, Affinity)> {

@@ -11,8 +11,8 @@ Status: accepted, 2026-11-12. Source: the methodology's one move of all document
    indent; bold, italic, underline, strike, colour, size, font, highlight and links; lists, as blocks
    that say their list and depth; tables; pictures; line breaks; quotes as indented blocks.
 3. What it has no like of is left out and counted by kind in a report (`Report::left_out`), never
-   guessed at; the blocks inside such a node are kept. Today that is fields that float over the
-   page, tables inside cells, PDF pages, and marks
+   guessed at; the blocks inside such a node are kept. Today that is contracts that are PDF pages
+   with the fields on them, tables inside cells, and marks
    this editor does not have.
 4. Left and right in the old editor are edges of the page; here a line has a start and an end. An
    alignment is turned by the direction the block says, or else by its first letter that has one.
@@ -53,8 +53,7 @@ extensions and from the shapes the run over stored documents turned up.
 
 ## Not built yet
 
-Fields that float over the page (variables came with ADR 0015, clauses with ADR 0016), pictures that stand beside the text,
-shading and lines of single cells, row heights, contracts that are PDF
+Pictures that stand beside the text, the lines and padding of single cells, contracts that are PDF
 pages, the lines Word put at the head and foot of pages, the old editor's stored suggestions and
 versions, the run over the contracts of production, and the way back for a contract that does not
 come over whole.

@@ -89,6 +89,7 @@
             <button id="field" data-type="text">حقل يُملأ بنص</button>
             <button id="field-date" data-type="date">حقل تاريخ</button>
             <button id="field-sign" data-type="signature">حقل توقيع</button>
+            <button id="field-float" data-type="signature" data-float="1">حقل توقيع عائم فوق الصفحة</button>
             <button id="fill">تعبئة الحقل المحدد</button>
             <button id="footer">ترقيم الصفحات في التذييل</button>
             <button data-run="toggle-bold">خط عريض</button>
@@ -172,12 +173,15 @@
                         const name = window.prompt('اسم الحقل كما يظهر للقارئ', '');
                         if (name) {
                             const tall = button.dataset.type === 'signature' ? 60 : 18;
+                            // A field that floats stands a little in from its block's corner.
+                            const place = button.dataset.float ? { x: 200 * 64, y: 20 * 64 } : {};
                             view.run('insert-field', {
                                 id: crypto.randomUUID(),
                                 name,
                                 type: button.dataset.type,
                                 width: 150 * 64,
                                 height: tall * 64,
+                                ...place,
                             });
                         }
                     } else if (button.id === 'fill') {

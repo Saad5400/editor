@@ -31,11 +31,18 @@ pub const DATA: &str = "field-data";
 pub const WIDTH: &str = "field-width";
 pub const HEIGHT: &str = "field-height";
 
+/// On a field that floats: how far its box stands across from the edge where its block's lines start,
+/// and how far down from the block's top, in 1/64 point. A field that says both takes no room in its
+/// line and is drawn over the page.
+pub const X: &str = "field-x";
+pub const Y: &str = "field-y";
+
 /// Put a field at the caret: `id`, `name`, `type`, and if wanted `value`, `party`, `data`, `width`,
-/// `height`.
+/// `height`, and `x` and `y` for a field that floats.
 pub const INSERT_FIELD: &str = "insert-field";
 /// Change the field named by `id`, or the one field that is picked: any of `name`, `type`, `value`,
-/// `party`, `data`, `width`, `height`. An empty `value`, `party` or `data` takes it away.
+/// `party`, `data`, `width`, `height`, `x`, `y`. An empty `value`, `party` or `data` takes it away;
+/// nothing for `x` or `y` puts a field that floats back into its line.
 pub const SET_FIELD: &str = "set-field";
 /// Take the field named by `id` out of the text.
 pub const REMOVE_FIELD: &str = "remove-field";
@@ -54,6 +61,8 @@ const FALLBACK: (i64, i64) = (150 * 64, 18 * 64);
 /// The colour of a box that waits to be filled, and of one that was.
 pub const EMPTY: Color = Color(0xFFF1_C2FF);
 pub const FILLED: Color = Color(0xE4EC_F7FF);
+/// A field floats no further than this from its block's corner, either way.
+const FAR: i64 = 4000 * 64;
 const LONGEST_ID: usize = 128;
 const LONGEST_NAME: usize = 256;
 const LONGEST_VALUE: usize = 4096;
@@ -100,10 +109,15 @@ fn look(props: &Props, style: &mut TextStyle) {
             Shown::Boxed { text: name, fill: EMPTY }
         }
     };
+    let far = |name: &str| match props.get(key(name)) {
+        Some(AttrValue::Int(far)) => i32::try_from((*far).clamp(-FAR, FAR)).ok().map(Au),
+        _ => None,
+    };
     style.object = Some(Object {
         shown,
         width: side(props, WIDTH, FALLBACK.0),
         height: side(props, HEIGHT, FALLBACK.1),
+        float: far(X).zip(far(Y)),
     });
 }
 
@@ -169,6 +183,16 @@ fn said(args: &Args) -> Result<Vec<(PropKey, Option<AttrValue>)>, CommandError> 
             changes.push((key(KIND), Some(AttrValue::Str(Arc::clone(kind)))));
         }
         Some(_) => return Err(bad("type")),
+    }
+    for (arg, prop) in [("x", X), ("y", Y)] {
+        match args.get(arg) {
+            None => {}
+            Some(AttrValue::Null) => changes.push((key(prop), None)),
+            Some(AttrValue::Int(far)) if (-FAR..=FAR).contains(far) => {
+                changes.push((key(prop), Some(AttrValue::Int(*far))));
+            }
+            Some(_) => return Err(bad(arg)),
+        }
     }
     for (arg, prop) in [("width", WIDTH), ("height", HEIGHT)] {
         match args.get(arg) {
@@ -258,8 +282,9 @@ impl Plugin for Field {
         for name in [FIELD, NAME, KIND, VALUE, PARTY, DATA] {
             r.prop(spec(name, ValueType::Str))?;
         }
-        r.prop(spec(WIDTH, ValueType::Int))?;
-        r.prop(spec(HEIGHT, ValueType::Int))?;
+        for name in [WIDTH, HEIGHT, X, Y] {
+            r.prop(spec(name, ValueType::Int))?;
+        }
         r.text_style(look);
         r.command(&Name::new(INSERT_FIELD), insert)?;
         r.command(&Name::new(SET_FIELD), set)?;
