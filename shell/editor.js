@@ -1117,6 +1117,14 @@ export class EditorView {
             this.pages.setPointerCapture(event.pointerId);
             return;
         }
+        // A picture that floats is taken hold of anywhere and moved.
+        const pictures = this.ask('images') ?? [];
+        const floating = pictures.findIndex((image) => image.floats && inside(image));
+        if (floating >= 0) {
+            this.grab = { field: pictures[floating], picture: true, index: floating, from: [event.clientX, event.clientY], moved: false, page };
+            this.pages.setPointerCapture(event.pointerId);
+            return;
+        }
         // A click on a picture in its line picks the picture: what is typed next takes its place, the
         // erase key takes it away, a command about pictures is about it.
         const clicked = (this.ask('images') ?? []).find((image) => !image.floats && inside(image));
@@ -1239,10 +1247,22 @@ export class EditorView {
 
     /** The mouse let go of a field's box: where it took it, a click; elsewhere, it is moved or made another size. */
     drop(event) {
-        const { field, corner, moved, page, edge, picture } = this.grab;
+        const { field, corner, moved, page, edge, picture, index } = this.grab;
         const box = this.grabbed(event);
         this.grab = null;
         this.ghost?.remove();
+        if (picture && index !== undefined) {
+            if (moved) {
+                const to = (side) => ({ index, x: Math.round(field.across + side * box.across), y: Math.round(field.down + box.down) });
+                this.run('set-image-place', to(1));
+                // In a block that reads from the right, further across is further left.
+                const now = (this.ask('images') ?? [])[index];
+                if (now && (now.x - field.x) * box.across < 0) {
+                    this.run('set-image-place', to(-1));
+                }
+            }
+            return;
+        }
         if (picture) {
             if (moved) {
                 // The picture is picked — from one of its sides to the other — and told its new size.

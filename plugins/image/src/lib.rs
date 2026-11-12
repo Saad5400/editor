@@ -48,9 +48,15 @@ const SIDES: (i64, i64) = (64, 4000 * 64);
 /// The side a picture stands with when none that makes sense is stored.
 const FALLBACK: i64 = 100 * 64;
 
+/// Say where a picture stands: the picture that is `index` among the document's pictures in
+/// reading order, counted from none, as `images` tells them. With `x` and `y` it floats there,
+/// in 1/64 point from its block's corner; with neither it stands in its line again.
+pub const SET_IMAGE_PLACE: &str = "set-image-place";
+
 /// A question: every picture of the document in reading order, each with whether it `floats`, the
-/// address it is had from (`src`), unless the picture itself is written into the document, and what
-/// it shows in words (`alt`) where that is said. Each
+/// address it is had from (`src`), unless the picture itself is written into the document, what
+/// it shows in words (`alt`) where that is said, and of one that floats how far `across` and
+/// `down` from its block's corner it stands. Each
 /// record is about the picture's character, so whoever lays the document out adds where its box
 /// stands: what a hand that drags its corner needs.
 pub const IMAGES: &str = "images";
@@ -83,6 +89,12 @@ fn told(doc: &Document, _: &Args) -> Vec<Told> {
                     run.props().get(key(ALT)).filter(|alt| words(Some(alt)).is_ok())
                 {
                     said = said.with("alt", AttrValue::Str(Arc::clone(alt)));
+                }
+                // Of one that floats: how far from its block's corner, for a hand that moves it.
+                if let (true, Some(AttrValue::Int(across)), Some(AttrValue::Int(down))) =
+                    (floats, run.props().get(key(X)), run.props().get(key(Y)))
+                {
+                    said = said.with("across", AttrValue::Int(*across)).with("down", AttrValue::Int(*down));
                 }
                 found.push(Told { said, at: Some((node, at)), of: None });
             }
@@ -238,6 +250,37 @@ fn resize(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     Ok(Applied::Yes)
 }
 
+fn stand(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let bad = |name: &str| CommandError::BadArg(Arc::from(name));
+    let index = match args.get("index") {
+        Some(AttrValue::Int(index)) => usize::try_from(*index).map_err(|_| bad("index"))?,
+        _ => return Err(bad("index")),
+    };
+    let far = |name: &str| match args.get(name) {
+        None | Some(AttrValue::Null) => Ok(None),
+        Some(AttrValue::Int(units)) if (-FAR..=FAR).contains(units) => Ok(Some(AttrValue::Int(*units))),
+        Some(_) => Err(bad(name)),
+    };
+    let (x, y) = (far("x")?, far("y")?);
+    // Both or neither: a picture cannot float one way only.
+    if x.is_some() != y.is_some() {
+        return Err(bad("y"));
+    }
+    let found = told(tx.doc(), &Args::new());
+    let Some((node, at)) = found.get(index).and_then(|picture| picture.at) else {
+        return Err(bad("index"));
+    };
+    // What the picture's own character says now.
+    let ids = tx.doc().ids_between(node, at, at.saturating_add(1)).unwrap_or_default();
+    let now = ids.iter().flat_map(|range| tx.doc().char_props(range)).map(|(_, props)| props).next();
+    let now = now.unwrap_or_default();
+    if now.get(key(X)) == x.as_ref() && now.get(key(Y)) == y.as_ref() {
+        return Ok(Applied::NotApplicable);
+    }
+    tx.set_props(node, at, at.saturating_add(1), vec![(key(X), x), (key(Y), y)])?;
+    Ok(Applied::Yes)
+}
+
 fn describe(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let said = words(args.get("value")).map_err(|_| CommandError::BadArg(Arc::from("value")))?;
     let Some((node, from, to)) = picked(tx) else {
@@ -269,6 +312,7 @@ impl Plugin for Image {
         r.command(&Name::new(INSERT_IMAGE), insert)?;
         r.command(&Name::new(SET_IMAGE_SIZE), resize)?;
         r.command(&Name::new(SET_IMAGE_ALT), describe)?;
+        r.command(&Name::new(SET_IMAGE_PLACE), stand)?;
         r.answer(&Name::new(IMAGES), told)?;
         Ok(())
     }

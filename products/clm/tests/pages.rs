@@ -5988,6 +5988,43 @@ fn a_picture_may_float_and_may_be_one_colour() {
     assert_eq!(shown.len(), 1);
     assert_eq!((shown[0].1.x, shown[0].1.y), (found[0].x.plus(pt(150)), Au(found[0].y.0 - pt(20).0)));
     assert_eq!((shown[0].1.width, shown[0].1.height), (pt(40), pt(30)));
+    // Asked for, it is told with how far from its block's corner it stands; told to stand
+    // elsewhere it does, and with nowhere said it stands in its line again.
+    let told = |world: &World| -> Vec<(bool, Option<AttrValue>, Option<AttrValue>)> {
+        let found = world.registry.ask(&Name::new(image::IMAGES), world.doc(), &Args::new()).unwrap();
+        let line = |told: &ed_api::Told| {
+            let floats = told.said.get("floats") == Some(&AttrValue::Bool(true));
+            (floats, told.said.get("across").cloned(), told.said.get("down").cloned())
+        };
+        found.iter().map(line).collect()
+    };
+    assert_eq!(told(&world), [(true, Some(far(150)), Some(far(-20)))]);
+    let place = |index: i64| Args::new().with("index", int(index));
+    world.run(image::SET_IMAGE_PLACE, &place(0).with("x", far(10)).with("y", far(40)));
+    let moved = pictures(&paint(&world.settle()[0], &geometry));
+    assert_eq!((moved[0].1.x, moved[0].1.y), (found[0].x.plus(pt(10)), found[0].y.plus(pt(40))));
+    assert_eq!(told(&world), [(true, Some(far(10)), Some(far(40)))]);
+    let same = world.try_run(image::SET_IMAGE_PLACE, &place(0).with("x", far(10)).with("y", far(40)));
+    assert_eq!(same, Ok(Ran::NotApplicable));
+    world.run(image::SET_IMAGE_PLACE, &place(0));
+    assert_eq!(told(&world), [(false, None, None)]);
+    let pages = world.settle();
+    assert_eq!(pieces(&pages[0], &geometry)[0].text.para.rows[0].line.width, plain.line.width.plus(pt(40)));
+    world.run(image::SET_IMAGE_PLACE, &place(0).with("x", far(150)).with("y", far(-20)));
+    // There must be such a picture, and a place is two lengths or none.
+    let bad = |name: &str| Err(CommandError::BadArg(Arc::from(name)));
+    assert_eq!(world.try_run(image::SET_IMAGE_PLACE, &place(1)), bad("index"));
+    assert_eq!(world.try_run(image::SET_IMAGE_PLACE, &place(-1)), bad("index"));
+    assert_eq!(world.try_run(image::SET_IMAGE_PLACE, &Args::new()), bad("index"));
+    assert_eq!(world.try_run(image::SET_IMAGE_PLACE, &place(0).with("x", far(5))), bad("y"));
+    assert_eq!(
+        world.try_run(image::SET_IMAGE_PLACE, &place(0).with("x", far(5000)).with("y", far(0))),
+        bad("x")
+    );
+    assert_eq!(
+        world.try_run(image::SET_IMAGE_PLACE, &place(0).with("x", far(0)).with("y", word("0"))),
+        bad("y")
+    );
     // A picture that floats is as large as it says, however narrow its line is.
     world.run(
         image::INSERT_IMAGE,

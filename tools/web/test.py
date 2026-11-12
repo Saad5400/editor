@@ -866,6 +866,30 @@ def main():
         check('the outline tells a title with its level, its number and where it stands', len(outline) == before + 1 and mine.get('level') == 2 and mine.get('number', '').endswith('.') and mine.get('text', '').endswith(' suggested!') and mine.get('page') == where and 'y' in mine, (before, mine, where))
         page.evaluate("window.editor.run('set-heading', {})")
         check('made a paragraph again, it is in the outline no longer', page.evaluate("window.editor.ask('titles').length") == before, before)
+        # A picture that floats is taken hold of anywhere and moved by the mouse.
+        page.keyboard.press('Control+End')
+        page.keyboard.press('Enter')
+        page.keyboard.type('beside a picture')
+        page.evaluate("window.editor.run('insert-image', { src: '/fixtures/images/red.png', width: 60 * 64, height: 40 * 64, x: 200 * 64, y: 0, alt: 'floating' })")
+        page.wait_for_timeout(100)
+        floating = lambda: page.evaluate("window.editor.ask('images').find((image) => image.alt === 'floating')")
+        was = floating()
+        spot = page.evaluate("""(image) => {
+            const k = window.editor.scale / 64;
+            document.getElementById('host').scrollTop = window.editor.top(image.page) + image.y * k - 250;
+            window.editor.draw();
+            const box = document.querySelector(`.ed-page[data-page="${image.page}"]`).getBoundingClientRect();
+            return [box.left + (image.x + image.width / 2) * k, box.top + (image.y + image.height / 2) * k];
+        }""", was)
+        page.mouse.move(spot[0], spot[1])
+        page.mouse.down()
+        page.mouse.move(spot[0] - 20, spot[1] + 15, steps=3)
+        page.mouse.move(spot[0] - 50, spot[1] + 30, steps=3)
+        page.mouse.up()
+        page.wait_for_timeout(100)
+        now = floating()
+        per = page.evaluate('64 / window.editor.scale')
+        check('a picture that floats is moved by the mouse', was['floats'] and abs(now['x'] - was['x'] + 50 * per) < 3 and abs(now['y'] - was['y'] - 30 * per) < 3 and now['width'] == was['width'] and now['floats'], (was, now))
         # Keys for a title's level, a list and where the lines stand.
         page.keyboard.press('Control+End')
         page.keyboard.press('Enter')
