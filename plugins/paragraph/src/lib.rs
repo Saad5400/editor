@@ -53,6 +53,11 @@ const OBJECT: char = '\u{FFFC}';
 /// within the cell.
 pub const MOVE_BLOCK_UP: &str = "move-block-up";
 pub const MOVE_BLOCK_DOWN: &str = "move-block-down";
+/// Move the caret's block — or the blocks picked, together — to where another block stands: `to` is
+/// that block's number among the blocks of text in reading order, counted from none, as `blocks`
+/// tells them; with `after` true they go after it, otherwise before it. Only among the blocks that
+/// stand beside them under the same holder: a block is not carried into a table's cell or out of one.
+pub const MOVE_BLOCK: &str = "move-block";
 pub const SET_ALIGN: &str = "set-align";
 pub const SET_DIRECTION: &str = "set-direction";
 pub const SET_INDENT: &str = "set-indent";
@@ -173,6 +178,62 @@ fn move_blocks(tx: &mut Tx<'_>, down: bool) -> Result<Applied, CommandError> {
         return Ok(Applied::NotApplicable);
     };
     tx.push(ed_api::model::Op::Move { node, pos })?;
+    Ok(Applied::Yes)
+}
+
+/// Move the picked blocks to where another block stands.
+fn move_to(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let bad = |name: &str| CommandError::BadArg(Arc::from(name));
+    let to = usize::try_from(args.int("to")?).map_err(|_| bad("to"))?;
+    let after = match args.get("after") {
+        None | Some(AttrValue::Null | AttrValue::Bool(false)) => false,
+        Some(AttrValue::Bool(true)) => true,
+        Some(_) => return Err(bad("after")),
+    };
+    let Some(at) = beside(tx) else {
+        return Ok(Applied::NotApplicable);
+    };
+    let doc = tx.doc();
+    let Some(aimed) = ed_api::text_nodes(doc).get(to).copied() else {
+        return Err(bad("to"));
+    };
+    // The neighbour the block aimed at is, or is inside: a table counts as the block it is.
+    let mut target = Some(aimed);
+    while let Some(node) = target.filter(|node| doc.parent_of(*node) != Some(at.holder)) {
+        target = doc.parent_of(node);
+    }
+    let (Some(target), Some(holder)) = (target, doc.node(at.holder)) else {
+        return Ok(Applied::NotApplicable);
+    };
+    let ed_api::model::Body::Blocks(children) = holder.body() else {
+        return Ok(Applied::NotApplicable);
+    };
+    let shown: Vec<NodeId> = children
+        .iter()
+        .map(ed_api::model::Child::node)
+        .filter(|node| node.is_live() && !ed_api::is_hidden(node))
+        .map(|node| node.id())
+        .collect();
+    let place = |node: NodeId| shown.iter().position(|found| *found == node);
+    let (Some(from), Some(until), Some(aim)) = (place(at.first), place(at.last), place(target)) else {
+        return Ok(Applied::NotApplicable);
+    };
+    // Dropped on themselves, or where they already stand, they stay.
+    let stays = (from..=until).contains(&aim)
+        || (after && aim.checked_add(1) == Some(from))
+        || (!after && until.checked_add(1) == Some(aim));
+    if stays {
+        return Ok(Applied::NotApplicable);
+    }
+    let moved: Vec<NodeId> = shown.get(from..=until).map(<[NodeId]>::to_vec).unwrap_or_default();
+    // Where the first of them goes: after the target, or after what stands before it.
+    let mut last =
+        if after { Some(target) } else { aim.checked_sub(1).and_then(|before| shown.get(before)).copied() };
+    for block in moved {
+        let pos = last.map_or(NodePos::FirstIn(at.holder), NodePos::After);
+        tx.push(ed_api::model::Op::Move { node: block, pos })?;
+        last = Some(block);
+    }
     Ok(Applied::Yes)
 }
 
@@ -453,6 +514,7 @@ impl Plugin for Paragraph {
         r.command(&Name::new(ADD_BLOCK), add_block)?;
         r.command(&Name::new(REMOVE_BLOCK), remove_block)?;
         r.block_style(set);
+        r.command(&Name::new(MOVE_BLOCK), move_to)?;
         r.command(&Name::new(MOVE_BLOCK_UP), |tx, _| move_blocks(tx, false))?;
         r.command(&Name::new(MOVE_BLOCK_DOWN), |tx, _| move_blocks(tx, true))?;
         r.command(&Name::new(SET_ALIGN), |tx, args| {

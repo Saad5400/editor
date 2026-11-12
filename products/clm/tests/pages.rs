@@ -7180,3 +7180,54 @@ fn blocks_are_moved_up_and_down_among_their_neighbours() {
     world.doc().check().unwrap();
     world.settle();
 }
+
+#[test]
+fn a_block_is_moved_to_where_another_stands() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["one", "two", "three", "four", "five"]);
+    world.run(document::ADD_PAGE_HEAD, &Args::new().with("text", word("HEAD")));
+    let to =
+        |block: i64, after: bool| Args::new().with("to", int(block)).with("after", AttrValue::Bool(after));
+    // The caret's block goes before the fourth: the caret goes with it.
+    world.caret(0, 1);
+    world.run(paragraph::MOVE_BLOCK, &to(3, false));
+    assert_eq!(
+        (world.texts(), world.head()),
+        (vec!["two".to_owned(), "three".into(), "one".into(), "four".into(), "five".into()], (2, 1))
+    );
+    // After the last; and back before the first.
+    world.run(paragraph::MOVE_BLOCK, &to(4, true));
+    assert_eq!(world.texts(), ["two", "three", "four", "five", "one"]);
+    world.run(paragraph::MOVE_BLOCK, &to(0, false));
+    assert_eq!(world.texts(), ["one", "two", "three", "four", "five"]);
+    // Two picked blocks go together, in their order; one step back undoes the whole move.
+    world.across((1, 0), (2, 1));
+    world.run(paragraph::MOVE_BLOCK, &to(4, true));
+    assert_eq!(world.texts(), ["one", "four", "five", "two", "three"]);
+    world.editor.undo();
+    assert_eq!(world.texts(), ["one", "two", "three", "four", "five"]);
+    // Dropped on itself, or where it already stands, a block stays.
+    world.caret(2, 0);
+    for stay in [to(2, false), to(2, true), to(1, true), to(3, false)] {
+        assert_eq!(world.try_run(paragraph::MOVE_BLOCK, &stay), Ok(Ran::NotApplicable));
+    }
+    // A block aimed at a table's cell goes beside the table, not into it; one in a cell is not
+    // carried out of it.
+    world.table(4, 1, 2);
+    let texts = world.texts();
+    let cell = texts.iter().position(String::is_empty).unwrap() as i64;
+    world.caret(0, 0);
+    world.run(paragraph::MOVE_BLOCK, &to(cell + 1, true));
+    let after = world.texts();
+    let landed = after.iter().position(|text| text == "one").unwrap();
+    assert_eq!(landed as i64, cell + 1, "after both cells of the table: {after:?}");
+    assert_eq!(world.doc().parent_of(world.block(landed)), Some(world.doc().root().id()));
+    world.caret(cell as usize - 1, 0);
+    assert_eq!(world.try_run(paragraph::MOVE_BLOCK, &to(0, false)), Ok(Ran::NotApplicable));
+    // A place there is none of is refused.
+    world.caret(0, 0);
+    assert!(world.try_run(paragraph::MOVE_BLOCK, &to(99, false)).is_err());
+    assert!(world.try_run(paragraph::MOVE_BLOCK, &Args::new()).is_err());
+    world.doc().check().unwrap();
+    world.settle();
+}
