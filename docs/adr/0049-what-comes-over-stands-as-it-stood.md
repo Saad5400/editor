@@ -30,6 +30,9 @@ Status: accepted, 2026-11-12. Source: measuring. The old editor's page of a cont
    - text that says it is not bold (`bold` false), where its block's text is;
    - the room above and below a table and inside its cells (`table-space-before`,
      `table-space-after`, `table-pad-down`; `set-table-room`);
+   - cells merged in the old editor itself (`rmMergeOrigin`, `rmColspan`, `rmRowspan`, with
+     the cells lain over saying `rmMergedTo`) as merged cells, and columns that say their
+     share of the table's room (`columnSize`) as wide as that share of the page's text;
    - a table's rows each on one page (`table-rows-whole`, `set-rows-whole`): a row that does
      not fit what is left of a page starts the next, where a page can hold it; Word is told
      the same (`cantSplit`), and a Word file whose every row says so is read so;

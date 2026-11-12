@@ -75,8 +75,8 @@ a reader who had not written it. What it found and the groups above did not say,
 
 - **What comes over, silently lost**: the document's `floatingImages` (not read, not counted);
   pictures in the text whose address is a `data:` one or a kept file's name (left out and
-  counted); cells merged the old editor's own way (`rmRowId`, `rmLinkedTo` and the other `rm*`
-  settings: they come over unmerged); a table's `columnSize` widths in hundredths; `anchorId`
+  counted); rows the old editor made itself for a cell taller than a page (`rmRowId`,
+  `rmLinkedTo`: they come over as rows of their own); `anchorId`
   (where a Word file's contents pointed); a link's `target`, `rel`, `title`; `lineHeight` said on
   text; a block picture's `floating/x/y/align`; a field's old list of choices (kept in
   `field-data`, not made `field-choices`); a clause's explanation (kept in `clause-data`).

@@ -1291,12 +1291,16 @@ impl Writer {
         }
         // Which columns have said how wide they are: the first cell that says so speaks for its column.
         let mut said = vec![false; cols];
+        let shares = column_shares(node, cols, self.text_area());
         for (old, row_id) in rows.iter().zip(&row_ids) {
             for cell in old {
                 let Some(col_id) = col_ids.get(cell.col) else { continue };
                 let holder = cell_id(grid, *row_id, *col_id);
                 for (under, under_id) in col_ids.iter().enumerate().skip(cell.col).take(cell.over) {
-                    let width = cell.widths.get(under.saturating_sub(cell.col)).copied().flatten();
+                    // What the cell says, or else the column's share of the table's room where the
+                    // table says shares: in a narrower place the columns keep them.
+                    let part = shares.get(under).map(|part| Au(i32::try_from(*part).unwrap_or(i32::MAX)));
+                    let width = cell.widths.get(under.saturating_sub(cell.col)).copied().flatten().or(part);
                     if let (Some(width), Some(false)) = (width, said.get(under)) {
                         self.set(cell_id(grid, *row_id, *under_id), table::WIDTH, length(width))?;
                         if let Some(said) = said.get_mut(under) {
@@ -1329,6 +1333,20 @@ impl Writer {
     }
 }
 
+/// How wide each column of an old table is where the table says its columns' shares of its room
+/// (`columnSize`, in hundredths): shares of `room`. Nothing where it says none, or not one for each
+/// column — the old editor then gave every column the same.
+fn column_shares(table: &Value, cols: usize, room: i64) -> Vec<i64> {
+    let said = table.get("attrs").and_then(|attrs| attrs.get("columnSize")).and_then(Value::as_array);
+    let shares: Vec<f64> = said.map_or(&[][..], Vec::as_slice).iter().filter_map(Value::as_f64).collect();
+    let all: f64 = shares.iter().sum();
+    if shares.len() != cols || shares.iter().any(|share| *share <= 0.0) || all <= 0.0 {
+        return Vec::new();
+    }
+    #[expect(clippy::cast_possible_truncation, clippy::cast_precision_loss, reason = "lengths on a sheet")]
+    shares.iter().map(|share| (room as f64 * share / all).round() as i64).collect()
+}
+
 /// The grey the old editor showed behind a cell of titles that said no colour of its own.
 const TITLES_BEHIND: i64 = 0xF5F5_F5FF;
 
@@ -1358,20 +1376,36 @@ struct Cell<'a> {
 /// and nothing for the places it lay over: the cells after it stand further along, and the cells of the
 /// rows below skip the columns it reached down into. No cell lies over a place another lies over, and
 /// none reaches below the last row.
+///
+/// Cells merged in the old editor itself were written another way: every place kept its cell, the
+/// first saying how far it reached (`rmMergeOrigin`, `rmColspan`, `rmRowspan`) and the others, left
+/// empty, which cell lay over them (`rmMergedTo`). Those others are not cells here.
 fn placed(rows: &[Vec<Value>]) -> Vec<Vec<Cell<'_>>> {
+    let about = |old: &Value, name: &str| old.get("attrs").and_then(|attrs| attrs.get(name)).cloned();
+    let reaches = |old: &Value| about(old, "rmMergeOrigin").and_then(|said| said.as_bool()) == Some(true);
+    let named = |old: &Value, name: &str| {
+        about(old, name).and_then(|said| said.as_str().filter(|said| !said.is_empty()).map(str::to_owned))
+    };
+    let over: BTreeSet<String> =
+        rows.iter().flatten().filter(|old| reaches(old)).filter_map(|old| named(old, "rmCellId")).collect();
+    let under = |old: &Value| named(old, "rmMergedTo").is_some_and(|origin| over.contains(&origin));
     // For each column, how many rows from the current one on a cell from above still lies over.
     let mut taken: Vec<usize> = Vec::new();
     let mut all = Vec::new();
     for (at, row) in rows.iter().enumerate() {
         let mut cells = Vec::new();
         let mut col = 0usize;
-        for old in row {
+        for old in row.iter().filter(|old| !under(old)) {
             while taken.get(col).is_some_and(|rows| *rows > 0) {
                 col = col.saturating_add(1);
             }
             let attrs = old.get("attrs");
             let count = |name: &str, most: u64| {
-                let said = attrs.and_then(|attrs| attrs.get(name)).and_then(Value::as_u64).unwrap_or(1);
+                let read = |name: &str| attrs.and_then(|attrs| attrs.get(name)).and_then(Value::as_u64);
+                // A cell that reaches the old editor's own way says so under another name.
+                let other = if name == "colspan" { "rmColspan" } else { "rmRowspan" };
+                let own = if reaches(old) { read(other) } else { None };
+                let said = read(name).unwrap_or(1).max(own.unwrap_or(1));
                 usize::try_from(said.clamp(1, most)).unwrap_or(1)
             };
             // Over as many columns as it says, as far as no cell from above is in the way.

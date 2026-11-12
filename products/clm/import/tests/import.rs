@@ -654,6 +654,82 @@ fn cells_that_lay_over_others_stand_where_they_stood_and_columns_keep_their_widt
 }
 
 #[test]
+fn cells_merged_the_old_editor_s_own_way_and_columns_that_say_their_share_come_over() {
+    let cell = |attrs: &str, text: &str| {
+        format!(
+            r#"{{"type":"tableCell","attrs":{{{attrs}}},"content":[{{"type":"paragraph","content":[{{"type":"text","text":"{text}"}}]}}]}}"#
+        )
+    };
+    let row = |cells: &[String]| format!(r#"{{"type":"tableRow","content":[{}]}}"#, cells.join(","));
+    // Three columns, three rows, every place with its cell. "wide" lies over two columns and "tall"
+    // over two rows; the cells they lie over say so and are empty. "lone" says it lies under a cell
+    // that is not in the table, and "odd" says it reaches without being one that does: both are cells.
+    let rows = [
+        row(&[
+            cell(r#""rmCellId":"A","rmMergeOrigin":true,"rmColspan":2,"rmRowspan":1"#, "wide"),
+            cell(r#""rmCellId":"B","rmMergedTo":"A","rmHideMode":"none""#, ""),
+            cell(r#""rmCellId":"C","colwidth":[70]"#, "c"),
+        ]),
+        row(&[
+            cell(r#""rmCellId":"D","rmMergeOrigin":true,"rmColspan":1,"rmRowspan":2"#, "tall"),
+            cell(r#""rmCellId":"E""#, "e"),
+            cell(r#""rmCellId":"F","rmMergedTo":"gone""#, "lone"),
+        ]),
+        row(&[
+            cell(r#""rmCellId":"G","rmMergedTo":"D","rmHideMode":"hidden""#, ""),
+            cell(r#""rmCellId":"H","rmMergeOrigin":false,"rmColspan":3"#, "odd"),
+            cell(r#""rmCellId":"I","rmMergedTo":null"#, "i"),
+        ]),
+    ];
+    let json = format!(
+        r#"{{"type":"doc","content":[{{"type":"table","attrs":{{"columnSize":[50,30,20]}},"content":[{}]}},
+           {{"type":"table","attrs":{{"columnSize":[50,50]}},"content":[{}]}}]}}"#,
+        rows.join(","),
+        row(&[cell(r#""colwidth":[100]"#, "x"), cell("", "y"), cell("", "z")])
+    );
+    let (doc, report) = made(&json);
+    assert_eq!(texts(&doc), ["wide", "c", "tall", "e", "lone", "odd", "i", "x", "y", "z"]);
+    assert!(report.left_out.is_empty(), "{:?}", report.left_out);
+    let blocks = text_blocks(&doc);
+    let cell_of = |at: usize| doc.parent_of(blocks[at]).unwrap();
+    let table = doc.node(doc.parent_of(cell_of(0)).unwrap()).unwrap();
+    let ed_api::model::Body::Grid(grid) = table.body() else { panic!("a table") };
+    let rows: Vec<_> = grid.rows().map(ed_api::model::Line::id).collect();
+    let cols: Vec<_> = grid.cols().map(ed_api::model::Line::id).collect();
+    assert_eq!((rows.len(), cols.len()), (3, 3));
+    let place = |line: ed_api::model::LineId, lines: &[ed_api::model::LineId]| {
+        lines.iter().position(|found| *found == line).unwrap()
+    };
+    let mut merged: Vec<_> = grid
+        .regions()
+        .map(|(_, region)| {
+            (
+                place(region.r1, &rows),
+                place(region.c1, &cols),
+                place(region.r2, &rows),
+                place(region.c2, &cols),
+            )
+        })
+        .collect();
+    merged.sort_unstable();
+    assert_eq!(merged, [(0, 0, 0, 1), (1, 0, 2, 0)], "one cell over two columns, one over two rows");
+    // The columns are half and three tenths of the text's room on the page, 451 points; the third
+    // is as wide as its cell says.
+    let width = |row: usize, col: usize| {
+        grid.cell(rows[row], cols[col]).unwrap().attr(attr_key(&Name::new(table::WIDTH))).cloned()
+    };
+    let room = i64::from(ed_api::base::Au::points(595 - 144).0);
+    let share = |hundredths: i64| Some(AttrValue::Int((room * hundredths + 50) / 100));
+    assert_eq!(
+        [width(0, 0), width(0, 1), width(0, 2)],
+        [share(50), share(30), Some(AttrValue::Int(70 * 48))]
+    );
+    // A table whose shares are not one for each column says nothing of them; a cell's own width stays.
+    let other = |at: usize| attr(&doc, cell_of(at), table::WIDTH);
+    assert_eq!([other(7), other(8), other(9)], [Some(AttrValue::Int(100 * 48)), None, None]);
+}
+
+#[test]
 fn text_set_side_by_side_comes_over_as_a_table_without_lines() {
     let cell = |lang: &str, text: &str| {
         format!(
