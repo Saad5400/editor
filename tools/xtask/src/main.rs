@@ -107,6 +107,11 @@ const CI_STEPS: &[&[&str]] = &[
     ],
 ];
 
+/// The browser driver the checks in a browser run with: one release, named, because each release
+/// drives only the build of Chromium it downloaded itself (`uv run --with playwright==1.63.0
+/// playwright install chromium` fetches it once).
+const PLAYWRIGHT: &str = "playwright==1.63.0";
+
 fn main() -> ExitCode {
     let task = std::env::args().nth(1).unwrap_or_default();
     let result = match task.as_str() {
@@ -211,7 +216,7 @@ fn web() -> Result<(), String> {
 /// Drive the built editor in a real browser: type, click, pick, and look at what is drawn. Needs `uv`;
 /// it fetches Playwright, which needs its Chromium (`playwright install chromium`).
 fn web_test() -> Result<(), String> {
-    run("uv", &["run", "--with", "playwright", "python3", "tools/web/test.py"])
+    run("uv", &["run", "--with", PLAYWRIGHT, "python3", "tools/web/test.py"])
 }
 
 /// Two browser pages writing one document through the server. Needs what `web-test` needs.
@@ -220,7 +225,7 @@ fn sync_test() -> Result<(), String> {
     run(&cargo, &["build", "-p", "ed-clm-server", "-p", "ed-clm-migrate"])?;
     let dir = std::env::var("CARGO_TARGET_DIR").unwrap_or_else(|_| "target".to_owned());
     let (server, migrate) = (format!("{dir}/debug/ed-clm-server"), format!("{dir}/debug/ed-clm-migrate"));
-    run("uv", &["run", "--with", "playwright", "python3", "tools/web/sync.py", &server, &migrate])
+    run("uv", &["run", "--with", PLAYWRIGHT, "python3", "tools/web/sync.py", &server, &migrate])
 }
 
 /// Write the contract example as a PDF and check the file with tools from outside: its pages, the text

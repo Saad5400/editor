@@ -6445,6 +6445,9 @@ fn the_document_is_read_as_prose_for_a_file_of_text() {
     world.run(list::INDENT_LIST, &Args::new());
     world.field(4, 6, "who", "Name", "text");
     world.fill("who", "Ali");
+    let last = world.texts().len() - 1;
+    world.pick(last, 0, 2);
+    world.run(marks::SET_COLOR, &Args::new().with("value", int(0x0000_00FF)));
     world.table(4, 2, 3);
     world.name_cells();
     // The first two cells of the first row become one; the last cell gets a colour and stands low.
@@ -6477,6 +6480,10 @@ fn the_document_is_read_as_prose_for_a_file_of_text() {
     assert!(arabic.rtl);
     let looks: Vec<(&str, bool)> = arabic.text.iter().map(|s| (&*s.text, s.look.bold)).collect();
     assert_eq!(looks, [("عقد", true), (" قصير", false)]);
+    // Text that says something about its look which changes nothing — black, on black — is one
+    // stretch with what stands beside it.
+    let Part::Text(last) = prose.body.last().unwrap() else { panic!() };
+    assert_eq!(last.text.len(), 1, "{:?}", last.text);
     // List items are further in by a step for each level, and labelled as on the pages.
     let (Part::Text(one), Part::Text(two)) = (&prose.body[2], &prose.body[3]) else { panic!() };
     assert_eq!((one.block.indent_start, two.block.indent_start), (list::STEP, list::STEP.times(2)));
@@ -6513,11 +6520,25 @@ fn the_document_is_read_as_prose_for_a_file_of_text() {
     world.run(table::SET_TABLE_LINES, &Args::new().with("value", word(table::LINES_BETWEEN)));
     world.caret(0, 0);
     world.run(paragraph::SET_DIRECTION, &Args::new().with("value", word("rtl")));
+    world.caret(1, 0);
+    world.run(paragraph::SET_DIRECTION, &Args::new().with("value", word("ltr")));
+    // Blocks at the head that say how far they stand from the edge stand there.
+    let head = document::story(world.doc(), true).unwrap().id();
+    let edge = Op::SetAttr {
+        op: id(9, 1),
+        node: head,
+        key: attr_key(&Name::new(document::STORY_EDGE)),
+        value: Some(int(i64::from(pt(50).0))),
+    };
+    let moved = world.doc().apply(&edge).unwrap().0;
+    assert_eq!(world.registry.prose(&moved, geometry).head.unwrap().edge, pt(50));
     world.run(document::REMOVE_PAGE_HEAD, &Args::new());
     let prose = world.registry.prose(world.doc(), geometry);
     assert!(prose.sheet.rtl && prose.head.is_none() && prose.foot.is_some());
     let (Part::Text(title), Part::Grid(grid)) = (&prose.body[0], &prose.body[5]) else { panic!() };
     assert!(title.rtl && grid.rtl);
+    let Part::Text(arabic) = &prose.body[1] else { panic!() };
+    assert!(!arabic.rtl, "Arabic in a block that says the left starts at the left");
     assert_eq!(grid.lines, GridLines::Between);
     let Part::Text(line) = &prose.foot.as_ref().unwrap().pieces[0] else { panic!() };
     assert!(line.rtl, "the line at the foot starts where the sheet does");

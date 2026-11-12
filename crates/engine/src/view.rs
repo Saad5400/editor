@@ -357,6 +357,28 @@ impl View {
         Some((page, Rect { width: CARET, ..at }))
     }
 
+    /// Where the two ends of what is picked stand, each a caret's box on its page: the end that stays,
+    /// then the end that moves. `None` where nothing is picked: a caret alone, or no caret.
+    pub fn ends(&mut self) -> Option<[(usize, Rect); 2]> {
+        let (kept, head) = (self.anchor()?, self.head()?);
+        if self.order(kept, head).is_eq() {
+            return None;
+        }
+        let narrow = |(page, at): (usize, Rect)| (page, Rect { width: CARET, ..at });
+        Some([narrow(self.caret(kept)?), narrow(self.caret(head)?)])
+    }
+
+    /// Turn what is picked round: the end that stayed is the one that moves now, and the other
+    /// stays. What a hand needs that takes hold of the far end. `false` where nothing is picked.
+    pub fn turn(&mut self) -> bool {
+        let Some(picked) = self.editor.selection().filter(|picked| picked.anchor != picked.head) else {
+            return false;
+        };
+        self.editor.select(Some(Selection { anchor: picked.head, head: picked.anchor }));
+        self.goal = None;
+        true
+    }
+
     /// The picked text as plain text, one line per block.
     pub fn picked_text(&self) -> String {
         let (Some(head), Some(kept)) = (self.head(), self.anchor()) else {

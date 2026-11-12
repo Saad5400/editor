@@ -289,6 +289,8 @@ impl Session {
                 self.view.edit(Editor::break_step);
                 Done::Nothing
             }
+            // Turn what is picked round: its other end is the one that moves now.
+            13 => moved(self.view.turn()),
             12 => {
                 // Make the document read again as an earlier version of itself did: its snapshot.
                 let Ok(old) = Document::from_snapshot(input.bytes()?) else {
@@ -397,6 +399,20 @@ impl Session {
         let mut out = Out::default();
         out.bytes(&encode(&overlay.behind));
         out.bytes(&encode(&overlay.front));
+        out.0
+    }
+
+    /// Where the two ends of what is picked stand: for each — the end that stays, then the end that
+    /// moves — its page and its caret's `x`, `y` and height, a word each. Empty where nothing is
+    /// picked. What draws the two handles a finger takes hold of.
+    pub fn ends(&mut self) -> Vec<u8> {
+        let mut out = Out::default();
+        for (page, at) in self.view.ends().into_iter().flatten() {
+            out.count(page);
+            out.au(at.x);
+            out.au(at.y);
+            out.au(at.height);
+        }
         out.0
     }
 
@@ -807,6 +823,10 @@ macro_rules! export {
 
             pub fn outlines(&self, request: &[u8]) -> Vec<u8> {
                 self.0.outlines(request)
+            }
+
+            pub fn ends(&mut self) -> Vec<u8> {
+                self.0.ends()
             }
 
             pub fn selection(&self) -> Vec<u8> {

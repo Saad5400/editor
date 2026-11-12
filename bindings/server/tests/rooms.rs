@@ -864,6 +864,7 @@ fn the_application_asks_and_runs_commands_from_its_own_side() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "one story, told in order")]
 fn the_application_is_handed_a_document_as_a_file_over_http() {
     use std::io::{Read as _, Write as _};
     let dir = fresh("file");

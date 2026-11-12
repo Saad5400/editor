@@ -751,6 +751,38 @@ def main():
         finger.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
         held = small.evaluate('window.editor.engine.picked_text()')
         check('a finger held in place picks the word under it', quick == '' and held == 'line', (quick, held))
+        # What a finger picked has a handle at each end, hanging under the line and away from the
+        # other; a finger takes hold of one and draws that end to another place.
+        knobs = """() => [...document.querySelectorAll('.ed-handle')].map((handle) => {
+            const box = handle.getBoundingClientRect();
+            const left = handle.classList.contains('ed-left');
+            return { end: handle.dataset.end, left, x: left ? box.right - 17 : box.left + 17, y: box.top + 11, tip: left ? box.right - 6 : box.left + 6, top: box.top };
+        })"""
+        ends = small.evaluate(knobs)
+        by = lambda found, end: next(knob for knob in found if knob['end'] == end)
+        check('what a finger picked has a handle under each of its ends', len(ends) == 2 and by(ends, 'kept')['left'] and not by(ends, 'moving')['left'] and by(ends, 'kept')['tip'] < by(ends, 'moving')['tip'] and abs(by(ends, 'kept')['top'] - by(ends, 'moving')['top']) < 1 and by(ends, 'kept')['top'] > word_at[1], ends)
+
+        def draw(knob, dx, dy):
+            finger.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': knob['x'], 'y': knob['y']}]})
+            for step in range(1, 6):
+                finger.send('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': [{'x': knob['x'] + dx * step / 5, 'y': knob['y'] + dy * step / 5}]})
+            finger.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
+            small.wait_for_timeout(100)
+            return small.evaluate('window.editor.engine.picked_text()')
+
+        line = small.evaluate('window.editor.state.caret.height * window.editor.scale / 64')
+        scrolled = small.evaluate("document.getElementById('host').scrollTop")
+        longer = draw(by(ends, 'moving'), 60, line * 2)
+        after = small.evaluate(knobs)
+        check('a finger draws the far end of what is picked to another line', longer.startswith('line 0 of a long text to scroll\nline 1') and longer.count('\n') == 2 and by(after, 'moving')['top'] > by(after, 'kept')['top'] + line and small.evaluate("document.getElementById('host').scrollTop") == scrolled, (longer, after))
+        # The near end is taken hold of the same way: from then on it is the end that moves.
+        shorter = draw(by(after, 'kept'), 30, 0)
+        turned = small.evaluate(knobs)
+        check('a finger draws the near end too, and what was picked stays picked from the other', shorter != longer and longer.endswith(shorter) and len(shorter) > 20 and len(turned) == 2, (shorter, longer, turned))
+        small.touchscreen.tap(sheet[0] + 120, sheet[1] + 300)
+        small.wait_for_timeout(100)
+        gone = small.evaluate("[document.querySelectorAll('.ed-handle').length, window.editor.engine.picked_text()]")
+        check('a tap elsewhere puts the caret there and the handles are gone', gone == [0, ''], gone)
         # Two fingers drawn apart show the pages larger; drawn together, smaller again.
         two = lambda gap: [{'x': 200 - gap, 'y': 350, 'id': 1}, {'x': 200 + gap, 'y': 350, 'id': 2}]
         was = small.evaluate('window.editor.zoom')

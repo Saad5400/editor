@@ -6,7 +6,9 @@ Last gone through: 2026-11-12.
 
 ## Asked for by name, next in line
 
-1. Handles to pick more than a word by touch.
+Nothing: the four named on 2026-11-12 — writing in the head and foot of pages, what differs from a
+version shown on the pages, the Word file, handles for a finger — are built (ADR 0019, 0034, 0035,
+0036). What each still lacks is in the groups below.
 
 ## Writing and looks (what a user of the old editor would miss)
 
@@ -17,6 +19,8 @@ Last gone through: 2026-11-12.
   single cell, a table wider than the page.
 - Pictures: text flowing round one, a picture picked by a click, moved by the mouse when it floats,
   uploaded from the editor, a text read out in its place, cropping.
+- Touch: the window scrolling while a handle is held at its edge, a menu beside what is picked
+  (copy, cut, paste).
 - A block dragged to another place by a handle.
 - Lists: Arabic-Indic digits and other digit policies, numbered titles, an outline of titles.
 - Text: lengthened joins (kashida) in justified Arabic, tab stops, hyphenation.
@@ -62,3 +66,4 @@ Last gone through: 2026-11-12.
 - Composing with a real Japanese, Chinese or telephone keyboard.
 - The contracts of production (244 local ones come over whole).
 - Browsers other than Chromium.
+- The Word file opened in Word itself (LibreOffice opens and prints it).

@@ -483,6 +483,65 @@ fn a_document_that_cannot_be_read_is_not_opened() {
 }
 
 #[test]
+fn the_two_ends_of_what_is_picked_are_told_and_taken_hold_of() {
+    let mut session = open(7);
+    send(
+        &mut session,
+        Request::default().typed("one two three").run(editing::SPLIT_BLOCK, &[]).typed("next line"),
+    );
+    // A caret alone has no two ends.
+    assert!(session.ends().is_empty());
+    let turn = || Request::default().word(13);
+    assert_eq!(send(&mut session, turn()).results, [Ok(0)], "nothing picked, nothing to turn");
+    // Where the caret stands after so many steps from the start.
+    let at = |session: &mut Session, steps: usize| {
+        let mut request = Request::default().press(DOC_START, false);
+        for _ in 0..steps {
+            request = request.press(RIGHT, false);
+        }
+        send(session, request).caret
+    };
+    let (start, end) = (at(&mut session, 4), at(&mut session, 7));
+    // "two" picked from its start to its end: the end that stays is told first, then the one that moves.
+    let mut pick = Request::default().press(DOC_START, false);
+    for step in 0..7 {
+        pick = pick.press(RIGHT, step >= 4);
+    }
+    let picked = send(&mut session, pick);
+    assert_eq!(session.picked_text(), "two");
+    let ends = words(&session.ends()).into_iter().map(u32::cast_signed).collect::<Vec<_>>();
+    let told = |caret: (u32, [i32; 4])| [caret.0.cast_signed(), caret.1[0], caret.1[1], caret.1[3]];
+    assert_eq!(ends, [told(start), told(end)].concat());
+    assert_eq!(picked.caret, end, "the caret is the end that moves");
+    // Turned round, the same text is picked and the other end moves: stretching it goes backwards.
+    let turned = send(&mut session, turn());
+    assert_eq!((turned.results, turned.caret), (vec![Ok(1)], start));
+    assert_eq!(session.picked_text(), "two");
+    let ends = words(&session.ends()).into_iter().map(u32::cast_signed).collect::<Vec<_>>();
+    assert_eq!(ends, [told(end), told(start)].concat());
+    send(&mut session, Request::default().press(LEFT, true).press(LEFT, true));
+    assert_eq!(session.picked_text(), "e two");
+    // A click that stretches — what a finger on a handle sends — moves that end to another block.
+    let [x, y, _, height] = at(&mut session, 18).1;
+    send(
+        &mut session,
+        Request::default().press(DOC_START, false).press(RIGHT, true).click(
+            0,
+            x / 64,
+            (y + height / 2) / 64,
+            true,
+        ),
+    );
+    assert_eq!(session.picked_text(), "one two three\nnext");
+    let ends = words(&session.ends());
+    assert_eq!(ends.len(), 8);
+    assert!(
+        ends[6].cast_signed() > ends[2].cast_signed(),
+        "the end that moves is on a line further down: {ends:?}"
+    );
+}
+
+#[test]
 fn picked_text_is_what_lies_between_the_two_ends_block_by_block() {
     let mut session = open(7);
     let split = |request: Request| request.run(editing::SPLIT_BLOCK, &[]);

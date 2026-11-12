@@ -387,6 +387,21 @@ fn a_table_is_written_with_its_columns_and_its_merged_cells() {
     // After that it lies over nothing more.
     assert_eq!(times(rows[2], "<w:tc>"), 3);
     assert!(!rows[2].contains("vMerge"), "{}", rows[2]);
+    // A cell over three rows in the last column: it goes on in both rows under it, each time after
+    // the cells of that row that stand before it, and no further.
+    let rows = vec![
+        GridRow { height: None, cells: vec![cell(0, 2, 1, "a"), cell(2, 1, 3, "tall")] },
+        GridRow { height: None, cells: vec![cell(0, 1, 1, "b"), cell(1, 1, 1, "c")] },
+        GridRow { height: None, cells: vec![cell(0, 1, 1, "d"), cell(1, 1, 1, "e")] },
+        GridRow { height: None, cells: vec![cell(0, 3, 1, "f")] },
+    ];
+    let said = body(&prose(vec![Piece::Grid(grid(rows))]));
+    let rows: Vec<&str> = said.split("<w:tr>").skip(1).collect();
+    let goes_on = r#"<w:tc><w:tcPr><w:tcW w:w="1000" w:type="dxa"/><w:vMerge/></w:tcPr><w:p/></w:tc></w:tr>"#;
+    for row in [rows[1], rows[2]] {
+        assert!(row.ends_with(goes_on) && times(row, "<w:tc>") == 3, "{row}");
+    }
+    assert!(!rows[3].contains("vMerge") && times(rows[3], "<w:tc>") == 1, "{}", rows[3]);
     // No part ends in a table, and two tables do not touch: a paragraph of no height follows each.
     assert!(
         said.ends_with(r#"</w:tbl><w:p><w:pPr><w:spacing w:line="20" w:lineRule="exact"/></w:pPr></w:p>"#),

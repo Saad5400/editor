@@ -1,7 +1,7 @@
 // The editor in a web page: pages drawn on canvases, the keyboard and the mouse handed to the engine.
 // The engine decides everything; this file draws what it says and tells it what the user did.
 
-import { MOTION, PICK, Request, answers, list, look, others, outlines, overlay, reply } from './wire.js';
+import { MOTION, PICK, Request, answers, ends, list, look, others, outlines, overlay, reply } from './wire.js';
 
 const AU = 64;
 const GAP = 16;
@@ -21,6 +21,11 @@ const STYLE = `
 .ed-ghost { position: absolute; border: 1px dashed #1c7ed6; background: rgb(28 126 214 / 0.08); pointer-events: none; box-sizing: border-box; }
 .ed-front.ed-blink { animation: ed-blink 1.06s steps(1) infinite; }
 @keyframes ed-blink { 50% { visibility: hidden; } }
+.ed-handle { position: absolute; width: 44px; height: 44px; margin-left: -6px; touch-action: none; cursor: grab; z-index: 3; }
+.ed-handle::before { content: ''; position: absolute; left: 6px; top: 0; width: 22px; height: 22px;
+  border-radius: 0 50% 50% 50%; background: #1c7ed6; }
+.ed-handle.ed-left { margin-left: -38px; }
+.ed-handle.ed-left::before { left: 16px; border-radius: 50% 0 50% 50%; }
 .ed-input { position: absolute; width: 1px; height: 1em; padding: 0; border: 0; outline: none; opacity: 0;
   resize: none; overflow: hidden; white-space: pre; pointer-events: none; }
 `;
@@ -66,6 +71,10 @@ export class EditorView {
         this.ghost = null;
         this.cells = null;
         this.holding = null;
+        // The two handles at the ends of what a finger picked, and the one a finger holds.
+        this.touching = false;
+        this.handles = [];
+        this.handle = null;
         this.dragging = false;
         this.composing = false;
         // How many UTF-16 units of the text being composed stand in the document.
@@ -543,6 +552,80 @@ export class EditorView {
             this.drawPage(page);
         }
         this.placeInput();
+        this.placeHandles();
+    }
+
+    /**
+     * What is picked by a finger has a handle at each end, hanging under the line: a finger takes hold
+     * of one and draws that end to where it wants it. A mouse needs none and is shown none.
+     */
+    placeHandles() {
+        const found = this.touching ? ends(this.engine.ends()) : null;
+        if (!found) {
+            for (const handle of this.handles) {
+                handle.remove();
+            }
+            this.handles = [];
+            return;
+        }
+        const doc = this.host.ownerDocument;
+        const k = this.scale / AU;
+        // Each hangs under its end and away from the other, so that two near ends can both be held.
+        const [kept, moving] = found;
+        const sameLine = kept.page === moving.page && kept.y === moving.y;
+        const keptFirst = sameLine ? kept.x <= moving.x : kept.page < moving.page || (kept.page === moving.page && kept.y < moving.y);
+        found.forEach((end, which) => {
+            let handle = this.handles[which];
+            if (!handle) {
+                handle = doc.createElement('div');
+                handle.className = 'ed-handle';
+                handle.dataset.end = which === 0 ? 'kept' : 'moving';
+                handle.addEventListener('pointerdown', (event) => this.handleDown(event, which));
+                handle.addEventListener('pointermove', (event) => this.handleMove(event));
+                for (const over of ['pointerup', 'pointercancel']) {
+                    handle.addEventListener(over, () => {
+                        this.handle = null;
+                    });
+                }
+                this.handles[which] = handle;
+                this.pages.append(handle);
+            }
+            handle.dataset.end = which === 0 ? 'kept' : 'moving';
+            handle.classList.toggle('ed-left', (which === 0) === keptFirst);
+            handle.style.left = `${end.x * k}px`;
+            handle.style.top = `${this.top(end.page) + (end.y + end.height) * k}px`;
+        });
+    }
+
+    /** A finger takes hold of a handle: the end it stands at is the one that moves from now on. */
+    handleDown(event, which) {
+        event.preventDefault();
+        event.stopPropagation();
+        clearTimeout(this.holding);
+        const found = ends(this.engine.ends());
+        if (!found) {
+            return;
+        }
+        const end = found[which];
+        // The finger is under the line; what it points at is the middle of the line above it.
+        const box = this.pages.getBoundingClientRect();
+        const k = this.scale / AU;
+        const at = [box.left + end.x * k, box.top + this.top(end.page) + (end.y + end.height / 2) * k];
+        this.handle = { dx: event.clientX - at[0], dy: event.clientY - at[1] };
+        event.currentTarget.setPointerCapture(event.pointerId);
+        if (which === 0) {
+            this.send(new Request().turn());
+        }
+    }
+
+    handleMove(event) {
+        if (!this.handle) {
+            return;
+        }
+        event.preventDefault();
+        const aimed = { clientX: event.clientX - this.handle.dx, clientY: event.clientY - this.handle.dy };
+        const { page, x, y } = this.place(aimed);
+        this.send(new Request().click(page, x, y, true));
     }
 
     entry(page) {
@@ -740,6 +823,8 @@ export class EditorView {
         if (event.button !== 0) {
             return;
         }
+        // Handles are for fingers: shown after a touch, gone again when a mouse takes over.
+        this.touching = event.pointerType === 'touch';
         event.preventDefault();
         this.focus();
         const { page, x, y } = this.place(event);

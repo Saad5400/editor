@@ -142,6 +142,11 @@ export class Request {
         return this.word(12).bytes(snapshot);
     }
 
+    /** Turn what is picked round: its other end is the one that moves now. */
+    turn() {
+        return this.word(13);
+    }
+
     encode() {
         return new Uint8Array(new Uint32Array(this.words).buffer);
     }
@@ -229,6 +234,20 @@ export function look(bytes) {
         mixed.push(text());
     }
     return { canUndo: (all[0] & 1) !== 0, canRedo: (all[0] & 2) !== 0, kind, props, mixed, attrs: pairs() };
+}
+
+/**
+ * Where the two ends of what is picked stand (`Session::ends`): `[kept, moving]`, each
+ * `{ page, x, y, height }` in 1/64 point; null where nothing is picked.
+ */
+export function ends(bytes) {
+    const all = words(bytes);
+    if (all.length < 8) {
+        return null;
+    }
+    const signed = new Int32Array(all.buffer, all.byteOffset, all.length);
+    const end = (at) => ({ page: all[at], x: signed[at + 1], y: signed[at + 2], height: signed[at + 3] });
+    return [end(0), end(4)];
 }
 
 /** Where the others' carets stand on a page (`Session::others`): `[{ who, x, y, width, height }]`. */
