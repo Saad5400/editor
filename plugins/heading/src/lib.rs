@@ -10,6 +10,7 @@ use ed_api::{
     Applied, AttrSpec, CommandError, Content, Name, NodeSpec, Plugin, RegisterError, Registrar, Scope,
     ValueType, attr_key, kind_id,
 };
+use ed_plugin_editing as editing;
 use ed_plugin_paragraph as paragraph;
 
 pub const ID: &str = "heading";
@@ -72,6 +73,28 @@ impl Plugin for Heading {
         });
         r.followed_by(&node, &Name::new(paragraph::NODE));
         let (heading, plain) = (kind_id(&node), kind_id(&Name::new(paragraph::NODE)));
+        // One to six `#` and a space typed at the start of a paragraph make it a title of that level.
+        r.before(&Name::new(editing::INSERT_TEXT), move |tx, args| {
+            let spaced = matches!(args.get("text"), Some(AttrValue::Str(text)) if &**text == " ");
+            let Some((block, from, to)) = tx.span().filter(|_| spaced && args.get("replace").is_none())
+            else {
+                return Ok(Applied::NotApplicable);
+            };
+            let is_plain = tx.doc().node(block).is_some_and(|found| found.kind() == plain);
+            let text = tx.doc().text(block).unwrap_or_default();
+            let marks = text.chars().take_while(|c| *c == '#').count();
+            let asked = i64::try_from(marks).ok().filter(|level| (1..=LEVELS).contains(level));
+            let Some(asked) =
+                asked.filter(|level| is_plain && from == to && u64::try_from(*level).ok() == Some(from))
+            else {
+                return Ok(Applied::NotApplicable);
+            };
+            tx.delete_text(block, 0, from)?;
+            tx.set_kind(block, heading)?;
+            tx.set_attr(block, level_key(), Some(AttrValue::Int(asked)))?;
+            tx.place_caret(block, 0)?;
+            Ok(Applied::Yes)
+        });
         r.command(&Name::new(SET_HEADING), move |tx, args| {
             let level = match args.get("level") {
                 None | Some(AttrValue::Null | AttrValue::Int(0)) => None,

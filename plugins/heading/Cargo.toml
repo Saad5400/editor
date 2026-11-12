@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 ed-api.workspace = true
+ed-plugin-editing.workspace = true
 ed-plugin-paragraph.workspace = true
 
 [lints]

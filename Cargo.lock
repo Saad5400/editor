@@ -473,6 +473,7 @@ name = "ed-plugin-heading"
 version = "0.0.0"
 dependencies = [
  "ed-api",
+ "ed-plugin-editing",
  "ed-plugin-paragraph",
 ]
 

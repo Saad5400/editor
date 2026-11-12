@@ -6606,3 +6606,88 @@ fn the_document_is_read_as_prose_for_a_file_of_text() {
         "Arabic at the left of a sheet from the left is at its own end"
     );
 }
+
+#[test]
+fn a_marker_and_a_space_typed_at_the_start_of_a_paragraph_start_a_list_or_a_title() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["", "", "", "", "", "", "", "", "", ""]);
+    let space = |world: &mut World| world.type_text(" ");
+    let typed = |world: &mut World, block: usize, marker: &str| {
+        world.caret(block, 0);
+        world.type_text(marker);
+        space(world);
+        world.type_text("item");
+    };
+    // Dots, numbers from the number typed, letters, the letters of the Arabic count; the marker
+    // itself is gone and the caret writes on in the item.
+    typed(&mut world, 0, "-");
+    typed(&mut world, 1, "*");
+    typed(&mut world, 2, "3.");
+    typed(&mut world, 3, "1)");
+    typed(&mut world, 4, "٢.");
+    typed(&mut world, 5, "a.");
+    typed(&mut world, 6, "أ.");
+    assert_eq!(world.texts()[..7], ["item"; 7]);
+    let list = |world: &World, block: usize| match world.attr(block, list::LIST) {
+        Some(AttrValue::Str(kind)) => kind.to_string(),
+        _ => String::new(),
+    };
+    let kinds: Vec<String> = (0..7).map(|block| list(&world, block)).collect();
+    assert_eq!(
+        kinds,
+        [list::BULLET, list::BULLET, list::DECIMAL, list::DECIMAL, list::DECIMAL, list::ALPHA, list::ABJAD]
+    );
+    // Each numbered item counts from the number that was typed.
+    assert_eq!(world.labels()[2..5], ["3.", "1.", "2."]);
+    assert_eq!(world.attr(1, list::START), None, "the second dot joins the list before it");
+    // One to six `#` make a title of that level; seven are seven signs.
+    world.caret(7, 0);
+    world.type_text("##");
+    space(&mut world);
+    world.type_text("Title");
+    let is_title = |world: &World, block: usize| {
+        world.doc().node(world.block(block)).unwrap().kind() == kind_id(&Name::new(heading::NODE))
+    };
+    assert_eq!(
+        (world.texts()[7].as_str(), is_title(&world, 7), world.attr(7, heading::LEVEL)),
+        ("Title", true, Some(int(2)))
+    );
+    world.caret(8, 0);
+    world.type_text("#######");
+    space(&mut world);
+    assert_eq!((world.texts()[8].as_str(), is_title(&world, 8)), ("####### ", false));
+    // Nothing happens where the marker is not all there is before the caret, where something is
+    // picked, in a block that is an item or a title already, or for a marker nobody knows.
+    world.caret(9, 0);
+    world.type_text("x-");
+    space(&mut world);
+    world.type_text("1.");
+    space(&mut world);
+    world.type_text("0.");
+    assert_eq!(world.texts()[9], "x- 1. 0.");
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    world.type_text("0.");
+    space(&mut world);
+    world.type_text("i.");
+    space(&mut world);
+    assert_eq!((world.texts()[10].as_str(), list(&world, 10)), ("0. i. ", String::new()));
+    world.caret(0, 0);
+    world.type_text("-");
+    space(&mut world);
+    assert_eq!(world.texts()[0], "- item", "an item already: the signs are text");
+    world.caret(7, 0);
+    world.type_text("#");
+    space(&mut world);
+    assert_eq!(world.texts()[7], "# Title", "a title already");
+    // One step back undoes the list and brings the marker back.
+    world.caret(8, 0);
+    world.pick(8, 0, 8);
+    world.run(editing::DELETE_BACKWARD, &Args::new());
+    world.type_text("-");
+    space(&mut world);
+    assert_eq!((world.texts()[8].as_str(), list(&world, 8)), ("", list::BULLET.to_owned()));
+    world.editor.undo();
+    assert_eq!((world.texts()[8].as_str(), list(&world, 8)), ("-", String::new()));
+    world.doc().check().unwrap();
+    world.settle();
+}

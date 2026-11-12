@@ -224,6 +224,62 @@ fn shift(tx: &mut Tx<'_>, by: i64) -> Result<Applied, CommandError> {
     Ok(if moved { Applied::Yes } else { Applied::NotApplicable })
 }
 
+/// What a few characters typed at the start of a plain block ask for when a space follows them: the
+/// kind of list, and the number it counts from if they say one. `-`, `*` and `•` are dots; `1.` or
+/// `1)` — in the digits of either script — numbers from that number; `a.` letters; `أ.` the letters
+/// of the Arabic count.
+fn marker(typed: &str) -> Option<(&'static str, Option<i64>)> {
+    if matches!(typed, "-" | "*" | "•") {
+        return Some((BULLET, None));
+    }
+    let counted = typed.strip_suffix('.').or_else(|| typed.strip_suffix(')'))?;
+    match counted {
+        "a" => Some((ALPHA, None)),
+        "أ" | "ا" => Some((ABJAD, None)),
+        _ => {
+            let digit =
+                |c: char| c.to_digit(10).or_else(|| u32::from(c).checked_sub(0x660).filter(|n| *n < 10));
+            let digits: Option<Vec<u32>> = counted.chars().map(digit).collect();
+            let digits = digits.filter(|digits| (1..=4).contains(&digits.len()))?;
+            let number = digits
+                .iter()
+                .fold(0_i64, |sum, digit| sum.saturating_mul(10).saturating_add(i64::from(*digit)));
+            (number >= 1).then_some((DECIMAL, Some(number)))
+        }
+    }
+}
+
+/// A space typed after a marker at the start of a plain paragraph: the marker goes and the paragraph
+/// is an item of the list it asked for.
+fn start_by_typing(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let spaced = matches!(args.get("text"), Some(AttrValue::Str(text)) if &**text == " ");
+    let Some((node, from, to)) = tx.span().filter(|_| spaced && args.get("replace").is_none()) else {
+        return Ok(Applied::NotApplicable);
+    };
+    let plain = ed_api::kind_id(&Name::new(paragraph::NODE));
+    let fits = tx.doc().node(node).is_some_and(|found| found.kind() == plain && kind(&found).is_none());
+    if !fits || from != to || !(1..=5).contains(&from) {
+        return Ok(Applied::NotApplicable);
+    }
+    let text = tx.doc().text(node).unwrap_or_default();
+    let typed: String = text.chars().take(usize::try_from(from).unwrap_or(0)).collect();
+    // Every marker is of characters that are one unit each.
+    let whole = u64::try_from(typed.encode_utf16().count()).ok() == Some(from);
+    let Some((asked, number)) = marker(&typed).filter(|_| whole) else {
+        return Ok(Applied::NotApplicable);
+    };
+    tx.delete_text(node, 0, from)?;
+    // A number that was typed is the number the item has; a block with no number of its own that
+    // joins no list of its kind before it starts one, counting from one.
+    let joins = before(tx.doc(), node).is_some_and(|left| kind(&left) == Some(asked));
+    if !joins || number.is_some() {
+        tx.set_attr(node, key(START), Some(AttrValue::Int(number.unwrap_or(1))))?;
+    }
+    tx.set_attr(node, key(LIST), Some(AttrValue::Str(Arc::from(asked))))?;
+    tx.place_caret(node, 0)?;
+    Ok(Applied::Yes)
+}
+
 /// The caret's item, if nothing is picked and the caret is at the item's start and `empty` or not.
 fn at_start(tx: &Tx<'_>, empty: bool) -> Option<Arc<Node>> {
     let (node, from, to) = tx.span()?;
@@ -277,6 +333,8 @@ impl Plugin for List {
             Some(node) => shift_one(tx, &node, -1).map(|_| Applied::Yes),
             None => Ok(Applied::NotApplicable),
         });
+        // A marker and a space typed at the start of a paragraph start a list.
+        r.before(&Name::new(editing::INSERT_TEXT), start_by_typing);
         // In an item the tab key moves it a level.
         r.before(&Name::new(editing::TAB), |tx, _| shift(tx, 1));
         r.before(&Name::new(editing::BACK_TAB), |tx, _| shift(tx, -1));

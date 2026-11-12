@@ -12,7 +12,8 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 
 ## Writing and looks (what a user of the old editor would miss)
 
-- Typing shortcuts: `1.` or `-` and a space starts a list; a key for a title's level.
+- Typing shortcuts beyond lists and titles (ADR 0037): a key for a title's level, three dashes for
+  a rule, signs changed as they are typed.
 - Picking across blocks that are not side by side: from outside a table into it; a whole row or
   column of a table.
 - Tables: header rows repeated on each page, the height of a row dragged, lines and padding of a
