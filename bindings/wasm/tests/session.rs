@@ -1702,6 +1702,7 @@ fn what_is_suggested_is_seen_told_and_accepted_or_rejected() {
     let struck: Vec<_> = front.iter().filter(|(color, _)| color.0 == 0xE031_31FF).collect();
     let red = behind.iter().find(|(color, _)| color.0 == 0xE031_3144).unwrap().1;
     assert_eq!(struck.len(), 1, "{front:?}");
+    assert!(!front.iter().any(|(color, _)| color.0 == 0x2F9E_44FF), "no line through what was written");
     let line = struck[0].1;
     assert_eq!((line[0], line[2], line[3]), (red[0], red[2], 64));
     assert!(line[1] > red[1] && line[1] < red[1] + red[3], "inside the words' box: {line:?} {red:?}");
