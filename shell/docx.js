@@ -9,7 +9,9 @@ const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 const WP = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
 /** As many as the command takes, and the largest picture carried inside a document. */
-const MOST = { blocks: 5000, runs: 2000, rows: 100, cols: 20, tables: 3, picture: 3 << 20, part: 64 << 20 };
+// `blocks` and `rows` are what one `paste` and one table take; a file may hold more of both, up
+// to `file` blocks and `long` rows of one table, and is handed over in parts.
+const MOST = { blocks: 4000, runs: 2000, rows: 100, cols: 20, tables: 3, picture: 3 << 20, part: 64 << 20, file: 200000, long: 20000 };
 /** The colours Word names for a marker's ink. */
 const MARKERS = {
     yellow: 0xffff00ff, green: 0x00ff00ff, cyan: 0x00ffffff, magenta: 0xff00ffff, blue: 0x0000ffff, red: 0xff0000ff,
@@ -253,7 +255,7 @@ class Reader {
         // The cell that goes on down each column, where one does: Word writes a cell in every row
         // it lies over, and says of each but the first that it goes on.
         const above = [];
-        for (const line of children(element, 'tr').slice(0, MOST.rows)) {
+        for (const line of children(element, 'tr').slice(0, this.depth ? MOST.rows : MOST.long)) {
             const cells = [];
             let col = 0;
             for (const cell of children(line, 'tc')) {
@@ -279,12 +281,15 @@ class Reader {
             }
             rows.push(cells);
         }
-        this.blocks.push(...squared(rows));
+        // A table of more rows than a table is made with is as many tables, one under another.
+        for (let from = 0; from < rows.length; from += MOST.rows) {
+            this.blocks.push(...squared(rows.slice(from, from + MOST.rows)));
+        }
     }
 
     async body(element) {
         for (const part of element.children) {
-            if (part.namespaceURI !== W || this.blocks.length >= MOST.blocks) {
+            if (part.namespaceURI !== W || this.blocks.length >= (this.depth ? MOST.blocks : MOST.file)) {
                 continue;
             }
             if (part.localName === 'p') {
@@ -385,8 +390,22 @@ export async function read(file) {
         const target = about.targets.get(every?.getAttributeNS(R, 'id'));
         return target ? line((await xml(found, `word/${target.to.replace(/^\//, '')}`))?.documentElement) : null;
     };
+    // Where a long file is cut into parts: after a block of text, so that the next part starts a
+    // block of its own under it.
+    const cuts = [];
+    for (let at = MOST.blocks; at < reader.blocks.length; at += MOST.blocks) {
+        while (at < reader.blocks.length && reader.blocks[at - 1].kind === 'table') {
+            at += 1;
+        }
+        if (at < reader.blocks.length) {
+            cuts.push(at);
+        }
+    }
     return {
-        content: reader.blocks.length ? said(reader.blocks, '', {}) : null,
+        content: reader.blocks.length ? said(reader.blocks.slice(0, cuts[0] ?? reader.blocks.length), '', {}) : null,
+        // What a long file holds beyond what one `paste` takes, a part a `paste`: each starts a
+        // block of its own after the one before.
+        more: cuts.map((from, at) => said(reader.blocks.slice(from, cuts[at + 1] ?? reader.blocks.length), '', {})),
         sheet: Object.keys(sheet).length ? sheet : null,
         head: await end('headerReference'),
         foot: await end('footerReference'),

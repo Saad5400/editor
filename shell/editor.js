@@ -1821,13 +1821,17 @@ export class EditorView {
             return false;
         }
         const request = this.request().run('paste', found.content);
+        // A long file comes in parts: each goes into a new block under the one before.
+        for (const part of found.more ?? []) {
+            request.run('split-block').run('paste', part);
+        }
         const more = sheet ? [['set-page', found.sheet], ['set-header', found.head], ['set-footer', found.foot]].filter(([, said]) => said) : [];
         for (const [name, said] of more) {
             request.run(name, said);
         }
         // What the content's own command answered: the answers of the others come after it.
         const { results } = this.send(request, true);
-        return Boolean(results[results.length - 1 - more.length]?.changed);
+        return results.slice(0, results.length - more.length).some((done) => done?.changed);
     }
 
     /** Put what a clipboard holds as HTML in at the caret; false where nothing of it could go in. */

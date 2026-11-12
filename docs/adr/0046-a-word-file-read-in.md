@@ -33,6 +33,20 @@ Status: accepted, 2026-11-12. Source: the product owner's measure for the editor
 | 4 | a fifth check there: that file opened as a new document gives its sheet and its foot with the pages' numbers |
 | 2 | the tests of ADR 0044's command |
 
+## A long file, and many files
+
+Added 2026-11-12. A file may hold more than one `paste` takes: it is handed over in parts of
+four thousand blocks, each cut after a block of text and put into a new block under the one
+before; a table of more rows than a table is made with is as many tables one under another.
+Nothing of a file is left out without a word: a file of 217,000 words is read whole, in seven
+seconds, onto 840 pages. `tools/web/corpus.py <directory>` opens every Word file of a directory
+in the built editor and says of each whether it was read and laid out, how many blocks, pages,
+tables and pictures it made, how long it took, and how many of the words LibreOffice reads in it
+came over. Over 69 contracts gathered from public sources — 41 Arabic, 4 in two languages, 24
+English, from one page to 840 — every file is read and laid out without a fault; the median
+file has 99 in 100 of the words LibreOffice counts, the least 92 (LibreOffice counts the numbers
+of numbered paragraphs as words; here they are labels).
+
 ## Not built yet
 
 - Heads and feet as written blocks with their looks and pictures (their words come over as a
