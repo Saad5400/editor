@@ -1378,14 +1378,28 @@ fn the_cells_of_a_table_are_told_with_the_boxes_they_take() {
     let narrow = Request::default().run(table::SET_COLUMN_WIDTH, &[("width", Arg::Int(100 * 64))]).layout(4);
     assert!(send(&mut session, narrow).results.iter().all(Result::is_ok));
     let cells = ask_all(&session, table::CELLS, &[]).unwrap();
-    let said: Vec<Option<&(String, String)>> =
-        cells.iter().map(|cell| cell.iter().rfind(|(key, _)| key == "width")).collect();
+    // Only the column told a width says one; no cell of the other does.
+    let said: Vec<Option<i64>> = cells
+        .iter()
+        .map(|cell| cell.iter().find(|(key, _)| key == "width-said").map(|(_, width)| width.parse().unwrap()))
+        .collect();
+    assert_eq!(said.iter().filter(|said| **said == Some(100 * 64)).count(), 2, "{said:?}");
+    assert_eq!(said.iter().filter(|said| said.is_none()).count(), 2, "{said:?}");
     let box_width = |at: usize| number(&cells[at], "width");
-    assert!(said.iter().all(Option::is_some));
     let columns: Vec<i64> = (0..4).map(box_width).collect();
     assert!(columns.contains(&(100 * 64)), "{columns:?}");
     assert_eq!(columns[0] + columns[1], whole, "{columns:?}");
     assert_eq!((columns[0], columns[1]), (columns[2], columns[3]));
-    // A second table is counted after the first; a document without tables has no cells.
+    // A cell with two blocks of text is one cell; a second table is counted after the first.
+    let more = Request::default()
+        .run(editing::SPLIT_BLOCK, &[])
+        .press(DOC_END, false)
+        .run(table::INSERT_TABLE, &[("rows", Arg::Int(1)), ("cols", Arg::Int(1))])
+        .layout(4);
+    assert!(send(&mut session, more).results.iter().all(Result::is_ok));
+    let cells = ask_all(&session, table::CELLS, &[]).unwrap();
+    let tables: Vec<i64> = cells.iter().map(|cell| number(cell, "table")).collect();
+    assert_eq!(tables, [0, 0, 0, 0, 1]);
+    // A document without tables has no cells.
     assert_eq!(ask(&open(8), table::CELLS, &[]), Some(vec![]));
 }

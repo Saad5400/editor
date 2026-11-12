@@ -151,8 +151,12 @@ pub struct Door {
 }
 
 /// What makes a document into a file to print — a PDF — for a server that was given one: it is
-/// handed the document and the plugins' registry, and says why if it cannot.
-pub type Printer = dyn Fn(&Document, &Registry) -> Result<Vec<u8>, String> + Send + Sync;
+/// handed the document, the plugins' registry, and the pictures the application sent along — each by
+/// the address the document names it with — and says why if it cannot.
+pub type Printer = dyn Fn(&Document, &Registry, &Pictures) -> Result<Vec<u8>, String> + Send + Sync;
+
+/// Pictures by the addresses a document names them with: their files' bytes.
+pub type Pictures = BTreeMap<String, Vec<u8>>;
 
 /// Who each actor of a document is and the seat they hold: what the door's rule is asked with.
 type Seated = Arc<Mutex<BTreeMap<u64, (String, String)>>>;
@@ -592,11 +596,19 @@ impl Hub {
     /// `Ok(None)` on a server that was given nothing to make such files with. Any seat may ask. The
     /// room is not held while the file is made: those writing go on writing.
     pub fn print(&self, doc: &str, pass: &[u8]) -> Result<Option<Vec<u8>>, Refusal> {
-        self.print_at(doc, pass, None)
+        self.print_at(doc, pass, None, &Pictures::new())
     }
 
-    /// As [`Hub::print`], of the document as it was at a saved version if one is said.
-    pub fn print_at(&self, doc: &str, pass: &[u8], version: Option<u64>) -> Result<Option<Vec<u8>>, Refusal> {
+    /// As [`Hub::print`], of the document as it was at a saved version if one is said, and with the
+    /// pictures the application keeps — signatures, what was uploaded — handed along: the server
+    /// fetches nothing a document names.
+    pub fn print_at(
+        &self,
+        doc: &str,
+        pass: &[u8],
+        version: Option<u64>,
+        pictures: &Pictures,
+    ) -> Result<Option<Vec<u8>>, Refusal> {
         if !named(doc) {
             return Err(Refusal::Room("a document's name is letters, digits, - and _".to_owned()));
         }
@@ -610,7 +622,7 @@ impl Hub {
             let room = self.room(doc).map_err(Refusal::Room)?;
             locked(&room).sequencer.state().clone()
         };
-        printer(&state, &self.registry).map(Some).map_err(Refusal::Room)
+        printer(&state, &self.registry, pictures).map(Some).map_err(Refusal::Room)
     }
 
     /// Run a command on a document for the application, from its own side: as an editor with no

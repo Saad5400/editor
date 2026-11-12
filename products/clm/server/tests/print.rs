@@ -56,8 +56,9 @@ fn a_font_file_s_name_says_its_family_and_its_weight() {
 fn a_contract_is_made_into_a_pdf_file_in_the_fonts_of_a_directory() {
     let print = printer(&fonts()).unwrap();
     let registry = Registry::build(&plugins()).unwrap();
+    let none = ed_bind_server::Pictures::new();
     // A short contract.
-    let short = print(&written(&["A contract.", "عقد قصير."]), &registry).unwrap();
+    let short = print(&written(&["A contract.", "عقد قصير."]), &registry, &none).unwrap();
     assert!(short.starts_with(b"%PDF-"), "{:?}", &short[..8]);
     assert!(short.ends_with(b"%%EOF\n") || short.ends_with(b"%%EOF"), "a whole file");
     // A long one is a longer file; the same document twice is the same file; an empty document is
@@ -66,10 +67,22 @@ fn a_contract_is_made_into_a_pdf_file_in_the_fonts_of_a_directory() {
     let line = "This paragraph is long enough to take several lines of the page when it is set. ".repeat(6);
     let many: Vec<&str> = (0..40).map(|_| line.as_str()).collect();
     let long_doc = written(&many);
-    let long = print(&long_doc, &registry).unwrap();
+    let long = print(&long_doc, &registry, &none).unwrap();
     assert!(long.len() > short.len(), "{} {}", long.len(), short.len());
-    assert_eq!(print(&long_doc, &registry).unwrap(), long);
-    assert!(print(&blank().unwrap(), &registry).unwrap().starts_with(b"%PDF-"));
+    assert_eq!(print(&long_doc, &registry, &none).unwrap(), long);
+    assert!(print(&blank().unwrap(), &registry, &none).unwrap().starts_with(b"%PDF-"));
+    // A picture the document only names the address of is in the file when the application sends it
+    // along, and left out when it does not: the server fetches nothing.
+    let pictured = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"image","attrs":{"src":"/files/logo.png","width":120,"height":80}}]}]}"#;
+    let with_picture = ed_clm_import::import(pictured).unwrap().0;
+    let without = print(&with_picture, &registry, &none).unwrap();
+    let logo =
+        std::fs::read(format!("{}/../../../fixtures/images/red.png", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let sent = ed_bind_server::Pictures::from([("/files/logo.png".to_owned(), logo.clone())]);
+    let with = print(&with_picture, &registry, &sent).unwrap();
+    assert!(with.len() > without.len() + 50, "{} {}", with.len(), without.len());
+    let other = ed_bind_server::Pictures::from([("/files/another.png".to_owned(), logo)]);
+    assert_eq!(print(&with_picture, &registry, &other).unwrap(), without, "a picture for another address");
 }
 
 #[test]

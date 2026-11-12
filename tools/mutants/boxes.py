@@ -10,7 +10,7 @@ MUTANTS = [
  ('a cell is told once for each block in it', T, '.filter(|cell| !seen.contains(&cell.id()))', ''),
  ('every table is the first', T, '            tables.len().saturating_sub(1)\n        });', '            0\n        });'),
  ('the row is told as the column', T, '.with("row", number(at.row)).with("col", number(at.col));', '.with("row", number(at.col)).with("col", number(at.col));'),
- ('the width said is not told', T, '        if let Some(AttrValue::Int(width)) = cell.attr(key(WIDTH)) {\n            said = said.with("width", AttrValue::Int(*width));\n        }\n', ''),
+ ('the width said is not told', T, '        if let Some(AttrValue::Int(width)) = cell.attr(key(WIDTH)) {\n            said = said.with("width-said", AttrValue::Int(*width));\n        }\n', ''),
  ('a cell says no box', T, 'found.push(Told { said, at: None, of: Some(cell.id()) });', 'found.push(Told { said, at: None, of: None });'),
  ('the cells answer nothing', T, '        r.answer(&Name::new(CELLS), told)?;\n', ''),
  ('the box of any node is the page', L, 'boxes(page, geometry).into_iter().find(|(fragment, _)| fragment.node == node).map(|(_, at)| at)', 'boxes(page, geometry).into_iter().next().map(|(_, at)| at)'),

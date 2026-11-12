@@ -47,8 +47,9 @@ pub fn named(file: &str) -> Option<(String, bool, bool)> {
 
 /// What makes a contract into a PDF file, set in the fonts of a directory: each file a font, named as
 /// [`named`] reads names. Text in a family the directory has not is set in the first family, by name,
-/// that has its letters. Pictures written into the document itself are drawn; pictures the document
-/// only names the address of are left out, for the server fetches nothing.
+/// that has its letters. Pictures written into the document itself are drawn, and those the application
+/// sends along with its request; any other picture the document only names the address of is left
+/// out, for the server fetches nothing.
 pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
     let listed = std::fs::read_dir(dir)
         .map_err(|error| format!("cannot read the fonts in {}: {error}", dir.display()))?;
@@ -78,7 +79,7 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
         fonts.fall_back_to(family);
     }
     let fonts = Arc::new(fonts);
-    Ok(Arc::new(move |doc, registry| {
+    Ok(Arc::new(move |doc, registry, sent| {
         let mut pages = Paginator::new(Arc::clone(registry.layouts()), Policy::default(), a4());
         pages.set_resources(Resources::new().with(Arc::clone(&fonts)));
         pages.update(doc);
@@ -89,7 +90,8 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
         let font = |digest: u128| {
             by_digest.iter().find(|(found, _)| *found == digest).map(|(_, bytes)| bytes.clone())
         };
-        let picture = |src: &str| ed_clm_import::picture_bytes(src);
+        // A picture the application sent along, or one written into the document itself.
+        let picture = |src: &str| sent.get(src).cloned().or_else(|| ed_clm_import::picture_bytes(src));
         let sheet = pages.geometry();
         let sources = ed_pdf::Sources { font: &font, image: &picture };
         ed_pdf::export(&lists, sheet.width, sheet.height, &sources).map_err(|error| format!("{error:?}"))

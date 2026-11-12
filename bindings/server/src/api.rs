@@ -6,7 +6,8 @@
 //! `{"records": [{...}, ...]}`; `POST /v1/docs/<document>/run` with `{"command": "...", "args": {...}}`
 //! answers `{"changed": true}` or `{"changed": false}`. Arguments are words, whole numbers, yes or no,
 //! or nothing. `GET /v1/docs/<document>/pdf` answers the document as a PDF file, on a server that was
-//! given what makes one. `PUT /v1/docs/<document>` with `{"copy_of": "<another>"}` makes the document
+//! given what makes one; asked with `POST` and `{"pictures": {"<address>": "<base64>"}}` the pictures
+//! the application keeps — signatures, uploads — are drawn where the document names those addresses. `PUT /v1/docs/<document>` with `{"copy_of": "<another>"}` makes the document
 //! as a copy of another and answers `{"made": true}`; `DELETE /v1/docs/<document>` takes it away and
 //! answers `{"removed": true}`, or `false` if there was none; `GET` there says how it stands:
 //! `{"stored": true, "seq": 41, "people": [{"who": "…", "seat": "…"}]}` — `seq` grows with every change. `GET /v1/docs/<document>/versions` lists
@@ -26,11 +27,11 @@ use ed_api::Args;
 use ed_model::AttrValue;
 use serde_json::{Map, Value, json};
 
-use crate::{Hub, Refusal, Saved};
+use crate::{Hub, Pictures, Refusal, Saved};
 
 /// The longest head and the longest body a request may have, in bytes.
 const LONGEST_HEAD: usize = 16 << 10;
-const LONGEST_BODY: usize = 1 << 20;
+const LONGEST_BODY: usize = 32 << 20;
 /// How long a connection may take to say what it wants.
 const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -124,13 +125,20 @@ enum Answer {
 fn answer(hub: &Hub, asked: &Asked) -> (u16, Answer) {
     let (path, query) = asked.path.split_once('?').unwrap_or((&asked.path, ""));
     let parts: Vec<&str> = path.split('/').collect();
-    if let (["", "v1", "docs", doc, "pdf"], "GET") = (parts.as_slice(), asked.method.as_str()) {
+    if let (["", "v1", "docs", doc, "pdf"], "GET" | "POST") = (parts.as_slice(), asked.method.as_str()) {
+        // Asked with POST, the application sends along the pictures it keeps for the document.
+        let Some(pictures) = pictures(&asked.method, &asked.body) else {
+            return (
+                400,
+                Answer::Said(json!({ "error": "pictures are sent as {\"pictures\": {address: base64}}" })),
+            );
+        };
         let version = match query.strip_prefix("version=").map(str::parse::<u64>) {
             None if query.is_empty() => None,
             Some(Ok(seq)) => Some(seq),
             _ => return (400, Answer::Said(json!({ "error": "a version is asked for by its number" }))),
         };
-        return match hub.print_at(doc, &asked.pass, version) {
+        return match hub.print_at(doc, &asked.pass, version, &pictures) {
             Ok(Some(file)) => (200, Answer::File(file)),
             Ok(None) => (404, Answer::Said(json!({ "error": "this server makes no files to print" }))),
             Err(Refusal::Door(reason)) => (401, Answer::Said(json!({ "error": reason }))),
@@ -169,6 +177,27 @@ fn answer(hub: &Hub, asked: &Asked) -> (u16, Answer) {
         _ => said(hub, asked, &parts),
     };
     (status, Answer::Said(said))
+}
+
+/// The pictures a request for a file sends along: none with GET; with POST each under the address the
+/// document names it with, its file's bytes in base64. `None` if the body is not that.
+fn pictures(method: &str, body: &[u8]) -> Option<Pictures> {
+    if method == "GET" {
+        return Some(Pictures::new());
+    }
+    let said = serde_json::from_slice::<Value>(body).ok()?;
+    let mut found = Pictures::new();
+    let sent = match said.get("pictures") {
+        None => return Some(found),
+        Some(Value::Object(sent)) => sent,
+        Some(_) => return None,
+    };
+    for (address, file) in sent {
+        // Base64 as most write it: with `+` and `/`, and `=` to fill up.
+        let written: String = file.as_str()?.trim_end_matches('=').replace('+', "-").replace('/', "_");
+        found.insert(address.clone(), crate::pass::unbase64(&written)?);
+    }
+    Some(found)
 }
 
 /// A word a request's body says under a name, if it says one.

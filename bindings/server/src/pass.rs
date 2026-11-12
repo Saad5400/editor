@@ -65,7 +65,7 @@ pub fn write(secret: &[u8], pass: &Pass) -> Option<String> {
     Some(out)
 }
 
-fn unbase64(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn unbase64(text: &str) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     let (mut bits, mut held) = (0_u32, 0_u32);
     for letter in text.bytes() {

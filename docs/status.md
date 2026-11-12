@@ -169,7 +169,9 @@ through, both checks made twice, now made once. The application's own way in (AD
 `tools/mutants/printer.py` (18, all caught); that every page is in the file is counted with tools
 from outside, in `cargo xtask sync-test`. Documents made and taken away (ADR 0030): `tools/mutants/keep.py` (15): two got through, a check
 made twice (now once) and a copy asked of a document that is not there. Saved versions (ADR 0031): `tools/mutants/versions.py` (17): one got through,
-answered by the door speaking before a version is looked for.
+answered by the door speaking before a version is looked for. The boxes of cells and pictures and how a
+document stands: `tools/mutants/boxes.py` (15): three got through and showed a fault — a cell's said
+width was told under the name of its box's width, and lost; it is `width-said` now.
 
 The random test of suggestions in the core (`a_suggest_only_user_cannot_change_the_original`) found,
 with a seed it had not met, a fault older than this stage: rejecting a suggestion that had split a

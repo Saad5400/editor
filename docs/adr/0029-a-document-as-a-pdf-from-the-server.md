@@ -17,20 +17,22 @@ Status: accepted, 2026-11-12. Source: ADR 0012 wrote pages as a PDF but left "a 
    a directory without fonts, or with a file that says it is a font and is not, does not start.
 4. The same document makes the same file, byte for byte.
 5. Pictures written into the document itself are in the file. Pictures the document only names the
-   address of are left out: the server fetches nothing from addresses a document names.
+   address of are in it when the application sends them along with its request (`POST .../pdf`
+   with `{"pictures": {"<address>": "<base64>"}}`): signatures, what was uploaded. The plugins say
+   which addresses a document names (`images` with `src`, `fields` with `value`). The server fetches
+   nothing from addresses a document names.
 
 ## Enforced by
 
 | Decision | Enforcing artifact |
 | --- | --- |
 | 1, 2 | `the_application_is_handed_a_document_as_a_file_over_http` in `bindings/server/tests/rooms.rs`; `the_server_hands_the_application_a_document_as_a_file` in `products/clm/server/tests/print.rs` |
-| 3, 4 | `a_font_file_s_name_says_its_family_and_its_weight`, `a_contract_is_made_into_a_pdf_file_in_the_fonts_of_a_directory`, `a_printer_needs_a_directory_with_fonts_in_it` in the same file |
+| 3–5 | `a_font_file_s_name_says_its_family_and_its_weight`, `a_contract_is_made_into_a_pdf_file_in_the_fonts_of_a_directory`, `a_printer_needs_a_directory_with_fonts_in_it` in the same file |
 | 1, 3 | two checks in `cargo xtask sync-test`: the file asked for over HTTP holds what was written, on one A4 page; a long document's file has all its pages, its last words on the last — read back with `pdftotext` and `pdfinfo` |
 | all | `tools/mutants/printer.py` |
 
 ## Not built yet
 
-Pictures kept by the application (it must hand them over, or the server be told where its own files
-are), a file without the colours behind fields, a file of a saved version, a file made once and kept
+A file without the colours behind fields, a file of a saved version, a file made once and kept
 until the document changes, the application's own fonts handed over at run time, links, an outline
 and tags in the file (ADR 0012).

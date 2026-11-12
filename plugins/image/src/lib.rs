@@ -41,7 +41,8 @@ const SIDES: (i64, i64) = (64, 4000 * 64);
 /// The side a picture stands with when none that makes sense is stored.
 const FALLBACK: i64 = 100 * 64;
 
-/// A question: every picture of the document in reading order, each with whether it `floats`. Each
+/// A question: every picture of the document in reading order, each with whether it `floats` and the
+/// address it is had from (`src`), unless the picture itself is written into the document. Each
 /// record is about the picture's character, so whoever lays the document out adds where its box
 /// stands: what a hand that drags its corner needs.
 pub const IMAGES: &str = "images";
@@ -63,7 +64,13 @@ fn told(doc: &Document, _: &Args) -> Vec<Told> {
                 [X, Y].iter().all(|name| matches!(run.props().get(key(name)), Some(AttrValue::Int(_))));
             // Pictures side by side with one look are one run: each character is a picture.
             for at in start..end {
-                let said = Args::new().with("floats", AttrValue::Bool(floats));
+                let mut said = Args::new().with("floats", AttrValue::Bool(floats));
+                // Where the picture is had from, unless the picture itself is written there.
+                if let Some(AttrValue::Str(src)) = run.props().get(key(IMAGE))
+                    && !src.starts_with("data:")
+                {
+                    said = said.with("src", AttrValue::Str(Arc::clone(src)));
+                }
                 found.push(Told { said, at: Some((node, at)), of: None });
             }
         }

@@ -856,7 +856,7 @@ fn the_application_asks_and_runs_commands_from_its_own_side() {
     assert_eq!(status_of("POST", ask, Some(&reader), r#"{"question":"fields","args":{"waiting":[1]}}"#), 400);
     assert_eq!(status_of("POST", ask, Some(&reader), r#"{"question":"fields","args":{"waiting":1.5}}"#), 400);
     assert_eq!(status_of("POST", ask, Some(&reader), r#"{"question":"fields","args":"all"}"#), 400);
-    let long = format!(r#"{{"question":"fields","args":{{"x":"{}"}}}}"#, "y".repeat(1 << 20));
+    let long = format!(r#"{{"question":"fields","args":{{"x":"{}"}}}}"#, "y".repeat(33 << 20));
     // Too long to be read: refused, or the line is dropped; never taken.
     let cut = try_http(address, "POST", ask, Some(&reader), &long);
     assert!(cut.as_ref().is_none_or(|(status, _)| *status == 400), "{cut:?}");
@@ -867,13 +867,18 @@ fn the_application_asks_and_runs_commands_from_its_own_side() {
 fn the_application_is_handed_a_document_as_a_file_over_http() {
     use std::io::{Read as _, Write as _};
     let dir = fresh("file");
-    // A printer that says what it was handed: how many blocks of text the document has.
-    let counting: Arc<ed_bind_server::Printer> = Arc::new(|doc, _| {
+    // A printer that says what it was handed: how many blocks of text the document has, and the
+    // pictures sent along.
+    let counting: Arc<ed_bind_server::Printer> = Arc::new(|doc, _, pictures| {
         let blocks = text_blocks(doc).len();
+        let sent: Vec<String> = pictures
+            .iter()
+            .map(|(address, file)| format!(" {address}={}", String::from_utf8_lossy(file)))
+            .collect();
         if blocks > 2 {
             Err("too many blocks to print".to_owned())
         } else {
-            Ok(format!("%PDF {blocks}").into_bytes())
+            Ok(format!("%PDF {blocks}{}", sent.concat()).into_bytes())
         }
     });
     let hub = Arc::new(guarded(&dir).with_printer(counting));
@@ -912,12 +917,38 @@ fn the_application_is_handed_a_document_as_a_file_over_http() {
     assert!(get("/v1/docs/deal/pdf", Some(&reader)).ends_with("%PDF 2"));
     // No pass, no file; a printer that cannot, says why; another path or way of asking leads nowhere.
     assert!(get("/v1/docs/deal/pdf", None).starts_with("HTTP/1.1 401 "));
+    // Asked with POST, the pictures the application keeps go along, each under its address.
+    let post = |body: &str| {
+        let mut stream = std::net::TcpStream::connect(address).unwrap();
+        let pass = String::from_utf8(reader.clone()).unwrap();
+        let head = format!(
+            "POST /v1/docs/deal/pdf HTTP/1.1\r\nAuthorization: Bearer {pass}\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(format!("{head}{body}").as_bytes()).unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        answer
+    };
+    let sent = post(r#"{"pictures":{"/files/sign.png":"aGk=","/files/b.png":"/+8="}}"#);
+    assert!(sent.starts_with("HTTP/1.1 200 ") && sent.contains("%PDF 2 /files/b.png="), "{sent}");
+    assert!(sent.ends_with(" /files/sign.png=hi"), "{sent}");
+    assert!(post("{}").ends_with("%PDF 2"));
+    assert!(post(r#"{"pictures":{}}"#).ends_with("%PDF 2"));
+    for bad in [
+        r#"{"pictures":{"a":"not base64!"}}"#,
+        r#"{"pictures":["a"]}"#,
+        r#"{"pictures":{"a":1}}"#,
+        "not json",
+    ] {
+        assert!(post(bad).starts_with("HTTP/1.1 400 "), "{bad}");
+    }
     assert_eq!(hub.run("deal", &owner, "add-block", &added), Ok(true));
     let failed = get("/v1/docs/deal/pdf", Some(&reader));
     assert!(failed.starts_with("HTTP/1.1 422 ") && failed.contains("too many blocks"), "{failed}");
     assert!(get("/v1/docs/deal/pdf/more", Some(&reader)).starts_with("HTTP/1.1 404 "));
     assert!(get("/v1/docs/deal/doc", Some(&reader)).starts_with("HTTP/1.1 405 "));
-    assert_eq!(http(address, "POST", "/v1/docs/deal/pdf", Some(&reader), "{}").0, 404);
+    assert_eq!(http(address, "PUT", "/v1/docs/deal/pdf", Some(&reader), "{}").0, 405);
     // A server that was given no printer says it makes no such files.
     let plain_dir = fresh("no-file");
     let plain = Arc::new(guarded(&plain_dir));
@@ -1081,7 +1112,7 @@ fn the_application_makes_a_document_out_of_another_and_takes_one_away() {
 #[allow(clippy::too_many_lines, reason = "one story, told in order")]
 fn the_application_saves_versions_of_a_document_and_goes_back_to_one() {
     let dir = fresh("versions");
-    let counting: Arc<ed_bind_server::Printer> = Arc::new(|doc, _| {
+    let counting: Arc<ed_bind_server::Printer> = Arc::new(|doc, _, _| {
         Ok(text_blocks(doc)
             .iter()
             .map(|block| doc.text(*block).unwrap())
@@ -1111,14 +1142,17 @@ fn the_application_saves_versions_of_a_document_and_goes_back_to_one() {
     assert_eq!(hub.versions("deal", &reader), Ok(vec![first.clone(), second.clone()]));
     // The file of a version is of the document as it was then; of none, as it is now.
     let file = |version: Option<u64>| {
-        String::from_utf8(hub.print_at("deal", &reader, version).unwrap().unwrap()).unwrap()
+        String::from_utf8(
+            hub.print_at("deal", &reader, version, &ed_bind_server::Pictures::new()).unwrap().unwrap(),
+        )
+        .unwrap()
     };
     assert_eq!(
         (file(Some(first.seq)), file(Some(second.seq)), file(None)),
         ("first draft".to_owned(), "second draft".to_owned(), "second draft".to_owned())
     );
     assert!(
-        matches!(hub.print_at("deal", &reader, Some(9_999)), Err(Refusal::Room(reason)) if reason.contains("no such version"))
+        matches!(hub.print_at("deal", &reader, Some(9_999), &ed_bind_server::Pictures::new()), Err(Refusal::Room(reason)) if reason.contains("no such version"))
     );
     // Back to the first: the one in the room sees the old words; it is writing like any other, so a
     // reader cannot, and going back to where the document is changes nothing.

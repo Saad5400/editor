@@ -288,8 +288,8 @@ fn place(doc: &Document, from: NodeId) -> Option<Place> {
 }
 
 /// A question: every cell that is shown, of every table, in reading order: which `table` it is of
-/// (counted from none), its `row` and `col`, and how wide its column is said to be (`width`, in 1/64
-/// point) if it is said. Each record is about the cell itself, so whoever lays the document out adds
+/// (counted from none), its `row` and `col`, and how wide its column is said to be (`width-said`, in
+/// 1/64 point) if it is said. Each record is about the cell itself, so whoever lays the document out adds
 /// the box it takes: what a hand that drags the edge of a column needs.
 pub const CELLS: &str = "cells";
 
@@ -309,7 +309,7 @@ fn told(doc: &Document, _: &Args) -> Vec<Told> {
         let mut said =
             Args::new().with("table", number(table)).with("row", number(at.row)).with("col", number(at.col));
         if let Some(AttrValue::Int(width)) = cell.attr(key(WIDTH)) {
-            said = said.with("width", AttrValue::Int(*width));
+            said = said.with("width-said", AttrValue::Int(*width));
         }
         found.push(Told { said, at: None, of: Some(cell.id()) });
     }
