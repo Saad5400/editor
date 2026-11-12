@@ -584,11 +584,14 @@ impl Session {
             // top left corner, as a caret's place is.
             // An object's box; for what is no object, the caret's box at that place.
             let pages = self.view.pages();
-            let stands = record.at.and_then(|(node, offset)| {
+            let placed = record.at.and_then(|(node, offset)| {
                 let caret = || pages.caret(Hit { node, offset, affinity: Affinity::After });
                 pages.object(node, offset).or_else(caret)
             });
-            let kind = record.at.and_then(|(node, _)| editor.view().node(node)).map(|node| node.kind());
+            // A record about a whole node stands where the node's box does.
+            let stands = record.of.and_then(|node| pages.frame(node)).or(placed);
+            let about = record.of.or(record.at.map(|(node, _)| node));
+            let kind = about.and_then(|node| editor.view().node(node)).map(|node| node.kind());
             let kind = kind.and_then(|kind| editor.registry().schema().name_of(kind));
             let mut said = record.said;
             if let Some(kind) = kind {

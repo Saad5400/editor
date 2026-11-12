@@ -13,8 +13,8 @@ const A4 = { width: 595, height: 842, top: 72, bottom: 72, start: 72, end: 72, r
 
 const STYLE = `
 .ed-host { position: relative; overflow: auto; background: #e8eaed; outline: none; }
-.ed-pages { position: relative; margin: 0 auto; }
-.ed-page { position: absolute; left: 0; background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 0.25); cursor: text; }
+.ed-pages { position: relative; margin: 0 auto; cursor: text; }
+.ed-page { position: absolute; left: 0; background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 0.25); cursor: inherit; }
 .ed-page canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .ed-ghost { position: absolute; border: 1px dashed #1c7ed6; background: rgb(28 126 214 / 0.08); pointer-events: none; box-sizing: border-box; }
 .ed-front.ed-blink { animation: ed-blink 1.06s steps(1) infinite; }
@@ -62,6 +62,7 @@ export class EditorView {
         // A field's box held by the mouse, and the box that shows where it would stand.
         this.grab = null;
         this.ghost = null;
+        this.cells = null;
         this.dragging = false;
         this.composing = false;
         // How many UTF-16 units of the text being composed stand in the document.
@@ -313,6 +314,8 @@ export class EditorView {
     send(request, follow = false) {
         const answer = reply(this.engine.dispatch(request.encode()));
         this.state = { pages: answer.pages, caret: answer.caret, complete: answer.complete };
+        // What was known of the tables' cells holds until the document or its pages change.
+        this.cells = null;
         // The document may ask for a sheet of its own: the pages are as large as the engine says.
         this.sheet.width = answer.sheet.width / AU;
         this.sheet.height = answer.sheet.height / AU;
@@ -669,6 +672,13 @@ export class EditorView {
         const { page, x, y } = this.place(event);
         // A field's box is taken hold of: by its corner to make it larger or smaller, and one that
         // floats anywhere else to move it. Let go where it was taken, it was only clicked.
+        // The edge between two columns of a table is taken hold of to make the column wider or narrower.
+        const edge = this.edgeAt(page, x, y);
+        if (edge) {
+            this.grab = { edge, from: [event.clientX, event.clientY], moved: false, page };
+            this.pages.setPointerCapture(event.pointerId);
+            return;
+        }
         const held = this.fieldAt(page, x, y);
         const near = (GRIP * AU) / this.scale;
         const corner = held && x > held.x + held.width - near && y > held.y + held.height - near;
@@ -704,11 +714,39 @@ export class EditorView {
         }
     }
 
-    /** Where a field's box held by the mouse would now stand on its page, in 1/64 point. */
+    /**
+     * The edge of a table's column near a place of a page, if there is one: the cell beside it whose
+     * column it ends, and whether the column grows as the edge goes right.
+     */
+    edgeAt(page, x, y) {
+        this.cells ??= this.ask('cells') ?? [];
+        const near = (4 * AU) / this.scale;
+        const pad = 4 * AU;
+        for (const cell of this.cells) {
+            if (cell.page !== page || y < cell.y - pad || y > cell.y + cell.height + pad) {
+                continue;
+            }
+            // Columns run from the left unless the next one of this table stands to the left.
+            const beside = this.cells.find((other) => other.table === cell.table && other.row === cell.row && other.col === cell.col + 1);
+            const before = this.cells.find((other) => other.table === cell.table && other.row === cell.row && other.col === cell.col - 1);
+            const fromRight = beside ? beside.x < cell.x : before ? before.x > cell.x : false;
+            const end = fromRight ? cell.x : cell.x + cell.width;
+            if (Math.abs(x - end) <= near) {
+                return { cell, grows: fromRight ? -1 : 1, at: end };
+            }
+        }
+        return null;
+    }
+
+    /** Where what the mouse holds would now stand on its page, in 1/64 point. */
     grabbed(event) {
-        const { field, corner, from } = this.grab;
+        const { field, corner, from, edge } = this.grab;
         const k = AU / this.scale;
         const [across, down] = [(event.clientX - from[0]) * k, (event.clientY - from[1]) * k];
+        if (edge) {
+            const { cell } = edge;
+            return { x: edge.at + across, y: cell.y, width: 0, height: cell.height, across, down };
+        }
         const least = 10 * AU;
         if (corner) {
             const [width, height] = [Math.max(least, field.width + across), Math.max(least, field.height + down)];
@@ -734,10 +772,20 @@ export class EditorView {
 
     /** The mouse let go of a field's box: where it took it, a click; elsewhere, it is moved or made another size. */
     drop(event) {
-        const { field, corner, moved, page } = this.grab;
+        const { field, corner, moved, page, edge } = this.grab;
         const box = this.grabbed(event);
         this.grab = null;
         this.ghost?.remove();
+        if (edge) {
+            if (moved) {
+                // The caret goes into the cell, whose column the command is about.
+                const { cell } = edge;
+                const width = Math.round(Math.max(10 * AU, cell.width + edge.grows * box.across));
+                const inside = new Request().click(page, cell.x + cell.width / 2, cell.y + cell.height / 2, false);
+                this.send(inside.run('set-column-width', { width }));
+            }
+            return;
+        }
         if (!moved) {
             this.click(page, field.x + 1, field.y + 1, false);
             return;
@@ -769,6 +817,11 @@ export class EditorView {
                 this.showGrab(event);
             }
             return;
+        }
+        if (!this.dragging && event.buttons === 0) {
+            // Over the edge of a column the pointer says the edge can be moved.
+            const { page, x, y } = this.place(event);
+            this.pages.style.cursor = this.edgeAt(page, x, y) ? 'col-resize' : '';
         }
         if (!this.dragging) {
             return;

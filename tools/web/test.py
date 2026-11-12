@@ -470,6 +470,34 @@ def main():
         page.keyboard.up('Control')
         check('a click with the command key follows it', page.evaluate('window.followed') == ['https://example.com/terms'],
               page.evaluate('window.followed'))
+        # The edge between two columns of a table is dragged: the column grows, its neighbour gives way.
+        page.keyboard.press('Control+End')
+        page.keyboard.press('Enter')
+        page.evaluate("window.editor.run('insert-table', { rows: 2, cols: 2 })")
+        page.wait_for_timeout(100)
+        cells = lambda: page.evaluate("(() => { const all = window.editor.ask('cells'); const last = Math.max(...all.map((cell) => cell.table)); return all.filter((cell) => cell.table === last); })()")
+        before = cells()
+        first = before[0]
+        edge = page.evaluate("""(cell) => {
+            const k = window.editor.scale / 64;
+            document.getElementById('host').scrollTop = window.editor.top(cell.page) + cell.y * k - 200;
+            window.editor.draw();
+            const box = document.querySelector(`.ed-page[data-page="${cell.page}"]`).getBoundingClientRect();
+            return [box.left + (cell.x + cell.width) * k, box.top + (cell.y + cell.height / 2) * k];
+        }""", first)
+        page.mouse.move(edge[0], edge[1])
+        pointer = page.evaluate("document.querySelector('.ed-pages').style.cursor")
+        page.mouse.down()
+        page.mouse.move(edge[0] + 15, edge[1], steps=3)
+        page.mouse.move(edge[0] + 30, edge[1], steps=3)
+        page.mouse.up()
+        page.wait_for_timeout(100)
+        after = cells()
+        grown = after[0]['width'] - first['width']
+        scale = page.evaluate('64 / window.editor.scale')
+        check('the edge of a column is dragged to make it wider', pointer == 'col-resize' and abs(grown - 30 * scale) < 3 and abs((before[1]['width'] - after[1]['width']) - grown) < 3 and after[2]['width'] == after[0]['width'], (pointer, grown, before[:2], after[:2]))
+        page.mouse.move(edge[0] - 60, edge[1] )
+        check('away from an edge the pointer is as over text', page.evaluate("document.querySelector('.ed-pages').style.cursor") == '')
         # A small picture of a page, for a strip of pages beside the document, and going to a page.
         small = page.evaluate("""() => {
             const canvas = document.createElement('canvas');

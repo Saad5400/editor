@@ -17,7 +17,7 @@ pub use layout::{
 };
 pub use pages::{Geometry, Page, Paginator};
 pub use paint::{
-    Hit, caret, cover, hit, line_edge, line_step, object, paint, paint_fragment, step, text_nodes,
+    Hit, caret, cover, frame, hit, line_edge, line_step, object, paint, paint_fragment, step, text_nodes,
 };
 pub use resources::Resources;
 pub use token::{Part, Token};

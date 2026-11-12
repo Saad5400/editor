@@ -13,7 +13,7 @@ use ed_api::model::{
 };
 use ed_api::{
     Applied, Args, AttrSpec, CommandError, Content, HIDDEN, Name, NodeSpec, Plugin, RegisterError, Registrar,
-    Scope, Touched, Tx, ValueType, attr_key, is_hidden, kind_id,
+    Scope, Told, Touched, Tx, ValueType, attr_key, is_hidden, kind_id,
 };
 use ed_plugin_editing as editing;
 use ed_plugin_paragraph as paragraph;
@@ -285,6 +285,35 @@ fn place(doc: &Document, from: NodeId) -> Option<Place> {
         }
         inner = holder.id();
     }
+}
+
+/// A question: every cell that is shown, of every table, in reading order: which `table` it is of
+/// (counted from none), its `row` and `col`, and how wide its column is said to be (`width`, in 1/64
+/// point) if it is said. Each record is about the cell itself, so whoever lays the document out adds
+/// the box it takes: what a hand that drags the edge of a column needs.
+pub const CELLS: &str = "cells";
+
+fn told(doc: &Document, _: &Args) -> Vec<Told> {
+    let mut tables: Vec<NodeId> = Vec::new();
+    let mut seen: Vec<NodeId> = Vec::new();
+    let mut found = Vec::new();
+    for block in ed_api::text_nodes(doc) {
+        let Some(at) = place(doc, block) else { continue };
+        let Some(cell) = at.cell(at.row, at.col).filter(|cell| !seen.contains(&cell.id())) else { continue };
+        seen.push(cell.id());
+        let table = tables.iter().position(|known| *known == at.table.id()).unwrap_or_else(|| {
+            tables.push(at.table.id());
+            tables.len().saturating_sub(1)
+        });
+        let number = |value: usize| AttrValue::Int(i64::try_from(value).unwrap_or(i64::MAX));
+        let mut said =
+            Args::new().with("table", number(table)).with("row", number(at.row)).with("col", number(at.col));
+        if let Some(AttrValue::Int(width)) = cell.attr(key(WIDTH)) {
+            said = said.with("width", AttrValue::Int(*width));
+        }
+        found.push(Told { said, at: None, of: Some(cell.id()) });
+    }
+    found
 }
 
 fn here(tx: &Tx<'_>) -> Option<Place> {
@@ -815,6 +844,7 @@ impl Plugin for Table {
         r.command(&Name::new(MERGE_CELLS), |tx, _| merge(tx))?;
         r.command(&Name::new(SPLIT_CELL), |tx, _| split_cell(tx))?;
         r.command(&Name::new(SET_COLUMN_WIDTH), set_width)?;
+        r.answer(&Name::new(CELLS), told)?;
         r.attr(AttrSpec {
             name: Name::new(LINES),
             value: ValueType::Str,

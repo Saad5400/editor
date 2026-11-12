@@ -98,7 +98,7 @@ fn told(doc: &Document, args: &Args) -> Vec<Told> {
         if let Some(name) = name {
             said = said.with("ref", AttrValue::Str(name));
         }
-        found.push(Told { said, at: Some((node, 0)) });
+        found.push(Told { said, at: Some((node, 0)), of: None });
     }
     found
 }

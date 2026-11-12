@@ -56,6 +56,12 @@ regions (study 10 §3.1), which the table layout did not read (ADR 0009, "Not bu
     the caret is in, the innermost. The stored contracts have such tables, and the import brings them
     over as they are.
 
+Added 2026-11-12: the table plugin answers `cells` (ADR 0021) — every shown cell with its table,
+row, column and said width, each told with the box it takes (`Told::of`, `Paginator::frame`). The
+shell uses it to let the edge between two columns be dragged: the pointer changes over an edge, a
+line of broken strokes shows where it would stand, and letting go is one `set-column-width` on the
+column the edge ends — from the left, or from the right in a table that runs from the right.
+
 ## Enforced by
 
 | Decision | Enforcing artifact |
@@ -82,6 +88,7 @@ One check in `cargo xtask web-test`.
   this: a cell over two rows, taller than a page, in a table of one column.
 - Text typed by someone else into a cell at the moment it is merged away is in a cell that is not
   shown, until the merged cell is split.
+| cells and dragging | `the_cells_of_a_table_are_told_with_the_boxes_they_take` in `bindings/wasm/tests/session.rs`; two checks in `cargo xtask web-test` |
 
 ## Not built yet
 

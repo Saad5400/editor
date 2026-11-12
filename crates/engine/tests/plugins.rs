@@ -515,7 +515,7 @@ fn a_plugin_answers_questions_about_a_document_and_two_cannot_answer_one() {
                 let root = i64::try_from(doc.root().id().counter()).unwrap();
                 vec![
                     told.with("root", AttrValue::Int(root)).into(),
-                    Told { said: args.clone(), at: Some((doc.root().id(), 3)) },
+                    Told { said: args.clone(), at: Some((doc.root().id(), 3)), of: None },
                 ]
             })
         })
@@ -524,7 +524,7 @@ fn a_plugin_answers_questions_about_a_document_and_two_cannot_answer_one() {
     let doc = Document::new(ElemId::new(ActorId::new(1), 7).unwrap(), kind_id(&name("root")));
     let asked = Args::new().with("more", AttrValue::Bool(true));
     let by = |id: &str| Args::new().with("by", AttrValue::Str(Arc::from(id))).with("root", AttrValue::Int(7));
-    let placed = |said: Args| Told { said, at: Some((doc.root().id(), 3)) };
+    let placed = |said: Args| Told { said, at: Some((doc.root().id(), 3)), of: None };
     assert_eq!(registry.ask(&name("who"), &doc, &asked), Some(vec![by("a").into(), placed(asked.clone())]));
     assert_eq!(
         registry.ask(&name("what"), &doc, &Args::new()),

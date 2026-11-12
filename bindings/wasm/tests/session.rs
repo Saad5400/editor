@@ -20,7 +20,7 @@ use ed_bind_wasm::{DOC_CHANGED, NOWHERE, PAGES_COMPLETE, SELECTION_CHANGED, Sess
 use ed_engine::{CARET, PICKED};
 use ed_model::AttrValue;
 use ed_model::{AllowAll, Commit, Txn};
-use ed_product_clm::{blank, document, editing, field, heading, marks, paragraph, plugins};
+use ed_product_clm::{blank, document, editing, field, heading, marks, paragraph, plugins, table};
 use ed_sync::Sequencer;
 use ed_testkit::text_blocks;
 
@@ -1339,4 +1339,53 @@ fn the_application_lays_colours_over_text_that_are_no_part_of_the_document() {
     // When its text is erased it is seen no longer, and is no fault.
     send(&mut session, Request::default().press(DOC_START, false).press(DOC_END, true).typed("gone"));
     assert_eq!(laid(&session, yellow).len(), 0);
+}
+
+#[test]
+fn the_cells_of_a_table_are_told_with_the_boxes_they_take() {
+    let mut session = open(7);
+    let made = Request::default()
+        .typed("before")
+        .run(table::INSERT_TABLE, &[("rows", Arg::Int(2)), ("cols", Arg::Int(2))])
+        .layout(4);
+    assert!(send(&mut session, made).results.iter().all(Result::is_ok));
+    let number = |record: &[(String, String)], name: &str| -> i64 {
+        record
+            .iter()
+            .find(|(key, _)| key == name)
+            .unwrap_or_else(|| panic!("{name} in {record:?}"))
+            .1
+            .parse()
+            .unwrap()
+    };
+    let cells = ask_all(&session, table::CELLS, &[]).unwrap();
+    let places: Vec<(i64, i64, i64)> =
+        cells.iter().map(|cell| (number(cell, "table"), number(cell, "row"), number(cell, "col"))).collect();
+    assert_eq!(places, [(0, 0, 0), (0, 0, 1), (0, 1, 0), (0, 1, 1)]);
+    assert!(cells.iter().all(|cell| cell.contains(&pair("kind", "table-cell")) && number(cell, "page") == 0));
+    // Two columns of one width side by side, two rows one under the other, no width said.
+    let (x, y, width, height) = (
+        |at: usize| number(&cells[at], "x"),
+        |at: usize| number(&cells[at], "y"),
+        |at: usize| number(&cells[at], "width"),
+        |at: usize| number(&cells[at], "height"),
+    );
+    assert_eq!((width(0), x(1)), (width(1), x(0) + width(0)));
+    assert_eq!((y(0), x(2)), (y(1), x(0)));
+    assert!(y(2) >= y(0) + height(0), "the second row is under the first");
+    // A column told to be 100 points wide: its cells say so and take that much; the other the rest.
+    let whole = width(0) + width(1);
+    let narrow = Request::default().run(table::SET_COLUMN_WIDTH, &[("width", Arg::Int(100 * 64))]).layout(4);
+    assert!(send(&mut session, narrow).results.iter().all(Result::is_ok));
+    let cells = ask_all(&session, table::CELLS, &[]).unwrap();
+    let said: Vec<Option<&(String, String)>> =
+        cells.iter().map(|cell| cell.iter().rfind(|(key, _)| key == "width")).collect();
+    let box_width = |at: usize| number(&cells[at], "width");
+    assert!(said.iter().all(Option::is_some));
+    let columns: Vec<i64> = (0..4).map(box_width).collect();
+    assert!(columns.contains(&(100 * 64)), "{columns:?}");
+    assert_eq!(columns[0] + columns[1], whole, "{columns:?}");
+    assert_eq!((columns[0], columns[1]), (columns[2], columns[3]));
+    // A second table is counted after the first; a document without tables has no cells.
+    assert_eq!(ask(&open(8), table::CELLS, &[]), Some(vec![]));
 }

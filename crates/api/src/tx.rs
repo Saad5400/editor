@@ -228,11 +228,14 @@ pub type AnswerFn = dyn Fn(&Document, &Args) -> Vec<Told> + Send + Sync;
 pub struct Told {
     pub said: Args,
     pub at: Option<(NodeId, u64)>,
+    /// If the record is about a whole node — a cell of a table — the node: whoever lays the document
+    /// out adds the box it takes on its first page, in place of a place in the text.
+    pub of: Option<NodeId>,
 }
 
 impl From<Args> for Told {
     fn from(said: Args) -> Self {
-        Self { said, at: None }
+        Self { said, at: None, of: None }
     }
 }
 pub type FilterFn = dyn Fn(&Tx<'_>) -> Result<(), Arc<str>> + Send + Sync;

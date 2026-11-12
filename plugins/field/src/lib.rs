@@ -257,7 +257,7 @@ fn told(doc: &Document, args: &Args) -> Vec<Told> {
                     field = field.with(arg, AttrValue::Str(Arc::clone(said)));
                 }
             }
-            found.push(Told { said: field, at: Some((node, at)) });
+            found.push(Told { said: field, at: Some((node, at)), of: None });
         }
     }
     found

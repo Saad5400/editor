@@ -142,6 +142,11 @@ pub fn object(page: &Page, geometry: &Geometry, node: NodeId, offset: u64) -> Op
     found.into_iter().find(|(at, _)| *at == offset).map(|(_, rect)| rect)
 }
 
+/// The box a node takes on the page: of the first of its parts there. `None` if it has none on it.
+pub fn frame(page: &Page, geometry: &Geometry, node: NodeId) -> Option<Rect> {
+    boxes(page, geometry).into_iter().find(|(fragment, _)| fragment.node == node).map(|(_, at)| at)
+}
+
 /// Where a caret goes from a place in a node's text, asked of the node's part on this page. `None` if
 /// the node has no text here.
 pub fn step(page: &Page, geometry: &Geometry, at: Hit, how: Step) -> Option<Stepped> {

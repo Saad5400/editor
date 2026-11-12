@@ -251,6 +251,15 @@ impl Paginator {
         })
     }
 
+    /// The first page a node has a part on, and the box that part takes there. `None` while that page
+    /// is not made.
+    pub fn frame(&self, node: NodeId) -> Option<(usize, ed_display::Rect)> {
+        self.pages_of(node).find_map(|number| {
+            let found = crate::paint::frame(self.pages.get(number)?, &self.geometry, node)?;
+            Some((number, found))
+        })
+    }
+
     fn forget_pages(&mut self) {
         self.pages.clear();
         self.tail = None;
