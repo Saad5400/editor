@@ -2250,6 +2250,107 @@ fn a_title_is_larger_stands_apart_and_stays_with_its_text() {
 }
 
 #[test]
+fn titles_that_say_so_are_numbered_by_their_levels() {
+    let mut world = World::new(sheet(400, 4000));
+    world.write(&[
+        "Scope",
+        "text",
+        "Parties",
+        "Buyer",
+        "Seller",
+        "Agent",
+        "Price",
+        "Unnumbered",
+        "Terms",
+        "Late",
+    ]);
+    let levels = [(0, 1), (2, 1), (3, 2), (4, 2), (5, 3), (6, 1), (7, 2), (8, 2), (9, 3)];
+    for (block, level) in levels {
+        world.caret(block, 0);
+        world.run(heading::SET_HEADING, &Args::new().with("level", int(level)));
+    }
+    assert_eq!(world.labels(), [""; 10], "a title has no number unless it says so");
+    // Every title but one is numbered; a paragraph has nothing to number.
+    let number = |on: bool| Args::new().with("value", AttrValue::Bool(on));
+    for block in 0..10 {
+        world.caret(block, 0);
+        let ran = world.try_run(heading::SET_NUMBERED, &number(true));
+        assert_eq!(ran == Ok(Ran::NotApplicable), block == 1, "{block}: {ran:?}");
+    }
+    world.caret(7, 0);
+    world.run(heading::SET_NUMBERED, &number(false));
+    // Each level counts on under the title above and starts again under the next; a paragraph and
+    // a title without a number are passed over.
+    assert_eq!(world.labels(), ["1.", "", "2.", "2.1.", "2.2.", "2.2.1.", "3.", "", "3.1.", "3.1.1."]);
+    assert_eq!(world.attr(1, heading::NUMBERED), None, "a paragraph says nothing of it");
+    // Asked for the outline, the registry tells every title with its level, its words and its
+    // number, each about the title's start; a paragraph is none, nor is a title without words.
+    let outline = |world: &World| -> Vec<(i64, String, String)> {
+        let told = world.registry.ask(&Name::new(ed_api::TITLES), world.doc(), &Args::new()).unwrap();
+        let line = |told: &ed_api::Told| {
+            let word = |key: &str| match told.said.get(key) {
+                Some(AttrValue::Str(said)) => said.to_string(),
+                _ => String::new(),
+            };
+            let Some(AttrValue::Int(level)) = told.said.get("level") else { panic!("no level") };
+            assert_eq!(told.at.map(|at| at.1), Some(0));
+            (*level, word("text"), word("number"))
+        };
+        told.iter().map(line).collect()
+    };
+    let told = outline(&world);
+    assert_eq!(told.len(), 9);
+    assert_eq!(told[0], (1, "Scope".to_owned(), "1.".to_owned()));
+    assert_eq!(told[4], (3, "Agent".to_owned(), "2.2.1.".to_owned()));
+    assert_eq!(told[6], (2, "Unnumbered".to_owned(), String::new()));
+    let first = world.registry.ask(&Name::new(ed_api::TITLES), world.doc(), &Args::new()).unwrap();
+    assert_eq!(first[1].at, Some((world.block(2), 0)));
+    assert_eq!(world.registry.ask(&Name::new("no-such-question"), world.doc(), &Args::new()), None);
+    // Asked for what is so already, nothing is done; the answer must be yes or no.
+    world.caret(0, 0);
+    assert_eq!(world.try_run(heading::SET_NUMBERED, &number(true)), Ok(Ran::NotApplicable));
+    world.caret(7, 0);
+    assert_eq!(world.try_run(heading::SET_NUMBERED, &number(false)), Ok(Ran::NotApplicable));
+    let bad = Err(CommandError::BadArg(Arc::from("value")));
+    assert_eq!(world.try_run(heading::SET_NUMBERED, &Args::new()), bad);
+    assert_eq!(world.try_run(heading::SET_NUMBERED, &Args::new().with("value", int(1))), bad);
+    // The number stands in room of its own before the title's words: more room the lower the level.
+    let geometry = world.pages.geometry();
+    let pages = world.settle();
+    let found = pieces(&pages[0], &geometry);
+    let x = |piece: &Piece<'_>| piece.x.plus(piece.text.para.rows[0].x);
+    let edge = x(&found[1]);
+    assert_eq!(x(&found[0]), edge.plus(heading::NUMBER_ROOM));
+    assert_eq!(x(&found[3]), edge.plus(heading::NUMBER_ROOM).plus(heading::NUMBER_STEP));
+    assert_eq!(
+        x(&found[5]),
+        edge.plus(heading::NUMBER_ROOM).plus(heading::NUMBER_STEP).plus(heading::NUMBER_STEP)
+    );
+    assert_eq!(x(&found[7]), edge, "a title without a number starts where text does");
+    // A title taken away, the ones after it count on from before it; made a paragraph, a title
+    // loses its number and is passed over.
+    world.caret(2, 0);
+    world.run(heading::SET_HEADING, &Args::new());
+    assert_eq!(world.attr(2, heading::NUMBERED), None);
+    assert_eq!(world.labels(), ["1.", "", "", "1.1.", "1.2.", "1.2.1.", "2.", "", "2.1.", "2.1.1."]);
+    // Titles that begin below the first level are numbered from one all the same.
+    world.caret(0, 0);
+    world.run(heading::SET_HEADING, &Args::new());
+    assert_eq!(world.labels()[3..6], ["1.", "2.", "2.1."]);
+    // A clause's title is in the outline, at the second level; a title emptied of its words is not.
+    world.clause(1, 4, "c");
+    world.type_text("Clause");
+    assert_eq!(world.texts()[5], "Buyer");
+    world.pick(5, 0, 5);
+    world.run(editing::DELETE_BACKWARD, &Args::new());
+    let told = outline(&world);
+    assert_eq!(told[0], (2, "Clause".to_owned(), "1.".to_owned()));
+    assert!(!told.iter().any(|line| line.1.is_empty()) && told.len() == 7, "{told:?}");
+    world.doc().check().unwrap();
+    world.settle();
+}
+
+#[test]
 fn only_a_paragraph_or_a_title_becomes_the_other() {
     let mut world = World::new(sheet(260, 2000));
     world.write(&["one"]);

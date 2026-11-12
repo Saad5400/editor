@@ -20,7 +20,17 @@ pub const LEVEL: &str = "level";
 /// Make the caret's block a title of `level`, or with no level or level 0 a paragraph again.
 pub const SET_HEADING: &str = "set-heading";
 
+/// On a title: `true` if it is counted and has its number before it — `1.` for a first level,
+/// `1.1.` for a second under it, and so on down. Nowhere is the number itself stored.
+pub const NUMBERED: &str = "heading-numbered";
+/// Say whether the titles among the picked blocks are numbered: `value` true or false.
+pub const SET_NUMBERED: &str = "set-heading-numbered";
+
 pub const LEVELS: i64 = 6;
+/// The room a title's number stands in: this much for a first level, and as much again as
+/// `NUMBER_STEP` for every level below it, whose numbers are longer.
+pub const NUMBER_ROOM: Au = Au::points(28);
+pub const NUMBER_STEP: Au = Au::points(16);
 /// The text size of each level, in points.
 const SIZES: [i32; 6] = [20, 16, 14, 12, 12, 12];
 
@@ -41,6 +51,31 @@ fn level(node: &Node) -> Option<usize> {
         return None;
     };
     usize::try_from((*level).clamp(1, LEVELS)).ok()
+}
+
+fn numbered(node: &Node) -> bool {
+    node.attr(attr_key(&Name::new(NUMBERED))) == Some(&AttrValue::Bool(true))
+}
+
+/// What the titles among the children of one node are numbered with: each level counts on under
+/// the title above it and starts again under the next one. A level nothing was counted at yet is
+/// left out of the number, so a document whose titles start at the second level starts at `1.`.
+fn labels(children: &[Arc<Node>]) -> Vec<Option<Arc<str>>> {
+    let mut counts = [0_u64; 6];
+    let label = |node: &Arc<Node>| -> Option<Arc<str>> {
+        let level = level(node).filter(|_| numbered(node))?;
+        let (upto, below) = counts.split_at_mut(level);
+        let own = upto.last_mut()?;
+        *own = own.saturating_add(1);
+        below.fill(0);
+        let mut said = String::new();
+        for count in upto.iter().filter(|count| **count > 0) {
+            said.push_str(&count.to_string());
+            said.push('.');
+        }
+        Some(Arc::from(said))
+    };
+    children.iter().map(label).collect()
 }
 
 impl Plugin for Heading {
@@ -69,6 +104,20 @@ impl Plugin for Heading {
             let size = level(node).and_then(|level| SIZES.get(level.checked_sub(1)?));
             if let Some(points) = size {
                 style.size = Au::points(*points);
+            }
+        });
+        r.attr(AttrSpec {
+            name: Name::new(NUMBERED),
+            value: ValueType::Bool,
+            on: Scope::Only(vec![node.clone()]),
+        })?;
+        r.labels(labels);
+        // A title's number stands in room of its own before the title's text.
+        r.block_style(|node, style| {
+            if let Some(level) = level(node).filter(|_| numbered(node)) {
+                let steps = i32::try_from(level.saturating_sub(1)).unwrap_or(0);
+                let room = NUMBER_ROOM.plus(Au(NUMBER_STEP.0.saturating_mul(steps)));
+                style.indent_start = style.indent_start.plus(room);
             }
         });
         // A title is a title of its level for whoever makes an outline.
@@ -116,6 +165,25 @@ impl Plugin for Heading {
             for block in &blocks {
                 tx.set_kind(*block, if level.is_some() { heading } else { plain })?;
                 tx.set_attr(*block, level_key(), level.map(AttrValue::Int))?;
+                // A paragraph has no number of a title's.
+                if level.is_none() {
+                    tx.set_attr(*block, attr_key(&Name::new(NUMBERED)), None)?;
+                }
+            }
+            Ok(if blocks.is_empty() { Applied::NotApplicable } else { Applied::Yes })
+        })?;
+        r.command(&Name::new(SET_NUMBERED), move |tx, args| {
+            let on = match args.get("value") {
+                Some(AttrValue::Bool(on)) => *on,
+                _ => return Err(CommandError::BadArg(Arc::from("value"))),
+            };
+            let doc = tx.doc();
+            let differs = |block: &NodeId| {
+                doc.node(*block).is_some_and(|found| found.kind() == heading && numbered(&found) != on)
+            };
+            let blocks: Vec<NodeId> = tx.blocks().into_iter().filter(differs).collect();
+            for block in &blocks {
+                tx.set_attr(*block, attr_key(&Name::new(NUMBERED)), on.then_some(AttrValue::Bool(true)))?;
             }
             Ok(if blocks.is_empty() { Applied::NotApplicable } else { Applied::Yes })
         })?;

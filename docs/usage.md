@@ -87,6 +87,7 @@ name's constant in the plugin's source, for example `SET_FIELD` in `plugins/fiel
 view.ask('fields');                      // every field, with where its box stands
 view.ask('fields', { waiting: true });   // those the document waits for before it is signed
 view.ask('suggestions');                 // open suggestions: who, what they wrote, what they would take out
+view.ask('titles');                      // the outline: each title's level, text, number, page and place
 view.ask('comments');
 view.ask('blocks', { ref: 'opening' });  // a block your application knows by a name
 ```
