@@ -490,7 +490,7 @@ fn the_two_ends_of_what_is_picked_are_told_and_taken_hold_of() {
         Request::default().typed("one two three").run(editing::SPLIT_BLOCK, &[]).typed("next line"),
     );
     // A caret alone has no two ends.
-    assert!(session.ends().is_empty());
+    assert_eq!(session.ends(), Vec::<u8>::new());
     let turn = || Request::default().word(13);
     assert_eq!(send(&mut session, turn()).results, [Ok(0)], "nothing picked, nothing to turn");
     // Where the caret stands after so many steps from the start.
