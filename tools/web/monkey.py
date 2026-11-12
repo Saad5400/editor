@@ -138,8 +138,9 @@ def main():
                     value = rand.choice(options)
                     page.select_option(f'.ed-bar [data-item="{name}"]', value)
                     return f'choose {name}={value}'
-                # The bar may have greyed the button since it was listed.
-                pressed = page.evaluate("(name) => { const item = document.querySelector(`.ed-bar [data-item=\"${name}\"]`); if (item.disabled) return false; item.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); item.click(); return true; }", name)
+                # The bar may have greyed the button since it was listed, or — a bar over what is
+                # picked, or at a picture — gone with it.
+                pressed = page.evaluate("(name) => { const item = document.querySelector(`.ed-bar [data-item=\"${name}\"]`); if (!item || item.disabled) return false; item.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); item.click(); return true; }", name)
                 return f'press {name}' if pressed else f'press {name} (grey by then)'
             if kind < 0.78:
                 # A list that is open is chosen from, or the other button of the mouse asks for one.

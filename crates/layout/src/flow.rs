@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use ed_model::{Body, Node, NodeId};
 
-use crate::fragment::{Fragment, Placed};
+use crate::fragment::{Fragment, Kept, Placed};
 use crate::layout::{Appeal, Cx, Flow, Outcome, Paged, Rest, Space};
 use crate::token::{Part, Token};
 use ed_base::{Au, Size};
@@ -73,7 +73,73 @@ fn start<'t>(cx: &Cx<'_>, node: &Node, resume: Option<&'t Token>) -> (usize, Opt
     (first, inner)
 }
 
+/// What floats out of the children placed so far and asks the text after it to go round it:
+/// counted from the left edge of the children's boxes — all of one holder's are one box wide —
+/// and down from the holder's top.
+#[derive(Default)]
+struct Floats(Vec<Kept>);
+
+impl Floats {
+    /// What a child whose top is `top` keeps out of, counted from its own top.
+    fn over(&self, top: Au) -> Vec<Kept> {
+        let below = self.0.iter().filter(|kept| kept.bottom > top);
+        below.map(|kept| Kept { top: kept.top.minus(top), bottom: kept.bottom.minus(top), ..*kept }).collect()
+    }
+
+    /// A child placed whole with its top at `top`: what floats out of it is kept out of from now on.
+    fn placed(&mut self, top: Au, fragment: &Fragment) {
+        if fragment.continues || fragment.more {
+            return;
+        }
+        let Some(payload) = &fragment.payload else { return };
+        for kept in payload.keeps_out() {
+            self.0.push(Kept { top: kept.top.plus(top), bottom: kept.bottom.plus(top), ..kept });
+        }
+    }
+}
+
+/// Note how far the pages have looked, with a child whose count in reading order is `ordinal`,
+/// and say the count of the child after it.
+fn looked_at(cx: &mut Cx<'_>, child: &Node, ordinal: Option<u64>) -> Option<u64> {
+    let at = ordinal?;
+    let size = child.summary().visible_nodes;
+    let is_flow = matches!(cx.layouts.get(child.kind()), Some(crate::layout::Model::Flow(_)));
+    let seen = if is_flow { at } else { at.saturating_add(size.saturating_sub(1)) };
+    cx.examined = cx.examined.max(seen);
+    Some(at.saturating_add(size))
+}
+
+/// The room between a child and the one before it, which asked for `after` under itself.
+fn room_before(after: Option<Au>, leads: bool, before: Au, collapse: bool) -> Au {
+    match after {
+        // The first block of the document stands as far under the top of its page as it asks
+        // to stand under a block before it; a block that starts a later page, or a holder
+        // inside the document, stands at the top.
+        None if leads => before,
+        None => Au::ZERO,
+        Some(after) if collapse => after.max(before),
+        Some(after) => after.plus(before),
+    }
+}
+
+/// The children of a holder laid one under another. What a holder's own children keep each
+/// other out of is theirs alone: a holder inside starts with none, and its own holder's are
+/// there again after it.
 pub(crate) fn run(
+    cx: &mut Cx<'_>,
+    node: &Arc<Node>,
+    spec: Flow,
+    space: &Space,
+    resume: Option<&Token>,
+    ordinal: Option<u64>,
+) -> Outcome {
+    let outer = std::mem::take(&mut cx.intruding);
+    let outcome = run_inner(cx, node, spec, space, resume, ordinal);
+    cx.intruding = outer;
+    outcome
+}
+
+fn run_inner(
     cx: &mut Cx<'_>,
     node: &Arc<Node>,
     spec: Flow,
@@ -100,34 +166,26 @@ pub(crate) fn run(
     // thing on the page.
     let may_refuse = !page.at_start && resume.is_none();
     let leads = resume.is_none() && node.id() == cx.doc.root().id();
+    let mut floats = Floats::default();
     for child in children.iter_from(first) {
         let child = child.node();
         if !child.is_live() {
             continue;
         }
         let child_ordinal = next_ordinal;
-        if let Some(at) = child_ordinal {
-            let size = child.summary().visible_nodes;
-            next_ordinal = Some(at.saturating_add(size));
-            let is_flow = matches!(cx.layouts.get(child.kind()), Some(crate::layout::Model::Flow(_)));
-            let seen = if is_flow { at } else { at.saturating_add(size.saturating_sub(1)) };
-            cx.examined = cx.examined.max(seen);
-        }
+        next_ordinal = looked_at(cx, child, child_ordinal);
         // A child that says it is not shown is counted and left out.
         if cx.layouts.hides(child) {
             continue;
         }
         let rules = cx.layouts.rules(child);
         let child_resume = inner.take();
-        let gap = match previous {
-            // The first block of the document stands as far under the top of its page as it asks
-            // to stand under a block before it; a block that starts a later page, or a holder
-            // inside the document, stands at the top.
-            None if leads => rules.space_before,
-            None => Au::ZERO,
-            Some((_, after, _)) if cx.policy.collapse_spacing => after.max(rules.space_before),
-            Some((_, after, _)) => after.plus(rules.space_before),
-        };
+        let gap = room_before(
+            previous.map(|(_, after, _)| after),
+            leads,
+            rules.space_before,
+            cx.policy.collapse_spacing,
+        );
         if let Some((before, _, keep_with_next)) = previous {
             let appeal = if keep_with_next { Appeal::ViolatesKeep } else { Appeal::Perfect };
             let cut = Cut { count: run.placed.len(), block: run.block, appeal, after: Some(before) };
@@ -144,6 +202,8 @@ pub(crate) fn run(
         let left = page.left.minus(run.block).minus(gap);
         let child_space =
             Space { inline: inner_inline, page: Some(Paged { full: page.full, left, at_start }) };
+        let top = run.block.plus(gap);
+        cx.intruding = floats.over(top);
         let mut outcome = cx.node(child, &child_space, child_resume, child_ordinal);
         if let Outcome::Placed { fragment, rest: None } = &outcome
             && fragment.size.block > left
@@ -155,6 +215,7 @@ pub(crate) fn run(
         let inside = match &outcome {
             Outcome::Placed { rest: None, .. } => {
                 if let Outcome::Placed { fragment, .. } = outcome {
+                    floats.placed(top, &fragment);
                     run.push(gap, spec.start, fragment);
                 }
                 previous = Some((child.id(), rules.space_after, rules.keep.with_next));
@@ -205,6 +266,7 @@ fn whole(
     let mut after: Option<Au> = None;
     let shown = |child: &&Arc<Node>| child.is_live() && !cx.layouts.hides(child);
     let shown: Vec<&Arc<Node>> = children.iter().map(ed_model::Child::node).filter(shown).collect();
+    let mut floats = Floats::default();
     for child in shown {
         let rules = cx.layouts.rules(child);
         let gap = match after {
@@ -212,7 +274,12 @@ fn whole(
             Some(after) if cx.policy.collapse_spacing => after.max(rules.space_before),
             Some(after) => after.plus(rules.space_before),
         };
-        if let Outcome::Placed { fragment, .. } = cx.node(child, &space, None, None) {
+        let top = run.block.plus(gap);
+        cx.intruding = floats.over(top);
+        let outcome = cx.node(child, &space, None, None);
+        cx.intruding = Vec::new();
+        if let Outcome::Placed { fragment, .. } = outcome {
+            floats.placed(top, &fragment);
             run.push(gap, spec.start, fragment);
         }
         after = Some(rules.space_after);

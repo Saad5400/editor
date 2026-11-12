@@ -85,6 +85,8 @@ pub struct Para {
     pub rows: Vec<Row>,
     paints: Vec<Paint>,
     pub height: Au,
+    /// How wide the box is that the lines were set in.
+    pub inline: Au,
     /// The block's lines start at the right.
     pub rtl: bool,
     /// The room left empty before the text of the first line, from the edge where lines start.
@@ -228,26 +230,36 @@ impl Para {
         style: &BlockStyle,
         inline: Au,
         size: Au,
+        outside: &[ed_layout::Kept],
     ) -> Self {
         let mut shaped = shape(text, spans, style.base);
         let setting = Setting { style, inline, rtl: shaped.base_level % 2 == 1, size };
         shaped.tabs = style.tabs;
         shaped.leads = (setting.lead(true), setting.lead(false));
         // What floats from the block and asks its text to go round it.
-        let holes: Vec<Hole> = paints
-            .iter()
-            .filter_map(|paint| paint.object.as_ref())
-            .filter(|drawn| drawn.wrap)
-            .filter_map(|drawn| {
-                let (across, down) = drawn.float?;
-                Some(Hole {
-                    from: across,
-                    to: across.plus(drawn.width),
-                    top: down,
-                    bottom: down.plus(drawn.height),
-                })
-            })
-            .collect();
+        let own =
+            paints.iter().filter_map(|paint| paint.object.as_ref()).filter(|drawn| drawn.wrap).filter_map(
+                |drawn| {
+                    let (across, down) = drawn.float?;
+                    Some(Hole {
+                        from: across,
+                        to: across.plus(drawn.width),
+                        top: down,
+                        bottom: down.plus(drawn.height),
+                    })
+                },
+            );
+        // And what floats out of the blocks before this one: told from the box's left edge, and
+        // counted here from the edge this block's lines start at.
+        let others = outside.iter().map(|kept| {
+            let (from, to) = if setting.rtl {
+                (inline.minus(kept.right), inline.minus(kept.left))
+            } else {
+                (kept.left, kept.right)
+            };
+            Hole { from, to, top: kept.top, bottom: kept.bottom }
+        });
+        let holes: Vec<Hole> = own.chain(others).collect();
         let mut rows: Vec<Row> = Vec::new();
         let (mut start, mut top) = (0usize, Au::ZERO);
         // The room stepped over since the last line, to stand under a hole.
@@ -302,6 +314,7 @@ impl Para {
             rows,
             paints,
             height: top,
+            inline,
             rtl,
             lead,
             ruled: style.ruled,
@@ -747,6 +760,27 @@ impl Payload for TextPiece {
             self.para.paint_label(label, at, list);
         }
         self.para.paint(&self.rows, at, list);
+    }
+
+    fn keeps_out(&self) -> Vec<ed_layout::Kept> {
+        // What floats is drawn with the block's first line, and from the block's corner.
+        if self.rows.start != 0 {
+            return Vec::new();
+        }
+        let at = Rect { x: Au::ZERO, y: Au::ZERO, width: self.para.inline, height: self.para.height };
+        let wrapped =
+            self.para.paints.iter().filter_map(|paint| paint.object.as_ref()).filter(|drawn| drawn.wrap);
+        wrapped
+            .filter_map(|drawn| {
+                let (left, top) = self.para.floats_at(drawn, at)?;
+                Some(ed_layout::Kept {
+                    left,
+                    right: left.plus(drawn.width),
+                    top,
+                    bottom: top.plus(drawn.height),
+                })
+            })
+            .collect()
     }
 
     fn over(&self, at: Rect, list: &mut List) {

@@ -8246,6 +8246,62 @@ fn the_text_of_a_block_goes_round_a_picture_that_floats_and_asks_for_it() {
 }
 
 #[test]
+fn the_text_of_the_blocks_after_a_floating_picture_goes_round_it_too() {
+    let mut world = World::new(sheet(300, 2000));
+    let long = format!("{LATIN} {LATIN}");
+    // A picture in a block of its own, as it is put in; the words are in the blocks after it.
+    world.write(&["", long.as_str(), "after"]);
+    let far = |points: i32| int(i64::from(pt(points).0));
+    world.caret(0, 0);
+    world.run(
+        image::INSERT_IMAGE,
+        &Args::new().with("src", word("/p.png")).with("width", far(80)).with("height", far(60)),
+    );
+    let nth = || Args::new().with("index", int(0));
+    world.run(image::SET_IMAGE_PLACE, &nth().with("x", far(0)).with("y", far(0)));
+    let starts = |world: &mut World| -> Vec<(Au, Au)> {
+        let mut found: Vec<(Au, Au)> = Vec::new();
+        for item in &world.drawn()[0].items {
+            let Item::Glyphs { x, y, .. } = item else { continue };
+            match found.iter_mut().find(|(_, line)| line == y) {
+                Some(line) => line.0 = line.0.min(*x),
+                None => found.push((*x, *y)),
+            }
+        }
+        found.sort_by_key(|(_, y)| *y);
+        found
+    };
+    let over = starts(&mut world);
+    assert!(over.iter().all(|(x, _)| *x == pt(10)), "{over:?}");
+    world.run(image::SET_IMAGE_WRAP, &nth().with("value", AttrValue::Bool(true)));
+    let round = starts(&mut world);
+    // The picture's top is its block's; its foot is sixty points further down the page.
+    let top = paint(&world.settle()[0], &world.pages.geometry())
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Image { rect, .. } => Some(rect.y),
+            _ => None,
+        })
+        .unwrap();
+    let foot = top.plus(pt(60));
+    let beside: Vec<_> = round.iter().filter(|(_, y)| *y < foot).collect();
+    let under: Vec<_> = round.iter().filter(|(_, y)| *y >= foot.plus(pt(12))).collect();
+    assert!(beside.len() >= 3 && under.len() >= 2, "{round:?}");
+    assert!(beside.iter().all(|(x, _)| *x == pt(10 + 80 + 8)), "{round:?}");
+    assert!(under.iter().all(|(x, _)| *x == pt(10)), "{round:?}");
+    // Words written into the block before change nothing of that; taken off, all is as before.
+    world.caret(1, 0);
+    world.type_text("More. ");
+    let again = starts(&mut world);
+    assert!(again.iter().filter(|(_, y)| *y < foot).all(|(x, _)| *x == pt(10 + 80 + 8)), "{again:?}");
+    world.editor.undo().unwrap();
+    world.run(image::SET_IMAGE_WRAP, &nth());
+    assert_eq!(starts(&mut world), over);
+    world.doc().check().unwrap();
+}
+
+#[test]
 fn a_picture_is_taken_out_shown_as_another_and_described_by_its_number_or_picked() {
     let mut world = World::new(sheet(260, 2000));
     world.write(&["ab"]);

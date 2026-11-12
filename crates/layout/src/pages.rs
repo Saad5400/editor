@@ -644,6 +644,7 @@ impl Paginator {
             cache: &mut self.cache,
             stats: &mut self.stats,
             examined: 0,
+            intruding: Vec::new(),
         };
         let root = doc.root();
         // The root lays its children one under another unless a plugin says otherwise.

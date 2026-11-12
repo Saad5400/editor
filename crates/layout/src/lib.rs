@@ -10,7 +10,7 @@ mod resources;
 mod token;
 
 pub use ed_base::{Au, Size};
-pub use fragment::{Fragment, Payload, Placed, Step, Stepped};
+pub use fragment::{Fragment, Kept, Payload, Placed, Step, Stepped};
 pub use layout::{
     Appeal, BlockLayout, ColumnsFn, Cx, Flow, FurnishFn, Keep, LabelFn, Labels, LabelsKept, Layouts, Model,
     Outcome, Paged, Policy, Prepared, Rest, RoomFn, Rules, Sheet, SheetFn, Space, StandFn, Stats, Stood,

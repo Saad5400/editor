@@ -9,6 +9,16 @@ use ed_model::NodeId;
 use ed_base::{Affinity, Au, Size};
 use ed_display::{List, Rect};
 
+/// Room the text beside or under a node keeps out of: what floats from the node and asks the
+/// text to go round it. Counted from the left edge of the node's box and down from its top.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Kept {
+    pub left: Au,
+    pub right: Au,
+    pub top: Au,
+    pub bottom: Au,
+}
+
 /// What a node's layout leaves in its fragment for painting and for finding positions.
 pub trait Payload: Any + Send + Sync + fmt::Debug {
     fn as_any(&self) -> &dyn Any;
@@ -30,6 +40,12 @@ pub trait Payload: Any + Send + Sync + fmt::Debug {
     /// box. The lines of a table are; text, which knows its own direction, is not.
     fn laid_from_start(&self) -> bool {
         false
+    }
+
+    /// Room in and under the fragment's box that the text of the nodes after it keeps out of:
+    /// what floats from it and asks the text to go round it.
+    fn keeps_out(&self) -> Vec<Kept> {
+        Vec::new()
     }
 
     /// Add what the fragment shows over everything else on the page: what floats. Called for every

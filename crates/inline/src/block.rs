@@ -159,7 +159,7 @@ impl Looks<'_> {
             };
             looks.push(look, text.len());
             let block = BlockStyle { base: Base::Auto, ..BlockStyle::default() };
-            Para::build(text, &looks.spans, looks.paints, &block, room, sane(look.size))
+            Para::build(text, &looks.spans, looks.paints, &block, room, sane(look.size), &[])
         };
         let mut broken = set(text);
         if broken.rows.len() > BOX_LINES {
@@ -244,7 +244,7 @@ impl TextBlock {
         if looks.spans.is_empty() {
             looks.push(&start, 0);
         }
-        Para::build(&text, &looks.spans, looks.paints, &block, inline, sane(start.size))
+        Para::build(&text, &looks.spans, looks.paints, &block, inline, sane(start.size), cx.kept_out())
     }
 }
 
@@ -261,7 +261,7 @@ pub fn one_line(text: &str, look: &TextStyle, base: Base, fonts: Option<&Fonts>)
     };
     looks.push(look, text.len());
     let block = BlockStyle { base, ..BlockStyle::default() };
-    Para::build(text, &looks.spans, looks.paints, &block, Au(i32::MAX), sane(look.size))
+    Para::build(text, &looks.spans, looks.paints, &block, Au(i32::MAX), sane(look.size), &[])
 }
 
 impl TextBlock {

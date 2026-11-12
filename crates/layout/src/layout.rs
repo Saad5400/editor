@@ -208,6 +208,7 @@ impl Sheet<'_> {
             cache: &mut cache,
             stats: &mut stats,
             examined: 0,
+            intruding: Vec::new(),
         };
         match cx.place(node, &Space { inline, page: None }, None) {
             Outcome::Placed { fragment, .. } => Some(fragment),
@@ -558,6 +559,9 @@ pub struct Cx<'a> {
     pub(crate) stats: &'a mut Stats,
     /// The last node, counted in reading order, that was looked at.
     pub(crate) examined: u64,
+    /// Room the node being laid out keeps its text out of, from what floats out of the nodes
+    /// before it under the same holder: counted from the node's own box.
+    pub(crate) intruding: Vec<crate::Kept>,
 }
 
 impl fmt::Debug for Cx<'_> {
@@ -590,6 +594,12 @@ impl Cx<'_> {
     /// Lay out any node: one part for this page, or the whole of it when `space` has no page.
     pub fn place(&mut self, node: &Arc<Node>, space: &Space, resume: Option<&Token>) -> Outcome {
         self.node(node, space, resume, None)
+    }
+
+    /// Room the node being laid out keeps its text out of: what floats out of the nodes before
+    /// it, counted from the left edge of this node's box and down from its top.
+    pub fn kept_out(&self) -> &[crate::Kept] {
+        &self.intruding
     }
 
     /// The height of a node placed whole at this width.
@@ -626,7 +636,14 @@ impl Cx<'_> {
         space: &Space,
         resume: Option<&Token>,
     ) -> Outcome {
-        let (id, hash) = (node.id(), node.content_hash());
+        // What is kept for a node holds for its content and for the room it must keep out of.
+        let mix = |hash: u128, value: Au| {
+            hash.wrapping_mul(0x0000_0100_0000_01B3).wrapping_add(u128::from(value.0.cast_unsigned()))
+        };
+        let hash = self.intruding.iter().fold(node.content_hash(), |hash, kept| {
+            [kept.left, kept.right, kept.top, kept.bottom].into_iter().fold(hash ^ 0x9E37_79B9, mix)
+        });
+        let id = node.id();
         let label = self.labels.get(&id).cloned();
         let (prepared, whole) = if let Some(hit) = self.cache.get(id, hash, space.inline, label.as_ref()) {
             hit
