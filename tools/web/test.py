@@ -518,6 +518,32 @@ def main():
         page.keyboard.press('Alt+Shift+ArrowDown')
         back = page.evaluate("window.editor.ask('blocks').slice(-2).map((block) => block.text)")
         check('Alt, Shift and an arrow move the block up and down', order == ['moved two', 'moved one'] and back == ['moved one', 'moved two'], (order, back))
+        # Beside the block under the mouse stands a grip: taken by it, the block is carried to where
+        # another stands, as one step.
+        spots = page.evaluate("""() => {
+            const blocks = window.editor.ask('blocks');
+            const [one, two] = blocks.slice(-2);
+            const k = window.editor.scale / 64;
+            document.getElementById('host').scrollTop = window.editor.top(one.page) + one.y * k - 300;
+            window.editor.draw();
+            const box = document.querySelector(`.ed-page[data-page="${one.page}"]`).getBoundingClientRect();
+            const at = (block, down) => [box.left + block.x * k + 30, box.top + (block.y + block.height * down) * k];
+            return { over: at(two, 0.5), above: at(one, 0.2), texts: [one.text, two.text] };
+        }""")
+        page.mouse.move(spots['over'][0], spots['over'][1])
+        page.mouse.move(spots['over'][0] + 2, spots['over'][1])
+        grip = page.evaluate("(() => { const grip = document.querySelector('.ed-grip'); if (!grip) return null; const box = grip.getBoundingClientRect(); return [box.left + box.width / 2, box.top + box.height / 2]; })()")
+        check('beside the block under the mouse stands a grip', grip is not None and abs(grip[1] - spots['over'][1]) < 20, (grip, spots))
+        page.mouse.move(grip[0], grip[1])
+        page.mouse.down()
+        page.mouse.move(spots['above'][0], spots['above'][1] + 5, steps=4)
+        page.mouse.move(spots['above'][0], spots['above'][1], steps=2)
+        line = page.evaluate("document.querySelectorAll('.ed-drop').length")
+        page.mouse.up()
+        carried = page.evaluate("window.editor.ask('blocks').slice(-2).map((block) => block.text)")
+        check('taken by the grip, the block is carried above the one before it', line == 1 and spots['texts'] == ['moved one', 'moved two'] and carried == ['moved two', 'moved one'] and page.evaluate("document.querySelectorAll('.ed-drop').length") == 0, (line, spots['texts'], carried))
+        page.keyboard.press('Control+z')
+        check('one step back puts it back', page.evaluate("window.editor.ask('blocks').slice(-2).map((block) => block.text)") == ['moved one', 'moved two'])
         # A picture the user brings — here a red dot of one pixel, as a file: kept in the document
         # where the application keeps none, and at the application's address where it does; what is
         # no picture is not put in. A picture pasted from the clipboard is put in the same way.

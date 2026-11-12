@@ -26,6 +26,10 @@ const STYLE = `
 .ed-page canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .ed-host.ed-reading { background: #fff; }
 .ed-reading .ed-page { box-shadow: none; }
+.ed-grip { position: absolute; width: 14px; height: 18px; margin-top: 1px; border-radius: 3px; cursor: grab; z-index: 2;
+  background: radial-gradient(circle, #868e96 1.2px, transparent 1.6px) 0 0 / 7px 6px; opacity: 0.55; touch-action: none; }
+.ed-grip:hover { opacity: 1; background-color: rgb(0 0 0 / 0.06); }
+.ed-drop { position: absolute; height: 2px; background: #1c7ed6; pointer-events: none; z-index: 2; }
 .ed-ghost { position: absolute; border: 1px dashed #1c7ed6; background: rgb(28 126 214 / 0.08); pointer-events: none; box-sizing: border-box; }
 .ed-front.ed-blink { animation: ed-blink 1.06s steps(1) infinite; }
 @keyframes ed-blink { 50% { visibility: hidden; } }
@@ -93,6 +97,13 @@ export class EditorView {
         this.handle = null;
         // Where a finger came down, until it moves, is held, or lifts: lifted there, it was a tap.
         this.tap = null;
+        // The grip beside the block under the mouse, the block it stands by, and the block being
+        // carried by it with where it would go.
+        this.grip = null;
+        this.gripped = null;
+        this.carried = null;
+        this.dropLine = null;
+        this.blocks = null;
         this.dragging = false;
         this.composing = false;
         // How many UTF-16 units of the text being composed stand in the document.
@@ -478,8 +489,10 @@ export class EditorView {
     send(request, follow = false) {
         const answer = reply(this.engine.dispatch(request.encode()));
         this.state = { pages: answer.pages, caret: answer.caret, complete: answer.complete };
-        // What was known of the tables' cells holds until the document or its pages change.
+        // What was known of the tables' cells and of the blocks holds until the document or its
+        // pages change.
         this.cells = null;
+        this.blocks = null;
         // The document may ask for a sheet of its own: the pages are as large as the engine says.
         this.sheet.width = answer.sheet.width / AU;
         this.sheet.height = answer.sheet.height / AU;
@@ -1139,12 +1152,103 @@ export class EditorView {
             // Over the edge of a column the pointer says the edge can be moved.
             const { page, x, y } = this.place(event);
             this.pages.style.cursor = this.edgeAt(page, x, y) ? 'col-resize' : '';
+            // Beside the block under a mouse stands a grip to take it by and move it.
+            if (event.pointerType === 'mouse' && !this.carried) {
+                this.showGrip(this.blockAt(page, x, y));
+            }
         }
         if (!this.dragging) {
             return;
         }
         const { page, x, y } = this.place(event);
         this.send(new Request().click(page, x, y, true));
+    }
+
+    /** The blocks of text with where each starts, as the engine tells them, until something changes. */
+    blocksNow() {
+        this.blocks ??= (this.ask('blocks') ?? []).map((block, index) => ({ ...block, index }));
+        return this.blocks;
+    }
+
+    /** The block a place of a page is in: the last that starts above it, the nearest across. */
+    blockAt(page, x, y) {
+        const above = this.blocksNow().filter((block) => block.page === page && block.y <= y);
+        const lowest = Math.max(...above.map((block) => block.y));
+        const level = above.filter((block) => block.y === lowest);
+        return level.sort((a, b) => Math.abs(a.x - x) - Math.abs(b.x - x))[0] ?? null;
+    }
+
+    /**
+     * Put the grip beside a block — on the side its lines start at — or take it away. Taken by the
+     * grip, the block is carried to where another stands: a line shows where it would go.
+     */
+    showGrip(block) {
+        if (!block) {
+            this.grip?.remove();
+            return;
+        }
+        if (!this.grip) {
+            this.grip = this.host.ownerDocument.createElement('div');
+            this.grip.className = 'ed-grip';
+            this.grip.addEventListener('pointerdown', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                this.carried = { block: this.gripped, to: null, after: false };
+                this.grip.setPointerCapture(event.pointerId);
+            });
+            this.grip.addEventListener('pointermove', (event) => this.carry(event));
+            for (const over of ['pointerup', 'pointercancel']) {
+                this.grip.addEventListener(over, () => this.dropBlock(over === 'pointerup'));
+            }
+        }
+        this.gripped = block;
+        const k = this.scale / AU;
+        const fromRight = block.x > (this.sheet.width * AU) / 2;
+        this.grip.style.left = `${block.x * k + (fromRight ? 6 : -20)}px`;
+        this.grip.style.top = `${this.top(block.page) + block.y * k}px`;
+        this.pages.append(this.grip);
+    }
+
+    /** While a block is carried: the block the pointer is over, and the line where it would go. */
+    carry(event) {
+        if (!this.carried) {
+            return;
+        }
+        const { page, x, y } = this.place(event);
+        const over = this.blockAt(page, x, y) ?? this.blocksNow().find((block) => block.page === page);
+        if (!over) {
+            return;
+        }
+        const after = y > over.y + over.height / 2;
+        Object.assign(this.carried, { to: over, after });
+        const k = this.scale / AU;
+        // After a block the line stands where the next one starts, or a line's height under it.
+        const next = this.blocksNow()[over.index + 1];
+        const under = next && next.page === over.page && next.y > over.y ? next.y : over.y + over.height;
+        this.dropLine ??= this.host.ownerDocument.createElement('div');
+        this.dropLine.className = 'ed-drop';
+        const margin = 24 * this.scale;
+        this.dropLine.style.cssText = `left:${margin}px;width:${this.pageWidth - margin * 2}px;top:${this.top(over.page) + (after ? under : over.y) * k - 1}px`;
+        this.pages.append(this.dropLine);
+    }
+
+    /** The carried block is let go: it goes where the line stood, as one step. */
+    dropBlock(done) {
+        const carried = this.carried;
+        this.carried = null;
+        this.dropLine?.remove();
+        if (!done || !carried?.to || carried.to.index === carried.block.index) {
+            return;
+        }
+        const from = carried.block;
+        const middle = Math.round(from.y + from.height / 2);
+        this.send(
+            new Request()
+                .click(from.page, from.x, middle, false)
+                .run('move-block', { to: carried.to.index, after: carried.after }),
+            true,
+        );
+        this.showGrip(null);
     }
 
     keyDown(event) {
