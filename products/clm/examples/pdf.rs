@@ -132,7 +132,10 @@ fn main() {
         std::path::Path::new(out).extension().is_some_and(|kind| kind.eq_ignore_ascii_case("docx"))
     }) {
         let prose = registry.prose(view.editor().view(), a4);
-        let word = ed_docx::export(&prose, &ed_docx::Sources { image: &picture, plain: &[], family: None });
+        let word = ed_docx::export(
+            &prose,
+            &ed_docx::Sources { image: &picture, plain: &[], family: None, review: true },
+        );
         std::fs::write(out, &word).unwrap();
         println!("a Word file, {} bytes", word.len());
         return;

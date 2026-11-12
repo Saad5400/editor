@@ -35,5 +35,5 @@ Status: accepted, 2026-11-12. Source: the old editor's suggestion mode (`tiptap-
 - A suggestion answered in part; a note written with it; the list beside the pages (the application
   draws it from `ask('suggestions')`).
 - Comments.
-- Suggestions in the Word file as tracked changes, and in the PDF (it prints what the pages show
-  without the colours).
+- Suggestions in the PDF: it prints what the pages show without the colours (the Word file has
+  them as tracked changes: ADR 0035, decision 8).

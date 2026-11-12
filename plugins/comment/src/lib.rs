@@ -210,6 +210,14 @@ impl Plugin for Comment {
             let first = standing(doc).filter(|(_, range)| said(range).is_some_and(|(_, re, _)| re.is_none()));
             first.map(|(_, range)| (range.start, range.end, ABOUT)).collect()
         });
+        // Each comment, answers too, is a note about its words in a file that keeps notes.
+        r.notes(|doc| {
+            let note = |range: &Range| {
+                let (who, _, text) = said(range)?;
+                Some((range.start, range.end, Arc::from(who), Arc::from(text)))
+            };
+            standing(doc).filter_map(|(_, range)| note(range)).collect()
+        });
         Ok(())
     }
 }

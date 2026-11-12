@@ -97,7 +97,9 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
         let marks = [ed_product_clm::field::EMPTY, ed_product_clm::field::FILLED];
         if wanted.kind == FileKind::Word {
             let plain: &[ed_api::display::Color] = if wanted.clean { &marks } else { &[] };
-            let sources = ed_docx::Sources { image: &picture, plain, family: family.as_deref() };
+            // The file to sign and keep reads as the text reads now; any other shows what is under review.
+            let sources =
+                ed_docx::Sources { image: &picture, plain, family: family.as_deref(), review: !wanted.clean };
             return Ok(ed_docx::export(&registry.prose(doc, a4()), &sources));
         }
         let mut pages = Paginator::new(Arc::clone(registry.layouts()), Policy::default(), a4());

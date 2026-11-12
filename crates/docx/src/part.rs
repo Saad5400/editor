@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use ed_base::Au;
 use ed_display::Color;
 use ed_inline::{
-    Align, Grid, GridCell, GridLines, Leading, Object, Passage, Piece, Shown, Stand, Stretch, TextStyle,
-    strong,
+    Align, Change, Grid, GridCell, GridLines, Leading, Object, Passage, Piece, Shown, Stand, Stretch,
+    TextStyle, strong,
 };
 
 use crate::Sources;
@@ -172,14 +172,34 @@ fn look_of(look: &TextStyle, rtl: bool, fill: Option<Color>) -> String {
     out
 }
 
-/// One run: text in one look. A line's end inside it is a break, not a new paragraph.
-fn run(out: &mut String, look: &str, text: &str) {
-    fn flush(out: &mut String, held: &mut String) {
+/// The notes of a document as the part that holds a Word file's comments.
+pub(crate) fn notes(notes: &[ed_inline::Note]) -> String {
+    let mut out = String::from(concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#
+    ));
+    for (number, note) in notes.iter().enumerate() {
+        let _ = write!(out, r#"<w:comment w:id="{number}" w:author="{}">"#, safe(&note.who));
+        // Each line of a note is a paragraph of the comment.
+        for line in note.text.split('\n') {
+            let _ = write!(out, r#"<w:p><w:r><w:t xml:space="preserve">{}</w:t></w:r></w:p>"#, safe(line));
+        }
+        out.push_str("</w:comment>");
+    }
+    out.push_str("</w:comments>");
+    out
+}
+
+/// One run: text in one look. A line's end inside it is a break, not a new paragraph. Text that a
+/// suggestion would take out is written as text Word shows struck out.
+fn run(out: &mut String, look: &str, text: &str, taken_out: bool) {
+    let tag = if taken_out { "w:delText" } else { "w:t" };
+    let flush = |out: &mut String, held: &mut String| {
         if !held.is_empty() {
-            let _ = write!(out, r#"<w:t xml:space="preserve">{}</w:t>"#, safe(held));
+            let _ = write!(out, r#"<{tag} xml:space="preserve">{}</{tag}>"#, safe(held));
             held.clear();
         }
-    }
+    };
     out.push_str("<w:r>");
     out.push_str(look);
     let mut held = String::new();
@@ -217,11 +237,13 @@ pub(crate) struct Part {
     pub(crate) leads: Vec<(String, String)>,
     /// It stands at an end of every page: `{page}` and `{pages}` in its text are numbers Word counts.
     numbers: bool,
+    /// The text being written is one a suggestion would take out.
+    taken_out: bool,
 }
 
 impl Part {
     pub(crate) fn new(numbers: bool) -> Self {
-        Self { xml: String::new(), links: Vec::new(), leads: Vec::new(), numbers }
+        Self { xml: String::new(), links: Vec::new(), leads: Vec::new(), numbers, taken_out: false }
     }
 
     /// The name this part knows a picture's file by.
@@ -260,7 +282,7 @@ impl Part {
             let same = (at..chars.len()).take_while(|next| way(*next) == way(at) && counted(*next).is_none());
             let end = at.saturating_add(same.count());
             let piece: String = chars.iter().skip(at).take(end.saturating_sub(at)).collect();
-            run(&mut self.xml, &look_of(look, way(at), fill), &piece);
+            run(&mut self.xml, &look_of(look, way(at), fill), &piece, self.taken_out);
             at = end;
         }
     }
@@ -281,6 +303,8 @@ pub(crate) struct Book<'a> {
     known: BTreeMap<String, Option<String>>,
     /// How many shapes were drawn: each has a number of its own.
     shapes: u32,
+    /// How many changes were marked: each has a number of its own.
+    changes: u32,
 }
 
 /// What kind of picture a file is, by how it starts, as the ending of its name.
@@ -305,7 +329,7 @@ const PICTURE: &str = "http://schemas.openxmlformats.org/drawingml/2006/picture"
 
 impl<'a> Book<'a> {
     pub(crate) fn new(sources: &'a Sources<'a>) -> Self {
-        Self { sources, media: Vec::new(), known: BTreeMap::new(), shapes: 0 }
+        Self { sources, media: Vec::new(), known: BTreeMap::new(), shapes: 0, changes: 0 }
     }
 
     /// A colour to lay behind text, unless it is one left out or cannot be seen.
@@ -422,6 +446,12 @@ impl<'a> Book<'a> {
         };
         let _ =
             write!(out, r#"<w:jc w:val="{align}"/>{}</w:pPr>"#, look_of(&passage.look, passage.rtl, None));
+        self.words(part, passage);
+        part.xml.push_str("</w:p>");
+    }
+
+    /// What a block of text holds: its label, then its stretches with the notes' marks between them.
+    fn words(&mut self, part: &mut Part, passage: &Passage) {
         if let Some(label) = &passage.label {
             part.alone(label, passage.rtl, &passage.look, None);
             part.xml.push_str("<w:r><w:tab/></w:r>");
@@ -444,14 +474,31 @@ impl<'a> Book<'a> {
             }
         }
         let ways = resolved(&ways, passage.rtl);
+        // Where a note's stretch starts and ends is marked between the runs; the note itself is
+        // named where its stretch ends.
+        let noted = self.sources.review && !part.numbers;
+        let mark = |part: &mut Part, before: usize| {
+            for mark in passage.marks.iter().filter(|mark| noted && mark.before == before) {
+                let number = mark.note;
+                if mark.end {
+                    let _ = write!(
+                        part.xml,
+                        r#"<w:commentRangeEnd w:id="{number}"/><w:r><w:commentReference w:id="{number}"/></w:r>"#
+                    );
+                } else {
+                    let _ = write!(part.xml, r#"<w:commentRangeStart w:id="{number}"/>"#);
+                }
+            }
+        };
         let mut at = 0_usize;
-        for stretch in &passage.text {
+        for (number, stretch) in passage.text.iter().enumerate() {
+            mark(part, number);
             let count = stretch.text.chars().count();
             let own = ways.get(at..at.saturating_add(count)).unwrap_or(&[]);
             self.stretch(part, stretch, own, passage);
             at = at.saturating_add(count);
         }
-        part.xml.push_str("</w:p>");
+        mark(part, passage.text.len());
     }
 
     fn stretch(&mut self, part: &mut Part, stretch: &Stretch, ways: &[bool], passage: &Passage) {
@@ -463,7 +510,20 @@ impl<'a> Book<'a> {
             if let Some(id) = &link {
                 let _ = write!(part.xml, r#"<w:hyperlink r:id="{id}" w:history="1">"#);
             }
+            // What an open suggestion wrote, or would take out, is a change Word tracks: its
+            // reader accepts or rejects it there.
+            let change = stretch.change.as_ref().filter(|_| self.sources.review && !part.numbers);
+            let tag = change.map(|(change, _)| if *change == Change::Written { "w:ins" } else { "w:del" });
+            if let (Some(tag), Some((_, who))) = (tag, change) {
+                self.changes = self.changes.saturating_add(1);
+                let _ = write!(part.xml, r#"<{tag} w:id="{}" w:author="{}">"#, self.changes, safe(who));
+            }
+            part.taken_out = tag == Some("w:del");
             part.written(&stretch.text, ways, look, fill);
+            part.taken_out = false;
+            if let Some(tag) = tag {
+                let _ = write!(part.xml, "</{tag}>");
+            }
             if link.is_some() {
                 part.xml.push_str("</w:hyperlink>");
             }

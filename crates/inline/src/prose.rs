@@ -15,6 +15,9 @@ use crate::style::{BlockStyle, TextStyle};
 pub struct Prose {
     pub sheet: Geometry,
     pub body: Vec<Piece>,
+    /// The notes written about stretches of its text: comments. Where each starts and ends is said
+    /// by the blocks of text (`Passage::marks`).
+    pub notes: Vec<Note>,
     /// What stands at the head of every page, and at its foot. In their text `{page}` stands for the
     /// page's number and `{pages}` for how many there are.
     pub head: Option<End>,
@@ -27,6 +30,31 @@ pub struct End {
     /// How far it stands from the sheet's edge.
     pub edge: Au,
     pub pieces: Vec<Piece>,
+}
+
+/// A note about a stretch of text: who wrote it, and its words.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Note {
+    pub who: Arc<str>,
+    pub text: Arc<str>,
+}
+
+/// Where a note's stretch starts or ends in a block of text: before the stretch of that number
+/// (after the last, where the number is how many there are).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct NoteMark {
+    pub before: usize,
+    /// Which of the document's notes, counted from none.
+    pub note: usize,
+    /// Its stretch ends here; otherwise it starts here.
+    pub end: bool,
+}
+
+/// What an open suggestion did to a stretch: wrote it, or would take it out.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Change {
+    Written,
+    TakenOut,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -49,6 +77,8 @@ pub struct Passage {
     pub label: Option<Arc<str>>,
     /// It is a title, of this level counted from one: what an outline of the document is made of.
     pub title: Option<u8>,
+    /// Where notes about its text start and end.
+    pub marks: Vec<NoteMark>,
     pub text: Vec<Stretch>,
 }
 
@@ -59,6 +89,8 @@ pub struct Stretch {
     pub look: TextStyle,
     /// The address the stretch leads to, if it leads somewhere.
     pub link: Option<Arc<str>>,
+    /// What an open suggestion did to it, and who made the suggestion.
+    pub change: Option<(Change, Arc<str>)>,
 }
 
 /// Which lines a grid is drawn with.

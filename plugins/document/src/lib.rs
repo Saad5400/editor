@@ -192,9 +192,10 @@ fn ends(doc: &ed_api::model::Document, sheet: &Geometry) -> Vec<ed_api::Ended> {
             look: look.clone(),
             label: None,
             title: None,
-            text: vec![Stretch { text: Arc::from(text), look, link: None }],
+            marks: Vec::new(),
+            text: vec![Stretch { text: Arc::from(text), look, link: None, change: None }],
         };
-        found.push(ed_api::Ended { head, edge, what: ed_api::Stands::Line(passage) });
+        found.push(ed_api::Ended { head, edge, what: ed_api::Stands::Line(Box::new(passage)) });
     }
     found
 }

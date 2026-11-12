@@ -71,7 +71,7 @@ fn write_out(
 ) {
     if std::path::Path::new(out).extension().is_some_and(|kind| kind.eq_ignore_ascii_case("docx")) {
         let picture = |src: &str| ed_clm_import::picture_bytes(src);
-        let sources = ed_docx::Sources { image: &picture, plain: &[], family: None };
+        let sources = ed_docx::Sources { image: &picture, plain: &[], family: None, review: true };
         let file = ed_docx::export(&registry.prose(doc, sheet), &sources);
         let written = std::fs::write(out, file).is_ok();
         println!("line {line}: a Word file written to {out}: {written}");

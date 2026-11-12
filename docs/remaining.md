@@ -41,7 +41,7 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 - Suggestions (ADR 0038 shows and answers them): what would be taken out struck through, a colour
   for each maker, one answered in part.
 - Comments (ADR 0039 writes, answers and shows them): a seat that only comments, a thread kept
-  once settled, comments in the Word file.
+  once settled.
 - PDF pages of another size than A4 in contracts that are a PDF.
 
 ## The file
@@ -49,8 +49,8 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 - PDF (ADR 0040 gives it links that are followed and an outline of the titles): tags for readers
   that read aloud (PDF/UA) and for keeping (PDF/A), the document's title and author, the cover and
   the picture behind the pages.
-- Word file: lists as Word's own numbering (their numbers are written out), suggestions as
-  tracked changes, comments, WebP pictures, a look in Word itself (checked with LibreOffice only),
+- Word file: lists as Word's own numbering (their numbers are written out), a suggestion's
+  changes of look as tracked changes, WebP pictures, a look in Word itself (checked with LibreOffice only),
   reading a Word file in.
 
 ## Server and application

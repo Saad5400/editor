@@ -22,6 +22,10 @@ pub struct Sources<'a> {
     pub plain: &'a [Color],
     /// The font family of text that names none.
     pub family: Option<&'a str>,
+    /// Write what is under review as Word shows it: what open suggestions wrote and would take out
+    /// as tracked changes, and the notes as comments. Without it the text is written as it reads
+    /// now, and no notes.
+    pub review: bool,
 }
 
 impl core::fmt::Debug for Sources<'_> {
@@ -154,6 +158,13 @@ pub fn export(prose: &Prose, sources: &Sources<'_>) -> Vec<u8> {
         r#"{XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/><Override PartName="/word/document.xml" ContentType="{KINDS}.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="{KINDS}.styles+xml"/><Override PartName="/word/settings.xml" ContentType="{KINDS}.settings+xml"/>"#
     );
     let mut more = vec![("rIdStyles", "styles", "styles.xml"), ("rIdSettings", "settings", "settings.xml")];
+    // The notes, in a part of their own: each under the number its stretch is marked with.
+    let noted = sources.review && !prose.notes.is_empty();
+    if noted {
+        let _ =
+            write!(kinds, r#"<Override PartName="/word/comments.xml" ContentType="{KINDS}.comments+xml"/>"#);
+        more.push(("rIdComments", "comments", "comments.xml"));
+    }
     let text = |text: String| text.into_bytes();
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     for (part, id, kind, name) in
@@ -179,6 +190,9 @@ pub fn export(prose: &Prose, sources: &Sources<'_>) -> Vec<u8> {
         ("word/styles.xml".to_owned(), text(styles(sources.family))),
         ("word/settings.xml".to_owned(), text(format!("{XML}{SETTINGS}"))),
     ];
+    if noted {
+        all.push(("word/comments.xml".to_owned(), text(part::notes(&prose.notes))));
+    }
     all.extend(files);
     all.extend(book.media.into_iter().map(|(name, bytes)| (format!("word/{name}"), bytes)));
     zip::pack(&all)

@@ -81,12 +81,13 @@ fn plain(text: &str) -> Passage {
         look: TextStyle::default(),
         label: None,
         title: None,
-        text: vec![Stretch { text: Arc::from(text), look: TextStyle::default(), link: None }],
+        marks: Vec::new(),
+        text: vec![Stretch { text: Arc::from(text), look: TextStyle::default(), link: None, change: None }],
     }
 }
 
 fn prose(body: Vec<Piece>) -> Prose {
-    Prose { sheet: a4(false), body, head: None, foot: None }
+    Prose { sheet: a4(false), body, notes: Vec::new(), head: None, foot: None }
 }
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n and the rest of a picture";
@@ -103,7 +104,7 @@ fn picture(src: &str) -> Option<Vec<u8>> {
 
 /// The parts of the file as text, by name.
 fn parts_with(prose: &Prose, plain: &[Color], family: Option<&str>) -> BTreeMap<String, String> {
-    let file = export(prose, &Sources { image: &picture, plain, family });
+    let file = export(prose, &Sources { image: &picture, plain, family, review: true });
     unpack(&file)
         .into_iter()
         .map(|(name, bytes)| (name, String::from_utf8_lossy(&bytes).into_owned()))
@@ -132,7 +133,7 @@ fn times(whole: &str, piece: &str) -> usize {
 #[test]
 fn a_word_file_is_a_zip_file_of_its_parts() {
     let prose = prose(vec![Piece::Text(plain("Hello."))]);
-    let file = export(&prose, &Sources { image: &picture, plain: &[], family: None });
+    let file = export(&prose, &Sources { image: &picture, plain: &[], family: None, review: true });
     let names: Vec<String> = unpack(&file).into_iter().map(|(name, _)| name).collect();
     assert_eq!(
         names,
@@ -146,7 +147,7 @@ fn a_word_file_is_a_zip_file_of_its_parts() {
         ]
     );
     // The same document is the same file, byte for byte: nothing of the day it was made is in it.
-    assert_eq!(export(&prose, &Sources { image: &picture, plain: &[], family: None }), file);
+    assert_eq!(export(&prose, &Sources { image: &picture, plain: &[], family: None, review: true }), file);
     let parts = parts(&prose);
     let kinds = &parts["[Content_Types].xml"];
     for part in ["/word/document.xml", "/word/styles.xml", "/word/settings.xml"] {
@@ -159,7 +160,7 @@ fn a_word_file_is_a_zip_file_of_its_parts() {
     assert_eq!(times(links, "<Relationship "), 2);
     // Long text is squeezed: the file is far smaller than what it holds.
     let long = prose_of_many();
-    let packed = export(&long, &Sources { image: &picture, plain: &[], family: None });
+    let packed = export(&long, &Sources { image: &picture, plain: &[], family: None, review: true });
     let whole: usize = unpack(&packed).iter().map(|(_, bytes)| bytes.len()).sum();
     assert!(packed.len() * 4 < whole, "{} {whole}", packed.len());
     // A font for text that names none is said once, for the whole document, if one is given.
@@ -260,7 +261,10 @@ fn text_keeps_its_look() {
         highlight: Some(Color(0xFFFF_00FF)),
         object: None,
     };
-    let said = only(Passage { text: vec![Stretch { text: Arc::from("x"), look, link: None }], ..plain("") });
+    let said = only(Passage {
+        text: vec![Stretch { text: Arc::from("x"), look, link: None, change: None }],
+        ..plain("")
+    });
     let run = &said[said.find("<w:r>").unwrap()..];
     assert!(
         run.starts_with(concat!(
@@ -277,6 +281,7 @@ fn text_keeps_its_look() {
         text: Arc::from(text),
         look: TextStyle::default(),
         link: Some(Arc::from(address)),
+        change: None,
     };
     let linked = Passage {
         text: vec![
@@ -306,8 +311,10 @@ fn text_keeps_its_look() {
     assert!(!parts["word/_rels/document.xml.rels"].contains("hyperlink"));
     // Plain text says only its colour and its size; a colour that cannot be seen is not laid.
     let unseen = TextStyle { highlight: Some(Color(0xFFFF_0000)), ..TextStyle::default() };
-    let said =
-        only(Passage { text: vec![Stretch { text: Arc::from("x"), look: unseen, link: None }], ..plain("") });
+    let said = only(Passage {
+        text: vec![Stretch { text: Arc::from("x"), look: unseen, link: None, change: None }],
+        ..plain("")
+    });
     let run = &said[said.find("<w:r>").unwrap()..];
     assert!(
         run.starts_with(
@@ -369,8 +376,12 @@ fn text_is_cut_where_its_direction_turns() {
     // The direction is read over the whole block, not stretch by stretch: a space between two
     // Latin words runs from the left though one of them is bold, and the same for Arabic words.
     let bold = TextStyle { bold: true, ..TextStyle::default() };
-    let stretch =
-        |text: &str, look: &TextStyle| Stretch { text: Arc::from(text), look: look.clone(), link: None };
+    let stretch = |text: &str, look: &TextStyle| Stretch {
+        text: Arc::from(text),
+        look: look.clone(),
+        link: None,
+        change: None,
+    };
     let (normal, mixed) =
         (TextStyle::default(), |text: Vec<Stretch>, rtl| Passage { text, rtl, ..plain("") });
     let cut = runs(&only(mixed(
@@ -638,7 +649,7 @@ fn object(shown: Shown, float: Option<(Au, Au)>) -> TextStyle {
 
 fn with_objects(look: TextStyle, count: usize) -> Passage {
     Passage {
-        text: vec![Stretch { text: Arc::from("\u{FFFC}".repeat(count)), look, link: None }],
+        text: vec![Stretch { text: Arc::from("\u{FFFC}".repeat(count)), look, link: None, change: None }],
         ..plain("")
     }
 }
@@ -653,7 +664,7 @@ fn pictures_are_carried_in_the_file() {
         Piece::Text(with_objects(object(Shown::Picture(Arc::from("/new.webp")), None), 1)),
         Piece::Text(with_objects(object(Shown::Picture(Arc::from("/nowhere.png")), None), 1)),
     ]);
-    let file = export(&prose, &Sources { image: &picture, plain: &[], family: None });
+    let file = export(&prose, &Sources { image: &picture, plain: &[], family: None, review: true });
     let files = unpack(&file);
     let media: Vec<&str> =
         files.iter().map(|(name, _)| name.as_str()).filter(|name| name.starts_with("word/media/")).collect();
@@ -735,4 +746,79 @@ fn a_field_is_its_text_on_its_colour() {
     assert!(said.contains("<w:txbxContent><w:p><w:pPr><w:bidi/></w:pPr><w:r>"), "{said}");
     assert!(said.contains(">توقيع</w:t></w:r></w:p></w:txbxContent>"), "{said}");
     assert!(clean(Passage { rtl: true, ..with_objects(floating, 1) }).contains("<a:noFill/><a:ln>"));
+}
+
+#[test]
+fn what_is_under_review_is_written_as_word_shows_it() {
+    use ed_inline::{Change, Note, NoteMark};
+    let stretch = |text: &str, change: Option<(Change, &str)>| Stretch {
+        text: Arc::from(text),
+        look: TextStyle::default(),
+        link: None,
+        change: change.map(|(change, who)| (change, Arc::from(who))),
+    };
+    let text = vec![
+        stretch("The price is ", None),
+        stretch("high ", Some((Change::TakenOut, "Ann & Co"))),
+        stretch("fair", Some((Change::Written, "Ann & Co"))),
+        stretch(" today", None),
+    ];
+    // One note about "price is high", one that starts in this block and ends in the next.
+    let marks = vec![
+        NoteMark { before: 0, note: 0, end: false },
+        NoteMark { before: 2, note: 0, end: true },
+        NoteMark { before: 3, note: 1, end: false },
+    ];
+    let first = Passage { text, marks, ..plain("") };
+    let second = Passage { marks: vec![NoteMark { before: 1, note: 1, end: true }], ..plain("Next block.") };
+    let notes = vec![
+        Note { who: Arc::from("Ben"), text: Arc::from("Why <high>?\nSay.") },
+        Note { who: Arc::from(""), text: Arc::from("Both.") },
+    ];
+    let prose = Prose { notes, ..prose(vec![Piece::Text(first), Piece::Text(second)]) };
+    let said = body(&prose);
+    // What a suggestion would take out is text Word shows struck, what it wrote is text Word shows
+    // as new, each under its maker's name and a number of its own.
+    assert!(said.contains(r#"<w:del w:id="1" w:author="Ann &amp; Co"><w:r>"#), "{said}");
+    assert!(said.contains(r#"<w:delText xml:space="preserve">high </w:delText></w:r></w:del>"#), "{said}");
+    assert!(said.contains(r#"<w:ins w:id="2" w:author="Ann &amp; Co"><w:r>"#), "{said}");
+    assert!(said.contains(r#"<w:t xml:space="preserve">fair</w:t></w:r></w:ins>"#), "{said}");
+    assert_eq!(times(&said, "<w:delText"), 1);
+    // A note's stretch is marked where it starts and ends, between runs, and the note named after.
+    let at = |piece: &str| said.find(piece).unwrap_or_else(|| panic!("{piece} in {said}"));
+    assert!(at(r#"<w:commentRangeStart w:id="0"/>"#) < at("The price is "));
+    assert!(at("high ") < at(r#"<w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r>"#));
+    assert!(at(r#"<w:commentRangeEnd w:id="0"/>"#) < at("fair"));
+    assert!(at("fair") < at(r#"<w:commentRangeStart w:id="1"/>"#));
+    assert!(
+        at("Next block.")
+            < at(r#"<w:commentRangeEnd w:id="1"/><w:r><w:commentReference w:id="1"/></w:r></w:p>"#)
+    );
+    // The notes are in a part of their own, named in the file's list and linked from the document.
+    let parts = parts(&prose);
+    let notes = &parts["word/comments.xml"];
+    assert!(notes.contains(r#"<w:comment w:id="0" w:author="Ben"><w:p><w:r><w:t xml:space="preserve">Why &lt;high&gt;?</w:t></w:r></w:p><w:p><w:r><w:t xml:space="preserve">Say.</w:t></w:r></w:p></w:comment>"#), "{notes}");
+    assert!(notes.contains(r#"<w:comment w:id="1" w:author="">"#) && notes.ends_with("</w:comments>"));
+    assert!(parts["[Content_Types].xml"].contains(r#"PartName="/word/comments.xml""#));
+    assert!(
+        parts["word/_rels/document.xml.rels"].contains(r#"relationships/comments" Target="comments.xml""#)
+    );
+    // To look at the file in a word processor: `ED_DOCX_OUT=/tmp/review.docx cargo test -p ed-docx`.
+    if let Ok(path) = std::env::var("ED_DOCX_OUT") {
+        let whole = export(&prose, &Sources { image: &picture, plain: &[], family: None, review: true });
+        std::fs::write(path, whole).unwrap();
+    }
+    // Not under review — the file to sign — the text reads as it reads now, without notes.
+    let file = export(&prose, &Sources { image: &picture, plain: &[], family: None, review: false });
+    let files = unpack(&file);
+    assert!(!files.iter().any(|(name, _)| name == "word/comments.xml"));
+    let document =
+        String::from_utf8_lossy(&files.iter().find(|(name, _)| name == "word/document.xml").unwrap().1)
+            .into_owned();
+    for absent in ["w:ins", "w:del", "comment", "delText"] {
+        assert!(!document.contains(absent), "{absent}");
+    }
+    assert!(document.contains(">high </w:t>") && document.contains(">fair</w:t>"));
+    // A document without notes has no part for them.
+    assert!(!self::parts(&self::prose(vec![Piece::Text(plain("x"))])).contains_key("word/comments.xml"));
 }

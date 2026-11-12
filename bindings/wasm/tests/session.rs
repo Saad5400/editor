@@ -1882,3 +1882,57 @@ fn comments_are_written_about_text_answered_changed_and_taken_away() {
     assert_eq!(send(&mut suggester, add("mine", "S")).results, [Ok(2)]);
     assert_eq!(ask(&suggester, comment::COMMENTS, &[]).unwrap().len(), 5);
 }
+
+#[test]
+fn prose_says_what_suggestions_did_and_where_comments_stand() {
+    use ed_api::inline::{Change, Piece};
+    use ed_product_clm::comment;
+    let mut session = open(7);
+    send(
+        &mut session,
+        Request::default().typed("The price is high").run(editing::SPLIT_BLOCK, &[]).typed("Second"),
+    );
+    // A comment about "price", then a suggestion that takes "high" out and writes "fair".
+    let mut pick = Request::default().press(DOC_START, false);
+    for step in 0..9 {
+        pick = pick.press(RIGHT, step >= 4);
+    }
+    send(&mut session, pick);
+    send(
+        &mut session,
+        Request::default()
+            .run(comment::ADD_COMMENT, &[("text", Arg::Str("Which?")), ("who", Arg::Str("Ben"))]),
+    );
+    send(&mut session, suggesting(true, "Ann"));
+    let mut erase = Request::default().press(DOC_START, false).press(LINE_END, false);
+    for _ in 0..4 {
+        erase = erase.run(editing::DELETE_BACKWARD, &[]);
+    }
+    send(&mut session, erase.typed("fair"));
+    let registry = session.view().editor().registry();
+    let prose = registry.prose(session.view().editor().view(), session.view().pages().geometry());
+    let Piece::Text(first) = &prose.body[0] else { panic!() };
+    let told: Vec<(&str, Option<(Change, &str)>)> = first
+        .text
+        .iter()
+        .map(|stretch| (&*stretch.text, stretch.change.as_ref().map(|(change, who)| (*change, &**who))))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            ("The ", None),
+            ("price", None),
+            (" is ", None),
+            ("fair", Some((Change::Written, "Ann"))),
+            ("high", Some((Change::TakenOut, "Ann")))
+        ]
+    );
+    // The note starts before "price" and ends after it.
+    let marks: Vec<(usize, usize, bool)> =
+        first.marks.iter().map(|mark| (mark.before, mark.note, mark.end)).collect();
+    assert_eq!(marks, [(1, 0, false), (2, 0, true)]);
+    assert_eq!(prose.notes.len(), 1);
+    assert_eq!((&*prose.notes[0].who, &*prose.notes[0].text), ("Ben", "Which?"));
+    let Piece::Text(second) = &prose.body[1] else { panic!() };
+    assert!(second.marks.is_empty() && second.text.iter().all(|stretch| stretch.change.is_none()));
+}

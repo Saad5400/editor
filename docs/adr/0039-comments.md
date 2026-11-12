@@ -29,4 +29,4 @@ Status: accepted, 2026-11-12. Source: the old editor's comments (`CommentMark`, 
 - A thread marked settled and kept to be read; the time a comment was written (the application
   knows when it was told of the change).
 - The list beside the pages and the box to write in: the application draws them.
-- Comments in the Word file and the PDF.
+- Comments in the PDF (the Word file has them: ADR 0035, decision 8).

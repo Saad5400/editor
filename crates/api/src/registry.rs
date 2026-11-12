@@ -320,6 +320,18 @@ impl Registrar<'_> {
         self.build.said.overs.push(Arc::new(over));
     }
 
+    /// The notes written about stretches of text — comments — for whoever reads the document as
+    /// prose: each from one place to another, who wrote it, its words.
+    pub fn notes<F>(&mut self, notes: F)
+    where
+        F: Fn(&ed_model::Document) -> Vec<(ed_model::Anchor, ed_model::Anchor, Arc<str>, Arc<str>)>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.build.said.notes.push(Arc::new(notes));
+    }
+
     /// Where text with some properties leads, for whoever reads the document as prose.
     pub fn leads<F>(&mut self, link: F)
     where

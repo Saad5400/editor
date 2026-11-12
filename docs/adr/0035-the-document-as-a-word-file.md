@@ -28,6 +28,12 @@ Status: accepted, 2026-11-12. Source: the old editor handed a contract over as a
    text with its properties leads (`Registrar::leads`). A title is written as one of Word's own
    titles of that level — in Word's outline and navigation — still in its own look; text that leads
    somewhere is a link Word follows.
+8. What is under review goes over as Word shows it. Prose says, for each stretch, what an open
+   suggestion did to it and who suggested it, and where the notes about the text start and end
+   (a plugin says its notes with `Registrar::notes`; the comment plugin does). The Word file writes
+   what was suggested as tracked changes — its reader accepts or rejects them there — and the
+   notes as comments, each line of a note a paragraph, answers as comments on the same words. The
+   file asked for as `clean`, the one that is signed, reads as the text reads now, without notes.
 6. A row has a cell for every column — a place no cell stands at is an empty one — and a table
    left with no rows or no columns is not written: Word refuses a file that says otherwise.
 5. The server hands the application the file where it hands it the PDF (ADR 0029):
@@ -39,14 +45,16 @@ Status: accepted, 2026-11-12. Source: the old editor handed a contract over as a
 | Decision | Enforcing artifact |
 | --- | --- |
 | 1, 2, 7 | `the_document_is_read_as_prose_for_a_file_of_text` in `products/clm/tests/pages.rs` |
-| 3, 4, 6, 7 | `crates/docx/tests/file.rs` (11 tests: the zip read back, each part's words) |
+| 3, 4, 6, 7, 8 | `crates/docx/tests/file.rs` (12 tests: the zip read back, each part's words) |
+| 8 | `prose_says_what_suggestions_did_and_where_comments_stand` in `bindings/wasm/tests/session.rs`; read back once by LibreOffice: a tracked insertion, a tracked deletion, two annotations with their authors |
 | 3, 4 | `cargo xtask docx-test`: the contract example's file read with Python's zip and XML readers, then opened and printed by LibreOffice |
 | 5 | `a_contract_is_made_into_a_word_file` in `products/clm/server/tests/print.rs`; two checks in `cargo xtask sync-test` |
 
 ## Not built yet
 
 - Lists as Word's own numbering (their numbers are written out as text).
-- Suggestions as Word's tracked changes, comments.
+- A suggestion's changes of look, settings and joined blocks as tracked changes (what it wrote and
+  would take out are); answers shown under the comment they answer; when each was made.
 - WebP pictures (left out), a rule's exact place in its line, the room above and below a table.
 - Opened in Word itself: checked here with LibreOffice only.
 - Reading a Word file in (import).

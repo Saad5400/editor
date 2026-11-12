@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use ed_base::Au;
-use ed_inline::{Base, BlockStyle, End, Grid, Passage, Piece, Prose, Stretch, TextStyle};
+use ed_inline::{
+    Base, BlockStyle, Change, End, Grid, Note, NoteMark, Passage, Piece, Prose, Stretch, TextStyle,
+};
 use ed_layout::{Geometry, Labels, Model};
 use ed_model::{Body, Document, KindId, Node};
 
@@ -20,6 +22,11 @@ pub type GridFn =
 /// each from one place to another, in a colour. No part of the document.
 pub type OverFn =
     dyn Fn(&Document) -> Vec<(ed_model::Anchor, ed_model::Anchor, ed_display::Color)> + Send + Sync;
+
+/// Says what notes are written about stretches of a document's text: each from one place to another,
+/// who wrote it, and its words.
+pub type NotesFn =
+    dyn Fn(&Document) -> Vec<(ed_model::Anchor, ed_model::Anchor, Arc<str>, Arc<str>)> + Send + Sync;
 
 /// Says whether a node is a title, and of what level counted from one.
 pub type TitleFn = dyn Fn(&Node) -> Option<u8> + Send + Sync;
@@ -45,7 +52,7 @@ pub enum Stands {
     /// The blocks inside a node of the document.
     Blocks(Arc<Node>),
     /// One block of text that is no node.
-    Line(Passage),
+    Line(Box<Passage>),
 }
 
 /// What the plugins said about prose.
@@ -56,6 +63,7 @@ pub(crate) struct Said {
     pub(crate) grids: BTreeMap<KindId, Arc<GridFn>>,
     pub(crate) titles: Vec<Arc<TitleFn>>,
     pub(crate) overs: Vec<Arc<OverFn>>,
+    pub(crate) notes: Vec<Arc<NotesFn>>,
     pub(crate) links: Vec<Arc<LinkFn>>,
     pub(crate) ends: Vec<Arc<EndsFn>>,
 }
@@ -65,10 +73,59 @@ pub fn starts_at_right(text: &str) -> bool {
     text.chars().find_map(ed_inline::strong).unwrap_or(false)
 }
 
+/// Where one block's text is cut besides where its look changes.
+#[derive(Default)]
+struct Cuts {
+    /// What open suggestions did: from an offset to another, what, and who suggested it.
+    changes: Vec<(u64, u64, Change, Arc<str>)>,
+    /// Where notes' stretches start and end: the offset, whether it is an end, which note.
+    marks: Vec<(u64, bool, usize)>,
+}
+
 struct Walk<'a> {
     registry: &'a Registry,
     labels: Labels,
     rtl: bool,
+    cuts: BTreeMap<ed_model::NodeId, Cuts>,
+}
+
+/// What the open suggestions and the notes of a document do to its blocks of text, and the notes.
+fn review(registry: &Registry, doc: &Document) -> (BTreeMap<ed_model::NodeId, Cuts>, Vec<Note>) {
+    use ed_model::{Anchor, Proposed, Side, Status};
+    let mut cuts: BTreeMap<ed_model::NodeId, Cuts> = BTreeMap::new();
+    for (_, suggestion) in doc.suggestions().filter(|(_, found)| found.status == Status::Open) {
+        let who: Arc<str> = match &suggestion.data {
+            Some(ed_model::AttrValue::Str(who)) => Arc::clone(who),
+            _ => Arc::from(""),
+        };
+        let mut cover = |elems: &ed_base::IdRangeSet, change: Change| {
+            for range in elems.iter() {
+                for (piece, _) in doc.char_props(range) {
+                    let first = ed_base::ElemId::new(piece.actor, piece.start).ok();
+                    let at = first.and_then(|first| doc.anchor_offset(&Anchor::Elem(first, Side::Before)));
+                    if let Some(at) = at.filter(|at| at.on_live_text) {
+                        let to = at.offset.saturating_add(piece.len());
+                        let block = cuts.entry(at.container).or_default();
+                        block.changes.push((at.offset, to, change, Arc::clone(&who)));
+                    }
+                }
+            }
+        };
+        cover(&suggestion.inserted(), Change::Written);
+        for proposed in &suggestion.proposed {
+            if let Proposed::Delete(elems) = proposed {
+                cover(elems, Change::TakenOut);
+            }
+        }
+    }
+    let mut notes = Vec::new();
+    for (start, end, who, text) in registry.said().notes.iter().flat_map(|notes| notes(doc)) {
+        let (Some(from), Some(to)) = (doc.anchor_offset(&start), doc.anchor_offset(&end)) else { continue };
+        cuts.entry(from.container).or_default().marks.push((from.offset, false, notes.len()));
+        cuts.entry(to.container).or_default().marks.push((to.offset, true, notes.len()));
+        notes.push(Note { who, text });
+    }
+    (cuts, notes)
 }
 
 impl Walk<'_> {
@@ -77,20 +134,71 @@ impl Walk<'_> {
         let block = styles.block(node, *block);
         let start = styles.node_text(node, text);
         let mut found: Vec<Stretch> = Vec::new();
+        let mut marks: Vec<NoteMark> = Vec::new();
         let mut whole = String::new();
+        let uncut = Cuts::default();
+        let cuts = self.cuts.get(&node.id()).unwrap_or(&uncut);
+        // Where the text is cut whatever its look: where a suggestion's stretch or a note's starts or
+        // ends. Counted in UTF-16 units from the block's start.
+        let mut edges: Vec<u64> = cuts.changes.iter().flat_map(|(from, to, ..)| [*from, *to]).collect();
+        edges.extend(cuts.marks.iter().map(|(at, ..)| *at));
+        edges.sort_unstable();
+        edges.dedup();
+        let marks_at = |at: u64, before: usize, marks: &mut Vec<NoteMark>| {
+            // Ends before starts: a note that ends where another starts does not lie over it.
+            for wanted in [true, false] {
+                let here = cuts.marks.iter().filter(|(place, end, _)| *place == at && *end == wanted);
+                marks.extend(here.map(|(_, end, note)| NoteMark { before, note: *note, end: *end }));
+            }
+        };
+        let mut at = 0_u64;
         if let Body::Inline(runs) = node.body() {
             for run in runs.iter().filter(|run| run.is_live() && !run.text().is_empty()) {
                 let look = styles.text(run.props(), &start);
                 let link = self.registry.said().links.iter().find_map(|link| link(run.props()));
                 whole.push_str(run.text());
-                match found.last_mut() {
-                    Some(last) if last.look == look && last.link == link => {
-                        last.text = Arc::from(format!("{}{}", last.text, run.text()));
+                // The run in pieces, cut at every edge that falls inside it.
+                let mut piece = String::new();
+                let mut from = at;
+                let flush = |piece: &mut String, from: u64, found: &mut Vec<Stretch>| {
+                    if piece.is_empty() {
+                        return;
                     }
-                    _ => found.push(Stretch { text: Arc::from(run.text()), look, link }),
+                    let change = cuts.changes.iter().find(|(start, end, ..)| *start <= from && from < *end);
+                    let change = change.map(|(_, _, change, who)| (*change, Arc::clone(who)));
+                    let joins = |last: &Stretch| {
+                        last.look == look
+                            && last.link == link
+                            && last.change == change
+                            && !edges.contains(&from)
+                    };
+                    match found.last_mut() {
+                        Some(last) if joins(last) => last.text = Arc::from(format!("{}{piece}", last.text)),
+                        _ => found.push(Stretch {
+                            text: Arc::from(piece.as_str()),
+                            look: look.clone(),
+                            link: link.clone(),
+                            change,
+                        }),
+                    }
+                    piece.clear();
+                };
+                for c in run.text().chars() {
+                    if edges.contains(&at) && at != from {
+                        flush(&mut piece, from, &mut found);
+                        from = at;
+                    }
+                    if piece.is_empty() {
+                        marks_at(at, found.len(), &mut marks);
+                    }
+                    piece.push(c);
+                    at = at.saturating_add(u64::try_from(c.len_utf16()).unwrap_or(1));
                 }
+                flush(&mut piece, from, &mut found);
             }
         }
+        // What starts or ends after the last character.
+        marks_at(at, found.len(), &mut marks);
         let rtl = match block.base {
             Base::Rtl => true,
             Base::Ltr => false,
@@ -98,7 +206,7 @@ impl Walk<'_> {
         };
         let label = self.labels.get(&node.id()).cloned();
         let title = self.registry.said().titles.iter().find_map(|title| title(node));
-        Passage { block, rtl, room, look: start, label, title, text: found }
+        Passage { block, rtl, room, look: start, label, title, marks, text: found }
     }
 
     fn children(&self, node: &Node, room: Au) -> Vec<Piece> {
@@ -194,7 +302,8 @@ impl Registry {
     /// `otherwise`.
     pub fn prose(&self, doc: &Document, otherwise: Geometry) -> Prose {
         let sheet = self.layouts().geometry(doc, otherwise);
-        let walk = Walk { registry: self, labels: self.layouts().labels(doc), rtl: sheet.rtl };
+        let (cuts, notes) = review(self, doc);
+        let walk = Walk { registry: self, labels: self.layouts().labels(doc), rtl: sheet.rtl, cuts };
         let room = sheet.body().inline;
         let mut body = Vec::new();
         walk.node(doc.root(), room, &mut body);
@@ -202,7 +311,7 @@ impl Registry {
         for ended in self.said().ends.iter().flat_map(|ends| ends(doc, &sheet)) {
             let pieces = match ended.what {
                 Stands::Blocks(node) => walk.children(&node, room),
-                Stands::Line(passage) => vec![Piece::Text(passage)],
+                Stands::Line(passage) => vec![Piece::Text(*passage)],
             };
             let end = if ended.head { &mut head } else { &mut foot };
             match end {
@@ -210,6 +319,6 @@ impl Registry {
                 None => *end = Some(End { edge: ended.edge, pieces }),
             }
         }
-        Prose { sheet, body, head, foot }
+        Prose { sheet, body, notes, head, foot }
     }
 }
