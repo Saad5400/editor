@@ -65,8 +65,6 @@ impl PageNumbers {
 
 /// The room between the sides of a box and the text in it.
 const BOX_PAD: Au = Au(4 * 64);
-/// What ends a text cut short.
-const CUT: char = '\u{2026}';
 
 impl Looks<'_> {
     fn style(&mut self, look: &TextStyle, drawn: Option<&Drawn>) -> Arc<Style> {
@@ -106,7 +104,11 @@ impl Looks<'_> {
                 let pad = BOX_PAD.times(2);
                 let (line, across) = self.fitted(text, &inner, room.minus(pad));
                 // A box without text is as tall as it says: a bar of colour may be thinner than a line.
-                let tall = line.rows.first().filter(|_| !text.is_empty()).map_or(Au::ZERO, |row| row.height);
+                let tall = line
+                    .rows
+                    .last()
+                    .filter(|_| !text.is_empty())
+                    .map_or(Au::ZERO, |row| row.top.plus(row.height));
                 let width = asked.max(across.plus(pad)).min(room);
                 Some(Drawn {
                     what: What::Boxed { text: Arc::new(line), fill: *fill },
@@ -118,33 +120,28 @@ impl Looks<'_> {
         }
     }
 
-    /// `text` as one line no wider than `room`, cut short if it must be, and how wide it came out.
+    /// `text` set no wider than `room`: one line where it fits, as many as it needs where it does
+    /// not — nothing of what a box holds is left unread — and how wide its widest line came out.
     fn fitted(&self, text: &str, look: &TextStyle, room: Au) -> (Para, Au) {
-        let set = |text: &str| {
-            let line = one_line(text, look, Base::Auto, self.fonts);
-            let across = line.rows.first().map_or(Au::ZERO, |row| row.line.width);
-            (line, across)
+        let across = |set: &Para| set.rows.iter().map(|row| row.line.width).max().unwrap_or(Au::ZERO);
+        let line = one_line(text, look, Base::Auto, self.fonts);
+        let wide = across(&line);
+        if wide <= room {
+            return (line, wide);
+        }
+        let mut looks = Looks {
+            widest: room,
+            fonts: self.fonts,
+            reading: false,
+            made: Vec::new(),
+            spans: Vec::new(),
+            paints: Vec::new(),
         };
-        let whole = set(text);
-        if whole.1 <= room {
-            return whole;
-        }
-        // The most characters that fit with the sign of a cut after them.
-        let ends: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
-        let (mut fits, mut over) = (0usize, ends.len());
-        let mut best = set("");
-        while fits.saturating_add(1) < over {
-            let middle = fits.midpoint(over);
-            let mut cut = text.get(..ends.get(middle).copied().unwrap_or(0)).unwrap_or("").to_owned();
-            cut.push(CUT);
-            let tried = set(&cut);
-            if tried.1 <= room {
-                (fits, best) = (middle, tried);
-            } else {
-                over = middle;
-            }
-        }
-        best
+        looks.push(look, text.len());
+        let block = BlockStyle { base: Base::Auto, ..BlockStyle::default() };
+        let broken = Para::build(text, &looks.spans, looks.paints, &block, room, sane(look.size));
+        let wide = across(&broken).min(room);
+        (broken, wide)
     }
 
     /// The text up to byte `end` has this look.

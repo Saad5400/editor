@@ -575,7 +575,7 @@ impl Drawn {
         let under = match &self.what {
             What::Picture(_) => Au::ZERO,
             What::Boxed { text, .. } => {
-                text.rows.first().map_or(Au::ZERO, |row| row.height.minus(row.baseline))
+                text.rows.last().map_or(Au::ZERO, |row| row.height.minus(row.baseline))
             }
         };
         baseline.plus(under).minus(self.height)
@@ -588,13 +588,22 @@ impl Drawn {
             What::Picture(src) => list.push(Item::Image { src: Arc::clone(src), rect }),
             What::Boxed { text, fill } => {
                 list.push(Item::Fill { rect, color: *fill });
-                if let Some(row) = text.rows.first() {
-                    let left = half(self.width.minus(row.line.width).0);
-                    let down = half(self.height.minus(row.height).0);
+                // One line stands in the middle of its box; several stand in the middle together,
+                // each at the side its text starts from.
+                let all = text.rows.last().map_or(Au::ZERO, |row| row.top.plus(row.height));
+                let down = Au(half(self.height.minus(all).0));
+                let widest = text.rows.iter().map(|row| row.line.width).max().unwrap_or(Au::ZERO);
+                let edge = text.rows.iter().map(|row| row.x.plus(row.line.width)).max().unwrap_or(Au::ZERO);
+                for row in &text.rows {
+                    let left = if text.rows.len() == 1 {
+                        half(self.width.minus(row.line.width).0)
+                    } else {
+                        half(self.width.minus(widest).0).saturating_add(row.x.minus(edge.minus(widest)).0)
+                    };
                     text.paint_row(
                         row,
                         Au(x.0.saturating_add(left)),
-                        rect.y.plus(Au(down)).plus(row.baseline),
+                        rect.y.plus(down).plus(row.top).plus(row.baseline),
                         list,
                     );
                 }

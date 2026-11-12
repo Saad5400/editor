@@ -4268,32 +4268,35 @@ fn a_field_is_a_box_in_its_line_that_shows_its_name_until_it_is_filled() {
 }
 
 #[test]
-fn a_field_too_long_for_its_line_is_cut_short_and_a_signature_is_a_picture() {
+fn a_field_too_long_for_its_line_goes_on_over_lines_in_its_box_and_a_signature_is_a_picture() {
     let mut world = World::new(sheet(260, 2000));
     world.write(&["a", "b"]);
     world.field(0, 1, "long", "Name", "text");
     world.field(1, 1, "sign", "Signature", "signature");
     let geometry = world.pages.geometry();
+    world.fill("long", "one line");
+    let one = boxes(&paint(&world.settle()[0], &geometry))[0].1;
     world.fill("long", &LATIN.repeat(2));
     let pages = world.settle();
     let list = paint(&pages[0], &geometry);
-    // Its text ends with the sign of a cut and fits in a line with its padding.
+    // Nothing of it is cut: every word is on the page, on as many lines as it needs, in a box no
+    // wider than a line and as tall as its lines.
     let shown = boxes(&list);
-    let cut: Vec<_> = lettered(&list).into_iter().filter(|run| run.3.ends_with('\u{2026}')).collect();
-    assert_eq!(cut.len(), 1);
-    let kept = cut[0].3.trim_end_matches('\u{2026}');
-    assert!(LATIN.starts_with(kept) && kept.len() > 20, "{kept}");
-    let across = |text: &str| {
-        let mut other = World::new(sheet(2600, 2000));
-        other.write(&[text]);
-        let geometry = other.pages.geometry();
-        pieces(&other.settle()[0], &geometry)[0].text.para.rows[0].line.width
-    };
-    assert!(across(&cut[0].3) <= pt(232));
-    assert_eq!(shown[0].1.width, across(&cut[0].3).plus(pt(8)));
-    // One more letter would not have fitted.
-    let more = format!("{}\u{2026}", &LATIN[..=kept.len()]);
-    assert!(across(&more) > pt(232));
+    let read: String = lettered(&list).into_iter().map(|run| run.3).collect::<Vec<_>>().concat();
+    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().concat();
+    assert!(words(&read).contains(&words(&LATIN.repeat(2))), "{read}");
+    assert!(!read.contains('\u{2026}'));
+    let long = shown[0].1;
+    assert!(long.width <= pt(240) && long.width > pt(200), "{long:?}");
+    assert!(long.height >= one.height.times(3), "{long:?} {one:?}");
+    // Its lines stand inside it, one under another.
+    let inside: Vec<_> = lettered(&list)
+        .into_iter()
+        .filter(|run| run.0 >= long.x && run.1 > long.y && run.1 < long.y.plus(long.height))
+        .collect();
+    let mut tops: Vec<Au> = inside.iter().map(|run| run.1).collect();
+    tops.dedup();
+    assert!(tops.len() >= 3 && tops.windows(2).all(|pair| pair[0] < pair[1]), "{tops:?}");
     assert_eq!(pieces(&pages[0], &geometry)[0].text.para.rows.len(), 2, "on a line of its own");
     // A box asked wider than its line is as wide as the line.
     let wide = Args::new().with("id", word("long")).with("value", word("x"));
