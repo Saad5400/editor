@@ -1,0 +1,60 @@
+<?php
+
+// Try the pass signer and the server client against a running editor server:
+//   php check.php <application's address> <secret file>
+// With the three classes loaded (by the application's autoloader, or required before this file).
+
+namespace App\Services\Editor;
+
+[$address, $secretFile] = [$argv[1] ?? '', $argv[2] ?? ''];
+$secret = $secretFile === '-' ? (string) getenv('EDITOR_SECRET') : (string) file_get_contents($secretFile);
+$server = new EditorServer($address, new EditorPass($secret));
+$doc = 'check-'.bin2hex(random_bytes(4));
+$passed = 0;
+$check = function (string $what, bool $ok, mixed $got = null) use (&$passed): void {
+    if (! $ok) {
+        fwrite(STDERR, "FAILED: {$what}: ".json_encode($got, JSON_UNESCAPED_UNICODE)."\n");
+        exit(1);
+    }
+    $passed++;
+};
+
+$blocks = $server->ask($doc, 'blocks');
+$check('a new document has one empty block', count($blocks) === 1 && $blocks[0]['text'] === '', $blocks);
+$check('a block is added from this side', $server->run($doc, 'add-block', ['text' => 'من جهة التطبيق', 'ref' => 'opening']));
+$read = $server->ask($doc, 'blocks', ['ref' => 'opening']);
+$check('and read back by its name', ($read[0]['text'] ?? null) === 'من جهة التطبيق', $read);
+$check('nothing waits to be filled', $server->waitingFields($doc) === []);
+try {
+    $server->run($doc, 'add-block', ['text' => 'no'], 'reader');
+    $check('a reader writes nothing', false);
+} catch (EditorServerException $refused) {
+    $check('a reader writes nothing', $refused->getCode() === 422, $refused->getCode());
+}
+try {
+    (new EditorServer($address, new EditorPass(str_repeat('x', 32))))->ask($doc, 'blocks');
+    $check('another secret opens nothing', false);
+} catch (EditorServerException $refused) {
+    $check('another secret opens nothing', $refused->getCode() === 401, $refused->getCode());
+}
+$about = $server->about($doc);
+$check('the document says how it stands', ($about['stored'] ?? false) === true && $about['seq'] >= 1, $about);
+$saved = $server->saveVersion($doc, 'first');
+$check('a version is saved and listed', ($saved['name'] ?? null) === 'first' && count($server->versions($doc)) === 1, $saved);
+$server->run($doc, 'add-block', ['after' => 'opening', 'text' => 'later']);
+$server->restore($doc, $saved['seq']);
+$check('and the document goes back to it', count($server->ask($doc, 'blocks')) === 2, $server->ask($doc, 'blocks'));
+$copy = $doc.'-copy';
+$server->copy($doc, $copy);
+$check('a document is made out of another', ($server->ask($copy, 'blocks', ['ref' => 'opening'])[0]['text'] ?? '') === 'من جهة التطبيق');
+$word = $server->word($doc);
+$check('the document is handed over as a Word file', str_starts_with($word, 'PK'), substr($word, 0, 8));
+try {
+    $pdf = $server->pdf($doc, clean: true);
+    $check('and as a PDF file', str_starts_with($pdf, '%PDF-'), substr($pdf, 0, 8));
+} catch (EditorServerException $none) {
+    $check('a server without fonts says it makes no files', $none->getCode() === 404, $none->getCode());
+}
+$check('the copy is taken away', $server->remove($copy) === true && $server->remove($copy) === false);
+$server->remove($doc);
+echo "editor check: {$passed} checks passed against {$address}\n";

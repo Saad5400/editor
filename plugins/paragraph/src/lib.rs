@@ -41,7 +41,8 @@ pub const REF: &str = "ref";
 pub const SET_REF: &str = "set-ref";
 /// Make the text of the block named `ref` be `text`, writing anew only what differs.
 pub const WRITE_BLOCK: &str = "write-block";
-/// Put a paragraph after the block named `after`: with `text`, and known by the name `ref`, if said.
+/// Put a paragraph after the block named `after` — or, where none is named, last in the document:
+/// with `text`, and known by the name `ref`, if said.
 pub const ADD_BLOCK: &str = "add-block";
 /// Take the block named `ref` out of the document.
 pub const REMOVE_BLOCK: &str = "remove-block";
@@ -241,7 +242,22 @@ fn write_block(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
 /// name `ref` if one is said — a name no block has.
 fn add_block(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let bad = |name: &str| CommandError::BadArg(Arc::from(name));
-    let after = named(tx, args, "after")?;
+    // Where no block is named, the new one comes last in the document: what the application's own
+    // side writes with, which has no caret and, in a new document, no named block.
+    let after = match args.get("after") {
+        None | Some(AttrValue::Null) => {
+            let ed_api::model::Body::Blocks(children) = tx.doc().root().body() else {
+                return Ok(Applied::NotApplicable);
+            };
+            let shown = children.iter().map(ed_api::model::Child::node);
+            let last = shown.filter(|node| node.is_live() && !ed_api::is_hidden(node)).last();
+            match last {
+                Some(last) => last.id(),
+                None => return Ok(Applied::NotApplicable),
+            }
+        }
+        Some(_) => named(tx, args, "after")?,
+    };
     let text = match args.get("text") {
         None | Some(AttrValue::Null) => "",
         Some(AttrValue::Str(text)) if writable(text) => text,

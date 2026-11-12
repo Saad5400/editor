@@ -1,0 +1,157 @@
+<?php
+
+namespace App\Services\Editor;
+
+/**
+ * The application's own side of the editor's server: questions, commands and files over HTTP
+ * (docs/hosting.md, section 4, in the editor's repository). Every call is made in a seat, with a
+ * pass signed for it here.
+ */
+final class EditorServer
+{
+    public function __construct(
+        private readonly string $address,
+        private readonly EditorPass $pass,
+        private readonly string $who = 'backend',
+        private readonly int $timeoutSeconds = 30,
+    ) {}
+
+    /** What a plugin says about a document: `fields`, `blocks`, `clauses`, `suggestions`, `comments`, `images`, `cells`. */
+    public function ask(string $document, string $question, array $args = [], string $seat = 'reader'): array
+    {
+        $said = $this->json('POST', "/v1/docs/{$document}/ask", $seat, $document, [
+            'question' => $question,
+            'args' => (object) $args,
+        ]);
+
+        return $said['records'] ?? [];
+    }
+
+    /** One command in a seat; true if it changed the document. Refused commands throw. */
+    public function run(string $document, string $command, array $args = [], string $seat = 'owner'): bool
+    {
+        $said = $this->json('POST', "/v1/docs/{$document}/run", $seat, $document, [
+            'command' => $command,
+            'args' => (object) $args,
+        ]);
+
+        return (bool) ($said['changed'] ?? false);
+    }
+
+    /** The fields the document still waits for before it can be signed. */
+    public function waitingFields(string $document): array
+    {
+        return $this->ask($document, 'fields', ['waiting' => true]);
+    }
+
+    /** Fill a field in the name of the party it belongs to: nothing else can be touched from that seat. */
+    public function fillAsParty(string $document, string $party, string $field, string $value): bool
+    {
+        return $this->run($document, 'set-field', ['id' => $field, 'value' => $value], EditorPass::party($party));
+    }
+
+    /**
+     * The document as a PDF file. `$pictures` are the files the application keeps for it, by the
+     * address the document names each with; `$clean` leaves the colours of fields out: the file to
+     * sign and keep.
+     */
+    public function pdf(string $document, array $pictures = [], bool $clean = false, ?int $version = null): string
+    {
+        return $this->file('pdf', $document, $pictures, $clean, $version);
+    }
+
+    /** The document as a Word file; asked for as the PDF is. */
+    public function word(string $document, array $pictures = [], bool $clean = false, ?int $version = null): string
+    {
+        return $this->file('docx', $document, $pictures, $clean, $version);
+    }
+
+    /** A new document made out of another: a contract out of a template. */
+    public function copy(string $from, string $to): void
+    {
+        $this->json('PUT', "/v1/docs/{$to}", 'owner', $to, ['copy_of' => $from]);
+    }
+
+    /** Take a document away; false if there was none. */
+    public function remove(string $document): bool
+    {
+        return (bool) ($this->json('DELETE', "/v1/docs/{$document}", 'owner', $document)['removed'] ?? false);
+    }
+
+    /** How a document stands: whether it is stored, the number of its last change, who is in it. */
+    public function about(string $document): array
+    {
+        return $this->json('GET', "/v1/docs/{$document}", 'reader', $document);
+    }
+
+    /** The saved versions of a document, oldest first. */
+    public function versions(string $document): array
+    {
+        return $this->json('GET', "/v1/docs/{$document}/versions", 'reader', $document)['versions'] ?? [];
+    }
+
+    /** Save the document as it stands under a name; null if it reads as its last version does. */
+    public function saveVersion(string $document, ?string $name = null): ?array
+    {
+        $body = $name === null ? (object) [] : ['name' => $name];
+
+        return $this->json('POST', "/v1/docs/{$document}/versions", 'owner', $document, $body)['saved'] ?? null;
+    }
+
+    /** Make the document read as a saved version did. */
+    public function restore(string $document, int $version): void
+    {
+        $this->json('POST', "/v1/docs/{$document}/restore", 'owner', $document, ['seq' => $version]);
+    }
+
+    private function file(string $kind, string $document, array $pictures, bool $clean, ?int $version): string
+    {
+        $path = "/v1/docs/{$document}/{$kind}".($version === null ? '' : "?version={$version}");
+        $sent = $pictures === [] && ! $clean
+            ? null
+            : ['pictures' => (object) array_map('base64_encode', $pictures), 'clean' => $clean];
+
+        return $this->send($sent === null ? 'GET' : 'POST', $path, 'reader', $document, $sent);
+    }
+
+    private function json(string $method, string $path, string $seat, string $document, array|object|null $body = null): array
+    {
+        $said = json_decode($this->send($method, $path, $seat, $document, $body), true);
+
+        return is_array($said) ? $said : [];
+    }
+
+    private function send(string $method, string $path, string $seat, string $document, array|object|null $body): string
+    {
+        $headers = ['Authorization: Bearer '.$this->pass->for($document, $this->who, $seat, 60)];
+        $request = curl_init(rtrim($this->address, '/').$path);
+        curl_setopt_array($request, [
+            CURLOPT_CUSTOMREQUEST => $method,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT => $this->timeoutSeconds,
+        ]);
+
+        if ($body !== null) {
+            $headers[] = 'Content-Type: application/json';
+            curl_setopt($request, CURLOPT_POSTFIELDS, json_encode($body, JSON_UNESCAPED_UNICODE));
+        }
+
+        curl_setopt($request, CURLOPT_HTTPHEADER, $headers);
+        $answer = curl_exec($request);
+        $status = curl_getinfo($request, CURLINFO_RESPONSE_CODE);
+        $failure = curl_error($request);
+        curl_close($request);
+
+        if ($answer === false) {
+            throw new EditorServerException("The editor's server cannot be reached: {$failure}", 0);
+        }
+
+        if ($status >= 400) {
+            $reason = json_decode($answer, true)['error'] ?? $answer;
+
+            throw new EditorServerException(is_string($reason) ? $reason : 'refused', $status);
+        }
+
+        return $answer;
+    }
+}

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>المحرر كعنصر</title>
+        <style>
+            html,
+            body {
+                margin: 0;
+                height: 100%;
+            }
+            ed-editor {
+                height: 100%;
+            }
+        </style>
+    </head>
+    <body>
+        <!-- The editor as an element, with the test fonts: what `tools/web/test.py` opens. With
+             `?server=…&doc=…&pass=…` in the address the document is the server's. -->
+        <script type="module">
+            import './element.js';
+
+            const query = new URLSearchParams(location.search);
+            const editor = document.createElement('ed-editor');
+            for (const name of ['server', 'doc', 'pass', 'who']) {
+                if (query.get(name)) {
+                    editor.setAttribute(name, query.get(name));
+                }
+            }
+            editor.setAttribute(
+                'fonts',
+                JSON.stringify([
+                    { family: 'amiri', url: '../fixtures/fonts/Amiri-Regular.ttf' },
+                    { family: 'crimson', url: '../fixtures/fonts/CrimsonText-Regular.ttf' },
+                ]),
+            );
+            window.heard = [];
+            for (const name of ['ready', 'change', 'field', 'people', 'state', 'failed']) {
+                editor.addEventListener(name, (event) => window.heard.push(name));
+            }
+            document.body.append(editor);
+        </script>
+    </body>
+</html>

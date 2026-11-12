@@ -41,6 +41,16 @@ about the document, you ask the engine.
 </script>
 ```
 
+Or, without calling anything, as an element — what a page written in Vue, React or plain HTML
+puts in its markup (`shell/element.js`; its attributes, properties and events are written at the
+top of that file):
+
+```html
+<script type="module" src="./shell/element.js"></script>
+<ed-editor server="wss://editor.example.com" doc="contract-7" pass-url="/editor-pass/contract-7"
+           who="Ann" fonts='[{"family":"amiri","url":"/fonts/Amiri-Regular.ttf"}]'></ed-editor>
+```
+
 `host` must be an element that has a height and may scroll. `view` is the editor, `link` the
 connection to the server (nothing for a document of the page alone), `seat` what the server lets
 this user do.

@@ -6444,6 +6444,23 @@ fn the_application_rewrites_adds_and_removes_blocks_by_their_names() {
     assert_eq!(world.doc().parent_of(added), world.doc().parent_of(first));
     world.doc().check().unwrap();
     world.settle();
+    // With no block named, the new one comes last in the document — after a table too, and never
+    // inside what is not shown.
+    let count = world.texts().len();
+    world.run(paragraph::ADD_BLOCK, &Args::new().with("text", word("at the end")).with("ref", word("tail")));
+    assert_eq!(
+        (world.texts().len(), world.texts().last().map(String::as_str)),
+        (count + 1, Some("at the end"))
+    );
+    world.run(document::ADD_PAGE_HEAD, &Args::new().with("text", word("HEAD")));
+    world.caret(count, 0);
+    world.table(count, 1, 1);
+    world.run(paragraph::ADD_BLOCK, &Args::new().with("text", word("after the table")));
+    let texts = world.texts();
+    assert_eq!(texts.last().map(String::as_str), Some("after the table"), "{texts:?}");
+    let last = world.block(texts.len() - 1);
+    assert_eq!(world.doc().parent_of(last), Some(world.doc().root().id()));
+    world.doc().check().unwrap();
 }
 
 /// The texts of prose's pieces, tables in brackets, to see its shape at a glance.

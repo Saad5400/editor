@@ -57,8 +57,11 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 
 ## Server and application
 
-- Inside CLM itself: the Vue host, the PHP that signs passes and calls the server, the move run from
-  CLM. Nothing is built there; `docs/hosting.md` says how.
+- Inside CLM itself nothing is changed yet. `integrations/clm/` holds what goes there, ready to
+  copy: the PHP that signs passes and calls the server (tried with CLM's own PHP against a running
+  server), a Vue component over the editor's element (compiled, not run in a page), and the steps.
+  Left for CLM: who gets which seat, the panels beside the pages, the move of production's
+  contracts.
 - Rooms closed when nobody has been in them for long; limits on what one connection may send; more
   than one server process for one document; a store on a database.
 - A seat taken away while its holder is in the room; passes good once only; two secrets at a time.

@@ -68,6 +68,7 @@ curl -o trial.docx http://127.0.0.1:8091/v1/docs/trial/docx
 | know every command and question | [`docs/commands.md`](docs/commands.md) |
 | add a feature, or build an editor for something other than contracts | [`docs/plugins.md`](docs/plugins.md) |
 | work on the engine itself: build, test, the rules of the repository | [`docs/development.md`](docs/development.md) |
+| put it into CLM | [`integrations/clm/`](integrations/clm/README.md) |
 | know why something is the way it is | [`docs/adr/`](docs/adr/), one decision a file |
 | know what is missing | [`docs/remaining.md`](docs/remaining.md) |
 
@@ -81,7 +82,8 @@ plugins/    one crate a feature; each depends on the plugin API only
 products/   clm: the one place the set of plugins is named, with its server, its
             browser build and the import of the old editor's documents
 bindings/   the engine as the browser holds it (wasm) and as the server holds it (rooms)
-shell/      the browser side, plain JavaScript modules: no framework, no build step
+shell/      the browser side, plain JavaScript modules: no framework, no build step;
+            `element.js` is the editor as an `<ed-editor>` element for any framework
 tools/      the repository's own tasks (cargo xtask …) and the checks that run from outside
 docs/       decisions, status, guides
 ```

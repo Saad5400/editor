@@ -878,6 +878,24 @@ def main():
         finger.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
         narrow = small.evaluate('window.editor.zoom')
         check('two fingers show the pages larger and smaller', abs(wide - was * 2) < 0.01 and abs(narrow - was * 0.75) < 0.01 and small.evaluate('window.editor.engine.picked_text()') == '', (was, wide, narrow))
+        # The editor as an element of a page: it opens, says so, takes keys, tells of changes, and
+        # leaves nothing behind when it is taken off the page; put back, it opens again.
+        plain = browser.new_page(viewport={'width': 900, 'height': 700})
+        faults = []
+        plain.on('console', lambda m: faults.append(m.text) if m.type == 'error' else None)
+        plain.on('pageerror', lambda e: faults.append(str(e)))
+        plain.goto(url.replace('index.html', 'element.html'))
+        plain.wait_for_function("window.heard.includes('ready')")
+        element = "document.querySelector('ed-editor')"
+        plain.evaluate(f"{element}.view.focus()")
+        plain.keyboard.type('In an element.')
+        told = plain.evaluate(f"[{element}.view.ask('blocks').map((block) => block.text), window.heard.includes('change'), {element}.seat, {element}.link, {element}.querySelectorAll('canvas').length > 0]")
+        check('the editor as an element opens, takes keys and tells of changes', told == [['In an element.'], True, None, None, True], told)
+        gone = plain.evaluate(f"(() => {{ const editor = {element}; editor.remove(); return [editor.view, editor.childElementCount]; }})()")
+        plain.evaluate("(() => { window.heard = []; const editor = document.createElement('ed-editor'); editor.setAttribute('fonts', '[]'); editor.upload = async () => '/kept'; for (const name of ['ready', 'failed']) editor.addEventListener(name, () => window.heard.push(name)); document.body.append(editor); })()")
+        plain.wait_for_function("window.heard.length > 0")
+        again = plain.evaluate(f"[window.heard, typeof {element}.view.upload]")
+        check('taken off the page it leaves nothing; put on again it opens, with what was set on it', gone == [None, 0] and again == [['ready'], 'function'] and not faults, (gone, again, faults))
         browser.close()
     print(f'web-test: {checks} checks passed in a browser')
 
