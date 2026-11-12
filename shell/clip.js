@@ -401,6 +401,9 @@ export function said(blocks, under, args) {
             if (block.header > 0) {
                 args[`${here}header`] = Math.min(block.header, block.rows.length);
             }
+            if (block.whole) {
+                args[`${here}whole`] = true;
+            }
             block.rows.forEach((cells, row) =>
                 cells.forEach((cell, col) => {
                     said(cell.blocks, `${here}${row}.${col}.`, args);

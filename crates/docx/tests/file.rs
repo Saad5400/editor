@@ -670,7 +670,28 @@ fn grid(rows: Vec<GridRow>) -> Grid {
         header: 0,
         pad: Au::points(5),
         pad_down: Au::points(3),
+        whole: false,
     }
+}
+
+#[test]
+fn a_table_whose_rows_stay_whole_tells_word_not_to_break_them() {
+    let rows = || {
+        vec![
+            GridRow { height: None, cells: vec![cell(0, 3, 1, "a")] },
+            GridRow { height: Some(Au::points(40)), cells: vec![cell(0, 3, 1, "b")] },
+        ]
+    };
+    let said = body(&prose(vec![Piece::Grid(Grid { whole: true, header: 1, ..grid(rows()) })]));
+    let found: Vec<&str> = said.split("<w:tr>").skip(1).collect();
+    assert!(found[0].starts_with("<w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>"), "{}", found[0]);
+    assert!(
+        found[1].starts_with(r#"<w:trPr><w:cantSplit/><w:trHeight w:val="800" w:hRule="atLeast"/></w:trPr>"#),
+        "{}",
+        found[1]
+    );
+    let plain = body(&prose(vec![Piece::Grid(grid(rows()))]));
+    assert!(!plain.contains("cantSplit") && plain.split("<w:tr>").nth(1).unwrap().starts_with("<w:tc>"));
 }
 
 #[test]

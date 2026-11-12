@@ -108,6 +108,7 @@ struct Shape {
     widths: Vec<Option<i64>>,
     heights: Vec<Option<i64>>,
     header: Option<i64>,
+    whole: bool,
 }
 
 enum Block {
@@ -249,7 +250,13 @@ fn blocks(args: &Args, under: &str, depth: usize) -> Result<Vec<Block>, CommandE
             }
             let header = number(args, &format!("{under}header"), (1, table::MOST_HEADER.min(rows)), Some(0))?;
             let header = Some(header).filter(|header| *header > 0);
-            found.push(Block::Table(all, Shape { widths, heights, header }));
+            let name = format!("{under}whole");
+            let whole = match args.get(&name) {
+                None => false,
+                Some(AttrValue::Bool(whole)) => *whole,
+                Some(_) => return Err(CommandError::BadArg(Arc::from(name))),
+            };
+            found.push(Block::Table(all, Shape { widths, heights, header, whole }));
             continue;
         }
         let level = match kind.as_deref() {
@@ -355,6 +362,10 @@ fn widen(tx: &mut Tx<'_>, cells: &[NodeId], across: usize, shape: &Shape) -> Res
     if let (Some(rows), Some(cell)) = (shape.header, cells.first()) {
         tx.place_caret(*cell, 0)?;
         tx.run(table::SET_TABLE_HEADER, &Args::new().with("rows", AttrValue::Int(rows)))?;
+    }
+    if let (true, Some(cell)) = (shape.whole, cells.first()) {
+        tx.place_caret(*cell, 0)?;
+        tx.run(table::SET_ROWS_WHOLE, &Args::new().with("value", AttrValue::Bool(true)))?;
     }
     Ok(())
 }

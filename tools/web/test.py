@@ -1241,8 +1241,8 @@ def main():
             <w:p><w:r><w:t>before a break</w:t></w:r><w:r><w:br w:type="page"/></w:r></w:p>
             <w:p><w:r><w:rPr><w:caps/></w:rPr><w:t>shout</w:t></w:r></w:p>
             <w:tbl><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="3000"/></w:tblGrid>
-              <w:tr><w:trPr><w:trHeight w:val="600"/><w:tblHeader/></w:trPr><w:tc><w:tcPr><w:shd w:val="clear" w:fill="FFEE00"/></w:tcPr><w:p><w:r><w:t>h1</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:vAlign w:val="center"/></w:tcPr><w:p><w:r><w:t>h2</w:t></w:r></w:p></w:tc></w:tr>
-              <w:tr><w:tc><w:p><w:r><w:t>c1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>c2</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+              <w:tr><w:trPr><w:cantSplit/><w:trHeight w:val="600"/><w:tblHeader/></w:trPr><w:tc><w:tcPr><w:shd w:val="clear" w:fill="FFEE00"/></w:tcPr><w:p><w:r><w:t>h1</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:vAlign w:val="center"/></w:tcPr><w:p><w:r><w:t>h2</w:t></w:r></w:p></w:tc></w:tr>
+              <w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:p><w:r><w:t>c1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>c2</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
             <w:sectPr xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:headerReference w:type="default" r:id="rIdH"/><w:headerReference w:type="first" r:id="rIdF"/><w:footerReference w:type="default" r:id="rIdT"/><w:titlePg/></w:sectPr>
             </w:body></w:document>'''
         counted_page = '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>7</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>'
@@ -1286,7 +1286,7 @@ def main():
             view.send(new window.wire.Request().press(8, false).press(9, true));
             const copied = view.engine.picked_html();
             const cells = view.ask('cells');
-            return { ends, done, said, loud, broken, table: copied.slice(copied.indexOf('<table')), head: cells.filter((cell) => cell.head).length, tall: cells[0]?.['height-said'] ?? null, fill: cells[0]?.fill ?? null, stand: cells[1]?.stand ?? null, texts: view.ask('blocks').map((block) => block.text) };
+            return { ends, done, said, loud, broken, table: copied.slice(copied.indexOf('<table')), head: cells.filter((cell) => cell.head).length, whole: cells.filter((cell) => cell.whole).length, tall: cells[0]?.['height-said'] ?? null, fill: cells[0]?.fill ?? null, stand: cells[1]?.stand ?? null, texts: view.ask('blocks').map((block) => block.text) };
         }""", base64.b64encode(packed_styles.getvalue()).decode())
         first, second, third = (styled['said'] + [{}, {}, {}])[:3]
         expected_first = {'indent-start': 36 * 64, 'first-line': 18 * 64, 'space-after': 12 * 64, 'line-percent': 150, 'keep-next': True, 'tabs': '28800:e:d', 'text-size': 14 * 64}
@@ -1295,7 +1295,7 @@ def main():
         check('a Word file\'s paragraphs are set as its styles say', styled['done'] is True and styled['texts'][:3] == ['styled\tloud', 'usual', 'own'] and first.get('attrs') == expected_first and first.get('props', {}).get('bold') is True and second.get('attrs') == expected_second and third.get('attrs') == expected_third and styled['loud'].get('size') == 20 * 64 and styled['loud'].get('italic') is True and styled['loud'].get('bold') is True, styled)
         check('and what stands at the head and the foot of its pages, the first page\'s own too, with the numbers it counts', styled['ends'] == [['head', False, False, 'Page {page}\nsecond line'], ['head', True, False, 'First only'], ['foot', False, True, 'of {pages}']], styled['ends'])
         table_said = re.sub(r'</?span[^>]*>| dir="ltr"', '', styled.get('table', ''))
-        check('and its page breaks, its capitals, and what its tables say of their cells, columns and rows', styled['texts'][3:9] == ['before a break', 'SHOUT', 'h1', 'h2', 'c1', 'c2'] and styled['broken'].get('page-break-before') is True and table_said.startswith('<table><colgroup><col style="width:100pt"><col style="width:150pt"></colgroup><tr><td style="background-color:#ffee00;"><p>h1</p></td><td style="vertical-align:middle;"><p>h2</p></td></tr>') and styled.get('head') == 2 and styled.get('tall') == 30 * 64 and styled.get('fill') == 0xFFEE00FF and styled.get('stand') == 'middle', (styled['texts'], styled['broken'], table_said, styled.get('head'), styled.get('tall'), styled.get('fill'), styled.get('stand')))
+        check('and its page breaks, its capitals, and what its tables say of their cells, columns and rows', styled['texts'][3:9] == ['before a break', 'SHOUT', 'h1', 'h2', 'c1', 'c2'] and styled['broken'].get('page-break-before') is True and table_said.startswith('<table><colgroup><col style="width:100pt"><col style="width:150pt"></colgroup><tr><td style="background-color:#ffee00;"><p>h1</p></td><td style="vertical-align:middle;"><p>h2</p></td></tr>') and styled.get('head') == 2 and styled.get('whole') == 4 and styled.get('tall') == 30 * 64 and styled.get('fill') == 0xFFEE00FF and styled.get('stand') == 'middle', (styled['texts'], styled['broken'], table_said, styled.get('head'), styled.get('whole'), styled.get('tall'), styled.get('fill'), styled.get('stand')))
         # A saved version is shown on a page of its own, to be looked at and not written in, and how
         # it differs from another is shown there: two earlier versions compared.
         versions = page.evaluate("""async () => {

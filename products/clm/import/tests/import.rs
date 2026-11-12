@@ -209,6 +209,7 @@ fn tables_and_pictures_come_over() {
     // eleven pixels above and below what its cells hold.
     let room = |name: &str| attr(&doc, holder.id(), name);
     assert_eq!(room(table::PAD_DOWN), Some(AttrValue::Int(11 * 48)));
+    assert_eq!(room(table::ROWS_WHOLE), Some(AttrValue::Bool(true)), "and its rows stay whole");
     assert_eq!(
         (room(table::SPACE_BEFORE), room(table::SPACE_AFTER)),
         (Some(AttrValue::Int(0)), Some(AttrValue::Int(0)))

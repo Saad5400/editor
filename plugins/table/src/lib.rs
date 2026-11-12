@@ -72,6 +72,11 @@ pub const SPACE_BEFORE: &str = "table-space-before";
 pub const SPACE_AFTER: &str = "table-space-after";
 /// Say any of the three for the caret's table: `pad-down`, `before`, `after`; nothing takes one away.
 pub const SET_TABLE_ROOM: &str = "set-table-room";
+/// Whether a row of the table stays on one page: one that does not fit where it comes starts the
+/// next page, where another table's row would go on over the two.
+pub const ROWS_WHOLE: &str = "table-rows-whole";
+/// Say whether the rows of the caret's table stay whole: `value`, true or false.
+pub const SET_ROWS_WHOLE: &str = "set-rows-whole";
 /// None of them is more than this.
 const MOST_ROOM: i64 = 200 * 64;
 
@@ -88,6 +93,24 @@ pub(crate) fn pad_of(node: &Node) -> Au {
     length_of(node, PAD_DOWN).unwrap_or(layout::PAD_V)
 }
 
+/// Whether a table says its rows stay on one page.
+pub(crate) fn whole_of(node: &Node) -> bool {
+    matches!(node.attr(key(ROWS_WHOLE)), Some(AttrValue::Bool(true)))
+}
+
+fn set_whole(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let value = match args.get("value") {
+        None | Some(AttrValue::Null | AttrValue::Bool(false)) => None,
+        Some(AttrValue::Bool(true)) => Some(AttrValue::Bool(true)),
+        Some(_) => return Err(CommandError::BadArg(Arc::from("value"))),
+    };
+    let Some(at) = here(tx).filter(|at| whole_of(&at.table) != value.is_some()) else {
+        return Ok(Applied::NotApplicable);
+    };
+    tx.set_attr(at.table.id(), key(ROWS_WHOLE), value)?;
+    Ok(Applied::Yes)
+}
+
 /// The room a table says, and the command that says it.
 fn room(r: &mut Registrar<'_>, table: &Name) -> Result<(), RegisterError> {
     for name in [PAD_DOWN, SPACE_BEFORE, SPACE_AFTER] {
@@ -97,6 +120,12 @@ fn room(r: &mut Registrar<'_>, table: &Name) -> Result<(), RegisterError> {
             on: Scope::Only(vec![table.clone()]),
         })?;
     }
+    r.attr(AttrSpec {
+        name: Name::new(ROWS_WHOLE),
+        value: ValueType::Bool,
+        on: Scope::Only(vec![table.clone()]),
+    })?;
+    r.command(&Name::new(SET_ROWS_WHOLE), set_whole)?;
     r.command(&Name::new(SET_TABLE_ROOM), set_room)
 }
 
@@ -392,6 +421,7 @@ fn prose(
         header: header_of(node),
         pad: PAD,
         pad_down: pad_of(node),
+        whole: whole_of(node),
     })
 }
 
@@ -478,7 +508,8 @@ fn told(doc: &Document, _: &Args) -> Vec<Told> {
             said = said.with("width-said", AttrValue::Int(*width));
         }
         // What else a toolbar shows of the cell: the least its row is tall, the colour behind it,
-        // where what it holds stands, and whether its row is one of those at the table's head.
+        // where what it holds stands, whether its row is one of those at the table's head, and
+        // whether the table's rows stay on one page.
         for (told, attr) in [("height-said", HEIGHT), ("fill", FILL), ("stand", ALIGN)] {
             if let Some(value) = cell.attr(key(attr)).filter(|value| **value != AttrValue::Null) {
                 said = said.with(told, value.clone());
@@ -486,6 +517,9 @@ fn told(doc: &Document, _: &Args) -> Vec<Told> {
         }
         if at.row < header_of(&at.table) {
             said = said.with("head", AttrValue::Bool(true));
+        }
+        if whole_of(&at.table) {
+            said = said.with("whole", AttrValue::Bool(true));
         }
         found.push(Told { said, at: None, of: Some(cell.id()) });
     }

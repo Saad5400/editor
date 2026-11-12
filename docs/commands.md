@@ -21,4 +21,4 @@ This page is written by `cargo run -q -p ed-product-clm --example commands`.
 | `quote` | `toggle-quote` |  |
 | `rule` | `insert-rule` |  |
 | `suggest` | `accept-suggestion`, `reject-suggestion` | `suggestions` |
-| `table` | `add-column`, `add-row`, `delete-column`, `delete-row`, `delete-table`, `duplicate-column`, `duplicate-row`, `insert-table`, `merge-cells`, `move-column`, `move-row`, `pick-column`, `pick-row`, `pick-table`, `set-cell-align`, `set-cell-fill`, `set-column-width`, `set-row-height`, `set-table-header`, `set-table-lines`, `set-table-room`, `split-cell` | `cells` |
+| `table` | `add-column`, `add-row`, `delete-column`, `delete-row`, `delete-table`, `duplicate-column`, `duplicate-row`, `insert-table`, `merge-cells`, `move-column`, `move-row`, `pick-column`, `pick-row`, `pick-table`, `set-cell-align`, `set-cell-fill`, `set-column-width`, `set-row-height`, `set-rows-whole`, `set-table-header`, `set-table-lines`, `set-table-room`, `split-cell` | `cells` |

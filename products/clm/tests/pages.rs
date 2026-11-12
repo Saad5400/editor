@@ -7478,6 +7478,76 @@ fn a_field_of_choices_is_filled_only_with_what_may_be_chosen() {
 }
 
 #[test]
+fn a_table_that_says_so_keeps_each_row_on_one_page() {
+    // Four rows of some lines each after a line of text: on some sheet a row goes on over two pages.
+    let made = |height: i32, lines: usize| {
+        let mut world = World::new(sheet(260, height));
+        world.write(&["before"]);
+        world.table(0, 4, 1);
+        for row in 1..=4 {
+            world.caret(row, 0);
+            world.type_text(&LATIN.repeat(lines));
+        }
+        world.caret(1, 0);
+        world
+    };
+    // How many parts of cells start a page in the middle of their text, and on how many pages.
+    let split = |world: &mut World| {
+        let geometry = world.pages.geometry();
+        let pages = world.settle();
+        let parts: usize = pages
+            .iter()
+            .map(|page| pieces(page, &geometry).iter().filter(|piece| piece.text.rows.start > 0).count())
+            .sum();
+        (parts, pages.len())
+    };
+    let whole = |on: bool| Args::new().with("value", AttrValue::Bool(on));
+    let height = (120..400).find(|height| split(&mut made(*height, 1)).0 > 0).unwrap();
+    let mut world = made(height, 1);
+    let (_, before) = split(&mut world);
+    world.run(table::SET_ROWS_WHOLE, &whole(true));
+    let (parts, pages) = split(&mut world);
+    assert_eq!(parts, 0, "every row is whole on its page");
+    assert!(pages >= before);
+    let geometry = world.pages.geometry();
+    let prose = world.registry.prose(world.doc(), geometry).body;
+    let Some(ed_api::inline::Piece::Grid(grid)) = prose.get(1) else { panic!("a table") };
+    assert!(grid.whole);
+    let told = world.registry.ask(&Name::new(table::CELLS), world.doc(), &Args::new()).unwrap();
+    assert!(
+        told.iter().all(|cell| cell.said.get("whole") == Some(&AttrValue::Bool(true))) && told.len() == 4
+    );
+    // Said again it is nothing to do; taken back, the row goes on over the pages as before.
+    assert_eq!(world.try_run(table::SET_ROWS_WHOLE, &whole(true)), Ok(Ran::NotApplicable));
+    world.run(table::SET_ROWS_WHOLE, &whole(false));
+    assert_eq!(split(&mut world), (1.max(split(&mut made(height, 1)).0), before));
+    assert_eq!(world.try_run(table::SET_ROWS_WHOLE, &Args::new()), Ok(Ran::NotApplicable));
+    let bad = Args::new().with("value", int(1));
+    assert_eq!(world.try_run(table::SET_ROWS_WHOLE, &bad), Err(CommandError::BadArg(Arc::from("value"))));
+    world.caret(0, 0);
+    assert_eq!(world.try_run(table::SET_ROWS_WHOLE, &whole(true)), Ok(Ran::NotApplicable));
+    // A row no page can hold goes on over the pages all the same, and everything is still set.
+    let mut tall = made(100, 3);
+    let plain = split(&mut tall);
+    tall.run(table::SET_ROWS_WHOLE, &whole(true));
+    let kept = split(&mut tall);
+    assert!(plain.0 > 0 && kept.0 > 0);
+    let geometry = tall.pages.geometry();
+    let pages = tall.settle();
+    let set: usize = pages
+        .iter()
+        .map(|page| pieces(page, &geometry).iter().map(|piece| piece.text.rows.len()).sum::<usize>())
+        .sum();
+    tall.run(table::SET_ROWS_WHOLE, &whole(false));
+    let pages = tall.settle();
+    let usual: usize = pages
+        .iter()
+        .map(|page| pieces(page, &geometry).iter().map(|piece| piece.text.rows.len()).sum::<usize>())
+        .sum();
+    assert_eq!(set, usual, "no line is lost");
+}
+
+#[test]
 fn the_rows_at_a_table_s_head_are_shown_again_on_every_page_it_goes_on_to() {
     let mut world = World::new(sheet(260, 200));
     world.write(&["before"]);
@@ -9503,6 +9573,7 @@ fn a_table_brought_says_its_cells_colours_its_rows_heights_and_its_head() {
         ("0.2.1.stand", word("bottom")),
         ("0.height.1", int(i64::from(pt(40).0))),
         ("0.header", int(2)),
+        ("0.whole", AttrValue::Bool(true)),
     ];
     world.run(paste::PASTE, &table(&said));
     let cell = |world: &World, block: usize, name: &str| {
@@ -9520,6 +9591,8 @@ fn a_table_brought_says_its_cells_colours_its_rows_heights_and_its_head() {
     let holder = world.doc().parent_of(world.doc().parent_of(world.block(2)).unwrap()).unwrap();
     let head = world.doc().node(holder).unwrap().attr(attr_key(&Name::new(table::HEADER))).cloned();
     assert_eq!(head, Some(int(2)));
+    let whole = world.doc().node(holder).unwrap().attr(attr_key(&Name::new(table::ROWS_WHOLE))).cloned();
+    assert_eq!(whole, Some(AttrValue::Bool(true)));
     world.doc().check().unwrap();
     world.settle();
     world.editor.undo().unwrap();
@@ -9530,6 +9603,7 @@ fn a_table_brought_says_its_cells_colours_its_rows_heights_and_its_head() {
     assert_eq!(world.try_run(paste::PASTE, &table(&[("0.0.0.stand", word("top"))])), bad("0.0.0.stand"));
     assert_eq!(world.try_run(paste::PASTE, &table(&[("0.height.0", int(1))])), bad("0.height.0"));
     assert_eq!(world.try_run(paste::PASTE, &table(&[("0.header", int(4))])), bad("0.header"));
+    assert_eq!(world.try_run(paste::PASTE, &table(&[("0.whole", int(1))])), bad("0.whole"));
     assert_eq!(world.texts(), ["before", ""]);
 }
 

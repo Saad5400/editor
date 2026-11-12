@@ -30,16 +30,20 @@ Status: accepted, 2026-11-12. Source: measuring. The old editor's page of a cont
    - text that says it is not bold (`bold` false), where its block's text is;
    - the room above and below a table and inside its cells (`table-space-before`,
      `table-space-after`, `table-pad-down`; `set-table-room`);
+   - a table's rows each on one page (`table-rows-whole`, `set-rows-whole`): a row that does
+     not fit what is left of a page starts the next, where a page can hold it; Word is told
+     the same (`cantSplit`), and a Word file whose every row says so is read so;
    - the first block of a document stands as far under the top of its page as it asks to stand
      under a block (a block that starts a later page stands at the top, as before).
 3. Nothing of this is the editor's own look: a new document is set as the plugins say, as
    before. Only what came over says these things, and says them in the open.
 4. The measure is kept: `drift` is run over the measured contracts after a change to the import
    or to how blocks are laid out. On 2026-11-12, with fonts standing in for the contracts' own:
-   746 of 1,314 blocks on their old page; a contract of clauses, four pages then and now, stands
+   746 of 1,314 blocks on their old page (767 since the tables that come over keep each row on
+   one page, as the old editor did: `table-rows-whole`); a contract of clauses, four pages then and now, stands
    within a pixel of where it stood; a Word contract of 33 pages stands to the pixel until the
    first line that breaks elsewhere in another font. What is left is the fonts' (the contracts'
-   own are not on this machine) and the three things below.
+   own are not on this machine) and the things below.
 
 ## Enforced by
 
@@ -51,8 +55,6 @@ Status: accepted, 2026-11-12. Source: measuring. The old editor's page of a cont
 
 ## Not built yet
 
-- A row of a table that does not fit what is left of a page is split here, as Word splits it;
-  the old editor carried it whole to the next page.
 - A clause's title stays with its body here; the old editor let a page end between them. The
   thin line the old editor drew under each clause is not drawn.
 - Lists: the old editor set an item 27 pixels in a level; here a level is 24 points.

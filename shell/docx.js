@@ -469,17 +469,19 @@ class Reader {
         // The cell that goes on down each column, where one does: Word writes a cell in every row
         // it lies over, and says of each but the first that it goes on.
         const above = [];
-        // How wide the table says its columns are, the least each row is tall, and how many rows
-        // at its head it shows again on each page.
+        // How wide the table says its columns are, the least each row is tall, how many rows at
+        // its head it shows again on each page, and whether every row stays on one page.
         const widths = children(child(element, 'tblGrid'), 'gridCol').map((column) => twips(value(column, 'w'), 10, 2000));
         const heights = [];
         let header = 0;
+        let whole = 0;
         for (const line of children(element, 'tr').slice(0, this.depth ? MOST.rows : MOST.long)) {
             const about = child(line, 'trPr');
             heights.push(twips(value(child(about, 'trHeight')), 1, 2000));
             if (on(child(about, 'tblHeader')) && header === heights.length - 1) {
                 header += 1;
             }
+            whole += on(child(about, 'cantSplit')) ? 1 : 0;
             const cells = [];
             let col = 0;
             for (const cell of children(line, 'tc')) {
@@ -518,7 +520,7 @@ class Reader {
         // A table of more rows than a table is made with is as many tables, one under another.
         for (let from = 0; from < rows.length; from += MOST.rows) {
             const part = squared(rows.slice(from, from + MOST.rows));
-            this.blocks.push(...part.map((table) => ({ ...table, widths, heights: heights.slice(from, from + MOST.rows), header: from ? 0 : Math.min(header, 5) })));
+            this.blocks.push(...part.map((table) => ({ ...table, widths, heights: heights.slice(from, from + MOST.rows), header: from ? 0 : Math.min(header, 5), whole: whole > 0 && whole === heights.length })));
         }
     }
 

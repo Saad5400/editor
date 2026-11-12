@@ -31,6 +31,8 @@ struct Rows {
     shape: Vec<Vec<Slot>>,
     /// The room above and below what a cell holds.
     pad: Au,
+    /// A row stays on one page where a page can hold it.
+    whole: bool,
 }
 
 impl Rows {
@@ -72,6 +74,8 @@ impl Rows {
         if reach.is_none() {
             // A row in which no cell starts has nothing to split or to move.
             Fit::Whole
+        } else if self.whole && self.down(r, 1) > room && together <= full {
+            Fit::Next
         } else if self.down(r, 1) > room || together > full {
             Fit::Split
         } else if together > room {
@@ -399,6 +403,7 @@ impl BlockLayout for TableLayout {
             widths: widths(node, &rows, &cols, inline),
             shape: shape(node, &rows, &cols),
             pad: crate::pad_of(node),
+            whole: crate::whole_of(node),
         };
         let Body::Grid(grid) = node.body() else {
             return Arc::new(table);
@@ -465,6 +470,8 @@ impl BlockLayout for TableLayout {
             echo: Vec::new(),
         };
         piece.again(table, grid, (&rows, &cols), first, space.page.map(|page| page.full), cx);
+        // The rows shown again take their room of every page the table goes on to.
+        let shown_again = piece.block;
         for (r, row) in rows.iter().enumerate().skip(first) {
             // A row in which no cell starts takes no more room than there is: what it stands for was
             // set with the cell that lies over it.
@@ -472,7 +479,7 @@ impl BlockLayout for TableLayout {
             let most = space.page.filter(|_| !own).map_or(Au::MAX, |page| page.left.minus(piece.block));
             let height = padded(table.heights.get(r).copied().unwrap_or(Au::ZERO), table.pad).min(most);
             let parts = state.take();
-            let fit = |page: &Paged| table.fit(r, page.left.minus(piece.block), page.full);
+            let fit = |page: &Paged| table.fit(r, page.left.minus(piece.block), page.full.minus(shown_again));
             let first_here = piece.placed.is_empty();
             let next =
                 |page: &Paged| parts.is_none() && fit(page) == Fit::Next && !(page.at_start && first_here);

@@ -167,6 +167,8 @@ pub struct Grid {
     /// The room between a cell's sides and what is in it, and between its top and bottom and that.
     pub pad: Au,
     pub pad_down: Au,
+    /// Its rows stay on one page each.
+    pub whole: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]

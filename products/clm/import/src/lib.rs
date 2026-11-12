@@ -1251,6 +1251,8 @@ impl Writer {
         self.set(grid, table::SPACE_BEFORE, AttrValue::Int(units(above)))?;
         self.set(grid, table::SPACE_AFTER, AttrValue::Int(0))?;
         self.set(grid, table::PAD_DOWN, AttrValue::Int(units(11.0)))?;
+        // And it never ended a page inside a row.
+        self.set(grid, table::ROWS_WHOLE, AttrValue::Bool(true))?;
         let mut lines: [Vec<ElemId>; 2] = [Vec::new(), Vec::new()];
         for (axis, count, into) in [(Axis::Row, rows.len(), 0), (Axis::Col, cols, 1)] {
             let mut after = None;

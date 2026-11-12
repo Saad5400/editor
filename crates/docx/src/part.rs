@@ -871,18 +871,14 @@ impl<'a> Book<'a> {
             part.xml.push_str("<w:tr>");
             // A row at the table's head is one Word shows again on every page.
             let again = if number < grid.header { "<w:tblHeader/>" } else { "" };
-            match row.height {
-                Some(height) => {
-                    let _ = write!(
-                        part.xml,
-                        r#"<w:trPr><w:trHeight w:val="{}" w:hRule="atLeast"/>{again}</w:trPr>"#,
-                        twips(height).max(0)
-                    );
-                }
-                None if !again.is_empty() => {
-                    let _ = write!(part.xml, "<w:trPr>{again}</w:trPr>");
-                }
-                None => {}
+            // A row that stays on one page is one Word does not break either.
+            let mut about = String::from(if grid.whole { "<w:cantSplit/>" } else { "" });
+            if let Some(height) = row.height {
+                let _ = write!(about, r#"<w:trHeight w:val="{}" w:hRule="atLeast"/>"#, twips(height).max(0));
+            }
+            about.push_str(again);
+            if !about.is_empty() {
+                let _ = write!(part.xml, "<w:trPr>{about}</w:trPr>");
             }
             let mut places: Vec<(usize, usize, Option<&GridCell>)> =
                 over.iter().map(|(col, cols, _)| (*col, *cols, None)).collect();
