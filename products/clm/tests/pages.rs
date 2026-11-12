@@ -6807,6 +6807,62 @@ fn links_and_titles_are_found_where_they_stand_on_the_pages() {
 }
 
 #[test]
+fn a_field_of_dates_is_filled_only_with_a_date() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["Signed on ", "Note: "]);
+    world.field(0, 10, "when", "Signed on", "date");
+    world.field(1, 6, "note", "Note", "text");
+    let set = |world: &mut World, id: &str, pairs: &[(&str, &str)]| {
+        let args = pairs
+            .iter()
+            .fold(Args::new().with("id", word(id)), |args, (key, value)| args.with(key, word(value)));
+        world.try_run(field::SET_FIELD, &args)
+    };
+    let bad = Err(CommandError::BadArg(Arc::from("value")));
+    // A year of four digits, a month there is, a day no month is longer than.
+    for not_a_date in [
+        "tomorrow",
+        "2026",
+        "2026-09",
+        "2026-13-01",
+        "2026-00-10",
+        "2026-09-32",
+        "2026-09-00",
+        "26-09-08",
+        "02026-09-08",
+        "2026-09-08-01",
+        "2026-9a-08",
+        "2026-+9-08",
+        "2026-09-08T10:00",
+        "2026/09/08",
+        "2026-009-08",
+        " 2026-09-08",
+        "2026--08",
+    ] {
+        assert_eq!(set(&mut world, "when", &[("value", not_a_date)]), bad, "{not_a_date}");
+    }
+    for a_date in ["2026-09-08", "2026-9-8", "1448-02-30", "2026-12-31", "2026-01-01"] {
+        assert!(set(&mut world, "when", &[("value", a_date)]).is_ok(), "{a_date}");
+    }
+    // Emptied and filled again; a field of words takes anything, and is held to a date once it is
+    // made a field of dates.
+    assert!(set(&mut world, "when", &[("value", "")]).is_ok());
+    assert!(set(&mut world, "note", &[("value", "tomorrow")]).is_ok());
+    assert_eq!(set(&mut world, "note", &[("type", "date")]), bad);
+    assert!(set(&mut world, "note", &[("type", "date"), ("value", "2026-09-08")]).is_ok());
+    assert!(set(&mut world, "note", &[("type", "text"), ("value", "whenever")]).is_ok());
+    // Put in with a value that is no date, a field of dates is refused.
+    world.caret(1, 0);
+    let args = |value: &str| {
+        let args = Args::new().with("id", word("new")).with("type", word("date")).with("name", word("N"));
+        args.with("value", word(value))
+    };
+    assert_eq!(world.try_run(field::INSERT_FIELD, &args("soon")), bad);
+    assert!(world.try_run(field::INSERT_FIELD, &args("2027-01-15")).is_ok());
+    world.doc().check().unwrap();
+}
+
+#[test]
 fn a_field_of_choices_is_filled_only_with_what_may_be_chosen() {
     let mut world = World::new(sheet(260, 2000));
     world.write(&["Pay by ", "Days: ", "Any: "]);

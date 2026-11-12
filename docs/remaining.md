@@ -33,8 +33,8 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 
 - Clauses: a swapped-in wording that keeps looks and fields (it is plain paragraphs now), the explanation, a hidden title, the body of a clause that was
   left, numbers in levels and in Arabic letters, the library's panel.
-- Fields: what a field may be filled with by its kind, fields on
-  the cover.
+- Fields: fields on the cover; a date checked against its calendar's own months (a field of
+  dates takes a year, a month of twelve and a day up to 31; a field chosen from takes its choices).
 - Suggestions (ADR 0038 shows and answers them, each maker's in a colour of their own): one answered in part.
 - PDF pages of another size than A4 in contracts that are a PDF.
 

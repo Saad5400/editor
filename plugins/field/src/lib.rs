@@ -21,7 +21,8 @@ pub const FIELD: &str = "field";
 pub const NAME: &str = "field-name";
 /// One of `KINDS`.
 pub const KIND: &str = "field-type";
-/// What it was filled with. A signature, initials or a stamp is filled with where its picture is.
+/// What it was filled with. A signature, initials or a stamp is filled with where its picture is; a
+/// field of dates with a date as digits (`2026-09-08`), and with nothing else.
 pub const VALUE: &str = "field-value";
 /// Who fills it, as the application names them.
 pub const PARTY: &str = "field-party";
@@ -495,6 +496,28 @@ fn chosen(kind: Option<&str>, choices: Option<&str>, value: Option<&str>) -> boo
     !twice && picked.iter().all(|one| known(one))
 }
 
+/// Whether a field of this kind may be filled with this value as a date: a field of dates takes a
+/// year of four digits, a month and a day, as digits with `-` between (`2026-09-08`) — a month there
+/// is, and a day no month is longer than, in whatever calendar the field keeps.
+fn dated(kind: Option<&str>, value: Option<&str>) -> bool {
+    let (Some("date"), Some(value)) = (kind, value) else {
+        return true;
+    };
+    let digits = |part: &str, most: usize| -> Option<u32> {
+        let plain = !part.is_empty() && part.len() <= most && part.bytes().all(|byte| byte.is_ascii_digit());
+        plain.then(|| part.parse().ok()).flatten()
+    };
+    let mut parts = value.split('-');
+    let (year, month, day) = (parts.next(), parts.next(), parts.next());
+    let year = year.filter(|year| year.len() == 4).and_then(|year| digits(year, 4));
+    let month = month.and_then(|month| digits(month, 2));
+    let day = day.and_then(|day| digits(day, 2));
+    parts.next().is_none()
+        && year.is_some()
+        && month.is_some_and(|month| (1..=12).contains(&month))
+        && day.is_some_and(|day| (1..=31).contains(&day))
+}
+
 /// What a field would say of its kind, its choices and its value once `changes` are made to `now`,
 /// and whether that value may fill it.
 fn fits(now: &Props, changes: &[(PropKey, Option<AttrValue>)]) -> bool {
@@ -507,6 +530,7 @@ fn fits(now: &Props, changes: &[(PropKey, Option<AttrValue>)]) -> bool {
         }
     };
     chosen(after(KIND).as_deref(), after(CHOICES).as_deref(), after(VALUE).as_deref())
+        && dated(after(KIND).as_deref(), after(VALUE).as_deref())
 }
 
 fn named(args: &Args) -> Result<&str, CommandError> {
