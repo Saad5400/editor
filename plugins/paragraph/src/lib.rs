@@ -311,7 +311,7 @@ fn add_block(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
                 return Ok(Applied::NotApplicable);
             };
             let shown = children.iter().map(ed_api::model::Child::node);
-            let last = shown.filter(|node| node.is_live() && !ed_api::is_hidden(node)).last();
+            let last = shown.filter(|node| node.is_live()).last();
             match last {
                 Some(last) => last.id(),
                 None => return Ok(Applied::NotApplicable),
