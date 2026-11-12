@@ -153,7 +153,10 @@ fn look_of(look: &TextStyle, rtl: bool, fill: Option<Color>) -> String {
     if look.strike {
         out.push_str("<w:strike/>");
     }
-    let size = halves(look.size);
+    // Text that stands above or below its line is Word's own raised or lowered text, which Word
+    // sets smaller itself: its size is said as it was before it was made two thirds as large.
+    let raised = look.rise != Au::ZERO;
+    let size = halves(if raised { Au(look.size.0.saturating_mul(3).div_euclid(2)) } else { look.size });
     let _ = write!(
         out,
         r#"<w:color w:val="{}"/><w:sz w:val="{size}"/><w:szCs w:val="{size}"/>"#,
@@ -164,6 +167,10 @@ fn look_of(look: &TextStyle, rtl: bool, fill: Option<Color>) -> String {
     }
     if let Some(fill) = fill {
         let _ = write!(out, r#"<w:shd w:val="clear" w:color="auto" w:fill="{}"/>"#, hex(fill));
+    }
+    if raised {
+        let way = if look.rise.0 > 0 { "superscript" } else { "subscript" };
+        let _ = write!(out, r#"<w:vertAlign w:val="{way}"/>"#);
     }
     if rtl {
         out.push_str("<w:rtl/>");

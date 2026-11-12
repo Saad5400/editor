@@ -8600,6 +8600,65 @@ fn bold_is_toggled_as_it_is_seen_in_a_title_whose_text_is_bold_of_itself() {
     world.doc().check().unwrap();
 }
 
+#[test]
+fn text_is_set_small_above_or_below_its_line() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["E = mc2 and H2O", "after"]);
+    let geometry = world.pages.geometry();
+    // The look of each stretch of the first block: its text, its size, how far above the line.
+    let looks = |world: &World| -> Vec<(String, Au, Au)> {
+        let prose = world.registry.prose(world.doc(), world.pages.geometry()).body;
+        let Some(ed_api::inline::Piece::Text(passage)) = prose.first() else { panic!("a block of text") };
+        passage.text.iter().map(|part| (part.text.to_string(), part.look.size, part.look.rise)).collect()
+    };
+    world.pick(0, 6, 7);
+    world.run(marks::SET_RAISE, &Args::new().with("value", word(marks::SUPER)));
+    world.pick(0, 13, 14);
+    world.run(marks::SET_RAISE, &Args::new().with("value", word(marks::SUB)));
+    let part = |text: &str, size: i32, rise: i32| (text.to_owned(), Au(size), Au(rise));
+    let whole = pt(12).0;
+    assert_eq!(
+        looks(&world),
+        [
+            part("E = mc", whole, 0),
+            part("2", whole * 2 / 3, whole / 3),
+            part(" and H", whole, 0),
+            part("2", whole * 2 / 3, -(whole / 6)),
+            part("O", whole, 0)
+        ]
+    );
+    // On the page the raised figure's glyph stands above the baseline of its line, the lowered one below.
+    let pages = world.settle();
+    let list = paint(&pages[0], &geometry);
+    let mut tops: Vec<(Au, Au)> = Vec::new();
+    for item in &list.items {
+        if let Item::Glyphs { glyphs, y, size, .. } = item {
+            for glyph in glyphs {
+                tops.push((*size, y.plus(glyph.y)));
+            }
+        }
+    }
+    let line = tops.iter().find(|(size, _)| *size == pt(12)).unwrap().1;
+    let small: Vec<Au> =
+        tops.iter().filter(|(size, _)| *size == Au(whole * 2 / 3)).map(|(_, y)| *y).take(2).collect();
+    assert_eq!(small, [line.minus(Au(whole / 3)), line.plus(Au(whole / 6))]);
+    // Nothing said sets the text on its line again; what is neither is refused; brought from
+    // elsewhere it is what it was.
+    world.pick(0, 6, 7);
+    world.run(marks::SET_RAISE, &Args::new());
+    assert_eq!(looks(&world)[0], part("E = mc2 and H", whole, 0));
+    let bad = world.try_run(marks::SET_RAISE, &Args::new().with("value", word("up")));
+    assert_eq!(bad, Err(CommandError::BadArg(Arc::from("value"))));
+    world.caret(1, 5);
+    let content =
+        brought(&[("n", int(1)), ("0.n", int(1)), ("0.0.text", word("1")), ("0.0.raise", word("super"))]);
+    world.run(paste::PASTE, &content);
+    let prose = world.registry.prose(world.doc(), geometry).body;
+    let Some(ed_api::inline::Piece::Text(passage)) = prose.get(1) else { panic!("a block of text") };
+    assert_eq!(passage.text.last().map(|part| part.look.rise), Some(Au(whole / 3)));
+    world.doc().check().unwrap();
+}
+
 /// Content to put in, said as the command is told it: named values.
 fn brought(pairs: &[(&str, AttrValue)]) -> Args {
     pairs.iter().fold(Args::new(), |args, (name, value)| args.with(name, value.clone()))

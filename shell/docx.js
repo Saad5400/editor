@@ -245,6 +245,10 @@ function looksOf(sources, link, near = sources) {
             looks[look] = true;
         }
     }
+    const raised = { superscript: 'super', subscript: 'sub' }[firstValue(sources, 'vertAlign', 'val')];
+    if (raised) {
+        looks.raise = raised;
+    }
     const lined = first(sources, 'u');
     if (lined && on(lined)) {
         looks.underline = true;

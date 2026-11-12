@@ -65,6 +65,10 @@ function looksOf(element, looks) {
     if (name === 'S' || name === 'STRIKE' || name === 'DEL' || lines.includes('line-through')) {
         next.strike = true;
     }
+    const raised = { super: 'super', sub: 'sub' }[style.verticalAlign] ?? { SUP: 'super', SUB: 'sub' }[name];
+    if (raised) {
+        next.raise = raised;
+    }
     if (name === 'CODE' || name === 'KBD' || name === 'SAMP' || name === 'TT' || name === 'PRE') {
         next.code = true;
     }

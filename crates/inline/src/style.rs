@@ -23,6 +23,9 @@ pub struct TextStyle {
     pub strike: bool,
     /// A colour laid behind the text, as tall as its line.
     pub highlight: Option<Color>,
+    /// How far above the line's baseline the text stands; below it where the length is less
+    /// than nothing.
+    pub rise: Au,
     /// Each character of the stretch is an object, not a letter.
     pub object: Option<Object>,
 }
@@ -84,6 +87,7 @@ impl Default for TextStyle {
             underline: false,
             strike: false,
             highlight: None,
+            rise: Au::ZERO,
             object: None,
         }
     }

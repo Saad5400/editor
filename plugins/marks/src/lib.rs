@@ -34,6 +34,12 @@ pub const TOGGLE_ITALIC: &str = "toggle-italic";
 pub const TOGGLE_UNDERLINE: &str = "toggle-underline";
 pub const TOGGLE_STRIKE: &str = "toggle-strike";
 pub const TOGGLE_CODE: &str = "toggle-code";
+/// Text set small above its line (`super`) or below it (`sub`): a note's number, a formula's.
+pub const RAISE: &str = "raise";
+pub const SUPER: &str = "super";
+pub const SUB: &str = "sub";
+/// Say it of the text picked: `value` `super` or `sub`, or nothing to set the text on its line again.
+pub const SET_RAISE: &str = "set-raise";
 pub const SET_FONT: &str = "set-font";
 pub const SET_SIZE: &str = "set-size";
 pub const SET_COLOR: &str = "set-color";
@@ -86,6 +92,7 @@ pub fn key(name: &str) -> PropKey {
 pub fn admits(name: &str, value: &AttrValue) -> bool {
     match name {
         BOLD | ITALIC | UNDERLINE | STRIKE | CODE => matches!(value, AttrValue::Bool(true)),
+        RAISE => matches!(value, AttrValue::Str(said) if [SUPER, SUB].contains(&&**said)),
         COLOR | HIGHLIGHT => is_color(value),
         SIZE => matches!(value, AttrValue::Int(size) if (SIZES.0..=SIZES.1).contains(size)),
         FONT => {
@@ -136,6 +143,16 @@ fn look(props: &Props, style: &mut TextStyle) {
         && let Ok(color) = u32::try_from(*color)
     {
         style.color = ed_api::display::Color(color);
+    }
+    // Raised or lowered text is two thirds as large, a third of its line up or a sixth down.
+    if let Some(AttrValue::Str(said)) = props.get(key(RAISE)) {
+        let whole = style.size.0;
+        match &**said {
+            SUPER => style.rise = Au(whole.div_euclid(3)),
+            SUB => style.rise = Au(whole.div_euclid(6).saturating_neg()),
+            _ => return,
+        }
+        style.size = Au(whole.saturating_mul(2).div_euclid(3).max(64));
     }
 }
 
@@ -257,6 +274,15 @@ impl Plugin for Marks {
             r.prop(spec(name, ValueType::Bool))?;
         }
         r.prop(spec(FONT, ValueType::Str))?;
+        r.prop(spec(RAISE, ValueType::Str))?;
+        r.command(&Name::new(SET_RAISE), |tx, args| {
+            give(
+                tx,
+                args,
+                RAISE,
+                |value| matches!(value, AttrValue::Str(said) if [SUPER, SUB].contains(&&**said)),
+            )
+        })?;
         r.prop(spec(SIZE, ValueType::Int))?;
         r.prop(spec(COLOR, ValueType::Int))?;
         r.prop(spec(HIGHLIGHT, ValueType::Int))?;

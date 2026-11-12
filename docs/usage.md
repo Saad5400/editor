@@ -142,7 +142,8 @@ over text (`view.mark(group, [{ ref, from, to, color }])`).
 Tab at the start of a paragraph or a title pushes it a step in, and Shift+Tab a step out (in a
 list the item goes a level deeper, in a table the caret goes to the next cell, inside a line a tab
 is written). Ctrl/⌘ with +, − and 0 shows the pages larger, smaller, and as they are.
-Beside the usual ones (bold, italic, underline, undo, redo, pick everything; Ctrl/⌘+E for code): Ctrl/⌘+Alt+1…6
+Beside the usual ones (bold, italic, underline, undo, redo, pick everything; Ctrl/⌘+E for code,
+Ctrl/⌘+. and Ctrl/⌘+, for text small above and below its line): Ctrl/⌘+Alt+1…6
 makes the caret's block a title of that level and Ctrl/⌘+Alt+0 a paragraph; Ctrl/⌘+Shift+7 a
 numbered list, +8 a list of dots, +B a quote; Ctrl/⌘+Shift+L, E, R, J put the lines at the start, the middle,
 the end, or from edge to edge; Ctrl/⌘+K makes or changes a link; Alt+Shift+↑/↓ moves the block.

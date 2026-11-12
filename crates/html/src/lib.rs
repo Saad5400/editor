@@ -84,8 +84,15 @@ fn stretch(out: &mut String, stretch: &Stretch, start: &TextStyle) {
     if look.color != start.color && !linked {
         let _ = write!(styles, "color:{};", hex(look.color));
     }
-    if look.size != start.size {
-        let _ = write!(styles, "font-size:{}pt;", points(look.size));
+    // Raised or lowered text says so, and its size as it was before it was made smaller: whoever
+    // reads it makes it smaller again.
+    let raised = look.rise != start.rise;
+    let size = if raised { Au(look.size.0.saturating_mul(3).div_euclid(2)) } else { look.size };
+    if (size.0.saturating_sub(start.size.0)).abs() > 2 {
+        let _ = write!(styles, "font-size:{}pt;", points(size));
+    }
+    if raised {
+        styles.push_str(if look.rise.0 > 0 { "vertical-align:super;" } else { "vertical-align:sub;" });
     }
     if look.families != start.families
         && let Some(family) = look.families.first()
@@ -97,6 +104,7 @@ fn stretch(out: &mut String, stretch: &Stretch, start: &TextStyle) {
     if let Some(behind) = look.highlight {
         let _ = write!(styles, "background-color:{};", hex(behind));
     }
+
     let tags = [
         ("b", look.bold && !start.bold),
         ("i", look.italic && !start.italic),

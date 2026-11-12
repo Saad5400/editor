@@ -20,6 +20,8 @@ pub(crate) struct Paint {
     pub(crate) strike: bool,
     pub(crate) highlight: Option<Color>,
     pub(crate) size: Au,
+    /// How far above the baseline its glyphs stand.
+    pub(crate) rise: Au,
     /// What each character of the stretch stands for, as it is drawn.
     pub(crate) object: Option<Drawn>,
 }
@@ -482,7 +484,9 @@ impl Para {
             for glyph in glyphs.unwrap_or(&[]) {
                 if let Some(run) = &mut run {
                     let at = Au(pen.0.saturating_add(glyph.dx.0));
-                    run.glyphs.push(GlyphAt { id: glyph.id, x: at, y: Au(glyph.dy.0.saturating_neg()) });
+                    let rise = self.paints.get(paint).map_or(Au::ZERO, |paint| paint.rise);
+                    let y = Au(glyph.dy.0.saturating_neg().saturating_sub(rise.0));
+                    run.glyphs.push(GlyphAt { id: glyph.id, x: at, y });
                     run.ranges.push(range);
                 }
                 pen = pen.plus(glyph.advance);

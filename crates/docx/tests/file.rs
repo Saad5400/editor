@@ -332,6 +332,7 @@ fn text_keeps_its_look() {
         underline: true,
         strike: true,
         highlight: Some(Color(0xFFFF_00FF)),
+        rise: Au::ZERO,
         object: None,
     };
     let said = only(Passage {
@@ -416,6 +417,23 @@ fn runs(said: &str) -> Vec<(String, bool)> {
         found.push((text, props.contains("<w:rtl/>")));
     }
     found
+}
+
+#[test]
+fn text_above_or_below_its_line_is_words_own_raised_and_lowered_text() {
+    // Eight points a third of twelve up: Word is told raised text of twelve points and makes it
+    // smaller itself.
+    let raised = TextStyle { size: Au::points(8), rise: Au::points(4), ..TextStyle::default() };
+    let stretch = |look: TextStyle| Stretch { text: Arc::from("2"), look, link: None, change: None };
+    let said = only(Passage { text: vec![stretch(raised)], ..plain("") });
+    assert!(
+        said.contains(r#"<w:sz w:val="24"/><w:szCs w:val="24"/><w:vertAlign w:val="superscript"/>"#),
+        "{said}"
+    );
+    let lowered = TextStyle { size: Au::points(8), rise: Au::points(-2), ..TextStyle::default() };
+    let said = only(Passage { text: vec![stretch(lowered)], ..plain("") });
+    assert!(said.contains(r#"<w:vertAlign w:val="subscript"/>"#), "{said}");
+    assert!(!only(plain("x")).contains("vertAlign"));
 }
 
 #[test]

@@ -1694,6 +1694,12 @@ export class EditorView {
                 return request.run('toggle-underline');
             case 'e':
                 return event.shiftKey || event.altKey ? null : request.run('toggle-code');
+            // Small above the line, small below it; pressed again where it is so already, on the line.
+            case '.':
+            case ',': {
+                const way = event.key === '.' ? 'super' : 'sub';
+                return request.run('set-raise', this.look().props.raise === way ? {} : { value: way });
+            }
             case 'z':
                 return event.shiftKey ? request.redo() : request.undo();
             case 'y':

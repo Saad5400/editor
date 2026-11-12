@@ -24,7 +24,7 @@ pub const ID: &str = "paste";
 /// `0.list` (a kind of list) with `0.depth`, `0.align` (`center`, `end`, `justify`), `0.dir`
 /// (`rtl`, `ltr`), `0.quote` (yes for a quote) and any of a paragraph's settings under its own
 /// name (`0.indent-start`, `0.space-after`, `0.line-percent`, `0.tabs`, …); its text is `0.n` stretches, each `0.0.text` with, where wanted, `0.0.bold`,
-/// `0.0.italic`, `0.0.underline`, `0.0.strike`, `0.0.code`, `0.0.color`, `0.0.highlight`, `0.0.size`,
+/// `0.0.italic`, `0.0.underline`, `0.0.strike`, `0.0.code`, `0.0.raise` (`super`, `sub`), `0.0.color`, `0.0.highlight`, `0.0.size`,
 /// `0.0.font` and `0.0.link`. A stretch that says `0.0.object` is an object carried as itself —
 /// a field — written as its plugin wrote it out. A stretch that says `0.0.image` in place of text is a picture had
 /// from that address, `0.0.width` by `0.0.height` in 1/64 point, with `0.0.alt` for what it shows
@@ -176,6 +176,7 @@ fn run(args: &Args, under: &str) -> Result<Run, CommandError> {
         marks::UNDERLINE,
         marks::STRIKE,
         marks::CODE,
+        marks::RAISE,
         marks::COLOR,
         marks::HIGHLIGHT,
         marks::SIZE,

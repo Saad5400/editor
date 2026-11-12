@@ -163,6 +163,7 @@ impl Looks<'_> {
             strike: look.strike,
             highlight: look.highlight,
             size,
+            rise: look.rise,
             object,
         };
         match self.paints.last_mut() {
