@@ -49,6 +49,13 @@ only drawn on every page: they stand there as parts of the document (`Registrar:
 - When the head or the foot changes and the flow does not, they are laid again on the pages that are
   kept; a head that grew takes more room and the text gives way.
 
+- Added 2026-11-12. The blocks at the head, and those at the foot, say whether the first page
+  shows them (`skip-first`; `set-page-head`, `set-page-foot`, which also set how far they stand from
+  the sheet's edge). A first page that does not show them keeps their room, so that no page's text
+  moves; the Word file makes that page a title's page. Enforced by
+  `the_head_of_pages_is_left_off_the_first_page_where_it_says_so` in `products/clm/tests/pages.rs`
+  and `what_stands_at_the_ends_of_pages_is_in_parts_of_its_own` in `crates/docx/tests/file.rs`.
+
 ## Enforced by
 
 | Decision | Enforcing artifact |

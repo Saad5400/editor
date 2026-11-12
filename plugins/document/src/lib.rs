@@ -56,6 +56,14 @@ pub const REMOVE_PAGE_FOOT: &str = "remove-page-foot";
 /// bottom, where they do not say (`edge`, on the blocks' holder, in 1/64 point).
 pub const EDGE: Au = Au::points(36);
 pub const STORY_EDGE: &str = "edge";
+/// On the blocks at the head or the foot: `true` where the first page does not show them — a page
+/// of the title. The room they take is left on that page too, so that no page's text moves.
+pub const STORY_SKIP_FIRST: &str = "skip-first";
+/// Say of the blocks at the head of pages, or of those at their foot, whether the first page shows
+/// them (`skip-first`: true, false or nothing) and how far they stand from the sheet's edge
+/// (`edge`, in 1/64 point, or nothing for the usual).
+pub const SET_PAGE_HEAD: &str = "set-page-head";
+pub const SET_PAGE_FOOT: &str = "set-page-foot";
 /// The room between those blocks and the text of the page.
 pub const STORY_GAP: Au = Au::points(6);
 
@@ -140,12 +148,21 @@ fn laid_story(sheet: &Sheet<'_>, head: bool) -> Option<(Arc<ed_api::layout::Frag
 
 /// The blocks at the head or the foot of a page where they stand on the sheet.
 fn stood_story(sheet: &Sheet<'_>, head: bool) -> Option<ed_api::layout::Stood> {
+    // The first page shows none where they say so.
+    if sheet.number == 1 && story(sheet.doc, head).is_some_and(|node| skips_first(&node)) {
+        return None;
+    }
     let geometry = sheet.geometry;
     let (fragment, edge) = laid_story(sheet, head)?;
     let left = if geometry.rtl { geometry.end } else { geometry.start };
     let from_bottom = geometry.height.0.saturating_sub(edge.0).saturating_sub(fragment.size.block.0);
     let top = if head { edge } else { Au(from_bottom) };
     Some(ed_api::layout::Stood { fragment, x: left, y: top })
+}
+
+/// Whether blocks at an end of pages say the first page does not show them.
+fn skips_first(node: &Node) -> bool {
+    node.attr(attr_key(&Name::new(STORY_SKIP_FIRST))) == Some(&AttrValue::Bool(true))
 }
 
 /// What stands at the head and the foot of every page, for whoever reads the document as prose: the
@@ -157,7 +174,8 @@ fn ends(doc: &ed_api::model::Document, sheet: &Geometry) -> Vec<ed_api::Ended> {
     for head in [true, false] {
         if let Some(node) = story(doc, head) {
             let edge = length(&node, STORY_EDGE, 0, MARGIN).unwrap_or(EDGE);
-            found.push(ed_api::Ended { head, edge, what: ed_api::Stands::Blocks(node) });
+            let skip_first = skips_first(&node);
+            found.push(ed_api::Ended { head, edge, skip_first, what: ed_api::Stands::Blocks(node) });
         }
         let (name, align) = if head { (HEADER, HEADER_ALIGN) } else { (FOOTER, FOOTER_ALIGN) };
         let Some(AttrValue::Str(template)) = root.attr(attr_key(&Name::new(name))) else {
@@ -195,7 +213,12 @@ fn ends(doc: &ed_api::model::Document, sheet: &Geometry) -> Vec<ed_api::Ended> {
             marks: Vec::new(),
             text: vec![Stretch { text: Arc::from(text), look, link: None, change: None }],
         };
-        found.push(ed_api::Ended { head, edge, what: ed_api::Stands::Line(Box::new(passage)) });
+        found.push(ed_api::Ended {
+            head,
+            edge,
+            skip_first: false,
+            what: ed_api::Stands::Line(Box::new(passage)),
+        });
     }
     found
 }
@@ -292,6 +315,41 @@ fn stories(r: &mut Registrar<'_>) -> Result<(), RegisterError> {
         value: ValueType::Int,
         on: Scope::Only(stories.to_vec()),
     })?;
+    r.attr(AttrSpec {
+        name: Name::new(STORY_SKIP_FIRST),
+        value: ValueType::Bool,
+        on: Scope::Only(stories.to_vec()),
+    })?;
+    for (command, head) in [(SET_PAGE_HEAD, true), (SET_PAGE_FOOT, false)] {
+        r.command(&Name::new(command), move |tx, args| {
+            let skip = match args.get(STORY_SKIP_FIRST) {
+                None => None,
+                Some(AttrValue::Null | AttrValue::Bool(false)) => Some(None),
+                Some(AttrValue::Bool(true)) => Some(Some(AttrValue::Bool(true))),
+                Some(_) => return Err(CommandError::BadArg(Arc::from(STORY_SKIP_FIRST))),
+            };
+            let edge = match args.get(STORY_EDGE) {
+                None => None,
+                Some(AttrValue::Null) => Some(None),
+                Some(AttrValue::Int(edge)) if (0..=MARGIN).contains(edge) => {
+                    Some(Some(AttrValue::Int(*edge)))
+                }
+                Some(_) => return Err(CommandError::BadArg(Arc::from(STORY_EDGE))),
+            };
+            let Some(node) = story(tx.doc(), head) else {
+                return Ok(Applied::NotApplicable);
+            };
+            let mut changed = false;
+            for (name, value) in [(STORY_SKIP_FIRST, skip), (STORY_EDGE, edge)] {
+                let key = attr_key(&Name::new(name));
+                if let Some(value) = value.filter(|value| node.attr(key) != value.as_ref()) {
+                    tx.set_attr(node.id(), key, value)?;
+                    changed = true;
+                }
+            }
+            Ok(if changed { Applied::Yes } else { Applied::NotApplicable })
+        })?;
+    }
     for (command, head) in [(REMOVE_PAGE_HEAD, true), (REMOVE_PAGE_FOOT, false)] {
         r.command(&Name::new(command), move |tx, _| {
             let Some(node) = story(tx.doc(), head) else {

@@ -302,6 +302,7 @@ fn text_keeps_its_look() {
     // A link at the head of pages is named by that part.
     let head = End {
         edge: Au::points(30),
+        skip_first: false,
         pieces: vec![Piece::Text(Passage { text: vec![to("x", "https://h.example")], ..plain("") })],
     };
     let parts = parts(&Prose { head: Some(head), ..self::prose(vec![]) });
@@ -600,8 +601,12 @@ fn a_table_says_its_lines_its_side_and_its_cells_colours() {
 
 #[test]
 fn what_stands_at_the_ends_of_pages_is_in_parts_of_its_own() {
-    let foot = End { edge: Au::points(30), pieces: vec![Piece::Text(plain("Page {page} of {pages}."))] };
-    let head = End { edge: Au::points(100), pieces: vec![] };
+    let foot = End {
+        edge: Au::points(30),
+        skip_first: false,
+        pieces: vec![Piece::Text(plain("Page {page} of {pages}."))],
+    };
+    let head = End { edge: Au::points(100), skip_first: false, pieces: vec![] };
     let prose = Prose { head: Some(head), foot: Some(foot), ..prose(vec![Piece::Text(plain("{page}"))]) };
     let parts = parts(&prose);
     let kinds = &parts["[Content_Types].xml"];
@@ -615,8 +620,11 @@ fn what_stands_at_the_ends_of_pages_is_in_parts_of_its_own() {
     // Each stands as far from the sheet's edge as it says, and no further than its margin.
     assert!(document.contains(r#"w:header="1440" w:footer="600""#), "{document}");
     // In Arabic words the numbers run as the words do, and the spaces around them too.
-    let arabic =
-        End { edge: Au::points(30), pieces: vec![Piece::Text(plain("صفحة {page} من {pages}"))] };
+    let arabic = End {
+        edge: Au::points(30),
+        skip_first: false,
+        pieces: vec![Piece::Text(plain("صفحة {page} من {pages}"))],
+    };
     let said = self::parts(&Prose { foot: Some(arabic), ..self::prose(vec![]) })["word/footer1.xml"].clone();
     assert_eq!(
         times(&said, "<w:rtl/>"),
@@ -636,6 +644,14 @@ fn what_stands_at_the_ends_of_pages_is_in_parts_of_its_own() {
     assert_eq!(times(foot, r#"w:fldCharType="begin""#), 2);
     assert_eq!(times(foot, r#"w:fldCharType="end""#), 2);
     assert!(!foot.contains("{page"), "{foot}");
+    // An end left off the first page: that page is a title's page, with no such end of its own and
+    // the other end again; without any left off there is no title's page.
+    assert!(!document.contains("titlePg") && !document.contains(r#"w:type="first""#));
+    let without_head =
+        Prose { head: prose.head.clone().map(|head| End { skip_first: true, ..head }), ..prose.clone() };
+    let said = self::parts(&without_head)["word/document.xml"].clone();
+    assert!(said.contains(r#"<w:headerReference w:type="default" r:id="rIdHead"/><w:footerReference w:type="default" r:id="rIdFoot"/><w:footerReference w:type="first" r:id="rIdFoot"/><w:pgSz"#), "{said}");
+    assert!(said.contains("<w:titlePg/></w:sectPr>"), "{said}");
     // An end with nothing in it is still a part with a paragraph.
     assert!(parts["word/header1.xml"].ends_with("<w:p/></w:hdr>"));
     // In the document's own text the same words are only words.
@@ -709,7 +725,8 @@ fn pictures_are_carried_in_the_file() {
     // 400 - 30 - 120 points from the left.
     assert!(from_right.contains("<wp:posOffset>3175000</wp:posOffset></wp:positionH>"), "{from_right}");
     // A picture in what stands at the head of pages is linked from that part.
-    let head = End { edge: Au::points(30), pieces: vec![Piece::Text(with_objects(logo, 1))] };
+    let head =
+        End { edge: Au::points(30), skip_first: false, pieces: vec![Piece::Text(with_objects(logo, 1))] };
     let parts = self::parts(&Prose { head: Some(head), ..self::prose(vec![]) });
     assert!(parts["word/_rels/header1.xml.rels"].contains(r#"Id="rIdPicture1""#));
     assert!(parts["word/_rels/header1.xml.rels"].contains(r#"Target="media/image1.png""#));

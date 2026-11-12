@@ -129,11 +129,21 @@ pub fn export(prose: &Prose, sources: &Sources<'_>) -> Vec<u8> {
     let foot = prose.foot.as_ref().map(|foot| end(&mut book, foot, "ftr"));
     let sheet = prose.sheet;
     body.xml.push_str("<w:sectPr>");
+    // Where one end is left off the first page, that page is a title's page with ends of its own:
+    // none for the end that is left off, the same again for the other.
+    let skips = |end: &Option<End>| end.as_ref().is_some_and(|end| end.skip_first);
+    let title_page = skips(&prose.head) || skips(&prose.foot);
     if head.is_some() {
         body.xml.push_str(r#"<w:headerReference w:type="default" r:id="rIdHead"/>"#);
+        if title_page && !skips(&prose.head) {
+            body.xml.push_str(r#"<w:headerReference w:type="first" r:id="rIdHead"/>"#);
+        }
     }
     if foot.is_some() {
         body.xml.push_str(r#"<w:footerReference w:type="default" r:id="rIdFoot"/>"#);
+        if title_page && !skips(&prose.foot) {
+            body.xml.push_str(r#"<w:footerReference w:type="first" r:id="rIdFoot"/>"#);
+        }
     }
     let (left, right) = if sheet.rtl { (sheet.end, sheet.start) } else { (sheet.start, sheet.end) };
     let edge = |end: Option<&End>, margin| twips(end.map_or(margin, |end| end.edge).min(margin));
@@ -149,6 +159,9 @@ pub fn export(prose: &Prose, sources: &Sources<'_>) -> Vec<u8> {
         edge(prose.head.as_ref(), sheet.top),
         edge(prose.foot.as_ref(), sheet.bottom),
     );
+    if title_page {
+        body.xml.push_str("<w:titlePg/>");
+    }
     if sheet.rtl {
         body.xml.push_str("<w:bidi/>");
     }

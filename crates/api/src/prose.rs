@@ -44,6 +44,8 @@ pub struct Ended {
     pub head: bool,
     /// How far from the sheet's edge.
     pub edge: Au,
+    /// Not on the first page.
+    pub skip_first: bool,
     pub what: Stands,
 }
 
@@ -313,7 +315,7 @@ impl Registry {
             let end = if ended.head { &mut head } else { &mut foot };
             match end {
                 Some(end) => end.pieces.extend(pieces),
-                None => *end = Some(End { edge: ended.edge, pieces }),
+                None => *end = Some(End { edge: ended.edge, skip_first: ended.skip_first, pieces }),
             }
         }
         Prose { sheet, body, notes, head, foot }

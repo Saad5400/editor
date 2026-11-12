@@ -7033,3 +7033,50 @@ fn a_row_of_a_table_and_the_whole_table_are_picked() {
     assert_eq!(world.try_run(table::PICK_ROW, &Args::new()), Ok(Ran::NotApplicable));
     assert_eq!(world.try_run(table::PICK_TABLE, &Args::new()), Ok(Ran::NotApplicable));
 }
+
+#[test]
+fn the_head_of_pages_is_left_off_the_first_page_where_it_says_so() {
+    let mut world = World::new(sheet(260, 300));
+    world.write(&[LATIN; 12]);
+    world.run(document::ADD_PAGE_HEAD, &Args::new().with("text", word("HEAD")));
+    world.run(document::ADD_PAGE_FOOT, &Args::new().with("text", word("FOOT")));
+    let pages = world.settle();
+    assert!(pages.len() >= 3);
+    let shown = |world: &World, page: usize| -> Vec<String> {
+        lettered(&world.pages.show(page).unwrap()).into_iter().map(|run| run.3).collect()
+    };
+    let has = |world: &World, page: usize, text: &str| shown(world, page).iter().any(|run| run == text);
+    assert!(has(&world, 0, "HEAD") && has(&world, 0, "FOOT") && has(&world, 1, "HEAD"));
+    let first_line = pieces(&pages[0], &world.pages.geometry())[0].y;
+    // Said of the head: the first page shows none, the others do; the foot is on every page, and
+    // the first page's text starts where it did.
+    let skip = |on: bool| Args::new().with(document::STORY_SKIP_FIRST, AttrValue::Bool(on));
+    world.run(document::SET_PAGE_HEAD, &skip(true));
+    let after = world.settle();
+    assert_eq!(after.len(), pages.len());
+    assert!(!has(&world, 0, "HEAD") && has(&world, 0, "FOOT"));
+    assert!(has(&world, 1, "HEAD") && has(&world, 2, "HEAD"));
+    assert_eq!(pieces(&after[0], &world.pages.geometry())[0].y, first_line);
+    // A click where the head would stand on the first page finds the page's own text.
+    let at = ed_layout::hit(&after[0], &world.pages.geometry(), pt(40), pt(2)).unwrap();
+    assert_eq!(at.node, world.block(0));
+    // Read as prose it says so, for a Word file.
+    let prose = world.registry.prose(world.doc(), sheet(260, 300));
+    assert!(prose.head.as_ref().unwrap().skip_first && !prose.foot.as_ref().unwrap().skip_first);
+    // Said again it changes nothing; taken back, the first page shows the head again.
+    assert_eq!(world.try_run(document::SET_PAGE_HEAD, &skip(true)), Ok(Ran::NotApplicable));
+    world.run(document::SET_PAGE_HEAD, &skip(false));
+    world.settle();
+    assert!(has(&world, 0, "HEAD"));
+    // How far the foot stands from the sheet's edge is set the same way.
+    let before = lettered(&world.pages.show(0).unwrap()).into_iter().find(|run| run.3 == "FOOT").unwrap().1;
+    world.run(document::SET_PAGE_FOOT, &Args::new().with(document::STORY_EDGE, int(i64::from(pt(10).0))));
+    world.settle();
+    let lower = lettered(&world.pages.show(0).unwrap()).into_iter().find(|run| run.3 == "FOOT").unwrap().1;
+    assert!(lower > before, "{lower:?} {before:?}");
+    // Without such blocks there is nothing to set; what is no yes or no is refused.
+    world.run(document::REMOVE_PAGE_HEAD, &Args::new());
+    assert_eq!(world.try_run(document::SET_PAGE_HEAD, &skip(true)), Ok(Ran::NotApplicable));
+    let odd = Args::new().with(document::STORY_SKIP_FIRST, word("yes"));
+    assert!(world.try_run(document::SET_PAGE_FOOT, &odd).is_err());
+}

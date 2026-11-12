@@ -29,6 +29,8 @@ pub struct Prose {
 pub struct End {
     /// How far it stands from the sheet's edge.
     pub edge: Au,
+    /// The first page does not show it: a page of the title.
+    pub skip_first: bool,
     pub pieces: Vec<Piece>,
 }
 
