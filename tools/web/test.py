@@ -952,6 +952,31 @@ def ruler_checks(browser, url):
     back = page.evaluate(said)
     check('a margin\'s edge is drawn to make the margin wider, and one step takes that back',
           close(wider[3] - start[3], 30) and wider[4] == start[4] and back[3] == start[3], (start, wider, back))
+    # A press on the ruler inside the text's room puts a stop for the tab key there; the stop is
+    # drawn along to move it and off the ruler to take it away.
+    tabs = f"String({view}.look().attrs.tabs ?? '')"
+    box = page.evaluate("(() => { const r = document.querySelector('.ed-ruler-strip').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()")
+    page.mouse.click(box[0] + box[2] / 2, box[1] + 6)
+    page.evaluate(settle)
+    put = page.evaluate(f"[{tabs}, document.querySelectorAll('.ed-ruler-tab').length]")
+    stop = page.evaluate("(() => { const r = document.querySelector('.ed-ruler-tab').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
+    page.mouse.move(stop[0], stop[1])
+    page.mouse.down()
+    page.mouse.move(stop[0] + 40, stop[1], steps=3)
+    page.mouse.up()
+    page.evaluate(settle)
+    moved_stop = page.evaluate(f"[{tabs}, document.querySelectorAll('.ed-ruler-tab').length]")
+    stop = page.evaluate("(() => { const r = document.querySelector('.ed-ruler-tab').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
+    page.mouse.move(stop[0], stop[1])
+    page.mouse.down()
+    page.mouse.move(stop[0], stop[1] + 80, steps=3)
+    page.mouse.up()
+    page.evaluate(settle)
+    gone = page.evaluate(f"[{tabs}, document.querySelectorAll('.ed-ruler-tab').length]")
+    first_at = int(put[0].split(':')[0]) if put[0] else 0
+    moved_at = int(moved_stop[0].split(':')[0]) if moved_stop[0] else 0
+    check('a press on the ruler puts a stop for the tab key there, which is drawn along to move it and off the ruler to take it away',
+          put[1] == 1 and put[0].endswith(':s') and first_at > 64 and abs(abs(moved_at - first_at) - round(40 / k / 64) * 64) <= 64 and moved_stop[1] == 1 and gone == ['', 0], (put, moved_stop, gone))
     # A reader sees the ruler and draws nothing.
     page.evaluate(f"{view}.setEditable(false)")
     page.evaluate(settle)

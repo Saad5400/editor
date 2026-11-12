@@ -4,7 +4,8 @@
 // to make the margins wider or narrower (for everyone: they are the document's); the three
 // markers are drawn to set the block's indents: the lower one at the side lines start at for
 // all its lines, the upper one for its first line only, the one at the other side for where
-// its lines end.
+// its lines end. A press on the strip inside the text's room puts a stop for the tab key there;
+// a stop is drawn along to move it, and drawn off the strip to take it away.
 //
 //   const strip = ruler(view, document.querySelector('#over-the-editor'));
 //   const strip = ruler(view, host, { lang: 'en', unit: 'in' });
@@ -25,6 +26,7 @@ export const WORDS = {
         'indent-start': 'إزاحة الفقرة: اسحب لتغييرها',
         'first-line': 'إزاحة السطر الأول: اسحب لتغييرها',
         'indent-end': 'إزاحة نهاية الفقرة: اسحب لتغييرها',
+        tab: 'علامة جدولة: اسحبها لنقلها، أو خارج المسطرة لحذفها',
     },
     en: {
         ruler: 'Ruler',
@@ -33,6 +35,7 @@ export const WORDS = {
         'indent-start': 'Paragraph indent: drag to change it',
         'first-line': 'First line indent: drag to change it',
         'indent-end': 'Indent where lines end: drag to change it',
+        tab: 'Tab stop: drag to move it, or off the ruler to remove it',
     },
 };
 
@@ -48,6 +51,9 @@ const STYLE = `
 .ed-ruler-mark[data-at='indent-start']::before, .ed-ruler-mark[data-at='indent-end']::before { bottom: 0; border-top: 0; border-bottom: 8px solid var(--ed-ruler-accent, #1c7ed6); }
 .ed-ruler-mark[data-at='first-line'] { top: 0; }
 .ed-ruler-mark[data-at='first-line']::before { top: 0; border-bottom: 0; border-top: 8px solid var(--ed-ruler-accent, #1c7ed6); }
+.ed-ruler-tab { position: absolute; bottom: 2px; width: 9px; height: 8px; margin-left: -4px; cursor: ew-resize;
+  border-bottom: 2px solid var(--ed-ruler-ink, #495057); }
+.ed-ruler-tab::before { content: ''; position: absolute; left: 3px; bottom: 0; height: 100%; border-left: 2px solid var(--ed-ruler-ink, #495057); }
 .ed-ruler-guide { position: absolute; top: 0; width: 1px; height: 100%; background: var(--ed-ruler-accent, #1c7ed6); pointer-events: none; }
 `;
 
@@ -85,7 +91,17 @@ export function ruler(view, host, { lang, unit = 'cm', words = {} } = {}) {
         const sheet = view.sheetNow();
         const { attrs } = view.look();
         const length = (name) => (typeof attrs[name] === 'number' ? attrs[name] : 0);
-        return { sheet, k: view.scale / AU, start: length('indent-start'), first: length('first-line'), end: length('indent-end') };
+        // The stops of the tab key, as the block says them: how far, what the text does there, dots or none.
+        const tabs = String(attrs.tabs ?? '').split(';').filter(Boolean).map((stop) => {
+            const [at, kind = 's', dots] = stop.split(':');
+            return { at: Number(at), kind, dots: dots === 'd' };
+        });
+        return { sheet, k: view.scale / AU, start: length('indent-start'), first: length('first-line'), end: length('indent-end'), tabs: tabs.filter((stop) => Number.isFinite(stop.at)) };
+    };
+    /** The stops as the command takes them, in order, eight at most. */
+    const written = (tabs) => {
+        const kept = [...tabs].sort((a, b) => a.at - b.at).slice(0, 8);
+        return kept.map((stop) => `${stop.at}:${stop.kind}${stop.dots ? ':d' : ''}`).join(';');
     };
     /** How many pixels from the strip's left a place stands that is `far` from the edge lines start at. */
     const across = ({ sheet, k }, far) => (sheet.rtl ? sheet.width - far : far) * k;
@@ -135,20 +151,44 @@ export function ruler(view, host, { lang, unit = 'cm', words = {} } = {}) {
         for (const handle of Object.values(handles)) {
             handle.style.display = writes ? '' : 'none';
         }
+        // The stops of the tab key, each a small mark at its place.
+        for (const old of strip.querySelectorAll('.ed-ruler-tab')) {
+            old.remove();
+        }
+        state.tabs.forEach((stop, index) => {
+            const mark = make('div', { className: 'ed-ruler-tab', title: say.tab });
+            mark.dataset.tab = String(index);
+            mark.style.left = `${across(state, sheet.start + stop.at)}px`;
+            mark.style.display = writes ? '' : 'none';
+            strip.append(mark);
+        });
     };
 
     // A handle is drawn along the strip; a line shows where it would stand; let go, the command is run.
     let held = null;
     strip.addEventListener('pointerdown', (event) => {
-        const at = event.target.dataset?.at;
-        if (!at || view.editable === false) {
+        if (view.editable === false) {
             return;
         }
+        const state = now();
+        let at = event.target.dataset?.at;
+        let tab = event.target.dataset?.tab;
+        if (!at && tab === undefined) {
+            // A press on the strip itself, inside the text's room: a new stop for the tab key there.
+            const { sheet } = state;
+            const place = far(event, state) - sheet.start;
+            if (place <= 0 || place >= sheet.width - sheet.start - sheet.end || state.tabs.length >= 8) {
+                return;
+            }
+            state.tabs.push({ at: place, kind: 's', dots: false });
+            tab = String(state.tabs.length - 1);
+        }
         event.preventDefault();
-        held = { at, state: now(), guide: make('div', { className: 'ed-ruler-guide' }) };
+        at ??= 'tab';
+        held = { at, tab: tab === undefined ? null : Number(tab), state, guide: make('div', { className: 'ed-ruler-guide' }) };
         strip.append(held.guide);
-        held.guide.style.left = event.target.style.left;
-        event.target.setPointerCapture(event.pointerId);
+        held.guide.style.left = `${event.clientX - strip.getBoundingClientRect().left}px`;
+        strip.setPointerCapture(event.pointerId);
     });
     /** How far from the edge lines start at the pointer is, in 1/64 point, to a whole point. */
     const far = (event, { sheet, k }) => {
@@ -162,6 +202,14 @@ export function ruler(view, host, { lang, unit = 'cm', words = {} } = {}) {
         const within = (value, least, most) => Math.min(Math.max(value, least), Math.max(most, least));
         const text = sheet.width - sheet.start - sheet.end;
         const at_far = far(event, state);
+        if (at === 'tab') {
+            // Drawn well off the strip, the stop is taken away; along it, it goes where it is let go.
+            const box = strip.getBoundingClientRect();
+            const off = event.clientY < box.top - 24 || event.clientY > box.bottom + 24;
+            const value = within(at_far - sheet.start, AU, text - AU);
+            const tabs = state.tabs.map((stop, index) => (index === held.tab ? { ...stop, at: value } : stop)).filter((_, index) => !(off && index === held.tab));
+            return { run: ['set-tabs', tabs.length ? { value: written(tabs) } : {}], line: sheet.start + value };
+        }
         if (at === 'margin-start') {
             const value = within(at_far, LEAST * AU, sheet.width - sheet.end - ROOM * AU);
             return { run: ['set-page', { 'margin-start': value }], line: value };

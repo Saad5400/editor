@@ -255,7 +255,9 @@ view.count();      // { words, characters, spaced, pages, picked: { words, … }
 — puts a strip over the pages that shows the sheet's width, its side margins and where the
 caret's block starts and ends its lines. The margins' edges and the three markers are drawn to
 change them: `set-page` with `margin-start` or `margin-end`, `set-indent` with `indent-start`,
-`first-line` or `indent-end`. `view.sheetNow()` tells the sheet in use.
+`first-line` or `indent-end`. `view.sheetNow()` tells the sheet in use. A press on the strip inside
+the text's room puts a stop for the tab key there (`set-tabs`); a stop is drawn along to move it
+and off the strip to take it away.
 
 ## Things to tick
 
