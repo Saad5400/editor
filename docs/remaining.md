@@ -79,8 +79,8 @@ the window, the page keys by a window's height, F3). Left, all of them polish:
 - The find bar lies over the first lines of the page; the picture cut to size is shown in the
   middle of the window, not where the picture is; the zoom keeps no point still and shows no
   number.
-- For those who do not see the pages: the unseen field and the canvases say nothing of
-  themselves, and the Tab key never leaves the editor.
+- For those who do not see the pages: what is on them is not told to a reader of screens
+  beyond the field that takes the keys saying what it is (Escape, then Tab, leaves the pages).
 
 ## Contracts
 

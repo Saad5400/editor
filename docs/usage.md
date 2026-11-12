@@ -360,7 +360,9 @@ numbered list, +8 a list of dots, +B a quote, +S strikes the text through; Ctrl/
 the end, or from edge to edge; Ctrl/⌘+K makes or changes a link; Alt+Shift+↑/↓ moves the block.
 Ctrl+Backspace and Ctrl+Delete (⌥ on a Mac) erase a whole word; Ctrl/⌘+Enter starts a new page;
 Ctrl/⌘+F looks for words and Ctrl/⌘+H replaces them. With the find bar open, F3 or Ctrl/⌘+G goes to the next place
-found (with shift, the one before). PageUp and PageDown go a window's height. Picked text is drawn
+found (with shift, the one before). PageUp and PageDown go a window's height. Ctrl+↑ and Ctrl+↓
+(⌥ on a Mac) go by blocks; a second click held and drawn on picks word by word; Escape, then Tab,
+leaves the pages for what follows them on your page. Picked text is drawn
 to another place with the mouse (with Ctrl, or ⌥ on a Mac, a copy of it).
 
 Typed, not chosen: `- `, `1. `, `# ` and their like at the start of a paragraph make a list or a
