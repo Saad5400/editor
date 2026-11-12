@@ -931,7 +931,7 @@ fn the_application_is_handed_a_document_as_a_file_over_http() {
         "{word_file}"
     );
     assert!(get("/v1/docs/deal/docx", None).starts_with("HTTP/1.1 401 "));
-    assert!(get("/v1/docs/deal/doc", Some(&reader)).starts_with("HTTP/1.1 404 "));
+    assert!(get("/v1/docs/deal/docx/more", Some(&reader)).starts_with("HTTP/1.1 404 "));
     // No pass, no file; a printer that cannot, says why; another path or way of asking leads nowhere.
     assert!(get("/v1/docs/deal/pdf", None).starts_with("HTTP/1.1 401 "));
     // Asked with POST, the pictures the application keeps go along, each under its address.
