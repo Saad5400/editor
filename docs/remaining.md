@@ -48,9 +48,12 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 
 - PDF (ADR 0040 gives it links that are followed and an outline of the titles): tags for readers
   that read aloud (PDF/UA) and for keeping (PDF/A), the cover and the picture behind the pages.
-- Word file: lists as Word's own numbering (their numbers are written out), a suggestion's
-  changes of look as tracked changes, WebP pictures, a look in Word itself (checked with LibreOffice only),
-  reading a Word file in.
+- Word file written: lists as Word's own numbering (their numbers are written out), a
+  suggestion's changes of look as tracked changes, WebP pictures, a look in Word itself (checked
+  with LibreOffice only).
+- Word file read (ADR 0046 reads text, looks, titles, lists, tables, links and pictures in the
+  page): its sheet, heads and feet, notes, tracked changes and comments, merged cells and column
+  widths, what floats; a file made by Word itself; reading one on the server's side.
 
 ## Server and application
 

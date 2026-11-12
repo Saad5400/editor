@@ -143,6 +143,15 @@ content as named values ([`commands.md`](commands.md) says how), or `view.bring(
 A picture in pasted HTML is put in by its address; a picture's file on the clipboard is put in
 as a picture, through your `upload` if you gave one.
 
+## A Word file
+
+`await view.bringWord(file)` puts a `.docx` file's content in at the caret — text with its looks,
+titles, lists, tables, links and pictures — and resolves `false` where the file is not one. A
+`.docx` dropped on a page does the same where it is dropped. The file is read in the browser;
+nothing is sent anywhere. For a button: `<input type="file" accept=".docx">` and
+`view.bringWord(input.files[0])`. What is not read is listed in
+[ADR 0046](adr/0046-a-word-file-read-in.md).
+
 ## Links
 
 `view.run('set-link', { value })` makes what is picked a link; with nothing picked and the caret inside

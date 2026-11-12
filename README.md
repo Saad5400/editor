@@ -52,7 +52,8 @@ curl -o trial.docx http://127.0.0.1:8091/v1/docs/trial/docx
   undo and redo, text composed by an input method, typing shortcuts (`1.`, `-`, `#` and a
   space) and keys for titles, lists and links.
 - **Copy and paste**: with looks, titles, lists, tables, links and pictures — from this editor,
-  from Word, from a web page — or the words alone.
+  from Word, from a web page — or the words alone. A Word file (`.docx`) dropped on a page is
+  read in the same way.
 - **Pages**: real pages with margins, heads and feet written in where they stand, page numbers,
   keep-with-next, widows and orphans, a sheet of any size, right-to-left sheets; an outline of the
   titles for a panel beside them.

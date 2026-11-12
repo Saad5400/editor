@@ -283,7 +283,7 @@ class Reader {
 }
 
 /** Blocks as the named values the `paste` command reads, each name under `under`. */
-function said(blocks, under, args) {
+export function said(blocks, under, args) {
     args[`${under}n`] = blocks.length;
     blocks.forEach((block, at) => {
         const here = `${under}${at}.`;

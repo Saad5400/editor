@@ -2,7 +2,7 @@
 
 The browser is the one named in ED_CHROME, else a Chromium that Playwright downloaded before, else
 the one this Playwright wants."""
-import functools, glob, http.server, os, sys, threading
+import base64, functools, glob, http.server, os, subprocess, sys, tempfile, threading
 from playwright.sync_api import sync_playwright
 
 ROOT = __file__.rsplit('/tools/', 1)[0]
@@ -947,6 +947,44 @@ def main():
         page.wait_for_timeout(100)
         twice = [text.replace('\ufffc', '') for text in texts()[count - 1:] if text]
         check('copied here and put in again, the same blocks stand twice', twice[:6] == ['Head', 'plain bold go', 'one', 'two', 'a', 'b'], twice)
+        # A Word file is read in the page and put in with its titles, lists, table, looks and link.
+        # The file is made here by LibreOffice out of HTML, so that it is a file another program wrote.
+        office = next((name for name in ['soffice', 'libreoffice'] if subprocess.run(['which', name], capture_output=True).returncode == 0), None)
+        if office is None:
+            print('web-test: no LibreOffice here, a Word file is not read')
+        else:
+            with tempfile.TemporaryDirectory() as made:
+                source = os.path.join(made, 'from-word.html')
+                with open(source, 'w', encoding='utf-8') as out:
+                    out.write('<html><head><meta charset="utf-8"></head><body><h1>Lease</h1><p>The <b>tenant</b> pays <a href="https://example.com/rent">the rent</a>.</p><ol><li>first</li><li>second</li></ol><ul><li>dot</li></ul><table border="1"><tr><td>Month</td><td>Sum</td></tr><tr><td>May</td><td><i>100</i></td></tr></table><p dir="rtl" style="text-align:center">عقد إيجار</p></body></html>')
+                subprocess.run([office, '--headless', '--convert-to', 'docx:MS Word 2007 XML', '--outdir', made, source], capture_output=True, timeout=180, env={**os.environ, 'HOME': made})
+                with open(os.path.join(made, 'from-word.docx'), 'rb') as file:
+                    packed = base64.b64encode(file.read()).decode()
+            page.keyboard.press('Control+End')
+            page.keyboard.press('Enter')
+            count = len(texts())
+            titles_before = page.evaluate("window.editor.ask('titles').length")
+            cells_before = page.evaluate("window.editor.ask('cells').length")
+            done = page.evaluate("""async (packed) => {
+                const bytes = Uint8Array.from(atob(packed), (letter) => letter.charCodeAt(0));
+                return window.editor.bringWord(new Blob([bytes]));
+            }""", packed)
+            page.wait_for_timeout(200)
+            read = [text for text in texts()[count - 1:] if text]
+            outline = page.evaluate("window.editor.ask('titles')")
+            cells_after = page.evaluate("window.editor.ask('cells').length")
+            check('a Word file is put in with its title, text, lists and table', done is True and read[:9] == ['Lease', 'The tenant pays the rent.', 'first', 'second', 'dot', 'Month', 'Sum', 'May', '100'] and 'عقد إيجار' in read and len(outline) == titles_before + 1 and (outline[-1]['text'], outline[-1]['level']) == ('Lease', 1) and cells_after == cells_before + 4, (done, read, outline[-1:], cells_before, cells_after))
+            page.keyboard.press('Control+End')
+            page.keyboard.press('Control+Shift+Home')
+            again = page.evaluate("""() => {
+                const data = new DataTransfer();
+                document.querySelector('.ed-input').dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, cancelable: true }));
+                return data.getData('text/html');
+            }""")
+            again = again[again.rfind('Lease</h1>'):]
+            check('with its looks, its link, and what its lists count with', '<b>tenant</b>' in again and '<a href="https://example.com/rent">the rent</a>' in again and '<ol><li dir="ltr">first</li><li dir="ltr">second</li></ol><ul><li dir="ltr">dot</li></ul>' in again and '<i>100</i>' in again and 'dir="rtl" style="text-align:center">عقد إيجار' in again, again[:900])
+            refused = page.evaluate("window.editor.bringWord(new Blob(['not a Word file']))")
+            check('a file that is no Word file puts nothing in', refused is False, refused)
         # With the shift key the words alone go in.
         page.keyboard.press('Control+End')
         page.evaluate("document.querySelector('.ed-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'V', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))")

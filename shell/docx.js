@@ -1,0 +1,314 @@
+// A Word file (.docx) read into the content the `paste` command is told: blocks of text with their
+// looks, titles, items of lists, tables, links and pictures. The file is a zip of XML parts; the
+// browser unpacks and reads them. Nothing in it is run.
+
+import { said } from './clip.js';
+
+const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+const WP = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
+/** As many as the command takes, and the largest picture carried inside a document. */
+const MOST = { blocks: 5000, runs: 2000, rows: 100, cols: 20, tables: 3, picture: 3 << 20, part: 64 << 20 };
+/** The colours Word names for a marker's ink. */
+const MARKERS = {
+    yellow: 0xffff00ff, green: 0x00ff00ff, cyan: 0x00ffffff, magenta: 0xff00ffff, blue: 0x0000ffff, red: 0xff0000ff,
+    darkBlue: 0x000080ff, darkCyan: 0x008080ff, darkGreen: 0x008000ff, darkMagenta: 0x800080ff, darkRed: 0x800000ff,
+    darkYellow: 0x808000ff, darkGray: 0x808080ff, lightGray: 0xc0c0c0ff, black: 0x000000ff,
+};
+const KINDS = { png: 'png', jpg: 'jpeg', jpeg: 'jpeg', gif: 'gif', webp: 'webp' };
+
+/** The parts of a zip file by name: each a function that unpacks it. */
+function parts(bytes) {
+    const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    // The index's end is the last record of the file; a note may follow it.
+    let end = bytes.length - 22;
+    while (end >= 0 && data.getUint32(end, true) !== 0x06054b50) {
+        end -= 1;
+    }
+    if (end < 0) {
+        return null;
+    }
+    const found = new Map();
+    let at = data.getUint32(end + 16, true);
+    for (let left = data.getUint16(end + 10, true); left > 0 && at + 46 <= bytes.length; left -= 1) {
+        if (data.getUint32(at, true) !== 0x02014b50) {
+            return null;
+        }
+        const method = data.getUint16(at + 10, true);
+        const [packed, whole] = [data.getUint32(at + 20, true), data.getUint32(at + 24, true)];
+        const [name, extra, note] = [data.getUint16(at + 28, true), data.getUint16(at + 30, true), data.getUint16(at + 32, true)];
+        const local = data.getUint32(at + 42, true);
+        const path = new TextDecoder().decode(bytes.subarray(at + 46, at + 46 + name));
+        found.set(path, async () => {
+            if (whole > MOST.part || local + 30 > bytes.length) {
+                return null;
+            }
+            const start = local + 30 + data.getUint16(local + 26, true) + data.getUint16(local + 28, true);
+            const stored = bytes.subarray(start, start + packed);
+            if (method === 0) {
+                return stored;
+            }
+            if (method !== 8) {
+                return null;
+            }
+            const unpacked = new Blob([stored]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+            return new Uint8Array(await new Response(unpacked).arrayBuffer());
+        });
+        at += 46 + name + extra + note;
+    }
+    return found;
+}
+
+/** A part read as XML, or null where there is none. */
+async function xml(found, path) {
+    const bytes = await found.get(path)?.();
+    if (!bytes) {
+        return null;
+    }
+    const parsed = new DOMParser().parseFromString(new TextDecoder().decode(bytes), 'application/xml');
+    return parsed.getElementsByTagName('parsererror').length ? null : parsed;
+}
+
+/** The children of an element that are Word's elements of a name. */
+const children = (element, name) => [...(element?.children ?? [])].filter((child) => child.namespaceURI === W && child.localName === name);
+const child = (element, name) => children(element, name)[0] ?? null;
+const value = (element, name = 'val') => element?.getAttributeNS(W, name) ?? null;
+/** Whether a setting that is on by being there is on: Word turns it off with a nought. */
+const on = (element) => element !== null && !['0', 'false', 'off', 'none'].includes(value(element) ?? '1');
+
+/** The kind of list a way of numbering makes. */
+function listed(format) {
+    return (
+        { bullet: 'bullet', decimal: 'decimal', lowerLetter: 'alpha', upperLetter: 'alpha', lowerRoman: 'roman', upperRoman: 'roman', arabicAbjad: 'abjad', arabicAlpha: 'abjad', hindiNumbers: 'arabic-indic' }[format] ?? 'decimal'
+    );
+}
+
+/** What the file's own parts say that its text refers to: titles' styles, lists, links, pictures. */
+async function setting(found) {
+    const about = { levels: new Map(), lists: new Map(), targets: new Map() };
+    const styles = await xml(found, 'word/styles.xml');
+    for (const style of children(styles?.documentElement, 'style')) {
+        const named = /^heading ([1-9])$/i.exec(value(child(style, 'name')) ?? '');
+        const outline = value(child(child(style, 'pPr'), 'outlineLvl'));
+        const level = named ? Number(named[1]) : outline !== null ? Number(outline) + 1 : null;
+        if (level >= 1 && level <= 9) {
+            about.levels.set(value(style, 'styleId'), Math.min(level, 6));
+        }
+    }
+    const numbering = await xml(found, 'word/numbering.xml');
+    const shapes = new Map();
+    for (const shape of children(numbering?.documentElement, 'abstractNum')) {
+        const formats = new Map(children(shape, 'lvl').map((level) => [value(level, 'ilvl'), value(child(level, 'numFmt'))]));
+        shapes.set(value(shape, 'abstractNumId'), formats);
+    }
+    for (const list of children(numbering?.documentElement, 'num')) {
+        about.lists.set(value(list, 'numId'), shapes.get(value(child(list, 'abstractNumId'))) ?? new Map());
+    }
+    const links = await xml(found, 'word/_rels/document.xml.rels');
+    for (const link of links?.documentElement?.children ?? []) {
+        about.targets.set(link.getAttribute('Id'), { to: link.getAttribute('Target') ?? '', outside: link.getAttribute('TargetMode') === 'External' });
+    }
+    return about;
+}
+
+/** The looks a run's settings give its text. */
+function looksOf(settings, link) {
+    const looks = {};
+    for (const [name, look] of [['b', 'bold'], ['i', 'italic'], ['strike', 'strike']]) {
+        if (on(child(settings, name))) {
+            looks[look] = true;
+        }
+    }
+    if (on(child(settings, 'u'))) {
+        looks.underline = true;
+    }
+    const ink = /^[0-9a-f]{6}$/i.exec(value(child(settings, 'color')) ?? '');
+    if (ink && !link) {
+        looks.color = ((parseInt(ink[0], 16) << 8) | 0xff) >>> 0;
+    }
+    const marker = MARKERS[value(child(settings, 'highlight'))];
+    const shade = /^[0-9a-f]{6}$/i.exec(value(child(settings, 'shd'), 'fill') ?? '');
+    if (marker !== undefined) {
+        looks.highlight = marker;
+    } else if (shade) {
+        looks.highlight = ((parseInt(shade[0], 16) << 8) | 0xff) >>> 0;
+    }
+    // A size is said in half points.
+    const size = Number(value(child(settings, 'sz')));
+    if (size >= 2 && size <= 2000) {
+        looks.size = Math.round(size * 32);
+    }
+    const fonts = child(settings, 'rFonts');
+    const family = value(fonts, 'ascii') ?? value(fonts, 'cs');
+    if (family && family.length <= 200) {
+        looks.font = family;
+    }
+    if (link) {
+        looks.link = link;
+    }
+    return looks;
+}
+
+class Reader {
+    constructor(found, about, depth) {
+        this.found = found;
+        this.about = about;
+        this.depth = depth;
+        this.blocks = [];
+    }
+
+    /** A picture drawn in a run: its file read into an address, with the size it is drawn at. */
+    async picture(drawing) {
+        const blip = drawing.getElementsByTagNameNS(A, 'blip')[0];
+        const target = this.about.targets.get(blip?.getAttributeNS(R, 'embed'));
+        const kind = KINDS[(target?.to.split('.').pop() ?? '').toLowerCase()];
+        const bytes = kind ? await this.found.get(`word/${target.to.replace(/^\//, '')}`)?.() : null;
+        if (!bytes || bytes.length > MOST.picture) {
+            return null;
+        }
+        let text = '';
+        for (let at = 0; at < bytes.length; at += 0x8000) {
+            text += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+        }
+        const extent = drawing.getElementsByTagNameNS(WP, 'extent')[0];
+        // Sizes are said in units of which 12700 make a point.
+        const side = (name) => Math.min(Math.max(Math.round((Number(extent?.getAttribute(name)) / 12700 || 150) * 64), 64), 4000 * 64);
+        const alt = (drawing.getElementsByTagNameNS(WP, 'docPr')[0]?.getAttribute('descr') ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').slice(0, 300);
+        return { src: `data:image/${kind};base64,${btoa(text)}`, width: side('cx'), height: side('cy'), alt };
+    }
+
+    /** The stretches of a paragraph's runs, those inside links and inserted text too. */
+    async runs(element, link, out) {
+        for (const part of element.children) {
+            if (part.namespaceURI !== W || out.length >= MOST.runs) {
+                continue;
+            }
+            if (part.localName === 'hyperlink') {
+                const target = this.about.targets.get(part.getAttributeNS(R, 'id'));
+                const address = target?.outside && /^(https?:\/\/|mailto:)\S+$/i.test(target.to) && target.to.length <= 2048 ? target.to : null;
+                await this.runs(part, address, out);
+            } else if (['ins', 'smartTag', 'sdt', 'sdtContent', 'fldSimple'].includes(part.localName)) {
+                await this.runs(part, link, out);
+            } else if (part.localName === 'r') {
+                const looks = looksOf(child(part, 'rPr'), link);
+                const write = (text) => {
+                    const last = out[out.length - 1];
+                    const same = last && !last.picture && Object.keys({ ...last.looks, ...looks }).every((key) => last.looks[key] === looks[key]);
+                    if (same) {
+                        last.text += text;
+                    } else {
+                        out.push({ text, looks });
+                    }
+                };
+                for (const piece of part.children) {
+                    if (piece.namespaceURI !== W) {
+                        continue;
+                    }
+                    if (piece.localName === 't') {
+                        const text = piece.textContent.replace(/[\u0000-\u0008\u000a-\u001f\u007f-\u009f]/g, '');
+                        if (text) {
+                            write(text);
+                        }
+                    } else if (piece.localName === 'tab') {
+                        write('\t');
+                    } else if (piece.localName === 'br' && value(piece, 'type') !== 'page') {
+                        write('\n');
+                    } else if (piece.localName === 'drawing') {
+                        const picture = await this.picture(piece);
+                        if (picture) {
+                            out.push({ picture, looks: {} });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    async paragraph(element) {
+        const settings = child(element, 'pPr');
+        const level = this.about.levels.get(value(child(settings, 'pStyle'))) ?? null;
+        const block = { kind: level ? 'h' : 'p', level, list: null, depth: 0, align: null, dir: null, runs: [] };
+        const numbered = child(settings, 'numPr');
+        const formats = this.about.lists.get(value(child(numbered, 'numId')));
+        if (formats && !level && value(child(numbered, 'numId')) !== '0') {
+            const deep = value(child(numbered, 'ilvl')) ?? '0';
+            block.list = listed(formats.get(deep));
+            block.depth = Math.min(Number(deep) || 0, 8);
+        }
+        if (on(child(settings, 'bidi'))) {
+            block.dir = 'rtl';
+        }
+        // Word's left and right mean the start and the end of a line, whichever side it starts at.
+        block.align = { center: 'center', both: 'justify', distribute: 'justify', right: 'end', end: 'end' }[value(child(settings, 'jc'))] ?? null;
+        await this.runs(element, null, block.runs);
+        this.blocks.push(block);
+    }
+
+    async table(element) {
+        if (this.depth >= MOST.tables) {
+            return;
+        }
+        const rows = [];
+        for (const line of children(element, 'tr').slice(0, MOST.rows)) {
+            const cells = [];
+            for (const cell of children(line, 'tc').slice(0, MOST.cols)) {
+                const inside = new Reader(this.found, this.about, this.depth + 1);
+                await inside.body(cell);
+                // A cell with one empty paragraph has nothing in it.
+                const empty = inside.blocks.length === 1 && inside.blocks[0].kind === 'p' && !inside.blocks[0].runs.length && !inside.blocks[0].list;
+                cells.push(empty ? [] : inside.blocks);
+            }
+            if (cells.length) {
+                rows.push(cells);
+            }
+        }
+        if (!rows.length) {
+            return;
+        }
+        const cols = Math.max(...rows.map((cells) => cells.length));
+        for (const cells of rows) {
+            while (cells.length < cols) {
+                cells.push([]);
+            }
+        }
+        this.blocks.push({ kind: 'table', rows });
+    }
+
+    async body(element) {
+        for (const part of element.children) {
+            if (part.namespaceURI !== W || this.blocks.length >= MOST.blocks) {
+                continue;
+            }
+            if (part.localName === 'p') {
+                await this.paragraph(part);
+            } else if (part.localName === 'tbl') {
+                await this.table(part);
+            } else if (part.localName === 'sdt') {
+                await this.body(child(part, 'sdtContent') ?? part);
+            }
+        }
+    }
+}
+
+/**
+ * The content of a Word file — a `Blob`, a `File` or its bytes — as the `paste` command is told
+ * it, or null where the file is not one or holds nothing to put in.
+ */
+export async function word(file) {
+    const bytes = new Uint8Array(file instanceof Blob ? await file.arrayBuffer() : file);
+    const found = parts(bytes);
+    const text = found && (await xml(found, 'word/document.xml'));
+    const body = child(text?.documentElement, 'body');
+    if (!body) {
+        return null;
+    }
+    const reader = new Reader(found, await setting(found), 0);
+    await reader.body(body);
+    // The last paragraph of a file is the one its sheet's settings hang on: empty, it is no text.
+    const last = reader.blocks[reader.blocks.length - 1];
+    if (reader.blocks.length > 1 && last.kind === 'p' && !last.runs.length && !last.list) {
+        reader.blocks.pop();
+    }
+    return reader.blocks.length ? said(reader.blocks, '', {}) : null;
+}

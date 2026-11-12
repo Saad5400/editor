@@ -2,6 +2,7 @@
 // The engine decides everything; this file draws what it says and tells it what the user did.
 
 import { brought } from './clip.js';
+import { word } from './docx.js';
 import { MOTION, PICK, Request, answers, ends, list, look, others, outlines, overlay, reply } from './wire.js';
 
 const AU = 64;
@@ -12,6 +13,8 @@ const GRIP = 8;
 const HOLD = 500;
 /** The kinds of picture a document may hold. */
 const PICTURES = /^image\/(png|jpeg|gif|webp)$/;
+/** A Word file, by its name. */
+const WORD = /\.docx$/i;
 /** The largest file kept in the document itself, in bytes: as its address it is a third longer. */
 const KEPT_INSIDE = 2_900_000;
 /** No picture is put in wider than this, in points. */
@@ -249,12 +252,18 @@ export class EditorView {
             }
         });
         this.pages.addEventListener('drop', (event) => {
-            const brought = [...(event.dataTransfer?.files ?? [])].find((file) => PICTURES.test(file.type));
-            if (brought) {
+            const files = [...(event.dataTransfer?.files ?? [])];
+            const dropped = files.find((file) => PICTURES.test(file.type)) ?? files.find((file) => WORD.test(file.name));
+            if (dropped) {
                 event.preventDefault();
                 const { page, x, y } = this.place(event);
                 this.send(new Request().click(page, x, y, false));
-                this.insertPicture(brought);
+                // A Word file dropped on a page is put in where it was dropped, as a picture is.
+                if (PICTURES.test(dropped.type)) {
+                    this.insertPicture(dropped);
+                } else {
+                    this.bringWord(dropped);
+                }
             }
         });
         this.input.addEventListener('focus', () => this.draw());
@@ -1646,6 +1655,25 @@ export class EditorView {
         if (!(html && this.bring(html))) {
             this.insert(event.clipboardData.getData('text/plain'));
         }
+    }
+
+    /**
+     * Put a Word file's content (.docx: a `File`, a `Blob` or its bytes) in at the caret, with its
+     * titles, lists, tables, looks, links and pictures. Resolves false where the file is not one,
+     * or nothing of it could go in.
+     */
+    async bringWord(file) {
+        let content = null;
+        try {
+            content = await word(file);
+        } catch {
+            // Not a file that can be read as one.
+        }
+        if (!content) {
+            return false;
+        }
+        const [done] = this.send(this.request().run('paste', content), true).results.slice(-1);
+        return Boolean(done.changed);
     }
 
     /** Put what a clipboard holds as HTML in at the caret; false where nothing of it could go in. */
