@@ -1,5 +1,5 @@
 """Bugs planted in cells merged the old editor's own way and columns that say their share."""
-CMD = 'cargo test -q -p ed-clm-import --test import -- cells_merged cells_that_lay tables_and_pictures'
+CMD = 'cargo test -q -p ed-clm-import --test import -- cells_merged cells_that_lay tables_and_pictures pictures_kept a_field_that_is_chosen fields_'
 I = 'products/clm/import/src/lib.rs'
 MUTANTS = [
  ('the cells lain over are cells', I, "        for old in row.iter().filter(|old| !under(old)) {", "        for old in row.iter() {"),
@@ -11,4 +11,21 @@ MUTANTS = [
  ('shares that are not one a column are taken', I, "    if shares.len() != cols || shares.iter().any(|share| *share <= 0.0) || all <= 0.0 {", "    if shares.iter().any(|share| *share <= 0.0) || all <= 0.0 {"),
  ('a share is hundredths of the room whatever they add up to', I, "(room as f64 * share / all).round() as i64", "(room as f64 * share / 90.0).round() as i64"),
  ('a share wins over what the cell says', I, ".copied().flatten().or(part);", ".copied().flatten(); let width = part.or(width);"),
+ ('pictures that floated are not read', I, "        self.floating_pictures(old, at, rtl.then_some(text_area))", "        let _ = (at, text_area);\n        Ok(())"),
+ ('a floating picture is never mirrored', I, "        self.floating_pictures(old, at, rtl.then_some(text_area))", "        self.floating_pictures(old, at, None)"),
+ ('a floating picture without a size has the usual one', I, ".filter(|_| pixels(picture.get(side)).is_none())", ".filter(|_| false)"),
+ ('a floating picture stands in the line', I, "                (key(image::X), Some(AttrValue::Int(across.clamp(-256_000, 256_000)))),\n                (key(image::Y), Some(AttrValue::Int(far(\"y\")))),\n            ]);\n            let id0 = self.fresh(1)?;\n            let text = Arc::from(image::OBJECT.to_string());", "            ]);\n            let id0 = self.fresh(1)?;\n            let text = Arc::from(image::OBJECT.to_string());"),
+ ('a file kept by name is no picture', I, "    if named {\n        return Some(format!(\"/media/{}\", src.to_ascii_lowercase()));\n    }\n", ""),
+ ('any 36 letters are a file\'s name', I, "if [8, 13, 18, 23].contains(&at) { byte == b'-' } else { byte.is_ascii_hexdigit() }", "if [8, 13, 18, 23].contains(&at) { byte == b'-' } else { true }"),
+ ('a picture written into the document is left out', I, "    if src.starts_with(\"data:\") {\n        return inside_picture(src);\n    }\n", "    if src.starts_with(\"data:\") {\n        return None;\n    }\n"),
+ ('a field of words has choices', I, '    if !matches!(kind, "choice" | "single" | "multi") {\n        return (String::new(), value);\n    }\n', ""),
+ ('a choice may stand twice', I, "if !choice.is_empty() && !choices.contains(&choice) && choices.len() < 100 {", "if !choice.is_empty() && choices.len() < 100 {"),
+ ('a choice keeps the sign between choices', I, "choice.chars().filter(|c| !c.is_control() && *c != field::BETWEEN).collect();", "choice.chars().filter(|c| !c.is_control()).collect();"),
+ ('several chosen stay as the old editor wrote them', I, '    let parts: Vec<String> = if kind == "multi" {', '    let parts: Vec<String> = if kind == "nothing" {'),
+ ('a choice with a comma is two', I, "if choices.contains(&clean(&value)) { vec![clean(&value)] } else { split }", "split"),
+ ('what was written by hand is no choice', I, "        add(&mut choices, &part);\n", ""),
+ ('one chosen twice is kept twice', I, "        if !picked.contains(&part) {\n            picked.push(part);\n        }", "        picked.push(part);"),
+ ('a clause does not say what it is for', I, "            title.attrs.push((clause::EXPLANATION, word(&explained)));\n", ""),
+ ('an explanation keeps its tabs', I, "words.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();", "words.clone();"),
+ ('an empty paragraph of an explanation leaves a space', I, "        if !words.trim().is_empty() {\n            if !all.is_empty() {", "        if true {\n            if !all.is_empty() {"),
 ]

@@ -33,6 +33,14 @@ Status: accepted, 2026-11-12. Source: measuring. The old editor's page of a cont
    - cells merged in the old editor itself (`rmMergeOrigin`, `rmColspan`, `rmRowspan`, with
      the cells lain over saying `rmMergedTo`) as merged cells, and columns that say their
      share of the table's room (`columnSize`) as wide as that share of the page's text;
+   - the pictures that floated over the old page (`floatingImages`) as pictures that float from
+     the first block, where its floating fields are; a picture kept under the name of a file
+     (`src` a bare name of 36 letters) under the address `/media/<name>`, which the application
+     answers where it hands pictures over; a picture written into the document as it is;
+   - what a field that is chosen from may be filled with (`settings.options` → `field-choices`,
+     what was written in by hand one more choice; several chosen with `|` between), and what a
+     clause is for as one line of words (`clause-explanation`; with its looks it stays in
+     `clause-data`);
    - a table's rows each on one page (`table-rows-whole`, `set-rows-whole`): a row that does
      not fit what is left of a page starts the next, where a page can hold it; Word is told
      the same (`cantSplit`), and a Word file whose every row says so is read so;

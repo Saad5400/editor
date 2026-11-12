@@ -182,7 +182,7 @@ fn tables_and_pictures_come_over() {
             {{"type":"image","attrs":{{"src":"/media/1/stamp.png","width":200,"height":"100px","alt":" The stamp "}}}}
           ]}},
           {{"type":"image","attrs":{{"src":"https://example.com/logo.png","alt":"two\nlines"}}}},
-          {{"type":"image","attrs":{{"src":"data:image/png;base64,AAAA"}}}}
+          {{"type":"image","attrs":{{"src":"javascript:alert(1)"}}}}
         ]}}"#,
         cell("tableHeader", "a"),
         cell("tableHeader", "b"),
@@ -330,6 +330,49 @@ fn fields_come_over_with_what_they_are_and_each_has_a_name_of_its_own() {
     assert_eq!((said(7, field::WIDTH), said(7, field::HEIGHT)), (side(150), side(18)));
     // Text beside a field is not part of it.
     assert_eq!(prop(&doc, block, 0, field::FIELD, false), None);
+    doc.check().unwrap();
+}
+
+#[test]
+fn a_field_that_is_chosen_from_comes_over_with_its_choices_and_a_clause_with_what_it_is_for() {
+    let json = r#"{"type":"doc","content":[
+      {"type":"paragraph","content":[
+        {"type":"variable","attrs":{"id":"one","type":"single","value":"نقداً",
+          "settings":{"options":["نقداً"," تحويل ","نقداً","a|b",""],"allowOther":false}}},
+        {"type":"variable","attrs":{"id":"many","type":"multi","value":"red, blue,red",
+          "settings":{"options":[{"label":"red"},{"value":"green"},{"label":"blue","value":"b"},7]}}},
+        {"type":"variable","attrs":{"id":"other","type":"choice","value":"by hand",
+          "settings":{"options":["yes","no"],"allowOther":true}}},
+        {"type":"variable","attrs":{"id":"comma","type":"multi","value":"one, two",
+          "settings":{"options":["one, two","three"]}}},
+        {"type":"variable","attrs":{"id":"none","type":"single","value":"kept"}},
+        {"type":"variable","attrs":{"id":"words","type":"text","value":"a,b","settings":{"options":["x"]}}}
+      ]},
+      {"type":"clause","attrs":{"id":"c1","explanation":{"type":"doc","content":[
+          {"type":"paragraph","content":[{"type":"text","text":"Why it "},{"type":"text","text":"is here."}]},
+          {"type":"paragraph"},
+          {"type":"paragraph","content":[{"type":"text","text":" Second\tline "}]}]}},
+        "content":[{"type":"clauseTitle","content":[{"type":"text","text":"Pay"}]},
+                   {"type":"clauseBody","content":[{"type":"paragraph","content":[{"type":"text","text":"now"}]}]}]}
+    ]}"#;
+    let (doc, report) = made(json);
+    assert!(report.left_out.is_empty(), "{:?}", report.left_out);
+    let blocks = text_blocks(&doc);
+    let said = |at: u64, name: &str| prop(&doc, blocks[0], at, name, false);
+    // Each choice once, without the room around it or the sign that stands between two.
+    assert_eq!((said(0, field::CHOICES), said(0, field::VALUE)), (word("نقداً|تحويل|ab"), word("نقداً")));
+    // Choices that are things say their words; several chosen are written as this editor writes them.
+    assert_eq!((said(1, field::CHOICES), said(1, field::VALUE)), (word("red|green|blue"), word("red|blue")));
+    // What was written in by hand is one more choice.
+    assert_eq!((said(2, field::CHOICES), said(2, field::VALUE)), (word("yes|no|by hand"), word("by hand")));
+    // A choice with a comma in it is one choice.
+    assert_eq!((said(3, field::CHOICES), said(3, field::VALUE)), (word("one, two|three"), word("one, two")));
+    // Without choices the value stays as it was; a field of words has none.
+    assert_eq!((said(4, field::CHOICES), said(4, field::VALUE)), (None, word("kept")));
+    assert_eq!((said(5, field::CHOICES), said(5, field::VALUE)), (None, word("a,b")));
+    // The clause says what it is for in one line of words.
+    let title = blocks[1];
+    assert_eq!(attr(&doc, title, clause::EXPLANATION), word("Why it is here. Second line"));
     doc.check().unwrap();
 }
 
@@ -898,6 +941,45 @@ fn fields_that_floated_over_the_page_float_from_the_first_block() {
     let sheet = r#","dir":"rtl","pageLayout":{"width":800,"margins":{"left":100,"right":50}}"#;
     let (doc, _) = made(&doc_of(sheet, &para("أول")));
     assert_eq!(said(&doc, 0, field::X), units(800 - 150 - 320 - 250));
+}
+
+#[test]
+fn pictures_kept_in_the_document_by_a_file_s_name_and_floating_over_the_page_come_over() {
+    let json = r#"{"type":"doc","attrs":{"floatingImages":[
+        {"id":"f1","src":"0A1B2C3D-0000-4000-8000-00000000ABCD","alt":"stamp","x":560,"y":90,"width":140,"height":60,"locked":true},
+        {"id":"f2","src":"https://example.com/logo.png","x":10,"y":20},
+        {"id":"f3","src":"not a picture","x":1,"y":2}
+      ]},"content":[
+        {"type":"paragraph","content":[
+          {"type":"text","text":"a"},
+          {"type":"image","attrs":{"src":"data:image/png;base64,AAAA","width":10,"height":10}},
+          {"type":"image","attrs":{"src":"0a1b2c3d-0000-4000-8000-00000000abcd","width":20,"height":20}},
+          {"type":"image","attrs":{"src":"0a1b2c3d-0000-4000-8000-00000000abcg"}},
+          {"type":"image","attrs":{"src":"data:text/html;base64,AAAA"}}
+        ]}]}"#;
+    let (doc, report) = made(json);
+    // Two that float, then the text and the two that stand in it.
+    assert_eq!(texts(&doc), ["\u{FFFC}\u{FFFC}a\u{FFFC}\u{FFFC}"]);
+    assert_eq!(report.floating, 2);
+    assert_eq!(report.left_out.get("node image (an address no picture can be fetched from)"), Some(&3));
+    let said = |at: u64, name: &str| prop(&doc, text_blocks(&doc)[0], at, name, false);
+    let units = |pixels: i64| Some(AttrValue::Int(pixels * 48));
+    let kept = "/media/0a1b2c3d-0000-4000-8000-00000000abcd";
+    assert_eq!((said(0, image::IMAGE), said(0, image::ALT)), (word(kept), word("stamp")));
+    assert_eq!((said(0, image::X), said(0, image::Y)), (units(560), units(90)));
+    assert_eq!((said(0, image::WIDTH), said(0, image::HEIGHT)), (units(140), units(60)));
+    // One that said no size is three hundred pixels each way, as the old editor showed it.
+    assert_eq!(said(1, image::IMAGE), word("https://example.com/logo.png"));
+    assert_eq!((said(1, image::WIDTH), said(1, image::HEIGHT)), (units(300), units(300)));
+    assert_eq!((said(1, image::X), said(1, image::Y)), (units(10), units(20)));
+    // In the text: the picture written into the document, and the one kept under a file's name.
+    assert_eq!(said(3, image::IMAGE), word("data:image/png;base64,AAAA"));
+    assert_eq!((said(4, image::IMAGE), said(4, image::X)), (word(kept), None));
+    // Where lines start at the right, across is from the right edge of the text.
+    let (doc, _) = made(&json.replace(r#"{"type":"text","text":"a"}"#, r#"{"type":"text","text":"أ"}"#));
+    let room = i64::from(Au::points(595 - 144).0);
+    let across = prop(&doc, text_blocks(&doc)[0], 0, image::X, false);
+    assert_eq!(across, Some(AttrValue::Int(room - 560 * 48 - 140 * 48)));
 }
 
 #[test]

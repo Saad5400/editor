@@ -501,6 +501,9 @@ impl Writer {
             (look(marks::UNDERLINE), is("textDecoration", "underline").then_some(AttrValue::Bool(true))),
         ];
         let written: Vec<_> = written.into_iter().filter(|(_, value)| value.is_some()).collect();
+        // What a field that is chosen from may be filled with, and what it was filled with, as this
+        // editor writes both.
+        let (choices, value) = chosen(&kind, attrs.get("settings"), said("value"));
         let key = |name: &str| prop_key(&Name::new(name), false);
         let text = |name: &str, value: String, longest: usize| {
             let value: String = value.chars().take(longest).collect();
@@ -512,7 +515,8 @@ impl Writer {
                 (key(field::FIELD), Some(word(&id))),
                 (key(field::KIND), Some(word(&kind))),
                 text(field::NAME, said("name"), 200),
-                text(field::VALUE, said("value"), 4000),
+                text(field::VALUE, value, 4000),
+                text(field::CHOICES, choices, 16000),
                 text(field::PARTY, said("participant_id"), 100),
                 text(field::DATA, data, 16000),
                 text(field::FORMAT, format, 20),
@@ -591,6 +595,54 @@ impl Writer {
             ]);
             let id0 = self.fresh(1)?;
             let text = Arc::from(field::OBJECT.to_string());
+            self.apply(&Op::InsertText { id0, at, text, props: TextProps::Set(props) })?;
+            at = Anchor::Elem(id0, Side::After);
+            self.report.floating = self.report.floating.saturating_add(1);
+        }
+        self.floating_pictures(old, at, rtl.then_some(text_area))
+    }
+
+    /// The pictures that floated over the old page (`floatingImages`) float from the first block as
+    /// its fields do, after `at`; `mirrored` is how wide the text is where lines start at the right.
+    fn floating_pictures(
+        &mut self,
+        old: &Value,
+        at: Anchor,
+        mirrored: Option<i64>,
+    ) -> Result<(), ImportError> {
+        let pictures =
+            old.get("attrs").and_then(|attrs| attrs.get("floatingImages")).and_then(Value::as_array);
+        let mut at = at;
+        for picture in pictures.map_or(&[][..], Vec::as_slice) {
+            // Said without a size, the old editor showed one three hundred pixels each way.
+            let mut attrs = picture.clone();
+            for side in ["width", "height"] {
+                if let Some(attrs) = attrs.as_object_mut().filter(|_| pixels(picture.get(side)).is_none()) {
+                    attrs.insert(side.to_owned(), serde_json::json!(300));
+                }
+            }
+            let Some(props) = self.picture(&serde_json::json!({ "attrs": attrs })) else {
+                continue;
+            };
+            let far = |name: &str| {
+                picture.get(name).and_then(Value::as_f64).map_or(0, |pixels| {
+                    #[allow(
+                        clippy::cast_possible_truncation,
+                        reason = "kept within how far a picture may float"
+                    )]
+                    let units = (pixels * 48.0).round().clamp(-256_000.0, 256_000.0) as i64;
+                    units
+                })
+            };
+            let wide = pixels(attrs.get("width")).map_or(0, |width| i64::from(width.0));
+            let across = mirrored.map_or(far("x"), |area| area.saturating_sub(far("x")).saturating_sub(wide));
+            let key = |name: &str| prop_key(&Name::new(name), false);
+            let props = props.with(&[
+                (key(image::X), Some(AttrValue::Int(across.clamp(-256_000, 256_000)))),
+                (key(image::Y), Some(AttrValue::Int(far("y")))),
+            ]);
+            let id0 = self.fresh(1)?;
+            let text = Arc::from(image::OBJECT.to_string());
             self.apply(&Op::InsertText { id0, at, text, props: TextProps::Set(props) })?;
             at = Anchor::Elem(id0, Side::After);
             self.report.floating = self.report.floating.saturating_add(1);
@@ -762,13 +814,11 @@ impl Writer {
     /// The properties of a picture's character, if the picture can be fetched and has a size.
     fn picture(&mut self, node: &Value) -> Option<Props> {
         let attrs = node.get("attrs")?;
-        let src = attrs.get("src").and_then(Value::as_str).unwrap_or("");
-        let web = src.starts_with("https://") || src.starts_with("http://");
-        let own = src.starts_with('/') && !src.starts_with("//") && src.len() > 1;
-        if !(web || own) || src.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        let Some(src) = attrs.get("src").and_then(Value::as_str).and_then(address) else {
             self.left_out("node image (an address no picture can be fetched from)");
             return None;
-        }
+        };
+        let src = src.as_str();
         let side = |name: &str| pixels(attrs.get(name)).unwrap_or(Au::points(150));
         let key = |name: &str| prop_key(&Name::new(name), false);
         // What the old editor said the picture shows, in words: a line of them comes over.
@@ -1085,6 +1135,12 @@ impl Writer {
         }
         if !kept.is_empty() {
             title.attrs.push((clause::DATA, word(&Value::Object(kept).to_string())));
+        }
+        // What the clause is for, in words: the old explanation's paragraphs one after another.
+        // With its looks it stays in what the application reads, above.
+        let explained = attrs.get("explanation").map(lines).unwrap_or_default();
+        if !explained.is_empty() {
+            title.attrs.push((clause::EXPLANATION, word(&explained)));
         }
         let parts = node.get("content").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
         let is = |part: &&Value, kind: &str| part.get("type").and_then(Value::as_str) == Some(kind);
@@ -1473,6 +1529,73 @@ fn inside_picture(src: &str) -> Option<String> {
     ed_api::inline::picture_address(src).then(|| src.to_owned())
 }
 
+/// The choices of an old field that was chosen from, with `|` between them, and its value written
+/// the same way. The old editor kept the choices as a list in the field's settings — words, or
+/// things with a `label` or a `value` — and what was chosen of several with `,` between. A value
+/// that is none of the choices was written in by hand where the field let it be: it is one more
+/// choice, so that it stays one the field may hold.
+fn chosen(kind: &str, settings: Option<&Value>, value: String) -> (String, String) {
+    if !matches!(kind, "choice" | "single" | "multi") {
+        return (String::new(), value);
+    }
+    let said = settings.and_then(|settings| settings.get("options")).and_then(Value::as_array);
+    let mut choices: Vec<String> = Vec::new();
+    let add = |choices: &mut Vec<String>, choice: &str| {
+        let choice: String = choice.chars().filter(|c| !c.is_control() && *c != field::BETWEEN).collect();
+        let choice = choice.trim().to_owned();
+        if !choice.is_empty() && !choices.contains(&choice) && choices.len() < 100 {
+            choices.push(choice);
+        }
+    };
+    for option in said.map_or(&[][..], Vec::as_slice) {
+        let word = ["label", "value", "name", "text"]
+            .iter()
+            .find_map(|name| option.get(name).and_then(Value::as_str))
+            .or_else(|| option.as_str());
+        if let Some(word) = word {
+            add(&mut choices, word);
+        }
+    }
+    let between = field::BETWEEN.to_string();
+    let clean = |one: &str| one.replace(field::BETWEEN, "").trim().to_owned();
+    let parts: Vec<String> = if kind == "multi" {
+        let split: Vec<String> = value.split(',').map(clean).filter(|one| !one.is_empty()).collect();
+        // A choice with a comma in it is one choice, not two.
+        if choices.contains(&clean(&value)) { vec![clean(&value)] } else { split }
+    } else {
+        Some(clean(&value)).filter(|one| !one.is_empty()).into_iter().collect()
+    };
+    if choices.is_empty() {
+        return (String::new(), value);
+    }
+    let mut picked: Vec<String> = Vec::new();
+    for part in parts {
+        add(&mut choices, &part);
+        if !picked.contains(&part) {
+            picked.push(part);
+        }
+    }
+    (choices.join(&between), picked.join(&between))
+}
+
+/// The address a picture of the old document is kept under here: one on the web or on the
+/// application's own server as it is, one written into the document as `inside_picture` keeps it,
+/// and one the old editor knew only by the name of a kept file as `/media/<name>` — an address of
+/// the application's own, which it answers or turns into another where it hands pictures over.
+fn address(src: &str) -> Option<String> {
+    let named = src.len() == 36
+        && src.bytes().enumerate().all(|(at, byte)| {
+            if [8, 13, 18, 23].contains(&at) { byte == b'-' } else { byte.is_ascii_hexdigit() }
+        });
+    if named {
+        return Some(format!("/media/{}", src.to_ascii_lowercase()));
+    }
+    if src.starts_with("data:") {
+        return inside_picture(src);
+    }
+    ed_api::inline::picture_address(src).then(|| src.to_owned())
+}
+
 fn kind_of(node: &Value) -> &str {
     node.get("type").and_then(Value::as_str).unwrap_or("")
 }
@@ -1526,6 +1649,29 @@ fn gather(node: &Value, into: &mut String) {
     for child in node.get("content").and_then(Value::as_array).map_or(&[][..], Vec::as_slice) {
         gather(child, into);
     }
+}
+
+/// The words of an old document's blocks as one line, a space between two blocks, no longer than a
+/// clause's explanation may be.
+fn lines(old: &Value) -> String {
+    let mut all = String::new();
+    for block in old.get("content").and_then(Value::as_array).map_or(&[][..], Vec::as_slice) {
+        let mut words = String::new();
+        gather(block, &mut words);
+        let words: String = words.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+        if !words.trim().is_empty() {
+            if !all.is_empty() {
+                all.push(' ');
+            }
+            all.push_str(words.trim());
+        }
+    }
+    let mut end = all.len().min(20_000);
+    while !all.is_char_boundary(end) {
+        end = end.saturating_sub(1);
+    }
+    all.truncate(end);
+    all
 }
 
 /// The registry of the product's plugins, to check what was made against.

@@ -73,13 +73,15 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 Every line of the list at the end of the study's inventory (file 07) was held against the code by
 a reader who had not written it. What it found and the groups above did not say, most seen first:
 
-- **What comes over, silently lost**: the document's `floatingImages` (not read, not counted);
-  pictures in the text whose address is a `data:` one or a kept file's name (left out and
-  counted); rows the old editor made itself for a cell taller than a page (`rmRowId`,
-  `rmLinkedTo`: they come over as rows of their own); `anchorId`
-  (where a Word file's contents pointed); a link's `target`, `rel`, `title`; `lineHeight` said on
-  text; a block picture's `floating/x/y/align`; a field's old list of choices (kept in
-  `field-data`, not made `field-choices`); a clause's explanation (kept in `clause-data`).
+- **What comes over, lost**: rows the old editor made itself for a cell taller than a page
+  (`rmRowId`, `rmLinkedTo`: they come over as rows of their own); `anchorId` (where a Word
+  file's contents pointed); a link's `target`, `rel`, `title`; `lineHeight` said on text; a block
+  picture's `floating/x/y/align` (the old shape from before 2026-07-26); a drawing written into
+  the document that is more than one box of colour. (Since that reading: the pictures that
+  floated over the page, pictures written into the document or kept under a file's name —
+  `/media/<name>`, which the application answers —, cells merged the old editor's own way,
+  columns that say their share, a field's choices and a clause's explanation in words all come
+  over.)
 - **The PDF the server makes**: no cover, no picture behind the pages, no form fields.
 - **Menus on the page**: none but the finger's — no menu over what is picked, none at a `/`,
   none at the other mouse button, none beside a block. (`view.before()` and `state.caret` are
