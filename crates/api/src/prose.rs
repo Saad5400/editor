@@ -78,6 +78,8 @@ pub struct Ended {
     pub edge: Au,
     /// Not on the first page.
     pub skip_first: bool,
+    /// On the first page only, in place of what stands on the others.
+    pub first_only: bool,
     pub what: Stands,
 }
 
@@ -463,9 +465,18 @@ impl Registry {
                 Stands::Line(passage) => vec![Piece::Text(*passage)],
             };
             let end = if ended.head { &mut head } else { &mut foot };
-            match end {
-                Some(end) => end.pieces.extend(pieces),
-                None => *end = Some(End { edge: ended.edge, skip_first: ended.skip_first, pieces }),
+            // An end there was nothing of yet stands as far from the edge as its first part says.
+            let end = end.get_or_insert_with(|| End {
+                edge: ended.edge,
+                skip_first: false,
+                pieces: Vec::new(),
+                first: None,
+            });
+            if ended.first_only {
+                end.first.get_or_insert_with(Vec::new).extend(pieces);
+            } else {
+                end.skip_first |= ended.skip_first;
+                end.pieces.extend(pieces);
             }
         }
         Prose { sheet, body, notes, head, foot }

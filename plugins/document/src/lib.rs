@@ -46,10 +46,12 @@ pub const SET_FOOTER: &str = "set-footer";
 pub const PAGE_HEAD: &str = "page-head";
 pub const PAGE_FOOT: &str = "page-foot";
 /// Give the document blocks for the head of every page, or for its foot, if it has none: one paragraph,
-/// holding `text` if there is some.
+/// holding `text` if there is some. With `first` true: blocks for the first page only, which stand
+/// there in place of the others.
 pub const ADD_PAGE_HEAD: &str = "add-page-head";
 pub const ADD_PAGE_FOOT: &str = "add-page-foot";
-/// Take the blocks at the head of every page away, or those at its foot.
+/// Take the blocks at the head of every page away, or those at its foot; with `first` true, those
+/// of the first page only.
 pub const REMOVE_PAGE_HEAD: &str = "remove-page-head";
 pub const REMOVE_PAGE_FOOT: &str = "remove-page-foot";
 /// How far the blocks at the head stand from the top of the sheet, and those at the foot end from its
@@ -59,9 +61,14 @@ pub const STORY_EDGE: &str = "edge";
 /// On the blocks at the head or the foot: `true` where the first page does not show them — a page
 /// of the title. The room they take is left on that page too, so that no page's text moves.
 pub const STORY_SKIP_FIRST: &str = "skip-first";
+/// On the blocks at the head or the foot: `true` on those that stand on the first page only, in
+/// place of the ones every other page has — other words for the first page. A document has at
+/// most one of these at each end, beside the one for every page.
+pub const STORY_FIRST: &str = "first-only";
 /// Say of the blocks at the head of pages, or of those at their foot, whether the first page shows
 /// them (`skip-first`: true, false or nothing) and how far they stand from the sheet's edge
-/// (`edge`, in 1/64 point, or nothing for the usual).
+/// (`edge`, in 1/64 point, or nothing for the usual). With `first` true, of the blocks of the
+/// first page only.
 pub const SET_PAGE_HEAD: &str = "set-page-head";
 pub const SET_PAGE_FOOT: &str = "set-page-foot";
 /// The room between those blocks and the text of the page.
@@ -123,6 +130,20 @@ fn furnish(sheet: &Sheet<'_>, head: bool, list: &mut List) {
 
 /// The document's blocks for the head of every page, or for its foot: the first child of that kind.
 pub fn story(doc: &ed_api::model::Document, head: bool) -> Option<Arc<Node>> {
+    story_of(doc, head, false)
+}
+
+/// The document's blocks for the head of its first page only, or for its foot.
+pub fn first_story(doc: &ed_api::model::Document, head: bool) -> Option<Arc<Node>> {
+    story_of(doc, head, true)
+}
+
+/// Whether blocks at an end of pages are those of the first page only.
+fn first_only(node: &Node) -> bool {
+    node.attr(attr_key(&Name::new(STORY_FIRST))) == Some(&AttrValue::Bool(true))
+}
+
+fn story_of(doc: &ed_api::model::Document, head: bool, first: bool) -> Option<Arc<Node>> {
     let kind = kind_id(&Name::new(if head { PAGE_HEAD } else { PAGE_FOOT }));
     let Body::Blocks(children) = doc.root().body() else {
         return None;
@@ -130,30 +151,44 @@ pub fn story(doc: &ed_api::model::Document, head: bool) -> Option<Arc<Node>> {
     children
         .iter()
         .map(ed_api::model::Child::node)
-        .find(|child| child.is_live() && child.kind() == kind)
+        .find(|child| child.is_live() && child.kind() == kind && first_only(child) == first)
         .cloned()
 }
 
-/// Draw the blocks at the head or the foot of a page, as wide as the page's text.
-/// The blocks at the head or the foot of a page laid out as wide as the page's text, and how far they
-/// stand from the sheet's edge.
-fn laid_story(sheet: &Sheet<'_>, head: bool) -> Option<(Arc<ed_api::layout::Fragment>, Au)> {
-    let node = story(sheet.doc, head)?;
+/// Whether a command is about the blocks of the first page only.
+fn first(args: &Args) -> Result<bool, CommandError> {
+    match args.get("first") {
+        None | Some(AttrValue::Null) => Ok(false),
+        Some(AttrValue::Bool(first)) => Ok(*first),
+        Some(_) => Err(CommandError::BadArg(Arc::from("first"))),
+    }
+}
+
+/// The blocks a page shows at one end: the first page its own where it has them, and otherwise
+/// those of every page — unless they say the first page does not show them.
+fn shown_story(sheet: &Sheet<'_>, head: bool) -> Option<Arc<Node>> {
+    let every = story(sheet.doc, head);
+    if sheet.number != 1 {
+        return every;
+    }
+    first_story(sheet.doc, head).or_else(|| every.filter(|node| !skips_first(node)))
+}
+
+/// Blocks of an end of pages laid out as wide as the page's text, and how far they stand from the
+/// sheet's edge.
+fn laid_story(sheet: &Sheet<'_>, node: &Arc<Node>) -> Option<(Arc<ed_api::layout::Fragment>, Au)> {
     // Their text may ask for the page's number.
     let numbers = ed_api::inline::PageNumbers { number: sheet.number, pages: sheet.pages };
     let resources = sheet.resources.clone().with(Arc::new(numbers));
-    let fragment = sheet.lay_with(&node, sheet.geometry.body().inline, &resources)?;
-    Some((fragment, length(&node, STORY_EDGE, 0, MARGIN).unwrap_or(EDGE)))
+    let fragment = sheet.lay_with(node, sheet.geometry.body().inline, &resources)?;
+    Some((fragment, length(node, STORY_EDGE, 0, MARGIN).unwrap_or(EDGE)))
 }
 
 /// The blocks at the head or the foot of a page where they stand on the sheet.
 fn stood_story(sheet: &Sheet<'_>, head: bool) -> Option<ed_api::layout::Stood> {
-    // The first page shows none where they say so.
-    if sheet.number == 1 && story(sheet.doc, head).is_some_and(|node| skips_first(&node)) {
-        return None;
-    }
+    let node = shown_story(sheet, head)?;
     let geometry = sheet.geometry;
-    let (fragment, edge) = laid_story(sheet, head)?;
+    let (fragment, edge) = laid_story(sheet, &node)?;
     let left = if geometry.rtl { geometry.end } else { geometry.start };
     let from_bottom = geometry.height.0.saturating_sub(edge.0).saturating_sub(fragment.size.block.0);
     let top = if head { edge } else { Au(from_bottom) };
@@ -172,10 +207,12 @@ fn ends(doc: &ed_api::model::Document, sheet: &Geometry) -> Vec<ed_api::Ended> {
     let root = doc.root();
     let mut found = Vec::new();
     for head in [true, false] {
-        if let Some(node) = story(doc, head) {
+        for (node, first_only) in [(story(doc, head), false), (first_story(doc, head), true)] {
+            let Some(node) = node else { continue };
             let edge = length(&node, STORY_EDGE, 0, MARGIN).unwrap_or(EDGE);
-            let skip_first = skips_first(&node);
-            found.push(ed_api::Ended { head, edge, skip_first, what: ed_api::Stands::Blocks(node) });
+            let skip_first = !first_only && skips_first(&node);
+            let what = ed_api::Stands::Blocks(node);
+            found.push(ed_api::Ended { head, edge, skip_first, first_only, what });
         }
         let (name, align) = if head { (HEADER, HEADER_ALIGN) } else { (FOOTER, FOOTER_ALIGN) };
         let Some(AttrValue::Str(template)) = root.attr(attr_key(&Name::new(name))) else {
@@ -218,6 +255,7 @@ fn ends(doc: &ed_api::model::Document, sheet: &Geometry) -> Vec<ed_api::Ended> {
             head,
             edge,
             skip_first: false,
+            first_only: false,
             what: ed_api::Stands::Line(Box::new(passage)),
         });
     }
@@ -227,9 +265,14 @@ fn ends(doc: &ed_api::model::Document, sheet: &Geometry) -> Vec<ed_api::Ended> {
 /// The room the blocks at the head and at the foot need: from the sheet's edge to their far side, and
 /// a little more before the text.
 fn story_room(sheet: &Sheet<'_>) -> (Au, Au) {
+    // Every page has the same room for its text: as much as the larger of the two takes, the
+    // blocks of every page and those of the first, and also where the first page shows none.
     let needs = |head: bool| {
-        laid_story(sheet, head)
-            .map_or(Au::ZERO, |(fragment, edge)| edge.plus(fragment.size.block).plus(STORY_GAP))
+        let all = [story(sheet.doc, head), first_story(sheet.doc, head)];
+        let takes = |node: &Arc<Node>| {
+            laid_story(sheet, node).map(|(fragment, edge)| edge.plus(fragment.size.block).plus(STORY_GAP))
+        };
+        all.iter().flatten().filter_map(takes).max().unwrap_or(Au::ZERO)
     };
     (needs(true), needs(false))
 }
@@ -316,11 +359,13 @@ fn stories(r: &mut Registrar<'_>) -> Result<(), RegisterError> {
         value: ValueType::Int,
         on: Scope::Only(stories.to_vec()),
     })?;
-    r.attr(AttrSpec {
-        name: Name::new(STORY_SKIP_FIRST),
-        value: ValueType::Bool,
-        on: Scope::Only(stories.to_vec()),
-    })?;
+    for name in [STORY_SKIP_FIRST, STORY_FIRST] {
+        r.attr(AttrSpec {
+            name: Name::new(name),
+            value: ValueType::Bool,
+            on: Scope::Only(stories.to_vec()),
+        })?;
+    }
     for (command, head) in [(SET_PAGE_HEAD, true), (SET_PAGE_FOOT, false)] {
         r.command(&Name::new(command), move |tx, args| {
             let skip = match args.get(STORY_SKIP_FIRST) {
@@ -337,7 +382,7 @@ fn stories(r: &mut Registrar<'_>) -> Result<(), RegisterError> {
                 }
                 Some(_) => return Err(CommandError::BadArg(Arc::from(STORY_EDGE))),
             };
-            let Some(node) = story(tx.doc(), head) else {
+            let Some(node) = story_of(tx.doc(), head, first(args)?) else {
                 return Ok(Applied::NotApplicable);
             };
             let mut changed = false;
@@ -352,8 +397,8 @@ fn stories(r: &mut Registrar<'_>) -> Result<(), RegisterError> {
         })?;
     }
     for (command, head) in [(REMOVE_PAGE_HEAD, true), (REMOVE_PAGE_FOOT, false)] {
-        r.command(&Name::new(command), move |tx, _| {
-            let Some(node) = story(tx.doc(), head) else {
+        r.command(&Name::new(command), move |tx, args| {
+            let Some(node) = story_of(tx.doc(), head, first(args)?) else {
                 return Ok(Applied::NotApplicable);
             };
             tx.delete_node(node.id())?;
@@ -375,12 +420,16 @@ fn stories(r: &mut Registrar<'_>) -> Result<(), RegisterError> {
                 }
                 Some(_) => return Err(CommandError::BadArg(Arc::from("text"))),
             };
-            if story(tx.doc(), head).is_some() {
+            let first = first(args)?;
+            if story_of(tx.doc(), head, first).is_some() {
                 return Ok(Applied::NotApplicable);
             }
             let root = tx.doc().root().id();
             let made = tx.insert_node(kind, NodePos::FirstIn(root))?;
             tx.set_attr(made, attr_key(&Name::new(ed_api::HIDDEN)), Some(AttrValue::Bool(true)))?;
+            if first {
+                tx.set_attr(made, attr_key(&Name::new(STORY_FIRST)), Some(AttrValue::Bool(true)))?;
+            }
             let block = tx.insert_node(plain, NodePos::FirstIn(made))?;
             if let Some(text) = text {
                 tx.insert_text(block, 0, &text, ed_api::model::TextProps::Inherit)?;

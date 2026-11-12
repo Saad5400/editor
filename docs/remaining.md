@@ -27,8 +27,9 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 - Text: lengthened joins (kashida) in justified Arabic, tab stops, hyphenation.
 - Versions: what was taken out drawn struck through where it was (two earlier versions are
   compared on a page of their own: `mount` with `snapshot` and `seat: 'reader'`, then `compare`).
-- Heads and feet: other words on the first page (it can be left without: `skip-first`) or on even
-  pages; sections with their own sheets.
+- Heads and feet: other words on even pages; sections with their own sheets (the first page
+  has a head and a foot of its own where the document gives it one, or none: `first`,
+  `skip-first`).
 - Footnotes; columns.
 - The line under text being composed, where that text runs over more than one line.
 

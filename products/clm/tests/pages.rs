@@ -7712,6 +7712,82 @@ fn a_row_of_a_table_and_the_whole_table_are_picked() {
 }
 
 #[test]
+fn the_first_page_has_a_head_of_its_own_where_the_document_gives_it_one() {
+    let mut world = World::new(sheet(260, 600));
+    world.write(&[LATIN; 24]);
+    world.run(document::ADD_PAGE_HEAD, &Args::new().with("text", word("HEAD")));
+    world.run(document::ADD_PAGE_FOOT, &Args::new().with("text", word("FOOT")));
+    let pages = world.settle();
+    let geometry = world.pages.geometry();
+    let (first_line, second_line) = (pieces(&pages[0], &geometry)[0].y, pieces(&pages[1], &geometry)[0].y);
+    assert_eq!(first_line, second_line);
+    let has = |world: &World, page: usize, text: &str| {
+        lettered(&world.pages.show(page).unwrap()).into_iter().any(|run| run.3 == text)
+    };
+    // Blocks for the first page only stand there in place of the others; every other page is as it was.
+    let first = |args: Args| args.with("first", AttrValue::Bool(true));
+    world.run(document::ADD_PAGE_HEAD, &first(Args::new().with("text", word("COVER"))));
+    let after = world.settle();
+    assert!(has(&world, 0, "COVER") && !has(&world, 0, "HEAD") && has(&world, 0, "FOOT"));
+    assert!(has(&world, 1, "HEAD") && !has(&world, 1, "COVER") && has(&world, 2, "HEAD"));
+    assert_eq!(pieces(&after[1], &geometry)[0].y, second_line);
+    assert_eq!(
+        world.try_run(document::ADD_PAGE_HEAD, &first(Args::new())),
+        Ok(Ran::NotApplicable),
+        "it has one"
+    );
+    // A click on it puts the caret into it, not into the head of the other pages.
+    let own = document::first_story(world.doc(), true).unwrap();
+    let every = document::story(world.doc(), true).unwrap();
+    assert_ne!(own.id(), every.id());
+    let at = ed_layout::hit(&after[0], &geometry, pt(40), pt(40)).unwrap();
+    assert_eq!(world.doc().parent_of(at.node), Some(own.id()));
+    let at = ed_layout::hit(&after[1], &geometry, pt(40), pt(40)).unwrap();
+    assert_eq!(world.doc().parent_of(at.node), Some(every.id()));
+    // It stands as far from the sheet's edge as it says, and the text starts under it — on every
+    // page alike, so that the pages have one room for their text.
+    let edge = first(Args::new().with(document::STORY_EDGE, int(i64::from(pt(90).0))));
+    world.run(document::SET_PAGE_HEAD, &edge);
+    let lower = world.settle();
+    let geometry = world.pages.geometry();
+    let cover = lettered(&world.pages.show(0).unwrap()).into_iter().find(|run| run.3 == "COVER").unwrap().1;
+    let head = lettered(&world.pages.show(1).unwrap()).into_iter().find(|run| run.3 == "HEAD").unwrap().1;
+    assert!(cover > head.plus(pt(40)), "{cover:?} {head:?}");
+    assert!(pieces(&lower[0], &geometry)[0].y > first_line.plus(pt(20)));
+    assert_eq!(pieces(&lower[1], &geometry)[0].y, pieces(&lower[0], &geometry)[0].y);
+    // Read as prose the head says both: what every page has, and the first page's own.
+    let prose = world.registry.prose(world.doc(), sheet(260, 600));
+    let head = prose.head.as_ref().unwrap();
+    let said = |pieces: &[ed_api::inline::Piece]| format!("{pieces:?}");
+    assert!(said(&head.pieces).contains("HEAD") && !said(&head.pieces).contains("COVER"));
+    assert!(said(head.first.as_ref().unwrap()).contains("COVER"));
+    assert!(prose.foot.as_ref().unwrap().first.is_none() && !head.skip_first);
+    // Where the other pages' head is left off the first page, the first page's own still stands.
+    world.run(document::SET_PAGE_HEAD, &Args::new().with(document::STORY_SKIP_FIRST, AttrValue::Bool(true)));
+    world.settle();
+    assert!(has(&world, 0, "COVER") && has(&world, 1, "HEAD"));
+    // Taken away, the first page shows nothing there, as the others' head says; said no longer, their head.
+    world.run(document::REMOVE_PAGE_HEAD, &first(Args::new()));
+    world.settle();
+    assert!(!has(&world, 0, "COVER") && !has(&world, 0, "HEAD") && has(&world, 1, "HEAD"));
+    assert!(
+        document::first_story(world.doc(), true).is_none() && document::story(world.doc(), true).is_some()
+    );
+    world.run(document::SET_PAGE_HEAD, &Args::new().with(document::STORY_SKIP_FIRST, AttrValue::Bool(false)));
+    world.settle();
+    assert!(has(&world, 0, "HEAD"));
+    assert_eq!(world.try_run(document::REMOVE_PAGE_HEAD, &first(Args::new())), Ok(Ran::NotApplicable));
+    // The first page's foot the same way; and what is no yes or no is refused.
+    world.run(document::ADD_PAGE_FOOT, &first(Args::new().with("text", word("COVERFOOT"))));
+    world.settle();
+    assert!(has(&world, 0, "COVERFOOT") && !has(&world, 0, "FOOT") && has(&world, 1, "FOOT"));
+    let bad = Err(CommandError::BadArg(Arc::from("first")));
+    assert_eq!(world.try_run(document::ADD_PAGE_HEAD, &Args::new().with("first", word("yes"))), bad);
+    assert_eq!(world.try_run(document::REMOVE_PAGE_FOOT, &Args::new().with("first", int(1))), bad);
+    world.doc().check().unwrap();
+}
+
+#[test]
 fn the_head_of_pages_is_left_off_the_first_page_where_it_says_so() {
     let mut world = World::new(sheet(260, 300));
     world.write(&[LATIN; 12]);

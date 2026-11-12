@@ -72,6 +72,14 @@ All in `products/clm/tests/pages.rs` unless said.
 
 ## Not built yet
 
-A first page with another head, other heads on even pages, sections with heads of
-their own (Word's `wordSections`; the stored contracts have one section each), the room a head needs
-worked out once and kept rather than on every change, pictures that float moved by the mouse.
+Other heads on even pages, sections with heads of their own (Word's `wordSections`; the stored
+contracts have one section each), the room a head needs worked out once and kept rather than on
+every change.
+
+Since 2026-11-12 the first page may have a head and a foot of its own (`first-only` on a second
+holder of blocks at that end; `add-page-head`, `set-page-head`, `remove-page-head` and the foot's
+three with `first: true`): they stand there in place of the others, a click on them writes in
+them, and the Word file says them as its first page's. Every page keeps one room for its text —
+that of the larger of the two heads — because the pages are laid out on one sheet; enforced by
+`the_first_page_has_a_head_of_its_own_where_the_document_gives_it_one` in
+`products/clm/tests/pages.rs` and `what_stands_at_the_ends_of_pages…` in `crates/docx/tests/file.rs`.

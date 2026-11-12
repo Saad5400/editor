@@ -32,6 +32,8 @@ pub struct End {
     /// The first page does not show it: a page of the title.
     pub skip_first: bool,
     pub pieces: Vec<Piece>,
+    /// What stands there on the first page in place of it: other words for that page.
+    pub first: Option<Vec<Piece>>,
 }
 
 /// A note about a stretch of text: who wrote it, and its words.

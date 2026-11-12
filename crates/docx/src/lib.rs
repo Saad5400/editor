@@ -160,6 +160,33 @@ fn root(about: bool, kinds: &mut String) -> String {
     root
 }
 
+/// Which parts stand at the ends of a section's pages — there is a head, a foot, a head and a foot
+/// of the first page's own — written into the section's settings. Where one end is left off the
+/// first page, or has other words there, that page is a title's page with ends of its own: its own
+/// words, none for an end that is left off, the same again for an end that says nothing of it.
+/// Whether the first page is such a page.
+fn references(out: &mut String, prose: &Prose, [head, foot, first_head, first_foot]: [bool; 4]) -> bool {
+    let skips = |end: &Option<End>| end.as_ref().is_some_and(|end| end.skip_first);
+    let title_page = skips(&prose.head) || skips(&prose.foot) || first_head || first_foot;
+    if head {
+        out.push_str(r#"<w:headerReference w:type="default" r:id="rIdHead"/>"#);
+        if first_head {
+            out.push_str(r#"<w:headerReference w:type="first" r:id="rIdHeadFirst"/>"#);
+        } else if title_page && !skips(&prose.head) {
+            out.push_str(r#"<w:headerReference w:type="first" r:id="rIdHead"/>"#);
+        }
+    }
+    if foot {
+        out.push_str(r#"<w:footerReference w:type="default" r:id="rIdFoot"/>"#);
+        if first_foot {
+            out.push_str(r#"<w:footerReference w:type="first" r:id="rIdFootFirst"/>"#);
+        } else if title_page && !skips(&prose.foot) {
+            out.push_str(r#"<w:footerReference w:type="first" r:id="rIdFoot"/>"#);
+        }
+    }
+    title_page
+}
+
 /// The document as a Word file.
 pub fn export(prose: &Prose, sources: &Sources<'_>) -> Vec<u8> {
     let mut book = Book::new(sources);
@@ -168,24 +195,16 @@ pub fn export(prose: &Prose, sources: &Sources<'_>) -> Vec<u8> {
     book.pieces(&mut body, &prose.body);
     let head = prose.head.as_ref().map(|head| end(&mut book, head, "hdr"));
     let foot = prose.foot.as_ref().map(|foot| end(&mut book, foot, "ftr"));
+    // Other words for the first page, where an end has them: a part of their own.
+    let mut own = |found: &Option<End>, tag: &str| {
+        let pieces = found.as_ref()?.first.clone()?;
+        Some(end(&mut book, &End { edge: ed_base::Au::ZERO, skip_first: false, pieces, first: None }, tag))
+    };
+    let (first_head, first_foot) = (own(&prose.head, "hdr"), own(&prose.foot, "ftr"));
     let sheet = prose.sheet;
     body.xml.push_str("<w:sectPr>");
-    // Where one end is left off the first page, that page is a title's page with ends of its own:
-    // none for the end that is left off, the same again for the other.
-    let skips = |end: &Option<End>| end.as_ref().is_some_and(|end| end.skip_first);
-    let title_page = skips(&prose.head) || skips(&prose.foot);
-    if head.is_some() {
-        body.xml.push_str(r#"<w:headerReference w:type="default" r:id="rIdHead"/>"#);
-        if title_page && !skips(&prose.head) {
-            body.xml.push_str(r#"<w:headerReference w:type="first" r:id="rIdHead"/>"#);
-        }
-    }
-    if foot.is_some() {
-        body.xml.push_str(r#"<w:footerReference w:type="default" r:id="rIdFoot"/>"#);
-        if title_page && !skips(&prose.foot) {
-            body.xml.push_str(r#"<w:footerReference w:type="first" r:id="rIdFoot"/>"#);
-        }
-    }
+    let has = [head.is_some(), foot.is_some(), first_head.is_some(), first_foot.is_some()];
+    let title_page = references(&mut body.xml, prose, has);
     let (left, right) = if sheet.rtl { (sheet.end, sheet.start) } else { (sheet.start, sheet.end) };
     let edge = |end: Option<&End>, margin| twips(end.map_or(margin, |end| end.edge).min(margin));
     let _ = write!(
@@ -221,9 +240,12 @@ pub fn export(prose: &Prose, sources: &Sources<'_>) -> Vec<u8> {
     }
     let text = |text: String| text.into_bytes();
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
-    for (part, id, kind, name) in
-        [(&head, "rIdHead", "header", "header1.xml"), (&foot, "rIdFoot", "footer", "footer1.xml")]
-    {
+    for (part, id, kind, name) in [
+        (&head, "rIdHead", "header", "header1.xml"),
+        (&foot, "rIdFoot", "footer", "footer1.xml"),
+        (&first_head, "rIdHeadFirst", "header", "header2.xml"),
+        (&first_foot, "rIdFootFirst", "footer", "footer2.xml"),
+    ] {
         let Some(part) = part else { continue };
         let _ = write!(kinds, r#"<Override PartName="/word/{name}" ContentType="{KINDS}.{kind}+xml"/>"#);
         more.push((id, kind, name));

@@ -347,6 +347,7 @@ fn text_keeps_its_look() {
     let head = End {
         edge: Au::points(30),
         skip_first: false,
+        first: None,
         pieces: vec![Piece::Text(Passage { text: vec![to("x", "https://h.example")], ..plain("") })],
     };
     let parts = parts(&Prose { head: Some(head), ..self::prose(vec![]) });
@@ -749,9 +750,10 @@ fn what_stands_at_the_ends_of_pages_is_in_parts_of_its_own() {
     let foot = End {
         edge: Au::points(30),
         skip_first: false,
+        first: None,
         pieces: vec![Piece::Text(plain("Page {page} of {pages}."))],
     };
-    let head = End { edge: Au::points(100), skip_first: false, pieces: vec![] };
+    let head = End { edge: Au::points(100), skip_first: false, pieces: vec![], first: None };
     let prose = Prose { head: Some(head), foot: Some(foot), ..prose(vec![Piece::Text(plain("{page}"))]) };
     let parts = parts(&prose);
     let kinds = &parts["[Content_Types].xml"];
@@ -768,6 +770,7 @@ fn what_stands_at_the_ends_of_pages_is_in_parts_of_its_own() {
     let arabic = End {
         edge: Au::points(30),
         skip_first: false,
+        first: None,
         pieces: vec![Piece::Text(plain("صفحة {page} من {pages}"))],
     };
     let said = self::parts(&Prose { foot: Some(arabic), ..self::prose(vec![]) })["word/footer1.xml"].clone();
@@ -797,6 +800,22 @@ fn what_stands_at_the_ends_of_pages_is_in_parts_of_its_own() {
     let said = self::parts(&without_head)["word/document.xml"].clone();
     assert!(said.contains(r#"<w:headerReference w:type="default" r:id="rIdHead"/><w:footerReference w:type="default" r:id="rIdFoot"/><w:footerReference w:type="first" r:id="rIdFoot"/><w:pgSz"#), "{said}");
     assert!(said.contains("<w:titlePg/></w:sectPr>"), "{said}");
+    // Other words for the first page: a part of their own, which that page's head is; the foot, which
+    // says nothing of the first page, is the same again there.
+    let cover = vec![Piece::Text(plain("Cover head"))];
+    let own =
+        Prose { head: prose.head.clone().map(|head| End { first: Some(cover), ..head }), ..prose.clone() };
+    let own = self::parts(&own);
+    let said = &own["word/document.xml"];
+    assert!(said.contains(r#"<w:headerReference w:type="default" r:id="rIdHead"/><w:headerReference w:type="first" r:id="rIdHeadFirst"/><w:footerReference w:type="default" r:id="rIdFoot"/><w:footerReference w:type="first" r:id="rIdFoot"/><w:pgSz"#), "{said}");
+    assert!(said.contains("<w:titlePg/></w:sectPr>"), "{said}");
+    assert!(
+        own["word/header2.xml"].contains("Cover head") && !own["word/header1.xml"].contains("Cover head")
+    );
+    assert!(own["word/_rels/document.xml.rels"].contains(r#"Id="rIdHeadFirst""#));
+    assert!(own["word/_rels/document.xml.rels"].contains(r#"Target="header2.xml""#));
+    assert!(own["[Content_Types].xml"].contains(r#"PartName="/word/header2.xml""#));
+    assert!(!own.contains_key("word/footer2.xml") && !parts.contains_key("word/header2.xml"));
     // An end with nothing in it is still a part with a paragraph.
     assert!(parts["word/header1.xml"].ends_with("<w:p/></w:hdr>"));
     // In the document's own text the same words are only words.
@@ -897,8 +916,12 @@ fn pictures_are_carried_in_the_file() {
     // 400 - 30 - 120 points from the left.
     assert!(from_right.contains("<wp:posOffset>3175000</wp:posOffset></wp:positionH>"), "{from_right}");
     // A picture in what stands at the head of pages is linked from that part.
-    let head =
-        End { edge: Au::points(30), skip_first: false, pieces: vec![Piece::Text(with_objects(logo, 1))] };
+    let head = End {
+        edge: Au::points(30),
+        skip_first: false,
+        pieces: vec![Piece::Text(with_objects(logo, 1))],
+        first: None,
+    };
     let parts = self::parts(&Prose { head: Some(head), ..self::prose(vec![]) });
     assert!(parts["word/_rels/header1.xml.rels"].contains(r#"Id="rIdPicture1""#));
     assert!(parts["word/_rels/header1.xml.rels"].contains(r#"Target="media/image1.png""#));
