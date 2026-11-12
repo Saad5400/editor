@@ -9,14 +9,47 @@ use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ed_api::Registry;
 use ed_api::display::Item;
 use ed_api::inline::Fonts;
+use ed_api::model::Document;
 use ed_base::Au;
 use ed_bind_server::{FileKind, Heard, Printer};
 use ed_layout::{Geometry, Paginator, Policy, Resources};
 use ed_text::Font;
 
 /// The sheet of a document that says nothing about its own: A4 with margins of an inch.
+/// The actor a copy of a document is changed as before it is made into a file: nobody's, and
+/// nothing it does is kept.
+const PRINTER: u64 = 3;
+
+/// A document without the clauses that may be left and were: what the parties agreed to. The
+/// document itself is not touched; where a clause cannot be taken out it stays.
+pub fn without_left(doc: &Document, registry: &Registry) -> Document {
+    use ed_api::model::AttrValue;
+    use ed_product_clm::clause;
+    let asked = registry.ask(&ed_api::Name::new(clause::CLAUSES), doc, &ed_api::Args::new());
+    let left: Vec<AttrValue> = asked
+        .unwrap_or_default()
+        .iter()
+        .filter(|told| {
+            let said = |name: &str| told.said.get(name) == Some(&AttrValue::Bool(true));
+            said("optional") && told.said.get("accepted") == Some(&AttrValue::Bool(false))
+        })
+        .filter_map(|told| told.said.get("id").cloned())
+        .collect();
+    if left.is_empty() {
+        return doc.clone();
+    }
+    let actor = ed_api::base::ActorId::new(PRINTER);
+    let mut tx = ed_api::Tx::new(registry.schema(), &[], actor, doc, 1, None, None).within(registry);
+    for id in left {
+        // One that cannot be taken out — nothing else of the document would be left — stays.
+        let _ = tx.run(clause::REMOVE_CLAUSE, &ed_api::Args::new().with("id", id));
+    }
+    tx.doc().clone()
+}
+
 /// The shortest secret passes may be signed with, in bytes.
 const SHORTEST_SECRET: usize = 32;
 
@@ -109,6 +142,15 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
     // Text that names no family is set in the first one here; a Word file names it for such text.
     let family = families.first().cloned();
     Ok(Arc::new(move |doc, registry, wanted| {
+        // The file to sign and keep is without the clauses that were left: they are no part of
+        // what is agreed.
+        let agreed;
+        let doc = if wanted.clean {
+            agreed = without_left(doc, registry);
+            &agreed
+        } else {
+            doc
+        };
         // A picture the application sent along, or one written into the document itself.
         let picture =
             |src: &str| wanted.pictures.get(src).cloned().or_else(|| ed_clm_import::picture_bytes(src));

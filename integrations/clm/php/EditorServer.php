@@ -58,8 +58,8 @@ final class EditorServer
 
     /**
      * The document as a PDF file. `$pictures` are the files the application keeps for it, by the
-     * address the document names each with; `$clean` leaves the colours of fields out: the file to
-     * sign and keep. `$title` and `$author` are what a reader of the file shows it is called and who
+     * address the document names each with; `$clean` leaves out the colours of fields and the
+     * clauses that were left: the file to sign and keep. `$title` and `$author` are what a reader of the file shows it is called and who
      * wrote it; without a title the PDF is called what its first title says.
      */
     public function pdf(string $document, array $pictures = [], bool $clean = false, ?int $version = null, ?string $title = null, ?string $author = null): string

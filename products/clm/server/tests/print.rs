@@ -129,6 +129,74 @@ fn a_file_of_secrets_holds_the_one_in_use_and_those_still_good() {
 }
 
 #[test]
+fn the_file_to_sign_is_without_the_clauses_that_were_left() {
+    let json = r#"{"type":"doc","content":[
+      {"type":"paragraph","content":[{"type":"text","text":"Agreed opening."}]},
+      {"type":"clause","attrs":{"id":"left","optional":true,"optionalValue":false},"content":[
+        {"type":"clauseTitle","content":[{"type":"text","text":"Left title"}]},
+        {"type":"clauseBody","content":[{"type":"paragraph","content":[{"type":"text","text":"Left wording."}]}]}
+      ]},
+      {"type":"clause","attrs":{"id":"taken","optional":true,"optionalValue":true},"content":[
+        {"type":"clauseTitle","content":[{"type":"text","text":"Taken title"}]},
+        {"type":"clauseBody","content":[{"type":"paragraph","content":[{"type":"text","text":"Taken wording."}]}]}
+      ]},
+      {"type":"clause","attrs":{"id":"open","optional":true},"content":[
+        {"type":"clauseTitle","content":[{"type":"text","text":"Unanswered title"}]},
+        {"type":"clauseBody","content":[{"type":"paragraph","content":[{"type":"text","text":"Unanswered wording."}]}]}
+      ]},
+      {"type":"clause","attrs":{"id":"must","optionalValue":false},"content":[
+        {"type":"clauseTitle","content":[{"type":"text","text":"Fixed title"}]},
+        {"type":"clauseBody","content":[{"type":"paragraph","content":[{"type":"text","text":"Fixed wording."}]}]}
+      ]}
+    ]}"#;
+    let doc = ed_clm_import::import(json).unwrap().0;
+    let registry = Registry::build(&plugins()).unwrap();
+    let texts = |doc: &Document| -> Vec<String> {
+        ed_api::text_nodes(doc).into_iter().map(|node| doc.text(node).unwrap_or_default()).collect()
+    };
+    let before = texts(&doc);
+    assert!(before.contains(&"Left wording.".to_owned()) && before.len() == 9, "{before:?}");
+    // The clause that may be left and was is gone, title and wording; one that was taken, one not
+    // answered yet and one that may not be left at all stay. The document itself is as it was.
+    let agreed = ed_clm_server::without_left(&doc, &registry);
+    let expected = [
+        "Agreed opening.",
+        "Taken title",
+        "Taken wording.",
+        "Unanswered title",
+        "Unanswered wording.",
+        "Fixed title",
+        "Fixed wording.",
+    ];
+    assert_eq!(texts(&agreed), expected);
+    assert_eq!(texts(&doc), before);
+    agreed.check().unwrap();
+    // The titles after it count on without it.
+    let numbers = |doc: &Document| -> Vec<String> {
+        let labels = registry.layouts().labels(doc);
+        ed_api::text_nodes(doc).iter().filter_map(|node| labels.get(node).map(ToString::to_string)).collect()
+    };
+    assert_eq!(numbers(&agreed), ["1.", "2.", "3."]);
+    // A document with nothing left is itself; so the files are: clean and not, a contract without
+    // such a clause differs only by its fields' colours, one with it by more.
+    let plain = written(&["Nothing was left."]);
+    assert_eq!(texts(&ed_clm_server::without_left(&plain, &registry)), ["Nothing was left."]);
+    let print = printer(&fonts()).unwrap();
+    let word = |clean: bool| ed_bind_server::Wanted {
+        kind: FileKind::Word,
+        clean,
+        ..ed_bind_server::Wanted::default()
+    };
+    let (kept, signed) =
+        (print(&doc, &registry, &word(false)).unwrap(), print(&doc, &registry, &word(true)).unwrap());
+    assert!(signed.len() < kept.len(), "{} {}", signed.len(), kept.len());
+    assert_eq!(print(&agreed, &registry, &word(true)).unwrap(), signed);
+    let pdf = |clean: bool| ed_bind_server::Wanted { clean, ..ed_bind_server::Wanted::default() };
+    assert_eq!(print(&agreed, &registry, &pdf(true)).unwrap(), print(&doc, &registry, &pdf(true)).unwrap());
+    assert_ne!(print(&agreed, &registry, &pdf(false)).unwrap(), print(&doc, &registry, &pdf(false)).unwrap());
+}
+
+#[test]
 fn a_printer_needs_a_directory_with_fonts_in_it() {
     let reason = |dir: &std::path::Path| printer(dir).err().unwrap();
     let missing = std::env::temp_dir().join("ed-print-no-such-directory");
