@@ -1357,6 +1357,8 @@ export class EditorView {
                 // The caret goes into the cell, whose row is from now on no shorter than this.
                 const { cell } = edge;
                 // A row is as tall as from its cells' tops to the tops of the row under it.
+                // What was known of the cells may have been dropped since the line was taken hold of.
+                this.cells ??= this.ask('cells') ?? [];
                 const below = this.cells.find((other) => other.table === cell.table && other.row === cell.row + 1 && other.page === cell.page);
                 const tall = below ? below.y - cell.y : cell.height;
                 const height = Math.round(Math.max(10 * AU, tall + box.down));

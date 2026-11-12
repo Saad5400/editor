@@ -742,6 +742,8 @@ def main():
         pointer = page.evaluate("document.querySelector('.ed-pages').style.cursor")
         page.mouse.down()
         page.mouse.move(low[0], low[1] + 20, steps=3)
+        # Pages made meanwhile, as between any two doings, do not let go of the line.
+        page.evaluate("window.editor.send(new window.wire.Request().layout(1))")
         page.mouse.move(low[0], low[1] + 40, steps=3)
         page.mouse.up()
         page.wait_for_timeout(100)
