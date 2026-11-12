@@ -8207,7 +8207,7 @@ fn a_picture_is_taken_out_shown_as_another_and_described_by_its_number_or_picked
         let ids = doc.ids_between(world.block(0), at, at + 1).unwrap();
         let props = doc.char_props(ids.iter().next().unwrap());
         [image::WIDTH, image::HEIGHT]
-            .map(|name| props[0].1.get(ed_api::prop_key(&Name::new(name), true)).cloned())
+            .map(|name| props[0].1.get(ed_api::prop_key(&Name::new(name), false)).cloned())
             .to_vec()
     };
     assert_eq!(sides(&world, 1), [Some(far(20)), Some(far(10))], "as large as it says now");
