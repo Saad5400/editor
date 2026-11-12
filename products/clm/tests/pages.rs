@@ -7112,3 +7112,54 @@ fn an_empty_field_the_document_waits_for_stands_out() {
     );
     assert_eq!(colours(&mut world), [field::EMPTY, field::EMPTY, field::WAITED_FOR]);
 }
+
+#[test]
+fn blocks_are_moved_up_and_down_among_their_neighbours() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["one", "two", "three", "four"]);
+    world.run(document::ADD_PAGE_HEAD, &Args::new().with("text", word("HEAD")));
+    // The caret's block goes down a place and the caret goes with it, where it was in its text.
+    world.caret(0, 2);
+    world.run(paragraph::MOVE_BLOCK_DOWN, &Args::new());
+    assert_eq!(
+        (world.texts(), world.head()),
+        (vec!["two".to_owned(), "one".into(), "three".into(), "four".into()], (1, 2))
+    );
+    world.run(paragraph::MOVE_BLOCK_DOWN, &Args::new());
+    world.run(paragraph::MOVE_BLOCK_DOWN, &Args::new());
+    assert_eq!(world.texts(), ["two", "three", "four", "one"]);
+    // At the end there is nowhere further down; at the start — what is not shown, the head of
+    // pages, is no neighbour — nowhere further up.
+    assert_eq!(world.try_run(paragraph::MOVE_BLOCK_DOWN, &Args::new()), Ok(Ran::NotApplicable));
+    world.caret(0, 0);
+    assert_eq!(world.try_run(paragraph::MOVE_BLOCK_UP, &Args::new()), Ok(Ran::NotApplicable));
+    assert_eq!(world.texts(), ["two", "three", "four", "one"]);
+    // Two blocks picked move together, in their order; one step back puts them back.
+    world.across((1, 1), (2, 2));
+    world.run(paragraph::MOVE_BLOCK_UP, &Args::new());
+    assert_eq!(world.texts(), ["three", "four", "two", "one"]);
+    world.run(paragraph::MOVE_BLOCK_DOWN, &Args::new());
+    world.run(paragraph::MOVE_BLOCK_DOWN, &Args::new());
+    assert_eq!(world.texts(), ["two", "one", "three", "four"]);
+    world.editor.undo();
+    assert_eq!(world.texts(), ["two", "three", "four", "one"]);
+    // A list item takes its label along: the numbers follow the new order.
+    world.list(0, list::DECIMAL);
+    world.list(1, list::DECIMAL);
+    world.caret(1, 0);
+    world.run(paragraph::MOVE_BLOCK_UP, &Args::new());
+    assert_eq!(world.texts()[..2], ["three", "two"]);
+    assert_eq!(world.labels()[..2], ["1.", "2."]);
+    // In a table's cell a block moves within the cell and never out of it.
+    world.table(3, 1, 2);
+    let cell = world.texts().iter().position(String::is_empty).unwrap();
+    world.caret(cell, 0);
+    world.type_text("a");
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    world.type_text("b");
+    world.run(paragraph::MOVE_BLOCK_UP, &Args::new());
+    assert_eq!(world.texts()[cell..cell + 2], ["b", "a"]);
+    assert_eq!(world.try_run(paragraph::MOVE_BLOCK_UP, &Args::new()), Ok(Ran::NotApplicable));
+    world.doc().check().unwrap();
+    world.settle();
+}

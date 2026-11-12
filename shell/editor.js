@@ -1132,8 +1132,15 @@ export class EditorView {
             case 'ArrowRight':
                 return move(MAC && event.metaKey ? MOTION.lineEnd : word ? MOTION.wordRight : MOTION.right);
             case 'ArrowUp':
+                // With Alt and Shift the caret's block itself moves up a place, as in Word.
+                if (event.altKey && event.shiftKey) {
+                    return request.run('move-block-up');
+                }
                 return move(MAC && event.metaKey ? MOTION.docStart : MOTION.up);
             case 'ArrowDown':
+                if (event.altKey && event.shiftKey) {
+                    return request.run('move-block-down');
+                }
                 return move(MAC && event.metaKey ? MOTION.docEnd : MOTION.down);
             case 'PageUp':
                 return move(MOTION.pageUp);

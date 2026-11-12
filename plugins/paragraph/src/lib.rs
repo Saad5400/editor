@@ -47,6 +47,11 @@ pub const ADD_BLOCK: &str = "add-block";
 pub const REMOVE_BLOCK: &str = "remove-block";
 /// The character that stands in the text for an object: a field, a picture.
 const OBJECT: char = '\u{FFFC}';
+/// Move the caret's block — or every block picked, together — one place up among its neighbours,
+/// or one place down: past the block before them, or the one after. A block in a table's cell moves
+/// within the cell.
+pub const MOVE_BLOCK_UP: &str = "move-block-up";
+pub const MOVE_BLOCK_DOWN: &str = "move-block-down";
 pub const SET_ALIGN: &str = "set-align";
 pub const SET_DIRECTION: &str = "set-direction";
 pub const SET_INDENT: &str = "set-indent";
@@ -101,6 +106,73 @@ fn told(doc: &Document, args: &Args) -> Vec<Told> {
         found.push(Told { said, at: Some((node, 0)), of: None });
     }
     found
+}
+
+/// The picked blocks and the neighbours a move is about: the first and the last picked, their holder,
+/// and the block shown before them and the one after, where there is one. `None` unless what is
+/// picked stands side by side under one holder. What is not shown — the blocks at the head of pages
+/// — is no neighbour.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Beside {
+    pub first: NodeId,
+    pub last: NodeId,
+    pub holder: NodeId,
+    pub before: Option<NodeId>,
+    pub after: Option<NodeId>,
+}
+
+pub fn beside(tx: &Tx<'_>) -> Option<Beside> {
+    let picked = tx.blocks();
+    let (first, last) = (picked.first().copied()?, picked.last().copied()?);
+    let doc = tx.doc();
+    let holder = doc.node(doc.parent_of(first)?)?;
+    let ed_api::model::Body::Blocks(children) = holder.body() else {
+        return None;
+    };
+    let shown: Vec<NodeId> = children
+        .iter()
+        .map(ed_api::model::Child::node)
+        .filter(|node| node.is_live() && !ed_api::is_hidden(node))
+        .map(|node| node.id())
+        .collect();
+    let place = |node: NodeId| shown.iter().position(|found| *found == node);
+    let (from, to) = (place(first)?, place(last)?);
+    // Every picked block is one of the neighbours between the first and the last.
+    let run = shown.get(from..=to)?;
+    if !picked.iter().all(|block| run.contains(block)) {
+        return None;
+    }
+    let at = |index: Option<usize>| index.and_then(|index| shown.get(index)).copied();
+    Some(Beside {
+        first,
+        last,
+        holder: holder.id(),
+        before: at(from.checked_sub(1)),
+        after: at(to.checked_add(1)),
+    })
+}
+
+/// Move the picked blocks one place among the blocks beside them: it is the neighbour that goes
+/// round them, so the caret and what is picked stay where they are in their text.
+fn move_blocks(tx: &mut Tx<'_>, down: bool) -> Result<Applied, CommandError> {
+    let Some(at) = beside(tx) else {
+        return Ok(Applied::NotApplicable);
+    };
+    let moved = if down {
+        // The block after them goes before them.
+        at.after.map(|next| {
+            let pos = at.before.map_or(NodePos::FirstIn(at.holder), NodePos::After);
+            (next, pos)
+        })
+    } else {
+        // The block before them goes after them.
+        at.before.map(|before| (before, NodePos::After(at.last)))
+    };
+    let Some((node, pos)) = moved else {
+        return Ok(Applied::NotApplicable);
+    };
+    tx.push(ed_api::model::Op::Move { node, pos })?;
+    Ok(Applied::Yes)
 }
 
 /// Whether a block may be known by this name.
@@ -365,6 +437,8 @@ impl Plugin for Paragraph {
         r.command(&Name::new(ADD_BLOCK), add_block)?;
         r.command(&Name::new(REMOVE_BLOCK), remove_block)?;
         r.block_style(set);
+        r.command(&Name::new(MOVE_BLOCK_UP), |tx, _| move_blocks(tx, false))?;
+        r.command(&Name::new(MOVE_BLOCK_DOWN), |tx, _| move_blocks(tx, true))?;
         r.command(&Name::new(SET_ALIGN), |tx, args| {
             set_word(tx, args, ALIGN, &["start", "center", "end", "justify"])
         })?;

@@ -507,6 +507,17 @@ def main():
         check('a click on a picture picks it, and the erase key takes it away', picked == '\ufffc' and fewer == many - 1, (picked, many, fewer))
         page.keyboard.press('Control+z')
         check('one step back brings the picture back', page.evaluate("window.editor.ask('images').length") == many)
+        # With Alt and Shift the arrow keys move the caret's block a place up or down.
+        page.keyboard.press('Control+End')
+        page.keyboard.press('Enter')
+        page.keyboard.type('moved one')
+        page.keyboard.press('Enter')
+        page.keyboard.type('moved two')
+        page.keyboard.press('Alt+Shift+ArrowUp')
+        order = page.evaluate("window.editor.ask('blocks').slice(-2).map((block) => block.text)")
+        page.keyboard.press('Alt+Shift+ArrowDown')
+        back = page.evaluate("window.editor.ask('blocks').slice(-2).map((block) => block.text)")
+        check('Alt, Shift and an arrow move the block up and down', order == ['moved two', 'moved one'] and back == ['moved one', 'moved two'], (order, back))
         # A picture the user brings — here a red dot of one pixel, as a file: kept in the document
         # where the application keeps none, and at the application's address where it does; what is
         # no picture is not put in. A picture pasted from the clipboard is put in the same way.

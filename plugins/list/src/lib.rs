@@ -333,6 +333,33 @@ impl Plugin for List {
             Some(node) => shift_one(tx, &node, -1).map(|_| Applied::Yes),
             None => Ok(Applied::NotApplicable),
         });
+        // Items that change places leave the count where it was: the number an item starts from
+        // belongs to its place in the list, not to the item that happened to stand there.
+        for (command, down) in [(paragraph::MOVE_BLOCK_UP, false), (paragraph::MOVE_BLOCK_DOWN, true)] {
+            r.before(&Name::new(command), move |tx, _| {
+                let Some(at) = paragraph::beside(tx) else {
+                    return Ok(Applied::NotApplicable);
+                };
+                // The two that will have changed which of them comes first.
+                let (Some(leading), Some(other)) = (
+                    if down { Some(at.first) } else { at.before },
+                    if down { at.after } else { Some(at.first) },
+                ) else {
+                    return Ok(Applied::NotApplicable);
+                };
+                let item = |node: NodeId| tx.doc().node(node).filter(|found| kind(found).is_some());
+                if let (Some(was_first), Some(now_first)) = (item(leading), item(other)) {
+                    let (ahead, behind) =
+                        (was_first.attr(key(START)).cloned(), now_first.attr(key(START)).cloned());
+                    if ahead != behind {
+                        tx.set_attr(leading, key(START), behind)?;
+                        tx.set_attr(other, key(START), ahead)?;
+                    }
+                }
+                // The move itself is the paragraph's.
+                Ok(Applied::NotApplicable)
+            });
+        }
         // A marker and a space typed at the start of a paragraph start a list.
         r.before(&Name::new(editing::INSERT_TEXT), start_by_typing);
         // In an item the tab key moves it a level.

@@ -22,7 +22,8 @@ version shown on the pages, the Word file, handles for a finger — are built (A
   place, cropping.
 - Touch: the window scrolling while a handle is held at its edge, a menu beside what is picked
   (copy, cut, paste).
-- A block dragged to another place by a handle.
+- A block dragged to another place by a handle (`move-block-up` and `-down`, Alt+Shift+arrows,
+  move it a place at a time).
 - Lists: Arabic-Indic digits and other digit policies, numbered titles, an outline of titles.
 - Text: lengthened joins (kashida) in justified Arabic, tab stops, hyphenation.
 - Links: a way to make and change one from the editor's page (the command exists).
