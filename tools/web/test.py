@@ -702,6 +702,18 @@ def main():
         page.wait_for_timeout(50)
         page.keyboard.press('Control+z')
         check('one step back takes the composed text with the typing', last_line() == 'x漢字y', last_line())
+        # Suggesting: what is written is listed as a suggestion with where it stands, and is laid over
+        # in green; accepted, it is plain text and nothing is listed.
+        page.evaluate("() => { window.editor.suggest(true, 'Ann'); }")
+        page.keyboard.press('Control+End')
+        page.keyboard.type(' suggested')
+        open_ones = page.evaluate("window.editor.ask('suggestions')")
+        green = page.evaluate("(() => { const marks = window.wire.overlay(window.editor.engine.overlay(window.editor.state.caret.page)); return marks.behind.filter((item) => item.fill && item.fill.startsWith('rgb(47 158 68')).length; })()")
+        check('what is written while suggesting is a suggestion, listed and laid over in green', len(open_ones) == 1 and open_ones[0]['inserted'] == ' suggested' and open_ones[0]['who'] == 'Ann' and 'x' in open_ones[0] and green >= 1, (open_ones, green))
+        page.evaluate("() => { window.editor.run('accept-suggestion'); window.editor.suggest(false); }")
+        page.keyboard.type('!')
+        closed = page.evaluate("[window.editor.ask('suggestions').length, window.editor.engine.picked_text()]")
+        check('accepted, it is text like any other, and writing goes on unsuggested', closed[0] == 0 and last_line().endswith(' suggested!'), (closed, last_line()))
         check('the browser reported no errors', not errors, errors)
         # On a telephone: the editor alone on its page, a finger's tap puts the caret and brings the
         # keyboard's field, and a finger's stroke scrolls without picking text.

@@ -278,6 +278,30 @@ def main():
             except urllib.error.HTTPError as error:
                 refused = error.code
             check('nobody is handed a Word file without a pass', refused == 401, refused)
+            # A suggester's page suggests from the start: what it writes is in everyone's text and is
+            # listed, with who made it, for whoever may answer it — on the pages and for the application.
+            olga = open_page(address_of('review', 'olga', 'owner'))
+            olga.keyboard.type('The price is fixed.')
+            olga.wait_for_timeout(400)
+            sam = open_page(address_of('review', 'sam', 'suggester') + '&who=Sam')
+            sam.wait_for_function("window.editor.state.pages > 0")
+            sam.wait_for_timeout(300)
+            sam.keyboard.press('Control+End')
+            sam.keyboard.type(' Maybe.')
+            olga.wait_for_timeout(600)
+            listed = olga.evaluate("window.editor.ask('suggestions')")
+            status, heard = application('review', 'ask', {'question': 'suggestions'}, seat='reader')
+            check('what a suggester writes is a suggestion everyone sees, listed with its maker', 'Maybe.' in whole(olga) and len(listed) == 1 and listed[0]['inserted'] == ' Maybe.' and listed[0]['who'] == 'Sam' and listed[0]['page'] == 0 and (status, heard['records'][0]['inserted']) == (200, ' Maybe.'), (listed, status, heard))
+            name = listed[0]['id']
+            sam.evaluate(f"window.editor.run('accept-suggestion', {{ id: '{name}' }})")
+            sam.wait_for_timeout(300)
+            still = olga.evaluate("window.editor.ask('suggestions').length")
+            olga.evaluate(f"window.editor.run('reject-suggestion', {{ id: '{name}' }})")
+            sam.wait_for_timeout(600)
+            after = sam.evaluate("window.editor.ask('suggestions')")
+            check('a suggester cannot accept it; rejected by the owner, it is gone from every page', still == 1 and after == [] and 'Maybe' not in whole(sam) and whole(sam) == whole(olga) == 'The price is fixed.', (still, after, whole(sam), whole(olga)))
+            sam.close()
+            olga.close()
             # A document of several pages is a file of as many, with its last words on its last page.
             line = 'A paragraph long enough to take a few lines of its page when it is set in type. ' * 4
             for number in range(30):

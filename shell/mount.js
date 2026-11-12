@@ -18,6 +18,9 @@ let started = null;
  * function that gives a fresh one — asked again whenever the page comes back after its connection
  * was cut). Without `server` the document is a new one of this page alone.
  *
+ * `who`: the name this user's suggestions are made under. In the seat of a suggester the user
+ * suggests from the start; anyone else does once the application says `view.suggest(true, who)`.
+ *
  * `names`: a function from who the application says someone is to the name shown over their caret.
  * `cover`, `backdrop`, `zoom`, `resolve`, `sheet`: as the view takes them.
  *
@@ -49,6 +52,10 @@ export async function mount(host, options = {}) {
             room.link.nameOf = names;
         }
         room.link.attach(view, engine);
+        // Who may only suggest, suggests: their writing is not refused, it waits for an answer.
+        if (room.seat === 'suggester') {
+            view.suggest(true, options.who ?? '');
+        }
     }
     return { view, engine, link: room ? room.link : null, seat: room ? room.seat : null };
 }

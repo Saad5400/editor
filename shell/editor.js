@@ -394,6 +394,18 @@ export class EditorView {
         return differs;
     }
 
+    /**
+     * From now on what the user writes is a suggestion, under the name given: it is in the text, in
+     * green, and what it would take out stays, in red, until someone who may accepts or rejects it
+     * (`run('accept-suggestion', { id })`, `run('reject-suggestion', { id })`; with no id, all of
+     * them). `ask('suggestions')` lists the open ones: `{ id, who, inserted, deleted, page, x, y, … }`.
+     * With `on` false the user writes as before.
+     */
+    suggest(on, who = '') {
+        this.suggests = on === true;
+        return this.send(new Request().suggesting(this.suggests, who));
+    }
+
     /** Make the document read again as an earlier version did: one change, undone by one step. */
     restoreTo(snapshot) {
         return this.send(new Request().restoreTo(snapshot), true).results[0];

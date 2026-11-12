@@ -142,6 +142,14 @@ export class Request {
         return this.word(12).bytes(snapshot);
     }
 
+    /**
+     * From now on what the user writes is suggested, under the name given; or, with `on` false,
+     * written as before.
+     */
+    suggesting(on, who = '') {
+        return this.word(14).word(on ? 1 : 0).str(who);
+    }
+
     /** Turn what is picked round: its other end is the one that moves now. */
     turn() {
         return this.word(13);

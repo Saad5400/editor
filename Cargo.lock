@@ -516,6 +516,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ed-plugin-suggest"
+version = "0.0.0"
+dependencies = [
+ "ed-api",
+]
+
+[[package]]
 name = "ed-plugin-table"
 version = "0.0.0"
 dependencies = [
@@ -546,6 +553,7 @@ dependencies = [
  "ed-plugin-marks",
  "ed-plugin-paragraph",
  "ed-plugin-rule",
+ "ed-plugin-suggest",
  "ed-plugin-table",
  "ed-testkit",
  "ed-text",

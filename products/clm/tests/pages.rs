@@ -24,7 +24,7 @@ use ed_engine::{Editor, Motion, Ran, Replica, View};
 use ed_layout::{Fragment, Geometry, Hit, Page, Paginator, Policy, Resources, Step as Go, paint};
 use ed_model::{AllowAll, AttrValue, Document, Fail, NodeId, NodePos, Op, Shape, Side};
 use ed_product_clm::{
-    clause, document, editing, field, heading, image, list, marks, paragraph, plugins, rule, table,
+    clause, document, editing, field, heading, image, list, marks, paragraph, plugins, rule, suggest, table,
 };
 use ed_testkit::{Toy, text_blocks};
 use ed_text::{Base, Break, Font, Span, Style, next_line, shape};
@@ -467,6 +467,7 @@ fn the_set_of_plugins_builds() {
         image::ID,
         field::ID,
         rule::ID,
+        suggest::ID,
         editing::ID,
         clause::ID,
     ];
@@ -6482,8 +6483,10 @@ fn the_document_is_read_as_prose_for_a_file_of_text() {
     let last = world.texts().len() - 1;
     world.pick(last, 0, 2);
     world.run(marks::SET_COLOR, &Args::new().with("value", int(0x0000_00FF)));
-    world.pick(last, 3, 5);
+    world.pick(last, 3, 4);
     world.run(marks::SET_LINK, &Args::new().with("value", word("https://example.com/terms")));
+    world.pick(last, 4, 5);
+    world.run(marks::SET_LINK, &Args::new().with("value", word("https://example.com/other")));
     world.table(4, 2, 3);
     world.name_cells();
     // The first two cells of the first row become one; the last cell gets a colour and stands low.
@@ -6521,10 +6524,21 @@ fn the_document_is_read_as_prose_for_a_file_of_text() {
     // Text that says something about its look which changes nothing — black, on black — is one
     // stretch with what stands beside it.
     let Part::Text(last) = prose.body.last().unwrap() else { panic!() };
-    assert_eq!(last.text.len(), 2, "{:?}", last.text);
-    // Text that leads somewhere says where; the rest leads nowhere.
+    assert_eq!(last.text.len(), 3, "{:?}", last.text);
+    // Text that leads somewhere says where — two places side by side are two stretches — and the
+    // rest leads nowhere.
     let leads: Vec<(&str, Option<&str>)> = last.text.iter().map(|s| (&*s.text, s.link.as_deref())).collect();
-    assert_eq!(leads, [("aft", None), ("er", Some("https://example.com/terms"))]);
+    let (terms, other) = ("https://example.com/terms", "https://example.com/other");
+    assert_eq!(leads, [("aft", None), ("e", Some(terms)), ("r", Some(other))]);
+    // What is stored as an address and is none — put there by another program — leads nowhere.
+    let block = world.block(world.texts().len() - 1);
+    let elems = world.doc().ids_between(block, 0, 3).unwrap();
+    let leads_to = ed_api::prop_key(&Name::new(marks::LINK), true);
+    let script = Op::SetPropsOn { elems, changes: vec![(leads_to, Some(word("javascript:alert(1)")))] };
+    let unsafe_doc = world.doc().apply(&script).unwrap().0;
+    let read = world.registry.prose(&unsafe_doc, geometry);
+    let Part::Text(last) = read.body.last().unwrap() else { panic!() };
+    assert_eq!(last.text.first().map(|s| (&*s.text, s.link.clone())), Some(("aft", None)));
     assert_eq!(arabic.title, None);
     // List items are further in by a step for each level, and labelled as on the pages.
     let (Part::Text(one), Part::Text(two)) = (&prose.body[2], &prose.body[3]) else { panic!() };
@@ -6579,6 +6593,11 @@ fn the_document_is_read_as_prose_for_a_file_of_text() {
     assert!(prose.sheet.rtl && prose.head.is_none() && prose.foot.is_some());
     let (Part::Text(title), Part::Grid(grid)) = (&prose.body[0], &prose.body[5]) else { panic!() };
     assert!(title.rtl && grid.rtl);
+    // A title of another level says that level.
+    world.caret(0, 0);
+    world.run(heading::SET_HEADING, &Args::new().with("level", int(3)));
+    let Part::Text(deeper) = &world.registry.prose(world.doc(), geometry).body[0] else { panic!() };
+    assert_eq!(deeper.title, Some(3));
     let Part::Text(arabic) = &prose.body[1] else { panic!() };
     assert!(!arabic.rtl, "Arabic in a block that says the left starts at the left");
     assert_eq!(grid.lines, GridLines::Between);

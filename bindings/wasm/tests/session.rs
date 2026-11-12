@@ -1613,3 +1613,123 @@ fn how_the_document_differs_from_an_earlier_version_is_shown_and_told_and_it_goe
     junk.extend([9, 9, 9, 9]);
     assert!(matches!(reply(&session.dispatch(&junk)).results.as_slice(), [Err(_)]));
 }
+
+/// Turn suggesting on under a name, or off.
+fn suggesting(on: bool, who: &str) -> Request {
+    Request::default().word(14).word(u32::from(on)).bytes(who.as_bytes())
+}
+
+#[test]
+fn what_is_suggested_is_seen_told_and_accepted_or_rejected() {
+    use ed_product_clm::suggest;
+    let snapshot = blank().unwrap().snapshot();
+    let open_as = |seat: &str, actor: u64, snapshot: &[u8]| {
+        let may = ed_product_clm::seated(seat);
+        let mut session = Session::open_as(&plugins(), may, actor, 1, 0, snapshot).unwrap();
+        assert!(session.add_font("crimson", false, false, font("CrimsonText-Regular.ttf")));
+        session.fall_back_to("crimson");
+        session
+    };
+    let mut owner = open_as("owner", 7, &snapshot);
+    send(&mut owner, Request::default().typed("The price is high today"));
+    assert_eq!(ask(&owner, suggest::SUGGESTIONS, &[]), Some(vec![]));
+    // A suggester's plain writing is refused; once they suggest, it goes in as a suggestion.
+    let mut ann = open_as("suggester", 9, &owner.snapshot());
+    let refused = send(&mut ann, Request::default().press(DOC_END, false).typed("!"));
+    assert!(matches!(refused.results.as_slice(), [_, Err(reason)] if reason.contains("Denied")));
+    send(&mut ann, suggesting(true, "Ann"));
+    let wrote = send(&mut ann, Request::default().press(DOC_END, false).typed(" and tomorrow"));
+    assert_eq!(wrote.results.last(), Some(&Ok(2)), "{:?}", wrote.results);
+    assert_eq!(texts(&ann), ["The price is high today and tomorrow"]);
+    // What they take out stays, proposed: the word "high " by five steps back from its end.
+    let mut back = Request::default().press(DOC_START, false);
+    for _ in 0..18 {
+        back = back.press(RIGHT, false);
+    }
+    send(&mut ann, back);
+    let mut erase = Request::default();
+    for _ in 0..5 {
+        erase = erase.run(editing::DELETE_BACKWARD, &[]);
+    }
+    send(&mut ann, erase);
+    assert_eq!(texts(&ann), ["The price is high today and tomorrow"], "nothing is gone yet");
+    // Two suggestions, each told with its words, who made it and where it stands.
+    send(&mut ann, Request::default().layout(2));
+    let told = ask_all(&ann, suggest::SUGGESTIONS, &[]).unwrap();
+    assert_eq!(told.len(), 2, "{told:?}");
+    let said = |record: &[(String, String)], key: &str| {
+        record.iter().find(|(name, _)| name == key).map(|(_, value)| value.clone()).unwrap_or_default()
+    };
+    assert_eq!(
+        (said(&told[0], "inserted"), said(&told[0], "deleted")),
+        (" and tomorrow".to_owned(), String::new())
+    );
+    assert_eq!((said(&told[1], "inserted"), said(&told[1], "deleted")), (String::new(), "high ".to_owned()));
+    assert!(
+        told.iter().all(|record| said(record, "who") == "Ann" && said(record, "page") == "0"),
+        "{told:?}"
+    );
+    assert!(
+        said(&told[0], "x").parse::<i32>().unwrap() > said(&told[1], "x").parse::<i32>().unwrap(),
+        "{told:?}"
+    );
+    let (first, second) = (said(&told[0], "id"), said(&told[1], "id"));
+    assert_ne!(first, second);
+    let one = ask(&ann, suggest::SUGGESTIONS, &[("id", Arg::Str(&second))]).unwrap();
+    assert_eq!(one.len(), 1);
+    assert_eq!(said(&one[0], "deleted"), "high ");
+    // On the page: green behind what was written, red behind what would go.
+    let colours = |session: &Session| -> Vec<u32> {
+        let mut seen: Vec<u32> = marks(session).0.iter().map(|(color, _)| color.0).collect();
+        seen.sort_unstable();
+        seen.dedup();
+        seen
+    };
+    assert_eq!(colours(&ann), [0x2F9E_4455, 0xE031_3144]);
+    // The suggester may take their own suggestion back, and not accept one.
+    let accept = |id: &str| Request::default().run(suggest::ACCEPT, &[("id", Arg::Str(id))]);
+    let reject = |id: &str| Request::default().run(suggest::REJECT, &[("id", Arg::Str(id))]);
+    let denied = send(&mut ann, accept(&first));
+    assert!(
+        matches!(denied.results.as_slice(), [Err(reason)] if reason.contains("Denied")),
+        "{:?}",
+        denied.results
+    );
+    // The owner, with the document as the suggester left it, accepts the one and rejects the other.
+    let mut owner = open_as("owner", 8, &ann.snapshot());
+    assert_eq!(ask(&owner, suggest::SUGGESTIONS, &[]).unwrap().len(), 2);
+    send(&mut owner, Request::default().layout(2));
+    let taken = send(&mut owner, accept(&second));
+    assert_eq!(taken.results, [Ok(2)]);
+    assert_eq!(texts(&owner), ["The price is today and tomorrow"]);
+    let dropped = send(&mut owner, reject(&first));
+    assert_eq!(dropped.results, [Ok(2)]);
+    assert_eq!(texts(&owner), ["The price is today"]);
+    assert_eq!(ask(&owner, suggest::SUGGESTIONS, &[]), Some(vec![]));
+    assert_eq!(colours(&owner), [] as [u32; 0], "nothing is marked once nothing is open");
+    // Answered again, a suggestion that is closed is left alone; a name that is none's is refused.
+    assert_eq!(send(&mut owner, accept(&first)).results, [Ok(0)]);
+    assert!(send(&mut owner, accept("9.999999")).results[0].is_err());
+    assert!(send(&mut owner, accept("nonsense")).results[0].is_err());
+    // One step back opens the rejected suggestion again, with its words.
+    send(&mut owner, Request::default().word(4));
+    assert_eq!(texts(&owner), ["The price is today and tomorrow"]);
+    assert_eq!(ask(&owner, suggest::SUGGESTIONS, &[]).unwrap().len(), 1);
+    // With no id, every open suggestion is answered at once.
+    assert_eq!(send(&mut owner, Request::default().run(suggest::ACCEPT, &[])).results, [Ok(2)]);
+    assert_eq!(ask(&owner, suggest::SUGGESTIONS, &[]), Some(vec![]));
+    assert_eq!(texts(&owner), ["The price is today and tomorrow"]);
+    // Suggesting turned off, an editor writes as before; while it is on, their writing is suggested too.
+    let mut editor = open_as("editor", 11, &owner.snapshot());
+    send(&mut editor, suggesting(true, ""));
+    send(&mut editor, Request::default().press(DOC_END, false).typed("?"));
+    let theirs = ask(&editor, suggest::SUGGESTIONS, &[]).unwrap();
+    assert_eq!(
+        (theirs.len(), said(&theirs[0], "inserted"), said(&theirs[0], "who")),
+        (1, "?".to_owned(), String::new())
+    );
+    send(&mut editor, suggesting(false, ""));
+    send(&mut editor, Request::default().typed("."));
+    assert_eq!(ask(&editor, suggest::SUGGESTIONS, &[]).unwrap().len(), 1);
+    assert_eq!(texts(&editor), ["The price is today and tomorrow?."]);
+}

@@ -65,6 +65,12 @@ pub struct Session {
     by_digest: BTreeMap<u128, Arc<Font>>,
     /// Transactions made here that the server has not been handed yet.
     outbox: Vec<Txn>,
+    /// The user suggests: what they write goes into suggestions, under the name they gave if any.
+    suggests: bool,
+    suggests_as: Option<AttrValue>,
+    /// The caret was put somewhere else since the last thing suggested: what is written next is a
+    /// suggestion of its own.
+    elsewhere: bool,
 }
 
 /// An A4 sheet with margins of an inch.
@@ -101,6 +107,10 @@ fn motion(code: u32) -> Option<Motion> {
 
 /// The group the differences from an earlier version are shown as, and their colours.
 const COMPARED: &str = "compared";
+/// The group of marks that shows what open suggestions wrote and would take out.
+const SUGGESTED: &str = "suggested";
+/// The colour behind text a suggestion would take out.
+const TAKEN_OUT: u32 = 0xE031_3144;
 const INSERTED: u32 = 0x2F9E_4455;
 const RESTYLED: u32 = 0xF59F_0055;
 const CHANGED: u32 = 0x1C7E_D633;
@@ -174,7 +184,15 @@ impl Session {
         let pages = Paginator::new(Arc::clone(registry.layouts()), Policy::default(), a4());
         let mut view = View::new(editor, pages);
         view.press(Motion::DocStart, false);
-        Ok(Self { view, fonts: Fonts::new(), by_digest: BTreeMap::new(), outbox: Vec::new() })
+        Ok(Self {
+            view,
+            fonts: Fonts::new(),
+            by_digest: BTreeMap::new(),
+            outbox: Vec::new(),
+            suggests: false,
+            suggests_as: None,
+            elsewhere: false,
+        })
     }
 
     pub fn view(&self) -> &View {
@@ -226,6 +244,59 @@ impl Session {
         })
     }
 
+    /// While the user suggests: see that what a command writes next goes into a suggestion — the one
+    /// being written, or a new one where the caret was put elsewhere since. One that still holds
+    /// nothing is used again, so that moving about opens none.
+    fn suggest_here(&mut self) {
+        if !self.suggests {
+            return;
+        }
+        let who = self.suggests_as.clone();
+        let editor = self.view.editor();
+        let current = editor.suggesting();
+        let empty = current
+            .and_then(|id| editor.view().suggestion(id))
+            .is_some_and(|open| open.done.is_empty() && open.proposed.is_empty());
+        if current.is_none() || (self.elsewhere && !empty) {
+            let txn = self.view.edit(|editor| editor.start_suggesting(who));
+            self.outbox.extend(txn);
+        }
+        self.elsewhere = false;
+    }
+
+    /// Lay colours over what the open suggestions wrote and what they would take out: green behind
+    /// the one, red behind the other, a red stroke where a block would be joined to the one before.
+    fn mark_suggested(&mut self) {
+        let doc = self.view.editor().view().clone();
+        let mut marked = Vec::new();
+        let ends = |piece: ed_base::IdRange| {
+            let first = ElemId::new(piece.actor, piece.start).ok()?;
+            let last = ElemId::new(piece.actor, piece.end.saturating_sub(1)).ok()?;
+            Some((Anchor::Elem(first, Side::Before), Anchor::Elem(last, Side::After)))
+        };
+        let mut cover = |elems: &ed_base::IdRangeSet, color: u32| {
+            for range in elems.iter() {
+                for (piece, _) in doc.char_props(range) {
+                    if let Some((from, to)) = ends(piece) {
+                        marked.push(Marked { from, to, color: Color(color) });
+                    }
+                }
+            }
+        };
+        let mut joined = Vec::new();
+        for (_, suggestion) in doc.suggestions().filter(|(_, found)| found.status == ed_model::Status::Open) {
+            cover(&suggestion.inserted(), INSERTED);
+            for proposed in &suggestion.proposed {
+                match proposed {
+                    ed_model::Proposed::Delete(elems) => cover(elems, TAKEN_OUT),
+                    ed_model::Proposed::Join(block) => joined.push(Anchor::Start(*block)),
+                }
+            }
+        }
+        marked.extend(joined.into_iter().map(|at| Marked { from: at, to: at, color: Color(DELETED) }));
+        self.view.set_marked(SUGGESTED, marked);
+    }
+
     /// One record. `None` if it cannot be read.
     fn one(&mut self, input: &mut In<'_>) -> Option<Done> {
         let moved = |moved: bool| if moved { Done::Selected } else { Done::Nothing };
@@ -233,16 +304,19 @@ impl Session {
             1 => {
                 let (page, x, y) = (input.word()?, input.au()?, input.au()?);
                 let extend = input.flag()?;
+                self.elsewhere |= !extend;
                 moved(self.view.click(usize::try_from(page).ok()?, x, y, extend))
             }
             2 => {
                 let motion = motion(input.word()?)?;
                 let extend = input.flag()?;
+                self.elsewhere |= !extend;
                 moved(self.view.press(motion, extend))
             }
             3 => {
                 let name = Name::new(input.str()?);
                 let args = args(input)?;
+                self.suggest_here();
                 match self.view.run(&name, &args) {
                     Ok(Ran::NotApplicable) => Done::Nothing,
                     Ok(Ran::Selected) => Done::Selected,
@@ -291,6 +365,18 @@ impl Session {
             }
             // Turn what is picked round: its other end is the one that moves now.
             13 => moved(self.view.turn()),
+            14 => {
+                // From now on what the user writes is suggested, under the name they give; or, with
+                // a flag of no, written as before.
+                let (on, who) = (input.flag()?, input.str()?);
+                self.suggests_as = (on && !who.is_empty()).then(|| AttrValue::Str(Arc::from(who)));
+                self.suggests = on;
+                self.elsewhere = true;
+                if !on {
+                    self.view.edit(Editor::stop_suggesting);
+                }
+                Done::Nothing
+            }
             12 => {
                 // Make the document read again as an earlier version of itself did: its snapshot.
                 let Ok(old) = Document::from_snapshot(input.bytes()?) else {
@@ -324,6 +410,9 @@ impl Session {
                 break;
             };
             done.push(one);
+        }
+        if done.contains(&Done::Changed) {
+            self.mark_suggested();
         }
         let caret = self.view.caret_box();
         let pages = self.view.pages();
