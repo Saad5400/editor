@@ -1136,7 +1136,37 @@ def main():
         check('with the shift key what is pasted is the words alone', texts()[-1].endswith('words only'), texts()[-3:])
         check('the browser reported no errors', not errors, errors)
         if not chromium:
-            # Fingers are driven through Chromium's own tools: the rest is tried there only.
+            # A telephone as this engine has it: the document is laid out to be read, a finger's tap
+            # puts the caret and brings the keyboard's field, what is typed goes in, and the printed
+            # pages are a call away.
+            phone = browser.new_context(**p.devices['iPhone 14'])
+            small = phone.new_page()
+            faults = []
+            small.on('pageerror', lambda e: faults.append(str(e)))
+            small.goto(url.replace('index.html', 'plain.html?reading=auto'))
+            small.wait_for_function('window.editor !== undefined')
+            small.evaluate("""() => {
+                for (let n = 0; n < 30; n += 1) {
+                    window.editor.run('insert-text', { text: `سطر ${n} من نص طويل line ${n}` });
+                    window.editor.run('split-block');
+                }
+                document.getElementById('host').scrollTop = 0;
+                document.activeElement.blur();
+            }""")
+            small.wait_for_timeout(300)
+            box = small.evaluate("(() => { const b = document.querySelector('.ed-page').getBoundingClientRect(); return [b.left, b.top, b.width, innerWidth]; })()")
+            start = small.evaluate('window.editor.state.caret')
+            small.touchscreen.tap(box[0] + 100, box[1] + 150)
+            small.wait_for_timeout(300)
+            tapped = small.evaluate('[window.editor.state.caret, window.editor.focused, window.editor.reading]')
+            small.keyboard.type('X')
+            typed = [text for text in small.evaluate("window.editor.ask('blocks').map((block) => block.text)") if 'X' in text]
+            check('on a telephone of this engine the document is laid out to be read, a tap puts the caret and typing goes in', tapped[2] is True and abs(box[2] - box[3]) < 2 and tapped[0] != start and tapped[1] and len(typed) == 1, (box, start, tapped, typed))
+            small.evaluate('window.editor.setReading(false)')
+            small.wait_for_timeout(200)
+            printed = small.evaluate("[document.querySelector('.ed-page').getBoundingClientRect().width, window.editor.reading]")
+            check('and the printed pages are a call away', printed[0] > 700 and printed[1] is False and not faults, (printed, faults))
+            # Fingers that hold and draw are driven through Chromium's own tools: tried there only.
             browser.close()
             print(f'web-test: {checks} checks passed in WebKit {browser.version}')
             return

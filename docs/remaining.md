@@ -69,10 +69,11 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 
 ## Not tried
 
-- Anything on a real telephone or tablet (touch is checked in a browser's emulation only).
+- Anything on a real telephone or tablet (touch is checked in Chromium's emulation, and the
+  reading layout, a tap and typing in WebKit set up as an iPhone).
 - Composing with a real Japanese, Chinese or telephone keyboard.
 - The contracts of production (244 local ones come over whole).
-- Firefox, and Safari itself on a telephone (`cargo xtask webkit-test` runs 128 of the browser's
-  checks in WebKit, the engine Safari is built on; composing and fingers are driven only in
-  Chromium).
+- Firefox, and Safari itself on a telephone (`cargo xtask webkit-test` runs 130 of the browser's
+  checks in WebKit, the engine Safari is built on; composing and fingers that hold and draw are
+  driven only in Chromium).
 - The Word file opened in Word itself (LibreOffice opens and prints it).
