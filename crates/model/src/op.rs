@@ -1127,6 +1127,9 @@ impl Document {
             return Err(Fail::Invalid);
         }
         let (target, after) = self.node_pos(pos)?;
+        // Whether the place can hold a node is asked first: it never changes, so a move that is
+        // refused here is refused everywhere, whatever others did meanwhile.
+        blocks(&*self.fetch(target)?)?;
         if pos == NodePos::After(id) {
             return Ok(Outcome::NoOp);
         }
@@ -1140,7 +1143,6 @@ impl Document {
             }
             ancestor = self.nodes.get(&current).and_then(|found| found.parent);
         }
-        blocks(&*self.fetch(target)?)?;
         let node = self.fetch(id)?;
         self.remove_child(old_parent, &loc.key)?;
         self.insert_child(target, after.as_ref(), |key| Node { key, ..(*node).clone() })?;

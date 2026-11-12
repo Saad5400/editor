@@ -346,3 +346,40 @@ fn a_lock_across_cells_follows_the_table_row_by_row() {
         ],
     );
 }
+
+#[test]
+fn a_move_to_a_place_that_holds_no_nodes_is_refused_whatever_else_is_true_of_it() {
+    use ed_model::{Axis, cell_child_id};
+    let id = |actor: u64, counter: u64| ed_base::ElemId::new(ed_base::ActorId::new(actor), counter).unwrap();
+    let root = id(9, 1);
+    let (grid, row, col) = (id(1, 1), id(1, 2), id(1, 3));
+    let cells = Shape::Grid { cell: KindId(5), child: KindId(1) };
+    let doc = Document::new(root, KindId(0))
+        .apply_all(&[
+            Op::InsertNode {
+                id: id(9, 2),
+                kind: KindId(1),
+                shape: Shape::Inline,
+                pos: NodePos::FirstIn(root),
+            },
+            Op::InsertNode { id: grid, kind: KindId(4), shape: cells, pos: NodePos::After(id(9, 2)) },
+            Op::InsertLine { axis: Axis::Row, id: row, grid, after: None },
+            Op::InsertLine { axis: Axis::Col, id: col, grid, after: None },
+            Op::Materialise { grid, row, col },
+        ])
+        .unwrap();
+    // The block of text in the table's cell holds no nodes. Moving the table into it would also
+    // put the table inside itself, which is no move at all — but it is refused first, as it is
+    // once someone else has carried that block out of the table: one who asks for it is told so
+    // at once, and is not refused later for what another did meanwhile.
+    let child = cell_child_id(grid, row, col);
+    let into = [Op::Move { node: grid, pos: NodePos::FirstIn(child) }];
+    assert!(doc.apply_all(&into).is_err());
+    let out = [Op::Move { node: child, pos: NodePos::After(id(9, 2)) }];
+    assert!(doc.apply_all(&out).unwrap().apply_all(&into).is_err());
+    // A node moved into itself where the place could hold it is still no move, and no fault.
+    let cell = ed_model::cell_id(grid, row, col);
+    let itself = [Op::Move { node: grid, pos: NodePos::FirstIn(cell) }];
+    let after = doc.apply_all(&itself).unwrap();
+    assert_eq!(after.parent_of(grid), Some(root));
+}

@@ -405,6 +405,10 @@ impl Oracle {
                     return Err(Fail::Invalid);
                 }
                 let (parent, after) = self.place(*pos)?;
+                // Whether the place can hold a node is asked before anything that others may change.
+                if self.nodes[&parent].shape != Shape::Blocks {
+                    return Err(Fail::Invalid);
+                }
                 if after == Some(*node) {
                     return Ok(Outcome::NoOp);
                 }
@@ -414,9 +418,6 @@ impl Oracle {
                         return Ok(Outcome::NoOp);
                     }
                     up = self.nodes[&current].parent;
-                }
-                if self.nodes[&parent].shape != Shape::Blocks {
-                    return Err(Fail::Invalid);
                 }
                 self.detach(*node);
                 self.attach(*node, parent, after);
