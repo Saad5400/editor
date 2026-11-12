@@ -1948,6 +1948,14 @@ enum Step {
         what: u8,
         value: u8,
     },
+    /// Bring content from elsewhere to a caret, or in place of text picked over several blocks.
+    Bring {
+        block: Index,
+        at: Index,
+        to_block: Index,
+        to: Index,
+        shape: u8,
+    },
 }
 
 fn step() -> impl Strategy<Value = Step> {
@@ -1961,9 +1969,11 @@ fn step() -> impl Strategy<Value = Step> {
             .prop_map(|(block, at, to_block, to, which)| Step::Key { block, at, to_block, to, which }),
         2 => (index(), index(), index(), 0u8..10, any::<u8>())
             .prop_map(|(block, from, to, what, value)| Step::Look { block, from, to, what, value }),
-        3 => (index(), 0u8..11, any::<u8>()).prop_map(|(block, what, value)| Step::Setting { block, what, value }),
+        3 => (index(), 0u8..12, any::<u8>()).prop_map(|(block, what, value)| Step::Setting { block, what, value }),
         1 => (0u8..4).prop_map(Step::Pages),
-        1 => (index(), 0u8..9, any::<u8>()).prop_map(|(block, what, value)| Step::Table { block, what, value }),
+        1 => (index(), 0u8..11, any::<u8>()).prop_map(|(block, what, value)| Step::Table { block, what, value }),
+        1 => (index(), index(), index(), index(), any::<u8>())
+            .prop_map(|(block, at, to_block, to, shape)| Step::Bring { block, at, to_block, to, shape }),
     ]
 }
 
@@ -2003,6 +2013,87 @@ impl World {
                     self.try_run(table::SPLIT_CELL, &Args::new()).unwrap();
                     let width = Args::new().with("width", int(i64::from(pt(10 + i32::from(*value)).0)));
                     self.try_run(table::SET_COLUMN_WIDTH, &width).unwrap();
+                }
+            }
+            // A column or a row picked, and its cells emptied or given a colour.
+            Step::Table { block, what: what @ (9 | 10), value } => {
+                self.caret(block.index(blocks), 0);
+                let picked =
+                    self.try_run([table::PICK_COLUMN, table::PICK_ROW][usize::from(*what % 2)], &Args::new());
+                if picked != Ok(Ran::NotApplicable) {
+                    if value % 2 == 0 {
+                        self.try_run(editing::DELETE_BACKWARD, &Args::new()).unwrap();
+                    } else {
+                        let fill = Args::new().with("value", int(i64::from(*value) << 8 | 0xFF));
+                        self.try_run(table::SET_CELL_FILL, &fill).unwrap();
+                    }
+                }
+            }
+            Step::Bring { block, at, to_block, to, shape } => {
+                let block = block.index(blocks);
+                let at = self.place(block, *at);
+                if shape % 3 == 0 {
+                    let to_block = to_block.index(blocks);
+                    self.across((block, at), (to_block, self.place(to_block, *to)));
+                } else {
+                    self.caret(block, at);
+                }
+                let yes = AttrValue::Bool(true);
+                let content = match shape % 5 {
+                    0 => brought(&[
+                        ("n", int(1)),
+                        ("0.n", int(2)),
+                        ("0.0.text", word("brought ")),
+                        ("0.0.bold", yes),
+                        ("0.1.text", word("words")),
+                        ("0.1.link", word("https://example.com/b")),
+                    ]),
+                    1 => brought(&[
+                        ("n", int(3)),
+                        ("0.kind", word("h")),
+                        ("0.level", int(i64::from(1 + shape % 6))),
+                        ("0.n", int(1)),
+                        ("0.0.text", word("Title brought")),
+                        ("1.list", word(list::KINDS[usize::from(*shape) % list::KINDS.len()])),
+                        ("1.depth", int(i64::from(shape % 3))),
+                        ("1.n", int(1)),
+                        ("1.0.text", word("item")),
+                        ("1.0.italic", yes),
+                        ("2.n", int(0)),
+                    ]),
+                    2 => brought(&[
+                        ("n", int(2)),
+                        ("0.kind", word("table")),
+                        ("0.rows", int(i64::from(1 + shape % 2))),
+                        ("0.cols", int(2)),
+                        ("0.0.0.n", int(2)),
+                        ("0.0.0.0.n", int(1)),
+                        ("0.0.0.0.0.text", word("cell")),
+                        ("0.0.0.1.align", word("center")),
+                        ("0.0.1.n", int(0)),
+                        ("0.1.0.n", int(0)),
+                        ("0.1.1.n", int(1)),
+                        ("0.1.1.0.n", int(1)),
+                        ("0.1.1.0.0.text", word("last")),
+                        ("1.n", int(1)),
+                        ("1.0.text", word("after the table")),
+                    ]),
+                    3 => brought(&[
+                        ("n", int(2)),
+                        ("0.n", int(2)),
+                        ("0.0.image", word("/fixtures/images/red.png")),
+                        ("0.0.width", int(64 * 20)),
+                        ("0.0.height", int(64 * 10)),
+                        ("0.1.text", word("a\tb\nc")),
+                        ("1.dir", word("rtl")),
+                        ("1.n", int(1)),
+                        ("1.0.text", word("نص عربي")),
+                        ("1.0.size", int(64 * 9)),
+                    ]),
+                    _ => brought(&[("n", int(2)), ("1.n", int(1)), ("1.0.text", word("second"))]),
+                };
+                if let Err(error) = self.try_run(paste::PASTE, &content) {
+                    panic!("content was refused: {error:?}");
                 }
             }
             Step::Table { block, what, value } => {
@@ -2121,6 +2212,7 @@ impl World {
                             if name.starts_with("page") { int(64 * (100 + value % 200)) } else { length };
                         (document::SET_PAGE, Args::new().with(name, length))
                     }
+                    11 => (heading::SET_NUMBERED, Args::new().with("value", flag)),
                     8 if value % 3 == 0 => (list::SET_LIST_START, Args::new()),
                     8 => (list::SET_LIST_START, Args::new().with("value", int(1 + value % 40))),
                     _ => {
