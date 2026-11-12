@@ -8,7 +8,7 @@
 // Attributes: `toolbar` (the ready bar of buttons over the pages: alone for the usual ones, or the
 // names of those wanted with spaces between, `|` for a gap), `lang` (`ar` or `en`: the bar's words),
 // `menus` (the ready menus on the pages: a bar over picked text, a list at a `/`, at a `+` beside
-// a block and at the other button of the mouse), `server`, `doc`, `who`, `zoom`, `placeholder` (words shown while the document is empty), `hint` (words shown in the empty paragraph the caret stands in), `reading` (`auto`, or `true`: the document shown to
+// a block and at the other button of the mouse), `server`, `doc`, `who`, `zoom`, `placeholder` (words shown while the document is empty), `hint` (words shown in the empty paragraph the caret stands in), `profile` (`text` or `plain`: an editor that offers less), `reading` (`auto`, or `true`: the document shown to
 // be read on a small screen), `fonts` (JSON, as `mount` takes them), and one of
 // `pass` (the pass itself) or `pass-url` (an address that answers a fresh pass as text, asked again
 // whenever the connection comes back). Without `server` the document is one of the page alone.
@@ -114,6 +114,7 @@ class EdEditor extends HTMLElement {
                 snapshot: this.snapshot ?? undefined,
                 placeholder: said('placeholder') ?? undefined,
                 hint: said('hint') ?? undefined,
+                profile: said('profile') ?? undefined,
                 seat: said('seat') ?? undefined,
                 onSeat: (seat) => {
                     this.seat = seat;

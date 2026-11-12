@@ -29,6 +29,9 @@
                     editor.setAttribute(name, query.get(name));
                 }
             }
+            if (query.has('profile')) {
+                editor.setAttribute('profile', query.get('profile'));
+            }
             if (query.has('hint')) {
                 editor.setAttribute('hint', query.get('hint'));
             }

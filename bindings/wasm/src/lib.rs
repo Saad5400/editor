@@ -461,6 +461,14 @@ impl Session {
         self.view.edit(|editor| editor.set_policy(may));
     }
 
+    /// Keep plugins quiet from now on, their names with spaces between: an editor that offers less
+    /// than the document can hold. Their commands are unknown here and nothing typed or pasted
+    /// makes what they make; what the document holds of theirs is shown as ever.
+    pub fn keep_quiet(&mut self, plugins: &str) {
+        let names: Vec<Name> = plugins.split_whitespace().map(Name::new).collect();
+        self.view.edit(|editor| editor.keep_quiet(names));
+    }
+
     fn fonts_changed(&mut self) {
         let fonts = Arc::new(self.fonts.clone());
         self.view.set_up(|pages| pages.set_resources(Resources::new().with(fonts)));
@@ -1180,6 +1188,11 @@ macro_rules! export {
             /// The user holds another seat from now on: what the server said.
             pub fn reseat(&mut self, seat: &str) {
                 self.0.seat_as($seated(seat));
+            }
+
+            /// Keep plugins quiet, their names with spaces between.
+            pub fn keep_quiet(&mut self, plugins: &str) {
+                self.0.keep_quiet(plugins);
             }
 
             /// The snapshot of an empty document.

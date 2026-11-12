@@ -379,8 +379,61 @@ export function squared(rows) {
     return [{ kind: 'table', rows: whole }];
 }
 
-/** Blocks as the named values the `paste` command reads, each name under `under`. */
-export function said(blocks, under, args) {
+/**
+ * Blocks made fit for an editor that keeps some plugins quiet (`without`: their names): what such
+ * an editor cannot make comes in as what it can — a table as the blocks of its cells one after
+ * another, a title or an item of a list or a quote as a paragraph, a field as nothing, a picture
+ * as nothing, a clause's block as a plain one.
+ */
+export function tamed(blocks, without) {
+    if (!without.length) {
+        return blocks;
+    }
+    const quiet = (name) => without.includes(name);
+    const found = [];
+    for (const block of blocks) {
+        if (block.kind === 'table') {
+            if (quiet('table')) {
+                for (const cells of block.rows) {
+                    for (const cell of cells) {
+                        found.push(...tamed(cell.blocks, without));
+                    }
+                }
+            } else {
+                const rows = block.rows.map((cells) => cells.map((cell) => ({ ...cell, blocks: tamed(cell.blocks, without) })));
+                found.push({ ...block, rows });
+            }
+            continue;
+        }
+        const plain = { ...block };
+        if (quiet('heading') && plain.kind === 'h') {
+            plain.kind = 'p';
+            delete plain.level;
+        }
+        if (quiet('list')) {
+            delete plain.list;
+            delete plain.depth;
+        }
+        if (quiet('quote')) {
+            delete plain.quote;
+        }
+        if (quiet('clause')) {
+            delete plain.carried;
+        }
+        plain.runs = plain.runs
+            .filter((run) => !(run.object && quiet('field')) && !(run.picture && quiet('image')))
+            .map((run) => (quiet('marks') && run.looks ? { ...run, looks: {} } : run));
+        found.push(plain);
+    }
+    return found;
+}
+
+/**
+ * Blocks as the named values the `paste` command reads, each name under `under`. With `without`
+ * they are first made fit for an editor that keeps those plugins quiet.
+ */
+export function said(given, under, args, without = []) {
+    const blocks = tamed(given, without);
     args[`${under}n`] = blocks.length;
     blocks.forEach((block, at) => {
         const here = `${under}${at}.`;
@@ -478,10 +531,11 @@ export function said(blocks, under, args) {
  * The content of a clipboard's HTML as the `paste` command is told it, or null where there is
  * nothing in it to put in.
  */
-export function brought(html) {
+export function brought(html, without = []) {
     const parsed = new DOMParser().parseFromString(html, 'text/html');
     const reader = new Reader(0);
     reader.walk(parsed.body, {}, { level: null, list: null, lists: null, depth: 0, align: null, dir: null }, false);
     reader.close();
-    return reader.blocks.length ? said(reader.blocks, '', {}) : null;
+    const blocks = tamed(reader.blocks, without);
+    return blocks.length ? said(blocks, '', {}) : null;
 }

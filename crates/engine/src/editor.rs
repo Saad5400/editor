@@ -35,6 +35,8 @@ pub struct Editor {
     /// The kind of the last undo step, while a change of the same kind may still go on from it.
     step: Option<&'static str>,
     states: Vec<Arc<dyn PluginState>>,
+    /// The plugins kept quiet for this user.
+    quiet: Vec<Name>,
 }
 
 fn problems(registry: &Registry, doc: &Document, touched: &Touched) -> Vec<Problem> {
@@ -49,7 +51,16 @@ impl Editor {
     pub fn new(registry: Arc<Registry>, replica: Replica, first_counter: u64) -> Self {
         let states = registry.states().map(|(_, init)| init(replica.view())).collect();
         let session = Session::new(replica, first_counter);
-        Self { registry, session, selection: None, carried: Vec::new(), suggesting: None, step: None, states }
+        Self {
+            registry,
+            session,
+            selection: None,
+            carried: Vec::new(),
+            suggesting: None,
+            step: None,
+            states,
+            quiet: Vec::new(),
+        }
     }
 
     pub fn registry(&self) -> &Registry {
@@ -123,6 +134,9 @@ impl Editor {
     /// Run a command up to the point of applying it: the command, the normalisers, the schema, the filters.
     fn build(&self, name: &Name, args: &Args) -> Result<Option<Built>, CommandError> {
         let run = self.registry.command(name).ok_or_else(|| CommandError::Unknown(name.clone()))?;
+        if self.registry.owner_of(name).is_some_and(|owner| self.quiet.contains(owner)) {
+            return Err(CommandError::Unknown(name.clone()));
+        }
         let view = self.view();
         let actor = self.session.replica().actor();
         let schema = self.registry.schema();
@@ -136,7 +150,8 @@ impl Editor {
             self.suggesting(),
         )
         .carrying(&self.carried)
-        .within(&self.registry);
+        .within(&self.registry)
+        .hushed(&self.quiet);
         if run(&mut tx, args)? == Applied::NotApplicable {
             return Ok(None);
         }
@@ -155,6 +170,13 @@ impl Editor {
             filter(&tx).map_err(|reason| CommandError::Rejected { by: owner.clone(), reason })?;
         }
         Ok(Some(tx.finish()))
+    }
+
+    /// Keep plugins quiet from now on, by their names: their commands are unknown here and they
+    /// change nothing as others' commands run — nothing typed makes a table where tables are quiet.
+    /// What the document holds of theirs is shown as ever.
+    pub fn keep_quiet(&mut self, plugins: Vec<Name>) {
+        self.quiet = plugins;
     }
 
     /// Whether `run` would do something now. Changes nothing.

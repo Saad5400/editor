@@ -100,6 +100,8 @@ export class EditorView {
         this.placeholder = options.placeholder ?? '';
         // Words shown in the empty paragraph the caret stands in: what can be done there.
         this.hint = options.hint ?? '';
+        // The plugins kept quiet in this editor, by name: what is pasted is made fit for it.
+        this.without = options.without ?? [];
         // A picture's file dropped on a page floats where it fell, where otherwise it stands in the line there.
         this.dropFloats = options.dropFloats === true;
         this.menu = null;
@@ -1961,7 +1963,7 @@ export class EditorView {
     async bringWord(file, { sheet = false } = {}) {
         let found = null;
         try {
-            found = await readWord(file);
+            found = await readWord(file, { without: this.without });
         } catch {
             // Not a file that can be read as one.
         }
@@ -2004,7 +2006,7 @@ export class EditorView {
 
     /** Put what a clipboard holds as HTML in at the caret; false where nothing of it could go in. */
     bring(html) {
-        const content = brought(html);
+        const content = brought(html, this.without);
         if (!content) {
             return false;
         }
@@ -2019,7 +2021,7 @@ export class EditorView {
      * False where there is no such clause or nothing of the HTML could go in.
      */
     putClauseWording(html, { id, title, variant } = {}) {
-        const content = brought(html);
+        const content = brought(html, this.without);
         if (!content) {
             return false;
         }

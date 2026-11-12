@@ -261,6 +261,9 @@ pub struct Tx<'a> {
     carry: Option<Vec<PropChange>>,
     step: Option<(&'static str, bool)>,
     registry: Option<&'a crate::Registry>,
+    /// The plugins kept quiet for this user: their commands are not run and they get no first
+    /// chance at another's.
+    quiet: &'a [crate::Name],
 }
 
 /// What a finished transaction leaves for the engine.
@@ -435,6 +438,7 @@ impl<'a> Tx<'a> {
             carry: None,
             step: None,
             registry: None,
+            quiet: &[],
         }
     }
 
@@ -504,6 +508,19 @@ impl<'a> Tx<'a> {
     pub fn carrying(mut self, carried: &[PropChange]) -> Self {
         self.carried = carried.to_vec();
         self
+    }
+
+    /// Keep these plugins quiet: an editor that offers less than the document can hold — one for a
+    /// message, for a note — still shows everything, and makes only what it offers.
+    #[must_use]
+    pub fn hushed(mut self, quiet: &'a [crate::Name]) -> Self {
+        self.quiet = quiet;
+        self
+    }
+
+    /// Whether a plugin is kept quiet here.
+    pub fn hushes(&self, plugin: &crate::Name) -> bool {
+        self.quiet.contains(plugin)
     }
 
     /// What the caret carried when the command began.
@@ -598,6 +615,10 @@ impl<'a> Tx<'a> {
     /// that was not told its plugins knows no commands.
     pub fn run(&mut self, name: &str, args: &Args) -> Result<Applied, CommandError> {
         let name = crate::Name::new(name);
+        let owner = self.registry.and_then(|registry| registry.owner_of(&name));
+        if owner.is_some_and(|owner| self.hushes(owner)) {
+            return Err(CommandError::Unknown(name));
+        }
         let found = self.registry.and_then(|registry| registry.command(&name));
         let run = found.ok_or_else(|| CommandError::Unknown(name.clone()))?;
         run(self, args)

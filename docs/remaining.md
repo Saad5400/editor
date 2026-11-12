@@ -102,8 +102,8 @@ a reader who had not written it. What it found and the groups above did not say,
   their numbers made a numbered list. (`**bold**` and its like as they are typed, a key for
   struck text, the erase key in an empty clause title and at the start of a title, and the
   paragraph after a table that ends the document are built.)
-- **Smaller editors**: one set of plugins — none for a saved message, a clause's keeper, an
-  explanation.
+- **Smaller editors** are built (ADR 0054: `profile: 'text' | 'plain'`, or `without`): the
+  server does not yet refuse what such an editor's user sends another way.
 - **For the application's code**: no
   place of an offset asked from outside; the whole text with a separator of choice; several
   commands as one step to undo; no way back to the old JSON.

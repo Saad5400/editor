@@ -2046,6 +2046,50 @@ fn a_caret_whose_block_is_taken_away_goes_to_the_text_nearest_it() {
 }
 
 #[test]
+fn an_editor_that_keeps_plugins_quiet_makes_only_what_it_offers_and_shows_everything() {
+    let mut session = open(7);
+    // A table made while nothing is quiet: it stays, is shown and is written in afterwards.
+    let made = Request::default().typed("top").run(editing::SPLIT_BLOCK, &[]);
+    send(&mut session, made.run(table::INSERT_TABLE, &[("rows", Arg::Int(1)), ("cols", Arg::Int(2))]));
+    let cells = texts(&session).len();
+    session.keep_quiet("table heading list quote rule");
+    let table = [("rows", Arg::Int(1)), ("cols", Arg::Int(1))];
+    let refused = send(&mut session, Request::default().run(table::INSERT_TABLE, &table));
+    assert!(matches!(refused.results.as_slice(), [Err(_)]), "{:?}", refused.results);
+    let level = [("level", Arg::Int(1))];
+    assert!(matches!(
+        send(&mut session, Request::default().run(heading::SET_HEADING, &level)).results.as_slice(),
+        [Err(_)]
+    ));
+    assert_eq!(texts(&session).len(), cells);
+    // What is typed is what is written: no sign makes a title, a list, a quote or a line across.
+    let typed = |session: &mut Session, signs: &str| {
+        let mut request = Request::default().press(DOC_START, false);
+        for letter in signs.chars() {
+            let mut bytes = [0; 4];
+            request = request.typed(letter.encode_utf8(&mut bytes));
+        }
+        send(session, request.run(editing::SPLIT_BLOCK, &[]));
+    };
+    for signs in ["# ", "- ", "> ", "1. "] {
+        typed(&mut session, signs);
+    }
+    let now = texts(&session);
+    assert_eq!(now[..4], ["1. ", "> ", "- ", "# "], "{now:?}");
+    // Looks are still given: the plugin for them is not quiet.
+    send(&mut session, Request::default().press(DOC_START, false).typed("*").typed("i").typed("*"));
+    assert_eq!(texts(&session)[0], "i1. ");
+    // What is in the table is still text to write in.
+    send(&mut session, Request::default().press(DOC_END, false).typed("z"));
+    assert!(texts(&session).concat().contains('z'));
+    // Quiet no longer, everything is offered again.
+    session.keep_quiet("");
+    let again =
+        send(&mut session, Request::default().press(DOC_START, false).run(heading::SET_HEADING, &level));
+    assert!(matches!(again.results.as_slice(), [Ok(_), Ok(_)]), "{:?}", again.results);
+}
+
+#[test]
 fn where_a_suggestion_would_join_two_blocks_a_stroke_stands() {
     use ed_product_clm::suggest;
     let may = ed_product_clm::seated("owner");

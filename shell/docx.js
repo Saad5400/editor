@@ -584,7 +584,7 @@ function line(part) {
  * at); the words at the `head` and the `foot` of its pages as `set-header` and `set-footer` are
  * told them. Null where the file is not one; each part null where the file says nothing of it.
  */
-export async function read(file) {
+export async function read(file, { without = [] } = {}) {
     const bytes = new Uint8Array(file instanceof Blob ? await file.arrayBuffer() : file);
     const found = parts(bytes);
     const text = found && (await xml(found, 'word/document.xml'));
@@ -647,7 +647,7 @@ export async function read(file) {
         inside.counts = true;
         await inside.body(part.documentElement);
         const holds = inside.blocks.some((block) => block.kind === 'table' || block.runs?.length);
-        return holds ? said(inside.blocks.slice(0, 40), '', {}) : null;
+        return holds ? said(inside.blocks.slice(0, 40), '', {}, without) : null;
     };
     const titled = on(child(section, 'titlePg'));
     const ends = {
@@ -668,10 +668,10 @@ export async function read(file) {
         }
     }
     return {
-        content: reader.blocks.length ? said(reader.blocks.slice(0, cuts[0] ?? reader.blocks.length), '', {}) : null,
+        content: reader.blocks.length ? said(reader.blocks.slice(0, cuts[0] ?? reader.blocks.length), '', {}, without) : null,
         // What a long file holds beyond what one `paste` takes, a part a `paste`: each starts a
         // block of its own after the one before.
-        more: cuts.map((from, at) => said(reader.blocks.slice(from, cuts[at + 1] ?? reader.blocks.length), '', {})),
+        more: cuts.map((from, at) => said(reader.blocks.slice(from, cuts[at + 1] ?? reader.blocks.length), '', {}, without)),
         sheet: Object.keys(sheet).length ? sheet : null,
         head: await end('headerReference'),
         foot: await end('footerReference'),

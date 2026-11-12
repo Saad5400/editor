@@ -83,7 +83,8 @@ struct Build {
     root: Option<(Name, Name)>,
     followers: Vec<(Name, Name, Name)>,
     unsplit: Vec<Name>,
-    firsts: Vec<(Name, Arc<CommandFn>)>,
+    /// Each with the plugin that brought it and the command it is tried before.
+    firsts: Vec<(Name, Name, Arc<CommandFn>)>,
     commands: BTreeMap<Name, (Name, Arc<CommandFn>)>,
     answers: BTreeMap<Name, (Name, Arc<AnswerFn>)>,
     filters: Vec<Hook<FilterFn>>,
@@ -176,7 +177,7 @@ impl Registrar<'_> {
             + Sync
             + 'static,
     {
-        self.build.firsts.push((command.clone(), Arc::new(run)));
+        self.build.firsts.push((self.plugin.clone(), command.clone(), Arc::new(run)));
     }
 
     /// Declare the kind of the document's root node. One plugin does this.
@@ -669,15 +670,20 @@ impl Registry {
             layouts.room(room);
         }
         for (name, (_, command)) in &mut build.commands {
-            let firsts: Vec<Arc<CommandFn>> =
-                build.firsts.iter().filter(|(of, _)| of == name).map(|(_, run)| Arc::clone(run)).collect();
+            let firsts: Vec<(Name, Arc<CommandFn>)> = build
+                .firsts
+                .iter()
+                .filter(|(_, of, _)| of == name)
+                .map(|(owner, _, run)| (owner.clone(), Arc::clone(run)))
+                .collect();
             if firsts.is_empty() {
                 continue;
             }
             let base = Arc::clone(command);
             *command = Arc::new(move |tx: &mut crate::Tx<'_>, args: &crate::Args| {
-                for first in &firsts {
-                    if first(tx, args)? == crate::Applied::Yes {
+                // A plugin that is kept quiet here has no first chance at anything.
+                for (owner, first) in &firsts {
+                    if !tx.hushes(owner) && first(tx, args)? == crate::Applied::Yes {
                         return Ok(crate::Applied::Yes);
                     }
                 }
@@ -726,6 +732,11 @@ impl Registry {
 
     pub fn command(&self, name: &Name) -> Option<&CommandFn> {
         self.commands.get(name).map(|(_, run)| &**run)
+    }
+
+    /// The plugin that brings a command.
+    pub fn owner_of(&self, command: &Name) -> Option<&Name> {
+        self.commands.get(command).map(|(owner, _)| owner)
     }
 
     pub fn commands(&self) -> impl Iterator<Item = (&Name, &Name)> + '_ {

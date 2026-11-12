@@ -342,6 +342,28 @@ def put_checks(browser, url):
             wantedRtl: [Math.round((arabic.x - 150 * 64) / 64), Math.round((arabic.y + 40 * 64) / 64)], line: Math.round(second.y / 64) }};
     }}""")
     near = lambda got, want: got is not None and abs(got[0] - want[0]) <= 1 and abs(got[1] - want[1]) <= 1
+    # An editor that offers less: what it does not offer is neither run, nor made by typing, nor
+    # pasted in as such — a table comes in as the blocks of its cells — and its bar greys it.
+    less = browser.new_page(viewport={'width': 1100, 'height': 700})
+    less.on('pageerror', lambda e: faults.append(str(e)))
+    less.goto(url.replace('index.html', 'element.html?profile=plain&toolbar'))
+    less.wait_for_function("window.heard.includes('ready')")
+    less.evaluate(f"{view}.focus()")
+    less.keyboard.type('# x')
+    less.evaluate(settle)
+    offered = less.evaluate("""() => ['table', 'bullets', 'quote', 'rule', 'bold', 'italic'].map((name) => document.querySelector(`.ed-bar [data-item="${name}"]`).disabled)""")
+    brought_in = less.evaluate(f"""(() => {{
+        const view = {view};
+        view.run('insert-table', {{ rows: 1, cols: 1 }});
+        view.run('split-block');
+        const done = view.bring('<h2>Title</h2><ul><li>item</li></ul><table><tr><td>c1</td><td><b>c2</b></td></tr></table><blockquote><p>said</p></blockquote>');
+        const blocks = view.ask('blocks');
+        return {{ done, texts: blocks.map((block) => block.text), kinds: [...new Set(blocks.map((block) => block.kind))], cells: (view.ask('cells') ?? []).length, html: view.html() }};
+    }})()""")
+    check('an editor that offers less runs, types and takes in only what it offers',
+          offered == [True, True, True, True, False, False] and brought_in['done'] and brought_in['texts'] == ['# x', 'Title', 'item', 'c1', 'c2', 'said']
+          and brought_in['kinds'] == ['paragraph'] and brought_in['cells'] == 0 and '<b>c2</b>' in brought_in['html'] and '<ul' not in brought_in['html'] and '<blockquote' not in brought_in['html'], (offered, brought_in))
+    less.close()
     # A picture's file dropped on a page floats where it fell, where the application wants that.
     fallen = page.evaluate(f"""async (written) => {{
         const view = {view};

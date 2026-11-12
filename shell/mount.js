@@ -43,6 +43,8 @@ const NARROW = 640;
  * `placeholder`: words shown in grey on the first page while the document has nothing in it.
  * `dropFloats`: true where a picture's file dropped on a page should float where it fell (it
  *   stands in the line there otherwise).
+ * `profile`: `text` or `plain` for an editor that offers less (`PROFILES`), or `without`: the names
+ *   of the plugins to keep quiet. What a document holds of theirs is still shown.
  * `hint`: words shown in grey in the empty paragraph the caret stands in — what can be done there.
  *
  * `onSeat`: called with the seat the user holds from then on, when the application gives them
@@ -54,6 +56,17 @@ const NARROW = 640;
  * Resolves with `{ view, engine, link, seat }`: `link` and `seat` are nothing for a document of the
  * page's own. `seat` is what the server lets this user do (`owner`, `reader`, `party:…`).
  */
+/**
+ * Editors that offer less than the whole: for each, the plugins kept quiet. `text` writes text
+ * with titles, lists, quotes and links — a message, a note, what a clause is for; `plain`
+ * paragraphs with their looks and nothing else. Either still shows whatever a document holds.
+ */
+export const PROFILES = {
+    full: [],
+    text: ['table', 'image', 'field', 'clause', 'rule', 'comment', 'suggest'],
+    plain: ['table', 'image', 'field', 'clause', 'rule', 'comment', 'suggest', 'heading', 'list', 'quote'],
+};
+
 export async function mount(host, options = {}) {
     started ??= init();
     await started;
@@ -75,7 +88,12 @@ export async function mount(host, options = {}) {
     for (const family of new Set(fonts.map((font) => font.family))) {
         engine.fall_back_to(family);
     }
-    const view = new EditorView(host, engine, { ...options, seat: room ? room.seat : (options.seat ?? '') });
+    // An editor that offers less than a document can hold keeps some plugins quiet.
+    const without = options.without ?? PROFILES[options.profile ?? 'full'] ?? [];
+    if (without.length) {
+        engine.keep_quiet(without.join(' '));
+    }
+    const view = new EditorView(host, engine, { ...options, without, seat: room ? room.seat : (options.seat ?? '') });
     // On a narrow window — a telephone — the document is shown to be read, not as it is printed,
     // where the application asks for that; `view.setReading(false)` shows the printed pages.
     if (options.reading === true || (options.reading === 'auto' && host.clientWidth < NARROW)) {
