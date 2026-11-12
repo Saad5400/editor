@@ -88,8 +88,18 @@ function listed(format) {
 
 /** What the file's own parts say that its text refers to: titles' styles, lists, links, pictures. */
 async function setting(found) {
-    const about = { levels: new Map(), lists: new Map(), targets: new Map() };
+    const about = { levels: new Map(), lists: new Map(), targets: new Map(), styles: new Map(), usual: null, every: { p: null, r: null } };
     const styles = await xml(found, 'word/styles.xml');
+    // What every paragraph and every run has unless a style or the text itself says otherwise.
+    const defaults = child(styles?.documentElement, 'docDefaults');
+    about.every = { p: child(child(defaults, 'pPrDefault'), 'pPr'), r: child(child(defaults, 'rPrDefault'), 'rPr') };
+    for (const style of children(styles?.documentElement, 'style')) {
+        const id = value(style, 'styleId');
+        about.styles.set(id, { p: child(style, 'pPr'), r: child(style, 'rPr'), based: value(child(style, 'basedOn')) });
+        if (value(style, 'type') === 'paragraph' && ['1', 'true', 'on'].includes(value(style, 'default'))) {
+            about.usual = id;
+        }
+    }
     for (const style of children(styles?.documentElement, 'style')) {
         const named = /^heading ([1-9])$/i.exec(value(child(style, 'name')) ?? '');
         const outline = value(child(child(style, 'pPr'), 'outlineLvl'));
@@ -114,35 +124,143 @@ async function setting(found) {
     return about;
 }
 
-/** The looks a run's settings give its text. */
-function looksOf(settings, link) {
+/** A style and the styles it is based on, the nearest first: `p` their paragraph settings, `r` their run settings. */
+function chain(about, id) {
+    const found = [];
+    for (let at = id, steps = 0; at && steps < 20; steps += 1) {
+        const style = about.styles.get(at);
+        if (!style) {
+            break;
+        }
+        found.push(style);
+        at = style.based;
+    }
+    return found;
+}
+
+/** The first of several settings elements that says a thing, as that thing's element; null where none does. */
+const first = (sources, name) => {
+    for (const source of sources) {
+        const said = child(source, name);
+        if (said) {
+            return said;
+        }
+    }
+    return null;
+};
+
+/** One attribute of a setting, from the first of the sources whose element of that name has it. */
+const firstValue = (sources, name, attribute) => {
+    for (const source of sources) {
+        const said = value(child(source, name), attribute);
+        if (said !== null) {
+            return said;
+        }
+    }
+    return null;
+};
+
+/** A length Word says in twentieths of a point, in the editor's units, within `least` and `most` points; null for none. */
+const twips = (said, least, most) => {
+    const points = Number(said) / 20;
+    return said !== null && Number.isFinite(points) && points >= least && points <= most ? Math.round(points * 64) : null;
+};
+
+/**
+ * What a paragraph says of how it is set — itself, its style and the styles that one is based on,
+ * and what the file says of every paragraph — as the paragraph's settings are named.
+ */
+function settingsOf(sources, runs) {
+    const set = {};
+    const put = (name, said) => {
+        if (said !== null && said !== undefined) {
+            set[name] = said;
+        }
+    };
+    const indent = (attribute, other) => firstValue(sources, 'ind', attribute) ?? firstValue(sources, 'ind', other);
+    // Word's left and right are the start and the end of a line, whichever side it starts at.
+    put('indent-start', twips(indent('start', 'left'), 0, 2000) || null);
+    put('indent-end', twips(indent('end', 'right'), 0, 2000) || null);
+    put('first-line', twips(firstValue(sources, 'ind', 'firstLine'), 0, 2000) || null);
+    put('hanging', twips(firstValue(sources, 'ind', 'hanging'), 0, 2000) || null);
+    put('space-before', twips(firstValue(sources, 'spacing', 'before'), 0, 2000) || null);
+    put('space-after', twips(firstValue(sources, 'spacing', 'after'), 0, 2000) || null);
+    // A line is a share of what its font asks for (240 is one), an exact height, or a least one.
+    const line = firstValue(sources, 'spacing', 'line');
+    const rule = firstValue(sources, 'spacing', 'lineRule') ?? 'auto';
+    if (line !== null && rule === 'auto') {
+        const percent = Math.round((Number(line) / 240) * 100);
+        put('line-percent', percent >= 25 && percent <= 1000 && percent !== 100 ? percent : null);
+    } else if (line !== null) {
+        put(rule === 'exact' ? 'line-exact' : 'line-least', twips(line, 1, 2000));
+    }
+    for (const [name, setting] of [['keepNext', 'keep-next'], ['keepLines', 'keep-lines'], ['pageBreakBefore', 'page-break-before']]) {
+        if (on(first(sources, name))) {
+            set[setting] = true;
+        }
+    }
+    // Stops: those nearer to the text have the word; one that is cleared is none.
+    const stops = new Map();
+    for (const source of [...sources].reverse()) {
+        for (const tab of children(child(source, 'tabs'), 'tab')) {
+            const at = twips(value(tab, 'pos'), 0.02, 2000);
+            const kind = { left: 's', start: 's', center: 'c', right: 'e', end: 'e', decimal: 'e' }[value(tab)];
+            if (at === null) {
+                continue;
+            }
+            if (kind) {
+                stops.set(at, `${at}:${kind}${value(tab, 'leader') === 'dot' ? ':d' : ''}`);
+            } else if (value(tab) === 'clear') {
+                stops.delete(at);
+            }
+        }
+    }
+    if (stops.size) {
+        set.tabs = [...stops.keys()].sort((a, b) => a - b).slice(0, 8).map((at) => stops.get(at)).join(';');
+    }
+    // The size of its text where the text says none: in half points.
+    const size = Number(firstValue(runs, 'sz', 'val'));
+    if (size >= 2 && size <= 800) {
+        set['text-size'] = Math.round(size * 32);
+    }
+    return set;
+}
+
+/**
+ * The looks a run's settings give its text: `sources` are the run's own settings, its character
+ * style's and its paragraph's style's, the nearest first; `near`, those of them that are the
+ * run's own.
+ */
+function looksOf(sources, link, near = sources) {
     const looks = {};
     for (const [name, look] of [['b', 'bold'], ['i', 'italic'], ['strike', 'strike']]) {
-        if (on(child(settings, name))) {
+        if (on(first(sources, name))) {
             looks[look] = true;
         }
     }
-    if (on(child(settings, 'u'))) {
+    const lined = first(sources, 'u');
+    if (lined && on(lined)) {
         looks.underline = true;
     }
-    const ink = /^[0-9a-f]{6}$/i.exec(value(child(settings, 'color')) ?? '');
+    const ink = /^[0-9a-f]{6}$/i.exec(firstValue(sources, 'color', 'val') ?? '');
     if (ink && !link) {
         looks.color = ((parseInt(ink[0], 16) << 8) | 0xff) >>> 0;
     }
-    const marker = MARKERS[value(child(settings, 'highlight'))];
-    const shade = /^[0-9a-f]{6}$/i.exec(value(child(settings, 'shd'), 'fill') ?? '');
+    const marker = MARKERS[firstValue(sources, 'highlight', 'val')];
+    const shade = /^[0-9a-f]{6}$/i.exec(firstValue(sources, 'shd', 'fill') ?? '');
     if (marker !== undefined) {
         looks.highlight = marker;
     } else if (shade) {
         looks.highlight = ((parseInt(shade[0], 16) << 8) | 0xff) >>> 0;
     }
     // A size is said in half points.
-    const size = Number(value(child(settings, 'sz')));
+    // Its size where the run or its own style says one: the size its paragraph's style gives is
+    // the block's.
+    const size = Number(firstValue(near, 'sz', 'val'));
     if (size >= 2 && size <= 2000) {
         looks.size = Math.round(size * 32);
     }
-    const fonts = child(settings, 'rFonts');
-    const family = value(fonts, 'ascii') ?? value(fonts, 'cs');
+    const family = firstValue(sources, 'rFonts', 'ascii') ?? firstValue(sources, 'rFonts', 'cs');
     if (family && family.length <= 200) {
         looks.font = family;
     }
@@ -158,6 +276,8 @@ class Reader {
         this.about = about;
         this.depth = depth;
         this.blocks = [];
+        // The run settings the paragraph being read gives all its text.
+        this.given = [];
     }
 
     /** A picture drawn in a run: its file read into an address, with the size it is drawn at. */
@@ -193,7 +313,11 @@ class Reader {
             } else if (['ins', 'smartTag', 'sdt', 'sdtContent', 'fldSimple'].includes(part.localName)) {
                 await this.runs(part, link, out);
             } else if (part.localName === 'r') {
-                const looks = looksOf(child(part, 'rPr'), link);
+                // The run's own settings and its character style's: what its paragraph gives it
+                // all, the paragraph says for itself.
+                const own = child(part, 'rPr');
+                const near = [own, ...chain(this.about, value(child(own, 'rStyle'))).map((style) => style.r)];
+                const looks = looksOf([...near, ...this.given], link, near);
                 const write = (text) => {
                     const last = out[out.length - 1];
                     const same = last && !last.picture && Object.keys({ ...last.looks, ...looks }).every((key) => last.looks[key] === looks[key]);
@@ -229,8 +353,16 @@ class Reader {
 
     async paragraph(element) {
         const settings = child(element, 'pPr');
-        const level = this.about.levels.get(value(child(settings, 'pStyle'))) ?? null;
-        const block = { kind: level ? 'h' : 'p', level, list: null, depth: 0, align: null, dir: null, runs: [] };
+        const named = value(child(settings, 'pStyle'));
+        const level = this.about.levels.get(named) ?? null;
+        // What the paragraph is set by: itself, its style and those under it, what every one has.
+        const under = chain(this.about, named ?? this.about.usual);
+        const sources = [settings, ...under.map((style) => style.p), this.about.every.p];
+        const looks = [...under.map((style) => style.r), this.about.every.r];
+        // What its style makes of all its text beside the size, which the block says: bold, a
+        // colour, a font — given to each run that says nothing of them.
+        this.given = under.map((style) => style.r);
+        const block = { kind: level ? 'h' : 'p', level, list: null, depth: 0, align: null, dir: null, set: settingsOf(sources, looks), runs: [] };
         const numbered = child(settings, 'numPr');
         const formats = this.about.lists.get(value(child(numbered, 'numId')));
         if (formats && !level && value(child(numbered, 'numId')) !== '0') {
@@ -238,11 +370,11 @@ class Reader {
             block.list = listed(formats.get(deep));
             block.depth = Math.min(Number(deep) || 0, 8);
         }
-        if (on(child(settings, 'bidi'))) {
+        if (on(first(sources, 'bidi'))) {
             block.dir = 'rtl';
         }
         // Word's left and right mean the start and the end of a line, whichever side it starts at.
-        block.align = { center: 'center', both: 'justify', distribute: 'justify', right: 'end', end: 'end' }[value(child(settings, 'jc'))] ?? null;
+        block.align = { center: 'center', both: 'justify', distribute: 'justify', right: 'end', end: 'end' }[firstValue(sources, 'jc', 'val')] ?? null;
         await this.runs(element, null, block.runs);
         this.blocks.push(block);
     }

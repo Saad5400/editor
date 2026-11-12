@@ -173,6 +173,24 @@ fn look_of(look: &TextStyle, rtl: bool, fill: Option<Color>) -> String {
 }
 
 /// The notes of a document as the part that holds a Word file's comments.
+/// The stops a block's tabs go to: Word's left and right are the start and the end of a line.
+fn tabs(out: &mut String, tabs: &ed_inline::Tabs) {
+    if tabs.stops().next().is_none() {
+        return;
+    }
+    out.push_str("<w:tabs>");
+    for stop in tabs.stops() {
+        let kind = match stop.kind {
+            ed_inline::TabKind::Start => "left",
+            ed_inline::TabKind::Center => "center",
+            ed_inline::TabKind::End => "right",
+        };
+        let leader = if stop.dots { r#" w:leader="dot""# } else { "" };
+        let _ = write!(out, r#"<w:tab w:val="{kind}"{leader} w:pos="{}"/>"#, twips(stop.at).max(1));
+    }
+    out.push_str("</w:tabs>");
+}
+
 pub(crate) fn notes(notes: &[ed_inline::Note]) -> String {
     let mut out = String::from(concat!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
@@ -512,6 +530,7 @@ impl<'a> Book<'a> {
             }
             out.push_str("</w:pBdr>");
         }
+        tabs(out, &block.tabs);
         // Where the first line starts, and where the others do.
         let first = twips(block.indent_start.plus(block.first_line));
         let rest = twips(block.indent_start.plus(block.hanging));

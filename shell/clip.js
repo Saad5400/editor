@@ -390,6 +390,10 @@ export function said(blocks, under, args) {
         if (block.quote) {
             args[`${here}quote`] = true;
         }
+        // What the block says of how it is set, under the names of a paragraph's settings.
+        for (const [name, value] of Object.entries(block.set ?? {})) {
+            args[`${here}${name}`] = value;
+        }
         args[`${here}n`] = block.runs.length;
         block.runs.forEach((run, number) => {
             if (run.object) {

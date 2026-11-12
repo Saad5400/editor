@@ -1072,6 +1072,8 @@ def main():
                 document.querySelector('.ed-input').dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, cancelable: true }));
                 return data.getData('text/html');
             }""")
+            # The file's own font goes with its text; what is checked here is the rest.
+            again = re.sub(r'</?span[^>]*>', '', again)
             again = again[again.rfind('Lease</h1>'):]
             check('with its looks, its link, and what its lists count with', '<b>tenant</b>' in again and '<a href="https://example.com/rent">the rent</a>' in again and '<ol><li dir="ltr">first</li><li dir="ltr">second</li></ol><ul><li dir="ltr">dot</li></ul>' in again and '<i>100</i>' in again and 'dir="rtl" style="text-align:center">عقد إيجار' in again and '<td colspan="2">' in again, again[:900])
             # The Word file this editor writes (`cargo xtask docx-test` leaves one) is read too.
@@ -1142,6 +1144,51 @@ def main():
         }""")
         copied = re.sub(r' (dir|style)="[^"]*"', '', copied[copied.rfind('<table'):])
         check('a table whose cells lie over others is put in and copied so', cells_after == cells_before + 4 and copied.startswith('<table><tr><td colspan="2"><p>wide</p></td><td rowspan="2"><p>tall</p></td></tr><tr><td><p>m1</p></td><td><p>m2</p></td></tr></table>'), (cells_before, cells_after, copied[:300]))
+        # A Word file's paragraphs are set as its styles say: a style, the style it is based on,
+        # what the file says of every paragraph — indents, room, lines, tabs, the size of the text.
+        import io, zipfile
+        W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+        styles = f'''<w:styles {W}><w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="22"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="259" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>
+            <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+            <w:style w:type="paragraph" w:styleId="Body"><w:name w:val="Body"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="240" w:line="360" w:lineRule="auto"/><w:ind w:left="720"/><w:tabs><w:tab w:val="left" w:pos="2000"/><w:tab w:val="right" w:leader="dot" w:pos="9000"/></w:tabs></w:pPr><w:rPr><w:sz w:val="28"/><w:b/></w:rPr></w:style>
+            <w:style w:type="paragraph" w:styleId="Body2"><w:name w:val="Body 2"/><w:basedOn w:val="Body"/><w:pPr><w:ind w:firstLine="360"/><w:keepNext/><w:tabs><w:tab w:val="clear" w:pos="2000"/></w:tabs></w:pPr></w:style>
+            <w:style w:type="character" w:styleId="Loud"><w:name w:val="Loud"/><w:rPr><w:sz w:val="40"/><w:i/></w:rPr></w:style></w:styles>'''
+        document = f'''<w:document {W}><w:body>
+            <w:p><w:pPr><w:pStyle w:val="Body2"/></w:pPr><w:r><w:t>styled</w:t></w:r><w:r><w:tab/></w:r><w:r><w:rPr><w:rStyle w:val="Loud"/></w:rPr><w:t>loud</w:t></w:r></w:p>
+            <w:p><w:pPr><w:spacing w:line="280" w:lineRule="exact"/></w:pPr><w:r><w:t>usual</w:t></w:r></w:p>
+            <w:p><w:pPr><w:spacing w:before="100" w:line="300" w:lineRule="atLeast"/><w:ind w:hanging="200"/><w:pageBreakBefore/></w:pPr><w:r><w:t>own</w:t></w:r></w:p>
+            </w:body></w:document>'''
+        packed_styles = io.BytesIO()
+        with zipfile.ZipFile(packed_styles, 'w', zipfile.ZIP_DEFLATED) as made:
+            made.writestr('[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>')
+            made.writestr('word/document.xml', document)
+            made.writestr('word/styles.xml', styles)
+        styled = page.evaluate("""async (packed) => {
+            const { mount } = await import('/shell/mount.js');
+            const fonts = [{ family: 'amiri', url: '/fixtures/fonts/Amiri-Regular.ttf' }, { family: 'crimson', url: '/fixtures/fonts/CrimsonText-Regular.ttf' }];
+            const host = document.createElement('div');
+            host.style.cssText = 'position:fixed;left:-3000px;top:0;width:900px;height:700px;overflow:auto';
+            document.body.append(host);
+            const { view } = await mount(host, { fonts });
+            const done = await view.bringWord(Uint8Array.from(atob(packed), (letter) => letter.charCodeAt(0)));
+            const said = [];
+            // The caret one letter into each block in turn: the start of the document, then a line
+            // down and to the line's start.
+            const press = (...keys) => view.send(keys.reduce((request, key) => request.press(key, false), new window.wire.Request()));
+            press(8, 1);
+            for (let block = 0; block < 3; block += 1) {
+                const look = view.look();
+                said.push({ attrs: look.attrs, props: look.props });
+                press(7, 4, 1);
+            }
+            press(8, 1, 1, 1, 1, 1, 1, 1, 1);
+            return { done, said, loud: view.look().props, texts: view.ask('blocks').map((block) => block.text) };
+        }""", base64.b64encode(packed_styles.getvalue()).decode())
+        first, second, third = (styled['said'] + [{}, {}, {}])[:3]
+        expected_first = {'indent-start': 36 * 64, 'first-line': 18 * 64, 'space-after': 12 * 64, 'line-percent': 150, 'keep-next': True, 'tabs': '28800:e:d', 'text-size': 14 * 64}
+        expected_second = {'space-after': 8 * 64, 'line-exact': 14 * 64, 'text-size': 11 * 64}
+        expected_third = {'space-before': 5 * 64, 'space-after': 8 * 64, 'line-least': 15 * 64, 'hanging': 10 * 64, 'page-break-before': True, 'text-size': 11 * 64}
+        check('a Word file\'s paragraphs are set as its styles say', styled['done'] is True and styled['texts'][:3] == ['styled\tloud', 'usual', 'own'] and first.get('attrs') == expected_first and first.get('props', {}).get('bold') is True and second.get('attrs') == expected_second and third.get('attrs') == expected_third and styled['loud'].get('size') == 20 * 64 and styled['loud'].get('italic') is True and styled['loud'].get('bold') is True, styled)
         # A saved version is shown on a page of its own, to be looked at and not written in, and how
         # it differs from another is shown there: two earlier versions compared.
         versions = page.evaluate("""async () => {

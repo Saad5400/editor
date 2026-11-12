@@ -276,6 +276,22 @@ fn a_block_of_text_is_a_paragraph_set_as_it_says() {
     assert!(said.contains(r#"<w:ind w:left="600" w:right="0" w:hanging="400"/>"#), "{said}");
     assert!(said.contains(r#"w:line="280" w:lineRule="exact""#), "{said}");
     assert!(said.contains(r#"<w:jc w:val="right"/>"#));
+    // The stops its tabs go to, each with what text does there and whether dots lead up to it.
+    let stops = [
+        ed_inline::Stop { at: Au::points(100), kind: ed_inline::TabKind::Start, dots: false },
+        ed_inline::Stop { at: Au::points(200), kind: ed_inline::TabKind::Center, dots: false },
+        ed_inline::Stop { at: Au::points(400), kind: ed_inline::TabKind::End, dots: true },
+    ];
+    let tabbed = BlockStyle { tabs: ed_inline::Tabs::new(&stops).unwrap(), ..BlockStyle::default() };
+    let said = only(Passage { block: tabbed, ..plain("a\tb") });
+    assert!(
+        said.contains(concat!(
+            r#"<w:tabs><w:tab w:val="left" w:pos="2000"/><w:tab w:val="center" w:pos="4000"/>"#,
+            r#"<w:tab w:val="right" w:leader="dot" w:pos="8000"/></w:tabs><w:spacing"#
+        )),
+        "{said}"
+    );
+    assert!(!only(plain("x")).contains("<w:tabs>"));
     // A line down the block is a border at the side its lines start at.
     let quote = BlockStyle { barred: Some((Color(0xB4B4_B4FF), Au::points(4))), ..BlockStyle::default() };
     let said = only(Passage { block: quote, ..plain("x") });
