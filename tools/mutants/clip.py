@@ -91,7 +91,6 @@ MUTANTS = [
  ('the old wording stays under the new', P, '    let mut told = Args::new().with("text", AttrValue::Str(Arc::from("")));\n    for name in ["id", "title", "variant"] {', '    let mut told = Args::new().with("text", AttrValue::Str(Arc::from("kept")));\n    for name in ["id", "title", "variant"] {'),
  ('the title and the variant said are not taken', P, '    for name in ["id", "title", "variant"] {', '    for name in ["id"] {'),
  ('the wording of the caret\'s clause goes whichever is named', P, '    for name in ["id", "title", "variant"] {', '    for name in ["title", "variant"] {'),
- ('a new wording in a clause that was left is not struck', P, "    clause::strike_body(tx, &id)?;\n", ''),
- ('the caret stays at the end of the new wording', P, "    clause::strike_body(tx, &id)?;\n    tx.place_caret(title, 0)?;", "    clause::strike_body(tx, &id)?;"),
+ ('the caret stays at the end of the new wording', P, "    put(tx, &all, &mut Brought::new())?;\n    tx.place_caret(title, 0)?;", "    put(tx, &all, &mut Brought::new())?;"),
  ('a wording that makes no sense empties the clause', P, '    let all = blocks(args, "", 0)?;\n    // The clause', '    let all = blocks(args, "", 0).unwrap_or_default();\n    // The clause'),
 ]

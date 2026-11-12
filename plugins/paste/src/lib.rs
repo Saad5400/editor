@@ -458,8 +458,9 @@ fn put_wording(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let body = clause::members(tx.doc(), &id).into_iter().find(|node| node.id() != title);
     let body = body.map(|node| node.id()).ok_or_else(nowhere)?;
     tx.place_caret(body, 0)?;
+    // What is written there is the clause's as the block it is written into is: struck out too,
+    // where the clause was left.
     put(tx, &all, &mut Brought::new())?;
-    clause::strike_body(tx, &id)?;
     tx.place_caret(title, 0)?;
     Ok(Applied::Yes)
 }
