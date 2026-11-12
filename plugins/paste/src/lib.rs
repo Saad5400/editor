@@ -8,6 +8,7 @@ use ed_api::model::{AttrValue, NodeId, PropKey, Props, TextProps};
 use ed_api::{Applied, Args, CommandError, Name, Plugin, RegisterError, Registrar, Tx, attr_key, kind_id};
 use ed_plugin_editing as editing;
 use ed_plugin_heading as heading;
+use ed_plugin_image as image;
 use ed_plugin_list as list;
 use ed_plugin_marks as marks;
 use ed_plugin_paragraph as paragraph;
@@ -20,7 +21,9 @@ pub const ID: &str = "paste";
 /// `0.list` (a kind of list) with `0.depth`, `0.align` (`center`, `end`, `justify`) and `0.dir`
 /// (`rtl`, `ltr`); its text is `0.n` stretches, each `0.0.text` with, where wanted, `0.0.bold`,
 /// `0.0.italic`, `0.0.underline`, `0.0.strike`, `0.0.color`, `0.0.highlight`, `0.0.size`,
-/// `0.0.font` and `0.0.link`. A table says `0.rows` and `0.cols`, and each cell its own blocks
+/// `0.0.font` and `0.0.link`. A stretch that says `0.0.image` in place of text is a picture had
+/// from that address, `0.0.width` by `0.0.height` in 1/64 point, with `0.0.alt` for what it shows
+/// in words. A table says `0.rows` and `0.cols`, and each cell its own blocks
 /// the same way under `0.<row>.<col>.`.
 ///
 /// The first block of text goes into the caret's block, and gives it its kind if that block was
@@ -87,6 +90,16 @@ fn typable(text: &str) -> bool {
 }
 
 fn run(args: &Args, under: &str) -> Result<Run, CommandError> {
+    // A picture: one character that says where the picture is had from and how large it stands.
+    let pictured = format!("{under}image");
+    if let Some(src) = args.get(&pictured) {
+        let said = |name: &str| args.get(&format!("{under}{name}"));
+        let (Some(width), Some(height)) = (said("width"), said("height")) else {
+            return Err(bad(&pictured));
+        };
+        let looks = image::brought(src, width, height, said("alt")).ok_or_else(|| bad(&pictured))?;
+        return Ok(Run { text: Arc::from(image::OBJECT.to_string()), looks });
+    }
     let name = format!("{under}text");
     let text = match args.get(&name) {
         Some(AttrValue::Str(text)) if !text.is_empty() && typable(text) => Arc::clone(text),
@@ -292,7 +305,9 @@ impl Plugin for Paste {
     }
 
     fn requires(&self) -> Vec<Name> {
-        [editing::ID, heading::ID, list::ID, marks::ID, paragraph::ID, table::ID].map(Name::new).to_vec()
+        [editing::ID, heading::ID, image::ID, list::ID, marks::ID, paragraph::ID, table::ID]
+            .map(Name::new)
+            .to_vec()
     }
 
     fn register(&self, r: &mut Registrar<'_>) -> Result<(), RegisterError> {

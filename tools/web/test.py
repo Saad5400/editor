@@ -895,13 +895,16 @@ def main():
         }"""
         texts = lambda: page.evaluate("window.editor.ask('blocks').map((block) => block.text)")
         cells_before = page.evaluate("window.editor.ask('cells').length")
-        html = '<meta charset="utf-8"><h2>Head</h2><script>window.hacked = 1</script><p>plain <b>bold</b>\n   <a href="https://example.com/z"><span style="color: rgb(17, 85, 204)">go</span></a></p><ul><li>one</li><li><span style="font-weight:700">two</span></li></ul><table><tbody><tr><td>a</td><td><p>b</p></td></tr></tbody></table>'
+        html = '<meta charset="utf-8"><h2>Head</h2><script>window.hacked = 1</script><p>plain <b>bold</b>\n   <a href="https://example.com/z"><span style="color: rgb(17, 85, 204)">go</span></a></p><ul><li>one</li><li><span style="font-weight:700">two</span><img src="/fixtures/images/red.png" width="40" height="20" alt="red"><img src="javascript:alert(1)"></li></ul><table><tbody><tr><td>a</td><td><p>b</p></td></tr></tbody></table>'
         page.evaluate(paste, [html, 'words only'])
         page.wait_for_timeout(100)
         got = texts()
         tail = [text for text in got[-8:] if text]
         outline = page.evaluate("window.editor.ask('titles')")
         cells_after = page.evaluate("window.editor.ask('cells').length")
+        seen = page.evaluate("window.editor.ask('images').filter((image) => image.alt === 'red').length")
+        check('a picture in the HTML goes in as a picture, with what it shows in words', seen == 1, seen)
+        tail = [text.replace('\ufffc', '') for text in tail]
         check('HTML on the clipboard goes in as a title, text, items of a list and a table', tail[-6:] == ['Head', 'plain bold go', 'one', 'two', 'a', 'b'] and outline[-1]['text'] == 'Head' and outline[-1]['level'] == 2 and cells_after == cells_before + 2 and page.evaluate('window.hacked === undefined'), (tail, outline[-1], cells_before, cells_after))
         # Copied, it is HTML again with those looks; that HTML put in once more gives the same blocks.
         page.keyboard.press('Control+End')
@@ -913,12 +916,12 @@ def main():
         }""")
         start = copied.find('<h2 dir="ltr">Head</h2>')
         again = copied[start:]
-        check('what is copied is HTML with its looks', start > 0 and '<b>bold</b>' in again and '<a href="https://example.com/z">go</a>' in again and '<ul><li dir="ltr">one</li><li dir="ltr"><b>two</b></li></ul>' in again and '<table><tr><td><p dir="ltr">a</p></td><td><p dir="ltr">b</p></td></tr></table>' in again, again[:600])
+        check('what is copied is HTML with its looks', start > 0 and '<b>bold</b>' in again and '<a href="https://example.com/z">go</a>' in again and '<ul><li dir="ltr">one</li><li dir="ltr"><b>two</b><img src="/fixtures/images/red.png" width="40" height="20" alt="red"></li></ul>' in again and '<table><tr><td><p dir="ltr">a</p></td><td><p dir="ltr">b</p></td></tr></table>' in again, again[:600])
         page.keyboard.press('Control+End')
         count = len(texts())
         page.evaluate(paste, [again, 'words only'])
         page.wait_for_timeout(100)
-        twice = [text for text in texts()[count - 1:] if text]
+        twice = [text.replace('\ufffc', '') for text in texts()[count - 1:] if text]
         check('copied here and put in again, the same blocks stand twice', twice[:6] == ['Head', 'plain bold go', 'one', 'two', 'a', 'b'], twice)
         # With the shift key the words alone go in.
         page.keyboard.press('Control+End')

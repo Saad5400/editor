@@ -619,6 +619,20 @@ fn what_is_picked_is_copied_as_html_with_its_looks_titles_lists_and_tables() {
     // is a paragraph.
     send(&mut session, Request::default().press(DOC_START, false).press(RIGHT, false).press(RIGHT, true));
     assert_eq!(session.picked_html(), r#"<h1 dir="ltr">i</h1>"#);
+    // A picture is copied as a picture, with its size in pixels and what it shows in words.
+    let pictured = [
+        ("src", Arg::Str("/files/seal.png")),
+        ("width", Arg::Int(i64::from(Au::points(30).0))),
+        ("height", Arg::Int(i64::from(Au::points(15).0))),
+        ("alt", Arg::Str("The \"seal\"")),
+    ];
+    let at_start =
+        Request::default().press(DOC_START, false).run(ed_product_clm::image::INSERT_IMAGE, &pictured);
+    send(&mut session, at_start.press(DOC_START, false).press(RIGHT, true).press(RIGHT, true));
+    assert_eq!(
+        session.picked_html(),
+        r#"<h1 dir="ltr"><img src="/files/seal.png" width="40" height="20" alt="The &quot;seal&quot;">T</h1>"#
+    );
     // Cells picked from corner to corner are the table with those cells.
     send(&mut session, Request::default().press(DOC_END, false).press(LEFT, false).run(table::PICK_ROW, &[]));
     assert_eq!(

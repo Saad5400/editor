@@ -140,7 +140,8 @@ Copying puts the words on the clipboard and, beside them, HTML with their looks,
 tables and links; pasting HTML — from this editor, from Word, from a web page — puts it in with
 those. Ctrl/⌘+Shift+V pastes the words alone. To put content in yourself, run `paste` with the
 content as named values ([`commands.md`](commands.md) says how), or `view.bring(html)` with HTML.
-Pictures in pasted HTML are left out; a picture's file on the clipboard is put in as a picture.
+A picture in pasted HTML is put in by its address; a picture's file on the clipboard is put in
+as a picture, through your `upload` if you gave one.
 
 ## Links
 

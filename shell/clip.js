@@ -114,6 +114,24 @@ function typable(text) {
     return text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '');
 }
 
+/** A picture as its character says it: where it is had from, how large, what it shows; null for none that can be had. */
+function pictured(element) {
+    const src = element.getAttribute('src') ?? '';
+    const inside = /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/i.test(src) && src.length <= 4 << 20;
+    const fetched = /^(https?:\/\/\S+|\/[^/\s]\S*)$/i.test(src) && src.length <= 2048;
+    if (!inside && !fetched) {
+        return null;
+    }
+    // A side said in pixels, of which four make three points; a picture that says none has one.
+    const side = (name) => {
+        const said = parseFloat(element.getAttribute(name) || element.style[name] || '');
+        const units = Math.round((said > 0 ? said * 0.75 : 150) * 64);
+        return Math.min(Math.max(units, 64), 4000 * 64);
+    };
+    const alt = typable(element.getAttribute('alt') ?? '').replace(/[\n\t]/g, ' ').slice(0, 300);
+    return { src, width: side('width'), height: side('height'), alt };
+}
+
 class Reader {
     constructor(tables) {
         this.blocks = [];
@@ -133,7 +151,7 @@ class Reader {
         if (this.open) {
             // Room at the end of a block is no text of it.
             const last = this.open.runs[this.open.runs.length - 1];
-            if (last) {
+            if (last && !last.picture) {
                 last.text = last.text.replace(/ +$/, '');
                 if (!last.text) {
                     this.open.runs.pop();
@@ -147,7 +165,7 @@ class Reader {
     write(text, looks, place) {
         const block = this.block(place);
         const last = block.runs[block.runs.length - 1];
-        const same = last && Object.keys({ ...last.looks, ...looks }).every((key) => last.looks[key] === looks[key]);
+        const same = last && !last.picture && Object.keys({ ...last.looks, ...looks }).every((key) => last.looks[key] === looks[key]);
         if (same) {
             last.text += text;
         } else if (block.runs.length < MOST.runs) {
@@ -164,7 +182,7 @@ class Reader {
                 // Room between words is one space; room where a block starts is none.
                 let text = typable(pre ? child.data : child.data.replace(/\s+/g, ' '));
                 const at = this.open?.runs[this.open.runs.length - 1];
-                if (!pre && (!at || at.text.endsWith(' ') || at.text.endsWith('\n'))) {
+                if (!pre && (!at || (!at.picture && (at.text.endsWith(' ') || at.text.endsWith('\n'))))) {
                     text = text.replace(/^ /, '');
                 }
                 if (text) {
@@ -176,6 +194,16 @@ class Reader {
                 continue;
             }
             const name = child.tagName.toUpperCase();
+            if (name === 'IMG') {
+                const picture = pictured(child);
+                if (picture) {
+                    const block = this.block(place);
+                    if (block.runs.length < MOST.runs) {
+                        block.runs.push({ picture, looks: {} });
+                    }
+                }
+                continue;
+            }
             if (name === 'BR') {
                 // A break in a block with text is a line's end in it; alone, an empty block.
                 if (this.open?.runs.length) {
@@ -281,6 +309,15 @@ function said(blocks, under, args) {
         }
         args[`${here}n`] = block.runs.length;
         block.runs.forEach((run, number) => {
+            if (run.picture) {
+                args[`${here}${number}.image`] = run.picture.src;
+                args[`${here}${number}.width`] = run.picture.width;
+                args[`${here}${number}.height`] = run.picture.height;
+                if (run.picture.alt) {
+                    args[`${here}${number}.alt`] = run.picture.alt;
+                }
+                return;
+            }
             args[`${here}${number}.text`] = run.text;
             for (const [look, value] of Object.entries(run.looks)) {
                 // A link's blue and its line are the link's own.

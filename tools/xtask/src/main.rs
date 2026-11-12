@@ -42,6 +42,7 @@ const LAYERS: &[(&str, &[&str], &[&str])] = &[
             "ed-api",
             "ed-plugin-editing",
             "ed-plugin-heading",
+            "ed-plugin-image",
             "ed-plugin-list",
             "ed-plugin-marks",
             "ed-plugin-paragraph",

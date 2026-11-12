@@ -10,8 +10,9 @@ Status: accepted, 2026-11-12. Source: the old editor (Tiptap reads and writes HT
    knows no plugin (`ed-html`): a paragraph a block, titles by their level, blocks with a label as
    items of a list, grids as tables, text in what its look differs by from its block's.
 2. Pasting reads the clipboard's HTML in the shell, with the browser's own reader, into content:
-   blocks of text with their looks, titles, items of lists, tables (`shell/clip.js`). Nothing in
-   the HTML is run, fetched or shown; scripts, styles and pictures are left out.
+   blocks of text with their looks, titles, items of lists, tables and pictures
+   (`shell/clip.js`). Nothing in the HTML is run, fetched or shown; scripts and styles are left
+   out, and a picture is taken by its address only where a picture may be had from it.
 3. The content goes in by one command, `paste` (plugin `paste`), told in named values. It is
    checked as a user's own commands are — an address a link may not lead to, a size or a level
    that makes no sense, refuse the whole of it — and is one step to undo. The first block of
@@ -28,14 +29,14 @@ Status: accepted, 2026-11-12. Source: the old editor (Tiptap reads and writes HT
 | --- | --- |
 | 1 | `what_is_picked_is_copied_as_html_with_its_looks_titles_lists_and_tables` in `bindings/wasm/tests/session.rs` |
 | 3 | `content_brought_from_elsewhere_goes_in_with_its_looks_and_kinds`, `a_table_brought_from_elsewhere_goes_in_after_the_carets_block`, `content_that_makes_no_sense_is_refused_and_nothing_goes_in` in `products/clm/tests/pages.rs` |
-| 1–4 | four checks in `cargo xtask web-test`: HTML pasted, copied, copied and pasted again, and the words alone |
+| 1–4 | five checks in `cargo xtask web-test`: HTML pasted, a picture in it, copied, copied and pasted again, and the words alone |
 | 1, 3 | planted bugs: `tools/mutants/clip.py` |
 
 ## Not built yet
 
-- Fields, clauses and pictures copied from this editor and put back as what they were (a field is
-  pasted as the words it shows, a picture is left out); cells copied put into the cells under the
-  caret (they are pasted as a table).
+- Fields and clauses copied from this editor and put back as what they were (a field is pasted
+  as the words it shows); cells copied put into the cells under the caret (they are pasted as a
+  table); a pasted picture kept by the application's `upload` (it keeps the address it came with).
 - Kinds of list beyond dots and numbers, and the levels of a list written as lists inside lists
   (the HTML written here says one level; read, lists inside lists keep their depth).
 - Merged cells of a pasted table; the widths of its columns.

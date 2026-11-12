@@ -185,6 +185,28 @@ fn insert(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     Ok(Applied::Yes)
 }
 
+/// What a picture's character says, for whoever brings a picture from elsewhere: where it is had
+/// from, how large it stands and what it shows in words — checked as the commands check them;
+/// nothing where one of them makes no sense.
+pub fn brought(
+    src: &AttrValue,
+    width: &AttrValue,
+    height: &AttrValue,
+    alt: Option<&AttrValue>,
+) -> Option<Vec<(PropKey, Option<AttrValue>)>> {
+    let side = |side: &AttrValue| matches!(side, AttrValue::Int(side) if (SIDES.0..=SIDES.1).contains(side));
+    if !is_source(src) || !side(width) || !side(height) {
+        return None;
+    }
+    let alt = words(alt).ok()?;
+    Some(vec![
+        (key(IMAGE), Some(src.clone())),
+        (key(WIDTH), Some(width.clone())),
+        (key(HEIGHT), Some(height.clone())),
+        (key(ALT), alt),
+    ])
+}
+
 /// What is said in words of a picture, checked: a line, not too long; nothing for no words.
 fn words(said: Option<&AttrValue>) -> Result<Option<AttrValue>, CommandError> {
     match said {

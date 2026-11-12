@@ -8072,7 +8072,31 @@ fn content_brought_from_elsewhere_goes_in_with_its_looks_and_kinds() {
     world.pick(0, 6, 11);
     world.run(paste::PASTE, &brought(&[("n", int(1)), ("0.n", int(1)), ("0.0.text", word("there"))]));
     assert_eq!(world.texts()[0], "hello there");
+    assert!(kind_of(&world, 0) != title);
+    // A title brought into a block with text is words in that block, which keeps its kind.
+    world.caret(0, 5);
+    world.run(paste::PASTE, &headed);
+    assert_eq!(world.texts()[0], "helloT there");
     assert!(kind_of(&world, 0) != title, "a block with text keeps its kind");
+    world.editor.undo().unwrap();
+    // A picture is brought as a picture: where it is had from, how large, what it shows.
+    world.caret(0, 5);
+    let pictured = brought(&[
+        ("n", int(1)),
+        ("0.n", int(2)),
+        ("0.0.image", word("/files/seal.png")),
+        ("0.0.width", int(40 * 64)),
+        ("0.0.height", int(20 * 64)),
+        ("0.0.alt", word("The seal")),
+        ("0.1.text", word("!")),
+    ]);
+    world.run(paste::PASTE, &pictured);
+    assert_eq!(world.texts()[0], "hello\u{FFFC}! there");
+    let found = world.registry.ask(&Name::new(image::IMAGES), world.doc(), &Args::new()).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].said.get("src"), Some(&word("/files/seal.png")));
+    assert_eq!(found[0].said.get("alt"), Some(&word("The seal")));
+    world.editor.undo().unwrap();
     // A block with no text at all is an empty block.
     world.caret(0, 5);
     world.run(paste::PASTE, &brought(&[("n", int(3)), ("2.n", int(1)), ("2.0.text", word("!"))]));
@@ -8186,6 +8210,24 @@ fn content_that_makes_no_sense_is_refused_and_nothing_goes_in() {
     refused(&mut world, &text(&[("0.0.size", int(1))]), "0.0.size");
     refused(&mut world, &text(&[("0.0.font", word(""))]), "0.0.font");
     refused(&mut world, &text(&[("0.n", int(2))]), "0.1.text");
+    let picture = |src: &str, width: i64| {
+        brought(&[
+            ("n", int(1)),
+            ("0.n", int(1)),
+            ("0.0.image", word(src)),
+            ("0.0.width", int(width)),
+            ("0.0.height", int(640)),
+        ])
+    };
+    refused(&mut world, &picture("javascript:alert(1)", 640), "0.0.image");
+    refused(&mut world, &picture("/files/a.png", 1), "0.0.image");
+    refused(
+        &mut world,
+        &brought(&[("n", int(1)), ("0.n", int(1)), ("0.0.image", word("/files/a.png"))]),
+        "0.0.image",
+    );
+    let wordy = picture("/files/a.png", 640).with("0.0.alt", word("two\nlines"));
+    refused(&mut world, &wordy, "0.0.image");
     refused(&mut world, &text(&[("0.n", int(2001))]), "0.n");
     let table = |rows: i64, cols: i64| {
         brought(&[("n", int(1)), ("0.kind", word("table")), ("0.rows", int(rows)), ("0.cols", int(cols))])
