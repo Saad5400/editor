@@ -70,8 +70,11 @@ const inward = (view, by) => {
 const INKS = ['#000000', '#434343', '#666666', '#999999', '#b7b7b7', '#ffffff', '#980000', '#ff0000', '#ff9900', '#bf9000', '#38761d', '#00a36c', '#0b5394', '#1155cc', '#4a86e8', '#351c75', '#9900ff', '#c2185b'];
 const MARKERS = ['#ffff00', '#fff2cc', '#ffe599', '#f9cb9c', '#f4cccc', '#ea9999', '#d9ead3', '#b6d7a8', '#d0e0e3', '#a2c4c9', '#cfe2f3', '#9fc5e8', '#d9d2e9', '#b4a7d6', '#ead1dc', '#d5a6bd', '#efefef', '#cccccc'];
 
-/** The signs a contract's writer reaches for and no key types. */
-const SIGNS = ['§', '¶', '©', '®', '™', '°', '±', '×', '÷', '≤', '≥', '≠', '≈', '½', '¼', '¾', '€', '£', '$', '¥', '﷼', '٪', '‰', '•', '…', '–', '—', '«', '»', '“', '”', '‘', '’', '←', '→', '↑', '↓', '✓', '✗', '☐', '☑', 'ﷺ', '﷽', '،', '؛', '؟'];
+/**
+ * The signs a contract's writer reaches for and no key types; `signs` in the options puts others in
+ * their place. Only signs the fonts that come with the editor can draw.
+ */
+export const SIGNS = ['§', '¶', '©', '®', '™', '°', '±', '×', '÷', '≤', '≥', '≠', '½', '¼', '¾', '€', '£', '$', '¥', '﷼', '٪', '‰', '•', '…', '–', '—', '«', '»', '“', '”', '‘', '’', '←', '→', '↑', '↓', 'ﷺ', '﷽', '،', '؛', '؟'];
 
 /** The ready items by name. */
 export const ITEMS = {
@@ -474,7 +477,7 @@ export function toolbar(view, host, options = {}) {
         }
         const box = page.createElement('div');
         box.className = 'ed-bar-says ed-bar-signs';
-        for (const sign of SIGNS) {
+        for (const sign of options.signs ?? SIGNS) {
             const one = page.createElement('button');
             one.type = 'button';
             one.textContent = sign;
