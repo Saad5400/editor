@@ -939,6 +939,7 @@ fn the_application_is_handed_a_document_as_a_file_over_http() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "one story, told in order")]
 fn the_application_makes_a_document_out_of_another_and_takes_one_away() {
     let dir = fresh("keep");
     let hub = Arc::new(guarded(&dir));
@@ -1041,7 +1042,38 @@ fn the_application_makes_a_document_out_of_another_and_takes_one_away() {
         http(address, "DELETE", "/v1/docs/deal-11", Some(&owner("deal-11")), ""),
         (200, serde_json::json!({ "removed": false }))
     );
-    assert_eq!(status("GET", "/v1/docs/deal-11", Some(&owner("deal-11")), ""), 404);
+    // How a document stands: nothing stored under a name, then the model with its commits and
+    // whoever is in its room; asking makes nothing, and needs a pass.
+    let reader = |doc: &str| pass_for(doc, "backend", "reader");
+    assert_eq!(
+        hub.info("deal-11", &reader("deal-11")),
+        Ok(ed_bind_server::Info { stored: false, seq: 0, people: vec![] })
+    );
+    assert!(!dir.join("deal-11").exists());
+    let before = hub.info("model", &reader("model")).unwrap();
+    assert!(before.stored && before.seq > 0 && before.people.is_empty(), "{before:?}");
+    let mut inside = come_in(&hub, "model", 0, "u9", "editor").unwrap();
+    inside.session.dispatch(&typed("more"));
+    let mut room = [inside];
+    settle(&hub, &mut room);
+    let after = hub.info("model", &reader("model")).unwrap();
+    assert_eq!(
+        (after.seq, after.people.clone()),
+        (before.seq + 1, vec![("u9".to_owned(), "editor".to_owned())])
+    );
+    assert!(matches!(hub.info("model", &[]), Err(Refusal::Door(_))));
+    assert!(matches!(hub.info("../model", &reader("../model")), Err(Refusal::Room(_))));
+    let told = http(address, "GET", "/v1/docs/model", Some(&reader("model")), "");
+    assert_eq!(
+        told,
+        (
+            200,
+            serde_json::json!({ "stored": true, "seq": after.seq, "people": [{ "who": "u9", "seat": "editor" }] })
+        )
+    );
+    assert_eq!(http(address, "GET", "/v1/docs/deal-11", Some(&reader("deal-11")), "").1["stored"], false);
+    assert_eq!(status("GET", "/v1/docs/model", None, ""), 401);
+    assert_eq!(status("PATCH", "/v1/docs/model", Some(&reader("model")), ""), 404);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

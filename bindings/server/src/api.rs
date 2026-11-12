@@ -8,7 +8,8 @@
 //! or nothing. `GET /v1/docs/<document>/pdf` answers the document as a PDF file, on a server that was
 //! given what makes one. `PUT /v1/docs/<document>` with `{"copy_of": "<another>"}` makes the document
 //! as a copy of another and answers `{"made": true}`; `DELETE /v1/docs/<document>` takes it away and
-//! answers `{"removed": true}`, or `false` if there was none. `GET /v1/docs/<document>/versions` lists
+//! answers `{"removed": true}`, or `false` if there was none; `GET` there says how it stands:
+//! `{"stored": true, "seq": 41, "people": [{"who": "…", "seat": "…"}]}` — `seq` grows with every change. `GET /v1/docs/<document>/versions` lists
 //! the saved versions, `{"versions": [{"seq": 7, "name": "...", "time": ...}]}`; `POST` there with
 //! `{"name": "..."}` saves one and answers it (`{"saved": null}` when no name is said and the document
 //! reads as its last version does); `POST /v1/docs/<document>/restore` with `{"seq": 7}` makes the
@@ -140,6 +141,11 @@ fn answer(hub: &Hub, asked: &Asked) -> (u16, Answer) {
         (["", "v1", "docs", doc], "PUT") => {
             kept(hub.copy(&copied(&asked.body), doc, &asked.pass).map(|()| json!({ "made": true })))
         }
+        (["", "v1", "docs", doc], "GET") => kept(hub.info(doc, &asked.pass).map(|info| {
+            let people: Vec<Value> =
+                info.people.iter().map(|(who, seat)| json!({ "who": who, "seat": seat })).collect();
+            json!({ "stored": info.stored, "seq": info.seq, "people": people })
+        })),
         (["", "v1", "docs", doc], "DELETE") => {
             kept(hub.remove(doc, &asked.pass).map(|removed| json!({ "removed": removed })))
         }

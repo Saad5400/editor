@@ -86,6 +86,7 @@ Over HTTP on the application's address, the pass in `Authorization: Bearer <pass
 | `GET /v1/docs/<doc>/pdf` (`?version=<seq>`) | the document as a PDF file |
 | `PUT /v1/docs/<doc>` `{"copy_of": "<other>"}` | a document made out of another (a contract from a template) |
 | `DELETE /v1/docs/<doc>` | the document taken away, once nobody is in it |
+| `GET /v1/docs/<doc>` | how it stands: `{"stored": true, "seq": 41, "people": [{"who": "…", "seat": "…"}]}`; `seq` grows with every change |
 | `GET /v1/docs/<doc>/versions`, `POST` there `{"name": "…"}` | saved versions listed, one saved |
 | `POST /v1/docs/<doc>/restore` `{"seq": 7}` | the document made to read as that version did |
 
@@ -100,4 +101,4 @@ else, and neither can a request made in its name [0022].
 
 See "Not built yet" at the end of each ADR. Chief for an application: pictures the application keeps
 are not in the server's PDF (only pictures written into the document), there is no list of stored
-documents, and the application is not told when a document changes — it asks.
+documents, and the application is not told when a document changes — it asks (`seq`).

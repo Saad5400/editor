@@ -119,6 +119,15 @@ pub struct Saved {
     pub time: u64,
 }
 
+/// How a document stands: see [`Hub::info`].
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Info {
+    pub stored: bool,
+    pub seq: u64,
+    /// Who is in the room: each as the application named them, and their seat.
+    pub people: Vec<(String, String)>,
+}
+
 /// One piece of work the application has done on a document.
 enum Work<'a> {
     Command(&'a str, &'a Args),
@@ -630,6 +639,26 @@ impl Hub {
             room.seat(actor, who, None).map_err(Refusal::Room)?;
         }
         done.map_err(Refusal::Room)
+    }
+
+    /// How a document stands, for the application to know without opening it: whether anything is
+    /// stored under the name, the number of its last commit — which grows with every change, so the
+    /// application can tell whether it has changed since it last looked — and who is in its room now,
+    /// each as the application named them, with their seat. Any seat may ask. Asking makes nothing.
+    pub fn info(&self, doc: &str, pass: &[u8]) -> Result<Info, Refusal> {
+        if !named(doc) {
+            return Err(Refusal::Room("a document's name is letters, digits, - and _".to_owned()));
+        }
+        self.admitted(doc, pass).map_err(Refusal::Door)?;
+        if !self.dir.join(doc).is_dir() {
+            return Ok(Info { stored: false, seq: 0, people: Vec::new() });
+        }
+        let room = self.room(doc).map_err(Refusal::Room)?;
+        let room = locked(&room);
+        let seated = locked(&room.seated);
+        let seat = |peer: &Peer| seated.get(&peer.actor).map_or_else(String::new, |(_, seat)| seat.clone());
+        let people = room.peers.values().map(|peer| (peer.who.clone(), seat(peer))).collect();
+        Ok(Info { stored: true, seq: room.sequencer.seq(), people })
     }
 
     /// The saved versions of a document, oldest first. Any seat may ask.

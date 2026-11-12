@@ -17,12 +17,16 @@ Status: accepted, 2026-11-12. Source: the old application started every contract
 4. Both need a pass for the document made or taken away, in a seat that keeps documents
    (`Door::keeps`; for contracts the owner alone). The other document needs no pass of its own: the
    application that signs passes could sign that one too.
+5. `Hub::info` (`GET /v1/docs/<document>`) says how a document stands without opening it for
+   anyone: whether anything is stored under the name, the number of its last commit — which grows
+   with every change, so the application can tell whether it changed since it last looked — and
+   who is in its room, each as the application named them, with their seat. Any seat may ask.
 
 ## Enforced by
 
 | Decision | Enforcing artifact |
 | --- | --- |
-| 1–4 | `the_application_makes_a_document_out_of_another_and_takes_one_away` in `bindings/server/tests/rooms.rs`, also over a real socket; `a_party_seated_to_sign_fills_its_own_fields_and_nothing_else` for who keeps; `tools/mutants/keep.py` |
+| 1–5 | `the_application_makes_a_document_out_of_another_and_takes_one_away` in `bindings/server/tests/rooms.rs`, also over a real socket; `a_party_seated_to_sign_fills_its_own_fields_and_nothing_else` for who keeps; `tools/mutants/keep.py` |
 | 1, 3, 4 | two checks in `cargo xtask sync-test`: a copy made over HTTP, opened in a browser page and written in; taken away only once the page is closed |
 
 ## Not built yet
