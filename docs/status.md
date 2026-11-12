@@ -103,14 +103,14 @@ the order of mixed text, alignment and the rules under and through text.
 
 | Part | State | Proved by |
 | --- | --- | --- |
-| Rooms and transport (ADR 0013) | built: `ed-bind-server` (one room per document over the sequencer and its store; actor numbers; commit repair by the plugins' normalisers; WebSocket connections), `products/clm/server`, `shell/sync.js`. only who shows a pass the application signed comes in, to do what their seat allows; the room remembers who each actor is (ADR 0023). a page whose connection is cut comes back by itself with what it wrote and what it missed, also when the server itself stopped and started (ADR 0024); everyone sees where the others write, by name (ADR 0025). Missing: closing idle rooms, a list of who is in the document | `bindings/server/tests/rooms.rs` (8 tests, one over real sockets); `cargo xtask sync-test`, 30 checks with browser pages |
+| Rooms and transport (ADR 0013) | built: `ed-bind-server` (one room per document over the sequencer and its store; actor numbers; commit repair by the plugins' normalisers; WebSocket connections), `products/clm/server`, `shell/sync.js`. only who shows a pass the application signed comes in, to do what their seat allows; the room remembers who each actor is (ADR 0023). a page whose connection is cut comes back by itself with what it wrote and what it missed, also when the server itself stopped and started (ADR 0024); everyone sees where the others write, by name (ADR 0025); the application asks questions and runs commands from its own side over HTTP (ADR 0028). Missing: closing idle rooms, a list of who is in the document, a document's PDF from the server | `bindings/server/tests/rooms.rs` (9 tests, two over real sockets); `cargo xtask sync-test`, 33 checks with browser pages |
 
 ## Moving the old documents
 
 | Part | State | Proved by |
 | --- | --- | --- |
 | Import (ADR 0014) | built for what this editor has a like of: text and looks, titles, lists, tables, pictures, fields, clauses, the sheet; tables and text that are not built as the old rules say keep every letter; the rest is left out and counted. Missing: PDF pages of another size than A4, the run over production | `products/clm/import/tests/import.rs` (16 tests); the run over 244 local documents |
-| Moving under the server (ADR 0020) | built: `ed-clm-migrate` makes old documents into documents the server serves, each under its name, never over one that is stored. Missing: the move run from CLM, the way back | `cargo xtask sync-test` (30 checks: a moved document opened and written in from two browser pages), one test in `bindings/server/tests/rooms.rs`; 244 local documents moved |
+| Moving under the server (ADR 0020) | built: `ed-clm-migrate` makes old documents into documents the server serves, each under its name, never over one that is stored. Missing: the move run from CLM, the way back | `cargo xtask sync-test` (33 checks: a moved document opened and written in from two browser pages), one test in `bindings/server/tests/rooms.rs`; 244 local documents moved |
 
 Planted bugs in fields (`tools/mutants/field.py`, 67) and in clauses (`tools/mutants/clause.py`, 69),
 each with what the import makes of the old ones: 61 of 68 and 64 of 69 caught in the first round. The
@@ -164,7 +164,8 @@ before the room empties, and by an outbox that must be empty after sending again
 through, answered by a caret that must stand at the end its owner moves. Text being composed (ADR 0026):
 `tools/mutants/compose.py` (13); one got through, a limit that could not matter, now gone. Blocks by name and marks over text
 (ADR 0027): `tools/mutants/marks.py` (19, all caught) and `tools/mutants/rewrite.py` (19): two got
-through, both checks made twice, now made once.
+through, both checks made twice, now made once. The application's own way in (ADR 0028):
+`tools/mutants/api.py` (21, all caught).
 
 The random test of suggestions in the core (`a_suggest_only_user_cannot_change_the_original`) found,
 with a seed it had not met, a fault older than this stage: rejecting a suggestion that had split a

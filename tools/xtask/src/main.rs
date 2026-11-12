@@ -16,7 +16,11 @@ const LAYERS: &[(&str, &[&str], &[&str])] = &[
     ("ed-inline", &["ed-base", "ed-display", "ed-layout", "ed-model", "ed-text"], &[]),
     ("ed-api", &["ed-base", "ed-display", "ed-inline", "ed-layout", "ed-model"], &[]),
     ("ed-engine", &["ed-api", "ed-base", "ed-layout", "ed-model"], &[]),
-    ("ed-bind-server", &["ed-api", "ed-base", "ed-model", "ed-sync"], &["hmac", "sha2", "tungstenite"]),
+    (
+        "ed-bind-server",
+        &["ed-api", "ed-base", "ed-engine", "ed-model", "ed-sync"],
+        &["hmac", "serde_json", "sha2", "tungstenite"],
+    ),
     ("ed-bind-wasm", &["ed-api", "ed-base", "ed-engine", "ed-layout", "ed-model", "ed-text"], &[]),
     ("ed-testkit", &["ed-api", "ed-base", "ed-layout", "ed-model"], &[]),
     ("ed-plugin-paragraph", &["ed-api"], &[]),

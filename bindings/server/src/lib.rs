@@ -16,6 +16,7 @@
 //! where` — also those who come in later, told where everyone last was; when someone leaves the others
 //! are told `6, actor (two words)`.
 
+mod api;
 pub mod pass;
 mod serve;
 
@@ -24,11 +25,13 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use ed_api::{CommitRepair, Plugin, Registry};
+use ed_api::{Args, CommitRepair, Name, Plugin, Registry, Told};
 use ed_base::ActorId;
+use ed_engine::{Editor, Ran, Replica};
 use ed_model::{AllowAll, Document, Op, Policy, Txn};
 use ed_sync::{FileStore, Sequencer};
 
+pub use api::serve_api;
 pub use serve::serve;
 
 /// The actor whose ids the server's own repairs are made of. No user is given this number.
@@ -96,6 +99,15 @@ fn refused(reason: &str) -> Vec<u8> {
     out.word(REFUSED);
     out.bytes(reason.as_bytes());
     out.0
+}
+
+/// Why the application's own request was not done.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Refusal {
+    /// Turned away at the door: no pass, or not a good one.
+    Door(String),
+    /// Let in, but what was asked could not be done.
+    Room(String),
 }
 
 /// The door of every room: who is let in, and what each seat lets its holder do. A hub without a door
@@ -174,10 +186,14 @@ impl Room {
         Ok(actor)
     }
 
-    /// Seat an actor, for now and for after a restart: one line an actor — number, who, seat.
-    fn seat(&mut self, actor: u64, who: &str, seat: &str) -> Result<(), String> {
+    /// Seat an actor, for now and for after a restart: one line an actor — number, who, seat. No seat
+    /// takes the actor's away: the number was used for one piece of work and is never used again.
+    fn seat(&mut self, actor: u64, who: &str, seat: Option<&str>) -> Result<(), String> {
         let mut seated = locked(&self.seated);
-        let before = seated.insert(actor, (who.to_owned(), seat.to_owned()));
+        let before = match seat {
+            Some(seat) => seated.insert(actor, (who.to_owned(), seat.to_owned())),
+            None => seated.remove(&actor),
+        };
         let lines: Vec<String> =
             seated.iter().map(|(actor, (who, seat))| format!("{actor}\t{who}\t{seat}\n")).collect();
         if let Err(error) = std::fs::write(&self.seats, lines.concat()) {
@@ -361,7 +377,7 @@ impl Hub {
         let (actor, counter) = if actor == 0 { (room.actor()?, 1) } else { (actor, 0) };
         let seat = match &admitted {
             Some((who, seat)) => {
-                room.seat(actor, who, seat)?;
+                room.seat(actor, who, Some(seat))?;
                 seat.as_str()
             }
             None => "",
@@ -453,6 +469,74 @@ impl Hub {
             let _ = other.sender.send(message.clone());
         }
         Ok(())
+    }
+
+    /// What a plugin says about a document, for the application asking from its own side: no room is
+    /// come into and nothing changes. `Ok(None)` for a question nobody answers. Where the server has a
+    /// door, the pass may be for any seat: whoever may be in the room may ask.
+    pub fn ask(
+        &self,
+        doc: &str,
+        pass: &[u8],
+        question: &str,
+        args: &Args,
+    ) -> Result<Option<Vec<Told>>, Refusal> {
+        if !named(doc) {
+            return Err(Refusal::Room("a document's name is letters, digits, - and _".to_owned()));
+        }
+        self.admitted(doc, pass).map_err(Refusal::Door)?;
+        let room = self.room(doc).map_err(Refusal::Room)?;
+        let room = locked(&room);
+        Ok(self.registry.ask(&Name::new(question), room.sequencer.state(), args))
+    }
+
+    /// Run a command on a document for the application, from its own side: as an editor with no
+    /// caret would, so only commands that say what they are about — a field by its name, a block by
+    /// its name — do anything. It is one transaction of an actor used this once, in the seat the pass
+    /// names, put in order and handed to everyone in the room like any other. `Ok(false)` when the
+    /// command had nothing to do; `Err` with the reason when it was refused.
+    pub fn run(&self, doc: &str, pass: &[u8], command: &str, args: &Args) -> Result<bool, Refusal> {
+        if !named(doc) {
+            return Err(Refusal::Room("a document's name is letters, digits, - and _".to_owned()));
+        }
+        let admitted = self.admitted(doc, pass).map_err(Refusal::Door)?;
+        let room = self.room(doc).map_err(Refusal::Room)?;
+        let mut room = locked(&room);
+        let actor = room.actor().map_err(Refusal::Room)?;
+        if let Some((who, seat)) = &admitted {
+            room.seat(actor, who, Some(seat)).map_err(Refusal::Room)?;
+        }
+        let done = self.run_as(&mut room, actor, command, args);
+        if let Some((who, _)) = &admitted {
+            room.seat(actor, who, None).map_err(Refusal::Room)?;
+        }
+        done.map_err(Refusal::Room)
+    }
+
+    fn run_as(&self, room: &mut Room, actor: u64, command: &str, args: &Args) -> Result<bool, String> {
+        let policy: Arc<dyn Policy> = match &self.door {
+            Some(door) => Arc::new(Gate { allows: door.allows, seated: Arc::clone(&room.seated) }),
+            None => Arc::new(AllowAll),
+        };
+        let state = room.sequencer.state().clone();
+        let replica = Replica::new(ActorId::new(actor), state, room.sequencer.seq(), policy);
+        let mut editor = Editor::new(Arc::clone(&self.registry), replica, 1);
+        let txn = match editor.run(&Name::new(command), args).map_err(|error| format!("{error:?}"))? {
+            Ran::Sent(txn) => txn,
+            Ran::NotApplicable | Ran::Selected => return Ok(false),
+        };
+        let commit = room.sequencer.submit(&txn).map_err(|error| error.to_string())?;
+        if let ed_model::CommitBody::Refused { reason, .. } = &commit.body {
+            return Err(reason.to_string());
+        }
+        let mut out = Out::default();
+        out.word(COMMITS);
+        out.word(1);
+        out.bytes(&commit.encode());
+        for peer in room.peers.values() {
+            let _ = peer.sender.send(out.0.clone());
+        }
+        Ok(true)
     }
 
     /// Give a seat up. The last one out leaves the document stored as one checkpoint. The room itself

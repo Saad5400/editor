@@ -1,0 +1,181 @@
+//! The application's own way in: questions and commands over HTTP, for the side of the application
+//! that has no browser — the one that keeps the contracts' records, sends them out and takes
+//! signatures.
+//!
+//! `POST /v1/docs/<document>/ask` with `{"question": "...", "args": {...}}` answers
+//! `{"records": [{...}, ...]}`; `POST /v1/docs/<document>/run` with `{"command": "...", "args": {...}}`
+//! answers `{"changed": true}` or `{"changed": false}`. Arguments are words, whole numbers, yes or no,
+//! or nothing. Where the server has a door the pass goes in `Authorization: Bearer <pass>`. What goes
+//! wrong is answered with `{"error": "..."}`: 400 for a request that cannot be read, 401 at the door,
+//! 404 for a question nobody answers or a path that leads nowhere, 422 for a command that is refused.
+
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::Arc;
+use std::time::Duration;
+
+use ed_api::Args;
+use ed_model::AttrValue;
+use serde_json::{Map, Value, json};
+
+use crate::{Hub, Refusal};
+
+/// The longest head and the longest body a request may have, in bytes.
+const LONGEST_HEAD: usize = 16 << 10;
+const LONGEST_BODY: usize = 1 << 20;
+/// How long a connection may take to say what it wants.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// What a request asked for, as far as this server reads it.
+struct Asked {
+    method: String,
+    path: String,
+    pass: Vec<u8>,
+    body: Vec<u8>,
+}
+
+/// Read one request. `None` if it is not one, or too long.
+fn read(stream: &mut TcpStream) -> Option<Asked> {
+    let mut seen = Vec::new();
+    let mut chunk = [0_u8; 4096];
+    let head_end = loop {
+        if let Some(at) = seen.windows(4).position(|window| window == b"\r\n\r\n") {
+            break at;
+        }
+        if seen.len() > LONGEST_HEAD {
+            return None;
+        }
+        let got = stream.read(&mut chunk).ok().filter(|got| *got > 0)?;
+        seen.extend_from_slice(chunk.get(..got)?);
+    };
+    let head = core::str::from_utf8(seen.get(..head_end)?).ok()?;
+    let mut lines = head.split("\r\n");
+    let mut first = lines.next()?.split(' ');
+    let (method, path) = (first.next()?.to_owned(), first.next()?.to_owned());
+    let (mut length, mut pass) = (0_usize, Vec::new());
+    for line in lines {
+        let (name, value) = line.split_once(':')?;
+        let value = value.trim();
+        if name.eq_ignore_ascii_case("content-length") {
+            length = value.parse().ok().filter(|length| *length <= LONGEST_BODY)?;
+        } else if name.eq_ignore_ascii_case("authorization") {
+            pass = value.strip_prefix("Bearer ").unwrap_or("").trim().as_bytes().to_vec();
+        }
+    }
+    let mut body = seen.get(head_end.checked_add(4)?..)?.to_vec();
+    while body.len() < length {
+        let got = stream.read(&mut chunk).ok().filter(|got| *got > 0)?;
+        body.extend_from_slice(chunk.get(..got)?);
+    }
+    body.truncate(length);
+    Some(Asked { method, path, pass, body })
+}
+
+/// Arguments as the application writes them: words, whole numbers, yes or no, nothing.
+fn args(said: Option<&Value>) -> Option<Args> {
+    let mut args = Args::new();
+    let empty = Map::new();
+    let pairs = match said {
+        None | Some(Value::Null) => &empty,
+        Some(Value::Object(pairs)) => pairs,
+        Some(_) => return None,
+    };
+    for (name, value) in pairs {
+        let value = match value {
+            Value::Null => AttrValue::Null,
+            Value::Bool(yes) => AttrValue::Bool(*yes),
+            Value::Number(number) => AttrValue::Int(number.as_i64()?),
+            Value::String(text) => AttrValue::Str(Arc::from(text.as_str())),
+            Value::Array(_) | Value::Object(_) => return None,
+        };
+        args = args.with(name, value);
+    }
+    Some(args)
+}
+
+fn record(said: &Args) -> Value {
+    let pair = |(name, value): (&str, &AttrValue)| {
+        let value = match value {
+            AttrValue::Null => Value::Null,
+            AttrValue::Bool(yes) => Value::Bool(*yes),
+            AttrValue::Int(number) => json!(number),
+            AttrValue::Str(text) => Value::String(text.to_string()),
+        };
+        (name.to_owned(), value)
+    };
+    Value::Object(said.iter().map(pair).collect())
+}
+
+/// The status and the body that answer a request.
+fn answer(hub: &Hub, asked: &Asked) -> (u16, Value) {
+    let wrong = |status: u16, reason: &str| (status, json!({ "error": reason }));
+    let parts: Vec<&str> = asked.path.split('/').collect();
+    let ["", "v1", "docs", doc, what] = parts.as_slice() else {
+        return wrong(404, "no such path");
+    };
+    if asked.method != "POST" {
+        return wrong(405, "only POST is taken");
+    }
+    let Ok(Value::Object(body)) = serde_json::from_slice::<Value>(&asked.body) else {
+        return wrong(400, "a body that is not an object of JSON");
+    };
+    let Some(said) = args(body.get("args")) else {
+        return wrong(400, "arguments are words, whole numbers, yes or no, or nothing");
+    };
+    let refused = |refusal: Refusal, otherwise: u16| match refusal {
+        Refusal::Door(reason) => (401, json!({ "error": reason })),
+        Refusal::Room(reason) => (otherwise, json!({ "error": reason })),
+    };
+    match (*what, body.get("question").and_then(Value::as_str), body.get("command").and_then(Value::as_str)) {
+        ("ask", Some(question), _) => match hub.ask(doc, &asked.pass, question, &said) {
+            Ok(Some(records)) => {
+                let records: Vec<Value> = records.iter().map(|told| record(&told.said)).collect();
+                (200, json!({ "records": records }))
+            }
+            Ok(None) => wrong(404, "a question nobody answers"),
+            Err(reason) => refused(reason, 400),
+        },
+        ("run", _, Some(command)) => match hub.run(doc, &asked.pass, command, &said) {
+            Ok(changed) => (200, json!({ "changed": changed })),
+            Err(reason) => refused(reason, 422),
+        },
+        ("ask", None, _) => wrong(400, "no question"),
+        ("run", _, None) => wrong(400, "no command"),
+        _ => wrong(404, "no such path"),
+    }
+}
+
+fn connection(hub: &Hub, mut stream: TcpStream) {
+    if stream.set_read_timeout(Some(PATIENCE)).is_err() {
+        return;
+    }
+    let (status, body) = match read(&mut stream) {
+        Some(asked) => answer(hub, &asked),
+        None => (400, json!({ "error": "a request that cannot be read" })),
+    };
+    let body = body.to_string();
+    let said = match status {
+        200 => "OK",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        _ => "Unprocessable Content",
+    };
+    let head = format!(
+        "HTTP/1.1 {status} {said}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(body.as_bytes()));
+}
+
+/// Take the application's requests until the listener fails: one request a connection.
+pub fn serve_api(listener: &TcpListener, hub: &Arc<Hub>) {
+    for stream in listener.incoming() {
+        let Ok(stream) = stream else {
+            return;
+        };
+        let hub = Arc::clone(hub);
+        std::thread::spawn(move || connection(&hub, stream));
+    }
+}

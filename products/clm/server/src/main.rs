@@ -1,6 +1,8 @@
 //! The server of contracts written by several people at once.
-//! `ed-clm-server <address> <directory> <secret file>`: listens for WebSocket connections on the address
-//! and keeps one directory per document under the directory. Only who shows a pass the application
+//! `ed-clm-server <address> <directory> <secret file> [application's address]`: listens for WebSocket
+//! connections on the address and keeps one directory per document under the directory. With a second
+//! address it also takes the application's own questions and commands there over HTTP (see
+//! `ed_bind_server::serve_api`): an address only the application's own machines should reach. Only who shows a pass the application
 //! signed with the secret in the file comes in, to do what the pass's seat allows: `owner`, `editor`,
 //! `suggester`, `reader`, or `party:` and a party's name. With `--open` in place of the file everyone
 //! comes in and does everything: for trying things out on one's own machine.
@@ -15,7 +17,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use ed_bind_server::{Door, Hub, serve};
+use ed_bind_server::{Door, Hub, serve, serve_api};
 
 /// The shortest secret passes may be signed with, in bytes.
 const SHORTEST_SECRET: usize = 32;
@@ -43,7 +45,9 @@ fn door(asked: &str) -> Result<Option<Door>, String> {
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let (Some(address), Some(dir), Some(secret)) = (args.next(), args.next(), args.next()) else {
-        eprintln!("usage: ed-clm-server <address> <directory> <secret file | --open>");
+        eprintln!(
+            "usage: ed-clm-server <address> <directory> <secret file | --open> [application's address]"
+        );
         return ExitCode::FAILURE;
     };
     let door = match door(&secret) {
@@ -79,6 +83,21 @@ fn main() -> ExitCode {
     match listener.local_addr() {
         Ok(bound) => println!("listening on {bound}"),
         Err(_) => println!("listening"),
+    }
+    if let Some(address) = args.next() {
+        let api = match TcpListener::bind(&address) {
+            Ok(api) => api,
+            Err(error) => {
+                eprintln!("cannot listen on {address}: {error}");
+                return ExitCode::FAILURE;
+            }
+        };
+        match api.local_addr() {
+            Ok(bound) => println!("the application is heard on {bound}"),
+            Err(_) => println!("the application is heard"),
+        }
+        let hub = Arc::clone(&hub);
+        std::thread::spawn(move || serve_api(&api, &hub));
     }
     serve(&listener, &hub);
     ExitCode::SUCCESS

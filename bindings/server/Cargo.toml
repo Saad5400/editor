@@ -9,9 +9,11 @@ license.workspace = true
 [dependencies]
 ed-api.workspace = true
 ed-base.workspace = true
+ed-engine.workspace = true
 ed-model.workspace = true
 ed-sync.workspace = true
 hmac.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 tungstenite.workspace = true
 

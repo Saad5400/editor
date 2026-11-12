@@ -89,10 +89,27 @@ def main():
     with socket.socket() as probe:
         probe.bind(('127.0.0.1', 0))
         port = probe.getsockname()[1]
-    start = lambda: subprocess.Popen([SERVER, f'127.0.0.1:{port}', store, secret_file], stdout=subprocess.PIPE, text=True)
+    with socket.socket() as probe:
+        probe.bind(('127.0.0.1', 0))
+        api_port = probe.getsockname()[1]
+    start = lambda: subprocess.Popen([SERVER, f'127.0.0.1:{port}', store, secret_file, f'127.0.0.1:{api_port}'], stdout=subprocess.PIPE, text=True)
+
+    def application(doc, what, body, who='backend', seat='owner', signed=True):
+        """What the application's own side is answered: the status and the body."""
+        import urllib.request, urllib.error
+        request = urllib.request.Request(f'http://127.0.0.1:{api_port}/v1/docs/{doc}/{what}', data=json.dumps(body).encode(), method='POST')
+        if signed:
+            request.add_header('Authorization', f'Bearer {pass_for(doc, who, seat)}')
+        try:
+            with urllib.request.urlopen(request) as answer:
+                return answer.status, json.loads(answer.read())
+        except urllib.error.HTTPError as refused:
+            return refused.code, json.loads(refused.read())
+
     server = start()
     try:
         address = server.stdout.readline().strip().removeprefix('listening on ')
+        server.stdout.readline()
         base = f'http://127.0.0.1:{files.server_address[1]}/shell/index.html?server=ws://{address}'
 
         def address_of(doc, who, seat, **more):
@@ -213,6 +230,19 @@ def main():
             late.close()
             ann.wait_for_timeout(300)
             check('who closes their page is seen no longer', shown(ann) == ['ben'] and shown(ben) == ['ann'], (shown(ann), shown(ben)))
+            # The application's own side, with no browser: it reads the document's blocks, and what it
+            # writes by a block's name is seen in the open pages.
+            ann.keyboard.press('Control+Home')
+            ann.evaluate("window.editor.run('set-ref', { value: 'opening' })")
+            ann.wait_for_timeout(300)
+            status, read = application('shared', 'ask', {'question': 'blocks', 'args': {'ref': 'opening'}}, seat='reader')
+            check('the application reads a block by its name over HTTP', status == 200 and len(read['records']) == 1 and read['records'][0]['text'] in whole(ann), (status, read))
+            status, done = application('shared', 'run', {'command': 'add-block', 'args': {'after': 'opening', 'text': 'Written by the application.'}})
+            ben.wait_for_timeout(400)
+            check('what it writes is seen in the open pages', (status, done) == (200, {'changed': True}) and 'Written by the application.' in whole(ben) and whole(ann) == whole(ben), (status, done, whole(ben)))
+            as_reader = application('shared', 'run', {'command': 'add-block', 'args': {'after': 'opening', 'text': 'no'}}, seat='reader')
+            unsigned = application('shared', 'ask', {'question': 'blocks'}, signed=False)
+            check('a reader writes nothing there, and nobody asks without a pass', as_reader[0] == 422 and unsigned[0] == 401 and 'no' not in whole(ben).split(), (as_reader, unsigned))
             # A page whose connection is cut goes on writing, comes back by itself, and nothing is lost.
             ben.evaluate('window.link.socket.close()')
             ben.wait_for_function("window.linkState === 'away'")
@@ -233,6 +263,7 @@ def main():
             ann.keyboard.type('Ann with no server. ')
             ben.keyboard.type(' Ben with no server.')
             server = start()
+            server.stdout.readline()
             server.stdout.readline()
             ann.wait_for_function("window.linkState === 'live'", timeout=15000)
             ben.wait_for_function("window.linkState === 'live'", timeout=15000)
@@ -270,6 +301,7 @@ def main():
     again = start()
     try:
         check('the server starts again on what it stored', again.stdout.readline().startswith('listening on'))
+        again.stdout.readline()
         check('the document is kept in a directory of its own', os.path.isdir(os.path.join(store, 'shared')))
     finally:
         again.terminate()

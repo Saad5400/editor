@@ -13,9 +13,11 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use ed_api::Args;
 use ed_bind_server::pass::{self, Pass};
-use ed_bind_server::{Door, FIRST_USER, Hub, Seat, seed, serve};
+use ed_bind_server::{Door, FIRST_USER, Hub, Refusal, Seat, seed, serve, serve_api};
 use ed_bind_wasm::Session;
+use ed_model::AttrValue;
 use ed_product_clm::{blank, field, plugins, seat_allows, seat_known};
 use ed_testkit::text_blocks;
 
@@ -701,5 +703,156 @@ fn where_each_one_is_goes_round_the_room_and_is_not_kept() {
     let hub = guarded(&dir);
     let again = come_in(&hub, "deal", 0, "u6", "reader").unwrap();
     assert_eq!(told(&again), Vec::<Vec<u8>>::new());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Send one request to the application's way in and read the answer: its status and its body. `None`
+/// if the server hung up before answering in full, as it may on a request too long to read.
+fn try_http(
+    to: std::net::SocketAddr,
+    method: &str,
+    path: &str,
+    pass: Option<&[u8]>,
+    body: &str,
+) -> Option<(u16, serde_json::Value)> {
+    use std::io::{Read as _, Write as _};
+    let mut stream = std::net::TcpStream::connect(to).unwrap();
+    let pass = pass.map_or_else(String::new, |pass| {
+        format!("Authorization: Bearer {}\r\n", String::from_utf8(pass.to_vec()).unwrap())
+    });
+    let head = format!("{method} {path} HTTP/1.1\r\nHost: x\r\n{pass}Content-Length: {}\r\n\r\n", body.len());
+    stream.write_all(head.as_bytes()).ok()?;
+    stream.write_all(body.as_bytes()).ok()?;
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).ok()?;
+    let status = answer.split(' ').nth(1)?.parse().ok()?;
+    let (_, body) = answer.split_once("\r\n\r\n")?;
+    Some((status, serde_json::from_str(body).ok()?))
+}
+
+fn http(
+    to: std::net::SocketAddr,
+    method: &str,
+    path: &str,
+    pass: Option<&[u8]>,
+    body: &str,
+) -> (u16, serde_json::Value) {
+    try_http(to, method, path, pass, body).unwrap()
+}
+
+#[test]
+fn the_application_asks_and_runs_commands_from_its_own_side() {
+    let dir = fresh("api");
+    let hub = Arc::new(guarded(&dir));
+    let word = |text: &str| AttrValue::Str(Arc::from(text));
+    // A contract with a field for party 4 and a block the application knows by a name, written by
+    // its owner, who stays in the room.
+    let mut owner = come_in(&hub, "deal", 0, "u1", "owner").unwrap();
+    owner.session.dispatch(&typed("sold "));
+    let field = [("id", "sign"), ("name", "Signature"), ("type", "signature"), ("party", "4")];
+    owner.session.dispatch(&command(field::INSERT_FIELD, &field));
+    owner.session.dispatch(&command("set-ref", &[("value", "terms")]));
+    let mut room = [owner];
+    settle(&hub, &mut room);
+    let seats = || std::fs::read_to_string(dir.join("deal").join("seats")).unwrap();
+    let seated = seats();
+    // Asked from the application's side: any seat may ask, nobody without a pass.
+    let reader = pass_for("deal", "backend", "reader");
+    let fields = hub.ask("deal", &reader, field::FIELDS, &Args::new()).unwrap().unwrap();
+    assert_eq!(fields.len(), 1);
+    assert_eq!(
+        (fields[0].said.str("id"), fields[0].said.get("filled")),
+        (Ok("sign"), Some(&AttrValue::Bool(false)))
+    );
+    let waiting = Args::new().with("waiting", AttrValue::Bool(true));
+    assert_eq!(hub.ask("deal", &reader, field::FIELDS, &waiting).unwrap().unwrap().len(), 1);
+    assert_eq!(hub.ask("deal", &reader, "weather", &Args::new()), Ok(None));
+    assert!(matches!(hub.ask("deal", &[], field::FIELDS, &Args::new()), Err(Refusal::Door(_))));
+    assert!(matches!(hub.ask("../x", &reader, field::FIELDS, &Args::new()), Err(Refusal::Room(_))));
+    assert!(matches!(hub.ask("other", &reader, field::FIELDS, &Args::new()), Err(Refusal::Door(_))));
+    assert!(!dir.join("other").exists());
+    // A command run for a party: it fills its own field, and everyone in the room is handed the
+    // change.
+    let fill = Args::new().with("id", word("sign")).with("value", word("/files/sign.png"));
+    let party = pass_for("deal", "signer", "party:4");
+    assert_eq!(hub.run("deal", &party, field::SET_FIELD, &fill), Ok(true));
+    settle(&hub, &mut room);
+    assert_eq!(field::waiting(room[0].session.view().editor().view()).len(), 0);
+    assert_eq!(hub.ask("deal", &reader, field::FIELDS, &waiting).unwrap().unwrap().len(), 0);
+    // The actor that did it is seated no longer; the next piece of work is another actor's.
+    assert_eq!(seats(), seated);
+    // What the seat does not allow is refused with the reason, and changes nothing.
+    let other = pass_for("deal", "signer2", "party:44");
+    let emptied = Args::new().with("id", word("sign")).with("value", word(""));
+    assert!(
+        matches!(hub.run("deal", &other, field::SET_FIELD, &emptied), Err(Refusal::Room(reason)) if reason.contains("Denied"))
+    );
+    let rewrite = Args::new().with("ref", word("terms")).with("text", word("given away \u{FFFC}"));
+    assert!(matches!(hub.run("deal", &reader, "write-block", &rewrite), Err(Refusal::Room(_))));
+    assert!(matches!(hub.run("deal", &[], "write-block", &rewrite), Err(Refusal::Door(_))));
+    assert_eq!(seats(), seated);
+    // With nothing to do, or needing a caret the application's side has not, a command does nothing;
+    // one nobody knows, or with an argument amiss, is refused.
+    let nobody = Args::new().with("id", word("nobody"));
+    let owner_pass = pass_for("deal", "backend", "owner");
+    assert_eq!(hub.run("deal", &owner_pass, field::REMOVE_FIELD, &nobody), Ok(false));
+    assert_eq!(hub.run("deal", &owner_pass, "insert-text", &Args::new().with("text", word("x"))), Ok(false));
+    assert!(matches!(hub.run("deal", &owner_pass, "fly", &Args::new()), Err(Refusal::Room(_))));
+    assert!(matches!(hub.run("deal", &owner_pass, "write-block", &Args::new()), Err(Refusal::Room(_))));
+    // The owner's side rewrites the block by its name: the one in the room sees it.
+    assert_eq!(hub.run("deal", &owner_pass, "write-block", &rewrite), Ok(true));
+    settle(&hub, &mut room);
+    assert_eq!(texts(&room[0].session), ["given away \u{FFFC}"], "the field is kept");
+    // Over HTTP, as the application's own side speaks.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let served = Arc::clone(&hub);
+    std::thread::spawn(move || serve_api(&listener, &served));
+    let ask = "/v1/docs/deal/ask";
+    let (status, body) = http(address, "POST", ask, Some(&reader), r#"{"question":"fields"}"#);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["records"][0]["id"], "sign");
+    assert_eq!(body["records"][0]["filled"], true);
+    assert_eq!(body["records"][0]["value"], "/files/sign.png");
+    let (status, body) =
+        http(address, "POST", ask, Some(&reader), r#"{"question":"blocks","args":{"ref":"terms"}}"#);
+    assert_eq!((status, &body["records"][0]["text"]), (200, &serde_json::json!("given away \u{FFFC}")));
+    let run = "/v1/docs/deal/run";
+    let emptied = r#"{"command":"set-field","args":{"id":"sign","value":""}}"#;
+    assert_eq!(
+        http(address, "POST", run, Some(&party), emptied),
+        (200, serde_json::json!({ "changed": true }))
+    );
+    assert_eq!(
+        http(address, "POST", run, Some(&party), emptied),
+        (200, serde_json::json!({ "changed": false }))
+    );
+    settle(&hub, &mut room);
+    assert_eq!(field::waiting(room[0].session.view().editor().view()).len(), 1);
+    // What goes wrong, each with its own answer.
+    let status_of = |method: &str, path: &str, pass: Option<&[u8]>, body: &str| {
+        let (status, answer) = http(address, method, path, pass, body);
+        assert!(answer["error"].is_string(), "{answer}");
+        status
+    };
+    assert_eq!(status_of("POST", ask, None, r#"{"question":"fields"}"#), 401);
+    let forged = r#"{"command":"set-field","args":{"id":"sign","value":"/files/forged.png"}}"#;
+    assert_eq!(status_of("POST", run, Some(&other), forged), 422);
+    assert_eq!(status_of("POST", ask, Some(&reader), r#"{"question":"weather"}"#), 404);
+    assert_eq!(status_of("POST", "/v1/docs/deal/fly", Some(&reader), "{}"), 404);
+    assert_eq!(status_of("POST", "/v2/docs/deal/ask", Some(&reader), "{}"), 404);
+    assert_eq!(status_of("POST", "/v1/docs/deal/ask/more", Some(&reader), "{}"), 404);
+    assert_eq!(status_of("GET", ask, Some(&reader), ""), 405);
+    assert_eq!(status_of("POST", ask, Some(&reader), "not json"), 400);
+    assert_eq!(status_of("POST", ask, Some(&reader), r#"["question"]"#), 400);
+    assert_eq!(status_of("POST", ask, Some(&reader), "{}"), 400);
+    assert_eq!(status_of("POST", run, Some(&party), r#"{"question":"fields"}"#), 400);
+    assert_eq!(status_of("POST", ask, Some(&reader), r#"{"question":"fields","args":{"waiting":[1]}}"#), 400);
+    assert_eq!(status_of("POST", ask, Some(&reader), r#"{"question":"fields","args":{"waiting":1.5}}"#), 400);
+    assert_eq!(status_of("POST", ask, Some(&reader), r#"{"question":"fields","args":"all"}"#), 400);
+    let long = format!(r#"{{"question":"fields","args":{{"x":"{}"}}}}"#, "y".repeat(1 << 20));
+    // Too long to be read: refused, or the line is dropped; never taken.
+    let cut = try_http(address, "POST", ask, Some(&reader), &long);
+    assert!(cut.as_ref().is_none_or(|(status, _)| *status == 400), "{cut:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
