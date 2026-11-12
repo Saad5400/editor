@@ -1,0 +1,227 @@
+//! Prose written as HTML: what is picked, for the clipboard of a browser, so that it is pasted
+//! elsewhere — or here again — with its looks, its titles, its lists and its tables.
+
+use core::fmt::Write as _;
+
+use ed_base::Au;
+use ed_display::Color;
+use ed_inline::{Align, Grid, Passage, Piece, Shown, Stretch, TextStyle};
+
+/// Text as HTML holds it: the three signs that mean something there, and the quote, written out.
+fn safe(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// A colour as a stylesheet writes it: red, green and blue, without how solid it is.
+fn hex(color: Color) -> String {
+    format!("#{:06x}", color.0 >> 8)
+}
+
+/// A length in the pixels of a stylesheet, of which there are four to three points.
+fn pixels(length: Au) -> i32 {
+    length.0.saturating_mul(4).div_euclid(3 * 64)
+}
+
+/// A size of text in points, to a quarter of a point.
+fn points(size: Au) -> String {
+    let quarters = size.0.div_euclid(16);
+    let (whole, part) = (quarters.div_euclid(4), quarters.rem_euclid(4));
+    match part {
+        0 => whole.to_string(),
+        1 => format!("{whole}.25"),
+        2 => format!("{whole}.5"),
+        _ => format!("{whole}.75"),
+    }
+}
+
+/// One stretch of a block's text, in what differs from the look the block's text starts from.
+fn stretch(out: &mut String, stretch: &Stretch, start: &TextStyle) {
+    let look = &stretch.look;
+    if let Some(object) = &look.object {
+        // Each character of the stretch stands for one object.
+        for _ in stretch.text.chars() {
+            match &object.shown {
+                // A picture that is one colour is no picture a browser fetches.
+                Shown::Picture(src) if src.starts_with("fill:") => {}
+                Shown::Picture(src) => {
+                    let _ = write!(
+                        out,
+                        r#"<img src="{}" width="{}" height="{}""#,
+                        safe(src),
+                        pixels(object.width),
+                        pixels(object.height)
+                    );
+                    if let Some(said) = &object.said {
+                        let _ = write!(out, r#" alt="{}""#, safe(said));
+                    }
+                    out.push('>');
+                }
+                Shown::Boxed { text, .. } => out.push_str(&safe(text)),
+            }
+        }
+        return;
+    }
+    let mut styles = String::new();
+    // A link's blue and its line are the link's, not looks of the text.
+    let linked = stretch.link.is_some();
+    if look.color != start.color && !linked {
+        let _ = write!(styles, "color:{};", hex(look.color));
+    }
+    if look.size != start.size {
+        let _ = write!(styles, "font-size:{}pt;", points(look.size));
+    }
+    if look.families != start.families
+        && let Some(family) = look.families.first()
+    {
+        // A family's name is written between quotes of its own.
+        let name: String = family.chars().filter(|c| *c != '\'' && *c != '\\').collect();
+        let _ = write!(styles, "font-family:'{name}';");
+    }
+    if let Some(behind) = look.highlight {
+        let _ = write!(styles, "background-color:{};", hex(behind));
+    }
+    let tags = [
+        ("b", look.bold && !start.bold),
+        ("i", look.italic && !start.italic),
+        ("u", look.underline && !start.underline && !linked),
+        ("s", look.strike && !start.strike),
+    ];
+    if let Some(address) = &stretch.link {
+        let _ = write!(out, r#"<a href="{}">"#, safe(address));
+    }
+    if !styles.is_empty() {
+        let _ = write!(out, r#"<span style="{}">"#, safe(&styles));
+    }
+    for (tag, on) in tags {
+        if on {
+            let _ = write!(out, "<{tag}>");
+        }
+    }
+    // A line that ends inside a block is a break there.
+    out.push_str(&safe(&stretch.text).replace('\n', "<br>"));
+    for (tag, on) in tags.iter().rev() {
+        if *on {
+            let _ = write!(out, "</{tag}>");
+        }
+    }
+    if !styles.is_empty() {
+        out.push_str("</span>");
+    }
+    if linked {
+        out.push_str("</a>");
+    }
+}
+
+/// What a block says of itself on its tag: which side its lines start at, and where they stand.
+fn said(passage: &Passage) -> String {
+    let mut said = String::from(if passage.rtl { r#" dir="rtl""# } else { r#" dir="ltr""# });
+    let align = match passage.block.align {
+        Align::Start => None,
+        Align::Center => Some("center"),
+        Align::End => Some("end"),
+        Align::Justify => Some("justify"),
+    };
+    if let Some(align) = align {
+        let _ = write!(said, r#" style="text-align:{align}""#);
+    }
+    said
+}
+
+/// The words of a block, or a break where it has none: an empty block is still a line.
+fn words(out: &mut String, passage: &Passage) {
+    if passage.text.is_empty() {
+        out.push_str("<br>");
+    }
+    for part in &passage.text {
+        stretch(out, part, &passage.look);
+    }
+}
+
+/// Whether a label counts: a number or a letter, and not a dot or a dash.
+fn counts(label: &str) -> bool {
+    label.chars().next().is_some_and(char::is_alphanumeric)
+}
+
+fn grid(out: &mut String, grid: &Grid) {
+    out.push_str(if grid.rtl { r#"<table dir="rtl">"# } else { "<table>" });
+    for row in &grid.rows {
+        out.push_str("<tr>");
+        for cell in &row.cells {
+            out.push_str("<td");
+            if cell.cols > 1 {
+                let _ = write!(out, r#" colspan="{}""#, cell.cols);
+            }
+            if cell.rows > 1 {
+                let _ = write!(out, r#" rowspan="{}""#, cell.rows);
+            }
+            out.push('>');
+            pieces(out, &cell.pieces);
+            out.push_str("</td>");
+        }
+        out.push_str("</tr>");
+    }
+    out.push_str("</table>");
+}
+
+fn pieces(out: &mut String, all: &[Piece]) {
+    // The list that is open, if one is: whether it counts.
+    let mut open: Option<bool> = None;
+    let close = |out: &mut String, open: &mut Option<bool>| {
+        if let Some(counted) = open.take() {
+            out.push_str(if counted { "</ol>" } else { "</ul>" });
+        }
+    };
+    for piece in all {
+        match piece {
+            Piece::Grid(found) => {
+                close(out, &mut open);
+                grid(out, found);
+            }
+            Piece::Text(passage) => {
+                let about = said(passage);
+                // A title is a title whatever number stands before it.
+                if let Some(level) = passage.title {
+                    close(out, &mut open);
+                    let level = level.clamp(1, 6);
+                    let _ = write!(out, "<h{level}{about}>");
+                    words(out, passage);
+                    let _ = write!(out, "</h{level}>");
+                } else if let Some(label) = &passage.label {
+                    let counted = counts(label);
+                    if open != Some(counted) {
+                        close(out, &mut open);
+                        out.push_str(if counted { "<ol>" } else { "<ul>" });
+                        open = Some(counted);
+                    }
+                    let _ = write!(out, "<li{about}>");
+                    words(out, passage);
+                    out.push_str("</li>");
+                } else {
+                    close(out, &mut open);
+                    let _ = write!(out, "<p{about}>");
+                    words(out, passage);
+                    out.push_str("</p>");
+                }
+            }
+        }
+    }
+    close(out, &mut open);
+}
+
+/// The pieces as HTML: a paragraph a block, titles by their level, blocks with a label as items of
+/// a list, grids as tables; text in what its look differs by from its block's.
+pub fn write(all: &[Piece]) -> String {
+    let mut out = String::new();
+    pieces(&mut out, all);
+    out
+}

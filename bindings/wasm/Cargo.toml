@@ -10,6 +10,7 @@ license.workspace = true
 ed-api.workspace = true
 ed-base.workspace = true
 ed-engine.workspace = true
+ed-html.workspace = true
 ed-layout.workspace = true
 ed-model.workspace = true
 ed-text.workspace = true

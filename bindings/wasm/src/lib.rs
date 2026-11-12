@@ -822,6 +822,24 @@ impl Session {
         self.view.picked_text()
     }
 
+    /// What is picked as HTML, with its looks, titles, lists and tables: what a browser's
+    /// clipboard carries beside the plain text, so that it is pasted as it was. Nothing where
+    /// nothing is picked.
+    pub fn picked_html(&self) -> String {
+        let editor = self.view.editor();
+        let Some(picked) = editor.selection().filter(|picked| picked.anchor != picked.head) else {
+            return String::new();
+        };
+        let doc = editor.view();
+        let mut spans = ed_api::picked_spans(doc, &picked, Some(editor.registry()));
+        // A block what is picked only touches the start of is not copied.
+        if spans.len() > 1 && spans.last().is_some_and(|(_, _, to)| *to == 0) {
+            spans.pop();
+        }
+        let sheet = self.view.pages().geometry();
+        ed_html::write(&editor.registry().prose_picked(doc, &spans, sheet))
+    }
+
     /// The transactions made here since the last call, each a run of bytes, for the server.
     pub fn take_outbox(&mut self) -> Vec<u8> {
         let mut out = Out::default();
@@ -936,6 +954,10 @@ macro_rules! export {
 
             pub fn picked_text(&self) -> String {
                 self.0.picked_text()
+            }
+
+            pub fn picked_html(&self) -> String {
+                self.0.picked_html()
             }
 
             pub fn ask(&self, request: &[u8]) -> Vec<u8> {

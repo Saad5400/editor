@@ -313,6 +313,7 @@ dependencies = [
  "ed-api",
  "ed-base",
  "ed-engine",
+ "ed-html",
  "ed-layout",
  "ed-model",
  "ed-product-clm",
@@ -397,6 +398,15 @@ dependencies = [
  "ed-sync",
  "ed-testkit",
  "proptest",
+]
+
+[[package]]
+name = "ed-html"
+version = "0.0.0"
+dependencies = [
+ "ed-base",
+ "ed-display",
+ "ed-inline",
 ]
 
 [[package]]

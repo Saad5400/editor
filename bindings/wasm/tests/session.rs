@@ -590,6 +590,44 @@ fn cells_picked_from_corner_to_corner_are_covered_whole_and_copied_cell_by_cell(
 }
 
 #[test]
+fn what_is_picked_is_copied_as_html_with_its_looks_titles_lists_and_tables() {
+    use ed_product_clm::list;
+    let mut session = open(7);
+    let split = |request: Request| request.run(editing::SPLIT_BLOCK, &[]);
+    let title = Request::default().typed("Title").run(heading::SET_HEADING, &[("level", Arg::Int(1))]);
+    let bold = |request: Request| request.run(marks::TOGGLE_BOLD, &[]);
+    let words = bold(bold(split(title).typed("plain ")).typed("bold")).typed(" ");
+    let link = words.run(marks::SET_LINK, &[("value", Arg::Str("https://example.com/a?b&c"))]).typed("link");
+    let listed =
+        split(link.run(marks::SET_LINK, &[])).run(list::TOGGLE_LIST, &[("kind", Arg::Str("bullet"))]);
+    let items = split(split(listed.typed("one")).typed("two <2>"));
+    let after = items.run(list::TOGGLE_LIST, &[("kind", Arg::Str("bullet"))]).typed("end");
+    let table = after.run(table::INSERT_TABLE, &[("rows", Arg::Int(1)), ("cols", Arg::Int(2))]);
+    send(&mut session, table.typed("a").run(editing::TAB, &[]).typed("b"));
+    assert_eq!(session.picked_html(), "", "nothing is picked");
+    send(&mut session, Request::default().press(DOC_START, false).press(DOC_END, true));
+    let html = session.picked_html();
+    let expected = concat!(
+        r#"<h1 dir="ltr">Title</h1>"#,
+        r#"<p dir="ltr">plain <b>bold</b> <a href="https://example.com/a?b&amp;c">link</a></p>"#,
+        r#"<ul><li dir="ltr">one</li><li dir="ltr">two &lt;2&gt;</li></ul>"#,
+        r#"<p dir="ltr">end</p>"#,
+        r#"<table><tr><td><p dir="ltr">a</p></td><td><p dir="ltr">b</p></td></tr></table>"#,
+    );
+    assert_eq!(html, expected);
+    // Part of a block is copied as that part, in the block's kind; a list's item without its start
+    // is a paragraph.
+    send(&mut session, Request::default().press(DOC_START, false).press(RIGHT, false).press(RIGHT, true));
+    assert_eq!(session.picked_html(), r#"<h1 dir="ltr">i</h1>"#);
+    // Cells picked from corner to corner are the table with those cells.
+    send(&mut session, Request::default().press(DOC_END, false).press(LEFT, false).run(table::PICK_ROW, &[]));
+    assert_eq!(
+        session.picked_html(),
+        r#"<table><tr><td><p dir="ltr">a</p></td><td><p dir="ltr">b</p></td></tr></table>"#
+    );
+}
+
+#[test]
 fn picked_text_is_what_lies_between_the_two_ends_block_by_block() {
     let mut session = open(7);
     let split = |request: Request| request.run(editing::SPLIT_BLOCK, &[]);

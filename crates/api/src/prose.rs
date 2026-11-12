@@ -118,6 +118,38 @@ struct Walk<'a> {
     labels: Labels,
     rtl: bool,
     cuts: BTreeMap<ed_model::NodeId, Cuts>,
+    /// Where only part of the document is read: the blocks of text read, each from where to where.
+    only: Option<BTreeMap<ed_model::NodeId, (u64, u64)>>,
+}
+
+/// A passage cut to the text from one place to another, counted in UTF-16 units: its label goes
+/// unless it is read from its start, and its notes go.
+fn cut(mut passage: Passage, from: u64, to: u64) -> Passage {
+    let mut at = 0_u64;
+    let mut kept = Vec::new();
+    for stretch in passage.text {
+        let mut text = String::new();
+        for c in stretch.text.chars() {
+            if at >= from && at < to {
+                text.push(c);
+            }
+            at = at.saturating_add(u64::try_from(c.len_utf16()).unwrap_or(1));
+        }
+        if !text.is_empty() {
+            kept.push(Stretch { text: Arc::from(text), ..stretch });
+        }
+    }
+    passage.text = kept;
+    passage.marks = Vec::new();
+    if from > 0 {
+        passage.label = None;
+    }
+    passage
+}
+
+/// Whether anything is in a grid's cells.
+fn holds(grid: &Grid) -> bool {
+    grid.rows.iter().any(|row| row.cells.iter().any(|cell| !cell.pieces.is_empty()))
 }
 
 /// What the open suggestions and the notes of a document do to its blocks of text, and the notes.
@@ -253,12 +285,21 @@ impl Walk<'_> {
             return;
         }
         if let Some((text, block)) = self.registry.said().texts.get(&node.kind()) {
-            found.push(Piece::Text(self.passage(node, text, block, room)));
+            match self.only.as_ref().map(|only| only.get(&node.id())) {
+                None => found.push(Piece::Text(self.passage(node, text, block, room))),
+                Some(Some((from, to))) => {
+                    found.push(Piece::Text(cut(self.passage(node, text, block, room), *from, *to)));
+                }
+                Some(None) => {}
+            }
             return;
         }
         if let Some(grid) = self.registry.said().grids.get(&node.kind()) {
             let mut inside = |cell: &Arc<Node>, room: Au| self.children(cell, room);
-            if let Some(grid) = grid(node, room, &mut inside) {
+            // Read in part, a grid none of whose cells is read is left out.
+            if let Some(grid) =
+                grid(node, room, &mut inside).filter(|grid| self.only.is_none() || holds(grid))
+            {
                 found.push(Piece::Grid(Grid { rtl: self.rtl, ..grid }));
             }
             return;
@@ -355,12 +396,44 @@ impl Registry {
         self.said().overs.iter().flat_map(|over| over(doc)).collect()
     }
 
+    /// What is picked of a document as prose, for whoever copies it: the blocks of text the
+    /// stretches reach into, each cut to its stretch, and the grids any of them stands in — a
+    /// cell none of them stands in is empty. What suggestions did and what notes are about is
+    /// not told: the text is read as it reads now.
+    pub fn prose_picked(
+        &self,
+        doc: &Document,
+        spans: &[(ed_model::NodeId, u64, u64)],
+        otherwise: Geometry,
+    ) -> Vec<Piece> {
+        let sheet = self.layouts().geometry(doc, otherwise);
+        let only = spans.iter().map(|(node, from, to)| (*node, (*from, *to))).collect();
+        let labels = self.layouts().labels(doc);
+        let walk = Walk { registry: self, labels, rtl: sheet.rtl, cuts: BTreeMap::new(), only: Some(only) };
+        let mut body = Vec::new();
+        // The blocks at the head and the foot of pages are no part of the document's flow: what is
+        // picked in them is read from them.
+        let inside = spans.first().map(|(node, ..)| crate::text_nodes_around(doc, *node));
+        let flows = inside.is_some_and(|around| around == crate::text_nodes(doc));
+        if flows {
+            walk.node(doc.root(), sheet.body().inline, &mut body);
+        } else {
+            for ended in self.said().ends.iter().flat_map(|ends| ends(doc, &sheet)) {
+                if let Stands::Blocks(node) = ended.what {
+                    body.extend(walk.children(&node, sheet.body().inline));
+                }
+            }
+        }
+        body
+    }
+
     /// The document as prose, on the sheet it asks for; what it does not say about its sheet is as on
     /// `otherwise`.
     pub fn prose(&self, doc: &Document, otherwise: Geometry) -> Prose {
         let sheet = self.layouts().geometry(doc, otherwise);
         let (cuts, notes) = review(self, doc);
-        let walk = Walk { registry: self, labels: self.layouts().labels(doc), rtl: sheet.rtl, cuts };
+        let labels = self.layouts().labels(doc);
+        let walk = Walk { registry: self, labels, rtl: sheet.rtl, cuts, only: None };
         let room = sheet.body().inline;
         let mut body = Vec::new();
         walk.node(doc.root(), room, &mut body);

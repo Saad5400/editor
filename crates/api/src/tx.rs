@@ -278,6 +278,43 @@ pub struct Built {
     pub step: Option<(&'static str, bool)>,
 }
 
+/// What is picked in a document, as stretches of the text nodes it reaches over, in reading order:
+/// node, start, end. A caret is one stretch with nothing in it. With the plugins, what they say is
+/// picked between two blocks — the cells of a table — is picked whole.
+pub fn picked_spans(
+    doc: &Document,
+    selection: &Selection,
+    registry: Option<&crate::Registry>,
+) -> Vec<(NodeId, u64, u64)> {
+    let ends = (doc.anchor_offset(&selection.anchor), doc.anchor_offset(&selection.head));
+    let (Some(anchor), Some(head)) = ends else {
+        return Vec::new();
+    };
+    if anchor.container == head.container {
+        return vec![(head.container, anchor.offset.min(head.offset), anchor.offset.max(head.offset))];
+    }
+    let forwards = doc.position(&selection.anchor) <= doc.position(&selection.head);
+    let (first, last) = if forwards { (anchor, head) } else { (head, anchor) };
+    // Where a plugin says what is picked between the two — cells of a table — that is it, whole.
+    let said = registry.and_then(|registry| registry.picked(doc, first.container, last.container));
+    if let Some(picked) = said {
+        let whole = |node: NodeId| (node, 0, doc.text_len(node).unwrap_or(0));
+        return picked.texts.into_iter().map(whole).collect();
+    }
+    let mut spans = Vec::new();
+    for node in
+        text_nodes_around(doc, first.container).into_iter().skip_while(|node| *node != first.container)
+    {
+        let from = if node == first.container { first.offset } else { 0 };
+        let to = if node == last.container { last.offset } else { doc.text_len(node).unwrap_or(0) };
+        spans.push((node, from, to));
+        if node == last.container {
+            break;
+        }
+    }
+    spans
+}
+
 /// The attribute any node may carry to say that it is there but not shown: a cell another cell lies
 /// over. Nothing inside such a node is laid out, and no caret goes into it.
 pub const HIDDEN: &str = "hidden";
@@ -543,38 +580,17 @@ impl<'a> Tx<'a> {
     /// What is picked, as stretches of the text nodes it reaches over, in reading order: node, start,
     /// end. A caret is one stretch with nothing in it. Empty when nothing is selected.
     pub fn spans(&self) -> Vec<(NodeId, u64, u64)> {
-        let Some(selection) = self.selection else {
-            return Vec::new();
-        };
-        let ends = (self.doc.anchor_offset(&selection.anchor), self.doc.anchor_offset(&selection.head));
-        let (Some(anchor), Some(head)) = ends else {
-            return Vec::new();
-        };
-        if anchor.container == head.container {
-            return vec![(head.container, anchor.offset.min(head.offset), anchor.offset.max(head.offset))];
-        }
-        let forwards = self.doc.position(&selection.anchor) <= self.doc.position(&selection.head);
-        let (first, last) = if forwards { (anchor, head) } else { (head, anchor) };
-        // Where a plugin says what is picked between the two — cells of a table — that is it, whole.
-        let said =
-            self.registry.and_then(|registry| registry.picked(&self.doc, first.container, last.container));
-        if let Some(picked) = said {
-            let whole = |node: NodeId| (node, 0, self.doc.text_len(node).unwrap_or(0));
-            return picked.texts.into_iter().map(whole).collect();
-        }
-        let mut spans = Vec::new();
-        for node in text_nodes_around(&self.doc, first.container)
-            .into_iter()
-            .skip_while(|node| *node != first.container)
-        {
-            let from = if node == first.container { first.offset } else { 0 };
-            let to = if node == last.container { last.offset } else { self.doc.text_len(node).unwrap_or(0) };
-            spans.push((node, from, to));
-            if node == last.container {
-                break;
-            }
-        }
-        spans
+        self.selection.map_or_else(Vec::new, |selection| picked_spans(&self.doc, &selection, self.registry))
+    }
+
+    /// Run another command inside this one, as if it were part of it: what a command that puts in
+    /// a table, or erases what is picked, does through the plugins that know how. A transaction
+    /// that was not told its plugins knows no commands.
+    pub fn run(&mut self, name: &str, args: &Args) -> Result<Applied, CommandError> {
+        let name = crate::Name::new(name);
+        let found = self.registry.and_then(|registry| registry.command(&name));
+        let run = found.ok_or_else(|| CommandError::Unknown(name.clone()))?;
+        run(self, args)
     }
 
     /// The blocks of text a command on blocks is about: the caret's, or every one that what is picked
