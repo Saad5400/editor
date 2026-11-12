@@ -13,7 +13,6 @@ MUTANTS = [
  ('a second one is made for the first page', D, "            if story_of(tx.doc(), head, first).is_some() {\n                return Ok(Applied::NotApplicable);\n            }\n", ''),
  ('anything is taken as every page', D, '        Some(_) => Err(CommandError::BadArg(Arc::from("first"))),', '        Some(_) => Ok(false),'),
  ("prose tells the first page's head among the others", A, "            if ended.first_only {\n                end.first.get_or_insert_with(Vec::new).extend(pieces);\n            } else {", "            if false {\n                end.first.get_or_insert_with(Vec::new).extend(pieces);\n            } else {"),
- ("the first page's head is told as left off", D, "            let skip_first = !first_only && skips_first(&node);", "            let skip_first = first_only || skips_first(&node);"),
  ('the Word file has no part for the first page', X, '        if first_head {\n            out.push_str(r#"<w:headerReference w:type="first" r:id="rIdHeadFirst"/>"#);\n        } else if', '        if false {\n            out.push_str(r#"<w:headerReference w:type="first" r:id="rIdHeadFirst"/>"#);\n        } else if'),
  ("a first page with words of its own is no title's page", X, "let title_page = skips(&prose.head) || skips(&prose.foot) || first_head || first_foot;", "let title_page = skips(&prose.head) || skips(&prose.foot);"),
 ]

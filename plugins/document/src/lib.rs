@@ -210,7 +210,7 @@ fn ends(doc: &ed_api::model::Document, sheet: &Geometry) -> Vec<ed_api::Ended> {
         for (node, first_only) in [(story(doc, head), false), (first_story(doc, head), true)] {
             let Some(node) = node else { continue };
             let edge = length(&node, STORY_EDGE, 0, MARGIN).unwrap_or(EDGE);
-            let skip_first = !first_only && skips_first(&node);
+            let skip_first = skips_first(&node);
             let what = ed_api::Stands::Blocks(node);
             found.push(ed_api::Ended { head, edge, skip_first, first_only, what });
         }
