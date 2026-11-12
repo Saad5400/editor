@@ -125,6 +125,56 @@ fn a_room_nobody_is_in_is_closed_and_opened_again_from_what_is_stored() {
 }
 
 #[test]
+fn one_who_sends_more_than_may_be_sent_waits_and_loses_nothing() {
+    use ed_bind_server::Pace;
+    // So many at once; then each must wait a turn, and a turn waited allows so many more.
+    let mut pace = Pace::new();
+    for _ in 0..Pace::BURST {
+        assert!(!pace.spent());
+        pace.read();
+    }
+    assert!(pace.spent());
+    pace.read();
+    assert!(pace.spent(), "nothing is owed for what was not allowed");
+    pace.waited();
+    for _ in 0..Pace::REFILL {
+        assert!(!pace.spent());
+        pace.read();
+    }
+    assert!(pace.spent());
+    // Waiting long allows no more than the first burst.
+    for _ in 0..1000 {
+        pace.waited();
+    }
+    let mut allowed = 0;
+    while !pace.spent() {
+        pace.read();
+        allowed += 1;
+    }
+    assert_eq!(allowed, Pace::BURST);
+    assert_eq!(Pace::default(), Pace::new());
+    // Over a real connection: far more than the burst is sent at once; every message is answered,
+    // in order, and the connection stays.
+    let dir = fresh("pace");
+    let hub = Arc::new(hub(&dir));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let serving = Arc::clone(&hub);
+    std::thread::spawn(move || serve(&listener, &serving));
+    let (mut socket, _) = tungstenite::connect(format!("ws://{address}/")).unwrap();
+    socket.send(tungstenite::Message::Binary(hello("shared", 0).into())).unwrap();
+    socket.read().unwrap();
+    let many = Pace::BURST + 3 * Pace::REFILL + 1;
+    for _ in 0..many {
+        socket.send(tungstenite::Message::Binary(vec![77u8, 0, 0, 0].into())).unwrap();
+    }
+    for _ in 0..many {
+        assert!(refusal(&socket.read().unwrap().into_data()).contains("cannot be read"));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_message_longer_than_any_change_ends_the_connection() {
     let dir = fresh("long");
     let hub = Arc::new(hub(&dir));

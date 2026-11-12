@@ -38,7 +38,7 @@ use ed_model::{AllowAll, Document, Op, Policy, Txn};
 use ed_sync::{FileStore, Sequencer};
 
 pub use api::serve_api;
-pub use serve::{LONGEST_MESSAGE, serve};
+pub use serve::{LONGEST_MESSAGE, Pace, serve};
 
 /// The actor whose ids the server's own repairs are made of. No user is given this number.
 pub const REPAIRER: u64 = 2;

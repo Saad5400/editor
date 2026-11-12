@@ -29,7 +29,9 @@ Documents of the old editor are moved once with `ed-clm-migrate <file> <document
 The server keeps a document in memory while someone is in its room or the application asks about
 it; a room nobody is in is closed within two minutes and opened again from what is stored when
 someone next comes. No message from a browser may be longer than 8 MB — a connection that sends
-one is ended.
+one is ended. A connection that sends more than six hundred messages at once is read at five
+hundred a second from then on: it is not cut off and loses nothing, the others are served
+meanwhile.
 
 ## 2. Passes
 
