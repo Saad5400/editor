@@ -35,6 +35,8 @@ use crate::{FileKind, Hub, Pictures, Refusal, Saved, Wanted};
 /// The longest head and the longest body a request may have, in bytes.
 const LONGEST_HEAD: usize = 16 << 10;
 const LONGEST_BODY: usize = 32 << 20;
+/// The longest name of a file or of who wrote it, in bytes.
+const LONGEST_ABOUT: usize = 500;
 /// How long a connection may take to say what it wants.
 const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -187,8 +189,8 @@ fn answer(hub: &Hub, asked: &Asked) -> (u16, Answer) {
 }
 
 /// How a request for a file wants it: with GET, as it comes; with POST, with the pictures sent along
-/// — each under the address the document names it with, its file's bytes in base64 — and `clean` if
-/// said. `None` if the body is not that.
+/// — each under the address the document names it with, its file's bytes in base64 — `clean` if
+/// said, and the file's `title` and `author`. `None` if the body is not that.
 fn wanted(method: &str, body: &[u8]) -> Option<Wanted> {
     if method == "GET" {
         return Some(Wanted::default());
@@ -200,9 +202,23 @@ fn wanted(method: &str, body: &[u8]) -> Option<Wanted> {
         Some(Value::Bool(clean)) => *clean,
         Some(_) => return None,
     };
+    // What the file is called and who wrote it: a line of plain words each, if said.
+    let mut about = [None, None];
+    for (slot, name) in about.iter_mut().zip(["title", "author"]) {
+        *slot = match said.get(name) {
+            None | Some(Value::Null) => None,
+            Some(Value::String(words))
+                if words.len() <= LONGEST_ABOUT && !words.chars().any(char::is_control) =>
+            {
+                Some(words.clone())
+            }
+            Some(_) => return None,
+        };
+    }
+    let [title, author] = about;
     let mut found = Pictures::new();
     let sent = match said.get("pictures") {
-        None => return Some(Wanted { kind, pictures: found, clean }),
+        None => return Some(Wanted { kind, pictures: found, clean, title, author }),
         Some(Value::Object(sent)) => sent,
         Some(_) => return None,
     };
@@ -211,7 +227,7 @@ fn wanted(method: &str, body: &[u8]) -> Option<Wanted> {
         let written: String = file.as_str()?.trim_end_matches('=').replace('+', "-").replace('/', "_");
         found.insert(address.clone(), crate::pass::unbase64(&written)?);
     }
-    Some(Wanted { kind, pictures: found, clean })
+    Some(Wanted { kind, pictures: found, clean, title, author })
 }
 
 /// A word a request's body says under a name, if it says one.

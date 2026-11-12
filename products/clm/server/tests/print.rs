@@ -96,6 +96,19 @@ fn a_contract_is_made_into_a_pdf_file_in_the_fonts_of_a_directory() {
     assert_ne!(print(&with_field, &registry, &clean).unwrap(), print(&with_field, &registry, &none).unwrap());
     let plain = written(&["No fields here."]);
     assert_eq!(print(&plain, &registry, &clean).unwrap(), print(&plain, &registry, &none).unwrap());
+    // What the application calls the file, and who wrote it, are written in it.
+    let about = |title: Option<&str>, author: Option<&str>| ed_bind_server::Wanted {
+        title: title.map(str::to_owned),
+        author: author.map(str::to_owned),
+        ..ed_bind_server::Wanted::default()
+    };
+    let has = |file: &[u8], words: &str| file.windows(words.len()).any(|window| window == words.as_bytes());
+    let named = print(&plain, &registry, &about(Some("Lease-of-2026"), Some("Qanoniah-Legal"))).unwrap();
+    assert!(has(&named, "Lease-of-2026") && has(&named, "Qanoniah-Legal"));
+    let unnamed = print(&plain, &registry, &none).unwrap();
+    assert!(!has(&unnamed, "Lease-of-2026") && !has(&unnamed, "Qanoniah-Legal"));
+    let authored = print(&plain, &registry, &about(None, Some("Qanoniah-Legal"))).unwrap();
+    assert!(!has(&authored, "Lease-of-2026") && has(&authored, "Qanoniah-Legal"));
 }
 
 #[test]
@@ -146,6 +159,14 @@ fn a_contract_is_made_into_a_word_file() {
     let clean = ed_bind_server::Wanted { clean: true, ..word.clone() };
     assert_ne!(print(&with_field, &registry, &clean).unwrap(), print(&with_field, &registry, &word).unwrap());
     assert_eq!(print(&short_doc, &registry, &clean).unwrap(), short);
+    // What the application calls the file, and who wrote it, make another file of it.
+    let about = ed_bind_server::Wanted {
+        title: Some("Lease".to_owned()),
+        author: Some("Qanoniah".to_owned()),
+        ..word.clone()
+    };
+    let titled = print(&short_doc, &registry, &about).unwrap();
+    assert!(named(&titled, "docProps/core.xml") && !named(&short, "docProps/core.xml"));
 }
 
 #[test]

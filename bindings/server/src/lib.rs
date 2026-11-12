@@ -202,6 +202,9 @@ pub struct Wanted {
     /// Without what only helps whoever fills the document in — the colours that mark its fields:
     /// the file that is signed and kept.
     pub clean: bool,
+    /// What the file is called and who wrote it, for a reader's window and a search of files.
+    pub title: Option<String>,
+    pub author: Option<String>,
 }
 
 /// Who each actor of a document is and the seat they hold: what the door's rule is asked with.

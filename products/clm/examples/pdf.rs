@@ -33,6 +33,7 @@ fn marks(found: ed_api::Landmarks) -> ed_pdf::Marks {
     ed_pdf::Marks {
         // The file is called what the document's first title says.
         title: found.titles.first().map(|(_, text, ..)| text.clone()),
+        author: None,
         links: found.links.into_iter().map(link).collect(),
         titles: found
             .titles
@@ -136,7 +137,14 @@ fn main() {
         let prose = registry.prose(view.editor().view(), a4);
         let word = ed_docx::export(
             &prose,
-            &ed_docx::Sources { image: &picture, plain: &[], family: None, review: true },
+            &ed_docx::Sources {
+                image: &picture,
+                plain: &[],
+                family: None,
+                review: true,
+                title: None,
+                author: None,
+            },
         );
         std::fs::write(out, &word).unwrap();
         println!("a Word file, {} bytes", word.len());

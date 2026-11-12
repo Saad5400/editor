@@ -952,7 +952,11 @@ fn the_application_is_handed_a_document_as_a_file_over_http() {
             Err("too many blocks to print".to_owned())
         } else {
             let kind = if wanted.kind == ed_bind_server::FileKind::Word { "WORD" } else { "%PDF" };
-            Ok(format!("{kind} {blocks}{}{}", if wanted.clean { " clean" } else { "" }, sent.concat())
+            let about: String = [("title", &wanted.title), ("author", &wanted.author)]
+                .iter()
+                .filter_map(|(name, said)| said.as_ref().map(|said| format!(" {name}={said}")))
+                .collect();
+            Ok(format!("{kind} {blocks}{}{}{about}", if wanted.clean { " clean" } else { "" }, sent.concat())
                 .into_bytes())
         }
     });
@@ -1026,6 +1030,15 @@ fn the_application_is_handed_a_document_as_a_file_over_http() {
     assert!(post(r#"{"clean":true}"#).ends_with("%PDF 2 clean"));
     assert!(post(r#"{"clean":false,"pictures":{"a":"aGk="}}"#).ends_with("%PDF 2 a=hi"));
     assert!(post(r#"{"clean":"yes"}"#).starts_with("HTTP/1.1 400 "));
+    // What the file is called and who wrote it go along, each a line of plain words.
+    assert!(post(r#"{"title":"Lease","author":"Qanoniah"}"#).ends_with("%PDF 2 title=Lease author=Qanoniah"));
+    assert!(post(r#"{"author":"عميل","title":null}"#).ends_with("%PDF 2 author=عميل"));
+    assert!(post(r#"{"title":7}"#).starts_with("HTTP/1.1 400 "));
+    assert!(post(r#"{"author":"two\nlines"}"#).starts_with("HTTP/1.1 400 "));
+    let long = format!(r#"{{"title":"{}"}}"#, "t".repeat(501));
+    assert!(post(&long).starts_with("HTTP/1.1 400 "));
+    let longest = format!(r#"{{"title":"{}"}}"#, "t".repeat(500));
+    assert!(post(&longest).starts_with("HTTP/1.1 200 "));
     assert!(post(r#"{"pictures":{}}"#).ends_with("%PDF 2"));
     for bad in [
         r#"{"pictures":{"a":"not base64!"}}"#,

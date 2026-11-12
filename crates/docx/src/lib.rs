@@ -26,6 +26,9 @@ pub struct Sources<'a> {
     /// as tracked changes, and the notes as comments. Without it the text is written as it reads
     /// now, and no notes.
     pub review: bool,
+    /// What the document is called and who wrote it, as Word shows them among a file's properties.
+    pub title: Option<&'a str>,
+    pub author: Option<&'a str>,
 }
 
 impl core::fmt::Debug for Sources<'_> {
@@ -119,6 +122,26 @@ fn end(book: &mut Book<'_>, end: &End, tag: &str) -> Part {
     part
 }
 
+/// What the file is called and who wrote it, as the part every reader of such files looks in;
+/// `None` where neither is said.
+fn about(sources: &Sources<'_>) -> Option<String> {
+    let said = |said: Option<&str>| said.map(str::trim).filter(|said| !said.is_empty()).map(part::safe);
+    let (title, author) = (said(sources.title), said(sources.author));
+    (title.is_some() || author.is_some()).then(|| {
+        let mut about = format!(
+            r#"{XML}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/">"#
+        );
+        if let Some(title) = &title {
+            let _ = write!(about, "<dc:title>{title}</dc:title>");
+        }
+        if let Some(author) = &author {
+            let _ = write!(about, "<dc:creator>{author}</dc:creator>");
+        }
+        about.push_str("</cp:coreProperties>");
+        about
+    })
+}
+
 /// The document as a Word file.
 pub fn export(prose: &Prose, sources: &Sources<'_>) -> Vec<u8> {
     let mut book = Book::new(sources);
@@ -191,10 +214,20 @@ pub fn export(prose: &Prose, sources: &Sources<'_>) -> Vec<u8> {
             files.push((format!("word/_rels/{name}.rels"), text(links(part, &[]))));
         }
     }
-    kinds.push_str("</Types>");
-    let root = format!(
-        r#"{XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{RELS}/officeDocument" Target="word/document.xml"/></Relationships>"#
+    let about = about(sources);
+    let mut root = format!(
+        r#"{XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{RELS}/officeDocument" Target="word/document.xml"/>"#
     );
+    if about.is_some() {
+        kinds.push_str(
+            r#"<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>"#,
+        );
+        root.push_str(
+            r#"<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>"#,
+        );
+    }
+    root.push_str("</Relationships>");
+    kinds.push_str("</Types>");
     let mut all = vec![
         ("[Content_Types].xml".to_owned(), text(kinds)),
         ("_rels/.rels".to_owned(), text(root)),
@@ -205,6 +238,9 @@ pub fn export(prose: &Prose, sources: &Sources<'_>) -> Vec<u8> {
     ];
     if noted {
         all.push(("word/comments.xml".to_owned(), text(part::notes(&prose.notes))));
+    }
+    if let Some(about) = about {
+        all.push(("docProps/core.xml".to_owned(), text(about)));
     }
     all.extend(files);
     all.extend(book.media.into_iter().map(|(name, bytes)| (format!("word/{name}"), bytes)));

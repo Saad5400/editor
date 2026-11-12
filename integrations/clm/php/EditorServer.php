@@ -59,17 +59,18 @@ final class EditorServer
     /**
      * The document as a PDF file. `$pictures` are the files the application keeps for it, by the
      * address the document names each with; `$clean` leaves the colours of fields out: the file to
-     * sign and keep.
+     * sign and keep. `$title` and `$author` are what a reader of the file shows it is called and who
+     * wrote it; without a title the PDF is called what its first title says.
      */
-    public function pdf(string $document, array $pictures = [], bool $clean = false, ?int $version = null): string
+    public function pdf(string $document, array $pictures = [], bool $clean = false, ?int $version = null, ?string $title = null, ?string $author = null): string
     {
-        return $this->file('pdf', $document, $pictures, $clean, $version);
+        return $this->file('pdf', $document, $pictures, $clean, $version, $title, $author);
     }
 
     /** The document as a Word file; asked for as the PDF is. */
-    public function word(string $document, array $pictures = [], bool $clean = false, ?int $version = null): string
+    public function word(string $document, array $pictures = [], bool $clean = false, ?int $version = null, ?string $title = null, ?string $author = null): string
     {
-        return $this->file('docx', $document, $pictures, $clean, $version);
+        return $this->file('docx', $document, $pictures, $clean, $version, $title, $author);
     }
 
     /** A new document made out of another: a contract out of a template. */
@@ -110,12 +111,13 @@ final class EditorServer
         $this->json('POST', "/v1/docs/{$document}/restore", 'owner', $document, ['seq' => $version]);
     }
 
-    private function file(string $kind, string $document, array $pictures, bool $clean, ?int $version): string
+    private function file(string $kind, string $document, array $pictures, bool $clean, ?int $version, ?string $title, ?string $author): string
     {
         $path = "/v1/docs/{$document}/{$kind}".($version === null ? '' : "?version={$version}");
-        $sent = $pictures === [] && ! $clean
+        $about = array_filter(['title' => $title, 'author' => $author], fn (?string $said) => $said !== null && $said !== '');
+        $sent = $pictures === [] && ! $clean && $about === []
             ? null
-            : ['pictures' => (object) array_map('base64_encode', $pictures), 'clean' => $clean];
+            : ['pictures' => (object) array_map('base64_encode', $pictures), 'clean' => $clean] + $about;
 
         return $this->send($sent === null ? 'GET' : 'POST', $path, 'reader', $document, $sent);
     }

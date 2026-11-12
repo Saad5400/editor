@@ -104,7 +104,8 @@ fn picture(src: &str) -> Option<Vec<u8>> {
 
 /// The parts of the file as text, by name.
 fn parts_with(prose: &Prose, plain: &[Color], family: Option<&str>) -> BTreeMap<String, String> {
-    let file = export(prose, &Sources { image: &picture, plain, family, review: true });
+    let file =
+        export(prose, &Sources { image: &picture, plain, family, review: true, title: None, author: None });
     unpack(&file)
         .into_iter()
         .map(|(name, bytes)| (name, String::from_utf8_lossy(&bytes).into_owned()))
@@ -131,9 +132,42 @@ fn times(whole: &str, piece: &str) -> usize {
 }
 
 #[test]
+fn a_word_file_says_what_it_is_called_and_who_wrote_it() {
+    let prose = prose(vec![Piece::Text(plain("Hello."))]);
+    let about = |title: Option<&str>, author: Option<&str>| {
+        let sources = Sources { image: &picture, plain: &[], family: None, review: true, title, author };
+        let named = |(name, bytes): (String, Vec<u8>)| (name, String::from_utf8_lossy(&bytes).into_owned());
+        unpack(&export(&prose, &sources)).into_iter().map(named).collect::<BTreeMap<String, String>>()
+    };
+    // Said, they are in the part readers of such files look in, which the file's first parts name.
+    let both = about(Some("Lease & <more>"), Some("شركة"));
+    let core = &both["docProps/core.xml"];
+    assert!(core.contains("<dc:title>Lease &amp; &lt;more&gt;</dc:title>"), "{core}");
+    assert!(core.contains("<dc:creator>شركة</dc:creator>"), "{core}");
+    assert!(both["[Content_Types].xml"].contains(r#"PartName="/docProps/core.xml""#));
+    assert!(both["_rels/.rels"].contains(r#"Target="docProps/core.xml""#));
+    assert!(both["_rels/.rels"].contains(r#"Target="word/document.xml""#));
+    // One of the two is written without the other.
+    let titled = about(Some("Lease"), None);
+    assert!(titled["docProps/core.xml"].contains("<dc:title>Lease</dc:title>"));
+    assert!(!titled["docProps/core.xml"].contains("dc:creator"));
+    let written = about(None, Some("Ali"));
+    assert!(!written["docProps/core.xml"].contains("dc:title"));
+    // Neither, or only blanks: no such part, and nothing names one.
+    for nothing in [about(None, None), about(Some("  "), Some(""))] {
+        assert!(!nothing.contains_key("docProps/core.xml"));
+        assert!(!nothing["[Content_Types].xml"].contains("docProps"));
+        assert!(!nothing["_rels/.rels"].contains("docProps"));
+    }
+}
+
+#[test]
 fn a_word_file_is_a_zip_file_of_its_parts() {
     let prose = prose(vec![Piece::Text(plain("Hello."))]);
-    let file = export(&prose, &Sources { image: &picture, plain: &[], family: None, review: true });
+    let file = export(
+        &prose,
+        &Sources { image: &picture, plain: &[], family: None, review: true, title: None, author: None },
+    );
     let names: Vec<String> = unpack(&file).into_iter().map(|(name, _)| name).collect();
     assert_eq!(
         names,
@@ -147,7 +181,13 @@ fn a_word_file_is_a_zip_file_of_its_parts() {
         ]
     );
     // The same document is the same file, byte for byte: nothing of the day it was made is in it.
-    assert_eq!(export(&prose, &Sources { image: &picture, plain: &[], family: None, review: true }), file);
+    assert_eq!(
+        export(
+            &prose,
+            &Sources { image: &picture, plain: &[], family: None, review: true, title: None, author: None }
+        ),
+        file
+    );
     let parts = parts(&prose);
     let kinds = &parts["[Content_Types].xml"];
     for part in ["/word/document.xml", "/word/styles.xml", "/word/settings.xml"] {
@@ -160,7 +200,10 @@ fn a_word_file_is_a_zip_file_of_its_parts() {
     assert_eq!(times(links, "<Relationship "), 2);
     // Long text is squeezed: the file is far smaller than what it holds.
     let long = prose_of_many();
-    let packed = export(&long, &Sources { image: &picture, plain: &[], family: None, review: true });
+    let packed = export(
+        &long,
+        &Sources { image: &picture, plain: &[], family: None, review: true, title: None, author: None },
+    );
     let whole: usize = unpack(&packed).iter().map(|(_, bytes)| bytes.len()).sum();
     assert!(packed.len() * 4 < whole, "{} {whole}", packed.len());
     // A font for text that names none is said once, for the whole document, if one is given.
@@ -680,7 +723,10 @@ fn pictures_are_carried_in_the_file() {
         Piece::Text(with_objects(object(Shown::Picture(Arc::from("/new.webp")), None), 1)),
         Piece::Text(with_objects(object(Shown::Picture(Arc::from("/nowhere.png")), None), 1)),
     ]);
-    let file = export(&prose, &Sources { image: &picture, plain: &[], family: None, review: true });
+    let file = export(
+        &prose,
+        &Sources { image: &picture, plain: &[], family: None, review: true, title: None, author: None },
+    );
     let files = unpack(&file);
     let media: Vec<&str> =
         files.iter().map(|(name, _)| name.as_str()).filter(|name| name.starts_with("word/media/")).collect();
@@ -822,11 +868,17 @@ fn what_is_under_review_is_written_as_word_shows_it() {
     );
     // To look at the file in a word processor: `ED_DOCX_OUT=/tmp/review.docx cargo test -p ed-docx`.
     if let Ok(path) = std::env::var("ED_DOCX_OUT") {
-        let whole = export(&prose, &Sources { image: &picture, plain: &[], family: None, review: true });
+        let whole = export(
+            &prose,
+            &Sources { image: &picture, plain: &[], family: None, review: true, title: None, author: None },
+        );
         std::fs::write(path, whole).unwrap();
     }
     // Not under review — the file to sign — the text reads as it reads now, without notes.
-    let file = export(&prose, &Sources { image: &picture, plain: &[], family: None, review: false });
+    let file = export(
+        &prose,
+        &Sources { image: &picture, plain: &[], family: None, review: false, title: None, author: None },
+    );
     let files = unpack(&file);
     assert!(!files.iter().any(|(name, _)| name == "word/comments.xml"));
     let document =

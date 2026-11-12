@@ -99,8 +99,14 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
         if wanted.kind == FileKind::Word {
             let plain: &[ed_api::display::Color] = if wanted.clean { &marks } else { &[] };
             // The file to sign and keep reads as the text reads now; any other shows what is under review.
-            let sources =
-                ed_docx::Sources { image: &picture, plain, family: family.as_deref(), review: !wanted.clean };
+            let sources = ed_docx::Sources {
+                image: &picture,
+                plain,
+                family: family.as_deref(),
+                review: !wanted.clean,
+                title: wanted.title.as_deref(),
+                author: wanted.author.as_deref(),
+            };
             return Ok(ed_docx::export(&registry.prose(doc, a4()), &sources));
         }
         let mut pages = Paginator::new(Arc::clone(registry.layouts()), Policy::default(), a4());
@@ -129,8 +135,9 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
             address: address.to_string(),
         };
         let marks = ed_pdf::Marks {
-            // The file is called what the document's first title says.
-            title: found.titles.first().map(|(_, text, ..)| text.clone()),
+            // The file is called what the application says, or what the document's first title says.
+            title: wanted.title.clone().or_else(|| found.titles.first().map(|(_, text, ..)| text.clone())),
+            author: wanted.author.clone(),
             links: found.links.into_iter().map(link).collect(),
             titles: found
                 .titles

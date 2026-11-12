@@ -199,6 +199,8 @@ impl Writer<'_> {
 pub struct Marks {
     /// What the document is called, as its reader's window and a search of files show it.
     pub title: Option<String>,
+    /// Who wrote it.
+    pub author: Option<String>,
     pub links: Vec<Link>,
     /// In reading order.
     pub titles: Vec<Title>,
@@ -265,8 +267,17 @@ pub fn export_with(
         }
         page.finish();
     }
-    if let Some(title) = marks.title.as_ref().filter(|title| !title.trim().is_empty()) {
-        document.set_metadata(krilla::metadata::Metadata::new().title(title.clone()));
+    let said = |said: &Option<String>| said.clone().filter(|said| !said.trim().is_empty());
+    let (title, author) = (said(&marks.title), said(&marks.author));
+    if title.is_some() || author.is_some() {
+        let mut about = krilla::metadata::Metadata::new();
+        if let Some(title) = title {
+            about = about.title(title);
+        }
+        if let Some(author) = author {
+            about = about.authors(vec![author]);
+        }
+        document.set_metadata(about);
     }
     let shown: Vec<Title> = marks.titles.iter().filter(|title| title.page < pages.len()).cloned().collect();
     if !shown.is_empty() {
