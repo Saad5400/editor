@@ -1,0 +1,104 @@
+# Editor
+
+A document editor for contracts, written in Rust: pages laid out by the engine itself and drawn on
+canvases in the browser, several people writing one document at a time, Arabic and Latin text in
+either direction, and a server that keeps the documents and hands them out as PDF and Word files.
+It is being built to replace the Tiptap editor in CLM.
+
+The core names no kind of node. Every feature — paragraphs, titles, lists, tables, pictures,
+fields, clauses, suggestions, comments — is a plugin crate compiled in.
+
+> **Where it stands.** The engine, the plugins, the browser shell and the server work and are
+> covered by tests. The editor is not finished and nothing in CLM uses it yet.
+> [`docs/remaining.md`](docs/remaining.md) is the list of what is not built;
+> [`docs/status.md`](docs/status.md) says what is built and which test proves it.
+> The Word file has been opened with LibreOffice only, never with Word itself, and touch has been
+> tried in a browser's emulation only, never on a telephone.
+
+## Try it
+
+You need Rust (the version in `rust-toolchain.toml` installs itself with `rustup`), the
+`wasm32-unknown-unknown` target, and `wasm-bindgen` 0.2.130 (`cargo install wasm-bindgen-cli --version 0.2.130`).
+
+```bash
+cargo xtask web                 # builds the editor for the browser into shell/pkg
+python3 -m http.server 8000     # from the repository's root
+```
+
+Open <http://localhost:8000/shell/index.html>: a page with a toolbar, and a document of its own.
+`shell/plain.html` is the editor alone, as an application would embed it.
+
+To share a document between browser windows, run the server and point the page at it:
+
+```bash
+mkdir -p /tmp/documents
+cargo run -p ed-clm-server -- 127.0.0.1:8090 /tmp/documents --open 127.0.0.1:8091 fixtures/fonts
+```
+
+then open <http://localhost:8000/shell/index.html?server=ws://127.0.0.1:8090&doc=trial> in two
+windows. `--open` lets everyone in without a pass: for trying it only. The second address is where
+an application asks and writes over HTTP, for example the document as a file:
+
+```bash
+curl -o trial.pdf http://127.0.0.1:8091/v1/docs/trial/pdf
+curl -o trial.docx http://127.0.0.1:8091/v1/docs/trial/docx
+```
+
+## What is in it
+
+- **Writing**: text with looks (bold, italic, underline, colour, highlight, font, size, links),
+  titles, lists of six kinds, tables with merged cells, pictures, rules, page breaks, undo and redo,
+  copy and paste, text composed by an input method, typing shortcuts (`1.`, `-`, `#` and a space).
+- **Pages**: real pages with margins, heads and feet written in where they stand, page numbers,
+  keep-with-next, widows and orphans, a sheet of any size, right-to-left sheets.
+- **Contracts**: fields (text, dates, signatures, choices) that parties fill, clauses with numbers,
+  seats that say who may do what (`owner`, `editor`, `suggester`, `reader`, `party:<name>`).
+- **Together**: one room per document on the server, everyone's carets by name, reconnecting by
+  itself, suggestions shown and accepted or rejected, comments with answers, saved versions and
+  what differs from one shown on the pages.
+- **Files**: PDF with text that can be searched, links and an outline; Word (`.docx`); the old
+  editor's stored JSON read in.
+- **Touch**: tap, hold to pick a word, handles to pick more, pinch to zoom.
+
+## The documentation
+
+| If you want to | Read |
+| --- | --- |
+| put the editor on a page of your application and talk to its server | [`docs/usage.md`](docs/usage.md), then [`docs/hosting.md`](docs/hosting.md) |
+| know every command and question | [`docs/commands.md`](docs/commands.md) |
+| add a feature, or build an editor for something other than contracts | [`docs/plugins.md`](docs/plugins.md) |
+| work on the engine itself: build, test, the rules of the repository | [`docs/development.md`](docs/development.md) |
+| know why something is the way it is | [`docs/adr/`](docs/adr/), one decision a file |
+| know what is missing | [`docs/remaining.md`](docs/remaining.md) |
+
+`AGENTS.md` is the short form of the repository's rules, written for coding agents.
+
+## The parts
+
+```
+crates/     the engine: model, layout, text, the plugin API, sync, PDF and Word writers
+plugins/    one crate a feature; each depends on the plugin API only
+products/   clm: the one place the set of plugins is named, with its server, its
+            browser build and the import of the old editor's documents
+bindings/   the engine as the browser holds it (wasm) and as the server holds it (rooms)
+shell/      the browser side, plain JavaScript modules: no framework, no build step
+tools/      the repository's own tasks (cargo xtask …) and the checks that run from outside
+docs/       decisions, status, guides
+```
+
+## Checks
+
+```bash
+cargo xtask ci          # format, lints, every test, the wasm build, the dependency rules
+cargo xtask web-test    # the editor driven in a real Chromium
+cargo xtask sync-test   # the server and two browser pages writing one document
+cargo xtask pdf-test    # the PDF read back with qpdf and poppler
+cargo xtask docx-test   # the Word file read back, and opened with LibreOffice
+```
+
+`docs/development.md` says what each needs.
+
+## Licence
+
+Not licensed for use outside its owner's projects (`license = "UNLICENSED"` in `Cargo.toml`).
+The fonts in `fixtures/fonts` are under their own open licences.

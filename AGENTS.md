@@ -3,6 +3,10 @@
 A document editor engine in Rust: a small core that names no node type, with every feature as a
 compiled-in plugin crate. It will replace the Tiptap editor in CLM.
 
+For people: `README.md`, then `docs/usage.md` (an application's developer), `docs/plugins.md` (adding a
+feature), `docs/development.md` (working on the engine). Keep them true when what they describe changes;
+`docs/commands.md` is written by `cargo run -q -p ed-product-clm --example commands`.
+
 ## Where the decisions are
 
 - `docs/adr/` — one file per architecture decision. Read `0001` first; `0002` is the plugin layer, `0005` the

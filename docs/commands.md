@@ -1,0 +1,22 @@
+# Commands and questions
+
+Every command (`view.run(name, args)`, or `POST /v1/docs/<doc>/run`) and every question
+(`view.ask(name, args)`, or `POST …/ask`) of the contract editor, by the plugin that brings
+it. What each takes is written above its name's constant in `plugins/<plugin>/src/lib.rs`.
+This page is written by `cargo run -q -p ed-product-clm --example commands`.
+
+| Plugin | Commands | Questions |
+| --- | --- | --- |
+| `clause` | `insert-clause`, `remove-clause`, `set-clause`, `unwrap-clause` |  |
+| `comment` | `add-comment`, `edit-comment`, `remove-comment`, `reply-comment` | `comments` |
+| `document` | `add-page-foot`, `add-page-head`, `remove-page-foot`, `remove-page-head`, `set-footer`, `set-header`, `set-page` |  |
+| `editing` | `back-tab`, `delete-backward`, `delete-forward`, `insert-line-break`, `insert-text`, `split-block`, `tab` |  |
+| `field` | `insert-field`, `remove-field`, `set-field` | `fields` |
+| `heading` | `set-heading` |  |
+| `image` | `insert-image`, `set-image-size` | `images` |
+| `list` | `indent-list`, `outdent-list`, `set-list-start`, `toggle-list` |  |
+| `marks` | `set-color`, `set-font`, `set-highlight`, `set-link`, `set-size`, `toggle-bold`, `toggle-italic`, `toggle-strike`, `toggle-underline` |  |
+| `paragraph` | `add-block`, `remove-block`, `set-align`, `set-direction`, `set-indent`, `set-keep`, `set-line-height`, `set-ref`, `set-spacing`, `write-block` | `blocks` |
+| `rule` | `insert-rule` |  |
+| `suggest` | `accept-suggestion`, `reject-suggestion` | `suggestions` |
+| `table` | `add-column`, `add-row`, `delete-column`, `delete-row`, `delete-table`, `insert-table`, `merge-cells`, `set-cell-align`, `set-cell-fill`, `set-column-width`, `set-row-height`, `set-table-lines`, `split-cell` | `cells` |

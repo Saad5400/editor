@@ -1,0 +1,136 @@
+# Using the editor
+
+For someone who puts the editor on a page and makes a toolbar, panels and saving around it. The
+server's flags, the passes and the HTTP calls are in [`hosting.md`](hosting.md); this page is the
+browser side and the way to think about it.
+
+## How it is put together
+
+- The **engine** is one WebAssembly file (`shell/pkg`, made by `cargo xtask web`). It holds the
+  document, lays it out on pages, and decides everything: what a key does, where the caret stands,
+  what a page draws.
+- The **shell** (`shell/*.js`) is plain JavaScript modules with no dependencies. It draws the pages
+  the engine describes on canvases, hands it keys, clicks and touches, and talks to the server.
+- Your **application** draws everything around the pages: toolbar, side panels, dialogs. It tells
+  the editor what to do with *commands* and learns about the document with *questions*.
+
+There is no HTML document under the pages: the text is not in the DOM. Anything you want to know
+about the document, you ask the engine.
+
+## The editor on a page
+
+```html
+<div id="host" style="height: 100vh"></div>
+<script type="module">
+    import { mount } from './shell/mount.js';
+
+    const { view, link, seat } = await mount(document.getElementById('host'), {
+        // The fonts pages are set in. The first families are also where letters are looked for
+        // that a text's own family does not have.
+        fonts: [
+            { family: 'amiri', url: '/fonts/Amiri-Regular.ttf' },
+            { family: 'amiri', url: '/fonts/Amiri-Bold.ttf', bold: true },
+        ],
+        // For a document the server keeps; leave these out for a document of the page alone.
+        server: 'wss://editor.example.com',
+        doc: 'contract-7',
+        pass: () => fetch('/editor-pass/contract-7').then((answer) => answer.text()),
+        who: 'Ann',                          // the name this user's suggestions are made under
+        names: (who) => displayNameOf(who),  // the name shown over another user's caret
+    });
+</script>
+```
+
+`host` must be an element that has a height and may scroll. `view` is the editor, `link` the
+connection to the server (nothing for a document of the page alone), `seat` what the server lets
+this user do.
+
+The same fonts must be on the server (its fonts directory), or the PDF it makes breaks its lines
+elsewhere than the screen does.
+
+## Commands: telling the editor what to do
+
+```js
+view.run('toggle-bold');
+view.run('set-heading', { level: 2 });
+view.run('toggle-list', { kind: 'decimal' });
+view.run('insert-table', { rows: 3, cols: 2 });
+view.run('set-align', { value: 'center' });
+view.run('set-link', { value: 'https://example.com' });
+view.run('insert-field', { id: 'buyer', name: 'Buyer', type: 'text', width: 150 * 64, height: 18 * 64 });
+view.run('set-field', { id: 'buyer', value: 'Acme Ltd' });
+```
+
+- A command acts on the caret or on what is picked, unless it names its target (`id`, `ref`).
+- Arguments are words, whole numbers, `true`/`false`, or `null` to take a setting away. Lengths
+  are whole numbers of 1/64 point: 12 points is `12 * 64`. Colours are `0xRRGGBBAA`.
+- `view.run` answers what happened; a command that has nothing to do here does nothing, and one
+  that is refused (a bad argument, a seat that may not) leaves the document as it was.
+- Every command is one step for undo (`view.undo()`, `view.redo()`).
+
+All of them, by plugin: [`commands.md`](commands.md). What each takes is written above its
+name's constant in the plugin's source, for example `SET_FIELD` in `plugins/field/src/lib.rs`.
+
+## Questions: learning about the document
+
+```js
+view.ask('fields');                      // every field, with where its box stands
+view.ask('fields', { waiting: true });   // those the document waits for before it is signed
+view.ask('suggestions');                 // open suggestions: who, what they wrote, what they would take out
+view.ask('comments');
+view.ask('blocks', { ref: 'opening' });  // a block your application knows by a name
+```
+
+An answer is an array of records. Where a record is about a place in the text it carries `page`,
+`x`, `y`, `width`, `height` (1/64 point from the sheet's top left corner), so a panel beside the
+pages can line up with what it is about.
+
+## A toolbar
+
+`view.look()` says what the caret's place or the picked text has: `{ canUndo, canRedo, props,
+mixed, attrs }`. `props` are looks of text (`bold`, `italic`, `size`, `color`, `link`, …), `attrs`
+settings of the block (`align`, `dir`, `list`, `level`, …), `mixed` the looks that only part of
+what is picked has. `view.onChange(listener)` calls you whenever anything changed; light your
+buttons there. `shell/index.html` is a complete small toolbar to copy from.
+
+## Working with others
+
+- **Carets**: everyone sees where the others write, under the names `names` gives.
+  `view.people()` lists who is here; `view.onPeople = (people) => …` tells you when that changes.
+- **Suggestions**: `view.suggest(true, who)` — from then on what this user writes is a suggestion:
+  in the text in green, what it would take out in red, waiting for
+  `view.run('accept-suggestion', { id })` or `'reject-suggestion'`. In the seat `suggester` this is
+  on from the start.
+- **Comments**: `view.run('add-comment', { text, who })` about what is picked; `reply-comment`,
+  `edit-comment`, `remove-comment` with `{ id }`.
+- **Versions**: `link.saveVersion(name)`, `link.versions()`, `link.version(seq)`;
+  `view.compare(snapshot)` shows what differs on the pages, `view.restoreTo(snapshot)` goes back.
+- **The connection**: `link.onState = (state) => …` with `live`, `away`, `refused`. A page whose
+  connection was cut comes back by itself with what it wrote meanwhile.
+
+## What your application keeps
+
+The server keeps the documents. Your application keeps who may open which document (it signs the
+passes), and anything it wants to say *about* a document without it being part of it: for that,
+give blocks names (`set-ref`), ask where they stand (`ask('blocks')`), and lay your own colours
+over text (`view.mark(group, [{ ref, from, to, color }])`).
+
+## Looks and size
+
+- `view.setZoom(1.25)`; the wheel with Ctrl/⌘ and a pinch do the same.
+- `cover` and `backdrop` options: a picture before the first page and one behind every page.
+- The pages' surroundings are CSS classes of the shell (`.ed-host`, `.ed-page`): restyle them in
+  your own stylesheet. What is *on* a page is the document's and the fonts'.
+
+## Files
+
+Ask the server from your application's own side: `GET /v1/docs/<doc>/pdf` and `…/docx`
+([`hosting.md`](hosting.md), section 4). Pictures your application keeps (signatures, uploads) are
+sent along with the request; `"clean": true` leaves the colours that mark fields out — the file to
+sign and keep.
+
+## What is not there
+
+[`remaining.md`](remaining.md). The ones an application meets first: no upload of pictures from
+the editor (your application uploads and then runs `insert-image` with the address), no menu on
+touch for copy and paste, and the Word file's lists are numbers written out, not Word's own.
