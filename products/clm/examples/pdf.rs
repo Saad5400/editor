@@ -103,6 +103,18 @@ fn main() {
     run(editing::SPLIT_BLOCK, none());
     run(editing::SPLIT_BLOCK, none());
     run(paragraph::SET_DIRECTION, Args::new().with("value", word("ltr")));
+    // A list of numbers with letters under its second item: lists a Word file counts itself.
+    let kind = |kind: &str| Args::new().with("kind", word(kind));
+    run(list::TOGGLE_LIST, kind(list::DECIMAL));
+    run(editing::INSERT_TEXT, typed("counted one"));
+    run(editing::SPLIT_BLOCK, none());
+    run(editing::INSERT_TEXT, typed("counted two"));
+    run(editing::SPLIT_BLOCK, none());
+    run(list::INDENT_LIST, none());
+    run(list::TOGGLE_LIST, kind(list::ALPHA));
+    run(editing::INSERT_TEXT, typed("lettered"));
+    run(editing::SPLIT_BLOCK, none());
+    run(list::TOGGLE_LIST, kind(list::ALPHA));
     // A link, blue and underlined, then a word in a colour of its own.
     run(marks::SET_LINK, Args::new().with("value", word("https://example.com/terms")));
     run(editing::INSERT_TEXT, typed("Signed in Riyadh"));

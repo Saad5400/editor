@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use ed_base::Au;
 use ed_display::Color;
 use ed_inline::{
-    Align, Change, Grid, GridCell, GridLines, Leading, Object, Passage, Piece, Shown, Stand, Stretch,
-    TextStyle, strong,
+    Align, Change, Counted, Grid, GridCell, GridLines, Leading, Listed, Object, Passage, Piece, Shown, Stand,
+    Stretch, TextStyle, strong,
 };
 
 use crate::Sources;
@@ -305,6 +305,70 @@ pub(crate) struct Book<'a> {
     shapes: u32,
     /// How many changes were marked: each has a number of its own.
     changes: u32,
+    /// The lists written so far: what each counts with, and where it starts counting if not at one —
+    /// a depth and the number. A list in Word's sense: its items count on from one another.
+    pub(crate) lists: Vec<(Counted, Option<(u8, u64)>)>,
+    /// The number the next item of the list being written has at each depth, if it counts on.
+    next: [u64; 9],
+}
+
+/// How Word names what a list counts with; nothing for a kind written as its label.
+fn format_of(counted: Counted) -> Option<&'static str> {
+    match counted {
+        Counted::Dots => Some("bullet"),
+        Counted::Numbers => Some("decimal"),
+        Counted::Letters => Some("lowerLetter"),
+        Counted::Roman => Some("lowerRoman"),
+        Counted::Abjad => Some("arabicAbjad"),
+        Counted::Indic => Some("hindiNumbers"),
+        // The numbers of every level in one label need the levels above: they stay written out.
+        Counted::Levels => None,
+    }
+}
+
+/// The part that says how lists count: one shape for each kind that is used, of nine depths, and
+/// each list as that shape, started where it starts.
+pub(crate) fn numbering(lists: &[(Counted, Option<(u8, u64)>)]) -> String {
+    let mut kinds: Vec<Counted> = Vec::new();
+    for (counted, _) in lists {
+        if !kinds.contains(counted) {
+            kinds.push(*counted);
+        }
+    }
+    let mut out = String::new();
+    for (shape, counted) in kinds.iter().enumerate() {
+        let _ = write!(
+            out,
+            r#"<w:abstractNum w:abstractNumId="{shape}"><w:multiLevelType w:val="hybridMultilevel"/>"#
+        );
+        let format = format_of(*counted).unwrap_or("decimal");
+        for depth in 0..9_u8 {
+            // A dot at every other depth, a dash between; a number with a point after it.
+            let text = match (counted, depth % 2) {
+                (Counted::Dots, 0) => "•".to_owned(),
+                (Counted::Dots, _) => "–".to_owned(),
+                _ => format!("%{}.", depth.saturating_add(1)),
+            };
+            let _ = write!(
+                out,
+                r#"<w:lvl w:ilvl="{depth}"><w:start w:val="1"/><w:numFmt w:val="{format}"/><w:lvlText w:val="{text}"/><w:lvlJc w:val="left"/></w:lvl>"#
+            );
+        }
+        out.push_str("</w:abstractNum>");
+    }
+    for (at, (counted, start)) in lists.iter().enumerate() {
+        let shape = kinds.iter().position(|kind| kind == counted).unwrap_or(0);
+        let _ =
+            write!(out, r#"<w:num w:numId="{}"><w:abstractNumId w:val="{shape}"/>"#, at.saturating_add(1));
+        if let Some((depth, number)) = start {
+            let _ = write!(
+                out,
+                r#"<w:lvlOverride w:ilvl="{depth}"><w:startOverride w:val="{number}"/></w:lvlOverride>"#
+            );
+        }
+        out.push_str("</w:num>");
+    }
+    out
 }
 
 /// What kind of picture a file is, by how it starts, as the ending of its name.
@@ -329,7 +393,41 @@ const PICTURE: &str = "http://schemas.openxmlformats.org/drawingml/2006/picture"
 
 impl<'a> Book<'a> {
     pub(crate) fn new(sources: &'a Sources<'a>) -> Self {
-        Self { sources, media: Vec::new(), known: BTreeMap::new(), shapes: 0, changes: 0 }
+        Self {
+            sources,
+            media: Vec::new(),
+            known: BTreeMap::new(),
+            shapes: 0,
+            changes: 0,
+            lists: Vec::new(),
+            next: [1; 9],
+        }
+    }
+
+    /// The list of Word's an item belongs to, by its number among the file's lists: the one being
+    /// written if the item counts on from it, a new one otherwise. Nothing for an item of a kind
+    /// Word is not asked to count.
+    fn listed(&mut self, item: Listed) -> Option<usize> {
+        format_of(item.counted)?;
+        let depth = usize::from(item.depth.min(8));
+        let dots = item.counted == Counted::Dots;
+        let expected = self.next.get(depth).copied().unwrap_or(1);
+        let goes_on = self.lists.last().is_some_and(|(counted, _)| *counted == item.counted)
+            && (dots || item.number == expected);
+        if !goes_on {
+            let start = (!dots && item.number != 1).then_some((item.depth.min(8), item.number));
+            self.lists.push((item.counted, start));
+            self.next = [1; 9];
+        }
+        // The next at this depth is one more; an item ends the counting of the depths under it.
+        for (at, next) in self.next.iter_mut().enumerate() {
+            match at.cmp(&depth) {
+                core::cmp::Ordering::Equal => *next = item.number.saturating_add(1),
+                core::cmp::Ordering::Greater => *next = 1,
+                core::cmp::Ordering::Less => {}
+            }
+        }
+        Some(self.lists.len())
     }
 
     /// A colour to lay behind text, unless it is one left out or cannot be seen.
@@ -373,6 +471,11 @@ impl<'a> Book<'a> {
 
     fn passage(&mut self, part: &mut Part, passage: &Passage) {
         let block = &passage.block;
+        // An item of a list is one of Word's own, which counts it; a title's number stays written.
+        let listed = passage.list.filter(|_| passage.title.is_none()).and_then(|item| {
+            let list = self.listed(item)?;
+            Some((item.depth.min(8), list))
+        });
         let out = &mut part.xml;
         out.push_str("<w:p><w:pPr>");
         // A title is one of Word's own titles of its level: its outline and its navigation list it.
@@ -388,6 +491,9 @@ impl<'a> Book<'a> {
         if block.rules.keep.break_before {
             out.push_str("<w:pageBreakBefore/>");
         }
+        if let Some((depth, list)) = listed {
+            let _ = write!(out, r#"<w:numPr><w:ilvl w:val="{depth}"/><w:numId w:val="{list}"/></w:numPr>"#);
+        }
         if let Some(color) = block.ruled {
             let _ = write!(
                 out,
@@ -400,7 +506,7 @@ impl<'a> Book<'a> {
         let rest = twips(block.indent_start.plus(block.hanging));
         // A label stands in the room before the first line, as much of it as a label takes, and the
         // text of that line starts after it at a tab's stop.
-        let labelled = passage.label.is_some();
+        let labelled = passage.label.is_some() || listed.is_some();
         let lead = if labelled { first.saturating_sub(first.clamp(0, 720)) } else { first };
         let (left, shift) = (rest, lead.saturating_sub(rest));
         if labelled && first != rest {
@@ -446,13 +552,13 @@ impl<'a> Book<'a> {
         };
         let _ =
             write!(out, r#"<w:jc w:val="{align}"/>{}</w:pPr>"#, look_of(&passage.look, passage.rtl, None));
-        self.words(part, passage);
+        self.words(part, passage, listed.is_none());
         part.xml.push_str("</w:p>");
     }
 
     /// What a block of text holds: its label, then its stretches with the notes' marks between them.
-    fn words(&mut self, part: &mut Part, passage: &Passage) {
-        if let Some(label) = &passage.label {
+    fn words(&mut self, part: &mut Part, passage: &Passage, labelled: bool) {
+        if let Some(label) = passage.label.as_ref().filter(|_| labelled) {
             part.alone(label, passage.rtl, &passage.look, None);
             part.xml.push_str("<w:r><w:tab/></w:r>");
         }

@@ -132,6 +132,19 @@ function pictured(element) {
     return { src, width: side('width'), height: side('height'), alt };
 }
 
+/** The kind of list a list's element makes: what it says under `data-list`, or what it counts with. */
+function listKind(element, name) {
+    const said = element.getAttribute('data-list');
+    if (['bullet', 'decimal', 'alpha', 'roman', 'abjad', 'legal', 'arabic-indic'].includes(said)) {
+        return said;
+    }
+    if (name === 'UL') {
+        return 'bullet';
+    }
+    const shape = (element.getAttribute('type') || element.style.listStyleType || '').toLowerCase();
+    return { a: 'alpha', 'lower-alpha': 'alpha', 'upper-alpha': 'alpha', 'lower-latin': 'alpha', 'upper-latin': 'alpha', i: 'roman', 'lower-roman': 'roman', 'upper-roman': 'roman', 'arabic-indic': 'arabic-indic' }[shape] ?? 'decimal';
+}
+
 class Reader {
     constructor(tables) {
         this.blocks = [];
@@ -225,8 +238,9 @@ class Reader {
                 if (name in TITLES) {
                     inside = { ...inside, level: TITLES[name], list: null };
                 } else if (name === 'UL' || name === 'OL') {
-                    const depth = place.list ? Math.min(place.depth + 1, MOST.depth) : 0;
-                    inside = { ...inside, lists: name === 'OL' ? 'decimal' : 'bullet', depth, list: null };
+                    // A list in a list — inside one of its items or between them — is a level deeper.
+                    const depth = place.lists ? Math.min(place.depth + 1, MOST.depth) : 0;
+                    inside = { ...inside, lists: listKind(child, name), depth, list: null };
                 } else if (name === 'LI') {
                     inside = { ...inside, list: place.lists ?? 'bullet' };
                 }

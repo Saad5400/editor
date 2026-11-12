@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use ed_base::Au;
 use ed_inline::{
-    Base, BlockStyle, Change, End, Grid, Note, NoteMark, Passage, Piece, Prose, Stretch, TextStyle,
+    Base, BlockStyle, Change, End, Grid, Listed, Note, NoteMark, Passage, Piece, Prose, Stretch, TextStyle,
 };
 use ed_layout::{Geometry, Labels, Model};
 use ed_model::{Body, Document, KindId, Node};
@@ -21,6 +21,10 @@ pub type GridFn =
 /// Says what stretches of a document's text a plugin wants a colour laid behind, on everyone's pages:
 /// each from one place to another, in a colour. No part of the document.
 pub type OverFn = dyn Fn(&Document) -> Vec<Laid> + Send + Sync;
+
+/// Says which of the children of one node are items of a list, and how each counts: handed the
+/// shown children in order, as a labeller is, it answers with one for each or none.
+pub type ListsFn = dyn Fn(&[Arc<Node>]) -> Vec<Option<ed_inline::Listed>> + Send + Sync;
 
 /// Says what is picked between two blocks of text where that is not everything from the one to the
 /// other in reading order: handed the blocks the two ends of what is picked stand in, the first in
@@ -97,6 +101,7 @@ pub(crate) struct Said {
     pub(crate) links: Vec<Arc<LinkFn>>,
     pub(crate) ends: Vec<Arc<EndsFn>>,
     pub(crate) picks: Vec<Arc<PicksFn>>,
+    pub(crate) lists: Vec<Arc<ListsFn>>,
 }
 
 /// Whether text starts at the right, read from its first character that has a direction.
@@ -143,6 +148,7 @@ fn cut(mut passage: Passage, from: u64, to: u64) -> Passage {
     passage.marks = Vec::new();
     if from > 0 {
         passage.label = None;
+        passage.list = None;
     }
     passage
 }
@@ -266,30 +272,43 @@ impl Walk<'_> {
         };
         let label = self.labels.get(&node.id()).cloned();
         let title = self.registry.said().titles.iter().find_map(|title| title(node));
-        Passage { block, rtl, room, look: start, label, title, marks, text: found }
+        Passage { block, rtl, room, look: start, label, list: None, title, marks, text: found }
     }
 
     fn children(&self, node: &Node, room: Au) -> Vec<Piece> {
         let mut found = Vec::new();
         if let Body::Blocks(children) = node.body() {
-            for child in children {
-                self.node(child.node(), room, &mut found);
+            let layouts = self.registry.layouts();
+            let shown: Vec<Arc<Node>> = children
+                .iter()
+                .map(ed_model::Child::node)
+                .filter(|child| child.is_live() && !layouts.hides(child))
+                .cloned()
+                .collect();
+            // Which of them are items of a list: where two plugins say, the first one's word stands.
+            let mut listed: Vec<Option<Listed>> = vec![None; shown.len()];
+            for lists in &self.registry.said().lists {
+                for (slot, said) in listed.iter_mut().zip(lists(&shown)) {
+                    *slot = slot.or(said);
+                }
+            }
+            for (child, listed) in shown.iter().zip(listed) {
+                self.node(child, room, listed, &mut found);
             }
         }
         found
     }
 
-    fn node(&self, node: &Arc<Node>, room: Au, found: &mut Vec<Piece>) {
+    fn node(&self, node: &Arc<Node>, room: Au, listed: Option<Listed>, found: &mut Vec<Piece>) {
         let layouts = self.registry.layouts();
         if !node.is_live() || layouts.hides(node) {
             return;
         }
         if let Some((text, block)) = self.registry.said().texts.get(&node.kind()) {
+            let whole = || Passage { list: listed, ..self.passage(node, text, block, room) };
             match self.only.as_ref().map(|only| only.get(&node.id())) {
-                None => found.push(Piece::Text(self.passage(node, text, block, room))),
-                Some(Some((from, to))) => {
-                    found.push(Piece::Text(cut(self.passage(node, text, block, room), *from, *to)));
-                }
+                None => found.push(Piece::Text(whole())),
+                Some(Some((from, to))) => found.push(Piece::Text(cut(whole(), *from, *to))),
                 Some(None) => {}
             }
             return;
@@ -416,7 +435,7 @@ impl Registry {
         let inside = spans.first().map(|(node, ..)| crate::text_nodes_around(doc, *node));
         let flows = inside.is_some_and(|around| around == crate::text_nodes(doc));
         if flows {
-            walk.node(doc.root(), sheet.body().inline, &mut body);
+            walk.node(doc.root(), sheet.body().inline, None, &mut body);
         } else {
             for ended in self.said().ends.iter().flat_map(|ends| ends(doc, &sheet)) {
                 if let Stands::Blocks(node) = ended.what {
@@ -436,7 +455,7 @@ impl Registry {
         let walk = Walk { registry: self, labels, rtl: sheet.rtl, cuts, only: None };
         let room = sheet.body().inline;
         let mut body = Vec::new();
-        walk.node(doc.root(), room, &mut body);
+        walk.node(doc.root(), room, None, &mut body);
         let (mut head, mut foot): (Option<End>, Option<End>) = (None, None);
         for ended in self.said().ends.iter().flat_map(|ends| ends(doc, &sheet)) {
             let pieces = match ended.what {

@@ -142,6 +142,24 @@ fn about(sources: &Sources<'_>) -> Option<String> {
     })
 }
 
+/// The file's first part of names: where its text is, and — where the file says what it is called
+/// or who wrote it — where that is said; the kind of that part is added to the kinds of parts.
+fn root(about: bool, kinds: &mut String) -> String {
+    let mut root = format!(
+        r#"{XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{RELS}/officeDocument" Target="word/document.xml"/>"#
+    );
+    if about {
+        kinds.push_str(
+            r#"<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>"#,
+        );
+        root.push_str(
+            r#"<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>"#,
+        );
+    }
+    root.push_str("</Relationships>");
+    root
+}
+
 /// The document as a Word file.
 pub fn export(prose: &Prose, sources: &Sources<'_>) -> Vec<u8> {
     let mut book = Book::new(sources);
@@ -214,19 +232,17 @@ pub fn export(prose: &Prose, sources: &Sources<'_>) -> Vec<u8> {
             files.push((format!("word/_rels/{name}.rels"), text(links(part, &[]))));
         }
     }
-    let about = about(sources);
-    let mut root = format!(
-        r#"{XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{RELS}/officeDocument" Target="word/document.xml"/>"#
-    );
-    if about.is_some() {
-        kinds.push_str(
-            r#"<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>"#,
+    // How the file's lists count, in a part of their own.
+    let listed = !book.lists.is_empty();
+    if listed {
+        let _ = write!(
+            kinds,
+            r#"<Override PartName="/word/numbering.xml" ContentType="{KINDS}.numbering+xml"/>"#
         );
-        root.push_str(
-            r#"<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>"#,
-        );
+        more.push(("rIdNumbering", "numbering", "numbering.xml"));
     }
-    root.push_str("</Relationships>");
+    let about = about(sources);
+    let root = root(about.is_some(), &mut kinds);
     kinds.push_str("</Types>");
     let mut all = vec![
         ("[Content_Types].xml".to_owned(), text(kinds)),
@@ -238,6 +254,10 @@ pub fn export(prose: &Prose, sources: &Sources<'_>) -> Vec<u8> {
     ];
     if noted {
         all.push(("word/comments.xml".to_owned(), text(part::notes(&prose.notes))));
+    }
+    if listed {
+        let lists = format!("{XML}<w:numbering {SPACES}>{}</w:numbering>", part::numbering(&book.lists));
+        all.push(("word/numbering.xml".to_owned(), text(lists)));
     }
     if let Some(about) = about {
         all.push(("docProps/core.xml".to_owned(), text(about)));

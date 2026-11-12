@@ -80,6 +80,7 @@ fn plain(text: &str) -> Passage {
         room: Au::points(400),
         look: TextStyle::default(),
         label: None,
+        list: None,
         title: None,
         marks: Vec::new(),
         text: vec![Stretch { text: Arc::from(text), look: TextStyle::default(), link: None, change: None }],
@@ -457,6 +458,105 @@ fn text_is_cut_where_its_direction_turns() {
         false,
     )));
     assert!(cut.iter().all(|(_, rtl)| *rtl) && cut.len() == 3, "{cut:?}");
+}
+
+#[test]
+fn items_of_lists_are_word_s_own_lists_that_count_on_and_start_again() {
+    use ed_inline::{Counted, Listed};
+    let item = |counted: Counted, depth: u8, number: u64, label: &str, text: &str| {
+        let list = Some(Listed { counted, depth, number });
+        Piece::Text(Passage { label: Some(Arc::from(label)), list, ..plain(text) })
+    };
+    let numbers = Counted::Numbers;
+    let prose = prose(vec![
+        item(numbers, 0, 1, "1.", "a"),
+        item(numbers, 0, 2, "2.", "b"),
+        item(numbers, 1, 1, "1.", "under b"),
+        item(numbers, 0, 3, "3.", "c"),
+        Piece::Text(plain("between")),
+        item(numbers, 0, 4, "4.", "d goes on"),
+        item(numbers, 0, 1, "1.", "starts again"),
+        item(Counted::Dots, 0, 0, "•", "dot"),
+        item(Counted::Dots, 1, 0, "–", "dash"),
+        item(Counted::Letters, 0, 3, "c.", "from the third letter"),
+        item(Counted::Abjad, 1, 2, "ب.", "from the second, a level down"),
+        item(Counted::Levels, 1, 2, "1.2", "levels stay written"),
+        Piece::Text(Passage {
+            title: Some(2),
+            label: Some(Arc::from("7.")),
+            list: Some(Listed { counted: numbers, depth: 0, number: 7 }),
+            ..plain("a title keeps its number")
+        }),
+    ]);
+    let parts = parts(&prose);
+    let document = &parts["word/document.xml"];
+    // Which list of the file and which depth each paragraph says, in order; none for the others.
+    let said: Vec<Option<(String, String)>> = document
+        .split("<w:p>")
+        .skip(1)
+        .map(|paragraph| {
+            let at = paragraph.find("<w:numPr>")?;
+            let found = &paragraph[at..paragraph.find("</w:numPr>")?];
+            let value = |name: &str| {
+                found.split(&format!(r#"<w:{name} w:val=""#)).nth(1)?.split('"').next().map(str::to_owned)
+            };
+            Some((value("numId")?, value("ilvl")?))
+        })
+        .collect();
+    let of = |list: &str, depth: &str| Some((list.to_owned(), depth.to_owned()));
+    assert_eq!(
+        said,
+        [
+            of("1", "0"),
+            of("1", "0"),
+            of("1", "1"),
+            of("1", "0"),
+            None,
+            of("1", "0"),
+            of("2", "0"),
+            of("3", "0"),
+            of("3", "1"),
+            of("4", "0"),
+            of("5", "1"),
+            None,
+            None,
+        ]
+    );
+    // Word writes their numbers: the labels are not in the text; those it does not count are.
+    let texts: Vec<&str> = document
+        .split("<w:t xml:space=\"preserve\">")
+        .skip(1)
+        .map(|run| run.split("</w:t>").next().unwrap())
+        .collect();
+    assert!(!texts.contains(&"2.") && !texts.contains(&"•") && !texts.contains(&"c."), "{texts:?}");
+    assert!(texts.contains(&"1.2") && texts.contains(&"7."), "{texts:?}");
+    // The part that says how they count: a shape for each kind used, each list as its shape, and
+    // where one starts if not at one.
+    let numbering = &parts["word/numbering.xml"];
+    assert_eq!(times(numbering, "<w:abstractNum "), 4, "numbers, dots, letters, abjad");
+    assert_eq!(times(numbering, "<w:num "), 5);
+    for format in ["decimal", "bullet", "lowerLetter", "arabicAbjad"] {
+        assert_eq!(times(numbering, &format!(r#"<w:numFmt w:val="{format}"/>"#)), 9, "{format}: nine depths");
+    }
+    assert!(numbering.contains(
+        r#"<w:lvl w:ilvl="2"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%3."/>"#
+    ));
+    assert!(
+        numbering.contains(r#"<w:lvlText w:val="•"/>"#) && numbering.contains(r#"<w:lvlText w:val="–"/>"#)
+    );
+    assert!(numbering.contains(r#"<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#), "{numbering}");
+    assert!(numbering.contains(r#"<w:num w:numId="2"><w:abstractNumId w:val="0"/></w:num>"#));
+    assert!(numbering.contains(r#"<w:num w:numId="3"><w:abstractNumId w:val="1"/></w:num>"#));
+    let third = r#"<w:num w:numId="4"><w:abstractNumId w:val="2"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="3"/></w:lvlOverride></w:num>"#;
+    assert!(numbering.contains(third), "{numbering}");
+    let second = r#"<w:num w:numId="5"><w:abstractNumId w:val="3"/><w:lvlOverride w:ilvl="1"><w:startOverride w:val="2"/></w:lvlOverride></w:num>"#;
+    assert!(numbering.contains(second), "{numbering}");
+    assert!(parts["[Content_Types].xml"].contains(r#"PartName="/word/numbering.xml""#));
+    assert!(parts["word/_rels/document.xml.rels"].contains(r#"Target="numbering.xml""#));
+    // A file without lists has no such part.
+    let plain_parts = self::parts(&self::prose(vec![Piece::Text(plain("no lists"))]));
+    assert!(!plain_parts.contains_key("word/numbering.xml"));
+    assert!(!plain_parts["[Content_Types].xml"].contains("numbering"));
 }
 
 #[test]

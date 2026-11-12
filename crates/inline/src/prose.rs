@@ -65,6 +65,31 @@ pub enum Piece {
     Grid(Grid),
 }
 
+/// What the items of a list are counted with.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Counted {
+    /// Not counted: a dot before each.
+    Dots,
+    Numbers,
+    Letters,
+    Roman,
+    /// The Arabic letters in their old order.
+    Abjad,
+    /// Numbers in the digits Arabic is written with.
+    Indic,
+    /// The numbers of every level down to the item's own: 2.1.3.
+    Levels,
+}
+
+/// A block is an item of a list: how its list counts, how deep it is from none, and the number it
+/// has at its depth — one for a list's first, nought for an item that is not counted.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Listed {
+    pub counted: Counted,
+    pub depth: u8,
+    pub number: u64,
+}
+
 /// One block of text.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Passage {
@@ -77,6 +102,9 @@ pub struct Passage {
     pub look: TextStyle,
     /// What it is labelled with — a number, a dot — in the room before its first line.
     pub label: Option<Arc<str>>,
+    /// It is an item of a list: a file that has lists of its own writes it as one, in place of
+    /// its label.
+    pub list: Option<Listed>,
     /// It is a title, of this level counted from one: what an outline of the document is made of.
     pub title: Option<u8>,
     /// Where notes about its text start and end.

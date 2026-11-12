@@ -18,7 +18,7 @@ version shown on the pages, the Word file, handles for a finger — are built (A
   corner, and `pick-column` a column).
 - Copying and pasting (ADR 0044 keeps looks, titles, lists, tables, links and pictures): fields
   and clauses put back as what they were; cells put into the cells under the caret; merged
-  cells and column widths of a pasted table; lists inside lists written as such.
+  cells and column widths of a pasted table.
 - Tables: lines and padding of a single cell, a table wider than the page.
 - Pictures: text flowing round one, cropping, one that floats made larger by its corner; its
   words (`alt`) are kept in the Word file and not yet in the PDF, which has no tags.
@@ -48,9 +48,9 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 
 - PDF (ADR 0040 gives it links that are followed and an outline of the titles): tags for readers
   that read aloud (PDF/UA) and for keeping (PDF/A), the cover and the picture behind the pages.
-- Word file written: lists as Word's own numbering (their numbers are written out), a
-  suggestion's changes of look as tracked changes, WebP pictures, a look in Word itself (checked
-  with LibreOffice only).
+- Word file written: lists of levelled numbers (`2.1.3`) as Word's own (they are written out;
+  the other kinds are Word's own lists), a suggestion's changes of look as tracked changes,
+  WebP pictures, a look in Word itself (checked with LibreOffice only).
 - Word file read (ADR 0046 reads text, looks, titles, lists, tables, links and pictures in the
   page): its sheet, heads and feet, notes, tracked changes and comments, merged cells and column
   widths, what floats; a file made by Word itself; reading one on the server's side.

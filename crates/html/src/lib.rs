@@ -5,7 +5,7 @@ use core::fmt::Write as _;
 
 use ed_base::Au;
 use ed_display::Color;
-use ed_inline::{Align, Grid, Passage, Piece, Shown, Stretch, TextStyle};
+use ed_inline::{Align, Counted, Grid, Listed, Passage, Piece, Shown, Stretch, TextStyle};
 
 /// Text as HTML holds it: the three signs that mean something there, and the quote, written out.
 fn safe(text: &str) -> String {
@@ -152,6 +152,28 @@ fn counts(label: &str) -> bool {
     label.chars().next().is_some_and(char::is_alphanumeric)
 }
 
+/// The list a block is an item of: what the block says, or what its label looks like.
+fn list_of(passage: &Passage) -> Option<Listed> {
+    passage.list.or_else(|| {
+        let counted = if counts(passage.label.as_deref()?) { Counted::Numbers } else { Counted::Dots };
+        Some(Listed { counted, depth: 0, number: 0 })
+    })
+}
+
+/// The tag that opens a list of a kind: what a browser counts it with, and under `data-list` the
+/// kind's name for a page that reads it back.
+fn opens(counted: Counted) -> &'static str {
+    match counted {
+        Counted::Dots => "<ul>",
+        Counted::Numbers => "<ol>",
+        Counted::Letters => r#"<ol type="a" data-list="alpha">"#,
+        Counted::Roman => r#"<ol type="i" data-list="roman">"#,
+        Counted::Abjad => r#"<ol data-list="abjad">"#,
+        Counted::Indic => r#"<ol style="list-style-type:arabic-indic" data-list="arabic-indic">"#,
+        Counted::Levels => r#"<ol data-list="legal">"#,
+    }
+}
+
 fn grid(out: &mut String, grid: &Grid) {
     out.push_str(if grid.rtl { r#"<table dir="rtl">"# } else { "<table>" });
     for row in &grid.rows {
@@ -174,40 +196,46 @@ fn grid(out: &mut String, grid: &Grid) {
 }
 
 fn pieces(out: &mut String, all: &[Piece]) {
-    // The list that is open, if one is: whether it counts.
-    let mut open: Option<bool> = None;
-    let close = |out: &mut String, open: &mut Option<bool>| {
-        if let Some(counted) = open.take() {
+    // The lists that are open, the outermost first: what each counts with. A list inside a list
+    // stands in it between its items, as most writers of HTML put it.
+    let mut open: Vec<Counted> = Vec::new();
+    let close = |out: &mut String, open: &mut Vec<Counted>, down_to: usize| {
+        while open.len() > down_to {
+            let counted = open.pop() != Some(Counted::Dots);
             out.push_str(if counted { "</ol>" } else { "</ul>" });
         }
     };
     for piece in all {
         match piece {
             Piece::Grid(found) => {
-                close(out, &mut open);
+                close(out, &mut open, 0);
                 grid(out, found);
             }
             Piece::Text(passage) => {
                 let about = said(passage);
                 // A title is a title whatever number stands before it.
                 if let Some(level) = passage.title {
-                    close(out, &mut open);
+                    close(out, &mut open, 0);
                     let level = level.clamp(1, 6);
                     let _ = write!(out, "<h{level}{about}>");
                     words(out, passage);
                     let _ = write!(out, "</h{level}>");
-                } else if let Some(label) = &passage.label {
-                    let counted = counts(label);
-                    if open != Some(counted) {
-                        close(out, &mut open);
-                        out.push_str(if counted { "<ol>" } else { "<ul>" });
-                        open = Some(counted);
+                } else if let Some(item) = list_of(passage) {
+                    let depth = usize::from(item.depth).saturating_add(1);
+                    close(out, &mut open, depth);
+                    // A list of another kind at this depth ends the one that was open there.
+                    if open.len() == depth && open.last() != Some(&item.counted) {
+                        close(out, &mut open, depth.saturating_sub(1));
+                    }
+                    while open.len() < depth {
+                        out.push_str(opens(item.counted));
+                        open.push(item.counted);
                     }
                     let _ = write!(out, "<li{about}>");
                     words(out, passage);
                     out.push_str("</li>");
                 } else {
-                    close(out, &mut open);
+                    close(out, &mut open, 0);
                     let _ = write!(out, "<p{about}>");
                     words(out, passage);
                     out.push_str("</p>");
@@ -215,7 +243,7 @@ fn pieces(out: &mut String, all: &[Piece]) {
             }
         }
     }
-    close(out, &mut open);
+    close(out, &mut open, 0);
 }
 
 /// The pieces as HTML: a paragraph a block, titles by their level, blocks with a label as items of

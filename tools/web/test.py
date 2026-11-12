@@ -2,7 +2,7 @@
 
 The browser is the one named in ED_CHROME, else a Chromium that Playwright downloaded before, else
 the one this Playwright wants."""
-import base64, functools, glob, http.server, os, subprocess, sys, tempfile, threading
+import base64, functools, glob, http.server, os, re, subprocess, sys, tempfile, threading
 from playwright.sync_api import sync_playwright
 
 ROOT = __file__.rsplit('/tools/', 1)[0]
@@ -1000,6 +1000,17 @@ def main():
                 read = [text for text in texts()[count - 1:] if text]
                 gained = page.evaluate("window.editor.ask('titles').length") - titles_before
                 check('the Word file this editor writes is read back with its title and its text', done is True and read[0] == 'عقد تقديم خدمات' and len(read) > 8 and gained >= 1, (done, read[:4], gained))
+                # Its lists come back as lists: of numbers, with letters a level down.
+                page.keyboard.press('Control+End')
+                page.keyboard.press('Control+Shift+Home')
+                copied = page.evaluate("""() => {
+                    const data = new DataTransfer();
+                    document.querySelector('.ed-input').dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, cancelable: true }));
+                    return data.getData('text/html');
+                }""")
+                copied = copied[copied.rfind('counted one') - 80:]
+                shape = re.sub(r' (dir|style)="[^"]*"', '', copied)
+                check('and its lists as lists, of the kinds and depths they had', '<ol><li>counted one</li><li>counted two</li><ol type="a" data-list="alpha"><li>lettered</li></ol></ol>' in shape, shape[:400])
             else:
                 print('web-test: no Word file of this editor here (cargo xtask docx-test leaves one), none is read back')
             refused = page.evaluate("window.editor.bringWord(new Blob(['not a Word file']))")

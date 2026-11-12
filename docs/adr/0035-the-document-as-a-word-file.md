@@ -52,9 +52,12 @@ Status: accepted, 2026-11-12. Source: the old editor handed a contract over as a
 
 ## Not built yet
 
-- Lists as Word's own numbering (their numbers are written out as text).
+- Lists of levelled numbers (`2.1.3`) as Word's own: they are written out as text. Items of the
+  other kinds are Word's own lists since 2026-11-12 (`Passage::list`, `Registrar::lists`): Word
+  counts them, a list counts on over what stands between its items and starts again where the
+  document's does.
 - A suggestion's changes of look, settings and joined blocks as tracked changes (what it wrote and
   would take out are); answers shown under the comment they answer; when each was made.
 - WebP pictures (left out), a rule's exact place in its line, the room above and below a table.
 - Opened in Word itself: checked here with LibreOffice only.
-- Reading a Word file in (import).
+- Reading a Word file in: see ADR 0046.

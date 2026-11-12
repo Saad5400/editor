@@ -642,6 +642,30 @@ fn what_is_picked_is_copied_as_html_with_its_looks_titles_lists_and_tables() {
 }
 
 #[test]
+fn lists_are_copied_by_what_they_count_with_and_how_deep_they_are() {
+    use ed_product_clm::list;
+    let mut session = open(7);
+    let split = |request: Request| request.run(editing::SPLIT_BLOCK, &[]);
+    let kind =
+        |request: Request, kind: &'static str| request.run(list::TOGGLE_LIST, &[("kind", Arg::Str(kind))]);
+    let deeper = |request: Request| request.run(list::INDENT_LIST, &[]);
+    // Letters; under the second, two of numbers a level down; then a third letter; then dots.
+    let letters = split(split(kind(Request::default(), "alpha").typed("a")).typed("b"));
+    let numbers = split(split(kind(deeper(letters), "decimal").typed("one")).typed("two"));
+    let back = kind(numbers.run(list::OUTDENT_LIST, &[]), "alpha").typed("c");
+    let dots = kind(split(back), "bullet").typed("dot");
+    send(&mut session, dots);
+    send(&mut session, Request::default().press(DOC_START, false).press(DOC_END, true));
+    let expected = concat!(
+        r#"<ol type="a" data-list="alpha"><li dir="ltr">a</li><li dir="ltr">b</li>"#,
+        r#"<ol><li dir="ltr">one</li><li dir="ltr">two</li></ol>"#,
+        r#"<li dir="ltr">c</li></ol>"#,
+        r#"<ul><li dir="ltr">dot</li></ul>"#,
+    );
+    assert_eq!(session.picked_html(), expected);
+}
+
+#[test]
 fn picked_text_is_what_lies_between_the_two_ends_block_by_block() {
     let mut session = open(7);
     let split = |request: Request| request.run(editing::SPLIT_BLOCK, &[]);

@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use ed_api::base::Au;
+use ed_api::inline::{Counted, Listed};
 use ed_api::model::{AttrKey, AttrValue, Body, Document, Node, NodeId};
 use ed_api::{
     Applied, Args, AttrSpec, CommandError, Name, Plugin, RegisterError, Registrar, Scope, Tx, ValueType,
@@ -123,23 +124,52 @@ fn roman(mut n: u64) -> String {
 }
 
 /// What the items among the children of one node are labelled with.
-fn labels(children: &[Arc<Node>]) -> Vec<Option<Arc<str>>> {
+/// The items of lists among the children of one node: each one's kind, its level, and the
+/// numbers of every level down to its own as they stand at it — nothing counted for a dot.
+fn counted(children: &[Arc<Node>]) -> Vec<Option<(&'static str, usize, [u64; 9])>> {
     let mut counts = [0u64; 9];
-    let label = |node: &Arc<Node>| -> Option<Arc<str>> {
+    let item = |node: &Arc<Node>| {
         let kind = kind(node)?;
         let level = level(node);
         for deeper in counts.iter_mut().skip(level.saturating_add(1)) {
             *deeper = 0;
         }
+        if kind != BULLET {
+            let count = counts.get_mut(level)?;
+            *count = match node.attr(key(START)) {
+                Some(AttrValue::Int(start)) => u64::try_from((*start).max(1)).unwrap_or(1),
+                _ => count.saturating_add(1),
+            };
+        }
+        Some((kind, level, counts))
+    };
+    children.iter().map(item).collect()
+}
+
+/// The items of lists as a file that has lists of its own is told them.
+fn listed(children: &[Arc<Node>]) -> Vec<Option<Listed>> {
+    let said = |(kind, level, counts): (&'static str, usize, [u64; 9])| {
+        let counted = match kind {
+            BULLET => Counted::Dots,
+            ALPHA => Counted::Letters,
+            ROMAN => Counted::Roman,
+            ABJAD => Counted::Abjad,
+            INDIC => Counted::Indic,
+            LEGAL => Counted::Levels,
+            _ => Counted::Numbers,
+        };
+        let number = if kind == BULLET { 0 } else { counts.get(level).copied().unwrap_or(0) };
+        Listed { counted, depth: u8::try_from(level).unwrap_or(8), number }
+    };
+    counted(children).into_iter().map(|item| item.map(said)).collect()
+}
+
+fn labels(children: &[Arc<Node>]) -> Vec<Option<Arc<str>>> {
+    let label = |(kind, level, counts): (&'static str, usize, [u64; 9])| -> Option<Arc<str>> {
         if kind == BULLET {
             return Some(Arc::from(if level.is_multiple_of(2) { "•" } else { "–" }));
         }
-        let count = counts.get_mut(level)?;
-        *count = match node.attr(key(START)) {
-            Some(AttrValue::Int(start)) => u64::try_from((*start).max(1)).unwrap_or(1),
-            _ => count.saturating_add(1),
-        };
-        let n = *count;
+        let n = counts.get(level).copied()?;
         let text = match kind {
             ALPHA => format!("{}.", lettered(n, LETTERS)),
             ABJAD => format!("{}.", lettered(n, ABJAD_LETTERS)),
@@ -155,7 +185,7 @@ fn labels(children: &[Arc<Node>]) -> Vec<Option<Arc<str>>> {
         };
         Some(Arc::from(text))
     };
-    children.iter().map(label).collect()
+    counted(children).into_iter().map(|item| item.and_then(label)).collect()
 }
 
 /// The blocks of text a command is about: the caret's, or every one picked.
@@ -323,6 +353,7 @@ impl Plugin for List {
             }
         });
         r.labels(labels);
+        r.lists(listed);
         r.command(&Name::new(TOGGLE_LIST), toggle)?;
         r.command(&Name::new(INDENT_LIST), |tx, _| shift(tx, 1))?;
         r.command(&Name::new(OUTDENT_LIST), |tx, _| shift(tx, -1))?;

@@ -12,8 +12,8 @@ pub use ed_text::{Affinity, Base, Font, graphemes};
 pub use fonts::Fonts;
 pub use para::{LABEL_GAP, Para, RULE, Row, TextPiece};
 pub use prose::{
-    Change, End, Grid, GridCell, GridLines, GridRow, Note, NoteMark, Passage, Piece, Prose, Stand, Stretch,
-    strong,
+    Change, Counted, End, Grid, GridCell, GridLines, GridRow, Listed, Note, NoteMark, Passage, Piece, Prose,
+    Stand, Stretch, strong,
 };
 pub use style::{
     Align, BlockFn, BlockStyle, Leading, NodeTextFn, Object, Shown, Styles, TextFn, TextStyle,

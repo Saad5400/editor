@@ -37,7 +37,5 @@ Status: accepted, 2026-11-12. Source: the old editor (Tiptap reads and writes HT
 - Fields and clauses copied from this editor and put back as what they were (a field is pasted
   as the words it shows); cells copied put into the cells under the caret (they are pasted as a
   table); a pasted picture kept by the application's `upload` (it keeps the address it came with).
-- Kinds of list beyond dots and numbers, and the levels of a list written as lists inside lists
-  (the HTML written here says one level; read, lists inside lists keep their depth).
 - Merged cells of a pasted table; the widths of its columns.
 - What Word puts on the clipboard beyond HTML (its own lists say their numbers as text).

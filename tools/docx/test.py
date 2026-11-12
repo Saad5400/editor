@@ -98,6 +98,15 @@ foot = parts['word/footer1.xml']
 asked = [i.text.strip() for i in foot.iter(f'{W}instrText')]
 check("the foot counts the page's number and the pages", asked == ['PAGE', 'NUMPAGES'] and 'صفحة' in text_of(foot) and '{page' not in text_of(foot), (asked, text_of(foot)))
 
+# Items of lists are Word's own lists: each says which list and how deep, their numbers are not
+# written out, and a part of the file says how each list counts.
+listed = [(text_of(p), p.find(f'{W}pPr/{W}numPr')) for p in paragraphs if p.find(f'{W}pPr/{W}numPr') is not None]
+said = [(text, numbered.find(f'{W}numId').get(f'{W}val'), numbered.find(f'{W}ilvl').get(f'{W}val')) for text, numbered in listed]
+check('items of lists say which list of the file they are of, and how deep', said == [('counted one', '1', '0'), ('counted two', '1', '0'), ('lettered', '2', '1')], said)
+numbering = parts['word/numbering.xml']
+formats = [shape.find(f'{W}lvl/{W}numFmt').get(f'{W}val') for shape in numbering.iter(f'{W}abstractNum')]
+check('a part says what each list counts with', formats == ['decimal', 'lowerLetter'] and len(list(numbering.iter(f'{W}num'))) == 2, formats)
+
 office = next((name for name in ['soffice', 'libreoffice'] if subprocess.run(['which', name], capture_output=True).returncode == 0), None)
 if office is None:
     print(f'docx-test: {checks} checks passed; LibreOffice is not here, so the file was not opened as Word would')
@@ -112,7 +121,7 @@ check('it prints on more than one A4 page', pages >= 2 and 'A4' in info, info)
 words = subprocess.run(['pdftotext', pdf, '-'], capture_output=True, text=True).stdout
 MARKS = [0x202A, 0x202B, 0x202C, 0x200E, 0x200F]
 plain = ''.join(c for c in words if ord(c) not in MARKS and not c.isspace())
-for said in ['Second Party', '12,500', 'Signed in Riyadh', 'approved', 'First Party', '1.1']:
+for said in ['Second Party', '12,500', 'Signed in Riyadh', 'approved', 'First Party', '1.1', '2.counted one', '3.counted two', 'a.lettered']:
     check(f'{said!r} is printed', ''.join(said.split()) in plain, plain[:300])
 last = subprocess.run(['pdftotext', '-f', str(pages), '-l', str(pages), pdf, '-'], capture_output=True, text=True).stdout
 check('the foot of the last page says its number and how many there are', str(pages) in ''.join(c for c in last if c.isdigit() or c == ' ').split(), last[-200:])

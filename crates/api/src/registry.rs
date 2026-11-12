@@ -308,6 +308,15 @@ impl Registrar<'_> {
         self.build.said.titles.push(Arc::new(title));
     }
 
+    /// Which of the children of one node are items of a list, and how each counts, for whoever
+    /// reads the document as prose into a file that has lists of its own.
+    pub fn lists<F>(&mut self, lists: F)
+    where
+        F: Fn(&[Arc<ed_model::Node>]) -> Vec<Option<ed_inline::Listed>> + Send + Sync + 'static,
+    {
+        self.build.said.lists.push(Arc::new(lists));
+    }
+
     /// What is picked between two blocks of text, where it is not everything from one to the other:
     /// the cells of a table from one corner to another. Commands, the erase key, what is copied and
     /// what the pages show as picked all follow it.
