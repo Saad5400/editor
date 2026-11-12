@@ -140,7 +140,7 @@ def bar_checks(browser, url):
     barred.evaluate(settle)
     after = barred.evaluate(state, ['undo', 'redo', 'bold', 'italic', 'block'])
     made = barred.evaluate(f"[{element}.view.ask('blocks').map((block) => block.text), {element}.view.look().props.bold, {element}.view.look().attrs.level]")
-    check('the ready bar stands over the pages, runs commands, keeps the keys and lights what is on', first == ['rtl', 'toolbar', 29, 6, 'خط عريض', True] and before == ['off', 'off', 'false', '0'] and after == ['plain', 'off', 'true', 'false', '1'] and made == [['Bar!'], True, 1], (first, before, after, made))
+    check('the ready bar stands over the pages, runs commands, keeps the keys and lights what is on', first == ['rtl', 'toolbar', 31, 6, 'خط عريض', True] and before == ['off', 'off', 'false', '0'] and after == ['plain', 'off', 'true', 'false', '1'] and made == [['Bar!'], True, 1], (first, before, after, made))
     barred.click('.ed-bar [data-item=undo]')
     barred.evaluate(settle)
     back = barred.evaluate(state, ['redo', 'block'])
@@ -269,6 +269,22 @@ def look_checks(browser, url):
     check('the document is counted: its words, its characters, its pages, and the picked words',
           counted == {'words': 6, 'characters': 29, 'spaced': 33, 'pages': 1, 'picked': None}
           and said == [['الكلمات', '6'], ['الأحرف بدون مسافات', '29'], ['الأحرف مع المسافات', '33'], ['الصفحات', '1'], ['كلمات النص المحدد', '3']] and closed == 0, (counted, said, closed))
+    # A plain paragraph stands further in and out again; its lines are set apart; it starts a page.
+    state = f"(async () => {{ await {settle}; const a = {view}.look().attrs; const q = (n) => document.querySelector(`.ed-bar [data-item=${{n}}]`); return [a['indent-start'] ?? 0, a['line-of-size'] ?? 0, a['page-break-before'] === true, q('outdent').disabled, q('line').value, q('page-break').getAttribute('aria-pressed'), {view}.state.pages]; }})()"
+    page.keyboard.press('End')
+    start = page.evaluate(state)
+    page.click('.ed-bar [data-item=indent]')
+    page.click('.ed-bar [data-item=indent]')
+    page.select_option('.ed-bar [data-item=line]', '2000')
+    page.click('.ed-bar [data-item=page-break]')
+    set_ = page.evaluate(state)
+    page.click('.ed-bar [data-item=outdent]')
+    page.click('.ed-bar [data-item=outdent]')
+    page.select_option('.ed-bar [data-item=line]', '')
+    page.click('.ed-bar [data-item=page-break]')
+    unset = page.evaluate(state)
+    check('a paragraph is set further in, its lines apart and on a page of its own from the bar, and back',
+          start == [0, 0, False, True, '', 'false', 1] and set_ == [3072, 2000, True, False, '2000', 'true', 2] and unset == [0, 0, False, True, '', 'false', 1], (start, set_, unset))
     # A reader counts too, and clears nothing.
     page.evaluate(f"{view}.setEditable(false)")
     page.evaluate(settle)

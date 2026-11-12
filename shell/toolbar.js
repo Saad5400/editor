@@ -31,6 +31,7 @@ const DRAWN = {
     rule: 'M2 8h12',
     find: 'M7 2.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 0 0 0-9M10.3 10.3L14 14',
     clear: 'M4 3h8M8 3l-2 10M3 13h5M10.5 9.5l4 4M14.5 9.5l-4 4',
+    'page-break': 'M3 2v3.5h10V2M3 14v-3.5h10V14M1.5 8h2M5 8h2M9 8h2M12.5 8h2',
     painter: 'M3 2.5h8v3H3zM11 4h2.5v4H8v2M7 10h2v4H7z',
     table: 'M2 3h12v10H2zM2 6.5h12M2 10h12M6 3v10M10 3v10',
     link: 'M7 9a3 3 0 0 0 4.2 0l2-2A3 3 0 0 0 9 2.8l-.8.8M9 7a3 3 0 0 0-4.2 0l-2 2A3 3 0 0 0 7 13.2l.8-.8',
@@ -51,6 +52,18 @@ const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48];
 /** The colour a look holds (red, green, blue, how solid) as `#rrggbb`. */
 const hex = (color) => `#${(color >>> 8).toString(16).padStart(6, '0')}`;
 const solid = (text) => Number.parseInt(text.slice(1), 16) * 256 + 255;
+
+/** A step of a block's indent, in 1/64 point, and how many a block takes at most. */
+const STEP = 24 * 64;
+const DEEPEST = 8;
+const inset = (look) => Math.round((look.attrs['indent-start'] ?? 0) / STEP);
+const inward = (view, by) => {
+    if (view.can(by > 0 ? 'indent-list' : 'outdent-list')) {
+        return view.run(by > 0 ? 'indent-list' : 'outdent-list');
+    }
+    const steps = Math.min(Math.max(inset(view.look()) + by, 0), DEEPEST);
+    return view.run('set-indent', { 'indent-start': steps > 0 ? steps * STEP : null });
+};
 
 /** The ready items by name. */
 export const ITEMS = {
@@ -108,8 +121,22 @@ export const ITEMS = {
     bullets: { draw: 'bullets', on: attr('list', 'bullet'), ...command('toggle-list', { kind: 'bullet' }) },
     numbers: { draw: 'numbers', on: attr('list', 'decimal'), ...command('toggle-list', { kind: 'decimal' }) },
     legal: { glyph: '1.1', on: attr('list', 'legal'), ...command('toggle-list', { kind: 'legal' }) },
-    indent: { draw: 'indent', flips: true, ...command('indent-list') },
-    outdent: { draw: 'outdent', flips: true, ...command('outdent-list') },
+    // An item of a list goes a level deeper or back; any other block stands further in or out.
+    indent: { draw: 'indent', flips: true, run: (view) => inward(view, 1), can: (view, look) => view.can('indent-list') || inset(look) < DEEPEST },
+    outdent: { draw: 'outdent', flips: true, run: (view) => inward(view, -1), can: (view, look) => view.can('outdent-list') || inset(look) > 0 },
+    // How tall the lines of the caret's block are, as a share of the size of their text.
+    line: {
+        options: [['', 'line'], ['1000', '1'], ['1150', '1.15'], ['1500', '1.5'], ['2000', '2'], ['2500', '2.5'], ['3000', '3']],
+        on: (look) => String(look.attrs['line-of-size'] ?? ''),
+        run: (view, value) => view.run('set-line-height', value ? { 'of-size': Number(value) } : {}),
+    },
+    // The caret's block starts a page of its own, or no longer does.
+    'page-break': {
+        draw: 'page-break',
+        on: attr('page-break-before', true),
+        run: (view) => view.run('set-keep', { 'page-break-before': view.look().attrs['page-break-before'] !== true }),
+        can: (view) => view.can('set-keep', { 'page-break-before': true }),
+    },
     quote: { draw: 'quote', flips: true, on: attr('quote', true), ...command('toggle-quote') },
     rule: { draw: 'rule', ...command('insert-rule') },
     note: { glyph: 'x¹', run: (view) => view.run('insert-note'), can: (view) => view.can('insert-note') },
@@ -139,8 +166,8 @@ export const ITEMS = {
 /** What a bar holds when nothing is said. */
 export const STANDARD = [
     'undo', 'redo', 'painter', '|', 'block', 'size', '|', 'bold', 'italic', 'underline', 'strike', 'color', 'highlight', 'link', 'clear',
-    '|', 'align-start', 'align-center', 'align-end', 'align-justify', 'rtl', 'ltr',
-    '|', 'bullets', 'numbers', 'outdent', 'indent', 'quote', '|', 'table', 'picture', 'rule', '|', 'find', 'count',
+    '|', 'align-start', 'align-center', 'align-end', 'align-justify', 'line', 'rtl', 'ltr',
+    '|', 'bullets', 'numbers', 'outdent', 'indent', 'quote', '|', 'table', 'picture', 'rule', 'page-break', '|', 'find', 'count',
 ];
 
 /** The words shown, in the two languages the editor speaks; `words` in the options replace any. */
@@ -184,6 +211,8 @@ export const WORDS = {
         note: 'حاشية في آخر المستند',
         find: 'بحث واستبدال في المستند',
         clear: 'مسح تنسيق النص المحدد',
+        line: 'تباعد الأسطر',
+        'page-break': 'بدء الفقرة في صفحة جديدة',
         painter: 'نسخ التنسيق إلى نص آخر',
         count: 'عدد الكلمات والأحرف والصفحات',
         'count-words': 'الكلمات',
@@ -233,6 +262,8 @@ export const WORDS = {
         note: 'Note at the end of the document',
         find: 'Find and replace in the document',
         clear: 'Clear the formatting of the picked text',
+        line: 'Line spacing',
+        'page-break': 'Start the paragraph on a new page',
         painter: 'Copy formatting to other text',
         count: 'Words, characters and pages',
         'count-words': 'Words',

@@ -234,6 +234,10 @@ caret follows it.
 
 ## Clearing looks, copying them, counting words
 
+The bar's `indent` and `outdent` take an item of a list a level deeper or back and set any other
+block a step further in or out; `line` sets a block's lines apart (1 to 3 times the size of its
+text) and `page-break` starts it on a page of its own.
+
 The toolbar's `clear` makes the picked text plain again, `painter` takes the looks of the text
 at the caret and gives them to the text the mouse picks next (once; Escape gives them up), and
 `count` tells the words, characters and pages in a small box. By hand:
