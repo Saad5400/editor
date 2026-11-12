@@ -1,0 +1,62 @@
+# What is not built yet
+
+One list, kept true: an item leaves it in the commit that builds it. The notes at the end of each
+ADR say the same in more words; where they disagree, this page is the newer.
+Last gone through: 2026-11-12.
+
+## Asked for by name, next in line
+
+1. What differs between two versions shown on the pages (the core has the redline; nothing draws it),
+   and versions listed and restored from the editor's own page.
+2. Word export (`.docx`).
+3. Handles to pick more than a word by touch.
+
+## Writing and looks (what a user of the old editor would miss)
+
+- Typing shortcuts: `1.` or `-` and a space starts a list; a key for a title's level.
+- Picking across blocks that are not side by side: from outside a table into it; a whole row or
+  column of a table.
+- Tables: header rows repeated on each page, the height of a row dragged, lines and padding of a
+  single cell, a table wider than the page.
+- Pictures: text flowing round one, a picture picked by a click, moved by the mouse when it floats,
+  uploaded from the editor, a text read out in its place, cropping.
+- A block dragged to another place by a handle.
+- Lists: Arabic-Indic digits and other digit policies, numbered titles, an outline of titles.
+- Text: lengthened joins (kashida) in justified Arabic, tab stops, hyphenation.
+- Links: a way to make and change one from the editor's page (the command exists).
+- Heads and feet: another one on the first page or on even pages; sections with their own sheets.
+- Footnotes; columns.
+- A line under text being composed.
+
+## Contracts
+
+- Clauses: other wordings swapped in, the explanation, a hidden title, the body of a clause that was
+  left, numbers in levels and in Arabic letters, the library's panel.
+- Fields: choices (`single`, `multi`), a mark drawn on fields that must be filled, a field that may
+  no longer be changed once its party signed, what a field may be filled with by its kind, fields on
+  the cover.
+- Suggestions and comments shown and answered on the pages (the core keeps both).
+- PDF pages of another size than A4 in contracts that are a PDF.
+
+## The file
+
+- PDF: links that can be followed, an outline from the titles, tags for readers that read aloud
+  (PDF/UA) and for keeping (PDF/A), the document's title and author, the cover and the picture behind
+  the pages.
+
+## Server and application
+
+- Inside CLM itself: the Vue host, the PHP that signs passes and calls the server, the move run from
+  CLM. Nothing is built there; `docs/hosting.md` says how.
+- Rooms closed when nobody has been in them for long; limits on what one connection may send; more
+  than one server process for one document; a store on a database.
+- A seat taken away while its holder is in the room; passes good once only; two secrets at a time.
+- The message that documents changed signed and sent again when it did not arrive.
+- A list of who is in the document beside the page.
+
+## Not tried
+
+- Anything on a real telephone or tablet (touch is checked in a browser's emulation only).
+- Composing with a real Japanese, Chinese or telephone keyboard.
+- The contracts of production (244 local ones come over whole).
+- Browsers other than Chromium.
