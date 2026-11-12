@@ -296,7 +296,7 @@ impl Session {
             for range in elems.iter() {
                 for (piece, _) in doc.char_props(range) {
                     if let Some((from, to)) = ends(piece) {
-                        marked.push(Marked { from, to, color: Color(color) });
+                        marked.push(Marked { from, to, color: Color(color), struck: color == TAKEN_OUT });
                     }
                 }
             }
@@ -311,11 +311,16 @@ impl Session {
                 }
             }
         }
-        marked.extend(joined.into_iter().map(|at| Marked { from: at, to: at, color: Color(DELETED) }));
+        marked.extend(joined.into_iter().map(|at| Marked {
+            from: at,
+            to: at,
+            color: Color(DELETED),
+            struck: false,
+        }));
         self.view.set_marked(SUGGESTED, marked);
         // What the plugins want laid behind the text: what comments are about.
         let over = self.view.editor().registry().laid_over(&doc);
-        let over = over.into_iter().map(|(from, to, color)| Marked { from, to, color });
+        let over = over.into_iter().map(|(from, to, color)| Marked { from, to, color, struck: false });
         self.view.set_marked(LAID_OVER, over.collect());
     }
 
@@ -606,7 +611,7 @@ impl Session {
             let (from, to) = (u64::from(from).min(end), u64::from(to).min(end));
             let ends = doc.anchor_at(node, from, Side::Before).zip(doc.anchor_at(node, to, Side::After));
             if let Some((from, to)) = ends.filter(|_| from < to) {
-                marked.push(Marked { from, to, color: Color(color) });
+                marked.push(Marked { from, to, color: Color(color), struck: false });
             }
         }
         let shown = u32::try_from(marked.len()).unwrap_or(u32::MAX);
@@ -806,7 +811,7 @@ impl Session {
                     let (Some(first), Some(last)) = (first_of(piece), last_of(piece)) else { continue };
                     let Some((text, node, offset)) = run(&now, piece) else { continue };
                     let ends = (Anchor::Elem(first, Side::Before), Anchor::Elem(last, Side::After));
-                    marked.push(Marked { from: ends.0, to: ends.1, color: Color(color) });
+                    marked.push(Marked { from: ends.0, to: ends.1, color: Color(color), struck: false });
                     let said = Args::new().with("what", word(what)).with("text", word(&text));
                     records.push(ed_api::Told { said, at: Some((node, offset)), of: None });
                 }
@@ -820,7 +825,7 @@ impl Session {
                 let place = first_of(piece).map(|first| Anchor::Elem(first, Side::Before));
                 let was = place.and_then(|place| Some((place, now.anchor_offset(&place)?)));
                 if let Some((place, _)) = was {
-                    marked.push(Marked { from: place, to: place, color: Color(DELETED) });
+                    marked.push(Marked { from: place, to: place, color: Color(DELETED), struck: false });
                 }
                 let at = was.map(|(_, at)| (at.container, at.offset));
                 records.push(ed_api::Told { said, at, of: None });
@@ -832,7 +837,7 @@ impl Session {
                 let end = now.text_len(*node).unwrap_or(0);
                 let ends = now.anchor_at(*node, 0, Side::Before).zip(now.anchor_at(*node, end, Side::After));
                 if let Some((from, to)) = ends {
-                    marked.push(Marked { from, to, color: Color(CHANGED) });
+                    marked.push(Marked { from, to, color: Color(CHANGED), struck: false });
                 }
                 let said = Args::new().with("what", word(what)).with("text", word(&text));
                 records.push(ed_api::Told { said, at: Some((*node, 0)), of: None });

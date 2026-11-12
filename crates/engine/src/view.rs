@@ -62,6 +62,8 @@ pub const PICKED: Color = Color(0x3390_FF55);
 pub const CARET: Au = Au::points(1);
 /// How wide the stroke of a mark that is only a place is drawn.
 const STROKE: Au = Au::points(2);
+/// How thick the line through struck text is.
+const STRIKE: Au = Au::points(1);
 
 /// How much of an other's colour shows behind the text they picked: an alpha of 255.
 const OTHERS_PICK: u32 = 0x40;
@@ -82,6 +84,8 @@ pub struct Marked {
     pub from: Anchor,
     pub to: Anchor,
     pub color: Color,
+    /// A line in the colour, solid, is drawn through the stretch: text that would be taken out.
+    pub struck: bool,
 }
 
 #[derive(Debug)]
@@ -501,6 +505,17 @@ impl View {
             if let Some((from, to)) = place(doc, &marked.from).zip(place(doc, &marked.to)) {
                 let mut stretch = Overlay::default();
                 self.mark(page, to, from, (marked.color, marked.color), &mut stretch);
+                // Struck text has a line through the middle of each of its boxes, over the text.
+                if marked.struck {
+                    let solid = Color(marked.color.0 | 0xFF);
+                    for item in &stretch.behind.items {
+                        if let Item::Fill { rect, .. } = item {
+                            let down = Au(rect.height.0.saturating_mul(11).div_euclid(20));
+                            let line = Rect { y: rect.y.plus(down), height: STRIKE, ..*rect };
+                            overlay.front.push(Item::Fill { rect: line, color: solid });
+                        }
+                    }
+                }
                 overlay.behind.items.extend(stretch.behind.items);
                 // A mark that holds nothing is a place: where something was. It is drawn as a stroke.
                 if marked.from == marked.to {

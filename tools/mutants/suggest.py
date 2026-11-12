@@ -33,4 +33,8 @@ MUTANTS = [
  ('what would go is laid over in green', W, 'ed_model::Proposed::Delete(elems) => cover(elems, TAKEN_OUT),', 'ed_model::Proposed::Delete(elems) => cover(elems, INSERTED),'),
  ('closed suggestions stay laid over', W, 'for (_, suggestion) in doc.suggestions().filter(|(_, found)| found.status == ed_model::Status::Open) {', 'for (_, suggestion) in doc.suggestions() {'),
  ('the colours are not made again when the document changes', W, '        if done.contains(&Done::Changed) {\n            self.mark_suggested();\n        }\n', ''),
+ ('what would go has no line through it', W, 'struck: color == TAKEN_OUT });', 'struck: false });'),
+ ('what was written has a line through it', W, 'struck: color == TAKEN_OUT });', 'struck: true });'),
+ ('the line through struck text is as thick as its box', 'crates/engine/src/view.rs', 'let line = Rect { y: rect.y.plus(down), height: STRIKE, ..*rect };', 'let line = Rect { y: rect.y.plus(down), ..*rect };'),
+ ('the line through struck text is at its top', 'crates/engine/src/view.rs', 'let line = Rect { y: rect.y.plus(down), height: STRIKE, ..*rect };', 'let line = Rect { height: STRIKE, ..*rect };'),
 ]

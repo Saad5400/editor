@@ -1696,6 +1696,15 @@ fn what_is_suggested_is_seen_told_and_accepted_or_rejected() {
         seen
     };
     assert_eq!(colours(&ann), [0x2F9E_4455, 0xE031_3144]);
+    // What would go has a line through it, a point thick, as wide as its words; what was written
+    // has none.
+    let (behind, front) = marks(&ann);
+    let struck: Vec<_> = front.iter().filter(|(color, _)| color.0 == 0xE031_31FF).collect();
+    let red = behind.iter().find(|(color, _)| color.0 == 0xE031_3144).unwrap().1;
+    assert_eq!(struck.len(), 1, "{front:?}");
+    let line = struck[0].1;
+    assert_eq!((line[0], line[2], line[3]), (red[0], red[2], 64));
+    assert!(line[1] > red[1] && line[1] < red[1] + red[3], "inside the words' box: {line:?} {red:?}");
     // The suggester may take their own suggestion back, and not accept one.
     let accept = |id: &str| Request::default().run(suggest::ACCEPT, &[("id", Arg::Str(id))]);
     let reject = |id: &str| Request::default().run(suggest::REJECT, &[("id", Arg::Str(id))]);

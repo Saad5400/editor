@@ -19,7 +19,7 @@ Status: accepted, 2026-11-12. Source: the old editor's suggestion mode (`tiptap-
 4. In the seat of a suggester the page suggests from the start (`mount`): what such a user writes is
    not refused, it waits for an answer.
 5. On the pages, for everyone: green behind what open suggestions wrote, red behind what they would
-   take out, a red stroke where a block would be joined to the one before. The colours are marks
+   take out with a line through it, a red stroke where a block would be joined to the one before. The colours are marks
    over the text (ADR 0027), made again whenever the document changes; they are no part of it.
 
 ## Enforced by
@@ -31,7 +31,7 @@ Status: accepted, 2026-11-12. Source: the old editor's suggestion mode (`tiptap-
 
 ## Not built yet
 
-- What would be taken out drawn struck through, and each maker in a colour of their own.
+- Each maker in a colour of their own.
 - A suggestion answered in part; a note written with it; the list beside the pages (the application
   draws it from `ask('suggestions')`).
 - Comments in the PDF.
