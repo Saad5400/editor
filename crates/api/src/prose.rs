@@ -20,8 +20,17 @@ pub type GridFn =
 
 /// Says what stretches of a document's text a plugin wants a colour laid behind, on everyone's pages:
 /// each from one place to another, in a colour. No part of the document.
-pub type OverFn =
-    dyn Fn(&Document) -> Vec<(ed_model::Anchor, ed_model::Anchor, ed_display::Color)> + Send + Sync;
+pub type OverFn = dyn Fn(&Document) -> Vec<Laid> + Send + Sync;
+
+/// A stretch of text a plugin wants a colour laid behind; `struck` draws a line through it too, as
+/// through text that would be taken out. A stretch that starts where it ends is a mark at a place.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Laid {
+    pub from: ed_model::Anchor,
+    pub to: ed_model::Anchor,
+    pub color: ed_display::Color,
+    pub struck: bool,
+}
 
 /// Says what notes are written about stretches of a document's text: each from one place to another,
 /// who wrote it, and its words.
@@ -293,7 +302,7 @@ impl Registry {
     }
 
     /// What the plugins want laid behind the document's text: each stretch and its colour.
-    pub fn laid_over(&self, doc: &Document) -> Vec<(ed_model::Anchor, ed_model::Anchor, ed_display::Color)> {
+    pub fn laid_over(&self, doc: &Document) -> Vec<Laid> {
         self.said().overs.iter().flat_map(|over| over(doc)).collect()
     }
 

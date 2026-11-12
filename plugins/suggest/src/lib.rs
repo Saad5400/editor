@@ -4,15 +4,17 @@
 use std::sync::Arc;
 
 use ed_api::base::{ActorId, ElemId, IdRange, IdRangeSet};
+use ed_api::display::Color;
 use ed_api::model::{
     Anchor, AttrValue, Did, Document, NodeId, Op, Outcome, Proposed, Side, Status, Suggestion, SuggestionId,
 };
-use ed_api::{Applied, Args, CommandError, Name, Plugin, RegisterError, Registrar, Told, Tx};
+use ed_api::{Applied, Args, CommandError, Laid, Name, Plugin, RegisterError, Registrar, Told, Tx};
 
 pub const ID: &str = "suggest";
 
 /// A question: every suggestion that is open and holds something, oldest first — its `id`, `who` made
-/// it if it says, the text it wrote (`inserted`), the text it would take out (`deleted`), how many
+/// it if it says and the `color` that maker's suggestions are shown in (red, green, blue and how much
+/// is let through, in one number), the text it wrote (`inserted`), the text it would take out (`deleted`), how many
 /// blocks it would join to the one before (`joins`), and whether it changed anything else
 /// (`changed`): a look, a setting, a block split. Asked with `id`: only that one. Each record is about
 /// the first place the suggestion touches, so whoever lays the document out adds where it stands.
@@ -21,6 +23,62 @@ pub const SUGGESTIONS: &str = "suggestions";
 pub const ACCEPT: &str = "accept-suggestion";
 /// Reject the suggestion of this `id`, or with no id every open one: what it did is taken back.
 pub const REJECT: &str = "reject-suggestion";
+
+/// Behind what a maker who gave no name wrote, and behind what they would take out.
+pub const WROTE: u32 = 0x2F9E_4455;
+pub const TAKES: u32 = 0xE031_3144;
+/// Where a suggestion would join a block to the one before.
+pub const JOINS: u32 = 0xE031_31FF;
+
+/// What open suggestions wrote and would take out, for everyone's pages. A maker who gave a name has
+/// a colour of their own, fainter behind what would go; what would go has a line through it.
+fn laid(doc: &Document) -> Vec<Laid> {
+    let mut found = Vec::new();
+    let mut joined = Vec::new();
+    for (_, suggestion) in doc.suggestions().filter(|(_, found)| found.status == Status::Open) {
+        let (wrote, takes) = match &suggestion.data {
+            Some(AttrValue::Str(who)) => {
+                let own = tint(who) & !0xFF;
+                (own | (WROTE & 0xFF), own | (TAKES & 0xFF))
+            }
+            _ => (WROTE, TAKES),
+        };
+        let mut cover = |elems: &IdRangeSet, color: u32, struck: bool| {
+            for range in elems.iter() {
+                for (piece, _) in doc.char_props(range) {
+                    let first = ElemId::new(piece.actor, piece.start);
+                    let last = ElemId::new(piece.actor, piece.end.saturating_sub(1));
+                    if let (Ok(first), Ok(last)) = (first, last) {
+                        let (from, to) = (Anchor::Elem(first, Side::Before), Anchor::Elem(last, Side::After));
+                        found.push(Laid { from, to, color: Color(color), struck });
+                    }
+                }
+            }
+        };
+        cover(&suggestion.inserted(), wrote, false);
+        for proposed in &suggestion.proposed {
+            match proposed {
+                Proposed::Delete(elems) => cover(elems, takes, true),
+                Proposed::Join(block) => joined.push(Anchor::Start(*block)),
+            }
+        }
+    }
+    found.extend(joined.into_iter().map(|at| Laid { from: at, to: at, color: Color(JOINS), struck: false }));
+    found
+}
+
+/// The colours makers are told apart by, as red, green and blue.
+const HUES: [u32; 8] =
+    [0x1C_7ED6, 0xAE_3EC9, 0xF7_6707, 0x0C_A678, 0xD6_336C, 0x70_48E8, 0x74_B816, 0xF5_9F00];
+
+/// The colour of a maker's suggestions, as red, green, blue and nothing let through: the same name
+/// has the same colour on every page and in every document, so a panel beside the pages can match.
+pub fn tint(who: &str) -> u32 {
+    let mixed =
+        who.bytes().fold(0x811C_9DC5_u32, |mixed, byte| (mixed ^ u32::from(byte)).wrapping_mul(0x0100_0193));
+    let hue = HUES.get(usize::try_from(mixed % 8).unwrap_or(0)).copied().unwrap_or(0);
+    hue << 8 | 0xFF
+}
 
 /// The name a suggestion is known by outside: the two numbers of its id.
 pub fn name(id: SuggestionId) -> String {
@@ -84,6 +142,7 @@ fn told_of(doc: &Document, id: SuggestionId, suggestion: &Suggestion) -> Option<
     said = said.with("joins", AttrValue::Int(i64::try_from(joins.len()).unwrap_or(i64::MAX)));
     if let Some(AttrValue::Str(who)) = &suggestion.data {
         said = said.with("who", AttrValue::Str(Arc::clone(who)));
+        said = said.with("color", AttrValue::Int(i64::from(tint(who))));
     }
     let at = wrote_at.or(takes_at).or_else(|| joins.first().map(|block| (*block, 0)));
     Some(Told { said, at, of: None })
@@ -144,6 +203,7 @@ impl Plugin for Suggest {
         r.answer(&Name::new(SUGGESTIONS), told)?;
         r.command(&Name::new(ACCEPT), |tx, args| resolve(tx, args, true))?;
         r.command(&Name::new(REJECT), |tx, args| resolve(tx, args, false))?;
+        r.lays_over(laid);
         Ok(())
     }
 }

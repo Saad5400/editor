@@ -108,7 +108,8 @@ buttons there. `shell/index.html` is a complete small toolbar to copy from.
 - **Carets**: everyone sees where the others write, under the names `names` gives.
   `view.people()` lists who is here; `view.onPeople = (people) => …` tells you when that changes.
 - **Suggestions**: `view.suggest(true, who)` — from then on what this user writes is a suggestion:
-  in the text in green, what it would take out in red, waiting for
+  in the text in its maker's colour (the `color` told by `ask('suggestions')`; green and red for a
+  maker without a name), what it would take out struck through, waiting for
   `view.run('accept-suggestion', { id })` or `'reject-suggestion'`. In the seat `suggester` this is
   on from the start.
 - **Comments**: `view.run('add-comment', { text, who })` about what is picked; `reply-comment`,

@@ -18,9 +18,13 @@ Status: accepted, 2026-11-12. Source: the old editor's suggestion mode (`tiptap-
    nothing yet is used again, so that moving about opens none.
 4. In the seat of a suggester the page suggests from the start (`mount`): what such a user writes is
    not refused, it waits for an answer.
-5. On the pages, for everyone: green behind what open suggestions wrote, red behind what they would
-   take out with a line through it, a red stroke where a block would be joined to the one before. The colours are marks
-   over the text (ADR 0027), made again whenever the document changes; they are no part of it.
+5. On the pages, for everyone: a colour behind what open suggestions wrote, a fainter one behind
+   what they would take out with a line through it, a red stroke where a block would be joined to
+   the one before. A maker who gave a name has a colour of their own, one of eight chosen by the
+   name, so it is the same on every page and in every document and is told with the suggestion
+   (`color`) for a panel to match; one who gave none writes in green and takes out in red. The
+   plugin says the colours through `lays_over`, as the comments' plugin does; they are marks over
+   the text (ADR 0027), made again whenever the document changes, and no part of it.
 
 ## Enforced by
 
@@ -31,7 +35,6 @@ Status: accepted, 2026-11-12. Source: the old editor's suggestion mode (`tiptap-
 
 ## Not built yet
 
-- Each maker in a colour of their own.
 - A suggestion answered in part; a note written with it; the list beside the pages (the application
   draws it from `ask('suggestions')`).
 - Comments in the PDF.

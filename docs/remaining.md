@@ -35,7 +35,7 @@ version shown on the pages, the Word file, handles for a finger — are built (A
   left, numbers in levels and in Arabic letters, the library's panel.
 - Fields: what a field may be filled with by its kind, fields on
   the cover.
-- Suggestions (ADR 0038 shows and answers them): a colour for each maker, one answered in part.
+- Suggestions (ADR 0038 shows and answers them, each maker's in a colour of their own): one answered in part.
 - PDF pages of another size than A4 in contracts that are a PDF.
 
 ## The file

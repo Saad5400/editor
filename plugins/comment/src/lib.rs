@@ -7,7 +7,9 @@ use std::sync::Arc;
 use ed_api::base::{ActorId, ElemId, IdRangeSet};
 use ed_api::display::Color;
 use ed_api::model::{Anchor, AttrValue, Document, Op, Range, RangeId, RangeKind, Side};
-use ed_api::{Applied, Args, CommandError, Name, Plugin, RegisterError, Registrar, Told, Tx, range_kind};
+use ed_api::{
+    Applied, Args, CommandError, Laid, Name, Plugin, RegisterError, Registrar, Told, Tx, range_kind,
+};
 
 pub const ID: &str = "comment";
 /// The kind of range a comment is.
@@ -256,7 +258,9 @@ impl Plugin for Comment {
             let first = standing(doc).filter(|(_, range)| {
                 said(range).is_some_and(|(_, re, _)| re.is_none()) && !is_settled(range)
             });
-            first.map(|(_, range)| (range.start, range.end, ABOUT)).collect()
+            first
+                .map(|(_, range)| Laid { from: range.start, to: range.end, color: ABOUT, struck: false })
+                .collect()
         });
         // Each comment, answers too, is a note about its words in a file that keeps notes.
         r.notes(|doc| {

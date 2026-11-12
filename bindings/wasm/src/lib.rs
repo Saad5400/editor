@@ -107,12 +107,8 @@ fn motion(code: u32) -> Option<Motion> {
 
 /// The group the differences from an earlier version are shown as, and their colours.
 const COMPARED: &str = "compared";
-/// The group of marks that shows what open suggestions wrote and would take out.
-const SUGGESTED: &str = "suggested";
 /// The group of marks the plugins ask for.
 const LAID_OVER: &str = "laid-over";
-/// The colour behind text a suggestion would take out.
-const TAKEN_OUT: u32 = 0xE031_3144;
 const INSERTED: u32 = 0x2F9E_4455;
 const RESTYLED: u32 = 0xF59F_0055;
 const CHANGED: u32 = 0x1C7E_D633;
@@ -285,42 +281,16 @@ impl Session {
     /// Lay colours over what the open suggestions wrote and what they would take out: green behind
     /// the one, red behind the other, a red stroke where a block would be joined to the one before.
     fn mark_suggested(&mut self) {
+        // What the plugins want laid behind the text: what comments are about, what suggestions
+        // wrote and would take out.
         let doc = self.view.editor().view().clone();
-        let mut marked = Vec::new();
-        let ends = |piece: ed_base::IdRange| {
-            let first = ElemId::new(piece.actor, piece.start).ok()?;
-            let last = ElemId::new(piece.actor, piece.end.saturating_sub(1)).ok()?;
-            Some((Anchor::Elem(first, Side::Before), Anchor::Elem(last, Side::After)))
-        };
-        let mut cover = |elems: &ed_base::IdRangeSet, color: u32| {
-            for range in elems.iter() {
-                for (piece, _) in doc.char_props(range) {
-                    if let Some((from, to)) = ends(piece) {
-                        marked.push(Marked { from, to, color: Color(color), struck: color == TAKEN_OUT });
-                    }
-                }
-            }
-        };
-        let mut joined = Vec::new();
-        for (_, suggestion) in doc.suggestions().filter(|(_, found)| found.status == ed_model::Status::Open) {
-            cover(&suggestion.inserted(), INSERTED);
-            for proposed in &suggestion.proposed {
-                match proposed {
-                    ed_model::Proposed::Delete(elems) => cover(elems, TAKEN_OUT),
-                    ed_model::Proposed::Join(block) => joined.push(Anchor::Start(*block)),
-                }
-            }
-        }
-        marked.extend(joined.into_iter().map(|at| Marked {
-            from: at,
-            to: at,
-            color: Color(DELETED),
-            struck: false,
-        }));
-        self.view.set_marked(SUGGESTED, marked);
-        // What the plugins want laid behind the text: what comments are about.
         let over = self.view.editor().registry().laid_over(&doc);
-        let over = over.into_iter().map(|(from, to, color)| Marked { from, to, color, struck: false });
+        let over = over.into_iter().map(|laid| Marked {
+            from: laid.from,
+            to: laid.to,
+            color: laid.color,
+            struck: laid.struck,
+        });
         self.view.set_marked(LAID_OVER, over.collect());
     }
 

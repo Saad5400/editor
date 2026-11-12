@@ -1688,21 +1688,34 @@ fn what_is_suggested_is_seen_told_and_accepted_or_rejected() {
     let one = ask(&ann, suggest::SUGGESTIONS, &[("id", Arg::Str(&second))]).unwrap();
     assert_eq!(one.len(), 1);
     assert_eq!(said(&one[0], "deleted"), "high ");
-    // On the page: green behind what was written, red behind what would go.
+    // On the page: the maker's colour behind what was written, fainter behind what would go. The
+    // colour is the one the suggestion is told with, and another name has another.
+    let own = suggest::tint("Ann") & !0xFF;
+    assert_eq!(
+        [suggest::tint("Ann"), suggest::tint("Bob"), suggest::tint("")],
+        [0x1C7E_D6FF, 0xD633_6CFF, 0x7048_E8FF]
+    );
+    assert!(told.iter().all(|record| said(record, "color") == (own | 0xFF).to_string()), "{told:?}");
     let colours = |session: &Session| -> Vec<u32> {
         let mut seen: Vec<u32> = marks(session).0.iter().map(|(color, _)| color.0).collect();
         seen.sort_unstable();
         seen.dedup();
         seen
     };
-    assert_eq!(colours(&ann), [0x2F9E_4455, 0xE031_3144]);
+    let mut both = [own | 0x55, own | 0x44];
+    both.sort_unstable();
+    assert_eq!(colours(&ann), both);
     // What would go has a line through it, a point thick, as wide as its words; what was written
     // has none.
     let (behind, front) = marks(&ann);
-    let struck: Vec<_> = front.iter().filter(|(color, _)| color.0 == 0xE031_31FF).collect();
-    let red = behind.iter().find(|(color, _)| color.0 == 0xE031_3144).unwrap().1;
+    let struck: Vec<_> = front.iter().filter(|(color, _)| color.0 == own | 0xFF).collect();
+    let red = behind.iter().find(|(color, _)| color.0 == own | 0x44).unwrap().1;
     assert_eq!(struck.len(), 1, "{front:?}");
-    assert!(!front.iter().any(|(color, _)| color.0 == 0x2F9E_44FF), "no line through what was written");
+    assert_eq!(
+        front.iter().filter(|(color, _)| color.0 >> 8 == own >> 8).count(),
+        1,
+        "no line through what was written"
+    );
     let line = struck[0].1;
     assert_eq!((line[0], line[2], line[3]), (red[0], red[2], 64));
     assert!(line[1] > red[1] && line[1] < red[1] + red[3], "inside the words' box: {line:?} {red:?}");

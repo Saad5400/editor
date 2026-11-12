@@ -309,13 +309,10 @@ impl Registrar<'_> {
     }
 
     /// Stretches of text a plugin wants a colour laid behind on everyone's pages — what a comment is
-    /// about — read from the document whenever it changes. No part of the document.
+    /// about, what a suggestion wrote and would take out — read from the document whenever it changes. No part of the document.
     pub fn lays_over<F>(&mut self, over: F)
     where
-        F: Fn(&ed_model::Document) -> Vec<(ed_model::Anchor, ed_model::Anchor, ed_display::Color)>
-            + Send
-            + Sync
-            + 'static,
+        F: Fn(&ed_model::Document) -> Vec<crate::Laid> + Send + Sync + 'static,
     {
         self.build.said.overs.push(Arc::new(over));
     }
