@@ -2,8 +2,10 @@
 
 use std::sync::Arc;
 
+use std::collections::BTreeMap;
+
 use ed_api::base::{ActorId, ElemId};
-use ed_api::model::{Document, NodePos, Op, Shape};
+use ed_api::model::{Document, NodePos, Op, Policy, Rules, Shape};
 use ed_api::{Name, Plugin, kind_id};
 
 pub use ed_plugin_clause as clause;
@@ -32,6 +34,37 @@ pub fn plugins() -> Vec<Arc<dyn Plugin>> {
         rule::plugin(),
         editing::plugin(),
     ]
+}
+
+/// Who may do what in a contract: the roles of those who write it, and the parties who only fill
+/// their own fields — as a party does when signing.
+#[derive(Clone, Debug)]
+pub struct Seats {
+    rules: Rules,
+    parties: BTreeMap<ActorId, Arc<str>>,
+}
+
+impl Seats {
+    pub fn new(rules: Rules) -> Self {
+        Self { rules, parties: BTreeMap::new() }
+    }
+
+    /// Seat an actor as a party, by the name the fields know the party by. Whatever role the rules
+    /// give that actor no longer counts.
+    #[must_use]
+    pub fn with_party(mut self, actor: ActorId, party: &str) -> Self {
+        self.parties.insert(actor, Arc::from(party));
+        self
+    }
+}
+
+impl Policy for Seats {
+    fn allows(&self, actor: ActorId, op: &Op, state: &Document) -> bool {
+        match self.parties.get(&actor) {
+            Some(party) => field::fills(op, state, party),
+            None => self.rules.allows(actor, op, state),
+        }
+    }
 }
 
 /// The actor whose ids an empty document is made of. No user is given this number.

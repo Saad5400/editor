@@ -8,7 +8,7 @@ use std::sync::Arc;
 use ed_api::base::Au;
 use ed_api::display::Color;
 use ed_api::inline::{Object, Shown, TextStyle, picture_address};
-use ed_api::model::{AttrValue, Body, Document, NodeId, PropKey, Props, TextProps};
+use ed_api::model::{AttrValue, Body, Document, NodeId, Op, PropChange, PropKey, Props, TextProps};
 use ed_api::{
     Applied, Args, CommandError, Name, Plugin, PropSpec, RegisterError, Registrar, Scope, Told, Tx,
     ValueType, prop_key, text_nodes,
@@ -254,6 +254,44 @@ fn told(doc: &Document, args: &Args) -> Vec<Told> {
         }
     }
     found
+}
+
+/// Whether an operation does nothing but fill fields of this party: it changes, on characters that
+/// are all fields the party fills, only what they are filled with and the words they show for it.
+pub fn fills(op: &Op, doc: &Document, party: &str) -> bool {
+    let Op::SetPropsOn { elems, changes } = op else {
+        return false;
+    };
+    let fits = |(prop, value): &PropChange| {
+        let longest = if *prop == key(VALUE) {
+            LONGEST_VALUE
+        } else if *prop == key(SHOWN) {
+            LONGEST_NAME
+        } else {
+            return false;
+        };
+        match value {
+            None => true,
+            Some(AttrValue::Str(text)) => plain(text, longest),
+            Some(_) => false,
+        }
+    };
+    if !changes.iter().all(fits) {
+        return false;
+    }
+    let mut theirs = 0_u64;
+    for range in elems.iter() {
+        for (piece, props) in doc.char_props(range) {
+            let fills =
+                text(&props, FIELD).is_some() && text(&props, PARTY).is_some_and(|who| &**who == party);
+            if fills {
+                theirs = theirs.saturating_add(piece.end.saturating_sub(piece.start));
+            }
+        }
+    }
+    // Every character must be one: a letter, another's field and a character the document does not
+    // have are not.
+    theirs == elems.len()
 }
 
 fn plain(text: &str, longest: usize) -> bool {

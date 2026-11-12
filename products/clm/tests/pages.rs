@@ -6100,3 +6100,97 @@ fn the_layout_says_where_each_object_of_the_text_stands() {
         assert_eq!(world.pages.object(id(9, 9), 0), None);
     }
 }
+
+#[test]
+fn a_party_seated_to_sign_fills_its_own_fields_and_nothing_else() {
+    use ed_model::{Policy as _, Role, Rules};
+    use ed_product_clm::Seats;
+    // The contract as its writer left it: two parties' fields, one of nobody's, and some words.
+    let mut world = World::new(sheet(400, 2000));
+    world.write(&["on    ", "words"]);
+    world.field(0, 3, "buyer", "Buyer", "signature");
+    world.field(0, 5, "seller", "Seller", "text");
+    world.field(0, 7, "free", "Free", "text");
+    let named = |id: &str| Args::new().with("id", word(id));
+    world.run(field::SET_FIELD, &named("buyer").with("party", word("4")));
+    world.run(field::SET_FIELD, &named("seller").with("party", word("44")));
+    let doc = world.doc().clone();
+    let (writer, buyer, stranger) = (ActorId::new(10), ActorId::new(20), ActorId::new(30));
+    let seats = Seats::new(Rules::new(Role::Reader, None).with(writer, Role::Editor)).with_party(buyer, "4");
+    let key = |name: &str| ed_api::prop_key(&Name::new(name), false);
+    let on = |id: &str, changes: Vec<(ed_model::PropKey, Option<AttrValue>)>| {
+        let (node, from, to) = field::find(&doc, id).unwrap();
+        Op::SetPropsOn { elems: doc.ids_between(node, from, to).unwrap(), changes }
+    };
+    let value = |text: &str| vec![(key(field::VALUE), Some(word(text)))];
+    // Its own field: filled, shown by other words, emptied again.
+    assert!(seats.allows(buyer, &on("buyer", value("/files/sign.png")), &doc));
+    let both = vec![(key(field::VALUE), Some(word("a"))), (key(field::SHOWN), Some(word("b")))];
+    assert!(seats.allows(buyer, &on("buyer", both), &doc));
+    assert!(seats.allows(
+        buyer,
+        &on("buyer", vec![(key(field::VALUE), None), (key(field::SHOWN), None)]),
+        &doc
+    ));
+    // Not another party's field, nor nobody's; a party whose name only starts the same is another.
+    assert!(!seats.allows(buyer, &on("seller", value("x")), &doc));
+    assert!(!seats.allows(buyer, &on("free", value("x")), &doc));
+    // Not its own field together with another's, nor with a letter beside it.
+    let block = world.block(0);
+    let wide = Op::SetPropsOn { elems: doc.ids_between(block, 2, 4).unwrap(), changes: value("x") };
+    assert!(!seats.allows(buyer, &wide, &doc));
+    let mut two = doc.ids_between(block, 3, 4).unwrap();
+    for range in doc.ids_between(block, 5, 6).unwrap().iter() {
+        two.insert(range);
+    }
+    assert!(!seats.allows(buyer, &Op::SetPropsOn { elems: two, changes: value("x") }, &doc));
+    // Nothing about its field but what it is filled with: not who fills it, its name, its kind, its
+    // box, or a look of the text.
+    for name in [field::PARTY, field::NAME, field::KIND, field::FIELD, field::REQUIRED, field::DATA] {
+        assert!(!seats.allows(buyer, &on("buyer", vec![(key(name), Some(word("44")))]), &doc), "{name}");
+        let with_value = vec![(key(field::VALUE), Some(word("x"))), (key(name), None)];
+        assert!(!seats.allows(buyer, &on("buyer", with_value), &doc), "{name}");
+    }
+    assert!(!seats.allows(buyer, &on("buyer", vec![(key(field::WIDTH), Some(int(640)))]), &doc));
+    let bold = vec![(ed_api::prop_key(&Name::new(marks::BOLD), true), Some(AttrValue::Bool(true)))];
+    assert!(!seats.allows(buyer, &on("buyer", bold), &doc));
+    // What it is filled with is words of a sensible length, without signs that steer.
+    assert!(!seats.allows(buyer, &on("buyer", vec![(key(field::VALUE), Some(int(1)))]), &doc));
+    assert!(!seats.allows(buyer, &on("buyer", value(&"x".repeat(4097))), &doc));
+    assert!(seats.allows(buyer, &on("buyer", value(&"x".repeat(4096))), &doc));
+    assert!(!seats.allows(buyer, &on("buyer", value("a\u{7}b")), &doc));
+    assert!(!seats.allows(
+        buyer,
+        &on("buyer", vec![(key(field::SHOWN), Some(word(&"x".repeat(257))))]),
+        &doc
+    ));
+    // Characters the document does not have are not its fields.
+    let mut unknown = ed_base::IdRangeSet::new();
+    unknown.insert(ed_base::IdRange { actor: buyer, start: 500, end: 501 });
+    assert!(!seats.allows(buyer, &Op::SetPropsOn { elems: unknown, changes: value("x") }, &doc));
+    // No writing, no erasing, no blocks.
+    let (node, from, to) = field::find(&doc, "buyer").unwrap();
+    let erase = Op::Delete { op: id(20, 900), elems: doc.ids_between(node, from, to).unwrap() };
+    assert!(!seats.allows(buyer, &erase, &doc));
+    assert!(seats.allows(writer, &erase, &doc), "the writer may");
+    // The others are as the rules say: the writer does anything, a stranger nothing.
+    assert!(seats.allows(writer, &on("seller", vec![(key(field::PARTY), Some(word("4")))]), &doc));
+    assert!(!seats.allows(stranger, &on("buyer", value("x")), &doc));
+    // A party seated counts as a party even where the rules would let the actor write.
+    let both_ways = Seats::new(Rules::new(Role::Owner, None)).with_party(buyer, "4");
+    assert!(!both_ways.allows(buyer, &erase, &doc));
+    assert!(both_ways.allows(stranger, &erase, &doc));
+    // At the party's own editor: the command to fill works on its field and is refused elsewhere.
+    let replica = Replica::new(buyer, doc.clone(), 0, Arc::new(seats));
+    let mut editor = Editor::new(Arc::clone(&world.registry), replica, 1);
+    let run = |editor: &mut Editor, name: &str, args: &Args| editor.run(&Name::new(name), args).map(|_| ());
+    assert_eq!(
+        run(&mut editor, field::SET_FIELD, &named("buyer").with("value", word("/files/s.png"))),
+        Ok(())
+    );
+    assert_eq!(field::waiting(editor.view()), Vec::<Arc<str>>::new());
+    let denied = Err(CommandError::Fail(Fail::Denied));
+    assert_eq!(run(&mut editor, field::SET_FIELD, &named("seller").with("value", word("x"))), denied);
+    assert_eq!(run(&mut editor, field::SET_FIELD, &named("buyer").with("party", word("44"))), denied);
+    assert_eq!(run(&mut editor, field::REMOVE_FIELD, &named("buyer")), denied);
+}
