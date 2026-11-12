@@ -32,6 +32,7 @@ compiled-in plugin crate. It will replace the Tiptap editor in CLM.
 | `crates/model` | `ed-model` | persistent sequence and map, document tree with grids, element index, ranges, operations, transactions, undo records, suggestions, roles and locks, hashes, byte format, restore and redline between versions |
 | `crates/display` | `ed-display` | the display list: what one page draws, its digest and its bytes for the shell |
 | `crates/pdf` | `ed-pdf` | pages as a PDF file, from their display lists; the only crate that uses `krilla` |
+| `plugins/suggest` | `ed-plugin-suggest` | the open suggestions told (`ask('suggestions')`) and answered (`accept-suggestion`, `reject-suggestion`); ADR 0038 |
 | `crates/docx` | `ed-docx` | a document's prose (`Registry::prose`) as a Word file; knows no node type; the only crate that uses `flate2` (ADR 0035) |
 | `crates/layout` | `ed-layout` | the layout a plugin provides (prepare, fragment), tokens and fragments, the flow that chooses where a page ends, the paginator that keeps pages right after edits, resources (fonts and the like), painting a page into a display list |
 | `crates/text` | `ed-text` | fonts by digest, shaping a paragraph into clusters, line breaking, the order a line is seen in, caret place and click, glyph outlines |

@@ -38,7 +38,9 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 - Fields: choices (`single`, `multi`), a mark drawn on fields that must be filled, a field that may
   no longer be changed once its party signed, what a field may be filled with by its kind, fields on
   the cover.
-- Suggestions and comments shown and answered on the pages (the core keeps both).
+- Suggestions (ADR 0038 shows and answers them): what would be taken out struck through, a colour
+  for each maker, one answered in part. Comments shown and answered on the pages (the core keeps
+  their ranges).
 - PDF pages of another size than A4 in contracts that are a PDF.
 
 ## The file

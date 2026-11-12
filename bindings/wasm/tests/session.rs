@@ -1620,6 +1620,7 @@ fn suggesting(on: bool, who: &str) -> Request {
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "one story, told in order")]
 fn what_is_suggested_is_seen_told_and_accepted_or_rejected() {
     use ed_product_clm::suggest;
     let snapshot = blank().unwrap().snapshot();
