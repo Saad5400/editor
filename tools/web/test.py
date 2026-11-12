@@ -684,6 +684,18 @@ def main():
         small.wait_for_timeout(500)
         stroked = small.evaluate("[document.getElementById('host').scrollTop, window.editor.engine.picked_text()]")
         check("a finger's stroke scrolls and picks nothing", stroked[0] > 100 and stroked[1] == '', stroked)
+        # Two fingers drawn apart show the pages larger; drawn together, smaller again.
+        two = lambda gap: [{'x': 200 - gap, 'y': 350, 'id': 1}, {'x': 200 + gap, 'y': 350, 'id': 2}]
+        was = small.evaluate('window.editor.zoom')
+        finger.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': two(40)})
+        for gap in range(50, 90, 10):
+            finger.send('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': two(gap)})
+        wide = small.evaluate('window.editor.zoom')
+        for gap in range(70, 20, -10):
+            finger.send('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': two(gap)})
+        finger.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
+        narrow = small.evaluate('window.editor.zoom')
+        check('two fingers show the pages larger and smaller', abs(wide - was * 2) < 0.01 and abs(narrow - was * 0.75) < 0.01 and small.evaluate('window.editor.engine.picked_text()') == '', (was, wide, narrow))
         browser.close()
     print(f'web-test: {checks} checks passed in a browser')
 

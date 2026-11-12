@@ -12,7 +12,7 @@ const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator
 const A4 = { width: 595, height: 842, top: 72, bottom: 72, start: 72, end: 72, rtl: false };
 
 const STYLE = `
-.ed-host { position: relative; overflow: auto; background: #e8eaed; outline: none; }
+.ed-host { position: relative; overflow: auto; background: #e8eaed; outline: none; touch-action: pan-x pan-y; }
 .ed-pages { position: relative; margin: 0 auto; cursor: text; }
 .ed-page { position: absolute; left: 0; background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 0.25); cursor: inherit; }
 .ed-page canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -82,6 +82,46 @@ export class EditorView {
         host.append(this.pages);
 
         host.addEventListener('scroll', () => this.draw());
+        // Two fingers drawn apart or together show the pages larger or smaller.
+        const fingers = new Map();
+        let pinch = null;
+        const apart = () => {
+            const [a, b] = [...fingers.values()];
+            return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+        };
+        host.addEventListener('touchstart', (event) => {
+            for (const touch of event.changedTouches) {
+                fingers.set(touch.identifier, touch);
+            }
+            if (fingers.size === 2) {
+                pinch = { apart: apart(), zoom: this.zoom };
+                this.dragging = false;
+                this.grab = null;
+            }
+        });
+        host.addEventListener(
+            'touchmove',
+            (event) => {
+                for (const touch of event.changedTouches) {
+                    fingers.set(touch.identifier, touch);
+                }
+                if (pinch && fingers.size === 2) {
+                    event.preventDefault();
+                    this.setZoom(pinch.zoom * (apart() / pinch.apart));
+                }
+            },
+            { passive: false },
+        );
+        const lifted = (event) => {
+            for (const touch of event.changedTouches) {
+                fingers.delete(touch.identifier);
+            }
+            if (fingers.size < 2) {
+                pinch = null;
+            }
+        };
+        host.addEventListener('touchend', lifted);
+        host.addEventListener('touchcancel', lifted);
         // The wheel with the command key shows the pages larger or smaller, as it does a web page.
         host.addEventListener(
             'wheel',
