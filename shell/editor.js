@@ -473,6 +473,56 @@ export class EditorView {
         return shown;
     }
 
+    /**
+     * Look for words in all the text and colour every place they stand at; says how many were
+     * found (five thousand at most). `find('')` takes the colour away. `exactCase`: capitals are
+     * other letters than small ones; `wholeWords`: only what starts and ends a word. Arabic is
+     * read over its short vowels, and every shape of alef is an alef. What is found is nobody
+     * else's to see, and stays on its words while the text changes; after a change that may have
+     * made or broken a place, look again.
+     */
+    find(words, { exactCase = false, wholeWords = false, color = 0xffd43b66 } = {}) {
+        this.sought = { words, exactCase, wholeWords, color };
+        const flags = (exactCase ? 1 : 0) | (wholeWords ? 2 : 0);
+        const count = this.engine.find(new Request().str(words).word(flags).word(color).encode());
+        this.draw();
+        return count;
+    }
+
+    /** Pick the words of one place the last `find` found, counted from none, and show them. */
+    pickFound(index) {
+        return this.send(new Request().found(index), true).results[0]?.selected === true;
+    }
+
+    /**
+     * Put other words in place of one found place, or — without a number — of every one, last to
+     * first, as one step to undo. Says how many were put. Needs the `find` that found them.
+     */
+    replaceFound(words, index = null) {
+        if (!this.sought?.words) {
+            return 0;
+        }
+        const put = (at) => {
+            if (!this.send(new Request().found(at)).results[0]?.selected) {
+                return false;
+            }
+            return (words === '' ? this.run('delete-backward') : this.run('insert-text', { text: words }))?.changed === true;
+        };
+        let done = 0;
+        if (index !== null) {
+            done = put(index) ? 1 : 0;
+        } else {
+            const count = this.find(this.sought.words, this.sought);
+            this.together(() => {
+                for (let at = count - 1; at >= 0; at -= 1) {
+                    done += put(at) ? 1 : 0;
+                }
+            });
+        }
+        this.find(this.sought.words, this.sought);
+        return done;
+    }
+
     /** Scroll to the block the application knows by a name. `false` if there is none on the pages made. */
     revealBlock(ref) {
         const [found] = this.ask('blocks', { ref }) ?? [];
@@ -1716,6 +1766,13 @@ export class EditorView {
         if (sized !== undefined) {
             event.preventDefault();
             this.setZoom(sized === 0 ? 1 : this.zoom * sized);
+            return;
+        }
+        // The command key with F looks for words, with H replaces them, where a bar for it is there.
+        const seeks = (MAC ? event.metaKey : event.ctrlKey) && !event.altKey && !event.shiftKey ? { f: false, h: true }[event.key.toLowerCase()] : undefined;
+        if (seeks !== undefined && this.onFind) {
+            event.preventDefault();
+            this.onFind(seeks);
             return;
         }
         // A menu the application shows may take a key for itself: the arrows, Enter, Escape.

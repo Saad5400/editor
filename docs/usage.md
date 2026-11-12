@@ -232,6 +232,22 @@ four), `'page-column-gap'` says the room between them in 1/64 point; `'page-colu
 column again. The text reads down the first column, then the second, then the next page; the
 caret follows it.
 
+## Finding and replacing words
+
+The pages are drawn by the editor, so the browser's own search does not see their words. The
+element has a bar for it — Ctrl/⌘+F to look, Ctrl/⌘+H to replace — unless it says `find="off"`;
+on a view you mounted yourself, `finder(view)` from `find.js` gives the same bar (`{ lang,
+words, replace: false }` to change it; the toolbar's item `find` opens it). Arabic is read over
+its short vowels and lengthened joins, and every shape of alef is an alef.
+
+```js
+const count = view.find('الطرف الأول', { wholeWords: true });  // colours every place; says how many
+view.pickFound(0);                    // picks the first and scrolls to it
+view.replaceFound('الطرف الثاني', 0);  // that one place
+view.replaceFound('الطرف الثاني');     // every place, as one step to undo
+view.find('');                        // the colour goes
+```
+
 ## An editor that offers less
 
 ```js

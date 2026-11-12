@@ -304,6 +304,88 @@ def menu_checks(browser, url):
     check('read only, the mouse is offered nothing to change; taken away, the menus leave nothing behind', read == [] and after == [0] and not faults, (read, after, faults))
 
 
+def find_checks(browser, url):
+    """Looking for words and replacing them: the bar at the command key with F and with H."""
+    faults = []
+    view = "document.querySelector('ed-editor').view"
+    page = browser.new_page(viewport={'width': 1100, 'height': 700})
+    page.on('console', lambda m: faults.append(m.text) if m.type == 'error' else None)
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'element.html'))
+    page.wait_for_function("window.heard.includes('ready')")
+    texts = f"{view}.ask('blocks').map((block) => block.text)"
+    count = "document.querySelector('.ed-find-count').textContent"
+    shown = "!document.querySelector('.ed-find').hidden"
+    page.evaluate(f"{view}.focus()")
+    page.keyboard.type('The Party pays. the party signs.')
+    page.keyboard.press('Enter')
+    page.keyboard.type('هذا العَقْدُ بين الطرفين، والعقد مُلزِم.')
+    page.keyboard.press('Enter')
+    page.keyboard.type('Third party, partying.')
+    # The key opens the bar; what is typed is looked for at once and the first place is picked.
+    before = page.evaluate(shown)
+    page.keyboard.press('Control+f')
+    page.keyboard.type('party')
+    first = page.evaluate(f"[{shown}, {count}, {view}.engine.picked_text(), document.activeElement.type]")
+    check('the command key with F opens a bar that looks for what is typed in it and picks the first place',
+          before is False and first == [True, '1 من 4', 'Party', 'search'], (before, first))
+    # Enter goes on, Shift+Enter back, round the end to the start.
+    page.keyboard.press('Enter')
+    page.keyboard.press('Enter')
+    page.keyboard.press('Enter')
+    last = page.evaluate(f"[{count}, {view}.engine.picked_text()]")
+    page.keyboard.press('Enter')
+    round_ = page.evaluate(count)
+    page.keyboard.press('Shift+Enter')
+    back = page.evaluate(count)
+    check('Enter goes to the next place and Shift+Enter to the one before, round the ends',
+          last == ['4 من 4', 'party'] and round_ == '1 من 4' and back == '4 من 4', (last, round_, back))
+    # Capitals count where that is asked, and whole words leave out a word the letters are part of.
+    page.click(".ed-find button[data-does='case']")
+    exact = page.evaluate(count)
+    page.click(".ed-find button[data-does='case']")
+    page.click(".ed-find button[data-does='whole']")
+    whole = page.evaluate(count)
+    page.click(".ed-find button[data-does='whole']")
+    check('capitals are other letters where that is asked, and whole words leave out longer ones',
+          exact.endswith('3') and whole.endswith('3'), (exact, whole))
+    # Arabic is found over its short vowels, and the text in the document keeps them.
+    page.fill('.ed-find input[type=search]', 'العقد')
+    arabic = page.evaluate(f"[{count}, {view}.engine.picked_text()]")
+    check('Arabic words are found whether or not they are written with their short vowels',
+          arabic == ['1 من 2', 'العَقْدُ'], arabic)
+    # Nothing found says so; the text is as it was, with the bar open all the while.
+    page.fill('.ed-find input[type=search]', 'nowhere')
+    none = page.evaluate(f"[{count}, document.querySelector(\".ed-find button[data-does='next']\").disabled]")
+    check('words that stand nowhere are told so', none == ['لا نتائج', True], none)
+    # The command key with H shows the line to replace by: one place, then all, each all one step.
+    page.keyboard.press('Control+h')
+    page.fill('.ed-find input[type=search]', 'party')
+    page.fill('.ed-find input[type=text]', 'side')
+    page.click(".ed-find button[data-does='one']")
+    one = page.evaluate(f"[{texts}[0], {count}]")
+    page.click(".ed-find button[data-does='all']")
+    all_ = page.evaluate(f"[{texts}, {count}]")
+    page.evaluate(f"{view}.undo()")
+    undone = page.evaluate(f"{texts}")
+    check('one place is replaced, then all of them, and all of them are one step to take back',
+          one == ['The side pays. the party signs.', '1 من 3'] and all_[0][0] == 'The side pays. the side signs.' and all_[0][2] == 'Third side, sideing.' and all_[1] == 'لا نتائج'
+          and undone[0] == 'The side pays. the party signs.' and undone[2] == 'Third party, partying.', (one, all_, undone))
+    # Escape closes the bar, takes the colour away and hands the keyboard back to the pages.
+    page.keyboard.press('Escape')
+    page.keyboard.type('!')
+    closed = page.evaluate(f"[{shown}, {view}.find('party'), {view}.find(''), {texts}.join(' ').includes('!')]")
+    check('Escape closes the bar and typing goes on in the pages', closed == [False, 3, 0, True], closed)
+    # A page that is only read looks for words and replaces none.
+    page.evaluate(f"{view}.setEditable(false)")
+    page.evaluate(f"{view}.focus()")
+    page.keyboard.press('Control+h')
+    read = page.evaluate(f"[{shown}, document.querySelectorAll('.ed-find-row')[1].hidden, {view}.replaceFound('x'), {texts}[2]]")
+    check('a page that is only read looks for words and replaces none', read == [True, True, 0, 'Third party, partying.'], read)
+    check('looking for words raises no fault', not faults, faults)
+    page.close()
+
+
 def put_checks(browser, url):
     """What an application's user drags onto the pages, the words in an empty paragraph, and the keyboard taken and given up."""
     faults = []
@@ -1901,6 +1983,7 @@ def main():
             bar_checks(browser, url)
             menu_checks(browser, url)
             put_checks(browser, url)
+            find_checks(browser, url)
             # Fingers that hold and draw are driven through Chromium's own tools: tried there only.
             browser.close()
             print(f"web-test: {checks} checks passed in {'Firefox' if asked == 'firefox' else 'WebKit'} {browser.version}")
@@ -2115,6 +2198,7 @@ def main():
         bar_checks(browser, url)
         menu_checks(browser, url)
         put_checks(browser, url)
+        find_checks(browser, url)
         browser.close()
     print(f'web-test: {checks} checks passed in a browser')
 

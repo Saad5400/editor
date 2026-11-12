@@ -88,6 +88,9 @@ pub struct Marked {
     pub struck: bool,
 }
 
+/// The group what a search found is marked as.
+const FOUND: &str = "found by a search";
+
 #[derive(Debug)]
 pub struct View {
     editor: Editor,
@@ -101,6 +104,8 @@ pub struct View {
     /// The page the user last clicked on: where a caret in what stands on every page — the head, the
     /// foot — is shown.
     at_page: usize,
+    /// What the last search found, first to last: held by ids, so each stays on its words.
+    found: Vec<(Anchor, Anchor)>,
 }
 
 /// The place an anchor stands at. An anchor that holds on to the character before it is on that
@@ -122,7 +127,15 @@ fn anchor(doc: &Document, at: Hit) -> Option<Anchor> {
 impl View {
     pub fn new(editor: Editor, mut pages: Paginator) -> Self {
         pages.update(editor.view());
-        Self { editor, pages, goal: None, others: BTreeMap::new(), marked: BTreeMap::new(), at_page: 0 }
+        Self {
+            editor,
+            pages,
+            goal: None,
+            others: BTreeMap::new(),
+            marked: BTreeMap::new(),
+            at_page: 0,
+            found: Vec::new(),
+        }
     }
 
     pub fn editor(&self) -> &Editor {
@@ -479,6 +492,52 @@ impl View {
         } else {
             self.marked.insert(Arc::from(group), marked);
         }
+    }
+
+    /// Look for words in all the text that is shown, and lay a colour over every place they stand
+    /// at; looking for nothing takes the colour away. Says how many places were found — no more
+    /// than `MOST_FOUND`. What was found stays on its words while the text changes around it.
+    pub fn find(&mut self, wanted: &crate::Wanted<'_>, color: Color) -> usize {
+        let doc = self.editor.view();
+        let mut found = Vec::new();
+        'blocks: for block in ed_api::text_blocks(doc) {
+            let ed_model::Body::Inline(runs) = block.body() else { continue };
+            let text: String = runs.iter().filter(|run| run.is_live()).map(ed_model::TextRun::text).collect();
+            for (from, to) in crate::find_in(&text, wanted) {
+                let ends = doc.anchor_at(block.id(), from, Side::Before).zip(doc.anchor_at(
+                    block.id(),
+                    to,
+                    Side::After,
+                ));
+                found.extend(ends);
+                if found.len() >= crate::MOST_FOUND {
+                    break 'blocks;
+                }
+            }
+        }
+        let marked = found.iter().map(|(from, to)| Marked { from: *from, to: *to, color, struck: false });
+        self.set_marked(FOUND, marked.collect());
+        self.found = found;
+        self.found.len()
+    }
+
+    /// Pick one of the places the last search found, counted from none: its words, from their
+    /// start to their end. `false` where there is no such place, or its words are gone.
+    pub fn pick_found(&mut self, index: usize) -> bool {
+        let doc = self.editor.view();
+        let Some((from, to)) = self.found.get(index).copied() else {
+            return false;
+        };
+        let still = place(doc, &from).zip(place(doc, &to)).is_some_and(|(from, to)| {
+            from.node == to.node
+                && from.offset < to.offset
+                && doc.node(from.node).is_some_and(|node| node.is_live())
+        });
+        if still {
+            self.editor.select(Some(Selection { anchor: from, head: to }));
+            self.goal = None;
+        }
+        still
     }
 
     /// Show where someone else is, or with `None` show them no longer.

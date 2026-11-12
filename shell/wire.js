@@ -165,6 +165,11 @@ export class Request {
         return this.word(13);
     }
 
+    /** Pick one of the places the last search found, counted from none. */
+    found(index) {
+        return this.word(16).word(index);
+    }
+
     encode() {
         return new Uint8Array(new Uint32Array(this.words).buffer);
     }

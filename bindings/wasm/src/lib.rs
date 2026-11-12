@@ -621,6 +621,12 @@ impl Session {
             }
             // Turn what is picked round: its other end is the one that moves now.
             13 => moved(self.view.turn()),
+            // Pick one of the places the last search found, counted from none.
+            16 => {
+                let index = usize::try_from(input.word()?).ok()?;
+                self.elsewhere = true;
+                moved(self.view.pick_found(index))
+            }
             15 => {
                 // Lay the document out to be read on a small screen — one column on the sheet
                 // given, without what belongs to print — or, with a flag of no, as it is printed.
@@ -817,6 +823,20 @@ impl Session {
             ends.map(|(anchor, head)| Other { selection: Selection { anchor, head }, color: Color(color) });
         self.view.set_other(who, other);
         other.is_some()
+    }
+
+    /// Look for words in all the text that is shown and lay a colour over every place they stand
+    /// at. The request: the words, a word of flags (1: capitals are other letters than small
+    /// ones; 2: whole words only) and the colour. The answer is how many places were found, at
+    /// most five thousand; looking for no words finds none and takes the colour away. Arabic is
+    /// read over its short vowels and lengthened joins, and every shape of alef is an alef.
+    pub fn find(&mut self, request: &[u8]) -> u32 {
+        let mut input = In(request);
+        let Some((words, (flags, color))) = input.str().zip(input.word().zip(input.word())) else {
+            return 0;
+        };
+        let wanted = ed_engine::Wanted { words, exact_case: flags & 1 != 0, whole_words: flags & 2 != 0 };
+        u32::try_from(self.view.find(&wanted, Color(color))).unwrap_or(u32::MAX)
     }
 
     /// Lay colours over stretches of text for the application — what a note is about, what a search
@@ -1293,6 +1313,10 @@ macro_rules! export {
 
             pub fn mark(&mut self, request: &[u8]) -> u32 {
                 self.0.mark(request)
+            }
+
+            pub fn find(&mut self, request: &[u8]) -> u32 {
+                self.0.find(request)
             }
 
             pub fn picked_text(&self) -> String {

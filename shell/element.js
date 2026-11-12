@@ -26,6 +26,10 @@
 // (what `menus()` in `menus.js` takes: which parts, their entries, their words).
 // `element.menus` is what `menus()` answered.
 //
+// Looking for words and replacing them (the command key with F, with H) is there unless the
+// attribute `find` says `off`; `findOptions` is what `finder()` in `find.js` takes, and
+// `element.finder` what it answered.
+//
 // Once the editor stands: `element.view`, `element.link`, `element.seat`, `element.bar` (the bar,
 // if one was asked for), and the events `focused` (detail `{ focused }`: the pages took the keyboard, or gave it up), `ready`
 // (detail: `{ view, link, seat }`), `change` (what the view's `onChange` hands over), `field` (the
@@ -34,6 +38,7 @@
 // cannot be reached).
 
 import { mount } from './mount.js';
+import { finder } from './find.js';
 import { menus } from './menus.js';
 import { toolbar } from './toolbar.js';
 
@@ -52,6 +57,7 @@ class EdEditor extends HTMLElement {
         this.toolWords = null;
         this.bar = null;
         this.menuOptions = null;
+        this.findOptions = null;
         this.menus = null;
         this.opening = null;
     }
@@ -73,6 +79,8 @@ class EdEditor extends HTMLElement {
         this.bar?.destroy();
         this.menus?.destroy();
         this.menus = null;
+        this.finder?.destroy();
+        this.finder = null;
         this.view?.destroy();
         this.view = null;
         this.bar = null;
@@ -142,6 +150,10 @@ class EdEditor extends HTMLElement {
             }
             if (this.menuOptions !== null || this.hasAttribute('menus')) {
                 this.menus = menus(view, { lang: said('lang'), ...this.menuOptions });
+            }
+            // Looking for words is there unless the page says it has its own: `find="off"`.
+            if (said('find') !== 'off') {
+                this.finder = finder(view, { lang: said('lang'), ...this.findOptions });
             }
             view.onChange((change) => this.tell('change', change));
             view.onField = (field) => this.tell('field', field);

@@ -13,7 +13,10 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 ## Writing and looks (what a user of the old editor would miss)
 
 - Typing shortcuts (ADR 0037 makes lists, titles and rules of what is typed; keys make a title of
-  a level, a list, and say where lines stand): signs changed as they are typed.
+  a level, a list, and say where lines stand): signs changed as they are typed — `--` to a long
+  dash, straight quotes to curled ones — which the old editor did not do either.
+- Finding (ADR 0057 looks for words and replaces them): words as a pattern, a place found
+  across two blocks, words at the head and foot of pages.
 - Picking: from outside a table into it as whole cells (ADR 0043 picks cells from corner to
   corner, and `pick-column` a column).
 - Tables: lines and padding of a single cell, a table wider than the page, a column of titles
@@ -75,11 +78,14 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 Every line of the list at the end of the study's inventory (file 07) was held against the code by
 a reader who had not written it. What it found and the groups above did not say, most seen first:
 
-- **What comes over, lost**: rows the old editor made itself for a cell taller than a page
-  (`rmRowId`, `rmLinkedTo`: they come over as rows of their own); `anchorId` (where a Word
-  file's contents pointed); a link's `target`, `rel`, `title`; `lineHeight` said on text; a block
+- **What comes over, lost**: `anchorId` (where a Word file's contents pointed: there are no
+  links to a place inside the document); a link's `title` (its `target` and `rel` are not
+  wanted: every link opens in a window of its own, without leave to reach back); a block
   picture's `floating/x/y/align` (the old shape from before 2026-07-26); a drawing written into
-  the document that is more than one box of colour. (Since that reading: the pictures that
+  the document that is more than one box of colour. None of these stands in any of the 244
+  local contracts. (Since that reading: rows the old editor split off a cell taller than its
+  page go back under their row, cell by cell — `rmRowId`, `rmLinkedTo`, told as `joined_rows`
+  —, a block takes the tallest line height its text says, the pictures that
   floated over the page, pictures written into the document or kept under a file's name —
   `/media/<name>`, which the application answers —, cells merged the old editor's own way,
   columns that say their share, a field's choices and a clause's explanation in words all come
@@ -111,7 +117,8 @@ a reader who had not written it. What it found and the groups above did not say,
 - **For the application's code**: no
   place of an offset asked from outside; the whole text with a separator of choice; no way
   back to the old JSON. (Several commands are one step to undo: `view.together`.)
-- **Notes of the old review**: cannot be put back where they were (no search for their words).
+- **Notes of the old review**: put back by looking for their words (`view.find`, `pickFound`,
+  then `add-comment`): no step of the move does it yet, and it is not tried on real notes.
 - **Not carried at all**: the old stored versions, the old Yjs state.
 
 ## Server and application

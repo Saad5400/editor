@@ -2627,3 +2627,38 @@ fn asked_about_one_page_only_what_stands_on_it_is_told_with_its_number_among_all
     assert_eq!(ask_all(&session, "blocks", &[("on-page", Arg::Int(40))]).unwrap().len(), 0, "no such page");
     assert_eq!(ask_all(&session, "blocks", &[("on-page", Arg::Int(-1))]).unwrap().len(), all.len());
 }
+
+#[test]
+fn words_are_looked_for_and_a_place_found_is_picked_and_stays_on_its_words() {
+    let mut session = open(7);
+    send(
+        &mut session,
+        Request::default().typed("one party, two parties").run(editing::SPLIT_BLOCK, &[]).typed("the Party"),
+    );
+    let find = |session: &mut Session, words: &str, flags: u32| {
+        session.find(&Request::default().bytes(words.as_bytes()).word(flags).word(0xFFD4_3B66).0)
+    };
+    assert_eq!(find(&mut session, "part", 0), 3);
+    assert_eq!(find(&mut session, "party", 0), 2);
+    assert_eq!(find(&mut session, "party", 1), 1, "capitals kept");
+    assert_eq!(find(&mut session, "part", 2), 0, "whole words");
+    assert_eq!(find(&mut session, "party", 0), 2);
+    // A place is picked by its number; one that is not there picks nothing.
+    let picked = send(&mut session, Request::default().word(16).word(1));
+    assert_eq!(picked.results, [Ok(1)]);
+    assert_eq!(session.picked_text(), "Party");
+    assert_eq!(send(&mut session, Request::default().word(16).word(2)).results, [Ok(0)]);
+    // Text written before a place leaves it on its words; typing over it takes it away.
+    send(&mut session, Request::default().press(DOC_START, false).typed("And "));
+    send(&mut session, Request::default().word(16).word(0));
+    assert_eq!(session.picked_text(), "party");
+    send(&mut session, Request::default().typed("side"));
+    assert_eq!(texts(&session), ["And one side, two parties", "the Party"]);
+    assert_eq!(
+        send(&mut session, Request::default().word(16).word(0)).results,
+        [Ok(0)],
+        "its words are gone"
+    );
+    assert_eq!(find(&mut session, "", 0), 0);
+    assert_eq!(session.find(&[1, 2, 3]), 0, "a request that cannot be read");
+}

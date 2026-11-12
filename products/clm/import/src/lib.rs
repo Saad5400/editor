@@ -40,6 +40,8 @@ pub struct Report {
     pub floating: usize,
     /// The kinds of node and of mark that were left out, each with how often it was met.
     pub left_out: BTreeMap<String, usize>,
+    /// How many rows the old editor had split off a tall cell were put back under their row.
+    pub joined_rows: usize,
 }
 
 /// What the picture of a page of a contract that is a PDF is named in the document, before the page's
@@ -871,7 +873,11 @@ impl Writer {
             setting.attrs.push((paragraph::ALIGN, word(align)));
         }
         // The height of its lines, as the old editor counted it: a share of the size of their text.
-        let lines = attrs.and_then(|attrs| attrs.get("lineHeight")).and_then(Value::as_f64);
+        // A block that says none takes the tallest its text says: so the old page's lines stood.
+        let lines = attrs
+            .and_then(|attrs| attrs.get("lineHeight"))
+            .and_then(Value::as_f64)
+            .or_else(|| said_on_text(node));
         if let Some(share) =
             lines.map(|lines| (lines * 1000.0).round()).filter(|share| (250.0..=10_000.0).contains(share))
         {
@@ -1315,6 +1321,9 @@ impl Writer {
         // What stands in a cell starts at the cell's top; the table stands under what is before it.
         let above = self.gap.take().unwrap_or(0.0);
         let old_rows = rows_of(node);
+        let before = node.get("content").and_then(Value::as_array).map_or(0, Vec::len);
+        self.report.joined_rows =
+            self.report.joined_rows.saturating_add(before.saturating_sub(old_rows.len()));
         let rows = placed(&old_rows);
         // A cell another lay over held nothing in the old editor; one that does hold words is told.
         for _ in 0..covered_words(&old_rows) {
@@ -1667,13 +1676,27 @@ fn is_cell(kind: &str) -> bool {
     matches!(kind, "tableCell" | "tableHeader" | "parallelCell")
 }
 
+/// The tallest height of lines the text of a block says for itself, where any of it says one.
+fn said_on_text(block: &Value) -> Option<f64> {
+    let parts = block.get("content").and_then(Value::as_array)?;
+    let marks = parts.iter().filter_map(|part| part.get("marks").and_then(Value::as_array)).flatten();
+    marks
+        .filter(|mark| kind_of(mark) == "textStyle")
+        .filter_map(|mark| mark.get("attrs").and_then(|attrs| attrs.get("lineHeight")))
+        .filter_map(|said| said.as_f64().or_else(|| said.as_str().and_then(|said| said.trim().parse().ok())))
+        .filter(|lines| lines.is_finite())
+        .reduce(f64::max)
+}
+
 /// The rows of an old table, each a list of cells, whatever the table really held: what stands where a
 /// row should is a row of one cell, and what stands where a cell should is a cell. Text that stands
 /// loose in a row goes into one cell together.
 fn rows_of(table: &Value) -> Vec<Vec<Value>> {
     let children = |node: &Value| node.get("content").and_then(Value::as_array).cloned().unwrap_or_default();
     let cell = |content: Vec<Value>| serde_json::json!({ "type": "tableCell", "content": content });
-    let mut rows = Vec::new();
+    let mut rows: Vec<Vec<Value>> = Vec::new();
+    // The name each row is known by to the rows split off it, where it has one.
+    let mut names: Vec<Option<String>> = Vec::new();
     for child in children(table) {
         if !matches!(kind_of(&child), "tableRow" | "parallelRow") {
             rows.push(vec![cell(vec![child])]);
@@ -1694,6 +1717,28 @@ fn rows_of(table: &Value) -> Vec<Vec<Value>> {
         if !loose.is_empty() {
             cells.push(cell(loose));
         }
+        // A row the old editor split off a cell taller than its page goes back under the row it was
+        // split from, cell by cell; one that no longer fits that row stays a row of its own.
+        let about = |row: &Value, name: &str| {
+            row.get("attrs").and_then(|attrs| attrs.get(name)).and_then(Value::as_str).map(str::to_owned)
+        };
+        let origin = about(&child, "rmLinkedTo")
+            .and_then(|wanted| names.iter().position(|name| name.as_deref() == Some(wanted.as_str())))
+            .and_then(|at| rows.get_mut(at))
+            .filter(|origin| origin.len() == cells.len());
+        if let Some(origin) = origin {
+            for (into, from) in origin.iter_mut().zip(cells) {
+                let more = children(&from);
+                if let Some(held) = into.get_mut("content").and_then(Value::as_array_mut) {
+                    held.extend(more);
+                } else if let Some(cell) = into.as_object_mut() {
+                    cell.insert("content".to_owned(), Value::Array(more));
+                }
+            }
+            continue;
+        }
+        names.resize(rows.len(), None);
+        names.push(about(&child, "rmRowId"));
         rows.push(cells);
     }
     rows

@@ -106,6 +106,7 @@ fn main() {
     let (mut made, mut refused, mut unsound, mut lost) = (0usize, 0usize, 0usize, 0usize);
     let (mut blocks, mut fields, mut clauses, mut pages) = (0usize, 0usize, 0usize, 0usize);
     let mut floating = 0usize;
+    let mut joined = 0usize;
     let mut left_out: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     for (number, line) in lines.lines().enumerate().filter(|(_, line)| !line.trim().is_empty()) {
         let (doc, report) = match import(line) {
@@ -169,6 +170,7 @@ fn main() {
         fields = fields.saturating_add(report.fields);
         clauses = clauses.saturating_add(report.clauses);
         floating = floating.saturating_add(report.floating);
+        joined = joined.saturating_add(report.joined_rows);
         pages = pages.saturating_add(paginator.pages().len());
         for (what, count) in report.left_out {
             let entry = left_out.entry(what).or_default();
@@ -177,7 +179,7 @@ fn main() {
     }
     println!("{made} documents came over, {refused} refused, {unsound} not sound, {lost} with other letters");
     println!(
-        "{blocks} blocks, {fields} fields ({floating} that float), {clauses} clauses, {pages} pages (without fonts)"
+        "{blocks} blocks, {fields} fields ({floating} that float), {clauses} clauses, {pages} pages (without fonts), {joined} split rows joined"
     );
     println!("left out (times, in how many documents):");
     for (what, (times, docs)) in left_out {

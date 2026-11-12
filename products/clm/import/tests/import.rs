@@ -1396,3 +1396,47 @@ fn blocks_stand_and_are_set_as_the_old_style_sheet_had_them() {
     assert_eq!(prop(&doc, all[10], 0, marks::BOLD, true), Some(AttrValue::Bool(false)));
     assert_eq!(prop(&doc, all[1], 0, marks::BOLD, true), None);
 }
+
+#[test]
+fn rows_split_off_a_tall_cell_go_back_under_their_row_and_text_may_say_how_tall_its_lines_are() {
+    let cell = |text: &str| {
+        format!(
+            r#"{{"type":"tableCell","content":[{{"type":"paragraph","content":[{{"type":"text","text":"{text}"}}]}}]}}"#
+        )
+    };
+    let row = |attrs: &str, cells: &[&str]| {
+        let cells: Vec<String> = cells.iter().map(|text| cell(text)).collect();
+        format!(r#"{{"type":"tableRow","attrs":{attrs},"content":[{}]}}"#, cells.join(","))
+    };
+    let json = format!(
+        r#"{{"type":"doc","content":[
+          {{"type":"paragraph","content":[
+            {{"type":"text","text":"tall ","marks":[{{"type":"textStyle","attrs":{{"lineHeight":"2"}}}}]}},
+            {{"type":"text","text":"taller","marks":[{{"type":"textStyle","attrs":{{"lineHeight":2.5}}}}]}},
+            {{"type":"text","text":" none","marks":[{{"type":"textStyle","attrs":{{"lineHeight":""}}}}]}}]}},
+          {{"type":"paragraph","attrs":{{"lineHeight":1.2}},"content":[
+            {{"type":"text","text":"its own","marks":[{{"type":"textStyle","attrs":{{"lineHeight":"3"}}}}]}}]}},
+          {{"type":"table","content":[{},{},{},{},{}]}}
+        ]}}"#,
+        row(r#"{"rmRowId":"r-1"}"#, &["a", "b"]),
+        row(r#"{"rmLinkedTo":"r-1"}"#, &["a2", "b2"]),
+        row(r#"{"rmLinkedTo":"r-1"}"#, &["a3", "b3"]),
+        row(r#"{"rmLinkedTo":"gone"}"#, &["c", "d"]),
+        row(r#"{"rmLinkedTo":"r-1"}"#, &["alone"]),
+    );
+    let (doc, report) = made(&json);
+    assert!(report.left_out.is_empty(), "{:?}", report.left_out);
+    assert_eq!(report.joined_rows, 2);
+    let blocks = text_blocks(&doc);
+    let lines: Vec<_> =
+        blocks.iter().take(2).map(|block| attr(&doc, *block, paragraph::LINE_OF_SIZE)).collect();
+    assert_eq!(lines, [Some(AttrValue::Int(2500)), Some(AttrValue::Int(1200))]);
+    // The words of the rows that were split off stand under those of their row, cell by cell; a
+    // row whose row is gone, and one that has other cells than its row, stay rows of their own.
+    assert_eq!(
+        texts(&doc)[2..],
+        ["a", "a2", "a3", "b", "b2", "b3", "c", "d", "alone", ""].map(str::to_owned),
+        "{:?}",
+        texts(&doc)
+    );
+}
