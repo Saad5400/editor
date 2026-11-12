@@ -262,7 +262,16 @@ export function menus(view, options = {}) {
         const wide = view.pages.clientWidth;
         const left = dir === 'rtl' ? spot.left - box.offsetWidth : spot.left;
         box.style.left = `${Math.min(Math.max(left, 4), Math.max(wide - box.offsetWidth - 4, 4))}px`;
-        box.style.top = `${spot.top}px`;
+        // And inside what the window shows of them: over its place where there is no room under
+        // it, and no taller than the window, with the rest scrolled to.
+        const [pages, host] = [view.pages.getBoundingClientRect(), view.host.getBoundingClientRect()];
+        const seen = [Math.max(host.top, 0) - pages.top + 4, Math.min(host.bottom, page.defaultView.innerHeight) - pages.top - 4];
+        box.style.maxHeight = `${Math.max(seen[1] - seen[0], 80)}px`;
+        box.style.overflowY = 'auto';
+        const tall = box.offsetHeight;
+        const over = (spot.over ?? spot.top - 24) - tall - 4;
+        const top = spot.top + tall <= seen[1] ? spot.top : over >= seen[0] ? over : Math.max(seen[0], seen[1] - tall);
+        box.style.top = `${top}px`;
         list = { box, buttons, shown, before, at: -1 };
         if (buttons.length) {
             mark(0);
@@ -291,6 +300,8 @@ export function menus(view, options = {}) {
         }
         return false;
     };
+    // A list the mouse opened is about a place the window showed: scrolled away from, it closes.
+    listen(view.host, 'scroll', () => list && !slashed && close());
     // A press anywhere else closes the list — also from inside a part of the page with a root of its own.
     listen(page, 'pointerdown', (event) => list && !event.composedPath().includes(list.box) && close(), true);
 
@@ -327,7 +338,8 @@ export function menus(view, options = {}) {
             }
         };
         const spot = view.spot({ page: caret.page, x: caret.x, y: caret.y + caret.height });
-        open(found, { left: spot.left, top: spot.top + 4 }, { before: erase });
+        const over = view.spot({ page: caret.page, x: caret.x, y: caret.y }).top;
+        open(found, { left: spot.left, top: spot.top + 4, over }, { before: erase });
         slashed = true;
     };
 

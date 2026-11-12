@@ -448,6 +448,17 @@ def menu_checks(browser, url):
     page.keyboard.type('x a/')
     left = page.evaluate(f"[{texts}, document.querySelectorAll('.ed-list').length]")
     check('Escape leaves the sign as it was typed, and a sign inside a line opens nothing', left == [['Heading', '/x a/'], 0], left)
+    # At the foot of the window the list stands over its line, all of it seen.
+    for _ in range(40):
+        page.keyboard.press('Enter')
+    page.keyboard.type('/')
+    low = page.evaluate("(() => { const box = document.querySelector('.ed-list').getBoundingClientRect(); return [box.top >= 0, box.bottom <= innerHeight, box.height > 100]; })()")
+    page.keyboard.press('Escape')
+    page.keyboard.press('Backspace')
+    for _ in range(40):
+        page.keyboard.press('Backspace')
+    page.evaluate(f"(async () => {{ {view}.host.scrollTop = 0; scrollTo(0, 0); await {settle}; }})()")
+    check('a list opened at the foot of the window stands over its line, inside the window', low == [True, True, True], low)
     # Text picked with the mouse has a small bar over it; its buttons work on what is picked.
     box = page.evaluate(f"(() => {{ const block = {view}.ask('blocks')[0]; const spot = {view}.spot(block); const pages = {view}.pages.getBoundingClientRect(); const k = {view}.scale / 64; return [pages.left + spot.left, pages.top + spot.top + block.height * k / 2, block.width * k]; }})()")
     page.mouse.move(box[0] + 2, box[1])
@@ -632,6 +643,21 @@ def picture_checks(browser, url):
     shown = page.evaluate("[document.querySelectorAll('.ed-at-picture').length, document.querySelectorAll('.ed-float:not(.ed-at-picture)').length, [...document.querySelectorAll('.ed-at-picture button')].map((b) => b.dataset.item)]")
     check('a picture that is pressed on has a bar of its own, and the bar of picked text stays away',
           none == 0 and shown == [1, 0, ['picture-float', 'picture-lock', 'picture-alt', 'picture-crop', 'picture-remove']], (none, shown))
+    # A frame stands round it with a handle at each corner; the upper one drawn outward makes it larger.
+    frame = page.evaluate("(() => { const f = document.querySelector('.ed-frame'); if (!f) return null; const r = f.getBoundingClientRect(); return [r.left, r.top, r.width, r.height, [...f.querySelectorAll('i')].filter((i) => getComputedStyle(i).display !== 'none').length]; })()")
+    page.mouse.move(frame[0], frame[1])
+    page.mouse.down()
+    page.mouse.move(frame[0] - 40, frame[1] - 20, steps=4)
+    page.mouse.up()
+    page.evaluate(settle)
+    larger = page.evaluate(f"[Math.round({images}[0].width / 64), Math.round({images}[0].height / 64), document.querySelectorAll('.ed-frame').length]")
+    page.evaluate(f"{view}.undo()")
+    box = where()
+    page.mouse.click(box[0] + box[2] / 2, box[1] + box[3] / 2)
+    page.mouse.move(box[0] + box[2] / 2, box[1] + box[3] / 2 + 1)
+    over = page.evaluate(f"{view}.pages.style.cursor")
+    check('a pressed picture has a frame with a handle at each corner, any of which makes it larger or smaller in its shape',
+          frame is not None and abs(frame[2] - box[2]) < 2 and frame[4] == 4 and larger[0] > 120 and abs(larger[0] - 2 * larger[1]) <= 1 and larger[2] == 1 and over == 'default', (frame, box, larger, over))
     # Kept as it is: it says so, and is neither floated nor cut until that is taken off.
     press('lock')
     kept = page.evaluate(f"[{images}[0].locked === true, {state('lock')}, {state('float')}, {state('crop')}]")

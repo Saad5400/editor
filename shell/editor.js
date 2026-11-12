@@ -46,6 +46,14 @@ const STYLE = `
 .ed-plus { position: absolute; width: 16px; height: 18px; margin-top: 1px; padding: 0; border: 0; border-radius: 3px; background: none;
   color: #6b7280; font: 16px/18px system-ui, sans-serif; cursor: pointer; opacity: 0.55; z-index: 2; }
 .ed-plus:hover { opacity: 1; background-color: rgb(0 0 0 / 0.06); }
+.ed-frame { position: absolute; box-sizing: border-box; border: 1.5px solid #1c7ed6; pointer-events: none; z-index: 2; }
+.ed-frame i { position: absolute; width: 10px; height: 10px; margin: -6px; box-sizing: border-box; background: #fff; border: 1.5px solid #1c7ed6;
+  border-radius: 2px; pointer-events: auto; touch-action: none; }
+.ed-frame i[data-at='nw'] { left: 0; top: 0; cursor: nwse-resize; }
+.ed-frame i[data-at='ne'] { right: 0; top: 0; cursor: nesw-resize; }
+.ed-frame i[data-at='sw'] { left: 0; bottom: 0; cursor: nesw-resize; }
+.ed-frame i[data-at='se'] { right: 0; bottom: 0; cursor: nwse-resize; }
+.ed-frame.ed-kept i, .ed-frame.ed-floats i:not([data-at='se']) { display: none; }
 .ed-drop-caret { position: absolute; width: 2px; margin-left: -1px; background: #1c7ed6; pointer-events: none; z-index: 3; }
 .ed-drop { position: absolute; height: 2px; background: #1c7ed6; pointer-events: none; z-index: 2; }
 .ed-menu { position: absolute; z-index: 4; display: flex; gap: 2px; padding: 3px; border-radius: 8px; background: #212529;
@@ -153,8 +161,10 @@ export class EditorView {
         // A field's box held by the mouse, and the box that shows where it would stand.
         this.grab = null;
         this.ghost = null;
-        // The picture last pressed on: its number among the document's and where it is had from.
+        // The picture last pressed on: its number among the document's and where it is had from;
+        // and the frame that stands round it.
         this.pictured = null;
+        this.frame = null;
         // The looks taken from text to give to the text picked next.
         this.brush = null;
         // Picked text the mouse took hold of, and the line that shows where it would go.
@@ -725,6 +735,7 @@ export class EditorView {
         // pages change.
         this.cells = null;
         this.blocks = null;
+        this.pics = null;
         // The document may ask for a sheet of its own: the pages are as large as the engine says.
         this.sheet.width = answer.sheet.width / AU;
         this.sheet.height = answer.sheet.height / AU;
@@ -913,6 +924,46 @@ export class EditorView {
         }
         this.placeInput();
         this.placeHandles();
+        this.placeFrame();
+    }
+
+    /**
+     * The picture last pressed on has a frame round it, with a handle at each corner to draw it
+     * larger or smaller by (one that floats: at its lower corner; one kept as it is: none).
+     */
+    placeFrame() {
+        const found = this.pictured && this.editable && !this.grab ? this.pictureHeld() : null;
+        if (!found || found.page === undefined) {
+            this.frame?.remove();
+            this.frame = null;
+            return;
+        }
+        if (!this.frame) {
+            this.frame = this.host.ownerDocument.createElement('div');
+            this.frame.className = 'ed-frame';
+            for (const at of ['nw', 'ne', 'sw', 'se']) {
+                const handle = this.host.ownerDocument.createElement('i');
+                handle.dataset.at = at;
+                handle.addEventListener('pointerdown', (event) => {
+                    const held = this.pictureHeld();
+                    if (!held || held.locked) {
+                        return;
+                    }
+                    event.preventDefault();
+                    event.stopPropagation();
+                    const sides = [at.includes('w') ? -1 : 1, at.includes('n') ? -1 : 1];
+                    this.grab = { field: held, picture: true, corner: true, sides, index: held.index, from: [event.clientX, event.clientY], moved: false, page: held.page };
+                    handle.setPointerCapture(event.pointerId);
+                });
+                this.frame.append(handle);
+            }
+            this.pages.append(this.frame);
+        }
+        const spot = this.spot(found);
+        const k = this.scale / AU;
+        this.frame.classList.toggle('ed-kept', found.locked === true);
+        this.frame.classList.toggle('ed-floats', found.floats === true);
+        Object.assign(this.frame.style, { left: `${spot.left}px`, top: `${spot.top}px`, width: `${found.width * k}px`, height: `${found.height * k}px` });
     }
 
     /**
@@ -1424,7 +1475,7 @@ export class EditorView {
         const inside = (box) => box.page === page && x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height;
         // The pictures of the page pressed on, each with its number among the document's; the one
         // pressed on is the one a menu about pictures is about, until something else is pressed.
-        const pictures = this.ask('images', { 'on-page': page }) ?? [];
+        const pictures = this.imagesOn(page);
         const pressed = pictures.find(inside);
         this.pictured = pressed ? { index: pressed.index, src: pressed.src ?? null } : null;
         const picture = pictures.find((image) => !image.floats && !image.locked && inside(image) && atCorner(image));
@@ -1512,6 +1563,15 @@ export class EditorView {
         }
     }
 
+    /** The pictures of a page, each with its number among the document's, until something changes. */
+    imagesOn(page) {
+        this.pics ??= new Map();
+        if (!this.pics.has(page)) {
+            this.pics.set(page, this.ask('images', { 'on-page': page }) ?? []);
+        }
+        return this.pics.get(page);
+    }
+
     /** The cells of tables that start on a page, as the engine tells them, until something changes. */
     cellsOn(page) {
         this.cells ??= new Map();
@@ -1567,11 +1627,14 @@ export class EditorView {
             return { x: edge.at + across, y: cell.y, width: 0, height: cell.height, across, down };
         }
         const least = 10 * AU;
-        if (corner && this.grab.picture && !event.shiftKey) {
+        if (corner && this.grab.picture) {
             // A picture keeps its shape as its corner is drawn, and is never smaller than thirty
-            // points across; with the shift key it is drawn to any shape.
-            const width = Math.max(30 * AU, field.width + across);
-            return { x: field.x, y: field.y, width, height: (width * field.height) / field.width, across, down };
+            // points across; with the shift key it is drawn to any shape. The corner across from
+            // the one that is held stays where it is.
+            const [sx, sy] = this.grab.sides ?? [1, 1];
+            const width = Math.max(30 * AU, field.width + sx * across);
+            const height = event.shiftKey ? Math.max(least, field.height + sy * down) : (width * field.height) / field.width;
+            return { x: sx < 0 ? field.x + field.width - width : field.x, y: sy < 0 ? field.y + field.height - height : field.y, width, height, across, down };
         }
         if (corner) {
             const [width, height] = [Math.max(least, field.width + across), Math.max(least, field.height + down)];
@@ -1609,6 +1672,10 @@ export class EditorView {
         }
         if (picture && index !== undefined) {
             if (moved) {
+                // A picture that floats stays on its sheet: no part of it is carried off the paper.
+                const [wide, tall] = [this.sheet.width * AU, this.sheet.height * AU];
+                box.across = Math.min(Math.max(field.x + box.across, 0), Math.max(wide - field.width, 0)) - field.x;
+                box.down = Math.min(Math.max(field.y + box.down, 0), Math.max(tall - field.height, 0)) - field.y;
                 const to = (side) => ({ index, x: Math.round(field.across + side * box.across), y: Math.round(field.down + box.down) });
                 this.run('set-image-place', to(1));
                 // In a block that reads from the right, further across is further left.
@@ -1705,7 +1772,10 @@ export class EditorView {
             const { page, x, y } = this.place(event);
             const edge = this.edgeAt(page, x, y);
             if (!this.brush) {
-                this.pages.style.cursor = edge ? (edge.row ? 'row-resize' : 'col-resize') : '';
+                // Over a table's edge the pointer says the edge can be moved; over a picture, that
+                // it is a thing to take hold of and no text.
+                const over = edge ? null : this.imagesOn(page).find((image) => image.page === page && x >= image.x && x <= image.x + image.width && y >= image.y && y <= image.y + image.height);
+                this.pages.style.cursor = edge ? (edge.row ? 'row-resize' : 'col-resize') : over ? (over.floats && !over.locked ? 'move' : 'default') : '';
             }
             // Beside the block under a mouse stands a grip to take it by and move it — not while
             // the mouse is on a table's edge, which the grip would lie over.
