@@ -1808,6 +1808,14 @@ export class EditorView {
         if (!['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) {
             this.pictured = null;
         }
+        // The command key with Enter: what follows the caret starts a page of its own, as in Word —
+        // one step to take back.
+        if ((MAC ? event.metaKey : event.ctrlKey) && !event.altKey && !event.shiftKey && event.key === 'Enter' && !this.without.includes('editing')) {
+            event.preventDefault();
+            this.together(() => this.run('split-block').changed && this.run('set-keep', { 'page-break-before': true }));
+            this.reveal(this.state.caret);
+            return;
+        }
         // The command key with F looks for words, with H replaces them, where a bar for it is there.
         const seeks = (MAC ? event.metaKey : event.ctrlKey) && !event.altKey && !event.shiftKey ? { f: false, h: true }[event.key.toLowerCase()] : undefined;
         if (seeks !== undefined && this.onFind) {
@@ -2145,9 +2153,10 @@ export class EditorView {
             case 'Backspace':
                 // Where nothing is written — the pages of a contract that is a PDF — the erase keys
                 // still take away the field that is picked.
-                return this.without.includes('editing') ? this.eraseField(request) : request.run('delete-backward');
+                // With the word key held, a whole word goes.
+                return this.without.includes('editing') ? this.eraseField(request) : request.run('delete-backward', word ? { word: true } : {});
             case 'Delete':
-                return this.without.includes('editing') ? this.eraseField(request) : request.run('delete-forward');
+                return this.without.includes('editing') ? this.eraseField(request) : request.run('delete-forward', word ? { word: true } : {});
             case 'Tab':
                 // A tab in the text, a level in a list, the next cell in a table: the plugins decide.
                 return event.ctrlKey || event.metaKey || event.altKey ? null : request.run(event.shiftKey ? 'back-tab' : 'tab');

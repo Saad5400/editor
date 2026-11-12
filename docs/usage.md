@@ -351,6 +351,8 @@ Ctrl/⌘+. and Ctrl/⌘+, for text small above and below its line): Ctrl/⌘+Alt
 makes the caret's block a title of that level and Ctrl/⌘+Alt+0 a paragraph; Ctrl/⌘+Shift+7 a
 numbered list, +8 a list of dots, +B a quote, +S strikes the text through; Ctrl/⌘+Shift+L, E, R, J put the lines at the start, the middle,
 the end, or from edge to edge; Ctrl/⌘+K makes or changes a link; Alt+Shift+↑/↓ moves the block.
+Ctrl+Backspace and Ctrl+Delete (⌥ on a Mac) erase a whole word; Ctrl/⌘+Enter starts a new page;
+Ctrl/⌘+F looks for words and Ctrl/⌘+H replaces them.
 
 Typed, not chosen: `- `, `1. `, `# ` and their like at the start of a paragraph make a list or a
 title, `> ` a quote, `---` a line across; `**words**` makes the words bold as the last sign is

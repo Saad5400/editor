@@ -285,6 +285,22 @@ def look_checks(browser, url):
     unset = page.evaluate(state)
     check('a paragraph is set further in, its lines apart and on a page of its own from the bar, and back',
           start == [0, 0, False, True, '', 'false', 1] and set_ == [3072, 2000, True, False, '2000', 'true', 2] and unset == [0, 0, False, True, '', 'false', 1], (start, set_, unset))
+    # The word key with the erase keys takes a whole word; the command key with Enter starts a page.
+    page.keyboard.press('ControlOrMeta+End')
+    page.keyboard.press('Control+Backspace')
+    word = page.evaluate(f"{view}.ask('blocks').map((block) => block.text)")
+    page.keyboard.press('Home')
+    page.keyboard.press('Control+Delete')
+    on = page.evaluate(f"{view}.ask('blocks').map((block) => block.text)")
+    page.keyboard.press('End')
+    page.keyboard.press('ControlOrMeta+Enter')
+    page.keyboard.type('new page')
+    broke = page.evaluate(f"[{view}.state.pages, {view}.ask('blocks').map((block) => [block.text, block.page])]")
+    page.evaluate(f"{view}.undo()")
+    page.evaluate(f"{view}.undo()")
+    one = page.evaluate(f"[{view}.state.pages, {view}.ask('blocks').length]")
+    check('the word key erases a whole word either way, and the command key with Enter starts a page in one step',
+          word == ['fancy plain words', 'ثلاث كلمات '] and on == ['fancy plain words', 'كلمات '] and broke == [2, [['fancy plain words', 0], ['كلمات ', 0], ['new page', 1]]] and one == [1, 2], (word, on, broke, one))
     # A reader counts too, and clears nothing.
     page.evaluate(f"{view}.setEditable(false)")
     page.evaluate(settle)

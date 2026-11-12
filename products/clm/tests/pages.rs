@@ -5793,6 +5793,37 @@ fn shades(list: &List, color: Color) -> Vec<ed_display::Rect> {
 }
 
 #[test]
+fn the_erase_keys_take_a_whole_word_where_that_is_asked() {
+    let mut world = World::new(sheet(400, 2000));
+    world.write(&["one two,  three", "العَقْد الأول"]);
+    let whole = || Args::new().with("word", AttrValue::Bool(true));
+    // Back: the spaces before the caret and the word before them; a sign that is no letter alone.
+    world.caret(0, 15);
+    world.run(editing::DELETE_BACKWARD, &whole());
+    assert_eq!(world.texts()[0], "one two,  ");
+    world.run(editing::DELETE_BACKWARD, &whole());
+    assert_eq!(world.texts()[0], "one two");
+    world.run(editing::DELETE_BACKWARD, &whole());
+    assert_eq!(world.texts()[0], "one ");
+    // Inside a word: from the caret to the word's start, and no further.
+    world.caret(0, 2);
+    world.run(editing::DELETE_BACKWARD, &whole());
+    assert_eq!(world.texts()[0], "e ");
+    // On: the word and the spaces after it. A word written with its short vowels is one word.
+    world.caret(1, 0);
+    world.run(editing::DELETE_FORWARD, &whole());
+    assert_eq!(world.texts()[1], "الأول");
+    world.run(editing::DELETE_FORWARD, &whole());
+    assert_eq!(world.texts()[1], "");
+    // At a block's start the blocks are joined, as without the word key.
+    world.run(editing::DELETE_BACKWARD, &whole());
+    assert_eq!(world.texts(), ["e "]);
+    let wrong = Args::new().with("word", int(1));
+    assert_eq!(world.try_run(editing::DELETE_BACKWARD, &wrong), Err(CommandError::BadArg(Arc::from("word"))));
+    world.doc().check().unwrap();
+}
+
+#[test]
 fn text_is_given_all_its_looks_at_once_and_made_plain_again() {
     let mut world = World::new(sheet(400, 2000));
     world.write(&["plain bold link"]);

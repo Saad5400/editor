@@ -13,7 +13,9 @@ pub const ID: &str = "editing";
 /// units before the caret instead: for text that changes while it is being composed.
 pub const INSERT_TEXT: &str = "insert-text";
 pub const INSERT_LINE_BREAK: &str = "insert-line-break";
+/// Erase what is picked, or the sign before the caret; with `word` true the word before it.
 pub const DELETE_BACKWARD: &str = "delete-backward";
+/// Erase what is picked, or the sign after the caret; with `word` true the word after it.
 pub const DELETE_FORWARD: &str = "delete-forward";
 pub const SPLIT_BLOCK: &str = "split-block";
 /// What the tab key does where no plugin has another use for it: a tab in the text.
@@ -219,7 +221,51 @@ fn step_forward(text: &str, offset: usize) -> u64 {
     units(text.get(offset..end).unwrap_or(""))
 }
 
-fn delete_backward(tx: &mut Tx<'_>) -> Result<Applied, CommandError> {
+/// Whether a command asks for a whole word: `word` true.
+fn whole_word(args: &ed_api::Args) -> Result<bool, CommandError> {
+    match args.get("word") {
+        None | Some(AttrValue::Null | AttrValue::Bool(false)) => Ok(false),
+        Some(AttrValue::Bool(true)) => Ok(true),
+        Some(_) => Err(CommandError::BadArg(Arc::from("word"))),
+    }
+}
+
+/// A sign that is part of a word: a letter, a digit, or a mark written on one.
+fn of_word(c: char) -> bool {
+    c.is_alphanumeric()
+        || matches!(c, '\u{0300}'..='\u{036F}' | '\u{0610}'..='\u{061A}' | '\u{064B}'..='\u{065F}' | '\u{0670}' | '\u{0640}' | '\'' | '\u{2019}')
+}
+
+/// How many UTF-16 units before an offset the erase key removes with the word key held: the
+/// spaces before the caret and the word before them, or one sign that is neither.
+fn word_back(text: &str, offset: usize) -> u64 {
+    let before = text.get(..offset).unwrap_or("");
+    let bare = before.trim_end_matches(|c: char| c.is_whitespace() && c != '\n');
+    let word = bare.trim_end_matches(of_word);
+    let kept = if word.len() < bare.len() {
+        word.len()
+    } else {
+        bare.char_indices().next_back().map_or(0, |(at, _)| at)
+    };
+    units(before.get(kept..).unwrap_or(""))
+}
+
+/// The same after an offset: the word the caret is in or before, and the spaces after it.
+fn word_forward(text: &str, offset: usize) -> u64 {
+    let after = text.get(offset..).unwrap_or("");
+    let rest = after.trim_start_matches(of_word);
+    let rest = if rest.len() < after.len() {
+        rest
+    } else {
+        let mut signs = after.chars();
+        signs.next();
+        signs.as_str()
+    };
+    let rest = rest.trim_start_matches(|c: char| c.is_whitespace() && c != '\n');
+    units(after.get(..after.len().saturating_sub(rest.len())).unwrap_or(""))
+}
+
+fn delete_backward(tx: &mut Tx<'_>, word: bool) -> Result<Applied, CommandError> {
     if picked(tx) {
         return Ok(if erase_selection(tx)?.is_some() { Applied::Yes } else { Applied::NotApplicable });
     }
@@ -228,7 +274,7 @@ fn delete_backward(tx: &mut Tx<'_>) -> Result<Applied, CommandError> {
     };
     let text = tx.doc().text(node).unwrap_or_default();
     if let Some(here) = byte(&text, at).filter(|here| *here > 0) {
-        let start = at.saturating_sub(step_back(&text, here));
+        let start = at.saturating_sub(if word { word_back(&text, here) } else { step_back(&text, here) });
         tx.delete_text(node, start, at)?;
         tx.place_caret(node, start)?;
         tx.step("erase-back", true);
@@ -247,7 +293,7 @@ fn delete_backward(tx: &mut Tx<'_>) -> Result<Applied, CommandError> {
     Ok(Applied::Yes)
 }
 
-fn delete_forward(tx: &mut Tx<'_>) -> Result<Applied, CommandError> {
+fn delete_forward(tx: &mut Tx<'_>, word: bool) -> Result<Applied, CommandError> {
     if picked(tx) {
         return Ok(if erase_selection(tx)?.is_some() { Applied::Yes } else { Applied::NotApplicable });
     }
@@ -256,7 +302,8 @@ fn delete_forward(tx: &mut Tx<'_>) -> Result<Applied, CommandError> {
     };
     let text = tx.doc().text(node).unwrap_or_default();
     if let Some(here) = byte(&text, at).filter(|here| *here < text.len()) {
-        tx.delete_text(node, at, at.saturating_add(step_forward(&text, here)))?;
+        let far = if word { word_forward(&text, here) } else { step_forward(&text, here) };
+        tx.delete_text(node, at, at.saturating_add(far))?;
         tx.place_caret(node, at)?;
         tx.step("erase-on", true);
         return Ok(Applied::Yes);
@@ -320,8 +367,8 @@ impl Plugin for Editing {
         r.command(&Name::new(INSERT_LINE_BREAK), |tx, _| insert(tx, "\n", false))?;
         r.command(&Name::new(TAB), |tx, _| insert(tx, "\t", false))?;
         r.command(&Name::new(BACK_TAB), |_, _| Ok(Applied::NotApplicable))?;
-        r.command(&Name::new(DELETE_BACKWARD), |tx, _| delete_backward(tx))?;
-        r.command(&Name::new(DELETE_FORWARD), |tx, _| delete_forward(tx))?;
+        r.command(&Name::new(DELETE_BACKWARD), |tx, args| delete_backward(tx, whole_word(args)?))?;
+        r.command(&Name::new(DELETE_FORWARD), |tx, args| delete_forward(tx, whole_word(args)?))?;
         r.command(&Name::new(SPLIT_BLOCK), |tx, _| {
             let Some((node, at)) = erase_selection(tx)? else {
                 return Ok(Applied::NotApplicable);
