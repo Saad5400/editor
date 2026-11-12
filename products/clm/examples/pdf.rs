@@ -11,7 +11,7 @@ use ed_base::{ActorId, Au};
 use ed_engine::{Editor, Replica, View};
 use ed_layout::{Geometry, Paginator, Policy, Resources};
 use ed_model::{AllowAll, AttrValue};
-use ed_pdf::{Sources, export};
+use ed_pdf::Sources;
 use ed_product_clm::{blank, document, editing, heading, image, list, marks, paragraph, plugins, table};
 use ed_text::Font;
 
@@ -23,6 +23,24 @@ fn word(text: &str) -> AttrValue {
     AttrValue::Str(Arc::from(text))
 }
 
+/// What the file keeps besides what its pages draw: its links and its titles.
+fn marks(found: ed_api::Landmarks) -> ed_pdf::Marks {
+    let link = |(page, rect, address): (usize, ed_display::Rect, Arc<str>)| ed_pdf::Link {
+        page,
+        rect,
+        address: address.to_string(),
+    };
+    ed_pdf::Marks {
+        links: found.links.into_iter().map(link).collect(),
+        titles: found
+            .titles
+            .into_iter()
+            .map(|(level, text, page, y)| ed_pdf::Title { level, text, page, y })
+            .collect(),
+    }
+}
+
+#[allow(clippy::too_many_lines, reason = "one contract, written from its first word to its last")]
 fn main() {
     // Without a file name the file is made and measured, not written.
     let out = std::env::args().nth(1).filter(|name| !name.starts_with("--"));
@@ -120,7 +138,9 @@ fn main() {
         return;
     }
     let sheet = view.pages().geometry();
-    let bytes = export(&lists, sheet.width, sheet.height, &Sources { font: &font, image: &picture }).unwrap();
+    let marks = marks(registry.landmarks(view.editor().view(), view.pages()));
+    let sources = Sources { font: &font, image: &picture };
+    let bytes = ed_pdf::export_with(&lists, sheet.width, sheet.height, &sources, &marks).unwrap();
     if let Some(out) = &out {
         std::fs::write(out, &bytes).unwrap();
     }

@@ -1761,6 +1761,12 @@ fn comments_are_written_about_text_answered_changed_and_taken_away() {
     };
     // With nothing picked there is nothing to write about; words are needed, and no signs that steer.
     assert_eq!(send(&mut session, add("why?", "Ann")).results, [Ok(0)]);
+    send(&mut session, Request::default().press(DOC_START, false).press(RIGHT, false));
+    assert_eq!(
+        send(&mut session, add("why?", "Ann")).results,
+        [Ok(0)],
+        "a caret between two letters picks none"
+    );
     let mut pick = Request::default().press(DOC_START, false);
     for step in 0..9 {
         pick = pick.press(RIGHT, step >= 4);
@@ -1846,6 +1852,14 @@ fn comments_are_written_about_text_answered_changed_and_taken_away() {
     send(&mut session, Request::default().word(4));
     assert_eq!(ask(&session, comment::COMMENTS, &[]).unwrap().len(), 4);
     assert_eq!(about(&session), 2);
+    // A comment about words in two blocks lies over both.
+    send(&mut session, Request::default().press(DOC_START, false).press(RIGHT, false).press(DOC_END, true));
+    assert_eq!(send(&mut session, add("All of it.", "Ann")).results, [Ok(2)]);
+    assert_eq!(about(&session), 4, "one more box in each block");
+    let all = ask(&session, comment::COMMENTS, &[]).unwrap();
+    let all = all.iter().find(|record| said(record, "text") == "All of it.").unwrap().clone();
+    assert_eq!(said(&all, "about"), "ow: The price is high", "told with its words in the block it starts in");
+    send(&mut session, Request::default().word(4));
     // A document opened with comments in it shows them from the start; a reader writes none, one
     // who may only suggest does.
     let snapshot = session.snapshot();

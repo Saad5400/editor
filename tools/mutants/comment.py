@@ -20,7 +20,7 @@ MUTANTS = [
  ('an answer is written by nobody', P, 'data: Some(kept(who, Some(re), text)) })?;', 'data: Some(kept("", Some(re), text)) })?;'),
  ('the same words again are a change', P, '    if old == text {\n        return Ok(Applied::NotApplicable);\n    }\n', ''),
  ('changed words lose who wrote them', P, 'let data = Some(kept(who, re, text));', 'let data = Some(kept("", re, text));'),
- ('a comment is taken away without its answers', P, 'for one in core::iter::once(id).chain(answers.map(|(answer, _)| answer)) {', 'for one in core::iter::once(id) {'),
+ ('a comment is taken away without its answers', P, 'for one in core::iter::once(id).chain(answers.map(|(answer, _)| answer)) {', 'for one in core::iter::once(id).chain(answers.map(|(answer, _)| answer).take(0)) {'),
  ('a comment that is gone is answered', P, '.filter(|range| range.kind == kind() && range.is_live())', '.filter(|range| range.kind == kind())'),
  ('answers lay a colour of their own', P, 'let first = standing(doc).filter(|(_, range)| said(range).is_some_and(|(_, re, _)| re.is_none()));', 'let first = standing(doc);'),
  ('nothing is laid behind what a comment is about', P, 'first.map(|(_, range)| (range.start, range.end, ABOUT)).collect()', 'first.take(0).map(|(_, range)| (range.start, range.end, ABOUT)).collect()'),

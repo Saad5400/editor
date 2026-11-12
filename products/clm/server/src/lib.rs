@@ -117,7 +117,24 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
         };
         let sheet = pages.geometry();
         let sources = ed_pdf::Sources { font: &font, image: &picture };
-        ed_pdf::export(&lists, sheet.width, sheet.height, &sources).map_err(|error| format!("{error:?}"))
+        // Text that leads somewhere can be clicked in the file, and its titles are listed beside
+        // its pages.
+        let found = registry.landmarks(doc, &pages);
+        let link = |(page, rect, address): (usize, ed_api::display::Rect, Arc<str>)| ed_pdf::Link {
+            page,
+            rect,
+            address: address.to_string(),
+        };
+        let marks = ed_pdf::Marks {
+            links: found.links.into_iter().map(link).collect(),
+            titles: found
+                .titles
+                .into_iter()
+                .map(|(level, text, page, y)| ed_pdf::Title { level, text, page, y })
+                .collect(),
+        };
+        ed_pdf::export_with(&lists, sheet.width, sheet.height, &sources, &marks)
+            .map_err(|error| format!("{error:?}"))
     }))
 }
 

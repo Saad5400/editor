@@ -6,10 +6,14 @@ use std::collections::BTreeMap;
 use ed_base::Au;
 use ed_display::{Color, GlyphAt, Item, List};
 use krilla::Document;
+use krilla::action::{Action, LinkAction};
+use krilla::annotation::{Annotation, LinkAnnotation, Target};
 use krilla::color::rgb;
+use krilla::destination::XyzDestination;
 use krilla::geom::{PathBuilder, Point, Rect, Size, Transform};
 use krilla::image::Image;
 use krilla::num::NormalizedF32;
+use krilla::outline::{Outline, OutlineNode};
 use krilla::page::PageSettings;
 use krilla::paint::Fill;
 use krilla::surface::{Location, Surface};
@@ -189,18 +193,83 @@ impl Writer<'_> {
     }
 }
 
+/// What a file has besides what its pages draw: places that lead somewhere when clicked, and the
+/// titles its reader lists beside the pages.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Marks {
+    pub links: Vec<Link>,
+    /// In reading order.
+    pub titles: Vec<Title>,
+}
+
+/// A box on a page that leads to an address.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Link {
+    pub page: usize,
+    pub rect: ed_display::Rect,
+    pub address: String,
+}
+
+/// A title: its level counted from one, its words, and where on which page it stands.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Title {
+    pub level: u8,
+    pub text: String,
+    pub page: usize,
+    pub y: Au,
+}
+
+/// The titles from one level down, as the outline's entries: each holds those under it.
+fn outline(titles: &mut core::iter::Peekable<core::slice::Iter<'_, Title>>, level: u8) -> Vec<OutlineNode> {
+    let mut found = Vec::new();
+    while let Some(title) = titles.next_if(|title| title.level >= level) {
+        let place = XyzDestination::new(title.page, Point::from_xy(0.0, pt(title.y)));
+        let mut node = OutlineNode::new(title.text.clone(), place);
+        for under in outline(titles, title.level.saturating_add(1)) {
+            node.push_child(under);
+        }
+        found.push(node);
+    }
+    found
+}
+
 /// The pages as one PDF file, each on a sheet of `width` by `height`. A picture whose file is not at
 /// hand is left out; a font that is not at hand is an error.
 pub fn export(pages: &[List], width: Au, height: Au, sources: &Sources<'_>) -> Result<Vec<u8>, ExportError> {
+    export_with(pages, width, height, sources, &Marks::default())
+}
+
+/// As [`export`], with the places that lead somewhere and the titles for the reader's outline.
+pub fn export_with(
+    pages: &[List],
+    width: Au,
+    height: Au,
+    sources: &Sources<'_>,
+    marks: &Marks,
+) -> Result<Vec<u8>, ExportError> {
     let settings = PageSettings::from_wh(pt(width), pt(height)).ok_or(ExportError::Sheet)?;
     let mut writer = Writer { sources, fonts: BTreeMap::new(), images: BTreeMap::new() };
     let mut document = Document::new();
-    for list in pages {
+    for (number, list) in pages.iter().enumerate() {
         let mut page = document.start_page_with(settings.clone());
         let mut surface = page.surface();
         writer.page(list, &mut surface)?;
         surface.finish();
+        for link in marks.links.iter().filter(|link| link.page == number) {
+            let (at, size) = (link.rect, (pt(link.rect.width), pt(link.rect.height)));
+            let Some(rect) = Rect::from_xywh(pt(at.x), pt(at.y), size.0, size.1) else { continue };
+            let leads = Target::Action(Action::Link(LinkAction::new(link.address.clone())));
+            page.add_annotation(Annotation::new_link(LinkAnnotation::new(rect, leads), None));
+        }
         page.finish();
+    }
+    let shown: Vec<Title> = marks.titles.iter().filter(|title| title.page < pages.len()).cloned().collect();
+    if !shown.is_empty() {
+        let mut tree = Outline::new();
+        for node in outline(&mut shown.iter().peekable(), 0) {
+            tree.push_child(node);
+        }
+        document.set_outline(tree);
     }
     document.finish().map_err(|error| ExportError::Write(format!("{error:?}")))
 }

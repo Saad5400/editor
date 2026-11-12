@@ -46,9 +46,9 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 
 ## The file
 
-- PDF: links that can be followed, an outline from the titles, tags for readers that read aloud
-  (PDF/UA) and for keeping (PDF/A), the document's title and author, the cover and the picture behind
-  the pages.
+- PDF (ADR 0040 gives it links that are followed and an outline of the titles): tags for readers
+  that read aloud (PDF/UA) and for keeping (PDF/A), the document's title and author, the cover and
+  the picture behind the pages.
 - Word file: lists as Word's own numbering (their numbers are written out), suggestions as
   tracked changes, comments, WebP pictures, a look in Word itself (checked with LibreOffice only),
   reading a Word file in.

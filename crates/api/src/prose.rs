@@ -135,7 +135,56 @@ impl Walk<'_> {
     }
 }
 
+/// Where on the pages the things stand that a file of pages keeps besides what it draws.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Landmarks {
+    /// Each box of text that leads somewhere: its page, the box, the address.
+    pub links: Vec<(usize, ed_display::Rect, Arc<str>)>,
+    /// Each title in reading order: its level, its words, its page and how far down it stands.
+    pub titles: Vec<(u8, String, usize, Au)>,
+}
+
 impl Registry {
+    /// The links and the titles of a document where they stand on its pages, as the plugins say
+    /// which text leads somewhere and which blocks are titles. What stands on a page not made yet
+    /// is left out.
+    pub fn landmarks(&self, doc: &Document, pages: &ed_layout::Paginator) -> Landmarks {
+        let geometry = pages.geometry();
+        let mut found = Landmarks::default();
+        for id in crate::text_nodes(doc) {
+            let Some(node) = doc.node(id) else { continue };
+            if let Some(level) = self.said().titles.iter().find_map(|title| title(&node)) {
+                let text = doc.text(id).unwrap_or_default();
+                if let Some((page, frame)) = pages.frame(id).filter(|_| !text.trim().is_empty()) {
+                    found.titles.push((level, text, page, frame.y));
+                }
+            }
+            let Body::Inline(runs) = node.body() else { continue };
+            // Runs side by side that lead to one address are one stretch.
+            let mut stretches: Vec<(u64, u64, Arc<str>)> = Vec::new();
+            let mut at = 0_u64;
+            for run in runs.iter().filter(|run| run.is_live()) {
+                let end = at.saturating_add(u64::try_from(run.text().encode_utf16().count()).unwrap_or(0));
+                if let Some(address) = self.said().links.iter().find_map(|link| link(run.props())) {
+                    match stretches.last_mut() {
+                        Some((_, last, known)) if *last == at && *known == address => *last = end,
+                        _ => stretches.push((at, end, address)),
+                    }
+                }
+                at = end;
+            }
+            for (from, to, address) in stretches {
+                for number in pages.pages_of(id) {
+                    let Some(page) = pages.pages().get(number) else { continue };
+                    for rect in ed_layout::cover(page, &geometry, id, from, to) {
+                        found.links.push((number, rect, Arc::clone(&address)));
+                    }
+                }
+            }
+        }
+        found
+    }
+
     /// What the plugins want laid behind the document's text: each stretch and its colour.
     pub fn laid_over(&self, doc: &Document) -> Vec<(ed_model::Anchor, ed_model::Anchor, ed_display::Color)> {
         self.said().overs.iter().flat_map(|over| over(doc)).collect()
