@@ -1092,6 +1092,7 @@ fn the_application_saves_versions_of_a_document_and_goes_back_to_one() {
     // reader cannot, and going back to where the document is changes nothing.
     assert!(matches!(hub.restore("deal", &reader, first.seq), Err(Refusal::Room(_))));
     assert!(matches!(hub.restore("deal", &[], first.seq), Err(Refusal::Door(_))));
+    assert!(matches!(hub.restore("deal", &[], 9_999), Err(Refusal::Door(_))), "the door speaks first");
     assert!(
         matches!(hub.restore("deal", &owner, 9_999), Err(Refusal::Room(reason)) if reason.contains("no such version"))
     );

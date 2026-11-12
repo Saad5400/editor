@@ -70,7 +70,7 @@ const DRAWN: [&str; 3] = ["signature", "initials", "stamp"];
 
 /// A question: every field of the document in reading order, each with its `id`, `name`, `type`,
 /// `value`, `party`, `shown` and `data` where it has them, and whether it is `required`, `filled` and
-/// `floats`. Asked with `waiting` true: only the fields the document waits for before it is signed.
+/// `floats` — and then how far `across` and `down` from its block's corner. Asked with `waiting` true: only the fields the document waits for before it is signed.
 /// Each record is about the field's character, so whoever lays the document out adds where its box
 /// stands.
 pub const FIELDS: &str = "fields";
@@ -237,6 +237,13 @@ fn told(doc: &Document, args: &Args) -> Vec<Told> {
                 .with("required", AttrValue::Bool(must))
                 .with("filled", AttrValue::Bool(filled))
                 .with("floats", AttrValue::Bool(far(props, X).zip(far(props, Y)).is_some()));
+            // Where a field that floats is said to stand from its block's corner: what a command that
+            // moves it sets.
+            if let Some((across, down)) = far(props, X).zip(far(props, Y)) {
+                field = field
+                    .with("across", AttrValue::Int(i64::from(across.0)))
+                    .with("down", AttrValue::Int(i64::from(down.0)));
+            }
             let words = [
                 ("name", NAME),
                 ("type", KIND),

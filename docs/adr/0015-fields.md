@@ -59,6 +59,11 @@ Status: accepted, 2026-11-12. Source: `editor-study/study/07-current-editor-inve
     fields the document still waits for before it may be signed. The mark is nothing drawn.
 13. The words in a field are in the look of its character, like any letter. The import writes there
     the look the old editor kept in the field's settings: colour, size, font, bold, italic, underline.
+14. A field's box is taken hold of by the mouse: one that floats is moved, and any field is made
+    larger or smaller by its lower corner. While it is held a box of broken lines shows where it
+    would stand; let go, it is one command (`set-field`), so one step to undo and one change for
+    everyone. Let go where it was taken, it was a click. The plugin tells how far `across` and
+    `down` a floating field is said to stand, which is what moving changes.
 
 ## Enforced by
 
@@ -74,10 +79,11 @@ Status: accepted, 2026-11-12. Source: `editor-study/study/07-current-editor-inve
 | 10 | `a_field_of_dates_shows_its_date_in_the_order_and_from_the_side_it_says`; `a_field_of_dates_comes_over_with_the_way_it_writes_its_date` in `products/clm/import/tests/import.rs`; `tools/mutants/dates.py` |
 | 11, 12 | `a_field_says_what_it_shows_and_whether_the_document_waits_for_it` |
 | 11, 12, 13 | `a_field_comes_over_with_its_look_its_file_s_name_and_whether_it_must_be_filled` in `products/clm/import/tests/import.rs`; `tools/mutants/dates.py` |
+| 14 | two checks in `cargo xtask web-test`; a third for the click |
 
 ## Not built yet
 
-A field that floats moved by the mouse (a click on a field's box is told to the application: `onField` in the shell), fields on the cover, a
+A field moved from its line to float and back by the mouse, a field held by the keyboard, fields on the cover, a
 field's own way of showing its kind (a date turned from one calendar to another, the choices of
 `single` and `multi`), who may fill which field when signing, values shown from the application's own records
 without writing them into the document, where each field stands on its page told to the application,

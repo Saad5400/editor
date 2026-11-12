@@ -372,6 +372,34 @@ def main():
         page.mouse.click(spots[1][2], spots[1][3])
         check('a click on a field tells the application which', hit == ['party', 'float'] and page.evaluate('window.clicked') == hit, (hit, page.evaluate('window.clicked')))
         page.evaluate("() => { window.editor.onField = () => {}; }")
+        # A field that floats is moved by the mouse, and any field made larger by its corner.
+        place_of = lambda name: page.evaluate("(name) => window.editor.ask('fields').find((field) => field.id === name)", name)
+        screen = """(field) => {
+            const k = window.editor.scale / 64;
+            const box = document.querySelector(`.ed-page[data-page="${field.page}"]`).getBoundingClientRect();
+            return [box.left + field.x * k, box.top + field.y * k, field.width * k, field.height * k];
+        }"""
+        was = place_of('float')
+        left, top, wide, tall = page.evaluate(screen, was)
+        page.mouse.move(left + wide / 2, top + tall / 2)
+        page.mouse.down()
+        page.mouse.move(left + wide / 2 + 20, top + tall / 2 + 10, steps=4)
+        ghost = page.evaluate("document.querySelector('.ed-ghost') !== null")
+        page.mouse.move(left + wide / 2 + 60, top + tall / 2 + 30, steps=4)
+        page.mouse.up()
+        now = place_of('float')
+        scale = page.evaluate('64 / window.editor.scale')
+        check('a field that floats is moved by the mouse', ghost and abs(now['x'] - was['x'] - 60 * scale) < 2 and abs(now['y'] - was['y'] - 30 * scale) < 2 and now['width'] == was['width'] and page.evaluate("document.querySelector('.ed-ghost')") is None, (was, now))
+        # Its corner may have left the window: the window follows.
+        page.evaluate("document.getElementById('host').scrollTop += 200")
+        page.wait_for_timeout(100)
+        left, top, wide, tall = page.evaluate(screen, now)
+        page.mouse.move(left + wide - 3, top + tall - 3)
+        page.mouse.down()
+        page.mouse.move(left + wide + 27, top + tall + 12, steps=4)
+        page.mouse.up()
+        larger = place_of('float')
+        check('and made larger by its corner', abs(larger['width'] - now['width'] - 30 * scale) < 2 and abs(larger['height'] - now['height'] - 15 * scale) < 2 and (larger['x'], larger['y']) == (now['x'], now['y']), (now, larger))
         page.keyboard.press('Control+End')
         page.evaluate("window.editor.run('remove-field', { id: 'float' })")
         if SHOTS:

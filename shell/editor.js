@@ -5,6 +5,8 @@ import { MOTION, PICK, Request, answers, list, look, others, outlines, overlay, 
 
 const AU = 64;
 const GAP = 16;
+/** How near its corner, in pixels, a field's box is taken hold of to change its size. */
+const GRIP = 8;
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
 const A4 = { width: 595, height: 842, top: 72, bottom: 72, start: 72, end: 72, rtl: false };
@@ -14,6 +16,7 @@ const STYLE = `
 .ed-pages { position: relative; margin: 0 auto; }
 .ed-page { position: absolute; left: 0; background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 0.25); cursor: text; }
 .ed-page canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ed-ghost { position: absolute; border: 1px dashed #1c7ed6; background: rgb(28 126 214 / 0.08); pointer-events: none; box-sizing: border-box; }
 .ed-front.ed-blink { animation: ed-blink 1.06s steps(1) infinite; }
 @keyframes ed-blink { 50% { visibility: hidden; } }
 .ed-input { position: absolute; width: 1px; height: 1em; padding: 0; border: 0; outline: none; opacity: 0;
@@ -56,6 +59,9 @@ export class EditorView {
         this.cover = options.cover || null;
         this.backdrop = options.backdrop || null;
         this.coverSheet = null;
+        // A field's box held by the mouse, and the box that shows where it would stand.
+        this.grab = null;
+        this.ghost = null;
         this.dragging = false;
         this.composing = false;
         // How many UTF-16 units of the text being composed stand in the document.
@@ -90,7 +96,12 @@ export class EditorView {
         this.resizes.observe(host);
         this.pages.addEventListener('pointerdown', (event) => this.pointerDown(event));
         this.pages.addEventListener('pointermove', (event) => this.pointerMove(event));
-        this.pages.addEventListener('pointerup', () => (this.dragging = false));
+        this.pages.addEventListener('pointerup', (event) => {
+            this.dragging = false;
+            if (this.grab) {
+                this.drop(event);
+            }
+        });
         this.input.addEventListener('keydown', (event) => this.keyDown(event));
         this.input.addEventListener('input', () => this.typed());
         // Text being composed — a word spelt out, an accent waiting for its letter — stands in the
@@ -656,6 +667,16 @@ export class EditorView {
         event.preventDefault();
         this.focus();
         const { page, x, y } = this.place(event);
+        // A field's box is taken hold of: by its corner to make it larger or smaller, and one that
+        // floats anywhere else to move it. Let go where it was taken, it was only clicked.
+        const held = this.fieldAt(page, x, y);
+        const near = (GRIP * AU) / this.scale;
+        const corner = held && x > held.x + held.width - near && y > held.y + held.height - near;
+        if (held && (corner || held.floats)) {
+            this.grab = { field: held, corner, from: [event.clientX, event.clientY], moved: false, page };
+            this.pages.setPointerCapture(event.pointerId);
+            return;
+        }
         // A second click in the same place picks the word, a third the whole block.
         const clicks = this.clicks(event);
         if (clicks >= 2 && !event.shiftKey) {
@@ -664,13 +685,7 @@ export class EditorView {
         }
         this.dragging = true;
         this.pages.setPointerCapture(event.pointerId);
-        this.send(new Request().click(page, x, y, event.shiftKey));
-        // A click on a field's box tells the application which field: to fill it, to sign in it.
-        const field = this.fieldAt(page, x, y);
-        if (field) {
-            this.dragging = false;
-            this.onField(field);
-        }
+        this.click(page, x, y, event.shiftKey);
         // A click with the command key on text that leads somewhere goes there.
         const address = (MAC ? event.metaKey : event.ctrlKey) ? this.look().props.link : null;
         if (address && /^(https?:\/\/|mailto:)/i.test(address)) {
@@ -679,7 +694,82 @@ export class EditorView {
         }
     }
 
+    /** Put the caret at a place of a page, and tell the application if a field's box is there. */
+    click(page, x, y, extend) {
+        this.send(new Request().click(page, x, y, extend));
+        const field = this.fieldAt(page, x, y);
+        if (field) {
+            this.dragging = false;
+            this.onField(field);
+        }
+    }
+
+    /** Where a field's box held by the mouse would now stand on its page, in 1/64 point. */
+    grabbed(event) {
+        const { field, corner, from } = this.grab;
+        const k = AU / this.scale;
+        const [across, down] = [(event.clientX - from[0]) * k, (event.clientY - from[1]) * k];
+        const least = 10 * AU;
+        if (corner) {
+            const [width, height] = [Math.max(least, field.width + across), Math.max(least, field.height + down)];
+            return { x: field.x, y: field.y, width, height, across, down };
+        }
+        return { x: field.x + across, y: field.y + down, width: field.width, height: field.height, across, down };
+    }
+
+    /** Show where the field held would stand, as a box of broken lines over its page. */
+    showGrab(event) {
+        const entry = this.shown.get(this.grab.page);
+        if (!entry) {
+            return;
+        }
+        this.ghost ??= this.host.ownerDocument.createElement('div');
+        this.ghost.className = 'ed-ghost';
+        const box = this.grabbed(event);
+        const k = this.scale / AU;
+        const px = (value) => `${value * k}px`;
+        this.ghost.style.cssText = `left:${px(box.x)};top:${px(box.y)};width:${px(box.width)};height:${px(box.height)}`;
+        entry.element.append(this.ghost);
+    }
+
+    /** The mouse let go of a field's box: where it took it, a click; elsewhere, it is moved or made another size. */
+    drop(event) {
+        const { field, corner, moved, page } = this.grab;
+        const box = this.grabbed(event);
+        this.grab = null;
+        this.ghost?.remove();
+        if (!moved) {
+            this.click(page, field.x + 1, field.y + 1, false);
+            return;
+        }
+        const whole = (value) => Math.round(value);
+        if (corner) {
+            this.run('set-field', { id: field.id, width: whole(box.width), height: whole(box.height) });
+            return;
+        }
+        const to = (side) => ({
+            id: field.id,
+            x: whole(field.across + side * box.across),
+            y: whole(field.down + box.down),
+        });
+        this.run('set-field', to(1));
+        // In a block that reads from the right, further across is further left: if the box went the
+        // other way, it is put the way the mouse went.
+        const now = (this.ask('fields') ?? []).find((other) => other.id === field.id);
+        if (now && (now.x - field.x) * box.across < 0) {
+            this.run('set-field', to(-1));
+        }
+    }
+
     pointerMove(event) {
+        if (this.grab) {
+            const [dx, dy] = [event.clientX - this.grab.from[0], event.clientY - this.grab.from[1]];
+            this.grab.moved ||= Math.hypot(dx, dy) > 3;
+            if (this.grab.moved) {
+                this.showGrab(event);
+            }
+            return;
+        }
         if (!this.dragging) {
             return;
         }
