@@ -6201,6 +6201,16 @@ fn a_party_seated_to_sign_fills_its_own_fields_and_nothing_else() {
     assert!(!seat_allows("party:44", buyer, &on("buyer", value("x")), &doc));
     assert!(seat_allows("editor", buyer, &erase, &doc) && seat_allows("owner", buyer, &erase, &doc));
     assert!(!seat_allows("reader", buyer, &erase, &doc) && !seat_allows("suggester", buyer, &erase, &doc));
+    // What an editor is opened with for a seat: no name where the server has no door, and a name
+    // that is no seat's allows nothing.
+    let may = |name: &str, actor: ActorId, op: &Op| ed_product_clm::seated(name).allows(actor, op, &doc);
+    assert!(may("", stranger, &erase) && may("owner", stranger, &erase) && may("editor", stranger, &erase));
+    assert!(
+        !may("reader", stranger, &erase) && !may("king", stranger, &erase) && !may("party:4", buyer, &erase)
+    );
+    assert!(
+        may("party:4", buyer, &on("buyer", value("x"))) && !may("party:44", buyer, &on("buyer", value("x")))
+    );
     // At the party's own editor: the command to fill works on its field and is refused elsewhere.
     let replica = Replica::new(buyer, doc.clone(), 0, Arc::new(seats));
     let mut editor = Editor::new(Arc::clone(&world.registry), replica, 1);

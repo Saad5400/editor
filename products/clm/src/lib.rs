@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::collections::BTreeMap;
 
 use ed_api::base::{ActorId, ElemId};
-use ed_api::model::{Document, NodePos, Op, Policy, Role, Rules, Shape};
+use ed_api::model::{AllowAll, Document, NodePos, Op, Policy, Role, Rules, Shape};
 use ed_api::{Name, Plugin, kind_id};
 
 pub use ed_plugin_clause as clause;
@@ -76,6 +76,16 @@ pub fn seat_known(name: &str) -> bool {
 /// allows nothing.
 pub fn seat_allows(name: &str, actor: ActorId, op: &Op, state: &Document) -> bool {
     Seat::named(name).is_some_and(|seat| seat.allows(actor, op, state))
+}
+
+/// What the holder of the seat of this name may do, for their own editor to refuse the rest at once.
+/// No name is the seat of a server without a door, where everyone does everything; a name that is no
+/// seat's allows nothing.
+pub fn seated(name: &str) -> Arc<dyn Policy> {
+    if name.is_empty() {
+        return Arc::new(AllowAll);
+    }
+    Arc::new(Seats::new(Seat::named(name).unwrap_or(Seat::Writer(Role::Reader))))
 }
 
 /// Who sits where in a contract: each actor's seat, and the seat of everyone else.

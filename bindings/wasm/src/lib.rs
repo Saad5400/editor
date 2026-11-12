@@ -147,10 +147,23 @@ impl Session {
         seq: u64,
         snapshot: &[u8],
     ) -> Result<Self, String> {
+        Self::open_as(plugins, Arc::new(AllowAll), actor, first_counter, seq, snapshot)
+    }
+
+    /// Open a document as a user who may do only what `may` allows: what else they try is refused
+    /// here at once, as the server would refuse it.
+    pub fn open_as(
+        plugins: &[Arc<dyn Plugin>],
+        may: Arc<dyn ed_model::Policy>,
+        actor: u64,
+        first_counter: u64,
+        seq: u64,
+        snapshot: &[u8],
+    ) -> Result<Self, String> {
         let registry = Registry::build(plugins).map_err(|error| format!("{error:?}"))?;
         let registry = Arc::new(registry);
         let doc = Document::from_snapshot(snapshot).map_err(|error| format!("{error:?}"))?;
-        let replica = Replica::new(ActorId::new(actor), doc, seq, Arc::new(AllowAll));
+        let replica = Replica::new(ActorId::new(actor), doc, seq, may);
         let editor = Editor::new(Arc::clone(&registry), replica, first_counter);
         let pages = Paginator::new(Arc::clone(registry.layouts()), Policy::default(), a4());
         let mut view = View::new(editor, pages);
@@ -497,11 +510,11 @@ impl Session {
     }
 }
 
-/// The calls a browser makes, over one product's plugins. `$plugins` gives the plugins and `$blank` an
-/// empty document for them. The crate that calls this depends on `wasm-bindgen` itself.
+/// The calls a browser makes, over one product's plugins. `$plugins` gives the plugins, `$blank` an
+/// empty document for them, and `$seated` what the holder of a seat of the product may do. The crate that calls this depends on `wasm-bindgen` itself.
 #[macro_export]
 macro_rules! export {
-    ($plugins:path, $blank:path) => {
+    ($plugins:path, $blank:path, $seated:path) => {
         use wasm_bindgen::prelude::*;
 
         #[wasm_bindgen]
@@ -511,14 +524,16 @@ macro_rules! export {
         #[wasm_bindgen]
         impl Engine {
             /// `actor`, `first_counter` and `seq` as decimal numbers: they do not fit a JS number.
+            /// `seat` is the seat the server's welcome named, or nothing where it named none.
             #[wasm_bindgen(constructor)]
             pub fn open(
                 actor: u64,
                 first_counter: u64,
                 seq: u64,
                 snapshot: &[u8],
+                seat: &str,
             ) -> Result<Engine, JsError> {
-                $crate::Session::open(&$plugins(), actor, first_counter, seq, snapshot)
+                $crate::Session::open_as(&$plugins(), $seated(seat), actor, first_counter, seq, snapshot)
                     .map(Engine)
                     .map_err(|reason| JsError::new(&reason))
             }

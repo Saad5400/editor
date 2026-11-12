@@ -125,8 +125,8 @@
             // The seat the pass gave: what the server lets this page's user do.
             window.seat = room ? room.seat : null;
             const engine = room
-                ? new Engine(room.actor, room.counter, room.seq, room.snapshot)
-                : new Engine(7n, 1n, 0n, Engine.blank());
+                ? new Engine(room.actor, room.counter, room.seq, room.snapshot, room.seat)
+                : new Engine(7n, 1n, 0n, Engine.blank(), '');
             const fonts = [
                 ['amiri', '../fixtures/fonts/Amiri-Regular.ttf'],
                 ['crimson', '../fixtures/fonts/CrimsonText-Regular.ttf'],

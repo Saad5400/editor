@@ -152,6 +152,8 @@ def main():
             late.keyboard.type('a reader writes')
             late.wait_for_timeout(400)
             check('a reader cannot write', whole(ben) == before and whole(late) == before, (whole(late), whole(ben)))
+            told = late.evaluate("window.editor.run('insert-text', { text: 'again' })")
+            check('and is told so by its own editor at once', 'Denied' in (told.get('refused') or ''), told)
             # Nobody comes in without a pass the application signed for this document, still good.
             turned = [
                 turned_away(f'{base}&doc=shared'),

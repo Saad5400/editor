@@ -1101,3 +1101,34 @@ fn the_application_asks_a_plugin_about_the_document_and_is_told() {
     assert_eq!(words(&session.ask(&[])), [0]);
     assert_eq!(session.snapshot(), before);
 }
+
+#[test]
+fn an_editor_opened_in_a_seat_refuses_at_once_what_the_seat_does_not_allow() {
+    let snapshot = blank().unwrap().snapshot();
+    let open_as = |seat: &str| {
+        let may = ed_product_clm::seated(seat);
+        let mut session = Session::open_as(&plugins(), may, 7, 1, 0, &snapshot).unwrap();
+        assert!(session.add_font("crimson", false, false, font("CrimsonText-Regular.ttf")));
+        session
+    };
+    // A reader: typing is refused with the reason, nothing is written and nothing is sent.
+    let mut reader = open_as("reader");
+    let refused = send(&mut reader, Request::default().typed("mine"));
+    assert!(
+        matches!(refused.results.as_slice(), [Err(reason)] if reason.contains("Denied")),
+        "{:?}",
+        refused.results
+    );
+    assert_eq!(refused.flags & DOC_CHANGED, 0);
+    assert_eq!(reader.snapshot(), snapshot);
+    assert_eq!(reader.take_outbox(), [] as [u8; 0]);
+    // The caret still moves, and a question is still answered.
+    assert!(matches!(send(&mut reader, Request::default().press(DOC_START, false)).results[..], [Ok(_)]));
+    assert_eq!(ask(&reader, field::FIELDS, &[]), Some(vec![]));
+    // An editor, and one opened where no seat is named, write.
+    for seat in ["editor", ""] {
+        let mut writer = open_as(seat);
+        assert_eq!(send(&mut writer, Request::default().typed("ours")).results, [Ok(2)], "{seat:?}");
+        assert_ne!(writer.take_outbox(), [] as [u8; 0]);
+    }
+}

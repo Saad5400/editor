@@ -24,7 +24,10 @@ Status: accepted, 2026-11-12. Source: ADR 0013 left "who may come in" open — t
    under another's number — and takes the seat the pass shows now, so the application moves a user
    to another seat by signing the next pass differently.
 5. The welcome names the seat, for the application's page to show what its user may do.
-6. The server program takes the secret from a file and refuses to start on one shorter than 32
+6. An editor is opened in the seat the welcome named (`Session::open_as`, the product's `seated`):
+   what the seat does not allow is refused in that editor at once, with nothing written and nothing
+   sent. That is for the user's sake; what keeps the document is the server's check.
+7. The server program takes the secret from a file and refuses to start on one shorter than 32
    bytes. `--open` in place of the file serves everyone everything, and says so when it starts: for
    one's own machine only. The core still never reads the clock: the door is handed one.
 
@@ -34,13 +37,13 @@ Status: accepted, 2026-11-12. Source: ADR 0013 left "who may come in" open — t
 | --- | --- |
 | 1, 2 | `a_pass_is_what_the_application_signed_and_nothing_else` in `bindings/server/tests/rooms.rs`, with passes written by another language |
 | 2–5 | `only_who_the_application_vouches_for_comes_in_to_do_what_their_seat_allows` in the same file |
-| 1–3, 5, 6 | `cargo xtask sync-test`: passes signed in Python, a reader who cannot write, four ways of being turned away, a server that will not start on a short secret |
+| 1–3, 5, 7 | `cargo xtask sync-test`: passes signed in Python, a reader who cannot write, four ways of being turned away, a server that will not start on a short secret |
+| 6 | `an_editor_opened_in_a_seat_refuses_at_once_what_the_seat_does_not_allow` in `bindings/wasm/tests/session.rs`; one check in `cargo xtask sync-test` |
 | all | `tools/mutants/door.py` |
 
 ## Not built yet
 
 A seat taken away while its holder is in the room (it holds until they leave or the pass's second
 passes — the connection is not cut), passes that are good once only, more than one secret at a time
-(for changing it without a pause), the editor of a reader or a party refusing at once instead of
-after the server's answer, connections over TLS (a proxy's job today), limits on how much one
+(for changing it without a pause), connections over TLS (a proxy's job today), limits on how much one
 connection may send.

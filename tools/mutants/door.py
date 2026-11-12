@@ -1,8 +1,9 @@
 """Bugs planted in the door of a room: passes, seats, who each actor is."""
-CMD = 'cargo test -q -p ed-bind-server -p ed-product-clm --test rooms --test pages'
+CMD = 'cargo test -q -p ed-bind-server -p ed-bind-wasm -p ed-product-clm --test rooms --test session --test pages'
 P = 'bindings/server/src/pass.rs'
 H = 'bindings/server/src/lib.rs'
 S = 'products/clm/src/lib.rs'
+W = 'bindings/wasm/src/lib.rs'
 MUTANTS = [
  ('a signature is not looked at', P, '''    signer.verify_slice(&signature).map_err(|_| "a pass nobody signed")?;\n''', ''),
  ('the signature is of other words', P, '    signer.update(&words);\n    // Compared', '    signer.update(b"v1");\n    // Compared'),
@@ -36,5 +37,8 @@ MUTANTS = [
  ('a party with no name is a party', S, '.filter(|party| !party.is_empty())?', '?'),
  ('a seat nobody knows allows everything', S, 'Seat::named(name).is_some_and(|seat| seat.allows(actor, op, state))', 'Seat::named(name).is_none_or(|seat| seat.allows(actor, op, state))'),
  ('everyone sits in the others\' seat', S, 'self.seated.get(&actor).unwrap_or(&self.others).allows(actor, op, state)', 'self.others.allows(actor, op, state)'),
+ ('no seat named is a reader', S, '    if name.is_empty() {\n        return Arc::new(AllowAll);\n    }\n', ''),
+ ('a seat nobody knows is opened as everything', S, 'Seat::named(name).unwrap_or(Seat::Writer(Role::Reader))', 'Seat::named(name).unwrap_or(Seat::Writer(Role::Owner))'),
+ ('the editor is opened in no seat', W, 'let replica = Replica::new(ActorId::new(actor), doc, seq, may);', 'let replica = Replica::new(ActorId::new(actor), doc, seq, Arc::new(AllowAll));'),
  ('a party does what a writer does', S, '            Self::Party(party) => field::fills(op, state, party),', '            Self::Party(_) => true,'),
 ]
