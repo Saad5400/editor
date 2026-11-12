@@ -110,6 +110,71 @@ def check(what, ok, got=None):
         raise SystemExit(f'FAILED: {what}: {got!r}')
 
 
+def bar_checks(browser, url):
+    faults = []
+    element = "document.querySelector('ed-editor')"
+    # The ready bar of buttons: it stands over the pages, runs commands without taking the keys
+    # away, lights with what the caret's place has, and greys what would do nothing.
+    barred = browser.new_page(viewport={'width': 1100, 'height': 700})
+    barred.on('console', lambda m: faults.append(m.text) if m.type == 'error' else None)
+    barred.on('pageerror', lambda e: faults.append(str(e)))
+    barred.goto(url.replace('index.html', 'element.html?toolbar'))
+    barred.wait_for_function("window.heard.includes('ready')")
+    settle = "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))"
+    state = """(names) => {
+        const bar = document.querySelector('ed-editor .ed-bar');
+        return names.map((name) => {
+            const item = bar.querySelector(`[data-item="${name}"]`);
+            return item.tagName === 'SELECT' ? item.value : item.disabled ? 'off' : item.getAttribute('aria-pressed') ?? 'plain';
+        });
+    }"""
+    first = barred.evaluate(f"(async () => {{ await {settle}; const bar = document.querySelector('ed-editor .ed-bar'); return [bar.dir, bar.getAttribute('role'), bar.querySelectorAll('[data-item]').length, bar.querySelectorAll('.ed-gap').length, bar.querySelector('[data-item=bold]').title, bar.getBoundingClientRect().bottom <= document.querySelector('ed-editor canvas').getBoundingClientRect().top + 1]; }})()")
+    before = barred.evaluate(state, ['undo', 'redo', 'bold', 'block'])
+    barred.evaluate(f"{element}.view.focus()")
+    barred.keyboard.type('Bar')
+    barred.keyboard.press('ControlOrMeta+a')
+    barred.click('.ed-bar [data-item=bold]')
+    barred.keyboard.press('End')
+    barred.keyboard.type('!')
+    barred.select_option('.ed-bar [data-item=block]', '1')
+    barred.evaluate(settle)
+    after = barred.evaluate(state, ['undo', 'redo', 'bold', 'italic', 'block'])
+    made = barred.evaluate(f"[{element}.view.ask('blocks').map((block) => block.text), {element}.view.look().props.bold, {element}.view.look().attrs.level]")
+    check('the ready bar stands over the pages, runs commands, keeps the keys and lights what is on', first == ['rtl', 'toolbar', 25, 5, 'خط عريض', True] and before == ['off', 'off', 'false', '0'] and after == ['plain', 'off', 'true', 'false', '1'] and made == [['Bar!'], True, 1], (first, before, after, made))
+    barred.click('.ed-bar [data-item=undo]')
+    barred.evaluate(settle)
+    back = barred.evaluate(state, ['redo', 'block'])
+    barred.evaluate(f"(() => {{ const editor = {element}; editor.view.setEditable(false); editor.bar.refresh(); }})()")
+    read = barred.evaluate(state, ['bold', 'undo', 'table'])
+    barred.evaluate(f"(() => {{ const editor = {element}; editor.view.setEditable(true); editor.bar.refresh(); }})()")
+    check('undo by the bar lights redo; a document to read only greys the whole bar', back == ['plain', '0'] and read == ['off', 'off', 'off'], (back, read))
+    own = barred.evaluate(f"""(async () => {{
+        const {{ toolbar }} = await import('./toolbar.js');
+        const editor = {element};
+        const home = document.createElement('div');
+        home.lang = 'en';
+        document.body.prepend(home);
+        let ran = 0;
+        const bar = toolbar(editor.view, home, {{
+            items: ['italic', '|', {{ name: 'stamp', label: 'Stamp', run: () => {{ ran += 1; }}, on: () => ran > 0 }}],
+            words: {{ italic: 'Slanted' }},
+        }});
+        bar.element.querySelector('[data-item=stamp]').click();
+        bar.refresh();
+        const told = [bar.element.dir, bar.element.querySelector('[data-item=italic]').title, bar.element.querySelector('[data-item=stamp]').textContent, bar.element.querySelector('[data-item=stamp]').getAttribute('aria-pressed'), ran];
+        bar.destroy();
+        let refused = '';
+        try {{ toolbar(editor.view, home, {{ items: ['no-such'] }}); }} catch (reason) {{ refused = reason.message; }}
+        return [told, home.childElementCount, refused];
+    }})()""")
+    check('a bar of chosen items takes an item of the application and other words; an unknown name is refused', own == [['ltr', 'Slanted', 'Stamp', 'true', 1], 0, 'the toolbar knows no item named no-such'] and not faults, (own, faults))
+    some = browser.new_page(viewport={'width': 900, 'height': 700})
+    some.goto(url.replace('index.html', 'element.html?toolbar=bold%20italic%20%7C%20undo'))
+    some.wait_for_function("window.heard.includes('ready')")
+    few = some.evaluate("[...document.querySelectorAll('ed-editor .ed-bar > *')].map((item) => item.dataset.item ?? '|')")
+    check('the element takes the names of the items its bar should hold', few == ['bold', 'italic', '|', 'undo'], few)
+
+
 def main():
     server = serve()
     url = f'http://127.0.0.1:{server.server_address[1]}/shell/index.html'
@@ -1489,6 +1554,7 @@ def main():
             small.wait_for_timeout(200)
             printed = small.evaluate("[document.querySelector('.ed-page').getBoundingClientRect().width, window.editor.reading]")
             check('and the printed pages are a call away', printed[0] > 700 and printed[1] is False and not faults, (printed, faults))
+            bar_checks(browser, url)
             # Fingers that hold and draw are driven through Chromium's own tools: tried there only.
             browser.close()
             print(f"web-test: {checks} checks passed in {'Firefox' if asked == 'firefox' else 'WebKit'} {browser.version}")
@@ -1700,6 +1766,7 @@ def main():
         plain.wait_for_function("window.heard.length > 0")
         again = plain.evaluate(f"[window.heard, typeof {element}.view.upload]")
         check('taken off the page it leaves nothing; put on again it opens, with what was set on it', gone == [None, 0] and again == [['ready'], 'function'] and not faults, (gone, again, faults))
+        bar_checks(browser, url)
         browser.close()
     print(f'web-test: {checks} checks passed in a browser')
 

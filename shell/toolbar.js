@@ -1,0 +1,420 @@
+// A toolbar ready to use: `toolbar(view, host)` puts buttons over the editor that run its commands,
+// light up with what the caret's place has, and grey out where they would do nothing.
+//
+//   const bar = toolbar(view, document.getElementById('bar'));
+//   const bar = toolbar(view, host, { items: ['bold', 'italic', '|', 'undo', 'redo'], lang: 'en' });
+//   const bar = toolbar(view, host, { items: [...STANDARD, '|', { name: 'stamp', label: 'ختم',
+//       run: (view) => view.run('insert-field', {...}) }] });
+//
+// `items` are names of the ready ones (`ITEMS`), `'|'` for a gap, or items of your own:
+// `{ name, label, title?, run(view, value), on?(look), can?(view), options?, input? }` — with
+// `options` (`[[value, words], …]`) it is a list to choose from and `on` answers the value shown;
+// with `input: 'color'` a colour to choose. `words` replaces any of the words shown, by item name.
+// The look is the page's to give: the bar's colours are the CSS variables `--ed-bar-*`.
+//
+// Answers `{ element, refresh(), destroy() }`.
+
+const NS = 'http://www.w3.org/2000/svg';
+
+// Each drawing is the `d` of one path on a 16 by 16 square.
+const lines = (rows) => rows.map(([x, y, w]) => `M${x} ${y}h${w}`).join('');
+const DRAWN = {
+    'align-start': lines([[2, 3, 12], [2, 6.5, 7], [2, 10, 12], [2, 13.5, 7]]),
+    'align-center': lines([[2, 3, 12], [4.5, 6.5, 7], [2, 10, 12], [4.5, 13.5, 7]]),
+    'align-end': lines([[2, 3, 12], [7, 6.5, 7], [2, 10, 12], [7, 13.5, 7]]),
+    'align-justify': lines([[2, 3, 12], [2, 6.5, 12], [2, 10, 12], [2, 13.5, 12]]),
+    bullets: `${lines([[6, 4, 8], [6, 8, 8], [6, 12, 8]])}M2.5 4h.01M2.5 8h.01M2.5 12h.01`,
+    numbers: `${lines([[6, 4, 8], [6, 8, 8], [6, 12, 8]])}M2 3l1-.6v3.2M1.8 10.6c.3-.6 1.6-.6 1.6.2 0 .7-1.6 1.2-1.6 2.2h1.8`,
+    indent: `${lines([[2, 3, 12], [7, 6.5, 7], [7, 10, 7], [2, 13.5, 12]])}M2 6.5l2.5 1.75L2 10`,
+    outdent: `${lines([[2, 3, 12], [7, 6.5, 7], [7, 10, 7], [2, 13.5, 12]])}M4.5 6.5L2 8.25 4.5 10`,
+    quote: 'M3 4v8M6 5h7M6 8h7M6 11h4',
+    rule: 'M2 8h12',
+    table: 'M2 3h12v10H2zM2 6.5h12M2 10h12M6 3v10M10 3v10',
+    link: 'M7 9a3 3 0 0 0 4.2 0l2-2A3 3 0 0 0 9 2.8l-.8.8M9 7a3 3 0 0 0-4.2 0l-2 2A3 3 0 0 0 7 13.2l.8-.8',
+    picture: 'M2 3h12v10H2zM2 11l3.5-3.5 3 3 2-2L14 12M10.5 6h.01',
+    undo: 'M6 4L3 7l3 3M3 7h6a4 4 0 0 1 0 8H7',
+    redo: 'M10 4l3 3-3 3M13 7H7a4 4 0 0 0 0 8h2',
+    rtl: 'M9 3v10M12 3v10M12 3H8a2.5 2.5 0 0 0 0 5h1M5 10l-2 1.75L5 13.5',
+    ltr: 'M7 3v10M10 3v10M10 3H6a2.5 2.5 0 0 0 0 5h1M12 10l2 1.75-2 1.75',
+    clear: 'M3 13h10M5 3h7M8.5 3L6 11M12.5 8.5l-3 3M9.5 8.5l3 3',
+};
+
+const mark = (prop) => (look) => look.props[prop] === true && !look.mixed.includes(prop);
+const attr = (name, value) => (look) => look.attrs[name] === value;
+const command = (name, args = {}) => ({ command: [name, args], run: (view) => view.run(name, args) });
+const given = (name, key = 'value', none = '') => (view, value) => view.run(name, value === none ? {} : { [key]: value });
+const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48];
+
+/** The colour a look holds (red, green, blue, how solid) as `#rrggbb`. */
+const hex = (color) => `#${(color >>> 8).toString(16).padStart(6, '0')}`;
+const solid = (text) => Number.parseInt(text.slice(1), 16) * 256 + 255;
+
+/** The ready items by name. */
+export const ITEMS = {
+    undo: { draw: 'undo', run: (view) => view.undo(), can: (view, look) => look.canUndo },
+    redo: { draw: 'redo', run: (view) => view.redo(), can: (view, look) => look.canRedo },
+    block: {
+        options: [0, 1, 2, 3, 4].map((level) => [String(level), `level-${level}`]),
+        on: (look) => String(look.attrs.level ?? 0),
+        run: (view, value) => view.run('set-heading', { level: Number(value) }),
+    },
+    font: {
+        options: [],
+        on: (look) => (look.mixed.includes('font') ? null : (look.props.font ?? '')),
+        run: given('set-font'),
+    },
+    size: {
+        options: [['', 'size'], ...SIZES.map((size) => [String(size * 64), String(size)])],
+        on: (look) => (look.mixed.includes('size') ? null : String(look.props.size ?? '')),
+        run: (view, value) => view.run('set-size', value ? { value: Number(value) } : {}),
+    },
+    bold: { glyph: 'B', style: 'font-weight:700', on: mark('bold'), ...command('toggle-bold') },
+    italic: { glyph: 'I', style: 'font-style:italic;font-family:serif', on: mark('italic'), ...command('toggle-italic') },
+    underline: { glyph: 'U', style: 'text-decoration:underline', on: mark('underline'), ...command('toggle-underline') },
+    strike: { glyph: 'S', style: 'text-decoration:line-through', on: mark('strike'), ...command('toggle-strike') },
+    code: { glyph: '</>', style: 'font-family:monospace;font-size:11px', on: mark('code'), ...command('toggle-code') },
+    superscript: {
+        glyph: 'x²',
+        on: (look) => look.props.raise === 'super',
+        run: (view) => view.run('set-raise', view.look().props.raise === 'super' ? {} : { value: 'super' }),
+    },
+    subscript: {
+        glyph: 'x₂',
+        on: (look) => look.props.raise === 'sub',
+        run: (view) => view.run('set-raise', view.look().props.raise === 'sub' ? {} : { value: 'sub' }),
+    },
+    color: {
+        input: 'color',
+        glyph: 'A',
+        on: (look) => look.props.color ?? null,
+        run: (view, value) => view.run('set-color', value === null ? {} : { value }),
+    },
+    highlight: {
+        input: 'color',
+        glyph: '▮',
+        on: (look) => look.props.highlight ?? null,
+        run: (view, value) => view.run('set-highlight', value === null ? {} : { value }),
+    },
+    link: { draw: 'link', on: (look) => typeof look.props.link === 'string', run: (view) => view.editLink() },
+    'align-start': { draw: 'align-start', on: attr('align', 'start'), ...command('set-align', { value: 'start' }) },
+    'align-center': { draw: 'align-center', on: attr('align', 'center'), ...command('set-align', { value: 'center' }) },
+    'align-end': { draw: 'align-end', on: attr('align', 'end'), ...command('set-align', { value: 'end' }) },
+    'align-justify': { draw: 'align-justify', on: attr('align', 'justify'), ...command('set-align', { value: 'justify' }) },
+    rtl: { draw: 'rtl', on: attr('dir', 'rtl'), ...command('set-direction', { value: 'rtl' }) },
+    ltr: { draw: 'ltr', on: attr('dir', 'ltr'), ...command('set-direction', { value: 'ltr' }) },
+    bullets: { draw: 'bullets', on: attr('list', 'bullet'), ...command('toggle-list', { kind: 'bullet' }) },
+    numbers: { draw: 'numbers', on: attr('list', 'decimal'), ...command('toggle-list', { kind: 'decimal' }) },
+    legal: { glyph: '1.1', on: attr('list', 'legal'), ...command('toggle-list', { kind: 'legal' }) },
+    indent: { draw: 'indent', flips: true, ...command('indent-list') },
+    outdent: { draw: 'outdent', flips: true, ...command('outdent-list') },
+    quote: { draw: 'quote', flips: true, on: attr('quote', true), ...command('toggle-quote') },
+    rule: { draw: 'rule', ...command('insert-rule') },
+    table: { draw: 'table', ...command('insert-table', { rows: 3, cols: 3 }) },
+    picture: { draw: 'picture', file: 'image/*', run: (view, file) => view.insertPicture(file) },
+};
+
+/** What a bar holds when nothing is said. */
+export const STANDARD = [
+    'undo', 'redo', '|', 'block', 'size', '|', 'bold', 'italic', 'underline', 'strike', 'color', 'highlight', 'link',
+    '|', 'align-start', 'align-center', 'align-end', 'align-justify', 'rtl', 'ltr',
+    '|', 'bullets', 'numbers', 'outdent', 'indent', 'quote', '|', 'table', 'picture', 'rule',
+];
+
+/** The words shown, in the two languages the editor speaks; `words` in the options replace any. */
+export const WORDS = {
+    ar: {
+        bar: 'أدوات التنسيق',
+        undo: 'تراجع',
+        redo: 'إعادة',
+        block: 'نوع الفقرة',
+        'level-0': 'نص عادي',
+        'level-1': 'عنوان رئيسي',
+        'level-2': 'عنوان فرعي',
+        'level-3': 'عنوان أصغر',
+        'level-4': 'عنوان صغير',
+        font: 'نوع الخط',
+        size: 'حجم الخط',
+        bold: 'خط عريض',
+        italic: 'خط مائل',
+        underline: 'خط تحت النص',
+        strike: 'خط يشطب النص',
+        code: 'نص بخط الكود',
+        superscript: 'نص مرتفع صغير',
+        subscript: 'نص منخفض صغير',
+        color: 'لون النص',
+        highlight: 'لون التظليل',
+        none: 'بلا لون',
+        link: 'رابط',
+        'align-start': 'محاذاة لبداية السطر',
+        'align-center': 'توسيط',
+        'align-end': 'محاذاة لنهاية السطر',
+        'align-justify': 'ضبط السطور من الطرفين',
+        rtl: 'فقرة من اليمين إلى اليسار',
+        ltr: 'فقرة من اليسار إلى اليمين',
+        bullets: 'قائمة نقطية',
+        numbers: 'قائمة مرقمة',
+        legal: 'ترقيم البنود 1.1',
+        indent: 'مستوى أعمق',
+        outdent: 'مستوى أعلى',
+        quote: 'اقتباس',
+        rule: 'خط فاصل عبر الصفحة',
+        table: 'إدراج جدول',
+        picture: 'إدراج صورة',
+    },
+    en: {
+        bar: 'Formatting',
+        undo: 'Undo',
+        redo: 'Redo',
+        block: 'Kind of paragraph',
+        'level-0': 'Paragraph',
+        'level-1': 'Title',
+        'level-2': 'Subtitle',
+        'level-3': 'Smaller title',
+        'level-4': 'Small title',
+        font: 'Font',
+        size: 'Size',
+        bold: 'Bold',
+        italic: 'Italic',
+        underline: 'Underline',
+        strike: 'Strike through',
+        code: 'Code',
+        superscript: 'Small and raised',
+        subscript: 'Small and lowered',
+        color: 'Text colour',
+        highlight: 'Highlight',
+        none: 'No colour',
+        link: 'Link',
+        'align-start': 'Lines at the start',
+        'align-center': 'Lines in the middle',
+        'align-end': 'Lines at the end',
+        'align-justify': 'Lines from edge to edge',
+        rtl: 'Paragraph from the right',
+        ltr: 'Paragraph from the left',
+        bullets: 'List of dots',
+        numbers: 'Numbered list',
+        legal: 'Clause numbers 1.1',
+        indent: 'A level deeper',
+        outdent: 'A level higher',
+        quote: 'Quote',
+        rule: 'Line across the page',
+        table: 'Table',
+        picture: 'Picture',
+    },
+};
+
+const STYLE = `
+.ed-bar{display:flex;flex-wrap:wrap;align-items:center;gap:var(--ed-bar-gap,2px);padding:var(--ed-bar-pad,6px 8px);
+background:var(--ed-bar-back,#f6f7f8);border-bottom:1px solid var(--ed-bar-line,#d0d4d9);color:var(--ed-bar-ink,#1f2329);
+font:var(--ed-bar-font,13px system-ui,sans-serif);box-sizing:border-box}
+.ed-bar *{box-sizing:border-box}
+.ed-bar button,.ed-bar select,.ed-bar label{height:var(--ed-bar-size,30px);border:1px solid transparent;
+border-radius:var(--ed-bar-round,6px);background:none;color:inherit;font:inherit;cursor:pointer;margin:0}
+.ed-bar button,.ed-bar label{min-width:var(--ed-bar-size,30px);padding:0 6px;display:inline-flex;align-items:center;justify-content:center}
+.ed-bar select{padding:0 4px;border-color:var(--ed-bar-line,#d0d4d9);background:var(--ed-bar-field,#fff);max-width:150px}
+.ed-bar button:hover:not(:disabled),.ed-bar label:hover{background:var(--ed-bar-hover,#e6e9ed)}
+.ed-bar button[aria-pressed="true"]{background:var(--ed-bar-on,#dbe7ff);border-color:var(--ed-bar-on-line,#7da2e8)}
+.ed-bar :disabled{opacity:.4;cursor:default}
+.ed-bar :focus-visible{outline:2px solid var(--ed-bar-focus,#3b74e0);outline-offset:1px}
+.ed-bar svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.ed-bar[dir="rtl"] svg.ed-flips{transform:scaleX(-1)}
+.ed-bar .ed-gap{width:1px;align-self:stretch;margin:3px 4px;background:var(--ed-bar-line,#d0d4d9)}
+.ed-bar label{position:relative;flex-direction:column;gap:1px;line-height:1}
+.ed-bar label i{display:block;width:14px;height:3px;border-radius:1px;background:var(--ed-shown,transparent);
+outline:1px solid var(--ed-bar-line,#d0d4d9)}
+.ed-bar label input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;padding:0;border:0}
+`;
+
+function styled(root) {
+    const home = root instanceof ShadowRoot ? root : root.head;
+    if (!home.querySelector('style[data-ed-bar]')) {
+        const style = (root.ownerDocument ?? root).createElement('style');
+        style.dataset.edBar = '';
+        style.textContent = STYLE;
+        home.append(style);
+    }
+}
+
+/** The language the page around an element speaks, of the two the bar has words in. */
+function spoken(host) {
+    const said = host.closest('[lang]')?.lang ?? '';
+    return said.toLowerCase().startsWith('en') ? 'en' : 'ar';
+}
+
+export function toolbar(view, host, options = {}) {
+    const page = host.ownerDocument;
+    const lang = options.lang ?? spoken(host);
+    const words = { ...(WORDS[lang] ?? WORDS.ar), ...options.words };
+    const say = (name) => words[name] ?? name;
+    styled(host.getRootNode());
+    const bar = page.createElement('div');
+    bar.className = 'ed-bar';
+    bar.dir = options.dir ?? (lang === 'ar' ? 'rtl' : 'ltr');
+    bar.setAttribute('role', 'toolbar');
+    bar.setAttribute('aria-label', say('bar'));
+    const shown = [];
+    const done = (item, value) => {
+        item.run(view, value);
+        view.focus();
+    };
+    const face = (item, into) => {
+        if (item.draw) {
+            const drawing = page.createElementNS(NS, 'svg');
+            drawing.setAttribute('viewBox', '0 0 16 16');
+            drawing.setAttribute('aria-hidden', 'true');
+            if (item.flips) {
+                drawing.classList.add('ed-flips');
+            }
+            const path = page.createElementNS(NS, 'path');
+            path.setAttribute('d', DRAWN[item.draw] ?? item.draw);
+            drawing.append(path);
+            into.append(drawing);
+        } else {
+            const glyph = page.createElement('span');
+            glyph.textContent = item.glyph ?? item.label ?? say(item.name);
+            glyph.style.cssText = item.style ?? '';
+            into.append(glyph);
+        }
+    };
+    const named = (item, element) => {
+        const title = item.title ?? item.label ?? say(item.name);
+        element.title = title;
+        element.setAttribute('aria-label', title);
+        element.dataset.item = item.name;
+    };
+    for (const entry of options.items ?? STANDARD) {
+        if (entry === '|') {
+            const gap = page.createElement('span');
+            gap.className = 'ed-gap';
+            gap.setAttribute('role', 'separator');
+            bar.append(gap);
+            continue;
+        }
+        const item = typeof entry === 'string' ? { name: entry, ...ITEMS[entry] } : entry;
+        if (!item.run) {
+            throw new Error(`the toolbar knows no item named ${item.name}`);
+        }
+        let element;
+        if (item.options) {
+            element = page.createElement('select');
+            const list = item.name === 'font' ? (options.fonts ?? []).map((family) => [family, family]) : item.options;
+            const first = item.name === 'font' ? [['', say('font')]] : [];
+            for (const [value, name] of [...first, ...list]) {
+                const option = page.createElement('option');
+                option.value = value;
+                option.textContent = say(name);
+                element.append(option);
+            }
+            element.addEventListener('change', () => done(item, element.value));
+        } else if (item.input === 'color') {
+            element = page.createElement('label');
+            face(item, element);
+            const strip = page.createElement('i');
+            const input = page.createElement('input');
+            input.type = 'color';
+            input.tabIndex = -1;
+            input.addEventListener('change', () => done(item, solid(input.value)));
+            // The other button of the mouse takes the colour off; Delete does from the keys.
+            element.addEventListener('contextmenu', (event) => {
+                event.preventDefault();
+                done(item, null);
+            });
+            element.append(strip, input);
+            element.tabIndex = 0;
+            element.addEventListener('keydown', (event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    input.click();
+                } else if (event.key === 'Delete' || event.key === 'Backspace') {
+                    done(item, null);
+                }
+            });
+        } else {
+            element = page.createElement('button');
+            element.type = 'button';
+            face(item, element);
+            if (item.file) {
+                const input = page.createElement('input');
+                input.type = 'file';
+                input.accept = item.file;
+                input.hidden = true;
+                input.addEventListener('change', () => {
+                    const [file] = input.files;
+                    input.value = '';
+                    if (file) {
+                        done(item, file);
+                    }
+                });
+                element.append(input);
+                element.addEventListener('click', (event) => event.target !== input && input.click());
+            } else {
+                element.addEventListener('click', () => done(item));
+            }
+            // A button must not take the keyboard away from the page.
+            element.addEventListener('mousedown', (event) => event.preventDefault());
+        }
+        named(item, element);
+        bar.append(element);
+        shown.push({ item, element });
+    }
+    // The arrows walk the bar, as a toolbar's keys do everywhere.
+    bar.addEventListener('keydown', (event) => {
+        const step = { ArrowRight: bar.dir === 'rtl' ? -1 : 1, ArrowLeft: bar.dir === 'rtl' ? 1 : -1 }[event.key];
+        if (!step || event.target.tagName === 'SELECT') {
+            return;
+        }
+        const stops = shown.map(({ element }) => element).filter((element) => !element.disabled);
+        const at = stops.indexOf(event.target.closest('[data-item]'));
+        if (at >= 0) {
+            event.preventDefault();
+            stops[(at + step + stops.length) % stops.length].focus();
+        }
+    });
+    const refresh = () => {
+        const look = view.look();
+        const writes = view.editable !== false;
+        for (const { item, element } of shown) {
+            const may = writes && (item.can ? item.can(view, look) : item.command ? view.can(...item.command) : true);
+            const on = item.on ? item.on(look) : undefined;
+            if (element.tagName === 'SELECT') {
+                element.disabled = !may;
+                element.value = on ?? '';
+                if (element.value !== (on ?? '')) {
+                    element.selectedIndex = -1;
+                }
+            } else if (item.input === 'color') {
+                element.style.setProperty('--ed-shown', on === null || on === undefined ? 'transparent' : hex(on));
+                element.querySelector('input').disabled = !may;
+                element.toggleAttribute('aria-disabled', !may);
+                if (on !== null && on !== undefined) {
+                    element.querySelector('input').value = hex(on);
+                }
+            } else {
+                element.disabled = !may;
+                if (item.on) {
+                    element.setAttribute('aria-pressed', String(on === true));
+                }
+            }
+        }
+    };
+    // Many changes in one turn of the page are shown once.
+    let waiting = 0;
+    const stop = view.onChange(() => {
+        if (!waiting) {
+            waiting = requestAnimationFrame(() => {
+                waiting = 0;
+                refresh();
+            });
+        }
+    });
+    host.append(bar);
+    refresh();
+    return {
+        element: bar,
+        refresh,
+        destroy() {
+            stop();
+            cancelAnimationFrame(waiting);
+            bar.remove();
+        },
+    };
+}

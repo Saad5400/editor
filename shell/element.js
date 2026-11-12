@@ -5,7 +5,9 @@
 //   <ed-editor server="wss://…" doc="contract-7" pass-url="/editor-pass/contract-7" who="Ann"
 //              fonts='[{"family":"amiri","url":"/fonts/Amiri-Regular.ttf"}]'></ed-editor>
 //
-// Attributes: `server`, `doc`, `who`, `zoom`, `placeholder` (words shown while the document is empty), `reading` (`auto`, or `true`: the document shown to
+// Attributes: `toolbar` (the ready bar of buttons over the pages: alone for the usual ones, or the
+// names of those wanted with spaces between, `|` for a gap), `lang` (`ar` or `en`: the bar's words),
+// `server`, `doc`, `who`, `zoom`, `placeholder` (words shown while the document is empty), `reading` (`auto`, or `true`: the document shown to
 // be read on a small screen), `fonts` (JSON, as `mount` takes them), and one of
 // `pass` (the pass itself) or `pass-url` (an address that answers a fresh pass as text, asked again
 // whenever the connection comes back). Without `server` the document is one of the page alone.
@@ -18,13 +20,18 @@
 // now, answers the one it should lead to, `''` for none, `null` for never mind — the
 // application's own box in place of the browser's).
 //
-// Once the editor stands: `element.view`, `element.link`, `element.seat`, and the events `ready`
+// `tools` (what the bar holds, where names are not enough: as `toolbar()` in `toolbar.js` takes
+// its `items`) and `toolWords` (words of the bar to say otherwise, by item name).
+//
+// Once the editor stands: `element.view`, `element.link`, `element.seat`, `element.bar` (the bar,
+// if one was asked for), and the events `ready`
 // (detail: `{ view, link, seat }`), `change` (what the view's `onChange` hands over), `field` (the
 // field that was clicked), `people` (who is in the document), `state` (`live`, `away`, `refused`)
 // and `failed` (the reason the editor could not be opened: a pass that was refused, a server that
 // cannot be reached).
 
 import { mount } from './mount.js';
+import { toolbar } from './toolbar.js';
 
 class EdEditor extends HTMLElement {
     constructor() {
@@ -37,6 +44,9 @@ class EdEditor extends HTMLElement {
         this.words = null;
         this.askLink = null;
         this.snapshot = null;
+        this.tools = null;
+        this.toolWords = null;
+        this.bar = null;
         this.opening = null;
     }
 
@@ -54,8 +64,10 @@ class EdEditor extends HTMLElement {
 
     disconnectedCallback() {
         this.link?.close();
+        this.bar?.destroy();
         this.view?.destroy();
         this.view = null;
+        this.bar = null;
         this.link = null;
         this.opening = null;
         this.replaceChildren();
@@ -66,10 +78,15 @@ class EdEditor extends HTMLElement {
     }
 
     async open() {
-        const host = this.ownerDocument.createElement('div');
-        host.style.height = '100%';
-        this.replaceChildren(host);
         const said = (name) => this.getAttribute(name) ?? undefined;
+        const barred = this.tools !== null || this.hasAttribute('toolbar');
+        const frame = this.ownerDocument.createElement('div');
+        frame.style.cssText = 'height:100%;display:flex;flex-direction:column';
+        const top = this.ownerDocument.createElement('div');
+        const host = this.ownerDocument.createElement('div');
+        host.style.cssText = 'flex:1;min-height:0';
+        frame.append(top, host);
+        this.replaceChildren(frame);
         const address = said('pass-url');
         const pass = address
             ? () => fetch(address, { credentials: 'same-origin' }).then((answer) => answer.text())
@@ -101,6 +118,15 @@ class EdEditor extends HTMLElement {
                 return;
             }
             Object.assign(this, { view, link, seat });
+            if (barred) {
+                const names = (said('toolbar') ?? '').split(/\s+/).filter(Boolean);
+                this.bar = toolbar(view, top, {
+                    items: this.tools ?? (names.length ? names : undefined),
+                    words: this.toolWords ?? undefined,
+                    lang: said('lang'),
+                    fonts: [...new Set(JSON.parse(said('fonts') ?? '[]').map((font) => font.family))],
+                });
+            }
             if (this.askLink) {
                 view.askLink = this.askLink;
             }

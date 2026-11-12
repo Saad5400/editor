@@ -102,7 +102,55 @@ pages can line up with what it is about.
 mixed, attrs }`. `props` are looks of text (`bold`, `italic`, `size`, `color`, `link`, …), `attrs`
 settings of the block (`align`, `dir`, `list`, `level`, …), `mixed` the looks that only part of
 what is picked has. `view.onChange(listener)` calls you whenever anything changed; light your
-buttons there. `shell/index.html` is a complete small toolbar to copy from.
+buttons there.
+
+You need not make one. A bar is ready:
+
+```html
+<ed-editor toolbar fonts='[…]'></ed-editor>
+<ed-editor toolbar="bold italic underline | bullets numbers | undo redo" lang="en"></ed-editor>
+```
+
+or, beside a view you mounted yourself:
+
+```js
+import { toolbar, STANDARD } from './shell/toolbar.js';
+
+const bar = toolbar(view, document.getElementById('bar'), {
+    items: [...STANDARD, '|', {
+        name: 'party-signature',
+        label: 'توقيع الطرف',
+        run: (view) => view.run('insert-field', { id: crypto.randomUUID(), name: 'توقيع', type: 'signature', width: 9600, height: 3840 }),
+    }],
+    words: { bold: 'غامق' },
+    fonts: ['amiri', 'crimson'],
+});
+```
+
+- **Ready items**: `undo`, `redo`, `block` (paragraph or a title), `font`, `size`, `bold`, `italic`,
+  `underline`, `strike`, `code`, `superscript`, `subscript`, `color`, `highlight`, `link`,
+  `align-start`, `align-center`, `align-end`, `align-justify`, `rtl`, `ltr`, `bullets`, `numbers`,
+  `legal`, `indent`, `outdent`, `quote`, `rule`, `table`, `picture`; `'|'` is a gap. Without
+  `items` the bar holds `STANDARD`.
+- **An item of your own**: `{ name, label, title?, run(view, value), on?(look), can?(view, look) }`
+  is a button — lit while `on` answers `true`, grey while `can` answers `false`. With `options:
+  [[value, words], …]` it is a list to choose from (`on` answers the value shown, `run` is handed
+  the one chosen); with `input: 'color'` a colour (`run` is handed its four bytes, `null` to take
+  it off).
+- **Words**: Arabic or English by the page's `lang` (or `lang` in the options); `words` replaces
+  any, by item name.
+- **Look**: the bar is plain elements under the class `ed-bar`; its colours and sizes are the CSS
+  variables `--ed-bar-back`, `--ed-bar-ink`, `--ed-bar-line`, `--ed-bar-hover`, `--ed-bar-on`,
+  `--ed-bar-on-line`, `--ed-bar-field`, `--ed-bar-focus`, `--ed-bar-size`, `--ed-bar-round`,
+  `--ed-bar-gap`, `--ed-bar-pad`, `--ed-bar-font`. Set them on any element around it — a dark
+  theme is six lines.
+- The bar never takes the keyboard from the pages, greys itself in a document shown to be read
+  only, is walked by the arrow keys, and names every button for a screen reader.
+- `bar.refresh()` shows the state again after something of yours changed; `bar.destroy()` takes it
+  away. On the element the bar is `element.bar`; `element.tools` and `element.toolWords` are the
+  `items` and `words` above.
+
+`shell/index.html` is a larger hand-made bar, to copy from where you want your own.
 
 ## Working with others
 

@@ -28,6 +28,9 @@
                     editor.setAttribute(name, query.get(name));
                 }
             }
+            if (query.has('toolbar')) {
+                editor.setAttribute('toolbar', query.get('toolbar'));
+            }
             editor.setAttribute(
                 'fonts',
                 JSON.stringify([
