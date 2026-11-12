@@ -174,8 +174,9 @@ fn run_inner(
         }
         let child_ordinal = next_ordinal;
         next_ordinal = looked_at(cx, child, child_ordinal);
-        // A child that says it is not shown is counted and left out.
-        if cx.layouts.hides(child) {
+        // A child that says it is not shown is counted and left out; so is one that is set at
+        // the foot of a page.
+        if cx.layouts.hides(child) || cx.aside.contains(&child.id()) {
             continue;
         }
         let rules = cx.layouts.rules(child);

@@ -431,6 +431,29 @@ fn check(doc: &Document, pages: &[Page], geometry: &Geometry) {
             }
         }
     }
+    // What is set at the foot of a page — the words of a note — is on that page whole.
+    for stood in pages.iter().flat_map(|page| &page.notes) {
+        let mut waiting = vec![&*stood.fragment];
+        while let Some(fragment) = waiting.pop() {
+            let text =
+                fragment.payload.as_ref().and_then(|payload| payload.as_any().downcast_ref::<TextPiece>());
+            if let Some(text) = text {
+                assert_eq!(
+                    text.rows,
+                    0..text.para.rows.len(),
+                    "{:?} is set whole at a page's foot",
+                    fragment.node
+                );
+                assert!(
+                    next.insert(fragment.node, text.rows.end).is_none(),
+                    "{:?} stands twice",
+                    fragment.node
+                );
+                total.insert(fragment.node, text.para.rows.len());
+            }
+            waiting.extend(fragment.children.iter().map(|child| &*child.fragment));
+        }
+    }
     let blocks = text_blocks(doc);
     assert_eq!(next.len(), blocks.len(), "a text node is on no page");
     for block in blocks {
@@ -7704,6 +7727,82 @@ fn a_note_is_a_number_in_the_text_and_its_words_at_the_document_s_end() {
     // — once in the text, once before the note's words.
     let ones = shown.iter().filter(|run| run.3 == "1").count();
     assert_eq!(ones, 2, "{:?}", shown.iter().map(|run| &run.3).collect::<Vec<_>>());
+}
+
+#[test]
+fn notes_stand_at_the_foot_of_the_page_their_number_is_on_where_the_document_says_so() {
+    use ed_product_clm::note;
+    // Pages of a few lines: the text runs over several, and each note's number is on one of them.
+    let mut world = World::new(sheet(300, 160));
+    let long = format!("{LATIN} {LATIN}");
+    world.write(&[long.as_str(), long.as_str(), "last words"]);
+    world.caret(0, 10);
+    world.run(note::INSERT_NOTE, &Args::new().with("text", word("about the first")));
+    world.caret(2, 4);
+    world.run(note::INSERT_NOTE, &Args::new().with("text", word("about the last")));
+    // Where each line of words stands: (page, text of the block it belongs to is not known here)
+    // — so the notes are found by what the pages hold outside their flow.
+    let at_feet =
+        |world: &mut World| -> Vec<usize> { world.settle().iter().map(|page| page.notes.len()).collect() };
+    let pages = |world: &mut World| world.settle().len();
+    // At the document's end, as they are until it says otherwise: no page has any at its foot.
+    let before = pages(&mut world);
+    assert!(before >= 2, "{before}");
+    assert!(at_feet(&mut world).iter().all(|count| *count == 0));
+    world.run(note::SET_NOTES_PLACE, &Args::new().with("value", word(note::FOOT)));
+    assert_eq!(
+        world.try_run(note::SET_NOTES_PLACE, &Args::new().with("value", word(note::FOOT))),
+        Ok(Ran::NotApplicable)
+    );
+    let feet = at_feet(&mut world);
+    // The first note is under the first page; the last under the page the last words are on.
+    assert_eq!(feet.first(), Some(&1), "{feet:?}");
+    assert_eq!(feet.iter().sum::<usize>(), 2, "{feet:?}");
+    assert_eq!(feet.iter().rposition(|count| *count == 1), Some(feet.len() - 1), "{feet:?}");
+    // A note stands at the very foot of its page's text, under a short line, and no text of the
+    // page is drawn over it.
+    let geometry = world.pages.geometry();
+    let page = world.settle()[0].clone();
+    let note_top = page.notes[0].y;
+    let note_foot = note_top.plus(page.notes[0].fragment.size.block);
+    assert_eq!(note_foot, geometry.height.minus(geometry.bottom));
+    assert!(geometry.top.plus(page.body.size.block) <= note_top, "the text ends above the note");
+    let list = paint(&page, &geometry);
+    let line = list.items.iter().any(|item| matches!(item, Item::Fill { rect, .. } if rect.y < note_top && rect.y > note_top.minus(pt(8)) && rect.height < pt(1)));
+    assert!(line, "a short line over the notes");
+    // Its words are written in where they stand: a click there puts the caret in the note.
+    let found = ed_layout::hit(&page, &geometry, page.notes[0].x.plus(pt(40)), note_top.plus(pt(5))).unwrap();
+    assert_eq!(world.doc().text(found.node).unwrap(), "about the first");
+    // Every letter of the document is on some page, as before.
+    let letters = |world: &mut World| -> usize {
+        let count = |list: &List| -> usize {
+            list.items
+                .iter()
+                .map(|item| if let Item::Glyphs { glyphs, .. } = item { glyphs.len() } else { 0 })
+                .sum()
+        };
+        world.drawn().iter().map(count).sum()
+    };
+    let at_foot = letters(&mut world);
+    // Words written into a note are seen at once, where the note stands.
+    world.caret(
+        text_blocks(world.doc())
+            .iter()
+            .position(|block| world.doc().text(*block).unwrap() == "about the first")
+            .unwrap(),
+        0,
+    );
+    world.type_text("More ");
+    assert_eq!(letters(&mut world), at_foot + 5);
+    assert_eq!(at_feet(&mut world).first(), Some(&1));
+    world.editor.undo().unwrap();
+    // Said nothing again, they are at the document's end, and the same letters are drawn.
+    world.run(note::SET_NOTES_PLACE, &Args::new());
+    assert!(at_feet(&mut world).iter().all(|count| *count == 0));
+    assert_eq!(letters(&mut world), at_foot);
+    let wrong = Args::new().with("value", word("side"));
+    assert_eq!(world.try_run(note::SET_NOTES_PLACE, &wrong), Err(CommandError::BadArg(Arc::from("value"))));
+    world.doc().check().unwrap();
 }
 
 #[test]

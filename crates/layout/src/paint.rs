@@ -12,7 +12,7 @@ use crate::pages::{Geometry, Page};
 fn boxes<'a>(page: &'a Page, geometry: &Geometry) -> Vec<(&'a Fragment, Rect)> {
     let mut found = flow(page, geometry);
     // What stands outside the flow — at the head and the foot of the page — after it.
-    for stood in &page.stood {
+    for stood in page.stood.iter().chain(&page.notes) {
         found.extend(boxes_of(&stood.fragment, stood.x, stood.y, geometry.rtl));
     }
     found
@@ -22,7 +22,7 @@ fn boxes<'a>(page: &'a Page, geometry: &Geometry) -> Vec<(&'a Fragment, Rect)> {
 /// the point is in — the head of the page, its foot — or else those of the flow. So a click, and a
 /// caret going up and down, stay in the part they are in.
 fn around<'a>(page: &'a Page, geometry: &Geometry, x: Au, y: Au) -> Vec<(&'a Fragment, Rect)> {
-    for stood in &page.stood {
+    for stood in page.stood.iter().chain(&page.notes) {
         let size = stood.fragment.size;
         let inside = outside(x, stood.x, size.inline) == 0 && outside(y, stood.y, size.block) == 0;
         if inside {
@@ -39,7 +39,7 @@ fn flow<'a>(page: &'a Page, geometry: &Geometry) -> Vec<(&'a Fragment, Rect)> {
 }
 
 /// Every fragment under one, itself first, with its box when the one's corner is at `x` and `y`.
-fn boxes_of(top: &Fragment, x: Au, y: Au, rtl: bool) -> Vec<(&Fragment, Rect)> {
+pub(crate) fn boxes_of(top: &Fragment, x: Au, y: Au, rtl: bool) -> Vec<(&Fragment, Rect)> {
     let mut found = Vec::new();
     let mut waiting: Vec<(&Fragment, Au, Au)> = vec![(top, x, y)];
     while let Some((fragment, x, y)) = waiting.pop() {
@@ -62,6 +62,13 @@ fn boxes_of(top: &Fragment, x: Au, y: Au, rtl: bool) -> Vec<(&Fragment, Rect)> {
 pub fn paint(page: &Page, geometry: &Geometry) -> List {
     let mut list = List::new();
     draw(&boxes(page, geometry), geometry.rtl, &mut list);
+    // A short line over what is set at the page's foot, from the side its lines start at.
+    if let Some(first) = page.notes.first() {
+        let wide = Au(first.fragment.size.inline.0.div_euclid(3));
+        let x = if geometry.rtl { first.x.plus(first.fragment.size.inline).minus(wide) } else { first.x };
+        let rect = Rect { x, y: first.y.minus(crate::pages::OVER_NOTES), width: wide, height: Au(32) };
+        list.push(Item::Fill { rect, color: ed_display::Color(0x8686_86FF) });
+    }
     list
 }
 

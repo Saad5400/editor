@@ -35,6 +35,15 @@ pub const REMOVE_NOTE: &str = "remove-note";
 /// number stands.
 pub const NOTES: &str = "notes";
 
+/// On the document: where the words of its notes stand. `foot`: each note at the foot of the
+/// page its number is on; said nothing, all of them after the document's last block.
+pub const PLACE: &str = "notes-at";
+pub const FOOT: &str = "foot";
+/// Say where the notes stand: `value` `foot`, or nothing for the document's end.
+pub const SET_NOTES_PLACE: &str = "set-notes-place";
+/// The kind of the node that is the document, which says where its notes stand.
+const DOCUMENT: &str = "doc";
+
 /// The character that stands for a note.
 pub const OBJECT: char = '\u{FFFC}';
 /// How far a note's paragraphs start in from the edge, for its number to stand before them.
@@ -73,6 +82,11 @@ fn named(props: &Props) -> Option<&Arc<str>> {
         Some(AttrValue::Str(id)) if !id.is_empty() => Some(id),
         _ => None,
     }
+}
+
+/// Whether the document says its notes stand at the foot of pages.
+pub fn at_foot(doc: &Document) -> bool {
+    matches!(doc.root().attr(attr_key(&Name::new(PLACE))), Some(AttrValue::Str(said)) if &**said == FOOT)
 }
 
 /// A place in the text where a note's number stands.
@@ -390,6 +404,49 @@ impl Plugin for Note {
                     })
                 })
                 .collect()
+        });
+        let whole = Scope::Only(vec![Name::new(DOCUMENT)]);
+        r.attr(AttrSpec { name: Name::new(PLACE), value: ValueType::Str, on: whole })?;
+        r.command(&Name::new(SET_NOTES_PLACE), |tx, args| {
+            let value = match args.get("value") {
+                None | Some(AttrValue::Null) => None,
+                Some(AttrValue::Str(said)) if &**said == FOOT => Some(AttrValue::Str(Arc::clone(said))),
+                Some(_) => return Err(CommandError::BadArg(Arc::from("value"))),
+            };
+            let root = tx.doc().root();
+            if at_foot(tx.doc()) == value.is_some() {
+                return Ok(Applied::NotApplicable);
+            }
+            let id = root.id();
+            tx.set_attr(id, attr_key(&Name::new(PLACE)), value)?;
+            Ok(Applied::Yes)
+        })?;
+        // At the foot of pages, the words of each note stand under the page its number is on.
+        r.asides(|doc| {
+            if !at_foot(doc) {
+                return Vec::new();
+            }
+            let Body::Blocks(children) = doc.root().body() else {
+                return Vec::new();
+            };
+            let mut seen: Vec<Arc<str>> = Vec::new();
+            let mut found = Vec::new();
+            for mark in marks(doc) {
+                if seen.contains(&mark.id) {
+                    continue;
+                }
+                let nodes: Vec<Arc<Node>> = children
+                    .iter()
+                    .map(ed_api::model::Child::node)
+                    .filter(|node| node.is_live() && of(node) == Some(&mark.id))
+                    .map(Arc::clone)
+                    .collect();
+                seen.push(Arc::clone(&mark.id));
+                if !nodes.is_empty() {
+                    found.push(ed_api::layout::Aside { at: (mark.node, mark.at), nodes });
+                }
+            }
+            found
         });
         r.command(&Name::new(INSERT_NOTE), insert)?;
         r.command(&Name::new(REMOVE_NOTE), remove)?;

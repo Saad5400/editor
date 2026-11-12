@@ -225,6 +225,10 @@ note's paragraph to write them. `remove-note` takes one away, `ask('notes')` tel
 (`id`, `number`, `text`, and where each number stands). A Word file's footnotes and endnotes
 come over as notes.
 
+`view.run('set-notes-place', { value: 'foot' })` — the toolbar's item `notes-place` — sets each
+note's words at the foot of the page its number is on, under a short line, where they are
+written in as anywhere; without a value they are at the document's end again.
+
 ## Columns
 
 `view.run('set-page', { 'page-columns': 2 })` sets the text of every page in two columns (up to

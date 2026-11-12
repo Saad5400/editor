@@ -209,6 +209,7 @@ impl Sheet<'_> {
             stats: &mut stats,
             examined: 0,
             intruding: Vec::new(),
+            aside: &NONE_ASIDE,
         };
         match cx.place(node, &Space { inline, page: None }, None) {
             Outcome::Placed { fragment, .. } => Some(fragment),
@@ -230,8 +231,23 @@ pub struct Stood {
     pub y: Au,
 }
 
+/// No blocks set aside: what is laid out away from the pages' own flow leaves none out.
+pub(crate) static NONE_ASIDE: std::collections::BTreeSet<NodeId> = std::collections::BTreeSet::new();
+
 /// What stands on a sheet outside the flow.
 pub type StandFn = dyn Fn(&Sheet<'_>) -> Vec<Stood> + Send + Sync;
+
+/// Blocks of the document that are set at the foot of a page and not where they are in the
+/// flow — the words of a note —: the place in the text they belong to, a sign in a block of
+/// text at an offset in UTF-16 units, and the blocks. They stand on the page that sign is on.
+#[derive(Clone, Debug)]
+pub struct Aside {
+    pub at: (NodeId, u64),
+    pub nodes: Vec<Arc<Node>>,
+}
+
+/// Says which blocks of a document are set at the foot of pages, in the order they are read.
+pub type AsideFn = dyn Fn(&Document) -> Vec<Aside> + Send + Sync;
 
 /// The label of every node that has one.
 pub type Labels = BTreeMap<NodeId, Arc<str>>;
@@ -266,6 +282,7 @@ pub struct Layouts {
     columns: Vec<Arc<ColumnsFn>>,
     furniture: Vec<Arc<FurnishFn>>,
     stands: Vec<Arc<StandFn>>,
+    asides: Vec<Arc<AsideFn>>,
     rooms: Vec<Arc<RoomFn>>,
     /// The attribute by which a node says that it is not shown.
     hidden: Option<ed_model::AttrKey>,
@@ -280,6 +297,7 @@ impl fmt::Debug for Layouts {
             .field("columns", &self.columns.len())
             .field("furniture", &self.furniture.len())
             .field("stands", &self.stands.len())
+            .field("asides", &self.asides.len())
             .field("rooms", &self.rooms.len())
             .field("hidden", &self.hidden)
             .finish()
@@ -322,6 +340,16 @@ impl Layouts {
 
     pub fn stand(&mut self, stand: Arc<StandFn>) {
         self.stands.push(stand);
+    }
+
+    /// Add a say in which blocks are set at the foot of pages.
+    pub fn aside(&mut self, aside: Arc<AsideFn>) {
+        self.asides.push(aside);
+    }
+
+    /// The blocks of a document that are set at the foot of pages, with where each belongs.
+    pub fn asides(&self, doc: &Document) -> Vec<Aside> {
+        self.asides.iter().flat_map(|aside| aside(doc)).collect()
     }
 
     /// The parts of the document that stand on a sheet outside the flow.
@@ -562,6 +590,8 @@ pub struct Cx<'a> {
     /// Room the node being laid out keeps its text out of, from what floats out of the nodes
     /// before it under the same holder: counted from the node's own box.
     pub(crate) intruding: Vec<crate::Kept>,
+    /// The blocks that are set at the foot of pages: a flow leaves them out.
+    pub(crate) aside: &'a std::collections::BTreeSet<NodeId>,
 }
 
 impl fmt::Debug for Cx<'_> {

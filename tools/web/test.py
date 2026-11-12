@@ -618,6 +618,27 @@ def look_checks(browser, url):
     page.keyboard.press('ControlOrMeta+0')
     check('a look taken back picks its text again, and the wheel shows the pages larger round the place under the pointer',
           repicked == ['some', None] and now_under[1] > 1.15 and now_under[0][0] == was_under[0] and abs(now_under[0][2] - was_under[2]) < 600, (repicked, was_under, now_under))
+    # The words of a note stand at the foot of the page its number is on where the document says so,
+    # and are written in there.
+    page.keyboard.press('ControlOrMeta+a')
+    page.keyboard.press('Backspace')
+    page.keyboard.type('words with a note')
+    page.evaluate(f"{view}.run('insert-note', {{ text: 'what the note says' }})")
+    page.evaluate(settle)
+    at_end = page.evaluate(f"(() => {{ const note = {view}.ask('blocks').find((block) => block.text === 'what the note says'); return note.y; }})()")
+    page.evaluate(f"{view}.run('set-notes-place', {{ value: 'foot' }})")
+    page.evaluate(settle)
+    at_foot = page.evaluate(f"(() => {{ const view = {view}; const note = view.ask('blocks').find((block) => block.text === 'what the note says'); const sheet = view.sheetNow(); return [note.page, note.y, note.height, sheet.height - sheet.bottom, note.x]; }})()")
+    spot_note = page.evaluate(f"(() => {{ const view = {view}; const note = view.ask('blocks').find((block) => block.text === 'what the note says'); view.host.scrollTop = view.top(0) + note.y * view.scale / 64 - 300; view.draw(); const spot = view.spot({{ page: note.page, x: note.x, y: note.y + note.height / 2 }}); const pages = view.pages.getBoundingClientRect(); return [pages.left + spot.left, pages.top + spot.top]; }})()")
+    page.mouse.click(spot_note[0], spot_note[1])
+    page.keyboard.press('End')
+    page.keyboard.type(' here')
+    written = page.evaluate(f"{view}.ask('notes').map((note) => note.text)")
+    page.evaluate(f"{view}.run('set-notes-place', {{}})")
+    page.evaluate(settle)
+    back_end = page.evaluate(f"(() => {{ const note = {view}.ask('blocks').find((block) => block.text === 'what the note says here'); return note.y; }})()")
+    check('a note\'s words stand at the foot of the page its number is on where the document says so, and are written in there',
+          at_foot[0] == 0 and abs(at_foot[1] + at_foot[2] - at_foot[3]) <= 64 and at_foot[1] > at_end + 64 * 100 and written == ['what the note says here'] and abs(back_end - at_end) <= 64, (at_end, at_foot, written, back_end))
     # A reader counts too, and clears nothing.
     page.evaluate(f"{view}.setEditable(false)")
     page.evaluate(settle)

@@ -97,6 +97,7 @@ struct Build {
     furniture: Vec<Arc<ed_layout::FurnishFn>>,
     rooms: Vec<Arc<ed_layout::RoomFn>>,
     stands: Vec<Arc<ed_layout::StandFn>>,
+    asides: Vec<Arc<ed_layout::AsideFn>>,
     styles: Styles,
     said: crate::prose::Said,
 }
@@ -415,6 +416,16 @@ impl Registrar<'_> {
         self.build.stands.push(Arc::new(stand));
     }
 
+    /// Blocks of the document that are set at the foot of the page a place in the text is on, and
+    /// not where they are in the flow: the words of a note under the page its number is on. The
+    /// function answers them in reading order, each with the place it belongs to.
+    pub fn asides<F>(&mut self, aside: F)
+    where
+        F: Fn(&Document) -> Vec<ed_layout::Aside> + Send + Sync + 'static,
+    {
+        self.build.asides.push(Arc::new(aside));
+    }
+
     /// What sheet a document asks for. The function is handed the document and the sheet it would be
     /// laid out on otherwise, and answers with the sheet to use; whatever is stored, the answer must be a
     /// sheet with room on it.
@@ -678,6 +689,9 @@ impl Registry {
         }
         for stand in build.stands.drain(..) {
             layouts.stand(stand);
+        }
+        for aside in build.asides.drain(..) {
+            layouts.aside(aside);
         }
         for room in build.rooms.drain(..) {
             layouts.room(room);

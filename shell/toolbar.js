@@ -155,6 +155,12 @@ export const ITEMS = {
     quote: { draw: 'quote', flips: true, on: attr('quote', true), ...command('toggle-quote') },
     rule: { draw: 'rule', ...command('insert-rule') },
     note: { glyph: 'x¹', run: (view) => view.run('insert-note'), can: (view) => view.can('insert-note') },
+    // The notes stand at the foot of the page their number is on, or all at the document's end.
+    'notes-place': {
+        glyph: 'x₁',
+        run: (view) => view.run('set-notes-place', { value: 'foot' })?.changed || view.run('set-notes-place', {}),
+        can: (view) => view.can('set-notes-place', { value: 'foot' }) || view.can('set-notes-place', {}),
+    },
     find: { draw: 'find', run: (view) => view.onFind?.(false), can: (view) => Boolean(view.onFind) },
     clear: { draw: 'clear', run: (view) => view.run('set-looks', {}), can: (view) => view.can('set-looks', {}) },
     painter: {
@@ -239,7 +245,8 @@ export const WORDS = {
         outdent: 'مستوى أعلى',
         quote: 'اقتباس',
         rule: 'خط فاصل عبر الصفحة',
-        note: 'حاشية في آخر المستند',
+        note: 'إدراج حاشية',
+        'notes-place': 'الحواشي أسفل صفحتها، أو كلها في آخر المستند',
         find: 'بحث واستبدال في المستند',
         clear: 'مسح تنسيق النص المحدد',
         contents: 'إدراج فهرس المحتويات أو تحديثه',
@@ -299,7 +306,8 @@ export const WORDS = {
         outdent: 'A level higher',
         quote: 'Quote',
         rule: 'Line across the page',
-        note: 'Note at the end of the document',
+        note: 'Insert a note',
+        'notes-place': 'Notes at the foot of their page, or all at the document\'s end',
         find: 'Find and replace in the document',
         clear: 'Clear the formatting of the picked text',
         contents: 'Insert the table of contents, or bring it up to date',

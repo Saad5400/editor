@@ -16,7 +16,7 @@ This page is written by `cargo run -q -p ed-product-clm --example commands`.
 | `image` | `insert-image`, `remove-image`, `set-image-alt`, `set-image-lock`, `set-image-place`, `set-image-size`, `set-image-source`, `set-image-wrap` | `images` |
 | `list` | `indent-list`, `outdent-list`, `set-list-start`, `toggle-check`, `toggle-list` | `checks` |
 | `marks` | `set-color`, `set-font`, `set-highlight`, `set-link`, `set-looks`, `set-raise`, `set-size`, `toggle-bold`, `toggle-code`, `toggle-italic`, `toggle-strike`, `toggle-underline` |  |
-| `note` | `insert-note`, `remove-note` | `notes` |
+| `note` | `insert-note`, `remove-note`, `set-notes-place` | `notes` |
 | `paragraph` | `add-block`, `move-block`, `move-block-down`, `move-block-up`, `remove-block`, `set-align`, `set-block-edges`, `set-block-fill`, `set-direction`, `set-indent`, `set-keep`, `set-line-height`, `set-ref`, `set-spacing`, `set-tabs`, `set-text-size`, `write-block` | `blocks` |
 | `paste` | `paste`, `put-clause-wording` |  |
 | `quote` | `toggle-quote` |  |

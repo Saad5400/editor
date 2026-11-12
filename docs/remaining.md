@@ -36,8 +36,9 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 - Heads and feet: other words on even pages; sections with their own sheets (the first page
   has a head and a foot of its own where the document gives it one, or none: `first`,
   `skip-first`).
-- Notes at the foot of the page their number is on (ADR 0056 gives notes at the document's
-  end); columns for a part of a document, a title across all columns (ADR 0055 sets the
+- A note too tall for its page going on at the next page's foot, and notes written to the
+  Word file as Word's own (ADR 0056 gives notes; ADR 0060 sets them at the foot of the page
+  their number is on where the document says so); columns for a part of a document, a title across all columns (ADR 0055 sets the
   whole text in two to four columns); small capitals; lines of other kinds along a block's edges (ADR 0051 gives
   a block a colour behind it and plain lines along its edges, and text small above or below its
   line).

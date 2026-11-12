@@ -1,6 +1,7 @@
 //! Pages made one after another, and after an edit only the pages the edit can have changed.
 
 use core::fmt;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use ed_model::{Body, Document, NodeId};
@@ -87,6 +88,9 @@ pub struct Page {
     pub body: Arc<Fragment>,
     /// What stands on the page outside the flow: the blocks at its head and its foot.
     pub stood: Vec<crate::layout::Stood>,
+    /// What is set at this page's foot and not where it is in the flow: the words of the notes
+    /// whose numbers the page shows.
+    pub notes: Vec<crate::layout::Stood>,
     /// How many pages the document was taken to have when that was set: it may name their number.
     /// Nought where it must be set again whatever their number.
     stood_for: usize,
@@ -140,7 +144,20 @@ pub struct Paginator {
     done: bool,
     gave_up: bool,
     stats: Stats,
+    /// The blocks set at the foot of pages, in reading order; which nodes they are; and what
+    /// they were when the pages were made — who they are and what they hold.
+    asides: Vec<crate::Aside>,
+    aside_ids: BTreeSet<NodeId>,
+    aside_key: Vec<(NodeId, u128)>,
 }
+
+/// No blocks set at the foot of pages.
+static NO_ASIDE: BTreeSet<NodeId> = BTreeSet::new();
+
+/// The room between a page's text and what is set at its foot, in which a short line is drawn.
+pub(crate) const OVER_NOTES: Au = Au::points(5);
+/// The room a page's text keeps, whatever is set at its foot.
+const TEXT_KEEPS: Au = Au::points(72);
 
 impl fmt::Debug for Paginator {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -169,6 +186,9 @@ impl Paginator {
             done: false,
             gave_up: false,
             stats: Stats::default(),
+            asides: Vec::new(),
+            aside_ids: BTreeSet::new(),
+            aside_key: Vec::new(),
         }
     }
 
@@ -308,7 +328,7 @@ impl Paginator {
         };
         // A node inside something that is not a list of blocks is looked for where that thing is.
         // What is under something not shown in the flow — the head, the foot — is on every page.
-        if self.everywhere(node) {
+        if self.everywhere(node) || self.aside_ids.contains(&node) {
             return 0..self.pages.len();
         }
         let mut holder = Some(node);
@@ -416,6 +436,14 @@ impl Paginator {
         };
         self.labels = labels;
         let old = self.doc.replace(doc.clone());
+        // What is set at the foot of pages: where it is other blocks, or the blocks hold other
+        // words, any page may be other than it was, and all are made again.
+        self.asides = self.layouts.asides(doc);
+        let nodes = || self.asides.iter().flat_map(|aside| &aside.nodes);
+        let key: Vec<(NodeId, u128)> = nodes().map(|node| (node.id(), node.content_hash())).collect();
+        self.aside_ids = nodes().map(|node| node.id()).collect();
+        let turned = key != self.aside_key;
+        self.aside_key = key;
         // On a new sheet no page is kept, and there is nothing left for the change to drop.
         self.on_sheet();
         let Some(old) = old else {
@@ -423,6 +451,10 @@ impl Paginator {
             return;
         };
         self.changed(doc, &old);
+        if turned {
+            self.forget_pages();
+            return;
+        }
         // What stands on every page outside the flow changed without the flow changing: it is laid
         // again on the pages that are kept.
         let outside = |doc: &Document| -> Vec<*const ed_model::Node> {
@@ -614,8 +646,8 @@ impl Paginator {
         true
     }
 
-    fn page(&mut self, doc: &Document, token_in: Option<Arc<Token>>) -> Page {
-        let body = self.geometry.body();
+    /// How many columns a page's text is set in, how wide each is, and the room between two.
+    fn column_plan(&self, body: Size) -> (usize, Au, Au) {
         // Each column is as wide as what the room between them leaves, shared; one that would be
         // narrower than an inch is not made, and the page has as many as fit.
         let (asked, gap) = self.columns;
@@ -627,10 +659,19 @@ impl Paginator {
         };
         let count = (1..=asked).rev().find(|count| *count == 1 || fits(*count) >= narrowest).unwrap_or(1);
         let wide = Au(i32::try_from(fits(count)).unwrap_or(body.inline.0));
-        let space = Space {
+        (count, wide, gap)
+    }
+
+    fn page(&mut self, doc: &Document, token_in: Option<Arc<Token>>) -> Page {
+        let body = self.geometry.body();
+        let (count, wide, gap) = self.column_plan(body);
+        let space_of = |left: Au| Space {
             inline: if count == 1 { body.inline } else { wide },
-            page: Some(Paged { full: body.block, left: body.block, at_start: true }),
+            page: Some(Paged { full: body.block, left, at_start: true }),
         };
+        // Read on a small screen, nothing is set at a page's foot: there are no pages.
+        let aside =
+            if self.resources.get::<crate::Reading>().is_some() { &NO_ASIDE } else { &self.aside_ids };
         let first = match &token_in {
             None => Some(1),
             Some(token) => resume_ordinal(doc, &self.layouts, token),
@@ -645,64 +686,78 @@ impl Paginator {
             stats: &mut self.stats,
             examined: 0,
             intruding: Vec::new(),
+            aside,
         };
         let root = doc.root();
         // The root lays its children one under another unless a plugin says otherwise.
-        let lay = |cx: &mut Cx<'_>, from: Option<&Token>| match cx.layouts.get(root.kind()) {
-            Some(_) => cx.node(root, &space, from, Some(0)),
-            None => crate::flow::run(cx, root, crate::Flow::default(), &space, from, Some(0)),
+        let lay = |cx: &mut Cx<'_>, from: Option<&Token>, space: &Space| match cx.layouts.get(root.kind()) {
+            Some(_) => cx.node(root, space, from, Some(0)),
+            None => crate::flow::run(cx, root, crate::Flow::default(), space, from, Some(0)),
         };
         // One column after another, each going on where the one before stopped, side by side from
-        // the side the text starts at.
-        let mut set: Vec<Arc<Fragment>> = Vec::new();
-        let mut token_out = token_in.clone();
-        for column in 0..count {
-            let from = if column == 0 { token_in.clone() } else { token_out.clone() };
-            match lay(&mut cx, from.as_deref()) {
-                Outcome::Placed { fragment, rest } => {
-                    set.push(fragment);
-                    token_out = rest.map(|rest| rest.token);
+        // the side the text starts at; each as tall as `left` at most.
+        let columns = |cx: &mut Cx<'_>, left: Au| {
+            let space = space_of(left);
+            let mut set: Vec<Arc<Fragment>> = Vec::new();
+            let mut token_out = token_in.clone();
+            for column in 0..count {
+                let from = if column == 0 { token_in.clone() } else { token_out.clone() };
+                match lay(cx, from.as_deref(), &space) {
+                    Outcome::Placed { fragment, rest } => {
+                        set.push(fragment);
+                        token_out = rest.map(|rest| rest.token);
+                    }
+                    Outcome::BreakBefore => {
+                        token_out = if column == 0 { None } else { token_out };
+                        break;
+                    }
                 }
-                Outcome::BreakBefore => {
-                    token_out = if column == 0 { None } else { token_out };
+                if token_out.is_none() {
                     break;
                 }
             }
-            if token_out.is_none() {
-                break;
+            (set, token_out)
+        };
+        let (mut set, mut token_out) = columns(&mut cx, body.block);
+        // What is set at the foot of this page: the blocks whose place in the text the page
+        // shows, laid out as wide as the page's text, one under another.
+        let asides = if aside.is_empty() { &[][..] } else { &self.asides[..] };
+        let at_foot = |cx: &mut Cx<'_>, set: &[Arc<Fragment>]| -> (Vec<Arc<Fragment>>, Au) {
+            let shown = |at: (NodeId, u64)| {
+                set.iter().any(|column| {
+                    let boxes = crate::paint::boxes_of(column, Au::ZERO, Au::ZERO, self.geometry.rtl);
+                    crate::paint::object_in(&boxes, at.0, at.1).is_some()
+                })
+            };
+            let whole = Space { inline: body.inline, page: None };
+            let mut laid = Vec::new();
+            for node in asides.iter().filter(|aside| shown(aside.at)).flat_map(|aside| &aside.nodes) {
+                if let Outcome::Placed { fragment, .. } = cx.node(node, &whole, None, None) {
+                    laid.push(fragment);
+                }
             }
+            let tall = laid.iter().fold(Au::ZERO, |all, fragment| all.plus(fragment.size.block));
+            (laid, tall)
+        };
+        let (mut laid, mut tall) = at_foot(&mut cx, &set);
+        if !laid.is_empty() {
+            // The text gives way to them — as far as it keeps some room of its own — and the page
+            // is made again that much shorter; what is then no longer on it goes with its text.
+            let kept = tall.plus(OVER_NOTES.times(2)).min(body.block.minus(TEXT_KEEPS)).max(Au::ZERO);
+            (set, token_out) = columns(&mut cx, body.block.minus(kept));
+            (laid, tall) = at_foot(&mut cx, &set);
         }
+        let left = if self.geometry.rtl { self.geometry.end } else { self.geometry.start };
+        let notes = stacked(laid, left, self.geometry.top.plus(body.block).minus(tall));
         let examined = cx.examined;
         self.stats.pages = self.stats.pages.saturating_add(1);
-        let body = match (count, set.len()) {
-            (_, 0) => empty(root.id(), body),
-            (1, _) => set.swap_remove(0),
-            _ => {
-                let tallest = set.iter().map(|column| column.size.block).max().unwrap_or(Au::ZERO);
-                let step = wide.plus(gap);
-                let children = set
-                    .into_iter()
-                    .enumerate()
-                    .map(|(at, fragment)| crate::Placed {
-                        inline: Au(step.0.saturating_mul(i32::try_from(at).unwrap_or(0))),
-                        block: Au::ZERO,
-                        fragment,
-                    })
-                    .collect();
-                Arc::new(Fragment {
-                    node: root.id(),
-                    size: Size { inline: body.inline, block: tallest },
-                    children,
-                    payload: None,
-                    continues: token_in.is_some(),
-                    more: token_out.is_some(),
-                })
-            }
-        };
+        let body =
+            composed(set, (count, wide, gap), body, root.id(), (token_in.is_some(), token_out.is_some()));
         let examined = if token_out.is_none() { u64::MAX } else { examined };
         Page {
             body,
             stood: Vec::new(),
+            notes,
             stood_for: 0,
             token_in,
             token_out,
@@ -718,6 +773,53 @@ fn empty(node: NodeId, size: Size) -> Arc<Fragment> {
 }
 
 /// A node's count in reading order among shown nodes, the root being 0.
+/// Fragments one under another from `top`, each with its left edge at `left`.
+fn stacked(laid: Vec<Arc<Fragment>>, left: Au, top: Au) -> Vec<crate::layout::Stood> {
+    let mut down = top;
+    let place = |fragment: Arc<Fragment>| {
+        let y = down;
+        down = down.plus(fragment.size.block);
+        crate::layout::Stood { fragment, x: left, y }
+    };
+    laid.into_iter().map(place).collect()
+}
+
+/// The columns of a page as one fragment: side by side from the side the text starts at.
+/// `ends`: whether an earlier page holds what is before, and a later one what is after.
+fn composed(
+    mut set: Vec<Arc<Fragment>>,
+    (count, wide, gap): (usize, Au, Au),
+    body: Size,
+    root: NodeId,
+    (continues, more): (bool, bool),
+) -> Arc<Fragment> {
+    match (count, set.len()) {
+        (_, 0) => empty(root, body),
+        (1, _) => set.swap_remove(0),
+        _ => {
+            let tallest = set.iter().map(|column| column.size.block).max().unwrap_or(Au::ZERO);
+            let step = wide.plus(gap);
+            let children = set
+                .into_iter()
+                .enumerate()
+                .map(|(at, fragment)| crate::Placed {
+                    inline: Au(step.0.saturating_mul(i32::try_from(at).unwrap_or(0))),
+                    block: Au::ZERO,
+                    fragment,
+                })
+                .collect();
+            Arc::new(Fragment {
+                node: root,
+                size: Size { inline: body.inline, block: tallest },
+                children,
+                payload: None,
+                continues,
+                more,
+            })
+        }
+    }
+}
+
 fn ordinal_of(doc: &Document, id: NodeId) -> Option<u64> {
     let mut total = 0u64;
     let mut current = id;
