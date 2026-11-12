@@ -4351,6 +4351,22 @@ fn a_field_too_long_for_its_line_goes_on_over_lines_in_its_box_and_a_signature_i
     tops.dedup();
     assert!(tops.len() >= 3 && tops.windows(2).all(|pair| pair[0] < pair[1]), "{tops:?}");
     assert_eq!(pieces(&pages[0], &geometry)[0].text.para.rows.len(), 2, "on a line of its own");
+    // Words that would need more than a dozen lines are cut after a dozen, with the sign of a cut:
+    // a box is set whole on a page, and one taller than its page would hide its end.
+    world.fill("long", &LATIN.repeat(40)[..3500]);
+    let pages = world.settle();
+    let list = paint(&pages[0], &geometry);
+    let tall = boxes(&list)[0].1;
+    let lines: Vec<_> = lettered(&list)
+        .into_iter()
+        .filter(|run| run.1 > tall.y && run.1 < tall.y.plus(tall.height))
+        .collect();
+    let mut tops: Vec<Au> = lines.iter().map(|run| run.1).collect();
+    tops.dedup();
+    assert_eq!(tops.len(), 12, "{tops:?}");
+    assert!(lines.last().unwrap().3.ends_with('\u{2026}'), "{:?}", lines.last().unwrap().3);
+    assert!(tall.height < pt(400));
+    world.fill("long", &LATIN.repeat(2));
     // A box asked wider than its line is as wide as the line.
     let wide = Args::new().with("id", word("long")).with("value", word("x"));
     world.run(field::SET_FIELD, &wide.with("width", int(i64::from(pt(480).0))));

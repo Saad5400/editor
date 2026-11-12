@@ -65,6 +65,11 @@ impl PageNumbers {
 
 /// The room between the sides of a box and the text in it.
 const BOX_PAD: Au = Au(4 * 64);
+/// The most lines a box's words go on over: a box is set whole on one page, and one taller than
+/// a page would hide what is under the page's end. Words past them are cut, with the sign of a cut.
+const BOX_LINES: usize = 12;
+/// What ends a text cut short.
+const CUT: char = '\u{2026}';
 
 impl Looks<'_> {
     fn style(&mut self, look: &TextStyle, drawn: Option<&Drawn>) -> Arc<Style> {
@@ -129,17 +134,37 @@ impl Looks<'_> {
         if wide <= room {
             return (line, wide);
         }
-        let mut looks = Looks {
-            widest: room,
-            fonts: self.fonts,
-            reading: false,
-            made: Vec::new(),
-            spans: Vec::new(),
-            paints: Vec::new(),
+        let set = |text: &str| {
+            let mut looks = Looks {
+                widest: room,
+                fonts: self.fonts,
+                reading: false,
+                made: Vec::new(),
+                spans: Vec::new(),
+                paints: Vec::new(),
+            };
+            looks.push(look, text.len());
+            let block = BlockStyle { base: Base::Auto, ..BlockStyle::default() };
+            Para::build(text, &looks.spans, looks.paints, &block, room, sane(look.size))
         };
-        looks.push(look, text.len());
-        let block = BlockStyle { base: Base::Auto, ..BlockStyle::default() };
-        let broken = Para::build(text, &looks.spans, looks.paints, &block, room, sane(look.size));
+        let mut broken = set(text);
+        if broken.rows.len() > BOX_LINES {
+            // The most characters that fit in those lines with the sign of a cut after them.
+            let ends: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
+            let (mut fits, mut over) = (0usize, ends.len());
+            broken = set(&CUT.to_string());
+            while fits.saturating_add(1) < over {
+                let middle = fits.midpoint(over);
+                let mut cut = text.get(..ends.get(middle).copied().unwrap_or(0)).unwrap_or("").to_owned();
+                cut.push(CUT);
+                let tried = set(&cut);
+                if tried.rows.len() <= BOX_LINES {
+                    (fits, broken) = (middle, tried);
+                } else {
+                    over = middle;
+                }
+            }
+        }
         let wide = across(&broken).min(room);
         (broken, wide)
     }

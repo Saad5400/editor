@@ -222,7 +222,7 @@ fn unpaged(
         FileKind::Pdf => None,
         // Read as the text reads now.
         FileKind::Text => Some(ed_html::plain(&registry.prose(doc, a4()).body).into_bytes()),
-        FileKind::Html => Some(ed_html::write(&registry.prose(doc, a4()).body).into_bytes()),
+        FileKind::Html => Some(ed_html::read(&registry.prose(doc, a4()).body).into_bytes()),
         FileKind::Word => {
             // The file to sign and keep reads as the text reads now; any other shows what is under review.
             let sources = ed_docx::Sources {

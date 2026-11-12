@@ -12,4 +12,8 @@ MUTANTS = [
  ('a picture not sent along is left out in silence', S, "        if !has(src) {\n            return Err(format!(\"the picture {src} was not sent along\"));\n        }\n", ""),
  ('the cover is no page', S, "        lists.insert(0, ed_api::display::List { items: vec![whole(src)?], texts: Vec::new() });\n", "        let _ = whole(src)?;\n"),
  ('the words alone are HTML', S, "        FileKind::Text => Some(ed_html::plain(&registry.prose(doc, a4()).body).into_bytes()),", "        FileKind::Text => Some(ed_html::write(&registry.prose(doc, a4()).body).into_bytes()),"),
+ ('a reader is sent what makes a field a field again', S, "        FileKind::Html => Some(ed_html::read(&registry.prose(doc, a4()).body).into_bytes()),", "        FileKind::Html => Some(ed_html::write(&registry.prose(doc, a4()).body).into_bytes()),"),
+ ('a box has as many lines as its words need', B, "        if broken.rows.len() > BOX_LINES {", "        if broken.rows.len() > 100_000 {"),
+ ('words that are cut end without the sign of a cut', B, "                cut.push(CUT);\n                let tried = set(&cut);\n                if tried.rows.len() <= BOX_LINES {", "                let tried = set(&cut);\n                if tried.rows.len() <= BOX_LINES {"),
+ ('words are cut a line too late', B, "                if tried.rows.len() <= BOX_LINES {", "                if tried.rows.len() <= BOX_LINES + 1 {"),
 ]

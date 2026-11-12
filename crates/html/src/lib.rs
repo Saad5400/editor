@@ -321,6 +321,37 @@ fn pieces(out: &mut String, all: &[Piece]) {
     }
 }
 
+/// The pieces as HTML for a reader — an e-mail, a page — and not for a clipboard: without what the
+/// plugins wrote of their fields and clauses to make them again where they are pasted, which is
+/// the application's own and nothing a reader of the text is to be sent.
+pub fn read(all: &[Piece]) -> String {
+    write(&bare(all))
+}
+
+/// The pieces without what their plugins wrote of them for a clipboard.
+fn bare(all: &[Piece]) -> Vec<Piece> {
+    let plain = |piece: &Piece| match piece {
+        Piece::Text(passage) => {
+            let mut passage = (**passage).clone();
+            passage.carried = None;
+            for stretch in &mut passage.text {
+                if let Some(object) = &mut stretch.look.object {
+                    object.carried = None;
+                }
+            }
+            Piece::text(passage)
+        }
+        Piece::Grid(grid) => {
+            let mut grid = grid.clone();
+            for cell in grid.rows.iter_mut().flat_map(|row| row.cells.iter_mut()) {
+                cell.pieces = bare(&cell.pieces);
+            }
+            Piece::Grid(grid)
+        }
+    };
+    all.iter().map(plain).collect()
+}
+
 /// The pieces as words alone: a block a line, an item of a list after its label, a field as the
 /// words it shows, a picture as what it is said to show, a table's row a line with a tab between
 /// its cells — and where a cell holds more than one block, a space between them.

@@ -243,6 +243,9 @@ fn a_contract_is_handed_over_as_its_words_and_as_html() {
     let html = asked(FileKind::Html, true);
     assert!(html.contains("Sale</h2>") && html.contains("<ol") && html.contains("<table"), "{html}");
     assert!(html.contains("Acme &lt;Ltd&gt;") && !html.contains("<Ltd>"), "{html}");
+    // What only makes a field a field again where it is pasted — its name for the application, who
+    // fills it — is not sent to a reader.
+    assert!(!html.contains("data-ed-") && !html.contains("p1") && !html.contains("Party"), "{html}");
     assert!(html.contains("<b>") || html.contains("font-weight"), "{html}");
     assert!(!html.contains("Left wording") && asked(FileKind::Html, false).contains("Left wording"));
     assert_eq!(FileKind::Html.media(), "text/html; charset=utf-8");

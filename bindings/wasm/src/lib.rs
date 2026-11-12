@@ -1084,7 +1084,7 @@ impl Session {
     /// The whole document as HTML, with its looks, titles, lists and tables.
     pub fn html(&self) -> String {
         let editor = self.view.editor();
-        ed_html::write(&editor.registry().prose(editor.view(), self.view.pages().geometry()).body)
+        ed_html::read(&editor.registry().prose(editor.view(), self.view.pages().geometry()).body)
     }
 
     /// The whole document as words alone, a block a line.
