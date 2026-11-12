@@ -137,6 +137,26 @@ fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Put a document that was made elsewhere — brought over from an older editor — under a name in a
+/// directory of documents, so that a hub opened on the directory serves it. Refused if anything is
+/// stored under the name already: a document people may have written in is never replaced. The
+/// document must be written by no user's number (below `FIRST_USER`), as the import writes: the first
+/// user of its room is given the first user's number.
+pub fn seed(dir: &std::path::Path, doc: &str, document: Document) -> Result<(), String> {
+    if !named(doc) {
+        return Err("a document's name is letters, digits, - and _".to_owned());
+    }
+    let place = dir.join(doc);
+    if place.exists() {
+        return Err(format!("{doc} is stored already"));
+    }
+    let store = FileStore::open(&place).map_err(|error| error.to_string())?;
+    let mut sequencer = Sequencer::new(document, Arc::new(AllowAll))
+        .with_store(Box::new(store))
+        .map_err(|error| error.to_string())?;
+    sequencer.checkpoint().map_err(|error| error.to_string())
+}
+
 impl Hub {
     /// `dir` holds one directory per document; `blank` is what a document nobody wrote yet starts as.
     pub fn new(dir: PathBuf, plugins: &[Arc<dyn Plugin>], blank: Document) -> Result<Self, String> {

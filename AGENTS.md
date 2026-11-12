@@ -44,6 +44,7 @@ compiled-in plugin crate. It will replace the Tiptap editor in CLM.
 | `products/clm` | `ed-product-clm` | the one place the set of plugins is named; its tests run the real plugins with real fonts |
 | `products/clm/wasm-editor` | `ed-clm-wasm` | the contract editor built for the browser: one line, the only crate that may use `wasm-bindgen` |
 | `products/clm/import` | `ed-clm-import` | documents of the old editor (its stored JSON) made into documents of this one, with a report of what was left out |
+| `products/clm/migrate` | `ed-clm-migrate` | the program that moves old documents under the server: `ed-clm-migrate <file> <directory>` |
 | `products/clm/server` | `ed-clm-server` | the server program for contracts: `ed-clm-server <address> <directory>` |
 | `shell` | — | the browser side, plain JavaScript modules: `wire.js` (requests, replies, lists), `editor.js` (pages on canvases, keys, mouse, clipboard), `sync.js` (the link to the server), `index.html` (a page to try it on; with `?server=ws://…&doc=name` it shares the document); `shell/pkg` is build output |
 | `tools/testkit` | `ed-testkit` | toy plugins whose every name comes from a seed |

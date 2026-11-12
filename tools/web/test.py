@@ -318,6 +318,17 @@ def main():
         check('the picture is drawn at its size', abs(red['width'] - 120 * pt) < 3 and abs(red['height'] - 60 * pt) < 3, red)
         page.keyboard.press('Shift+ArrowLeft')
         check('it is one character of the text', picked() == '￼', picked())
+        # A picture written into the document itself is drawn too: a red dot, forty points square.
+        page.keyboard.press('ArrowRight')
+        page.keyboard.press('Enter')
+        dot = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=='
+        page.evaluate("(src) => window.editor.run('insert-image', { src, width: 40 * 64, height: 40 * 64 })", dot)
+        page.wait_for_function("(src) => window.editor.images.get(src)?.ready === true", arg=dot)
+        page.wait_for_timeout(100)
+        inside = page.evaluate(REDS, state()['pages'] - 1)
+        check('a picture kept in the document is drawn', inside['height'] > 60 * pt, inside)
+        page.keyboard.press('Backspace')
+        page.keyboard.press('Backspace')
         # A field: a box in the line that waits to be filled, then shows what it was filled with.
         page.keyboard.press('ArrowRight')
         page.keyboard.press('Enter')

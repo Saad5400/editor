@@ -13,7 +13,7 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ed_bind_server::{FIRST_USER, Hub, Seat, serve};
+use ed_bind_server::{FIRST_USER, Hub, Seat, seed, serve};
 use ed_bind_wasm::Session;
 use ed_product_clm::{blank, plugins};
 use ed_testkit::text_blocks;
@@ -253,5 +253,45 @@ fn two_people_write_one_document_over_real_connections() {
     apply(&mut ann, &ann_socket.read().unwrap().into_data());
     assert_eq!(texts(&ann), texts(&ben));
     assert_eq!(texts(&ann).concat().len(), 16);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_document_made_elsewhere_is_put_under_a_name_once_and_served() {
+    let dir = fresh("seed");
+    // A document with text in it, written as the program that brings old documents over writes: by
+    // the founder, whose number no user is given.
+    let made = {
+        let empty = blank().unwrap();
+        let block = text_blocks(&empty)[0];
+        let text = ed_model::Op::InsertText {
+            id0: ed_base::ElemId::new(ed_base::ActorId::new(ed_product_clm::FOUNDER), 3).unwrap(),
+            at: ed_model::Anchor::Start(block),
+            text: Arc::from("brought over"),
+            props: ed_model::TextProps::Inherit,
+        };
+        empty.apply(&text).unwrap().0
+    };
+    let docs = dir.join("docs");
+    seed(&docs, "contract-7", made.clone()).unwrap();
+    // A name that is taken is not written over, and what is no name is refused.
+    assert!(seed(&docs, "contract-7", blank().unwrap()).unwrap_err().contains("stored already"));
+    assert!(seed(&docs, "../outside", made.clone()).is_err());
+    assert!(seed(&docs, "", made).is_err());
+    // A hub opened on the directory serves it, and it can be written in.
+    let served = hub(&docs);
+    let mut members = vec![join(&served, "contract-7")];
+    assert_eq!(texts(&members[0].session), ["brought over"]);
+    members[0].session.dispatch(&typed("and written in, "));
+    settle(&served, &mut members);
+    let late = join(&served, "contract-7");
+    assert_eq!(texts(&late.session).concat().len(), "and written in, brought over".len());
+    // Started again on the same directory, the hub still has what was written.
+    drop((members, late, served));
+    let again = hub(&docs);
+    assert_eq!(
+        texts(&join(&again, "contract-7").session).concat().len(),
+        "and written in, brought over".len()
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

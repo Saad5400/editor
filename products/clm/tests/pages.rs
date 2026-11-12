@@ -5611,6 +5611,11 @@ fn a_picture_may_float_and_may_be_one_colour() {
         (boxes[0].x, boxes[0].y, boxes[0].width, boxes[0].height),
         (found[1].x, found[1].y, pt(40), pt(30))
     );
+    // A bar of colour may be thinner than a line of text: it is as tall as it says.
+    let thin = Args::new().with("width", far(100)).with("height", far(2)).with("src", word("fill:007A51FF"));
+    world.run(image::INSERT_IMAGE, &thin.with("x", far(0)).with("y", far(40)));
+    let bars = shades(&paint(&world.settle()[0], &geometry), green);
+    assert!(bars.iter().any(|bar| (bar.width, bar.height) == (pt(100), pt(2))), "{bars:?}");
     // How far is no further than four thousand points; what is no number is refused.
     for (arg, value) in [("x", int(4000 * 64 + 1)), ("y", word("down"))] {
         let args = sized().with("src", word("/c.png")).with("x", far(1)).with("y", far(1)).with(arg, value);
@@ -5625,8 +5630,9 @@ fn a_picture_may_float_and_may_be_one_colour() {
     other.set_resources(Resources::new().with(book()));
     other.update(&doc);
     assert!(other.run(usize::MAX));
-    let far_box = shades(&paint(&other.pages()[0], &geometry), green)[0];
-    assert_eq!((far_box.x, far_box.y), (found[1].x.plus(pt(4000)), Au(found[1].y.0 - pt(4000).0)));
+    let far_boxes = shades(&paint(&other.pages()[0], &geometry), green);
+    let corner = (found[1].x.plus(pt(4000)), Au(found[1].y.0 - pt(4000).0));
+    assert!(far_boxes.iter().any(|far_box| (far_box.x, far_box.y) == corner), "{far_boxes:?}");
 }
 
 #[test]

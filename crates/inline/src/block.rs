@@ -101,7 +101,8 @@ impl Looks<'_> {
                 let inner = TextStyle { object: None, highlight: None, ..look.clone() };
                 let pad = BOX_PAD.times(2);
                 let (line, across) = self.fitted(text, &inner, room.minus(pad));
-                let tall = line.rows.first().map_or(Au::ZERO, |row| row.height);
+                // A box without text is as tall as it says: a bar of colour may be thinner than a line.
+                let tall = line.rows.first().filter(|_| !text.is_empty()).map_or(Au::ZERO, |row| row.height);
                 let width = asked.max(across.plus(pad)).min(room);
                 Some(Drawn {
                     what: What::Boxed { text: Arc::new(line), fill: *fill },

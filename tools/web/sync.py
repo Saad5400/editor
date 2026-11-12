@@ -1,10 +1,30 @@
-"""Two browser pages writing one document through the server. Usage: sync.py path/to/ed-clm-server"""
+"""Two browser pages writing one document through the server, and a document of the old editor moved under
+the server and opened. Usage: sync.py path/to/ed-clm-server path/to/ed-clm-migrate"""
 import functools, glob, http.server, os, subprocess, sys, tempfile, threading
 from playwright.sync_api import sync_playwright
 
 ROOT = __file__.rsplit('/tools/', 1)[0]
 SERVER = sys.argv[1]
+MIGRATE = sys.argv[2]
 checks = 0
+
+# A document as the old editor stored it: a title, a paragraph with a field, a clause, a table with a
+# cell over two columns.
+OLD = {"type": "doc", "attrs": {"dir": "rtl"}, "content": [
+    {"type": "heading", "attrs": {"level": 1, "textAlign": "center"}, "content": [{"type": "text", "text": "عقد قديم"}]},
+    {"type": "paragraph", "content": [
+        {"type": "text", "text": "الطرف الأول: "},
+        {"type": "variable", "attrs": {"id": "party-1", "name": "اسم الطرف", "type": "text", "value": "شركة المثال"}}]},
+    {"type": "clause", "attrs": {"id": "c-1", "ordered": True}, "content": [
+        {"type": "clauseTitle", "content": [{"type": "text", "text": "المدة"}]},
+        {"type": "clauseBody", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "سنة واحدة تبدأ من تاريخ التوقيع."}]}]}]},
+    {"type": "table", "content": [
+        {"type": "tableRow", "content": [
+            {"type": "tableCell", "attrs": {"colspan": 2}, "content": [{"type": "paragraph", "content": [{"type": "text", "text": "خلية على عمودين"}]}]}]},
+        {"type": "tableRow", "content": [
+            {"type": "tableCell", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "يمين"}]}]},
+            {"type": "tableCell", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "يسار"}]}]}]}]},
+]}
 
 
 class Quiet(http.server.SimpleHTTPRequestHandler):
@@ -35,6 +55,17 @@ def main():
     files = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Quiet, directory=ROOT))
     threading.Thread(target=files.serve_forever, daemon=True).start()
     store = tempfile.mkdtemp(prefix='ed-sync-')
+    # Before the server starts, a document of the old editor is moved under it; moved again, it is left.
+    import json
+    old_file = os.path.join(store, 'old.tsv')
+    with open(old_file, 'w', encoding='utf-8') as out:
+        out.write('contract-7\t' + json.dumps(OLD, ensure_ascii=False) + '\n')
+        out.write('not-a-document\t{"type":"paragraph"}\n')
+    moved = subprocess.run([MIGRATE, old_file, os.path.join(store, 'docs')], capture_output=True, text=True)
+    check('one old document is moved and one refused', '1 documents moved, 1 not moved' in moved.stdout and moved.returncode != 0, moved.stdout)
+    again = subprocess.run([MIGRATE, old_file, os.path.join(store, 'docs')], capture_output=True, text=True)
+    check('a document that is stored is not replaced', 'contract-7 is stored already' in again.stdout and '0 documents moved' in again.stdout, again.stdout)
+    store = os.path.join(store, 'docs')
     server = subprocess.Popen([SERVER, '127.0.0.1:0', store], stdout=subprocess.PIPE, text=True)
     try:
         address = server.stdout.readline().strip().removeprefix('listening on ')
@@ -83,6 +114,24 @@ def main():
             ann.reload()
             ann.wait_for_function('window.editor !== undefined')
             check('a page loaded again sees the document', whole(ann) == whole(ben), whole(ann))
+            # The document moved from the old editor is served like any other, and can be written in.
+            old_url = url.replace('doc=shared', 'doc=contract-7')
+            old_page = browser.new_page(viewport={'width': 1000, 'height': 800})
+            old_page.on('pageerror', lambda e: errors.append(str(e)))
+            old_page.goto(old_url)
+            old_page.wait_for_function('window.editor !== undefined')
+            old_page.wait_for_function('window.editor.state.pages > 0')
+            text = whole(old_page)
+            check('an old document is opened with its text', all(part in text for part in ['عقد قديم', 'الطرف الأول', 'المدة', 'خلية على عمودين', 'يسار']), text)
+            check('its field came over as a field', text.count('\ufffc') == 1, text)
+            old_page.keyboard.press('Control+End')
+            old_page.keyboard.type(' ثم كُتب فيه')
+            second = browser.new_page(viewport={'width': 1000, 'height': 800})
+            second.goto(old_url)
+            second.wait_for_function('window.editor !== undefined')
+            second.wait_for_function('window.editor.state.pages > 0')
+            second.wait_for_timeout(300)
+            check('what is written in it reaches another page', 'ثم كُتب فيه' in whole(second), whole(second))
             check('the browsers reported no errors', not errors, errors)
             browser.close()
     finally:

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["bindings/server", "bindings/wasm", "crates/api", "crates/base", "crates/display", "crates/engine", "crates/inline", "crates/layout", "crates/model", "crates/pdf", "crates/sync", "crates/text", "plugins/clause", "plugins/document", "plugins/editing", "plugins/field", "plugins/heading", "plugins/image", "plugins/list", "plugins/marks", "plugins/paragraph", "plugins/rule", "plugins/table", "products/clm", "products/clm/import", "products/clm/server", "products/clm/wasm-editor", "tools/testkit", "tools/xtask"]
+members = ["bindings/server", "bindings/wasm", "crates/api", "crates/base", "crates/display", "crates/engine", "crates/inline", "crates/layout", "crates/model", "crates/pdf", "crates/sync", "crates/text", "plugins/clause", "plugins/document", "plugins/editing", "plugins/field", "plugins/heading", "plugins/image", "plugins/list", "plugins/marks", "plugins/paragraph", "plugins/rule", "plugins/table", "products/clm", "products/clm/import", "products/clm/migrate", "products/clm/server", "products/clm/wasm-editor", "tools/testkit", "tools/xtask"]
 
 [workspace.package]
 version = "0.0.0"

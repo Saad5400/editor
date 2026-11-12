@@ -315,8 +315,10 @@ export class EditorView {
         if (!picture) {
             picture = { element: new Image(), ready: false };
             this.images.set(src, picture);
-            // Only from the web or from the server this page came from, as the engine also insists.
-            if (/^(https?:\/\/|\/(?!\/))/i.test(src)) {
+            // Only from the web, from the server this page came from, or a picture written into the
+            // document itself that is only a picture, as the engine also insists.
+            const inside = /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/i;
+            if (/^(https?:\/\/|\/(?!\/))/i.test(src) || inside.test(src)) {
                 picture.element.onload = () => {
                     picture.ready = true;
                     for (const entry of this.shown.values()) {

@@ -314,6 +314,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ed-clm-migrate"
+version = "0.0.0"
+dependencies = [
+ "ed-bind-server",
+ "ed-clm-import",
+]
+
+[[package]]
 name = "ed-clm-server"
 version = "0.0.0"
 dependencies = [

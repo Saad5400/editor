@@ -49,6 +49,7 @@ const LAYERS: &[(&str, &[&str], &[&str])] = &[
         &[],
     ),
     ("ed-clm-import", &["ed-api", "ed-product-clm"], &["serde_json"]),
+    ("ed-clm-migrate", &["ed-bind-server", "ed-clm-import"], &[]),
     ("ed-clm-server", &["ed-bind-server", "ed-product-clm"], &[]),
     ("ed-clm-wasm", &["ed-bind-wasm", "ed-product-clm"], &["wasm-bindgen"]),
     ("xtask", &[], &["serde_json"]),
@@ -137,6 +138,8 @@ fn wasm_test() -> Result<(), String> {
         "ed-bind-server",
         "--exclude",
         "ed-clm-server",
+        "--exclude",
+        "ed-clm-migrate",
         "--target",
         "wasm32-wasip1",
         "--no-run",
@@ -193,10 +196,10 @@ fn web_test() -> Result<(), String> {
 /// Two browser pages writing one document through the server. Needs what `web-test` needs.
 fn sync_test() -> Result<(), String> {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
-    run(&cargo, &["build", "-p", "ed-clm-server"])?;
+    run(&cargo, &["build", "-p", "ed-clm-server", "-p", "ed-clm-migrate"])?;
     let dir = std::env::var("CARGO_TARGET_DIR").unwrap_or_else(|_| "target".to_owned());
-    let server = format!("{dir}/debug/ed-clm-server");
-    run("uv", &["run", "--with", "playwright", "python3", "tools/web/sync.py", &server])
+    let (server, migrate) = (format!("{dir}/debug/ed-clm-server"), format!("{dir}/debug/ed-clm-migrate"));
+    run("uv", &["run", "--with", "playwright", "python3", "tools/web/sync.py", &server, &migrate])
 }
 
 /// Write the contract example as a PDF and check the file with tools from outside: its pages, the text
