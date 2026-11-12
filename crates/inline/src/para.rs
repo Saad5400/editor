@@ -156,7 +156,7 @@ impl Setting<'_> {
                 Au(i32::try_from(asked).unwrap_or(i32::MAX)).max(line.tall)
             }
         };
-        let height = height.max(LEAST);
+        let height = height.max(LEAST).max(self.style.least);
         // Room added to a line, or taken from it, is shared equally above and below the text.
         let baseline = Au(ascent.0.saturating_add(half(height.0.saturating_sub(natural.0))));
         Row { line, top, height, baseline, x: Au(x) }

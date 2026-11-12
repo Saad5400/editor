@@ -746,9 +746,12 @@ fn what_a_block_says_for_all_its_text_and_the_name_it_is_known_by_come_over() {
     let (doc, report) = made(json);
     assert!(report.left_out.is_empty());
     let blocks = text_blocks(&doc);
-    // A line height is a share of what the font asks for; one is what it asks for, and is not said.
-    let lines: Vec<_> = blocks.iter().map(|block| attr(&doc, *block, paragraph::LINE_PERCENT)).collect();
-    assert_eq!(lines, [None, Some(AttrValue::Int(115)), None, Some(AttrValue::Int(170)), None, None]);
+    // A line height is a share of the size of the text, as the old editor counted it; a block that
+    // says none, or one that makes no sense, has its kind's own: a paragraph's, a first title's.
+    let lines: Vec<_> = blocks.iter().map(|block| attr(&doc, *block, paragraph::LINE_OF_SIZE)).collect();
+    let share = |thousandths: i64| Some(AttrValue::Int(thousandths));
+    assert_eq!(lines, [share(1714), share(1150), share(1000), share(1700), share(1714), share(1714)]);
+    assert!(blocks.iter().all(|block| attr(&doc, *block, paragraph::LINE_PERCENT).is_none()));
     let blocks = &blocks[1..];
     // The size and font of the block are those of its text, where the text says no other.
     let size = |at: u64| prop(&doc, blocks[0], at, marks::SIZE, true);
@@ -1093,4 +1096,106 @@ fn the_side_the_pages_start_at_is_what_the_document_says_or_shows() {
     assert_eq!(side("", &[none.clone(), words("عقد")]), (false, vec![]), "the first letter is the cell's");
     assert_eq!(side("", &[words("عقد"), none]), (true, vec![]));
     assert_eq!(side("", &[words("12 ...")]), (false, vec![]));
+}
+
+#[test]
+fn blocks_stand_and_are_set_as_the_old_style_sheet_had_them() {
+    let words = |kind: &str, attrs: &str, text: &str| {
+        format!(r#"{{"type":"{kind}","attrs":{{{attrs}}},"content":[{{"type":"text","text":"{text}"}}]}}"#)
+    };
+    let p = |text: &str| words("paragraph", "", text);
+    let h = |level: u8, text: &str| words("heading", &format!(r#""level":{level}"#), text);
+    let cell = format!(r#"{{"type":"tableCell","content":[{},{}]}}"#, p("c1"), p("c2"));
+    let table = format!(r#"{{"type":"table","content":[{{"type":"tableRow","content":[{cell}]}}]}}"#);
+    let clause = |title: &str, body: &str| {
+        format!(
+            r#"{{"type":"clause","attrs":{{"id":"{title}"}},"content":[
+                {{"type":"clauseTitle","content":[{{"type":"text","text":"{title}"}}]}},
+                {{"type":"clauseBody","content":[{},{}]}}]}}"#,
+            p(body),
+            p("more")
+        )
+    };
+    let list = format!(
+        r#"{{"type":"bulletList","content":[{{"type":"listItem","content":[{}]}},{{"type":"listItem","content":[{}]}}]}}"#,
+        p("i1"),
+        p("i2")
+    );
+    let blocks = [
+        h(1, "one"),
+        p("a"),
+        p("b"),
+        h(2, "two"),
+        p("c"),
+        h(3, "three"),
+        h(2, "after three"),
+        table,
+        p("d"),
+        clause("k1", "body one"),
+        clause("k2", "body two"),
+        p("e"),
+        list,
+        p("f"),
+        r#"{"type":"horizontalRule"}"#.to_owned(),
+        p("g"),
+    ];
+    let (doc, _) = made(&format!(r#"{{"type":"doc","content":[{}]}}"#, blocks.join(",")));
+    let all = text_blocks(&doc);
+    let pixels = |value: Option<AttrValue>| match value {
+        Some(AttrValue::Int(units)) => units / 48,
+        _ => -1,
+    };
+    let told: Vec<(String, i64, i64, i64, i64)> = all
+        .iter()
+        .map(|block| {
+            let said = |name: &str| pixels(attr(&doc, *block, name));
+            let share = match attr(&doc, *block, paragraph::LINE_OF_SIZE) {
+                Some(AttrValue::Int(share)) => share,
+                _ => -1,
+            };
+            (
+                doc.text(*block).unwrap(),
+                said(paragraph::SPACE_BEFORE),
+                said(paragraph::TEXT_SIZE),
+                share,
+                said(paragraph::LINE_LEAST),
+            )
+        })
+        .collect();
+    let line = |text: &str, above: i64, size: i64, share: i64, least: i64| {
+        (text.to_owned(), above, size, share, least)
+    };
+    // Each: how far under what is before it, in the old editor's pixels (none said where it is
+    // none, but for a kind that has room of its own here); its text's size; its lines' share of
+    // that; the least a line is tall.
+    let expected = [
+        line("one", 0, 30, 1200, 36),
+        line("a", 24, 14, 1714, 24),
+        line("b", 16, 14, 1714, 24),
+        line("two", 32, 20, 1400, 28),
+        line("c", 16, 14, 1714, 24),
+        line("three", 28, 18, 1556, 28),
+        line("after three", 8, 20, 1400, 28),
+        line("c1", -1, 12, 1500, 18),
+        line("c2", 16, 12, 1500, 18),
+        line("d", 16, 14, 1714, 24),
+        line("k1", 28, 20, 1400, 28),
+        line("body one", 16, 14, 1714, 24),
+        line("more", 16, 14, 1714, 24),
+        line("k2", 57, 20, 1400, 28),
+        line("body two", 16, 14, 1714, 24),
+        line("more", 16, 14, 1714, 24),
+        line("e", 49, 14, 1714, 24),
+        line("i1", 16, 14, 1714, 24),
+        line("i2", 16, 14, 1714, 24),
+        line("f", 16, 14, 1714, 24),
+        line("", 40, 14, 1714, 24),
+        line("g", 40, 14, 1714, 24),
+    ];
+    assert_eq!(told, expected);
+    // A title is not bold unless its text said so, and has no room of its own under it.
+    assert_eq!(prop(&doc, all[0], 0, marks::BOLD, true), Some(AttrValue::Bool(false)));
+    assert_eq!(attr(&doc, all[0], paragraph::SPACE_AFTER), Some(AttrValue::Int(0)));
+    assert_eq!(prop(&doc, all[10], 0, marks::BOLD, true), Some(AttrValue::Bool(false)));
+    assert_eq!(prop(&doc, all[1], 0, marks::BOLD, true), None);
 }

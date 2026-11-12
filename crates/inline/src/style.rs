@@ -129,6 +129,8 @@ pub struct BlockStyle {
     /// More room at the start of every line but the first.
     pub hanging: Au,
     pub leading: Leading,
+    /// No line of the block is less tall than this, whatever its text asks for.
+    pub least: Au,
     pub rules: Rules,
     /// A line of this colour is drawn across the block, through the middle of its first line.
     pub ruled: Option<Color>,
@@ -146,6 +148,7 @@ impl Default for BlockStyle {
             first_line: Au::ZERO,
             hanging: Au::ZERO,
             leading: Leading::Font,
+            least: Au::ZERO,
             rules: Rules::default(),
             ruled: None,
             barred: None,

@@ -30,6 +30,19 @@ pub const LINE_PERCENT: &str = "line-percent";
 pub const LINE_EXACT: &str = "line-exact";
 /// The height of a line in thousandths of the size of its largest text, as a web page counts it.
 pub const LINE_OF_SIZE: &str = "line-of-size";
+/// No line of the block is less tall than this length, whichever of the three it says.
+pub const LINE_LEAST: &str = "line-least";
+/// The size of the block's text where the text says none of its own, in 1/64 point: what its
+/// empty line is as large as, and what is typed into it.
+pub const TEXT_SIZE: &str = "text-size";
+
+/// The size a block says for its text, within what a size may be.
+pub fn text_size(node: &Node) -> Option<Au> {
+    match node.attr(key(TEXT_SIZE)) {
+        Some(AttrValue::Int(size)) => i32::try_from((*size).clamp(64, 400 * 64)).ok().map(Au),
+        _ => None,
+    }
+}
 pub const KEEP_NEXT: &str = "keep-next";
 pub const KEEP_LINES: &str = "keep-lines";
 pub const PAGE_BREAK: &str = "page-break-before";
@@ -414,6 +427,9 @@ fn set(node: &Node, style: &mut BlockStyle) {
     if let Some(exact) = length(node, LINE_EXACT) {
         style.leading = Leading::Exact(exact);
     }
+    if let Some(least) = length(node, LINE_LEAST) {
+        style.least = least;
+    }
     if let Some(AttrValue::Int(share)) = node.attr(key(LINE_OF_SIZE)) {
         let share = (*share).clamp(OF_SIZE.0, OF_SIZE.1);
         style.leading = Leading::OfSize(u32::try_from(share).unwrap_or(1000));
@@ -482,11 +498,18 @@ impl Plugin for Paragraph {
         let groups = vec![Name::new(BLOCK), Name::new(TEXT_BLOCK)];
         r.node(NodeSpec { name: node.clone(), content: Content::Text, groups })?;
         r.text_layout(&node, TextStyle::default(), BlockStyle::default())?;
+        // A block of text of any kind may say the size of its text.
+        r.node_text_style(|node, style| {
+            if let Some(size) = text_size(node) {
+                style.size = size;
+            }
+        });
         let on = || Scope::Only(vec![Name::new(TEXT_BLOCK)]);
         for name in [ALIGN, DIRECTION] {
             r.attr(AttrSpec { name: Name::new(name), value: ValueType::Str, on: on() })?;
         }
-        for name in LENGTHS.into_iter().chain([LINE_PERCENT, LINE_EXACT, LINE_OF_SIZE]) {
+        for name in LENGTHS.into_iter().chain([LINE_PERCENT, LINE_EXACT, LINE_OF_SIZE, LINE_LEAST, TEXT_SIZE])
+        {
             r.attr(AttrSpec { name: Name::new(name), value: ValueType::Int, on: on() })?;
         }
         for name in FLAGS {

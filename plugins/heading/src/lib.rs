@@ -102,7 +102,8 @@ impl Plugin for Heading {
         r.text_layout(&node, text, BlockStyle { rules, ..BlockStyle::default() })?;
         r.node_text_style(|node, style| {
             let size = level(node).and_then(|level| SIZES.get(level.checked_sub(1)?));
-            if let Some(points) = size {
+            // A title that says the size of its text is of that size, whatever its level.
+            if let Some(points) = size.filter(|_| paragraph::text_size(node).is_none()) {
                 style.size = Au::points(*points);
             }
         });

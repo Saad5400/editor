@@ -65,6 +65,9 @@ struct Writer {
     /// The pages start at the right: what the old document said, or what its tables and its words
     /// show (`page_rtl`).
     rtl: bool,
+    /// How far under what stands before it the next block made stands, in the old editor's pixels:
+    /// what its style sheet put between the two.
+    gap: Option<f64>,
     /// The block made of each page of a contract that is a PDF, by the page's number.
     pdf_pages: BTreeMap<u64, NodeId>,
     /// While the blocks for the head or the foot of pages are written: the block made of each of the
@@ -85,6 +88,106 @@ struct Setting {
     attrs: Vec<(&'static str, AttrValue)>,
     /// The look the block's text starts from, where the old block said one for all its text.
     text: Props,
+    /// The size the old style sheet gave the block itself, in pixels, whatever its text said: no
+    /// line of it was less tall than its share of this. Nothing where no style sheet is followed.
+    strut: Option<f64>,
+}
+
+impl Setting {
+    /// What the old editor's style sheet gave the text of a page where nothing else was said:
+    /// fourteen pixels on lines of twenty-four.
+    fn of_page() -> Self {
+        Self {
+            attrs: vec![(paragraph::LINE_OF_SIZE, AttrValue::Int(1714))],
+            text: Props::default(),
+            strut: Some(14.0),
+        }
+    }
+
+    /// And the text of a table's cell: twelve pixels on lines of eighteen.
+    fn in_cell() -> Self {
+        Self {
+            attrs: vec![(paragraph::LINE_OF_SIZE, AttrValue::Int(1500))],
+            text: Props::default(),
+            strut: Some(12.0),
+        }
+    }
+}
+
+/// A length of the old editor, in its pixels, in this editor's units: a pixel is three quarters
+/// of a point.
+fn units(pixels: f64) -> i64 {
+    #[allow(clippy::cast_possible_truncation, reason = "a length on a page")]
+    let units = (pixels * 48.0).round().clamp(0.0, 256_000.0) as i64;
+    units
+}
+
+/// The room the old editor's style sheet left around a block, in pixels: above it and below it,
+/// which fell together with a neighbour's into the larger of the two; `tight`, what follows stood
+/// right under its lower room whatever it asked for itself; `lead` and `trail`, room that fell
+/// together with nothing — a clause's own frame.
+#[derive(Clone, Copy)]
+struct Margins {
+    top: f64,
+    bottom: f64,
+    tight: bool,
+    lead: f64,
+    trail: f64,
+}
+
+impl Margins {
+    /// How far under a block with these margins the next one stood.
+    fn above(self, next: Self) -> f64 {
+        let fallen = if self.tight { self.bottom } else { self.bottom.max(next.top) };
+        self.trail + fallen + next.lead
+    }
+}
+
+/// The margins of an old node, by its kind.
+fn margins(node: &Value) -> Margins {
+    let plain = |top: f64, bottom: f64, tight: bool| Margins { top, bottom, tight, lead: 0.0, trail: 0.0 };
+    match kind_of(node) {
+        "heading" => {
+            let level = node.get("attrs").and_then(|attrs| attrs.get("level")).and_then(Value::as_i64);
+            match level.unwrap_or(1) {
+                1 => plain(0.0, 24.0, false),
+                2 => plain(32.0, 16.0, true),
+                3 => plain(28.0, 8.0, true),
+                4 => plain(20.0, 8.0, true),
+                _ => plain(0.0, 0.0, false),
+            }
+        }
+        "horizontalRule" => plain(40.0, 40.0, true),
+        "table" | "tableRow" | "parallelRow" | "pdfPage" => plain(0.0, 0.0, false),
+        "blockquote" => plain(18.67, 18.67, false),
+        // A clause stood in a frame of its own: twelve pixels before its title, and under its
+        // body sixteen, a line and its lower room.
+        "clause" => Margins { top: 0.0, bottom: 12.0, tight: false, lead: 12.0, trail: 33.0 },
+        _ => plain(16.0, 16.0, false),
+    }
+}
+
+/// A title as the old style sheet showed it: of its level's size unless it said one, on lines of
+/// its level's share, and not bold unless its text said so.
+fn titled(node: &Value, level: i64, setting: &mut Setting) {
+    let said =
+        |name: &str| node.get("attrs").and_then(|attrs| attrs.get(name)).is_some_and(|said| !said.is_null());
+    let (size, share) = match level {
+        1 => (30.0, 1200),
+        2 => (20.0, 1400),
+        3 => (18.0, 1556),
+        4 => (14.0, 1429),
+        _ => (14.0, 1714),
+    };
+    let look = [(prop_key(&Name::new(marks::BOLD), true), Some(AttrValue::Bool(false)))];
+    setting.text = setting.text.with(&look);
+    if !said("lineHeight") {
+        setting.attrs.retain(|(name, _)| *name != paragraph::LINE_OF_SIZE);
+        setting.attrs.push((paragraph::LINE_OF_SIZE, AttrValue::Int(share)));
+    }
+    if setting.strut.is_some() {
+        setting.strut = Some(size);
+    }
 }
 
 fn word(text: &str) -> AttrValue {
@@ -221,6 +324,24 @@ impl Writer {
         place.after = Some(id);
         for (name, value) in &setting.attrs {
             self.set(id, name, value.clone())?;
+        }
+        // No line of the block is less tall than the block's own size asks for.
+        let share = setting.attrs.iter().rev().find(|(name, _)| *name == paragraph::LINE_OF_SIZE);
+        if let (Some(strut), Some((_, AttrValue::Int(share)))) = (setting.strut, share) {
+            #[allow(clippy::cast_precision_loss, reason = "a small whole number")]
+            let least = strut * (*share as f64) / 1000.0;
+            self.set(id, paragraph::LINE_LEAST, AttrValue::Int(units(least)))?;
+            // Its text is of the block's size where it says none of its own.
+            self.set(id, paragraph::TEXT_SIZE, AttrValue::Int(units(strut)))?;
+        }
+        // The room the old style sheet left above the block; a kind that has room of its own here
+        // says so even where the old one had none.
+        let above = self.gap.take().unwrap_or(0.0);
+        if above > 0.0 || kind != paragraph::NODE {
+            self.set(id, paragraph::SPACE_BEFORE, AttrValue::Int(units(above)))?;
+        }
+        if kind != paragraph::NODE {
+            self.set(id, paragraph::SPACE_AFTER, AttrValue::Int(0))?;
         }
         self.report.blocks = self.report.blocks.saturating_add(1);
         Ok(id)
@@ -684,19 +805,18 @@ impl Writer {
         if let Some(align) = align.filter(|align| *align != "start") {
             setting.attrs.push((paragraph::ALIGN, word(align)));
         }
-        // The height of its lines, as a share of what their font asks for; one is what it asks for.
+        // The height of its lines, as the old editor counted it: a share of the size of their text.
         let lines = attrs.and_then(|attrs| attrs.get("lineHeight")).and_then(Value::as_f64);
-        if let Some(percent) =
-            lines.map(|lines| (lines * 100.0).round()).filter(|percent| (25.0..=1000.0).contains(percent))
+        if let Some(share) =
+            lines.map(|lines| (lines * 1000.0).round()).filter(|share| (250.0..=10_000.0).contains(share))
         {
             #[allow(
                 clippy::cast_possible_truncation,
                 reason = "checked to be a small whole number just before"
             )]
-            let percent = percent as i64;
-            if percent != 100 {
-                setting.attrs.push((paragraph::LINE_PERCENT, AttrValue::Int(percent)));
-            }
+            let share = share as i64;
+            setting.attrs.retain(|(name, _)| *name != paragraph::LINE_OF_SIZE);
+            setting.attrs.push((paragraph::LINE_OF_SIZE, AttrValue::Int(share)));
         }
         // The size and the font the old block said for all its text; a stretch that says its own keeps it.
         let mut look = Vec::new();
@@ -729,6 +849,33 @@ impl Writer {
         }
     }
 
+    /// A paragraph or a title of the old editor, with what it says of itself and its text.
+    fn words(
+        &mut self,
+        place: &mut Place,
+        node: &Value,
+        kind: &str,
+        base: &Setting,
+    ) -> Result<(), ImportError> {
+        let mut setting = base.clone();
+        Self::settings(node, &mut setting);
+        self.name(node, &mut setting);
+        let level = node.get("attrs").and_then(|attrs| attrs.get("level")).and_then(Value::as_i64);
+        let title = (kind == "heading").then(|| level.unwrap_or(1).clamp(1, heading::LEVELS));
+        if let Some(level) = title {
+            setting.attrs.push((heading::LEVEL, AttrValue::Int(level)));
+            titled(node, level, &mut setting);
+        }
+        let kind = if title.is_some() { heading::NODE } else { paragraph::NODE };
+        let id = self.block(place, kind, &setting)?;
+        let number = node.get("attrs").and_then(|attrs| attrs.get("wordParagraphIndex"));
+        if let (Some(blocks), Some(number)) = (&mut self.story, number.and_then(Value::as_u64)) {
+            blocks.insert(number, id);
+        }
+        self.inline(id, node.get("content"), &setting.text)?;
+        Ok(())
+    }
+
     /// The blocks of a list of old nodes, written one after another from `place`.
     fn blocks(
         &mut self,
@@ -738,8 +885,18 @@ impl Writer {
     ) -> Result<(), ImportError> {
         let nodes = content.and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
         let mut at = 0usize;
+        // What the block before left under it. The first block of a holder stands where whoever
+        // holds it says: under what was left for the holder, or at its top.
+        let mut before: Option<Margins> = None;
         while let Some(node) = nodes.get(at) {
             let kind = kind_of(node);
+            let own = margins(node);
+            if let Some(before) = before {
+                self.gap = Some(before.above(own));
+            } else if let Some(gap) = self.gap.as_mut() {
+                *gap += own.lead;
+            }
+            before = Some(own);
             // Text that stands where blocks do is a paragraph: the stored contracts have such.
             if is_inline(kind) {
                 let run: Vec<Value> =
@@ -751,24 +908,7 @@ impl Writer {
             }
             at = at.saturating_add(1);
             match kind {
-                "paragraph" | "heading" => {
-                    let mut setting = base.clone();
-                    Self::settings(node, &mut setting);
-                    self.name(node, &mut setting);
-                    let level =
-                        node.get("attrs").and_then(|attrs| attrs.get("level")).and_then(Value::as_i64);
-                    let title = (kind == "heading").then(|| level.unwrap_or(1).clamp(1, heading::LEVELS));
-                    if let Some(level) = title {
-                        setting.attrs.push((heading::LEVEL, AttrValue::Int(level)));
-                    }
-                    let kind = if title.is_some() { heading::NODE } else { paragraph::NODE };
-                    let id = self.block(place, kind, &setting)?;
-                    let number = node.get("attrs").and_then(|attrs| attrs.get("wordParagraphIndex"));
-                    if let (Some(blocks), Some(number)) = (&mut self.story, number.and_then(Value::as_u64)) {
-                        blocks.insert(number, id);
-                    }
-                    self.inline(id, node.get("content"), &setting.text)?;
-                }
+                "paragraph" | "heading" => self.words(place, node, kind, base)?,
                 "clause" => self.clause(place, node, base)?,
                 // A body that stands outside any clause is plain blocks.
                 "clauseBody" => self.blocks(place, node.get("content"), base)?,
@@ -949,10 +1089,20 @@ impl Writer {
         let parts = node.get("content").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
         let is = |part: &&Value, kind: &str| part.get("type").and_then(Value::as_str) == Some(kind);
         // The title comes first whatever the order was, and there is one even if the old clause had none.
+        // A clause's title was shown at twenty pixels on lines of twenty-eight, not bold.
+        let look = [(prop_key(&Name::new(marks::BOLD), true), Some(AttrValue::Bool(false)))];
+        title.text = title.text.with(&look);
+        title.attrs.retain(|(name, _)| *name != paragraph::LINE_OF_SIZE);
+        title.attrs.push((paragraph::LINE_OF_SIZE, AttrValue::Int(1400)));
+        if title.strut.is_some() {
+            title.strut = Some(20.0);
+        }
         let block = self.block(place, clause::TITLE, &title)?;
         if let Some(first) = parts.iter().find(|part| is(part, "clauseTitle")) {
             self.inline(block, first.get("content"), &title.text)?;
         }
+        // Its body stood sixteen pixels under its title.
+        self.gap = Some(16.0);
         let mut titles = 0usize;
         for part in parts {
             if is(&part, "clauseTitle") {
@@ -1005,6 +1155,10 @@ impl Writer {
                     // A second paragraph of an item stands under the first, without a label.
                     let steps = u32::try_from(depth.saturating_add(1)).unwrap_or(1);
                     setting.attrs.push((paragraph::INDENT_START, length(list::STEP.times(steps))));
+                }
+                // Items and their paragraphs stood as paragraphs do, sixteen pixels apart.
+                if !(first_item && first_block) {
+                    self.gap = Some(16.0);
                 }
                 self.blocks(place, Some(&Value::Array(vec![child.clone()])), &setting)?;
                 first_block = false;
@@ -1070,6 +1224,8 @@ impl Writer {
     }
 
     fn table(&mut self, place: &mut Place, node: &Value) -> Result<Option<NodeId>, ImportError> {
+        // What stands in a cell starts at the cell's top.
+        self.gap = None;
         let old_rows = rows_of(node);
         let rows = placed(&old_rows);
         let cols = rows.iter().flatten().map(|cell| cell.col.saturating_add(cell.over)).max().unwrap_or(0);
@@ -1148,7 +1304,7 @@ impl Writer {
                 let mut inside = Place { holder, after: Some(first) };
                 let before = self.report.blocks;
                 // The old editor showed the words of a cell of titles bold.
-                let mut setting = Setting::default();
+                let mut setting = Setting::in_cell();
                 if titles(cell.old) {
                     let bold = (prop_key(&Name::new(marks::BOLD), true), Some(AttrValue::Bool(true)));
                     setting.text = setting.text.with(&[bold]);
@@ -1356,9 +1512,10 @@ pub fn import(json: &str) -> Result<(Document, Report), ImportError> {
         story: None,
         pdf_pages: BTreeMap::new(),
         rtl: page_rtl(&old),
+        gap: None,
     };
     let mut place = Place { holder: root, after: None };
-    writer.blocks(&mut place, old.get("content"), &Setting::default())?;
+    writer.blocks(&mut place, old.get("content"), &Setting::of_page())?;
     // A document always has a block to write in.
     if place.after.is_none() {
         writer.block(&mut place, paragraph::NODE, &Setting::default())?;
