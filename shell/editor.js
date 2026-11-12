@@ -27,8 +27,8 @@ const LOOKS = ['bold', 'italic', 'underline', 'strike', 'code', 'raise', 'font',
 
 /** The words the view shows itself; `words` in the options replace any. */
 export const WORDS = {
-    ar: { copy: 'نسخ', cut: 'قص', paste: 'لصق', all: 'تحديد الكل', link: 'عنوان الرابط', ok: 'موافق', remove: 'إزالة', cancel: 'إلغاء', alt: 'وصف ما تعرضه الصورة بالكلمات', grip: 'اسحب لنقل الفقرة', plus: 'إدراج عنصر هنا', change: 'تغيير الرابط' },
-    en: { copy: 'Copy', cut: 'Cut', paste: 'Paste', all: 'Select all', link: 'Link address', ok: 'OK', remove: 'Remove', cancel: 'Cancel', alt: 'What the picture shows, in words', grip: 'Drag to move the block', plus: 'Put something in here', change: 'Change the link' },
+    ar: { copy: 'نسخ', cut: 'قص', paste: 'لصق', all: 'تحديد الكل', link: 'عنوان الرابط', ok: 'موافق', remove: 'إزالة', cancel: 'إلغاء', alt: 'وصف ما تعرضه الصورة بالكلمات', grip: 'اسحب لنقل الفقرة', plus: 'إدراج عنصر هنا', change: 'تغيير الرابط', text: 'نص المستند. للخروج من المحرر اضغط Escape ثم Tab' },
+    en: { copy: 'Copy', cut: 'Cut', paste: 'Paste', all: 'Select all', link: 'Link address', ok: 'OK', remove: 'Remove', cancel: 'Cancel', alt: 'What the picture shows, in words', grip: 'Drag to move the block', plus: 'Put something in here', change: 'Change the link', text: 'Document text. To leave the editor press Escape, then Tab' },
 };
 
 const A4 = { width: 595, height: 842, top: 72, bottom: 72, start: 72, end: 72, rtl: false };
@@ -208,6 +208,10 @@ export class EditorView {
         this.input.setAttribute('autocapitalize', 'off');
         this.input.setAttribute('autocorrect', 'off');
         this.input.setAttribute('spellcheck', 'false');
+        // For those who do not see the pages: the field that takes the keys says what it is.
+        this.input.setAttribute('role', 'textbox');
+        this.input.setAttribute('aria-multiline', 'true');
+        this.input.setAttribute('aria-label', this.words.text);
         this.pages.append(this.input);
         host.append(this.pages);
 
@@ -1178,6 +1182,9 @@ export class EditorView {
             element.dataset.page = String(page);
             const main = doc.createElement('canvas');
             const front = doc.createElement('canvas');
+            // What the pages show is told by the field that takes the keys, not by their pictures.
+            main.setAttribute('aria-hidden', 'true');
+            front.setAttribute('aria-hidden', 'true');
             front.className = 'ed-front';
             element.append(main, front);
             this.pages.append(element);
@@ -1991,6 +1998,10 @@ export class EditorView {
             return;
         }
         this.linkBox(null);
+        // Escape, then Tab: the keyboard leaves the pages for what stands after them on the page.
+        const left = this.escaped === true;
+        this.escaped = event.key === 'Escape' || (left && ['Shift', 'Control', 'Alt', 'Meta'].includes(event.key));
+        this.leaving = left && event.key === 'Tab';
         if (event.key === 'Escape' && this.brush) {
             event.preventDefault();
             this.dropLooks();
@@ -2607,7 +2618,8 @@ export class EditorView {
                 return this.without.includes('editing') ? this.eraseField(request) : request.run('delete-forward', word ? { word: true } : {});
             case 'Tab':
                 // A tab in the text, a level in a list, the next cell in a table: the plugins decide.
-                return event.ctrlKey || event.metaKey || event.altKey ? null : request.run(event.shiftKey ? 'back-tab' : 'tab');
+                // Right after Escape the key is the page's own again: it leaves the editor.
+                return event.ctrlKey || event.metaKey || event.altKey || this.leaving ? null : request.run(event.shiftKey ? 'back-tab' : 'tab');
             case 'Enter':
                 return request.run(event.shiftKey ? 'insert-line-break' : 'split-block');
             default:

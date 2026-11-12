@@ -180,6 +180,7 @@ mod tests {
         assert_eq!(word_at(text, 8), (8, 9), "among spaces, the spaces");
         assert_eq!(word_at(text, 14), (9, 14), "at the text's end, the last word");
         assert_eq!(word_at(", x", 0), (0, 1), "a sign that is neither is itself alone");
+        assert_eq!(word_at("a,, b", 2), (2, 3), "and not with a sign like it beside it");
         assert_eq!(word_at("", 0), (0, 0));
         // Arabic, with its short vowels: one word, whichever way its line runs.
         let arabic = "هذا العَقْدُ قصير";

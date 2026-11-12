@@ -8202,6 +8202,16 @@ fn a_picture_is_taken_out_shown_as_another_and_described_by_its_number_or_picked
     let cut = nth(0).with("src", word("/one-cut.png")).with("width", far(20)).with("height", far(10));
     world.run(image::SET_IMAGE_SOURCE, &cut);
     assert_eq!(told(&world, "src"), [Some(word("/one-cut.png")), Some(word("/two.png"))]);
+    let sides = |world: &World, at: u64| -> Vec<Option<AttrValue>> {
+        let doc = world.doc();
+        let ids = doc.ids_between(world.block(0), at, at + 1).unwrap();
+        let props = doc.char_props(ids.iter().next().unwrap());
+        [image::WIDTH, image::HEIGHT]
+            .map(|name| props[0].1.get(ed_api::prop_key(&Name::new(name), true)).cloned())
+            .to_vec()
+    };
+    assert_eq!(sides(&world, 1), [Some(far(20)), Some(far(10))], "as large as it says now");
+    assert_eq!(sides(&world, 2), [Some(far(40)), Some(far(30))]);
     assert_eq!(told(&world, "alt")[0], Some(word("first")));
     assert_eq!(told(&world, "floats"), [Some(AttrValue::Bool(true)), Some(AttrValue::Bool(false))]);
     let bad = |name: &str| Err(CommandError::BadArg(Arc::from(name)));

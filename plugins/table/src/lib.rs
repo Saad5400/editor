@@ -1162,8 +1162,8 @@ fn set_titles(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let Some(at) = here(tx).filter(|at| !locked(&at.table)) else {
         return Ok(Applied::NotApplicable);
     };
-    // The cells of the first row and of the first column, each with whether it is of titles
-    // from now on; the corner follows the row where both are said.
+    // The cells of the first column, then those of the first row, each with whether it is of
+    // titles from now on: the corner, told twice where both are said, ends as the row says.
     let mut cells: Vec<(Arc<Node>, bool)> = Vec::new();
     for (line, across) in [(column, false), (row, true)] {
         let Some(on) = line else { continue };
@@ -1171,7 +1171,6 @@ fn set_titles(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
         for index in 0..count {
             let found = if across { at.cell(0, index) } else { at.cell(index, 0) };
             if let Some(cell) = found.filter(|cell| cell.is_live() && !ed_api::is_hidden(cell)) {
-                cells.retain(|(known, _)| known.id() != cell.id());
                 cells.push((cell, on));
             }
         }

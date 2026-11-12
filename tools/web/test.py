@@ -513,6 +513,18 @@ def look_checks(browser, url):
     check('a sign is put in from a box of signs, and the titles are listed with their pages and brought up to date in one step',
           signed == ['Intro§', 0] and listed == [['Intro§', None], ['First part\t1', 'contents-0'], ['Second part\t1', 'contents-1'], ['First part', None]] and indent
           and count == 3 and again == ['First part\t1', 'Second part\t1', 'Third part\t2'] and undone == 2, (signed, listed, indent, count, again, undone))
+    # Escape, then Tab, leaves the pages; Tab alone is the text's. The field that takes keys says what it is.
+    page.evaluate(f"{view}.focus()")
+    page.keyboard.press('Tab')
+    stays = page.evaluate(f"document.activeElement === {view}.input")
+    page.evaluate(f"{view}.undo()")
+    page.evaluate("document.body.append(Object.assign(document.createElement('button'), { id: 'after-the-editor', textContent: 'after' }))")
+    page.keyboard.press('Escape')
+    page.keyboard.press('Tab')
+    leaves = page.evaluate(f"[document.activeElement === {view}.input, {view}.input.getAttribute('role'), ({view}.input.getAttribute('aria-label') ?? '').length > 10]")
+    page.evaluate("document.getElementById('after-the-editor').remove()")
+    check('Tab is the text\'s, and Escape then Tab leaves the pages; the field that takes the keys says what it is', stays is True and leaves == [False, 'textbox', True], (stays, leaves))
+    page.evaluate(f"{view}.focus()")
     # A reader counts too, and clears nothing.
     page.evaluate(f"{view}.setEditable(false)")
     page.evaluate(settle)
