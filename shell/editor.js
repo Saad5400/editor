@@ -1505,6 +1505,26 @@ export class EditorView {
                 return request.run(event.shiftKey ? 'insert-line-break' : 'split-block');
             default:
         }
+        // The command key with Alt and a digit: a title of that level, or with nought a paragraph —
+        // by the key's place on the keyboard, whatever Alt makes of its letter.
+        const digit = /^Digit([0-6])$/.exec(event.code ?? '');
+        if (command && event.altKey && !event.shiftKey && digit) {
+            return request.run('set-heading', digit[1] === '0' ? {} : { level: Number(digit[1]) });
+        }
+        // The command key with shift: a list of numbers (7) or of dots (8), and where the lines stand.
+        if (command && event.shiftKey && !event.altKey) {
+            const made = {
+                Digit7: ['toggle-list', { kind: 'decimal' }],
+                Digit8: ['toggle-list', { kind: 'bullet' }],
+                KeyL: ['set-align', { value: 'start' }],
+                KeyE: ['set-align', { value: 'center' }],
+                KeyR: ['set-align', { value: 'end' }],
+                KeyJ: ['set-align', { value: 'justify' }],
+            }[event.code];
+            if (made) {
+                return request.run(made[0], made[1]);
+            }
+        }
         if (!command || event.altKey) {
             return null;
         }

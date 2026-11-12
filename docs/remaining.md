@@ -12,8 +12,8 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 
 ## Writing and looks (what a user of the old editor would miss)
 
-- Typing shortcuts beyond lists, titles and rules (ADR 0037): a key for a title's level, signs
-  changed as they are typed.
+- Typing shortcuts (ADR 0037 makes lists, titles and rules of what is typed; keys make a title of
+  a level, a list, and say where lines stand): signs changed as they are typed.
 - Picking: from outside a table into it as whole cells (ADR 0043 picks cells from corner to
   corner, and `pick-column` a column).
 - Copying and pasting (ADR 0044 keeps looks, titles, lists, tables and links): fields, clauses

@@ -866,6 +866,23 @@ def main():
         check('the outline tells a title with its level, its number and where it stands', len(outline) == before + 1 and mine.get('level') == 2 and mine.get('number', '').endswith('.') and mine.get('text', '').endswith(' suggested!') and mine.get('page') == where and 'y' in mine, (before, mine, where))
         page.evaluate("window.editor.run('set-heading', {})")
         check('made a paragraph again, it is in the outline no longer', page.evaluate("window.editor.ask('titles').length") == before, before)
+        # Keys for a title's level, a list and where the lines stand.
+        page.keyboard.press('Control+End')
+        page.keyboard.press('Enter')
+        page.keyboard.type('keyed')
+        page.keyboard.press('Control+Alt+Digit3')
+        titled = page.evaluate("window.editor.ask('titles').slice(-1)[0]")
+        page.keyboard.press('Control+Alt+Digit0')
+        plain = page.evaluate("window.editor.ask('titles').filter((title) => title.text === 'keyed').length")
+        page.keyboard.press('Control+Shift+Digit7')
+        listed = page.evaluate("window.editor.look().attrs.list")
+        page.keyboard.press('Control+Shift+Digit8')
+        dotted = page.evaluate("window.editor.look().attrs.list")
+        page.keyboard.press('Control+Shift+Digit8')
+        page.keyboard.press('Control+Shift+KeyE')
+        middle = page.evaluate("window.editor.look().attrs.align")
+        page.keyboard.press('Control+Shift+KeyL')
+        check('keys make a title of a level, a list, and say where the lines stand', (titled['text'], titled['level'], plain, listed, dotted, middle) == ('keyed', 3, 0, 'decimal', 'bullet', 'center') and page.evaluate("window.editor.look().attrs.list ?? null") is None, (titled, plain, listed, dotted, middle))
         # What a clipboard holds as HTML goes in with its looks: a title, bold words, a link, items
         # of a list and a table — and nothing of a script.
         page.keyboard.press('Control+End')
