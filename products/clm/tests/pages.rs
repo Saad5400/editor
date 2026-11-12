@@ -5590,6 +5590,20 @@ fn a_picture_may_float_and_may_be_one_colour() {
     assert_eq!(shown.len(), 1);
     assert_eq!((shown[0].1.x, shown[0].1.y), (found[0].x.plus(pt(150)), Au(found[0].y.0 - pt(20).0)));
     assert_eq!((shown[0].1.width, shown[0].1.height), (pt(40), pt(30)));
+    // A picture that floats is as large as it says, however narrow its line is.
+    world.run(
+        image::INSERT_IMAGE,
+        &Args::new()
+            .with("src", word("/wide.png"))
+            .with("width", far(600))
+            .with("height", far(300))
+            .with("x", far(-100))
+            .with("y", far(0)),
+    );
+    let wide = pictures(&paint(&world.settle()[0], &geometry));
+    let wide = wide.iter().find(|shown| shown.0 == "/wide.png").unwrap();
+    assert_eq!((wide.1.width, wide.1.height), (pt(600), pt(300)));
+    world.run(editing::DELETE_BACKWARD, &Args::new());
     // One that says only how far across is in its line.
     world.run(image::INSERT_IMAGE, &sized().with("src", word("/b.png")).with("x", far(5)));
     let pages = world.settle();

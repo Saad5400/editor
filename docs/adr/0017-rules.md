@@ -1,6 +1,6 @@
 # 0017 — Rules across the page
 
-Status: accepted, 2026-11-12. Source: the run of the import over stored contracts (ADR 0014, decision 9): ten of 244 documents hold the old editor's `horizontalRule`.
+Status: accepted, 2026-11-12. Source: the run of the import over stored contracts (ADR 0014, decision 10): ten of 244 documents hold the old editor's `horizontalRule`.
 
 ## Decisions
 

@@ -11,8 +11,8 @@ Status: accepted, 2026-11-12. Source: the methodology's one move of all document
    indent; bold, italic, underline, strike, colour, size, font, highlight and links; lists, as blocks
    that say their list and depth; tables; pictures; line breaks; quotes as indented blocks.
 3. What it has no like of is left out and counted by kind in a report (`Report::left_out`), never
-   guessed at; the blocks inside such a node are kept. Today that is contracts that are PDF pages
-   with the fields on them, tables inside cells, and marks
+   guessed at; the blocks inside such a node are kept. Today that is tables inside cells, which are written
+   as the blocks of their cells, and marks
    this editor does not have.
 4. Left and right in the old editor are edges of the page; here a line has a start and an end. An
    alignment is turned by the direction the block says, or else by its first letter that has one.
@@ -32,7 +32,13 @@ Status: accepted, 2026-11-12. Source: the methodology's one move of all document
    a cell should becomes a row of one cell or a cell; a row outside a table becomes a table of one
    row; a table inside a cell, which a cell here may not hold, is written as the blocks of its cells
    and counted.
-9. `cargo run --release -p ed-clm-import --example run -- <file>` runs the import over a file of
+9. A contract that is a PDF (`pdfPage` nodes and nothing else) becomes a block a page: each starts
+   a page and holds the page's picture, floating over a whole A4 sheet without margins and named by
+   the page's number (`/pdf-page/3`); the program that hosts the editor says where that picture is
+   had from (the shell's `resolve`). Its fields float on the page each stood on, at the shares of the
+   page the old editor kept, after the picture so that they are drawn over it. A field whose page is
+   not there, or that kept no shares, is left out and counted.
+10. `cargo run --release -p ed-clm-import --example run -- <file>` runs the import over a file of
    stored documents, one a line, and says for each whether it came over, is sound, keeps the plugins'
    rules, lays out and has every letter it had; and for all of them what was left out and how often.
 
@@ -46,14 +52,14 @@ Status: accepted, 2026-11-12. Source: the methodology's one move of all document
 | 6 | `the_sheet_the_old_document_said_comes_over` |
 | 7 | `what_a_block_says_for_all_its_text_and_the_name_it_is_known_by_come_over`; `the_name_a_block_is_known_by_stays_with_its_first_half` in `products/clm/tests/pages.rs` |
 | 8 | `a_table_that_is_not_built_as_one_keeps_all_its_text` |
-| 9 | run by hand; the 244 contract documents of a local CLM database on 2026-11-12: all came over, none unsound, none with a letter missing |
+| 9 | `a_contract_that_is_pdf_pages_is_a_block_a_page_with_its_fields_on_them` |
+| 10 | run by hand; the 244 contract documents of a local CLM database on 2026-11-12: all came over, none unsound, none with a letter missing |
 
 All in `products/clm/import/tests/import.rs`. The samples are written by hand from the old editor's
 extensions and from the shapes the run over stored documents turned up.
 
 ## Not built yet
 
-Pictures that stand beside the text, the lines and padding of single cells, contracts that are PDF
-pages, the lines Word put at the head and foot of pages, the old editor's stored suggestions and
-versions, the run over the contracts of production, and the way back for a contract that does not
+Pictures that stand beside the text, the lines and padding of single cells, PDF pages of another
+size than A4, the old editor's stored suggestions and versions, the run over the contracts of production, and the way back for a contract that does not
 come over whole.

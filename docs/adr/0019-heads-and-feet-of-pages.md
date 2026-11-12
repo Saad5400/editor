@@ -1,7 +1,6 @@
 # 0019 — Blocks at the head and the foot of every page
 
-Status: accepted, 2026-11-12. Source: the run of the import over stored contracts (ADR 0014, decision
-9): 58 of 244 documents came from Word with a head and a foot for every page — paragraphs, a table
+Status: accepted, 2026-11-12. Source: the run of the import over stored contracts (ADR 0014, decision 10): 58 of 244 documents came from Word with a head and a foot for every page — paragraphs, a table
 without lines, a logo and coloured bars. ADR 0011 (lines on every page) drew one line of text only.
 
 ## Decisions

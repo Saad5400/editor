@@ -749,11 +749,6 @@ fn fields_that_floated_over_the_page_float_from_the_first_block() {
     let sheet = r#","dir":"rtl","pageLayout":{"width":800,"margins":{"left":100,"right":50}}"#;
     let (doc, _) = made(&doc_of(sheet, &para("أول")));
     assert_eq!(said(&doc, 0, field::X), units(800 - 150 - 320 - 250));
-    // In a contract that is PDF pages they stood on those pages: left out, and counted.
-    let (doc, report) = made(&doc_of("", r#"{"type":"pdfPage","attrs":{"number":1}}"#));
-    assert_eq!(texts(&doc), ["after"]);
-    assert_eq!((report.fields, report.floating), (0, 0));
-    assert_eq!(report.left_out.get("a field on a PDF page"), Some(&2));
 }
 
 #[test]
@@ -841,4 +836,78 @@ fn what_word_set_at_the_head_and_foot_of_pages_comes_over_outside_the_text() {
     );
     assert_eq!(ed_clm_import::picture_bytes("https://example.com/logo.png"), None);
     assert_eq!(ed_clm_import::picture_bytes("data:image/svg+xml;base64,AAAA"), None);
+}
+
+#[test]
+fn a_contract_that_is_pdf_pages_is_a_block_a_page_with_its_fields_on_them() {
+    let field = |id: &str, page: &str, shares: &str| {
+        format!(
+            r#"{{"id":"{id}","name":"توقيع","type":"signature","x":255,"y":730,"width":250,"height":80,
+                "participant_id":"5","settings":{{"page":{page},"required":true{shares}}}}}"#
+        )
+    };
+    let shares = r#","widthPct":0.25,"heightPct":0.1,"relativeXPct":0.5,"relativeYPct":0.75"#;
+    let json = format!(
+        r#"{{"type":"doc","attrs":{{"blockVariables":[{},{},{},{}]}},"content":[
+            {{"type":"pdfPage","attrs":{{"number":1}}}},
+            {{"type":"pdfPage","attrs":{{"number":2}}}},
+            {{"type":"pdfPage"}}]}}"#,
+        field("on-two", "2", shares),
+        field("on-three", "3", r#","widthPct":2,"heightPct":0,"relativeXPct":-1,"relativeYPct":0.5"#),
+        field("no-page", "9", shares),
+        field("no-place", "1", "")
+    );
+    let (doc, report) = made(&json);
+    // Three pages: three blocks, each holding the picture of its page; the second holds a field too.
+    assert_eq!(texts(&doc), ["\u{FFFC}", "\u{FFFC}\u{FFFC}", "\u{FFFC}\u{FFFC}"]);
+    assert_eq!((report.blocks, report.fields, report.floating), (3, 2, 2));
+    let unknown = "a field on a PDF page (its page or its place is not known)";
+    assert_eq!(report.left_out.get(unknown), Some(&2));
+    assert_eq!(report.left_out.len(), 1);
+    let blocks = text_blocks(&doc);
+    let said = |block: usize, at: u64, name: &str| prop(&doc, blocks[block], at, name, false);
+    // The picture is named by the page's number and floats over a whole A4 sheet without margins.
+    let units = |points: i32| Some(AttrValue::Int(i64::from(Au::points(points).0)));
+    for (block, number) in [(0, 1), (1, 2), (2, 3)] {
+        assert_eq!(said(block, 0, image::IMAGE), word(&format!("{}{number}", ed_clm_import::PDF_PAGE)));
+        assert_eq!((said(block, 0, image::WIDTH), said(block, 0, image::HEIGHT)), (units(595), units(842)));
+        assert_eq!((said(block, 0, image::X), said(block, 0, image::Y)), (units(0), units(0)));
+    }
+    let root = doc.root().id();
+    for name in [document::MARGIN_TOP, document::MARGIN_BOTTOM, document::MARGIN_START, document::MARGIN_END]
+    {
+        assert_eq!(attr(&doc, root, name), Some(AttrValue::Int(0)), "{name}");
+    }
+    // Every page but the first starts a page.
+    let breaks: Vec<_> = blocks.iter().map(|block| attr(&doc, *block, paragraph::PAGE_BREAK)).collect();
+    assert_eq!(breaks, [None, Some(AttrValue::Bool(true)), Some(AttrValue::Bool(true))]);
+    // A field stands at its shares of the sheet, after the picture so that it is drawn over it.
+    let share = |of: i32, share: f64| {
+        #[allow(clippy::cast_possible_truncation, reason = "a share of a sheet")]
+        let units = (f64::from(Au::points(of).0) * share).round() as i64;
+        Some(AttrValue::Int(units))
+    };
+    assert_eq!(said(1, 1, field::FIELD), word("on-two"));
+    assert_eq!((said(1, 1, field::X), said(1, 1, field::Y)), (share(595, 0.5), share(842, 0.75)));
+    assert_eq!((said(1, 1, field::WIDTH), said(1, 1, field::HEIGHT)), (share(595, 0.25), share(842, 0.1)));
+    assert_eq!(said(1, 1, field::PARTY), word("5"));
+    // Shares out of range are brought into it; a size of nothing is a point.
+    assert_eq!((said(2, 1, field::X), said(2, 1, field::WIDTH)), (share(595, 0.0), share(595, 1.0)));
+    assert_eq!(said(2, 1, field::HEIGHT), Some(AttrValue::Int(64)));
+    // The pages lay out one to a sheet.
+    let registry = registry().unwrap();
+    let sheet = Geometry {
+        width: Au::points(595),
+        height: Au::points(842),
+        top: Au::points(72),
+        bottom: Au::points(72),
+        start: Au::points(72),
+        end: Au::points(72),
+        rtl: false,
+    };
+    let mut pages = Paginator::new(Arc::clone(registry.layouts()), Policy::default(), sheet);
+    pages.update(&doc);
+    assert!(pages.run(usize::MAX));
+    assert_eq!(pages.pages().len(), 3);
+    assert_eq!((pages.geometry().top, pages.geometry().start), (Au::ZERO, Au::ZERO));
 }

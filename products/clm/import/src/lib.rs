@@ -42,6 +42,12 @@ pub struct Report {
     pub left_out: BTreeMap<String, usize>,
 }
 
+/// What the picture of a page of a contract that is a PDF is named in the document, before the page's
+/// number. The program that hosts the editor says where that picture is had from.
+pub const PDF_PAGE: &str = "/pdf-page/";
+/// The sheet such a contract is set on: A4. Fields stand at shares of it.
+const PDF_SHEET: (Au, Au) = (Au::points(595), Au::points(842));
+
 /// One step of an indent in the old editor: two rem, at sixteen pixels a rem.
 const INDENT: Au = Au::points(24);
 
@@ -58,6 +64,8 @@ struct Writer {
     in_cell: bool,
     /// The names of blocks given so far.
     names: BTreeSet<String>,
+    /// The block made of each page of a contract that is a PDF, by the page's number.
+    pdf_pages: BTreeMap<u64, NodeId>,
     /// While the blocks for the head or the foot of pages are written: the block made of each of the
     /// old paragraphs, by the number Word gave the paragraph.
     story: Option<BTreeMap<u64, NodeId>>,
@@ -117,6 +125,13 @@ fn color(css: &str) -> Option<i64> {
         [r, g, b] if *r < 256 && *g < 256 && *b < 256 => Some(rgb(*r, *g, *b)),
         _ => None,
     }
+}
+
+/// The first font of a CSS list of families, as this editor names fonts: without quotes, in small
+/// letters. `None` if the list names none.
+fn first_family(families: &str) -> Option<String> {
+    let family = families.split(',').next()?.trim().trim_matches(['"', '\'']).to_lowercase();
+    (!family.is_empty()).then_some(family)
 }
 
 /// A CSS length in points or pixels as a length of this editor.
@@ -214,9 +229,7 @@ impl Writer {
                     if let Some(size) = text("fontSize").and_then(css_length) {
                         put(marks::SIZE, length(size));
                     }
-                    let family = text("fontFamily").and_then(|families| families.split(',').next());
-                    let family = family.map(|family| family.trim().trim_matches(['"', '\'']).to_lowercase());
-                    if let Some(family) = family.filter(|family| !family.is_empty()) {
+                    if let Some(family) = text("fontFamily").and_then(first_family) {
                         put(marks::FONT, word(&family));
                     }
                 }
@@ -323,6 +336,20 @@ impl Writer {
         ])
     }
 
+    /// How wide the text of a page is on the sheet the document says, or on an A4 sheet with margins of
+    /// an inch where it says nothing: for places the old editor kept from the left of the text.
+    fn text_area(&self) -> i64 {
+        let root = self.doc.root();
+        let said = |name: &str, otherwise: i64| match root.attr(attr_key(&Name::new(name))) {
+            Some(AttrValue::Int(units)) => *units,
+            _ => otherwise,
+        };
+        let (a4, inch) = (i64::from(Au::points(595).0), i64::from(Au::points(72).0));
+        said(document::PAGE_WIDTH, a4)
+            .saturating_sub(said(document::MARGIN_START, inch))
+            .saturating_sub(said(document::MARGIN_END, inch))
+    }
+
     /// The fields that floated over the old page float from the first block of the document: the old
     /// editor kept where each stood from the corner of its pages, not which block it belonged to. In a
     /// contract that is PDF pages they stood on those pages, which have no like here: they are left out.
@@ -332,24 +359,13 @@ impl Writer {
         let fields = fields.map_or(&[][..], Vec::as_slice);
         let pages = old.get("content").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
         if pages.iter().any(|node| kind_of(node) == "pdfPage") {
-            for _ in fields {
-                self.left_out("a field on a PDF page");
-            }
-            return Ok(());
+            return self.fields_on_pages(fields);
         }
         let Some(first) = ed_api::text_nodes(&self.doc).first().copied() else {
             return Ok(());
         };
         // The old places are from the left of the text area; here across is from where lines start.
-        let root = self.doc.root();
-        let said = |name: &str, otherwise: i64| match root.attr(attr_key(&Name::new(name))) {
-            Some(AttrValue::Int(units)) => *units,
-            _ => otherwise,
-        };
-        let (a4, inch) = (i64::from(Au::points(595).0), i64::from(Au::points(72).0));
-        let text_area = said(document::PAGE_WIDTH, a4)
-            .saturating_sub(said(document::MARGIN_START, inch))
-            .saturating_sub(said(document::MARGIN_END, inch));
+        let text_area = self.text_area();
         let block = self.doc.node(first);
         let stated =
             block.as_ref().and_then(|block| match block.attr(attr_key(&Name::new(paragraph::DIRECTION))) {
@@ -425,14 +441,7 @@ impl Writer {
             return Ok(());
         };
         // Where the text area ends, for pictures said to stand so far from its left.
-        let said = |name: &str, otherwise: i64| match self.doc.root().attr(attr_key(&Name::new(name))) {
-            Some(AttrValue::Int(units)) => *units,
-            _ => otherwise,
-        };
-        let (a4, inch) = (i64::from(Au::points(595).0), i64::from(Au::points(72).0));
-        let text_area = said(document::PAGE_WIDTH, a4)
-            .saturating_sub(said(document::MARGIN_START, inch))
-            .saturating_sub(said(document::MARGIN_END, inch));
+        let text_area = self.text_area();
         for picture in old.get("images").and_then(Value::as_array).map_or(&[][..], Vec::as_slice) {
             let block = picture.get("paragraphIndex").and_then(Value::as_u64).and_then(|at| blocks.get(&at));
             let block = block.copied().unwrap_or(first);
@@ -473,6 +482,84 @@ impl Writer {
                 text,
                 props: TextProps::Set(props),
             })?;
+        }
+        Ok(())
+    }
+
+    /// A page of a contract that is a PDF: a block of its own that starts a page, with the page's
+    /// picture floating over the whole sheet. The picture is named by the page's number; the program
+    /// that hosts the editor knows where the picture of that page is had from.
+    fn pdf_page(&mut self, place: &mut Place, node: &Value) -> Result<(), ImportError> {
+        let number = node.get("attrs").and_then(|attrs| attrs.get("number")).and_then(Value::as_u64);
+        let number =
+            number.unwrap_or_else(|| u64::try_from(self.pdf_pages.len()).unwrap_or(0).saturating_add(1));
+        let mut setting = Setting::default();
+        if !self.pdf_pages.is_empty() {
+            setting.attrs.push((paragraph::PAGE_BREAK, AttrValue::Bool(true)));
+        }
+        let block = self.block(place, paragraph::NODE, &setting)?;
+        self.pdf_pages.insert(number, block);
+        let key = |name: &str| prop_key(&Name::new(name), false);
+        let (wide, tall) = PDF_SHEET;
+        let props = Props::default().with(&[
+            (key(image::IMAGE), Some(word(&format!("{PDF_PAGE}{number}")))),
+            (key(image::WIDTH), Some(length(wide))),
+            (key(image::HEIGHT), Some(length(tall))),
+            (key(image::X), Some(AttrValue::Int(0))),
+            (key(image::Y), Some(AttrValue::Int(0))),
+        ]);
+        let id0 = self.fresh(1)?;
+        let text = Arc::from(image::OBJECT.to_string());
+        self.apply(&Op::InsertText { id0, at: Anchor::Start(block), text, props: TextProps::Set(props) })
+    }
+
+    /// The fields of a contract that is a PDF: each floats on the page it stood on, as far across and
+    /// down the sheet, and as large, as the share of the page the old editor kept. A field whose page
+    /// is not there, or that kept no shares, is left out and counted.
+    fn fields_on_pages(&mut self, fields: &[Value]) -> Result<(), ImportError> {
+        // A sheet without margins: the corner of a page's block is the corner of the sheet.
+        let root = self.doc.root().id();
+        for name in
+            [document::MARGIN_TOP, document::MARGIN_BOTTOM, document::MARGIN_START, document::MARGIN_END]
+        {
+            self.set(root, name, AttrValue::Int(0))?;
+        }
+        let (wide, tall) = (i64::from(PDF_SHEET.0.0), i64::from(PDF_SHEET.1.0));
+        for old_field in fields {
+            let settings = old_field.get("settings");
+            let share = |name: &str, of: i64| {
+                let share = settings.and_then(|settings| settings.get(name)).and_then(Value::as_f64)?;
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_precision_loss,
+                    reason = "a share of a sheet"
+                )]
+                let units = (share.clamp(0.0, 1.0) * of as f64).round() as i64;
+                Some(units)
+            };
+            let page = settings.and_then(|settings| settings.get("page")).and_then(Value::as_u64);
+            let block = page.and_then(|page| self.pdf_pages.get(&page).copied());
+            let places = (share("relativeXPct", wide), share("relativeYPct", tall));
+            let sizes = (share("widthPct", wide), share("heightPct", tall));
+            let (Some(block), (Some(x), Some(y)), (Some(across), Some(down))) = (block, places, sizes) else {
+                self.left_out("a field on a PDF page (its page or its place is not known)");
+                continue;
+            };
+            let node = serde_json::json!({ "attrs": old_field });
+            let key = |name: &str| prop_key(&Name::new(name), false);
+            let props = self.field(&node).with(&[
+                (key(field::X), Some(AttrValue::Int(x))),
+                (key(field::Y), Some(AttrValue::Int(y))),
+                (key(field::WIDTH), Some(AttrValue::Int(across.max(64)))),
+                (key(field::HEIGHT), Some(AttrValue::Int(down.max(64)))),
+            ]);
+            // After the page's picture, so that it is drawn over it.
+            let after = self.doc.text_len(block).unwrap_or(0);
+            let at = self.doc.anchor_at(block, after, Side::Before).ok_or(ImportError::TooLarge)?;
+            let id0 = self.fresh(1)?;
+            let text = Arc::from(field::OBJECT.to_string());
+            self.apply(&Op::InsertText { id0, at, text, props: TextProps::Set(props) })?;
+            self.report.floating = self.report.floating.saturating_add(1);
         }
         Ok(())
     }
@@ -537,9 +624,7 @@ impl Writer {
         if let Some(size) = text("fontSize").and_then(css_length) {
             look.push((prop_key(&Name::new(marks::SIZE), true), Some(length(size))));
         }
-        let family = text("fontFamily").and_then(|families| families.split(',').next());
-        let family = family.map(|family| family.trim().trim_matches(['"', '\'']).to_lowercase());
-        if let Some(family) = family.filter(|family| !family.is_empty()) {
+        if let Some(family) = text("fontFamily").and_then(first_family) {
             look.push((prop_key(&Name::new(marks::FONT), true), Some(word(&family))));
         }
         setting.text = setting.text.with(&look);
@@ -656,6 +741,7 @@ impl Writer {
                     let id = self.block(place, paragraph::NODE, base)?;
                     self.inline(id, Some(&Value::Array(vec![node.clone()])), &base.text)?;
                 }
+                "pdfPage" => self.pdf_page(place, node)?,
                 "horizontalRule" => {
                     let mut ruled = base.clone();
                     ruled.attrs.push((rule::RULE, AttrValue::Bool(true)));
@@ -1168,6 +1254,7 @@ pub fn import(json: &str) -> Result<(Document, Report), ImportError> {
         in_cell: false,
         names: BTreeSet::new(),
         story: None,
+        pdf_pages: BTreeMap::new(),
     };
     let mut place = Place { holder: root, after: None };
     writer.blocks(&mut place, old.get("content"), &Setting::default())?;

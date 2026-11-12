@@ -86,7 +86,8 @@ impl Looks<'_> {
     fn object(&self, look: &TextStyle) -> Option<Drawn> {
         let object = look.object.as_ref()?;
         let least = Au::points(1);
-        let room = self.widest.max(least);
+        // What floats is not in a line, and no line's width holds it back.
+        let room = if object.float.is_some() { Au::MAX } else { self.widest.max(least) };
         let (asked, height) = (object.width.max(least), object.height.max(least));
         match &object.shown {
             // A picture keeps its shape.

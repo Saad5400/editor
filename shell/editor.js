@@ -39,6 +39,9 @@ export class EditorView {
         this.host = host;
         this.engine = engine;
         this.sheet = { ...A4, ...options.sheet };
+        // Where a picture the document names is really had from, if the page that hosts the editor
+        // knows better: the pages of a contract that is a PDF are named `/pdf-page/3` in the document.
+        this.resolve = options.resolve ?? ((src) => src);
         this.scale = (96 / 72) * (options.zoom ?? 1);
         this.fonts = new Map();
         this.images = new Map();
@@ -326,7 +329,7 @@ export class EditorView {
                     }
                     this.draw();
                 };
-                picture.element.src = src;
+                picture.element.src = this.resolve(src);
             }
         }
         return picture;

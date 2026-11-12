@@ -109,7 +109,7 @@ the order of mixed text, alignment and the rules under and through text.
 
 | Part | State | Proved by |
 | --- | --- | --- |
-| Import (ADR 0014) | built for what this editor has a like of: text and looks, titles, lists, tables, pictures, fields, clauses, the sheet; tables and text that are not built as the old rules say keep every letter; the rest is left out and counted. Missing: contracts that are PDF pages, the run over production | `products/clm/import/tests/import.rs` (15 tests); the run over 244 local documents |
+| Import (ADR 0014) | built for what this editor has a like of: text and looks, titles, lists, tables, pictures, fields, clauses, the sheet; tables and text that are not built as the old rules say keep every letter; the rest is left out and counted. Missing: PDF pages of another size than A4, the run over production | `products/clm/import/tests/import.rs` (16 tests); the run over 244 local documents |
 | Moving under the server (ADR 0020) | built: `ed-clm-migrate` makes old documents into documents the server serves, each under its name, never over one that is stored. Missing: the move run from CLM, the way back | `cargo xtask sync-test` (16 checks: a moved document opened and written in from two browser pages), one test in `bindings/server/tests/rooms.rs`; 244 local documents moved |
 
 Planted bugs in fields (`tools/mutants/field.py`, 67) and in clauses (`tools/mutants/clause.py`, 69),
@@ -156,6 +156,9 @@ Planted bugs in the heads and feet of pages, pictures that float and Word's head
 (`tools/mutants/stories.py`, 53): two got through, answered by a head that says its own distance and
 a page with a head and no foot.
 
+After contracts that are PDF pages came over, the import list (95), the float list (26) and the picture
+list (32) were run again with their anchors brought up to date: all caught.
+
 A run over stored documents (`cargo run --release -p ed-clm-import --example run -- <file>`, one JSON
 document a line): the 244 contract documents of a local CLM database all come over, sound, within the
 plugins' rules, laid out and with every letter they had, in half a second. The first run found what
@@ -165,7 +168,10 @@ out of 153 documents. Both are mended. Left out now, by how many documents: PDF 
 fields that stood on them (5), and tables inside cells (3). Fields that float, in 22 documents, came
 over once fields could float (ADR 0015, decisions 8 and 9). What Word set at the head and foot of every
 page, in 58 documents, was not even counted as left out until it had a like (ADR 0019); with it, a
-stored contract written as a PDF shows its logo, its bars, its tables and its page numbers. Rules across the page, in ten documents,
+stored contract written as a PDF shows its logo, its bars, its tables and its page numbers. Contracts
+that are PDF pages, in 14 documents, came over as a block a page with their fields at their shares
+of the page. Of the 244 documents the only thing still left out is six tables inside cells, in three
+documents, whose text is kept as blocks. Rules across the page, in ten documents,
 merged cells, in 62, and text set side by side, in eight, came over once there was a like of them
 (ADR 0017, ADR 0018).
 

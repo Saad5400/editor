@@ -6,11 +6,11 @@ F = 'plugins/field/src/lib.rs'
 M = 'products/clm/import/src/lib.rs'
 MUTANTS = [
  ('a box is not drawn', A, '                list.push(Item::Fill { rect, color: *fill });\n', ''),
- ('a box stands on the baseline', A, 'y: baseline.plus(under).minus(self.height),', 'y: baseline.minus(self.height),'),
- ('a box hangs from the baseline', A, 'y: baseline.plus(under).minus(self.height),', 'y: baseline.plus(under),'),
+ ('a box stands on the baseline', A, 'self.paint_box(x, baseline.plus(under).minus(self.height), list);', 'self.paint_box(x, baseline.minus(self.height), list);'),
+ ('a box hangs from the baseline', A, 'self.paint_box(x, baseline.plus(under).minus(self.height), list);', 'self.paint_box(x, baseline.plus(under), list);'),
  ('the text of a box starts at its edge', A, 'let left = half(self.width.minus(row.line.width).0);', 'let left = 0;'),
  ('the text of a box stands at its top', A, 'let down = half(self.height.minus(row.height).0);', 'let down = 0;'),
- ('the text of a box is not drawn', A, '                if let Some(row) = row {', '                if let Some(row) = row.filter(|_| false) {'),
+ ('the text of a box is not drawn', A, '                if let Some(row) = text.rows.first() {', '                if let Some(row) = text.rows.first().filter(|_| false) {'),
  ('the text of a box forgets its baseline', A, 'rect.y.plus(Au(down)).plus(row.baseline),', 'rect.y.plus(Au(down)),'),
  ('a box does not grow to hold its text', K, 'let width = asked.max(across.plus(pad)).min(room);', 'let width = asked.min(room);'),
  ('a box grows without padding', K, 'let width = asked.max(across.plus(pad)).min(room);', 'let width = asked.max(across).min(room);'),
@@ -40,7 +40,7 @@ MUTANTS = [
  ('places are counted from the field on', F, '            at = end;\n        }\n    }\n    None', '        }\n    }\n    None'),
  ('a word may be of any length', F, '    text.len() <= longest && !text.chars().any(char::is_control)', '    !text.chars().any(char::is_control)'),
  ('a word may hold a control character', F, '    text.len() <= longest && !text.chars().any(char::is_control)', '    text.len() <= longest'),
- ('null does not take a word away', F, '            Some(AttrValue::Null) => changes.push((key(prop), None)),\n', ''),
+ ('null does not take a word away', F, '            Some(AttrValue::Null) => changes.push((key(prop), None)),\n            Some(AttrValue::Str(text)) if text.is_empty()', '            Some(AttrValue::Str(text)) if text.is_empty()'),
  ('an empty word is stored', F, '            Some(AttrValue::Str(text)) if text.is_empty() => changes.push((key(prop), None)),\n', ''),
  ('a kind nobody knows is taken', F, 'Some(AttrValue::Str(kind)) if KINDS.contains(&&**kind) => {', 'Some(AttrValue::Str(kind)) => {'),
  ('a side out of range is taken by a command', F, 'Some(AttrValue::Int(side)) if (SIDES.0..=SIDES.1).contains(side) => {', 'Some(AttrValue::Int(side)) => {'),
@@ -71,5 +71,4 @@ MUTANTS = [
  ('an empty word is stored', M, '            (key(name), (!value.is_empty()).then(|| word(&value)))', '            (key(name), Some(word(&value)))'),
  ('pixels are taken as points', M, 'let side = |name: &str, fallback: i32| pixels(attrs.get(name)).unwrap_or(Au::points(fallback));', 'let side = |name: &str, fallback: i32| attrs.get(name).and_then(Value::as_i64).and_then(|n| i32::try_from(n).ok()).map_or(Au::points(fallback), Au::points);'),
  ('the party is the value', M, 'text(field::PARTY, said("participant_id"), 100),', 'text(field::PARTY, said("value"), 100),'),
- ('fields that float are not counted', M, '        writer.left_out("a field that floats over the page");\n', ''),
 ]
