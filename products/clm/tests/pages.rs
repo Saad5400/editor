@@ -7473,6 +7473,25 @@ fn what_is_picked_across_cells_is_the_cells_from_corner_to_corner() {
     world.run(editing::DELETE_BACKWARD, &Args::new());
     let left: Vec<String> = world.texts().into_iter().filter(|text| text.starts_with('c')).collect();
     assert_eq!(left, ["c3", "c6", "c9"], "a column under a cell that lies over two is picked with both");
+    // From a cell beside the merged one to a cell under it: the merged cell lies half inside, so
+    // it is picked whole, and with it the cell under its other half.
+    let mut world = start();
+    world.across((1, 0), (2, 1));
+    world.run(table::MERGE_CELLS, &Args::new());
+    world.across((at("c5"), 1), (at("c3"), 0));
+    world.run(editing::DELETE_BACKWARD, &Args::new());
+    let left: Vec<String> = world.texts().into_iter().filter(|text| text.starts_with('c')).collect();
+    assert_eq!(left, ["c7", "c8", "c9"]);
+    // From a cell of one table to a cell of another, what is picked is everything between them.
+    let mut world = start();
+    world.caret(10, 5);
+    world.run(table::INSERT_TABLE, &Args::new().with("rows", int(1)).with("cols", int(2)));
+    world.type_text("d1");
+    let texts = world.texts();
+    assert_eq!(texts[10..], ["after", "d1", "", ""]);
+    world.across((9, 1), (11, 1));
+    world.run(editing::DELETE_BACKWARD, &Args::new());
+    assert_eq!(world.texts()[7..], ["c7", "c8", "c", "1", "", ""], "the paragraph between went, no cell did");
     // Inside one cell, and from outside a table into it, what is picked is text from one end to the other.
     let mut world = start();
     world.across((5, 0), (5, 1));
