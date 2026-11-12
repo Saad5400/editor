@@ -46,6 +46,14 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 - Suggestions (ADR 0038 shows and answers them, each maker's in a colour of their own): one answered in part.
 - PDF pages of another size than A4 in contracts that are a PDF.
 
+## What comes over from the old editor (ADR 0049)
+
+- Measured against the old page, 746 of 1,314 blocks stand on their old page (112 before the
+  old style sheet's sizes, lines and rooms were carried over). Left: rows of tables that the
+  old editor never split, a page that may end between a clause's title and its body, the step
+  of a list's level, the room at a cell's sides — and the contracts' own fonts, which decide
+  where lines break and are not on the machine that measures.
+
 ## The file
 
 - PDF (ADR 0040 gives it links that are followed and an outline of the titles): tags for readers
