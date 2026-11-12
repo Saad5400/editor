@@ -2216,6 +2216,74 @@ export class EditorView {
     }
 
     /**
+     * A list of the document's titles, each with the page it stands on, led up to by dots: put in
+     * at the caret, a line a title, set in by its level. Its lines are known by names of their own
+     * (`contents-0`, `contents-1`, …), so that putting it in again where one stands already only
+     * writes anew what changed — more or fewer titles, other words, other pages. Says how many
+     * titles it lists; none where the document has no titles.
+     */
+    contents() {
+        const mine = (ref) => /^contents-\d+$/.test(ref ?? '');
+        const listed = () => (this.ask('titles') ?? []).filter((title) => title.page !== undefined);
+        const line = (title) => `${title.number ? `${title.number} ` : ''}${title.text}\t${title.page + 1}`;
+        const step = 18 * AU;
+        const wide = Math.round((this.sheet.width - this.sheet.start - this.sheet.end) * AU);
+        const titles = listed();
+        const old = (this.ask('blocks') ?? []).filter((block) => mine(block.ref));
+        if (!titles.length && !old.length) {
+            return 0;
+        }
+        const set = (title) => {
+            const inset = Math.min(Math.max((title.level ?? 1) - 1, 0), 5) * step;
+            this.run('set-tabs', { value: `${wide - inset}:e:d` });
+            this.run('set-indent', { 'indent-start': inset || null });
+        };
+        this.together(() => {
+            if (!old.length) {
+                // Written at the caret, a line a title: in the empty block the caret stands in, or
+                // before what stood after the caret, which keeps what it said of itself.
+                if (!this.engine.at_empty()) {
+                    this.run('split-block');
+                }
+                const lone = this.engine.at_empty();
+                const was = this.look().attrs;
+                titles.forEach((title, at) => {
+                    if (lone && at > 0) {
+                        this.run('split-block');
+                    }
+                    this.run('insert-text', { text: line(title) });
+                    this.run('set-ref', { value: `contents-${at}` });
+                    set(title);
+                    if (!lone) {
+                        this.run('split-block');
+                    }
+                });
+                if (!lone) {
+                    this.run('set-tabs', was.tabs ? { value: was.tabs } : {});
+                    this.run('set-indent', { 'indent-start': was['indent-start'] ?? null });
+                }
+            } else {
+                // The list that stands there: lines too many go, lines missing come after its last.
+                for (let at = old.length - 1; at >= titles.length; at -= 1) {
+                    this.run('remove-block', { ref: `contents-${at}` });
+                }
+                for (let at = old.length; at < titles.length; at += 1) {
+                    this.run('add-block', { after: `contents-${at - 1}`, text: line(titles[at]), ref: `contents-${at}` });
+                }
+            }
+            // The list itself may have moved the titles to other pages: what it says is made true.
+            const now = listed();
+            const there = new Map((this.ask('blocks') ?? []).filter((block) => mine(block.ref)).map((block) => [block.ref, block.text]));
+            now.forEach((title, at) => {
+                if (there.has(`contents-${at}`) && there.get(`contents-${at}`) !== line(title)) {
+                    this.run('write-block', { ref: `contents-${at}`, text: line(title) });
+                }
+            });
+        });
+        return titles.length;
+    }
+
+    /**
      * What the document holds, counted: `{ words, characters, spaced, pages, picked }` — its
      * words, its characters without and with the spaces between them, its pages, and the same
      * of the picked text (`null` where nothing is picked).

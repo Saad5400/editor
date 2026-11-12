@@ -50,8 +50,9 @@ bar at a picture with cutting. Not built:
 - Spelling: the pages are canvases, so the browser underlines nothing; no words are checked.
 - A list of things to tick (boxes before its items).
 - A ruler over the pages for margins, indents and tab stops (the commands are there).
-- A box of signs to put in that no key types.
-- A table of contents put into the text (`ask('titles')` tells the outline for a panel).
+- A table of contents that follows the titles by itself (`view.contents()` and the bar's
+  `contents` put one in and bring it up to date when asked; a box of signs no key types is in
+  the bar too: `symbols`).
 - Styles by name beyond the titles' levels.
 
 ## From using it by hand against Word and Google Docs (2026-11-12)

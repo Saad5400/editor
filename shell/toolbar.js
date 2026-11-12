@@ -32,6 +32,7 @@ const DRAWN = {
     find: 'M7 2.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 0 0 0-9M10.3 10.3L14 14',
     clear: 'M4 3h8M8 3l-2 10M3 13h5M10.5 9.5l4 4M14.5 9.5l-4 4',
     'page-break': 'M3 2v3.5h10V2M3 14v-3.5h10V14M1.5 8h2M5 8h2M9 8h2M12.5 8h2',
+    contents: 'M2 3.5h7M2 8h5M2 12.5h7M11 3.5h.01M13.5 3.5h.01M9.5 8h.01M12 8h.01M13.9 8h.01M11 12.5h.01M13.5 12.5h.01',
     painter: 'M3 2.5h8v3H3zM11 4h2.5v4H8v2M7 10h2v4H7z',
     table: 'M2 3h12v10H2zM2 6.5h12M2 10h12M6 3v10M10 3v10',
     link: 'M7 9a3 3 0 0 0 4.2 0l2-2A3 3 0 0 0 9 2.8l-.8.8M9 7a3 3 0 0 0-4.2 0l-2 2A3 3 0 0 0 7 13.2l.8-.8',
@@ -68,6 +69,9 @@ const inward = (view, by) => {
 /** The ready colours of text, and of what lies behind it. */
 const INKS = ['#000000', '#434343', '#666666', '#999999', '#b7b7b7', '#ffffff', '#980000', '#ff0000', '#ff9900', '#bf9000', '#38761d', '#00a36c', '#0b5394', '#1155cc', '#4a86e8', '#351c75', '#9900ff', '#c2185b'];
 const MARKERS = ['#ffff00', '#fff2cc', '#ffe599', '#f9cb9c', '#f4cccc', '#ea9999', '#d9ead3', '#b6d7a8', '#d0e0e3', '#a2c4c9', '#cfe2f3', '#9fc5e8', '#d9d2e9', '#b4a7d6', '#ead1dc', '#d5a6bd', '#efefef', '#cccccc'];
+
+/** The signs a contract's writer reaches for and no key types. */
+const SIGNS = ['§', '¶', '©', '®', '™', '°', '±', '×', '÷', '≤', '≥', '≠', '≈', '½', '¼', '¾', '€', '£', '$', '¥', '﷼', '٪', '‰', '•', '…', '–', '—', '«', '»', '“', '”', '‘', '’', '←', '→', '↑', '↓', '✓', '✗', '☐', '☑', 'ﷺ', '﷽', '،', '؛', '؟'];
 
 /** The ready items by name. */
 export const ITEMS = {
@@ -153,6 +157,10 @@ export const ITEMS = {
         run: (view) => (view.brush ? view.dropLooks() : view.copyLooks()),
         can: (view) => view.can('set-looks', {}),
     },
+    // A list of the document's titles with their pages, at the caret; again, it is brought up to date.
+    contents: { draw: 'contents', run: (view) => view.contents(), can: (view) => view.can('split-block') && (view.ask('titles') ?? []).length > 0 },
+    // A sign no key types, chosen from a small box under the button.
+    symbols: { glyph: 'Ω', style: 'font-family:serif', symbols: true, can: (view) => view.can('insert-text', { text: '§' }) },
     // How much the document holds, in a small box under the button.
     count: {
         glyph: '123',
@@ -172,7 +180,7 @@ export const ITEMS = {
 export const STANDARD = [
     'undo', 'redo', 'painter', '|', 'block', 'size', '|', 'bold', 'italic', 'underline', 'strike', 'color', 'highlight', 'link', 'clear',
     '|', 'align-start', 'align-center', 'align-end', 'align-justify', 'line', 'rtl', 'ltr',
-    '|', 'bullets', 'numbers', 'outdent', 'indent', 'quote', '|', 'table', 'picture', 'rule', 'page-break', '|', 'find', 'count',
+    '|', 'bullets', 'numbers', 'outdent', 'indent', 'quote', '|', 'table', 'picture', 'rule', 'page-break', 'symbols', 'contents', '|', 'find', 'count',
 ];
 
 /** The words shown, in the two languages the editor speaks; `words` in the options replace any. */
@@ -216,6 +224,8 @@ export const WORDS = {
         note: 'حاشية في آخر المستند',
         find: 'بحث واستبدال في المستند',
         clear: 'مسح تنسيق النص المحدد',
+        contents: 'إدراج فهرس المحتويات أو تحديثه',
+        symbols: 'إدراج رمز خاص',
         'color-auto': 'اللون التلقائي',
         'color-none': 'بدون تظليل',
         'color-more': 'ألوان أخرى…',
@@ -270,6 +280,8 @@ export const WORDS = {
         note: 'Note at the end of the document',
         find: 'Find and replace in the document',
         clear: 'Clear the formatting of the picked text',
+        contents: 'Insert the table of contents, or bring it up to date',
+        symbols: 'Insert a special character',
         'color-auto': 'Automatic',
         'color-none': 'No highlight',
         'color-more': 'More colours…',
@@ -307,6 +319,8 @@ border-radius:var(--ed-bar-round,6px);background:none;color:inherit;font:inherit
 .ed-bar-says{position:absolute;z-index:6;display:grid;gap:4px;min-width:190px;padding:8px 10px;border:1px solid var(--ed-bar-line,#d0d4d9);
 border-radius:8px;background:var(--ed-bar-back,#fff);color:var(--ed-bar-ink,#212529);box-shadow:0 4px 14px rgb(0 0 0 / .16);font-size:13px}
 .ed-bar-says div{display:flex;justify-content:space-between;gap:16px}
+.ed-bar-signs{display:grid;grid-template-columns:repeat(9,1fr);gap:2px;min-width:0;width:270px}
+.ed-bar-signs button{min-width:0;width:100%;height:28px;padding:0;font-size:15px}
 .ed-bar-colors{min-width:0;width:172px}
 .ed-bar-colors>button{width:100%;height:28px;border:1px solid var(--ed-bar-line,#d0d4d9);border-radius:6px;background:transparent;color:inherit;font:inherit;cursor:pointer}
 .ed-bar-colors .ed-bar-grid{display:grid;grid-template-columns:repeat(6,1fr);gap:4px}
@@ -350,6 +364,12 @@ export function toolbar(view, host, options = {}) {
     bar.setAttribute('role', 'toolbar');
     bar.setAttribute('aria-label', say('bar'));
     const shown = [];
+    // A box stands under its button, from the button's own edge, and inside the bar's width.
+    const under = (box, element) => {
+        box.style.top = `${element.offsetTop + element.offsetHeight + 4}px`;
+        const from = bar.dir === 'rtl' ? bar.offsetWidth - element.offsetLeft - element.offsetWidth : element.offsetLeft;
+        box.style.insetInlineStart = `${Math.min(Math.max(from, 0), Math.max(bar.clientWidth - box.offsetWidth - 4, 0))}px`;
+    };
     // A small box under a button that only tells something: gone at the next press anywhere.
     let telling = null;
     const tell = (item, element) => {
@@ -371,8 +391,7 @@ export function toolbar(view, host, options = {}) {
             box.append(line);
         }
         element.after(box);
-        box.style.top = `${element.offsetTop + element.offsetHeight + 4}px`;
-        box.style.insetInlineStart = `${bar.dir === 'rtl' ? bar.offsetWidth - element.offsetLeft - element.offsetWidth : element.offsetLeft}px`;
+        under(box, element);
         telling = { item, box };
         const away = (event) => {
             if (!box.contains(event.target) && event.target.closest?.('[data-item]') !== element) {
@@ -435,8 +454,7 @@ export function toolbar(view, host, options = {}) {
             }
         });
         element.after(box);
-        box.style.top = `${element.offsetTop + element.offsetHeight + 4}px`;
-        box.style.insetInlineStart = `${bar.dir === 'rtl' ? bar.offsetWidth - element.offsetLeft - element.offsetWidth : element.offsetLeft}px`;
+        under(box, element);
         telling = { item, box };
         const away = (event) => {
             if (!box.contains(event.target) && event.target.closest?.('[data-item]') !== element) {
@@ -446,8 +464,49 @@ export function toolbar(view, host, options = {}) {
         };
         page.addEventListener('pointerdown', away, true);
     };
+    // The signs no key types, under their button: a press puts one in at the caret.
+    const signs = (item, element) => {
+        const was = telling?.item;
+        telling?.box.remove();
+        telling = null;
+        if (was === item) {
+            return;
+        }
+        const box = page.createElement('div');
+        box.className = 'ed-bar-says ed-bar-signs';
+        for (const sign of SIGNS) {
+            const one = page.createElement('button');
+            one.type = 'button';
+            one.textContent = sign;
+            one.dataset.sign = sign;
+            box.append(one);
+        }
+        box.addEventListener('mousedown', (event) => event.preventDefault());
+        box.addEventListener('click', (event) => {
+            const sign = event.target.closest('button')?.dataset.sign;
+            if (sign) {
+                view.run('insert-text', { text: sign });
+                view.focus();
+            }
+        });
+        element.after(box);
+        under(box, element);
+        telling = { item, box };
+        const away = (event) => {
+            if (!box.contains(event.target) && event.target.closest?.('[data-item]') !== element) {
+                page.removeEventListener('pointerdown', away, true);
+                if (telling?.box === box) {
+                    box.remove();
+                    telling = null;
+                }
+            }
+        };
+        page.addEventListener('pointerdown', away, true);
+    };
     const done = (item, value, element) => {
-        if (item.says) {
+        if (item.symbols) {
+            signs(item, element);
+        } else if (item.says) {
             tell(item, element);
         } else {
             item.run(view, value);
@@ -488,7 +547,7 @@ export function toolbar(view, host, options = {}) {
             continue;
         }
         const item = typeof entry === 'string' ? { name: entry, ...ITEMS[entry] } : entry;
-        if (!item.run && !item.says) {
+        if (!item.run && !item.says && !item.symbols) {
             throw new Error(`the toolbar knows no item named ${item.name}`);
         }
         let element;

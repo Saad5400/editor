@@ -249,6 +249,13 @@ view.copyLooks();  view.dropLooks();                  // the brush
 view.count();      // { words, characters, spaced, pages, picked: { words, … } | null }
 ```
 
+## A table of contents, and signs no key types
+
+`view.contents()` — the bar's `contents` — lists the document's titles at the caret, a line a
+title with dots leading up to its page, set in by its level. Its lines are blocks named
+`contents-0`, `contents-1`, …; called again it writes anew only what changed. The bar's
+`symbols` opens a box of signs to put in at the caret (§, ©, «», ﷼, …).
+
 ## Finding and replacing words
 
 The pages are drawn by the editor, so the browser's own search does not see their words. The

@@ -140,7 +140,7 @@ def bar_checks(browser, url):
     barred.evaluate(settle)
     after = barred.evaluate(state, ['undo', 'redo', 'bold', 'italic', 'block'])
     made = barred.evaluate(f"[{element}.view.ask('blocks').map((block) => block.text), {element}.view.look().props.bold, {element}.view.look().attrs.level]")
-    check('the ready bar stands over the pages, runs commands, keeps the keys and lights what is on', first == ['rtl', 'toolbar', 31, 6, 'خط عريض', True] and before == ['off', 'off', 'false', '0'] and after == ['plain', 'off', 'true', 'false', '1'] and made == [['Bar!'], True, 1], (first, before, after, made))
+    check('the ready bar stands over the pages, runs commands, keeps the keys and lights what is on', first == ['rtl', 'toolbar', 33, 6, 'خط عريض', True] and before == ['off', 'off', 'false', '0'] and after == ['plain', 'off', 'true', 'false', '1'] and made == [['Bar!'], True, 1], (first, before, after, made))
     barred.click('.ed-bar [data-item=undo]')
     barred.evaluate(settle)
     back = barred.evaluate(state, ['redo', 'block'])
@@ -477,6 +477,42 @@ def look_checks(browser, url):
           grown == 'beta gamma delta' and back_words == 'alpha beta'
           and blocks_at == ['alpha beta gamma delta/second block/|third', 'alpha beta gamma delta/|second block/third', '|alpha beta gamma delta/second block/third',
                             'alpha beta gamma delta/|second block/third', 'alpha beta gamma delta/second block/|third', 'alpha beta gamma delta/second block/third|'], (grown, back_words, blocks_at))
+    # A sign no key types is put in from a box of them; the titles are listed with their pages.
+    page.keyboard.press('ControlOrMeta+a')
+    page.keyboard.press('Backspace')
+    page.evaluate(f"(() => {{ const view = {view}; const kind = view.look().attrs.list; if (kind) view.run('toggle-list', {{ kind }}); view.run('set-heading', {{}}); }})()")
+    page.keyboard.type('Intro')
+    page.click('.ed-bar [data-item=symbols]')
+    page.click(".ed-bar-signs button[data-sign='§']")
+    page.keyboard.press('Escape')
+    page.mouse.click(600, 600)
+    page.keyboard.press('ControlOrMeta+End')
+    signed = page.evaluate(f"[{view}.ask('blocks')[0].text, document.querySelectorAll('.ed-bar-signs').length]")
+    for at, title in enumerate(['First part', 'Second part']):
+        page.keyboard.press('Enter')
+        page.keyboard.type(title)
+        page.evaluate(f"{view}.run('set-heading', {{ level: {at + 1} }})")
+        page.keyboard.press('Enter')
+        page.keyboard.type('words under it')
+    page.evaluate(f"{view}.run('set-keep', {{ 'page-break-before': true }})")
+    page.keyboard.press('ControlOrMeta+Home')
+    page.keyboard.press('End')
+    page.evaluate(settle)
+    page.click('.ed-bar [data-item=contents]')
+    listed = page.evaluate(f"{view}.ask('blocks').slice(0, 4).map((block) => [block.text, block.ref ?? null])")
+    indent = page.evaluate(f"(() => {{ const view = {view}; view.revealBlock('contents-1'); return view.ask('blocks', {{ ref: 'contents-1' }})[0].x > view.ask('blocks', {{ ref: 'contents-0' }})[0].x || view.ask('blocks', {{ ref: 'contents-1' }})[0].x < view.ask('blocks', {{ ref: 'contents-0' }})[0].x; }})()")
+    # Brought up to date: a title renamed and one more are written anew where the list stands.
+    page.keyboard.press('ControlOrMeta+End')
+    page.keyboard.press('Enter')
+    page.keyboard.type('Third part')
+    page.evaluate(f"{view}.run('set-heading', {{ level: 1 }})")
+    count = page.evaluate(f"{view}.contents()")
+    again = page.evaluate(f"{view}.ask('blocks').filter((block) => /^contents-/.test(block.ref ?? '')).map((block) => block.text)")
+    page.evaluate(f"{view}.undo()")
+    undone = page.evaluate(f"{view}.ask('blocks').filter((block) => /^contents-/.test(block.ref ?? '')).length")
+    check('a sign is put in from a box of signs, and the titles are listed with their pages and brought up to date in one step',
+          signed == ['Intro§', 0] and listed == [['Intro§', None], ['First part\t1', 'contents-0'], ['Second part\t1', 'contents-1'], ['First part', None]] and indent
+          and count == 3 and again == ['First part\t1', 'Second part\t1', 'Third part\t2'] and undone == 2, (signed, listed, indent, count, again, undone))
     # A reader counts too, and clears nothing.
     page.evaluate(f"{view}.setEditable(false)")
     page.evaluate(settle)
