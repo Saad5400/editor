@@ -67,9 +67,9 @@ picked, the keyboard kept beside the pages, a table's edge under the grip, a for
 box, Word's lists and named colours pasted, a frame and handles on a picture, lists kept in
 the window, the page keys by a window's height, F3). Left, all of them polish:
 
-- Picking: Tab into a cell picks what it holds; a look taken back picks its text again. (A
-  second click held and drawn on picks word by word, and the word key with the up and down
-  arrows goes by blocks.)
+- Picking: a look taken back picks its text again. (A second click held and drawn on picks
+  word by word, the word key with the up and down arrows goes by blocks, and the tab key
+  picks what the cell it goes into holds.)
 - Tables: a list to choose a new table's size from. (A column's edge now trades width with its
   neighbour alone, and a sheet that is not told its side starts where the page around the
   editor does — at the right in an Arabic page — so a new table does too.)

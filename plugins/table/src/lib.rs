@@ -902,8 +902,23 @@ fn step(tx: &mut Tx<'_>, back: bool) -> Result<Applied, CommandError> {
         }
         return Ok(Applied::Yes);
     }
-    if let Some(target) = at.text(next.div_euclid(cols.max(1)), next.rem_euclid(cols.max(1))) {
+    let (row, col) = (next.div_euclid(cols.max(1)), next.rem_euclid(cols.max(1)));
+    if let Some(target) = at.text(row, col) {
         tx.place_caret(target, 0)?;
+    }
+    // What the cell holds is picked, as in Word: typed over, it is written anew; an arrow lets
+    // go of it. An empty cell has only the caret.
+    let texts = at.cell(row, col).map(|cell| ed_api::text_within(&cell)).unwrap_or_default();
+    if let (Some(first), Some(last)) = (texts.first(), texts.last()) {
+        let end = tx.doc().text_len(*last).unwrap_or(0);
+        let ends = tx.doc().anchor_at(*first, 0, ed_api::model::Side::Before).zip(tx.doc().anchor_at(
+            *last,
+            end,
+            ed_api::model::Side::After,
+        ));
+        if let Some((anchor, head)) = ends.filter(|_| end > 0 || texts.len() > 1) {
+            tx.select(Some(ed_api::Selection { anchor, head }));
+        }
     }
     Ok(Applied::Yes)
 }

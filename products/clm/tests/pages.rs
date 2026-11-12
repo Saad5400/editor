@@ -1355,6 +1355,12 @@ impl World {
         (text_blocks(self.doc()).iter().position(|block| *block == at.container).unwrap(), at.offset)
     }
 
+    /// The end of what is picked that stays where it is: where a cell gone into by the tab key starts.
+    fn kept(&self) -> (usize, u64) {
+        let at = self.doc().anchor_offset(&self.editor.selection().unwrap().anchor).unwrap();
+        (text_blocks(self.doc()).iter().position(|block| *block == at.container).unwrap(), at.offset)
+    }
+
     fn across(&mut self, from: (usize, usize), to: (usize, usize)) {
         let args = Args::new().with("block", int(from.0 as i64)).with("offset", int(from.1 as i64));
         self.run(ACROSS, &args.with("to-block", int(to.0 as i64)).with("to-offset", int(to.1 as i64)));
@@ -3218,13 +3224,18 @@ fn the_tab_key_goes_from_cell_to_cell_and_makes_a_row_after_the_last() {
     world.caret(1, 0);
     let tab = |world: &mut World, back: bool| {
         world.run(if back { editing::BACK_TAB } else { editing::TAB }, &Args::new());
-        world.head()
+        world.kept()
     };
     assert_eq!(tab(&mut world, false), (2, 0));
+    // What the cell holds is picked, from its start to its end: typed over, it is written anew.
+    assert_eq!(world.head(), (2, 2));
     assert_eq!(tab(&mut world, false), (3, 0));
     assert_eq!(tab(&mut world, true), (2, 0));
     assert_eq!(tab(&mut world, true), (1, 0));
     assert_eq!(tab(&mut world, true), (1, 0), "nothing before the first cell");
+    world.type_text("new");
+    assert_eq!(world.texts()[1], "new");
+    world.editor.undo().unwrap();
     world.caret(4, 1);
     assert_eq!(tab(&mut world, false), (5, 0), "past the last cell a row is made");
     assert_eq!(world.texts(), ["before", "c1", "c2", "c3", "c4", "", "", "c5"]);
@@ -5132,9 +5143,9 @@ fn cells_of_a_row_are_made_one_cell_and_cells_again() {
     // The tab key passes over the cell that is not shown, both ways.
     world.caret(3, 1);
     world.run(editing::TAB, &Args::new());
-    assert_eq!(world.head(), (4, 0));
+    assert_eq!(world.kept(), (4, 0));
     world.run(editing::BACK_TAB, &Args::new());
-    assert_eq!(world.head(), (2, 0));
+    assert_eq!(world.kept(), (2, 0));
     // And so do the arrow keys: after the last letter of the cell comes the next cell that is shown.
     let mut view = View::new(world.editor, world.pages);
     view.layout(usize::MAX);
@@ -5367,7 +5378,7 @@ fn cells_are_merged_down_and_across_and_rows_under_one_cell_stay_on_one_page() {
     let mut seen = Vec::new();
     for _ in 0..5 {
         world.run(editing::TAB, &Args::new());
-        seen.push(world.texts()[world.head().0].clone());
+        seen.push(world.texts()[world.kept().0].clone());
     }
     assert_eq!(seen, ["c2", "c3", "c4", "c6", "c7"]);
     // A cell taller than its rows makes the last of them taller, not the first.
@@ -6765,7 +6776,7 @@ fn a_table_in_a_cell_is_written_in_and_laid_out_like_any_table() {
     // The tab key goes through the cells of the table the caret is in; past its last a row is made in it.
     world.caret(3, 0);
     world.run(editing::TAB, &Args::new());
-    assert_eq!(world.head(), (4, 0));
+    assert_eq!(world.kept(), (4, 0));
     world.run(editing::TAB, &Args::new());
     assert_eq!(world.texts().len(), 7, "a new row of two cells in the inner table");
     assert_eq!(world.head(), (5, 0));
@@ -8285,7 +8296,9 @@ fn the_text_of_the_blocks_after_a_floating_picture_goes_round_it_too() {
         })
         .unwrap();
     let foot = top.plus(pt(60));
-    let beside: Vec<_> = round.iter().filter(|(_, y)| *y < foot).collect();
+    // A line is beside the picture while its top is above the picture's foot: its letters stand
+    // on a line some eleven points under its top.
+    let beside: Vec<_> = round.iter().filter(|(_, y)| *y < foot.plus(pt(11))).collect();
     let under: Vec<_> = round.iter().filter(|(_, y)| *y >= foot.plus(pt(12))).collect();
     assert!(beside.len() >= 3 && under.len() >= 2, "{round:?}");
     // The block before the picture's is no narrower; the lines beside the picture are, and the
