@@ -189,6 +189,16 @@ export function finder(view, { lang, words = {}, replace = true } = {}) {
     for (const kind of ['keyup', 'keypress', 'paste', 'copy', 'cut', 'pointerdown', 'mousedown', 'contextmenu']) {
         bar.addEventListener(kind, (event) => event.stopPropagation());
     }
+    // A button of the bar does not take the keyboard from the line that is written in: Enter
+    // and Escape go on working after a click, in every browser.
+    bar.addEventListener('mousedown', (event) => {
+        if (event.target.closest('button')) {
+            event.preventDefault();
+            if (!bar.contains(doc.activeElement)) {
+                sought.focus();
+            }
+        }
+    });
     bar.addEventListener('click', (event) => {
         const does = event.target.closest('button')?.dataset.does;
         if (does === 'next' || does === 'previous') {
