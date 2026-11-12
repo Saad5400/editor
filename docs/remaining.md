@@ -22,7 +22,8 @@ version shown on the pages, the Word file, handles for a finger — are built (A
   place, cropping.
 - Lists: numbered titles, an outline of titles beside the pages (the PDF has one).
 - Text: lengthened joins (kashida) in justified Arabic, tab stops, hyphenation.
-- Links: a way to make and change one from the editor's page (the command exists).
+- Links: a box of the editor's own to ask for the address (the command key with K asks through
+  the browser's box, or the application's: `view.askLink`).
 - Versions: what was taken out drawn struck through where it was; two earlier versions compared.
 - Heads and feet: other words on the first page (it can be left without: `skip-first`) or on even
   pages; sections with their own sheets.

@@ -1362,11 +1362,41 @@ export class EditorView {
         if (this.composing || event.isComposing) {
             return;
         }
+        // The command key with K: a link made of what is picked, or the caret's link changed.
+        if ((MAC ? event.metaKey : event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'k') {
+            event.preventDefault();
+            this.editLink();
+            return;
+        }
         const request = this.key(event);
         if (request) {
             event.preventDefault();
             this.send(request, true);
         }
+    }
+
+    /**
+     * Ask where the picked text — or the link the caret stands in — should lead, and make it lead
+     * there; an empty answer takes the link away, no answer leaves things as they are.
+     */
+    async editLink() {
+        const now = this.look().props.link ?? '';
+        const address = await this.askLink(now);
+        if (address === null || address === undefined || address === now) {
+            return false;
+        }
+        const [done] = this.send(this.request().run('set-link', address === '' ? {} : { value: address }), true).results;
+        this.focus();
+        return !done.refused;
+    }
+
+    /**
+     * How the user is asked for a link's address, given the one there is (`''` for none): the
+     * browser's own small box. Replace it to show the application's — it may answer later, with a
+     * promise; `null` is "never mind".
+     */
+    askLink(now) {
+        return window.prompt('Link', now);
     }
 
     /** A new request, saying first that the user paused if the last key was a while ago. */

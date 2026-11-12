@@ -3230,6 +3230,52 @@ fn a_colour_behind_text_fills_its_line_and_a_link_is_blue_and_underlined() {
 }
 
 #[test]
+fn with_the_caret_in_a_link_the_whole_link_is_changed_or_taken_away() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["go to the site now"]);
+    let to = |address: &str| Args::new().with("value", word(address));
+    world.pick(0, 6, 14);
+    world.run(marks::SET_LINK, &to("https://example.com/a"));
+    // A look on part of it cuts its text in pieces; it is one link still.
+    world.pick(0, 8, 10);
+    world.run(marks::TOGGLE_BOLD, &Args::new());
+    let links = |world: &mut World| -> Vec<(i32, i32, String)> {
+        world.settle();
+        let found = world.registry.landmarks(world.doc(), &world.pages).links;
+        found.iter().map(|(_, rect, address)| (rect.x.0, rect.width.0, address.to_string())).collect()
+    };
+    let first = links(&mut world);
+    assert_eq!(first.len(), 1);
+    // The caret inside it, at its end and at its start: the whole link leads elsewhere, as wide as before.
+    for (at, address) in
+        [(9, "https://example.com/b"), (14, "https://example.com/c"), (6, "https://example.com/d")]
+    {
+        world.caret(0, at);
+        world.run(marks::SET_LINK, &to(address));
+        assert_eq!(links(&mut world), [(first[0].0, first[0].1, address.to_owned())], "{at}");
+    }
+    // The caret outside it: the link is as it was — what is typed next would be a link.
+    world.caret(0, 3);
+    world.run(marks::SET_LINK, &to("https://example.com/e"));
+    world.caret(0, 16);
+    world.run(marks::SET_LINK, &to("https://example.com/e"));
+    assert_eq!(links(&mut world), [(first[0].0, first[0].1, "https://example.com/d".to_owned())]);
+    // Two links side by side are two: the caret in one takes that one away and leaves the other.
+    world.pick(0, 0, 6);
+    world.run(marks::SET_LINK, &to("https://example.com/x"));
+    assert_eq!(links(&mut world).len(), 2);
+    world.caret(0, 2);
+    world.run(marks::SET_LINK, &Args::new());
+    assert_eq!(links(&mut world), [(first[0].0, first[0].1, "https://example.com/d".to_owned())]);
+    world.caret(0, 10);
+    world.run(marks::SET_LINK, &Args::new());
+    assert_eq!(links(&mut world), []);
+    // Bold stays where it was.
+    assert_eq!(world.texts(), ["go to the site now"]);
+    world.doc().check().unwrap();
+}
+
+#[test]
 fn a_link_leads_only_where_an_address_can() {
     let mut world = World::new(sheet(260, 2000));
     world.write(&["a link"]);
