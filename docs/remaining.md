@@ -18,8 +18,8 @@ version shown on the pages, the Word file, handles for a finger — are built (A
   column of a table (`pick-row` and `pick-table` pick a row and the table).
 - Tables: the height of a row dragged, lines and padding of a
   single cell, a table wider than the page.
-- Pictures: text flowing round one, moved by the mouse when it floats, a text read out in its
-  place, cropping.
+- Pictures: text flowing round one, moved by the mouse when it floats, cropping; its words
+  (`alt`) are kept in the Word file and not yet in the PDF, which has no tags.
 - Titles: numbers in other shapes than `1.1.` (titles that say so are numbered by their levels;
   `ask('titles')` tells the outline for a panel beside the pages).
 - Text: lengthened joins (kashida) in justified Arabic, tab stops, hyphenation.

@@ -545,7 +545,11 @@ impl<'a> Book<'a> {
             emu(width),
             emu(height)
         );
-        let named = format!(r#"<wp:docPr id="{number}" name="Shape {number}"/><wp:cNvGraphicFramePr/>"#);
+        // Words for whoever cannot see the picture, where it has them.
+        let said =
+            object.said.as_ref().map_or_else(String::new, |said| format!(r#" descr="{}""#, safe(said)));
+        let named =
+            format!(r#"<wp:docPr id="{number}" name="Shape {number}"{said}/><wp:cNvGraphicFramePr/>"#);
         let Some((across, down)) = object.float else {
             let open = format!(r#"<wp:inline distT="0" distB="0" distL="0" distR="0">{size}{named}"#);
             return (open, "</wp:inline>");

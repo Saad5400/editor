@@ -206,6 +206,7 @@ fn tools() -> Arc<dyn Plugin> {
                     width,
                     height: Au::ZERO,
                     float: None,
+                    said: None,
                 });
             }
         });
@@ -3430,6 +3431,74 @@ impl World {
 }
 
 /// The pictures of a page: where each is fetched from and its box.
+#[test]
+fn a_picture_says_in_words_what_it_shows() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["a  b"]);
+    world.picture(0, 2, 20, 10);
+    let told = |world: &World| -> Vec<Option<String>> {
+        let found = world.registry.ask(&Name::new(image::IMAGES), world.doc(), &Args::new()).unwrap();
+        let alt = |told: &ed_api::Told| match told.said.get("alt") {
+            Some(AttrValue::Str(said)) => Some(said.to_string()),
+            _ => None,
+        };
+        found.iter().map(alt).collect()
+    };
+    assert_eq!(told(&world), [None]);
+    // The one picture that is picked is given its words; nothing else picked is.
+    let say = |words: &str| Args::new().with("value", word(words));
+    world.pick(0, 2, 3);
+    world.run(image::SET_IMAGE_ALT, &say("The seal of the company"));
+    assert_eq!(told(&world), [Some("The seal of the company".to_owned())]);
+    world.pick(0, 1, 3);
+    assert_eq!(
+        world.try_run(image::SET_IMAGE_ALT, &say("x")),
+        Ok(Ran::NotApplicable),
+        "a space is picked too"
+    );
+    world.pick(0, 0, 1);
+    assert_eq!(
+        world.try_run(image::SET_IMAGE_ALT, &say("x")),
+        Ok(Ran::NotApplicable),
+        "a letter is no picture"
+    );
+    world.caret(0, 2);
+    assert_eq!(world.try_run(image::SET_IMAGE_ALT, &say("x")), Ok(Ran::NotApplicable));
+    assert_eq!(told(&world), [Some("The seal of the company".to_owned())]);
+    // A line of words, not too long.
+    world.pick(0, 2, 3);
+    let bad = Err(CommandError::BadArg(Arc::from("value")));
+    assert_eq!(world.try_run(image::SET_IMAGE_ALT, &say("two\nlines")), bad);
+    assert_eq!(world.try_run(image::SET_IMAGE_ALT, &say(&"w".repeat(1001))), bad);
+    assert_eq!(world.try_run(image::SET_IMAGE_ALT, &Args::new().with("value", int(3))), bad);
+    assert!(world.try_run(image::SET_IMAGE_ALT, &say(&"w".repeat(1000))).is_ok());
+    // The words go with the picture into the document read as prose — a Word file keeps them.
+    world.run(image::SET_IMAGE_ALT, &say("Seal"));
+    let prose = format!("{:?}", world.registry.prose(world.doc(), world.pages.geometry()).body);
+    assert!(prose.contains(r#"said: Some("Seal")"#), "{prose}");
+    // No words, or an empty one, take them away.
+    world.run(image::SET_IMAGE_ALT, &say(""));
+    assert_eq!(told(&world), [None]);
+    world.run(image::SET_IMAGE_ALT, &say("Seal"));
+    world.run(image::SET_IMAGE_ALT, &Args::new());
+    assert_eq!(told(&world), [None]);
+    // A picture is put in with its words; text typed after it is not described.
+    world.caret(0, 4);
+    let sized = Args::new()
+        .with("src", word("/fixtures/images/red.png"))
+        .with("width", int(640))
+        .with("height", int(640));
+    world.run(image::INSERT_IMAGE, &sized.clone().with("alt", word("A red square")));
+    world.type_text("z");
+    assert_eq!(told(&world), [None, Some("A red square".to_owned())]);
+    assert_eq!(
+        world.try_run(image::INSERT_IMAGE, &sized.with("alt", word("a\tb"))),
+        Err(CommandError::BadArg(Arc::from("alt")))
+    );
+    world.doc().check().unwrap();
+    world.settle();
+}
+
 fn pictures(list: &List) -> Vec<(String, ed_display::Rect)> {
     let picture = |item: &Item| match item {
         Item::Image { src, rect } => Some((src.to_string(), *rect)),

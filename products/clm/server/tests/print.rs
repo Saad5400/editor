@@ -167,6 +167,18 @@ fn a_contract_is_made_into_a_word_file() {
     };
     let titled = print(&short_doc, &registry, &about).unwrap();
     assert!(named(&titled, "docProps/core.xml") && !named(&short, "docProps/core.xml"));
+    // Either alone is written; the two together make a longer file than one.
+    let only = |title: Option<&str>, author: Option<&str>| {
+        let about = ed_bind_server::Wanted {
+            title: title.map(str::to_owned),
+            author: author.map(str::to_owned),
+            ..word.clone()
+        };
+        print(&short_doc, &registry, &about).unwrap()
+    };
+    let (by_title, by_author) = (only(Some("Lease"), None), only(None, Some("Qanoniah")));
+    assert!(named(&by_title, "docProps/core.xml") && named(&by_author, "docProps/core.xml"));
+    assert!(titled.len() > by_title.len() && titled.len() > by_author.len());
 }
 
 #[test]

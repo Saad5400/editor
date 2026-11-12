@@ -607,10 +607,15 @@ impl Writer {
         }
         let side = |name: &str| pixels(attrs.get(name)).unwrap_or(Au::points(150));
         let key = |name: &str| prop_key(&Name::new(name), false);
+        // What the old editor said the picture shows, in words: a line of them comes over.
+        let said = attrs.get("alt").and_then(Value::as_str).map_or("", str::trim);
+        let said = Some(said)
+            .filter(|said| !said.is_empty() && said.len() <= 1000 && !said.chars().any(char::is_control));
         Some(Props::default().with(&[
             (key(image::IMAGE), Some(word(src))),
             (key(image::WIDTH), Some(length(side("width")))),
             (key(image::HEIGHT), Some(length(side("height")))),
+            (key(image::ALT), said.map(word)),
         ]))
     }
 

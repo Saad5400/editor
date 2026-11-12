@@ -198,6 +198,7 @@ fn look(props: &Props, style: &mut TextStyle) {
         width: side(props, WIDTH, FALLBACK.0),
         height: side(props, HEIGHT, FALLBACK.1),
         float: far(props, X).zip(far(props, Y)),
+        said: None,
     });
 }
 

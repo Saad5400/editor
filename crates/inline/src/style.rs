@@ -36,6 +36,8 @@ pub struct Object {
     /// The object floats: it takes no room in its line and is drawn over the page, its corner this far
     /// across from the edge where its block's lines start and this far down from the block's top.
     pub float: Option<(Au, Au)>,
+    /// Words for whoever cannot see the object: what a file that keeps such words says of it.
+    pub said: Option<Arc<str>>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]

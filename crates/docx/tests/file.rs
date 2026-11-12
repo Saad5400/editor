@@ -702,7 +702,7 @@ fn what_stands_at_the_ends_of_pages_is_in_parts_of_its_own() {
 }
 
 fn object(shown: Shown, float: Option<(Au, Au)>) -> TextStyle {
-    let object = Object { shown, width: Au::points(120), height: Au::points(60), float };
+    let object = Object { shown, width: Au::points(120), height: Au::points(60), float, said: None };
     TextStyle { object: Some(object), ..TextStyle::default() }
 }
 
@@ -711,6 +711,30 @@ fn with_objects(look: TextStyle, count: usize) -> Passage {
         text: vec![Stretch { text: Arc::from("\u{FFFC}".repeat(count)), look, link: None, change: None }],
         ..plain("")
     }
+}
+
+#[test]
+fn a_picture_keeps_the_words_that_say_what_it_shows() {
+    let mut seal = object(Shown::Picture(Arc::from("/logo.png")), None);
+    seal.object.as_mut().unwrap().said = Some(Arc::from(r#"Seal "of" <the> company & co"#));
+    let mut floating = object(Shown::Picture(Arc::from("/photo.jpg")), Some((Au::points(10), Au::points(5))));
+    floating.object.as_mut().unwrap().said = Some(Arc::from("صورة"));
+    let prose = prose(vec![
+        Piece::Text(with_objects(seal, 1)),
+        Piece::Text(with_objects(floating, 1)),
+        Piece::Text(with_objects(object(Shown::Picture(Arc::from("/moving.gif")), None), 1)),
+    ]);
+    let said = body(&prose);
+    assert!(
+        said.contains(
+            r#"<wp:docPr id="1" name="Shape 1" descr="Seal &quot;of&quot; &lt;the&gt; company &amp; co"/>"#
+        ),
+        "{said}"
+    );
+    assert!(said.contains(r#"<wp:docPr id="2" name="Shape 2" descr="صورة"/>"#), "{said}");
+    // A picture nothing is said of says nothing.
+    assert!(said.contains(r#"<wp:docPr id="3" name="Shape 3"/>"#), "{said}");
+    assert_eq!(times(&said, "descr="), 2);
 }
 
 #[test]

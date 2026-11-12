@@ -29,8 +29,15 @@ pub const Y: &str = "image-y";
 /// eight digits of sixteen, red, green, blue and how solid.
 pub const FILL: &str = "fill:";
 
-/// Put a picture at the caret: `src`, `width`, `height`, and `x` and `y` for one that floats.
+/// Words for whoever cannot see the picture: read aloud in its place, and kept with it in a Word file.
+pub const ALT: &str = "image-alt";
+/// Put a picture at the caret: `src`, `width`, `height`, `x` and `y` for one that floats, and `alt`
+/// for what it shows in words.
 pub const INSERT_IMAGE: &str = "insert-image";
+/// Say in words what the one picture that is picked shows: `value`, a line of up to a thousand
+/// bytes; an empty one, or none, takes the words away.
+pub const SET_IMAGE_ALT: &str = "set-image-alt";
+const LONGEST_ALT: usize = 1000;
 /// Give the one picture that is picked another `width` and `height`.
 pub const SET_IMAGE_SIZE: &str = "set-image-size";
 
@@ -41,8 +48,9 @@ const SIDES: (i64, i64) = (64, 4000 * 64);
 /// The side a picture stands with when none that makes sense is stored.
 const FALLBACK: i64 = 100 * 64;
 
-/// A question: every picture of the document in reading order, each with whether it `floats` and the
-/// address it is had from (`src`), unless the picture itself is written into the document. Each
+/// A question: every picture of the document in reading order, each with whether it `floats`, the
+/// address it is had from (`src`), unless the picture itself is written into the document, and what
+/// it shows in words (`alt`) where that is said. Each
 /// record is about the picture's character, so whoever lays the document out adds where its box
 /// stands: what a hand that drags its corner needs.
 pub const IMAGES: &str = "images";
@@ -70,6 +78,11 @@ fn told(doc: &Document, _: &Args) -> Vec<Told> {
                     && !src.starts_with("data:")
                 {
                     said = said.with("src", AttrValue::Str(Arc::clone(src)));
+                }
+                if let Some(AttrValue::Str(alt)) =
+                    run.props().get(key(ALT)).filter(|alt| words(Some(alt)).is_ok())
+                {
+                    said = said.with("alt", AttrValue::Str(Arc::clone(alt)));
                 }
                 found.push(Told { said, at: Some((node, at)), of: None });
             }
@@ -126,6 +139,10 @@ fn look(props: &Props, style: &mut TextStyle) {
             width: side(props, WIDTH),
             height: side(props, HEIGHT),
             float: far(X).zip(far(Y)),
+            said: match props.get(key(ALT)) {
+                Some(AttrValue::Str(said)) if !said.is_empty() => Some(Arc::clone(said)),
+                _ => None,
+            },
         });
     }
 }
@@ -156,31 +173,55 @@ fn insert(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
             Some(_) => return Err(CommandError::BadArg(Arc::from(arg))),
         }
     }
+    let alt = words(args.get("alt"))?;
     let beside = tx.doc().inherited_at(node, at).unwrap_or_default();
     let props = beside
         .with(&[(key(IMAGE), Some(src.clone())), (key(WIDTH), Some(width)), (key(HEIGHT), Some(height))])
-        .with(&far);
+        .with(&far)
+        .with(&[(key(ALT), alt)]);
     let mut text = [0u8; 4];
     tx.insert_text(node, at, OBJECT.encode_utf8(&mut text), TextProps::Set(props))?;
     tx.place_caret(node, at.saturating_add(1))?;
     Ok(Applied::Yes)
 }
 
+/// What is said in words of a picture, checked: a line, not too long; nothing for no words.
+fn words(said: Option<&AttrValue>) -> Result<Option<AttrValue>, CommandError> {
+    match said {
+        None | Some(AttrValue::Null) => Ok(None),
+        Some(AttrValue::Str(said)) if said.is_empty() => Ok(None),
+        Some(AttrValue::Str(said)) if said.len() <= LONGEST_ALT && !said.chars().any(char::is_control) => {
+            Ok(Some(AttrValue::Str(Arc::clone(said))))
+        }
+        Some(_) => Err(CommandError::BadArg(Arc::from("alt"))),
+    }
+}
+
+/// The one picture that is picked, with nothing else: its block and where it stands.
+fn picked(tx: &Tx<'_>) -> Option<(ed_api::model::NodeId, u64, u64)> {
+    let (node, from, to) = tx.span().filter(|(_, from, to)| to.saturating_sub(*from) == 1)?;
+    let ids = tx.doc().ids_between(node, from, to)?;
+    let is_picture = ids
+        .iter()
+        .all(|range| tx.doc().char_props(range).iter().all(|(_, props)| props.get(key(IMAGE)).is_some()));
+    is_picture.then_some((node, from, to))
+}
+
 fn resize(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let (width, height) = sides(args)?;
-    // One picture and nothing else is picked.
-    let Some((node, from, to)) = tx.span().filter(|(_, from, to)| to.saturating_sub(*from) == 1) else {
+    let Some((node, from, to)) = picked(tx) else {
         return Ok(Applied::NotApplicable);
     };
-    let picked = tx.doc().ids_between(node, from, to);
-    let is_picture = picked.is_some_and(|ids| {
-        ids.iter()
-            .all(|range| tx.doc().char_props(range).iter().all(|(_, props)| props.get(key(IMAGE)).is_some()))
-    });
-    if !is_picture {
-        return Ok(Applied::NotApplicable);
-    }
     tx.set_props(node, from, to, vec![(key(WIDTH), Some(width)), (key(HEIGHT), Some(height))])?;
+    Ok(Applied::Yes)
+}
+
+fn describe(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let said = words(args.get("value")).map_err(|_| CommandError::BadArg(Arc::from("value")))?;
+    let Some((node, from, to)) = picked(tx) else {
+        return Ok(Applied::NotApplicable);
+    };
+    tx.set_props(node, from, to, vec![(key(ALT), said)])?;
     Ok(Applied::Yes)
 }
 
@@ -201,9 +242,11 @@ impl Plugin for Image {
         for name in [WIDTH, HEIGHT, X, Y] {
             r.prop(spec(name, ValueType::Int))?;
         }
+        r.prop(spec(ALT, ValueType::Str))?;
         r.text_style(look);
         r.command(&Name::new(INSERT_IMAGE), insert)?;
         r.command(&Name::new(SET_IMAGE_SIZE), resize)?;
+        r.command(&Name::new(SET_IMAGE_ALT), describe)?;
         r.answer(&Name::new(IMAGES), told)?;
         Ok(())
     }

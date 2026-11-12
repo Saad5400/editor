@@ -179,9 +179,9 @@ fn tables_and_pictures_come_over() {
           ]}},
           {{"type":"paragraph","content":[
             {{"type":"text","text":"see "}},
-            {{"type":"image","attrs":{{"src":"/media/1/stamp.png","width":200,"height":"100px"}}}}
+            {{"type":"image","attrs":{{"src":"/media/1/stamp.png","width":200,"height":"100px","alt":" The stamp "}}}}
           ]}},
-          {{"type":"image","attrs":{{"src":"https://example.com/logo.png"}}}},
+          {{"type":"image","attrs":{{"src":"https://example.com/logo.png","alt":"two\nlines"}}}},
           {{"type":"image","attrs":{{"src":"data:image/png;base64,AAAA"}}}}
         ]}}"#,
         cell("tableHeader", "a"),
@@ -213,6 +213,9 @@ fn tables_and_pictures_come_over() {
         (side(150), side(75))
     );
     assert_eq!(prop(&doc, blocks[10], 0, image::WIDTH, false), side(150));
+    // What the old editor said a picture shows comes over, a line of words; more than a line does not.
+    assert_eq!(prop(&doc, blocks[9], 4, image::ALT, false), word("The stamp"));
+    assert_eq!(prop(&doc, blocks[10], 0, image::ALT, false), None);
 }
 
 #[test]
