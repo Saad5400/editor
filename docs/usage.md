@@ -127,6 +127,14 @@ passes), and anything it wants to say *about* a document without it being part o
 give blocks names (`set-ref`), ask where they stand (`ask('blocks')`), and lay your own colours
 over text (`view.mark(group, [{ ref, from, to, color }])`).
 
+## Copying and pasting
+
+Copying puts the words on the clipboard and, beside them, HTML with their looks, titles, lists,
+tables and links; pasting HTML — from this editor, from Word, from a web page — puts it in with
+those. Ctrl/⌘+Shift+V pastes the words alone. To put content in yourself, run `paste` with the
+content as named values ([`commands.md`](commands.md) says how), or `view.bring(html)` with HTML.
+Pictures in pasted HTML are left out; a picture's file on the clipboard is put in as a picture.
+
 ## Links
 
 `view.run('set-link', { value })` makes what is picked a link; with nothing picked and the caret inside

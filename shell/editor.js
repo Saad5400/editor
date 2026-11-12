@@ -1,6 +1,7 @@
 // The editor in a web page: pages drawn on canvases, the keyboard and the mouse handed to the engine.
 // The engine decides everything; this file draws what it says and tells it what the user did.
 
+import { brought } from './clip.js';
 import { MOTION, PICK, Request, answers, ends, list, look, others, outlines, overlay, reply } from './wire.js';
 
 const AU = 64;
@@ -755,12 +756,12 @@ export class EditorView {
             this.menu = doc.createElement('div');
             this.menu.className = 'ed-menu';
             const does = {
-                copy: () => navigator.clipboard.writeText(this.engine.picked_text()),
+                copy: () => this.toClipboard(),
                 cut: async () => {
-                    await navigator.clipboard.writeText(this.engine.picked_text());
+                    await this.toClipboard();
                     this.send(new Request().run('delete-backward'), true);
                 },
-                paste: async () => this.insert(await navigator.clipboard.readText()),
+                paste: () => this.fromClipboard(),
                 all: () => this.send(new Request().press(MOTION.docStart, false).press(MOTION.docEnd, true)),
             };
             for (const [name, run] of Object.entries(does)) {
@@ -790,6 +791,34 @@ export class EditorView {
         const left = Math.min(Math.max(upper.x * k - this.menu.offsetWidth / 2, 4), this.pageWidth - this.menu.offsetWidth - 4);
         this.menu.style.left = `${left}px`;
         this.menu.style.top = `${Math.max(this.top(upper.page) + upper.y * k - this.menu.offsetHeight - 8, 0)}px`;
+    }
+
+    /** Put what is picked on the clipboard, as words and — where the browser takes it — with its looks. */
+    async toClipboard() {
+        const [text, html] = [this.engine.picked_text(), this.engine.picked_html()];
+        try {
+            const kinds = { 'text/plain': new Blob([text], { type: 'text/plain' }), 'text/html': new Blob([html], { type: 'text/html' }) };
+            await navigator.clipboard.write([new ClipboardItem(kinds)]);
+        } catch {
+            await navigator.clipboard.writeText(text);
+        }
+    }
+
+    /** Put what the clipboard holds in at the caret: with its looks where it has them, else its words. */
+    async fromClipboard() {
+        try {
+            for (const item of await navigator.clipboard.read()) {
+                if (item.types.includes('text/html')) {
+                    const html = await (await item.getType('text/html')).text();
+                    if (this.bring(html)) {
+                        return;
+                    }
+                }
+            }
+        } catch {
+            // A browser that hands over words only.
+        }
+        this.insert(await navigator.clipboard.readText());
     }
 
     /** A finger takes hold of a handle: the end it stands at is the one that moves from now on. */
@@ -1387,6 +1416,8 @@ export class EditorView {
         if (this.composing || event.isComposing) {
             return;
         }
+        // The command key with shift and V puts in the words alone, without their looks.
+        this.plainly = (MAC ? event.metaKey : event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'v';
         // The command key with K: a link made of what is picked, or the caret's link changed.
         if ((MAC ? event.metaKey : event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'k') {
             event.preventDefault();
@@ -1552,6 +1583,8 @@ export class EditorView {
         }
         event.preventDefault();
         event.clipboardData.setData('text/plain', text);
+        // With its looks, titles, lists and tables, for wherever takes them — this editor too.
+        event.clipboardData.setData('text/html', this.engine.picked_html());
         if (cut) {
             this.send(new Request().run('delete-backward'), true);
         }
@@ -1565,7 +1598,24 @@ export class EditorView {
             this.insertPicture(brought);
             return;
         }
-        this.insert(event.clipboardData.getData('text/plain'));
+        // What was copied with its looks goes in with them — unless the user asked for the words
+        // alone, with the shift key.
+        const plain = this.plainly;
+        this.plainly = false;
+        const html = plain ? '' : event.clipboardData.getData('text/html');
+        if (!(html && this.bring(html))) {
+            this.insert(event.clipboardData.getData('text/plain'));
+        }
+    }
+
+    /** Put what a clipboard holds as HTML in at the caret; false where nothing of it could go in. */
+    bring(html) {
+        const content = brought(html);
+        if (!content) {
+            return false;
+        }
+        const [done] = this.send(this.request().run('paste', content), true).results.slice(-1);
+        return Boolean(done.changed);
     }
 
     /**

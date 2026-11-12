@@ -1,0 +1,307 @@
+// What a clipboard holds as HTML, read into the content the `paste` command is told: blocks of text
+// with their looks, titles, items of lists and tables. The browser reads the HTML; nothing in it is
+// run or shown.
+
+const SKIPPED = new Set(['SCRIPT', 'STYLE', 'HEAD', 'META', 'TITLE', 'LINK', 'NOSCRIPT', 'TEMPLATE', 'IFRAME', 'OBJECT', 'SVG']);
+const BLOCKS = new Set(['P', 'DIV', 'LI', 'BLOCKQUOTE', 'PRE', 'SECTION', 'ARTICLE', 'HEADER', 'FOOTER', 'MAIN', 'ASIDE', 'NAV', 'DD', 'DT', 'FIGURE', 'FIGCAPTION', 'ADDRESS', 'CENTER', 'UL', 'OL', 'DL', 'FORM', 'CAPTION']);
+const TITLES = { H1: 1, H2: 2, H3: 3, H4: 4, H5: 5, H6: 6 };
+/** As many as the command takes. */
+const MOST = { blocks: 5000, runs: 2000, rows: 100, cols: 20, depth: 8, tables: 3 };
+
+/** A colour of a stylesheet as red, green, blue and how solid, one byte each; null for none. */
+function colour(said) {
+    const text = (said ?? '').trim().toLowerCase();
+    let parts = null;
+    const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(text);
+    if (hex) {
+        const digits = hex[1].length === 3 ? [...hex[1]].map((digit) => digit + digit).join('') : hex[1];
+        parts = [0, 2, 4].map((at) => parseInt(digits.slice(at, at + 2), 16)).concat(1);
+    }
+    const rgb = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)(?:[\s,/]+([\d.]+%?))?\s*\)$/.exec(text);
+    if (rgb) {
+        const solid = rgb[4] === undefined ? 1 : rgb[4].endsWith('%') ? parseFloat(rgb[4]) / 100 : parseFloat(rgb[4]);
+        parts = [Number(rgb[1]), Number(rgb[2]), Number(rgb[3]), solid];
+    }
+    if (!parts || parts.slice(0, 3).some((part) => part > 255) || !(parts[3] > 0)) {
+        return null;
+    }
+    const [red, green, blue] = parts;
+    return ((red << 24) | (green << 16) | (blue << 8) | Math.round(Math.min(parts[3], 1) * 255)) >>> 0;
+}
+
+/** A size of text in 1/64 point, from points or pixels; null for any other way of saying it. */
+function size(said) {
+    const found = /^([\d.]+)(pt|px)$/.exec((said ?? '').trim().toLowerCase());
+    if (!found) {
+        return null;
+    }
+    const points = parseFloat(found[1]) * (found[2] === 'px' ? 0.75 : 1);
+    return points >= 1 && points <= 1000 ? Math.round(points * 64) : null;
+}
+
+/** The looks an element gives the text in it, on top of those it stands in. */
+function looksOf(element, looks) {
+    const next = { ...looks };
+    const style = element.style;
+    const weight = style.fontWeight;
+    const name = element.tagName;
+    if (name === 'B' || name === 'STRONG') {
+        next.bold = true;
+    }
+    // Some writers wrap everything in a bold element that says it is not bold.
+    if (weight) {
+        next.bold = weight === 'bold' || weight === 'bolder' || Number(weight) >= 600;
+    }
+    if (name === 'I' || name === 'EM') {
+        next.italic = true;
+    }
+    if (style.fontStyle) {
+        next.italic = style.fontStyle === 'italic' || style.fontStyle === 'oblique';
+    }
+    const lines = `${style.textDecorationLine} ${style.textDecoration}`;
+    if (name === 'U' || name === 'INS' || lines.includes('underline')) {
+        next.underline = true;
+    }
+    if (name === 'S' || name === 'STRIKE' || name === 'DEL' || lines.includes('line-through')) {
+        next.strike = true;
+    }
+    if (name === 'A') {
+        const address = element.getAttribute('href') ?? '';
+        if (/^(https?:\/\/|mailto:)\S+$/i.test(address) && address.length <= 2048) {
+            next.link = address;
+        }
+    }
+    const ink = colour(style.color || (name === 'FONT' ? element.getAttribute('color') : ''));
+    if (ink !== null) {
+        next.color = ink;
+    }
+    const behind = colour(style.backgroundColor);
+    if (behind !== null) {
+        next.highlight = behind;
+    }
+    const tall = size(style.fontSize);
+    if (tall !== null) {
+        next.size = tall;
+    }
+    const family = (style.fontFamily || '').split(',')[0].trim().replace(/^['"]|['"]$/g, '');
+    if (family && family.length <= 200) {
+        next.font = family;
+    }
+    return next;
+}
+
+/** What a block says of where its lines start and stand. */
+function standing(element, around) {
+    const next = { ...around };
+    const dir = (element.getAttribute('dir') || element.style.direction || '').toLowerCase();
+    if (dir === 'rtl' || dir === 'ltr') {
+        next.dir = dir;
+    }
+    const align = (element.style.textAlign || element.getAttribute('align') || '').toLowerCase();
+    const fromRight = next.dir === 'rtl';
+    if (align === 'center' || align === 'justify') {
+        next.align = align;
+    } else if (align === 'end' || (align === 'right' && !fromRight) || (align === 'left' && fromRight)) {
+        next.align = 'end';
+    } else if (align) {
+        next.align = null;
+    }
+    return next;
+}
+
+/** Text as it may be typed: no control characters but the tab and the line's end. */
+function typable(text) {
+    return text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '');
+}
+
+class Reader {
+    constructor(tables) {
+        this.blocks = [];
+        this.open = null;
+        this.tables = tables;
+    }
+
+    /** The block text goes into: the open one, or a new one of the kind the place asks for. */
+    block(place) {
+        if (!this.open) {
+            this.open = { kind: place.level ? 'h' : 'p', level: place.level, list: place.list, depth: place.depth, align: place.align, dir: place.dir, runs: [] };
+        }
+        return this.open;
+    }
+
+    close() {
+        if (this.open) {
+            // Room at the end of a block is no text of it.
+            const last = this.open.runs[this.open.runs.length - 1];
+            if (last) {
+                last.text = last.text.replace(/ +$/, '');
+                if (!last.text) {
+                    this.open.runs.pop();
+                }
+            }
+            this.blocks.push(this.open);
+            this.open = null;
+        }
+    }
+
+    write(text, looks, place) {
+        const block = this.block(place);
+        const last = block.runs[block.runs.length - 1];
+        const same = last && Object.keys({ ...last.looks, ...looks }).every((key) => last.looks[key] === looks[key]);
+        if (same) {
+            last.text += text;
+        } else if (block.runs.length < MOST.runs) {
+            block.runs.push({ text, looks });
+        }
+    }
+
+    walk(node, looks, place, pre) {
+        for (const child of node.childNodes) {
+            if (this.blocks.length >= MOST.blocks) {
+                return;
+            }
+            if (child.nodeType === 3) {
+                // Room between words is one space; room where a block starts is none.
+                let text = typable(pre ? child.data : child.data.replace(/\s+/g, ' '));
+                const at = this.open?.runs[this.open.runs.length - 1];
+                if (!pre && (!at || at.text.endsWith(' ') || at.text.endsWith('\n'))) {
+                    text = text.replace(/^ /, '');
+                }
+                if (text) {
+                    this.write(text, looks, place);
+                }
+                continue;
+            }
+            if (child.nodeType !== 1 || SKIPPED.has(child.tagName.toUpperCase())) {
+                continue;
+            }
+            const name = child.tagName.toUpperCase();
+            if (name === 'BR') {
+                // A break in a block with text is a line's end in it; alone, an empty block.
+                if (this.open?.runs.length) {
+                    this.write('\n', looks, place);
+                } else {
+                    this.block(place);
+                    this.close();
+                }
+                continue;
+            }
+            if (name === 'TABLE') {
+                this.close();
+                this.table(child, place);
+                continue;
+            }
+            if (name in TITLES || BLOCKS.has(name)) {
+                this.close();
+                let inside = standing(child, place);
+                if (name in TITLES) {
+                    inside = { ...inside, level: TITLES[name], list: null };
+                } else if (name === 'UL' || name === 'OL') {
+                    const depth = place.list ? Math.min(place.depth + 1, MOST.depth) : 0;
+                    inside = { ...inside, lists: name === 'OL' ? 'decimal' : 'bullet', depth, list: null };
+                } else if (name === 'LI') {
+                    inside = { ...inside, list: place.lists ?? 'bullet' };
+                }
+                const before = this.blocks.length;
+                this.walk(child, looksOf(child, looks), inside, pre || name === 'PRE');
+                this.close();
+                // A paragraph, a title or an item with nothing in it is still a block.
+                const empty = this.blocks.length === before;
+                if (empty && (name === 'P' || name === 'LI' || name in TITLES)) {
+                    this.block(inside);
+                    this.close();
+                }
+                // What follows an item's own words inside it — a list in a list — is no longer that item.
+                continue;
+            }
+            this.walk(child, looksOf(child, looks), place, pre);
+        }
+    }
+
+    table(element, place) {
+        if (this.tables >= MOST.tables) {
+            return;
+        }
+        const rows = [];
+        for (const line of element.rows ?? []) {
+            if (rows.length >= MOST.rows) {
+                break;
+            }
+            const cells = [];
+            for (const cell of line.cells ?? []) {
+                if (cells.length >= MOST.cols) {
+                    break;
+                }
+                const inside = new Reader(this.tables + 1);
+                inside.walk(cell, {}, standing(cell, { dir: place.dir }), false);
+                inside.close();
+                cells.push(inside.blocks);
+            }
+            if (cells.length) {
+                rows.push(cells);
+            }
+        }
+        if (!rows.length) {
+            return;
+        }
+        const cols = Math.max(...rows.map((cells) => cells.length));
+        for (const cells of rows) {
+            while (cells.length < cols) {
+                cells.push([]);
+            }
+        }
+        this.blocks.push({ kind: 'table', rows });
+    }
+}
+
+/** Blocks as the named values the `paste` command reads, each name under `under`. */
+function said(blocks, under, args) {
+    args[`${under}n`] = blocks.length;
+    blocks.forEach((block, at) => {
+        const here = `${under}${at}.`;
+        if (block.kind === 'table') {
+            args[`${here}kind`] = 'table';
+            args[`${here}rows`] = block.rows.length;
+            args[`${here}cols`] = block.rows[0].length;
+            block.rows.forEach((cells, row) => cells.forEach((inside, col) => said(inside, `${here}${row}.${col}.`, args)));
+            return;
+        }
+        if (block.kind === 'h') {
+            args[`${here}kind`] = 'h';
+            args[`${here}level`] = block.level;
+        }
+        if (block.list) {
+            args[`${here}list`] = block.list;
+            args[`${here}depth`] = block.depth ?? 0;
+        }
+        for (const name of ['align', 'dir']) {
+            if (block[name]) {
+                args[`${here}${name}`] = block[name];
+            }
+        }
+        args[`${here}n`] = block.runs.length;
+        block.runs.forEach((run, number) => {
+            args[`${here}${number}.text`] = run.text;
+            for (const [look, value] of Object.entries(run.looks)) {
+                // A link's blue and its line are the link's own.
+                const own = run.looks.link && (look === 'color' || look === 'underline');
+                if (value !== false && value !== null && value !== undefined && !own) {
+                    args[`${here}${number}.${look}`] = value;
+                }
+            }
+        });
+    });
+    return args;
+}
+
+/**
+ * The content of a clipboard's HTML as the `paste` command is told it, or null where there is
+ * nothing in it to put in.
+ */
+export function brought(html) {
+    const parsed = new DOMParser().parseFromString(html, 'text/html');
+    const reader = new Reader(0);
+    reader.walk(parsed.body, {}, { level: null, list: null, lists: null, depth: 0, align: null, dir: null }, false);
+    reader.close();
+    return reader.blocks.length ? said(reader.blocks, '', {}) : null;
+}

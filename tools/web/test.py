@@ -866,6 +866,49 @@ def main():
         check('the outline tells a title with its level, its number and where it stands', len(outline) == before + 1 and mine.get('level') == 2 and mine.get('number', '').endswith('.') and mine.get('text', '').endswith(' suggested!') and mine.get('page') == where and 'y' in mine, (before, mine, where))
         page.evaluate("window.editor.run('set-heading', {})")
         check('made a paragraph again, it is in the outline no longer', page.evaluate("window.editor.ask('titles').length") == before, before)
+        # What a clipboard holds as HTML goes in with its looks: a title, bold words, a link, items
+        # of a list and a table — and nothing of a script.
+        page.keyboard.press('Control+End')
+        page.keyboard.press('Enter')
+        paste = """([html, text]) => {
+            const data = new DataTransfer();
+            data.setData('text/html', html);
+            data.setData('text/plain', text);
+            document.querySelector('.ed-input').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, cancelable: true }));
+        }"""
+        texts = lambda: page.evaluate("window.editor.ask('blocks').map((block) => block.text)")
+        cells_before = page.evaluate("window.editor.ask('cells').length")
+        html = '<meta charset="utf-8"><h2>Head</h2><script>window.hacked = 1</script><p>plain <b>bold</b>\n   <a href="https://example.com/z"><span style="color: rgb(17, 85, 204)">go</span></a></p><ul><li>one</li><li><span style="font-weight:700">two</span></li></ul><table><tbody><tr><td>a</td><td><p>b</p></td></tr></tbody></table>'
+        page.evaluate(paste, [html, 'words only'])
+        page.wait_for_timeout(100)
+        got = texts()
+        tail = [text for text in got[-8:] if text]
+        outline = page.evaluate("window.editor.ask('titles')")
+        cells_after = page.evaluate("window.editor.ask('cells').length")
+        check('HTML on the clipboard goes in as a title, text, items of a list and a table', tail[-6:] == ['Head', 'plain bold go', 'one', 'two', 'a', 'b'] and outline[-1]['text'] == 'Head' and outline[-1]['level'] == 2 and cells_after == cells_before + 2 and page.evaluate('window.hacked === undefined'), (tail, outline[-1], cells_before, cells_after))
+        # Copied, it is HTML again with those looks; that HTML put in once more gives the same blocks.
+        page.keyboard.press('Control+End')
+        page.keyboard.press('Control+Shift+Home')
+        copied = page.evaluate("""() => {
+            const data = new DataTransfer();
+            document.querySelector('.ed-input').dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, cancelable: true }));
+            return data.getData('text/html');
+        }""")
+        start = copied.find('<h2 dir="ltr">Head</h2>')
+        again = copied[start:]
+        check('what is copied is HTML with its looks', start > 0 and '<b>bold</b>' in again and '<a href="https://example.com/z">go</a>' in again and '<ul><li dir="ltr">one</li><li dir="ltr"><b>two</b></li></ul>' in again and '<table><tr><td><p dir="ltr">a</p></td><td><p dir="ltr">b</p></td></tr></table>' in again, again[:600])
+        page.keyboard.press('Control+End')
+        count = len(texts())
+        page.evaluate(paste, [again, 'words only'])
+        page.wait_for_timeout(100)
+        twice = [text for text in texts()[count - 1:] if text]
+        check('copied here and put in again, the same blocks stand twice', twice[:6] == ['Head', 'plain bold go', 'one', 'two', 'a', 'b'], twice)
+        # With the shift key the words alone go in.
+        page.keyboard.press('Control+End')
+        page.evaluate("document.querySelector('.ed-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'V', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))")
+        page.evaluate(paste, [html, 'words only'])
+        page.wait_for_timeout(100)
+        check('with the shift key what is pasted is the words alone', texts()[-1].endswith('words only'), texts()[-3:])
         check('the browser reported no errors', not errors, errors)
         # On a telephone: the editor alone on its page, a finger's tap puts the caret and brings the
         # keyboard's field, and a finger's stroke scrolls without picking text.
