@@ -85,13 +85,10 @@ fn connection(hub: &Hub, stream: TcpStream) {
     let mut seat = None;
     let mut pace = Pace::new();
     loop {
-        // One who sent all they may waits a turn; what the room has for them goes out all the same.
+        // One who sent all they may waits a turn before more of it is read.
         if pace.spent() {
             std::thread::sleep(TURN);
             pace.waited();
-            if !hand_over(&mut socket, seat.as_ref()) {
-                break;
-            }
             continue;
         }
         match turn(hub, &mut socket, &mut seat) {
