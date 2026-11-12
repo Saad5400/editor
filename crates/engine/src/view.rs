@@ -60,12 +60,25 @@ pub const PICKED: Color = Color(0x3390_FF55);
 /// How wide a caret is drawn.
 pub const CARET: Au = Au::points(1);
 
+/// How much of an other's colour shows behind the text they picked: an alpha of 255.
+const OTHERS_PICK: u32 = 0x40;
+
+/// Where someone else writing the same document is: their caret or what they picked, and the colour
+/// they are shown in. Held by ids, so it stays put while everyone edits.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Other {
+    pub selection: Selection,
+    pub color: Color,
+}
+
 #[derive(Debug)]
 pub struct View {
     editor: Editor,
     pages: Paginator,
     /// Where across the page a run of moves up and down set out from.
     goal: Option<Au>,
+    /// The others, each under a number of the caller's choosing.
+    others: BTreeMap<u64, Other>,
 }
 
 /// The place an anchor stands at. An anchor that holds on to the character before it is on that
@@ -87,7 +100,7 @@ fn anchor(doc: &Document, at: Hit) -> Option<Anchor> {
 impl View {
     pub fn new(editor: Editor, mut pages: Paginator) -> Self {
         pages.update(editor.view());
-        Self { editor, pages, goal: None }
+        Self { editor, pages, goal: None, others: BTreeMap::new() }
     }
 
     pub fn editor(&self) -> &Editor {
@@ -395,14 +408,61 @@ impl View {
         look
     }
 
-    /// The caret and the selection as they show on one page.
+    /// Show where someone else is, or with `None` show them no longer.
+    pub fn set_other(&mut self, who: u64, other: Option<Other>) {
+        match other {
+            Some(other) => self.others.insert(who, other),
+            None => self.others.remove(&who),
+        };
+    }
+
+    /// Where each of the others' carets stands on one page: their number and the caret's box. One
+    /// whose place is gone from the document, or on another page, is not there.
+    pub fn others(&self, page: usize) -> Vec<(u64, Rect)> {
+        let (doc, geometry) = (self.editor.view(), self.pages.geometry());
+        let Some(shown) = self.pages.pages().get(page) else {
+            return Vec::new();
+        };
+        let caret = |other: &Other| {
+            let at = ed_layout::caret(shown, &geometry, place(doc, &other.selection.head)?)?;
+            Some(Rect { width: CARET, ..at })
+        };
+        self.others.iter().filter_map(|(who, other)| Some((*who, caret(other)?))).collect()
+    }
+
+    /// The carets and the selections as they show on one page: the others' under the user's own.
     pub fn overlay(&self, page: usize) -> Overlay {
         let mut overlay = Overlay::default();
+        let doc = self.editor.view();
+        for other in self.others.values() {
+            let ends = place(doc, &other.selection.head).zip(place(doc, &other.selection.anchor));
+            if let Some((head, kept)) = ends {
+                // An other's caret does not blink with the user's own: it is drawn with the page.
+                let behind = Color((other.color.0 & !0xFF) | OTHERS_PICK);
+                let mut theirs = Overlay::default();
+                self.mark(page, head, kept, (behind, other.color), &mut theirs);
+                overlay.behind.items.extend(theirs.behind.items);
+                overlay.behind.items.extend(theirs.front.items);
+            }
+        }
+        if let (Some(head), Some(kept)) = (self.head(), self.anchor()) {
+            self.mark(page, head, kept, (PICKED, Color::BLACK), &mut overlay);
+        }
+        overlay
+    }
+
+    /// Add one selection as it shows on a page: a colour behind what is picked, and the caret.
+    fn mark(
+        &self,
+        page: usize,
+        head: Hit,
+        kept: Hit,
+        (behind, caret): (Color, Color),
+        overlay: &mut Overlay,
+    ) {
         let geometry = self.pages.geometry();
-        let (Some(head), Some(kept), Some(shown)) =
-            (self.head(), self.anchor(), self.pages.pages().get(page))
-        else {
-            return overlay;
+        let Some(shown) = self.pages.pages().get(page) else {
+            return;
         };
         let doc = self.editor.view();
         let (first, last) = if self.order(head, kept).is_le() { (head, kept) } else { (kept, head) };
@@ -417,12 +477,11 @@ impl View {
             let from = if node == first.node { first.offset } else { 0 };
             let to = if node == last.node { last.offset } else { doc.text_len(node).unwrap_or(0) };
             for rect in ed_layout::cover(shown, &geometry, node, from, to) {
-                overlay.behind.push(Item::Fill { rect, color: PICKED });
+                overlay.behind.push(Item::Fill { rect, color: behind });
             }
         }
         if let Some(at) = ed_layout::caret(shown, &geometry, head) {
-            overlay.front.push(Item::Fill { rect: Rect { width: CARET, ..at }, color: Color::BLACK });
+            overlay.front.push(Item::Fill { rect: Rect { width: CARET, ..at }, color: caret });
         }
-        overlay
     }
 }

@@ -128,9 +128,10 @@ fn settle(hub: &Hub, members: &mut [Member]) {
         }
     }
     for member in members {
+        // What is said about where the others are, and that they left, is not the document's.
         let waiting: Vec<Vec<u8>> = member.seat.inbox.try_iter().collect();
-        for message in waiting {
-            apply(&mut member.session, &message);
+        for message in waiting.iter().filter(|message| words(message)[0] == 2) {
+            apply(&mut member.session, message);
         }
     }
 }
@@ -632,5 +633,73 @@ fn one_whose_connection_was_cut_comes_back_and_loses_nothing() {
     let answer = hub.handle(&mut seat, &message(ben.actor, ben.session.seq())).unwrap();
     assert_eq!((words(&answer)[0], seat.is_some()), (4, true));
     assert!(refusal(&hub.handle(&mut seat, &message(ben.actor, 0)).unwrap()).contains("already"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn where_each_one_is_goes_round_the_room_and_is_not_kept() {
+    let dir = fresh("where");
+    let hub = guarded(&dir);
+    let ann = come_in(&hub, "deal", 0, "u1", "owner").unwrap();
+    let ben = come_in(&hub, "deal", 0, "u2", "reader").unwrap();
+    let told = |member: &Member| member.seat.inbox.try_iter().collect::<Vec<Vec<u8>>>();
+    // What the others are told: who it is — the actor and the application's name for them — and the
+    // bytes as they were said.
+    let about = |actor: u64, who: &str, at: &[u8]| {
+        let mut out = 5u32.to_le_bytes().to_vec();
+        out.extend(actor.to_le_bytes());
+        out.extend(padded(who.as_bytes()));
+        out.extend(padded(at));
+        out
+    };
+    assert_eq!(hub.tell(&ann.seat, b"at the start"), Ok(()));
+    assert_eq!(told(&ben), [about(ann.actor, "u1", b"at the start")]);
+    assert_eq!(told(&ann), Vec::<Vec<u8>>::new(), "nobody is told where they are themselves");
+    // A reader's caret is seen too; the last word of each is what counts.
+    assert_eq!(hub.tell(&ben.seat, b"reading"), Ok(()));
+    assert_eq!(hub.tell(&ann.seat, b"further on"), Ok(()));
+    assert_eq!(told(&ann), [about(ben.actor, "u2", b"reading")]);
+    assert_eq!(told(&ben), [about(ann.actor, "u1", b"further on")]);
+    // Who comes in later is told where everyone last was — not those who never said.
+    let silent = come_in(&hub, "deal", 0, "u3", "editor").unwrap();
+    let late = come_in(&hub, "deal", 0, "u4", "reader").unwrap();
+    let mut first = told(&late);
+    first.sort();
+    let mut both = vec![about(ann.actor, "u1", b"further on"), about(ben.actor, "u2", b"reading")];
+    both.sort();
+    assert_eq!(first, both);
+    // Through a message, as a connection sends it; too long a word is refused, and so is one from
+    // outside the room.
+    let message = |at: &[u8]| {
+        let mut out = 5u32.to_le_bytes().to_vec();
+        out.extend(padded(at));
+        out
+    };
+    let mut seat = None;
+    assert!(refusal(&hub.handle(&mut seat, &message(b"x")).unwrap()).contains("not in a room"));
+    let welcome = hub.handle(&mut seat, &hello_with("deal", 0, &pass_for("deal", "u5", "editor"))).unwrap();
+    let (fifth, _) = welcomed(&welcome);
+    assert_eq!(hub.handle(&mut seat, &message(&[7; 64])), None);
+    assert!(refusal(&hub.handle(&mut seat, &message(&[7; 65])).unwrap()).contains("too long"));
+    assert!(refusal(&hub.handle(&mut seat, &5u32.to_le_bytes()).unwrap()).contains("cannot be read"));
+    assert_eq!(told(&silent).last(), Some(&about(fifth, "u5", &[7; 64])));
+    // Nothing of it is the document's: no commit was made.
+    assert_eq!(words(&welcome)[5], 0, "the document is at its first state");
+    // Who leaves is said to be gone, to everyone left; and who left is told nothing more.
+    let _ = (told(&ann), told(&ben), told(&late));
+    hub.leave(&ben.seat);
+    let mut gone = 6u32.to_le_bytes().to_vec();
+    gone.extend(ben.actor.to_le_bytes());
+    assert_eq!((told(&ann), told(&late)), (vec![gone.clone()], vec![gone]));
+    hub.leave(&ben.seat);
+    assert_eq!(told(&ann), Vec::<Vec<u8>>::new(), "leaving twice is said once");
+    assert!(refusal(&hub.tell(&ben.seat, b"back?").unwrap_err()).contains("not in the room"));
+    assert_eq!(hub.tell(&ann.seat, b"alone"), Ok(()));
+    assert_eq!(told(&ben), Vec::<Vec<u8>>::new());
+    // After the server starts again nobody is anywhere: it was never stored.
+    drop(hub);
+    let hub = guarded(&dir);
+    let again = come_in(&hub, "deal", 0, "u6", "reader").unwrap();
+    assert_eq!(told(&again), Vec::<Vec<u8>>::new());
     let _ = std::fs::remove_dir_all(&dir);
 }

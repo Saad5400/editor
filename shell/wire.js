@@ -226,6 +226,18 @@ export function look(bytes) {
     return { canUndo: (all[0] & 1) !== 0, canRedo: (all[0] & 2) !== 0, kind, props, mixed, attrs: pairs() };
 }
 
+/** Where the others' carets stand on a page (`Session::others`): `[{ who, x, y, width, height }]`. */
+export function others(bytes) {
+    const all = words(bytes);
+    const signed = new Int32Array(all.buffer, all.byteOffset, all.length);
+    const found = [];
+    for (let n = 0, at = 1; n < all[0]; n += 1, at += 6) {
+        const who = BigInt(all[at]) | (BigInt(all[at + 1]) << 32n);
+        found.push({ who, x: signed[at + 2], y: signed[at + 3], width: signed[at + 4], height: signed[at + 5] });
+    }
+    return found;
+}
+
 /** What a question was answered with: an array of records, or null for a question nobody answers. */
 export function answers(bytes) {
     const all = words(bytes);

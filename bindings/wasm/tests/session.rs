@@ -141,8 +141,12 @@ fn font(file: &str) -> Vec<u8> {
 }
 
 fn open(actor: u64) -> Session {
-    let snapshot = blank().unwrap().snapshot();
-    let mut session = Session::open(&plugins(), actor, 1, 0, &snapshot).unwrap();
+    open_on(actor, &blank().unwrap().snapshot())
+}
+
+/// An editor on a document someone else may have written in.
+fn open_on(actor: u64, snapshot: &[u8]) -> Session {
+    let mut session = Session::open(&plugins(), actor, 1, 0, snapshot).unwrap();
     assert!(session.add_font("crimson", false, false, font("CrimsonText-Regular.ttf")));
     assert!(session.add_font("amiri", false, false, font("Amiri-Regular.ttf")));
     session.fall_back_to("crimson");
@@ -1131,4 +1135,79 @@ fn an_editor_opened_in_a_seat_refuses_at_once_what_the_seat_does_not_allow() {
         assert_eq!(send(&mut writer, Request::default().typed("ours")).results, [Ok(2)], "{seat:?}");
         assert_ne!(writer.take_outbox(), [] as [u8; 0]);
     }
+}
+
+/// Fills: the colour and the box of each.
+type Fills = Vec<(Color, [i32; 4])>;
+
+/// The fills of an overlay: under the page's content, and over it. Each its colour and its box.
+fn marks(session: &Session) -> (Fills, Fills) {
+    let overlay = session.overlay(0);
+    let behind_len = words(&overlay)[0] as usize;
+    let fills = |bytes: &[u8]| -> Fills {
+        let fill = |item: &Item| match item {
+            Item::Fill { rect, color } => Some((*color, [rect.x.0, rect.y.0, rect.width.0, rect.height.0])),
+            Item::Glyphs { .. } | Item::Image { .. } => None,
+        };
+        decode(bytes).unwrap().items.iter().filter_map(fill).collect()
+    };
+    (fills(&overlay[4..4 + behind_len]), fills(&overlay[8 + behind_len..]))
+}
+
+#[test]
+fn the_others_carets_and_what_they_picked_show_on_the_pages() {
+    let mut ann = open(7);
+    send(&mut ann, Request::default().typed("one two three").layout(4));
+    // Ben has the same document, and his own caret at its start.
+    let mut ben = open_on(8, &ann.snapshot());
+    send(&mut ben, Request::default().press(DOC_START, false).layout(4));
+    let (red, pale) = (Color(0xFF00_00FF), Color(0xFF00_0040));
+    let alone = marks(&ben);
+    assert_eq!((alone.0.len(), alone.1.len()), (0, 1), "his own caret only");
+    assert_eq!(words(&ben.others(0)), [0]);
+    // Ann's caret, after "one two three", shows in Ben's pages where it stands in hers: with the
+    // page, in her colour, not among what blinks.
+    let hers = send(&mut ann, Request::default().press(DOC_END, false)).caret.1;
+    assert!(ben.show_other(70, &ann.selection(), red.0));
+    let (behind, front) = marks(&ben);
+    assert_eq!(behind, [(red, hers)]);
+    assert_eq!(front, alone.1, "his own is as it was");
+    let told = words(&ben.others(0));
+    assert_eq!(told[..3], [1, 70, 0]);
+    assert_eq!(told[3..].iter().map(|side| side.cast_signed()).collect::<Vec<_>>(), hers);
+    assert_eq!(words(&ben.others(1)), [0], "not on a page that is not there");
+    // She picks the last word: it is laid over in her colour, pale, as wide as her own shows it.
+    let moved = send(&mut ann, Request::default().press(3 - 1, true)).caret.1;
+    assert_ne!(moved, hers, "her caret is now before the word");
+    let her_own = marks(&ann).0;
+    assert_eq!(her_own.len(), 1);
+    assert!(ben.show_other(70, &ann.selection(), red.0));
+    let behind = marks(&ben).0;
+    assert_eq!(behind.len(), 2);
+    assert_eq!((behind[0].0, behind[0].1), (pale, her_own[0].1));
+    // Her caret is at the end she moves, not the one she started from; and so it is told.
+    assert_eq!(behind[1], (red, moved));
+    let told = words(&ben.others(0));
+    assert_eq!(told[3..].iter().map(|side| side.cast_signed()).collect::<Vec<_>>(), moved);
+    // Shown again she is shown once; a second one beside her; one taken away is gone.
+    assert!(ben.show_other(70, &ann.selection(), red.0));
+    assert!(ben.show_other(71, &ben.selection(), 0x0000_FFFF));
+    assert_eq!(marks(&ben).0.len(), 3);
+    assert_eq!(words(&ben.others(0))[0], 2);
+    assert!(ben.show_other(70, &[], 0));
+    assert_eq!(marks(&ben).0, [(Color(0x0000_FFFF), alone.1[0].1)]);
+    assert!(ben.show_other(71, &[], 0));
+    // What cannot be read shows nothing, and takes away what was shown.
+    assert!(ben.show_other(70, &ann.selection(), red.0));
+    let good = ann.selection();
+    for junk in [&good[..39], &[good.clone(), vec![0; 4]].concat()[..], &[9; 40][..], &[0][..]] {
+        assert!(!ben.show_other(70, junk, red.0), "{junk:?}");
+        assert_eq!(marks(&ben).0, []);
+    }
+    // A place Ben's document does not have — she wrote on — is shown nowhere, and is no fault.
+    send(&mut ann, Request::default().press(DOC_END, false).typed(" four"));
+    assert!(ben.show_other(70, &ann.selection(), red.0));
+    assert_eq!((marks(&ben).0, words(&ben.others(0))), (vec![], vec![0]));
+    // With no caret there is nothing to tell.
+    assert_eq!(ann.selection().len(), 40);
 }

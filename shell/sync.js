@@ -7,6 +7,10 @@ const decoder = new TextDecoder();
 /** How long after the connection is cut the first try to come back is made, and the longest wait. */
 const FIRST_WAIT = 300;
 const LONGEST_WAIT = 5000;
+/** The others are told where this page's caret is no more often than this, in milliseconds. */
+const TELL_EVERY = 80;
+/** The colours the others are shown in: red, green, blue and how solid, a byte each. */
+const COLOURS = [0xe03131ff, 0x1c7ed6ff, 0x2f9e44ff, 0xe8590cff, 0x9c36b5ff, 0x0c8599ff, 0xc2255cff, 0x5c7cfaff];
 
 function padded(bytes) {
     const out = new Uint8Array(4 + Math.ceil(bytes.length / 4) * 4);
@@ -57,6 +61,9 @@ function commitsAt(bytes, data, from) {
  * lets its bearer do there. `link.attach(view, engine)` then sends what the editor makes and applies
  * what arrives; `link.onState` is called with `'live'` and `'away'` as the connection comes and goes,
  * and `link.close()` leaves for good. What is written while away is sent on coming back.
+ *
+ * The others in the room are shown where they write, each under the name `link.nameOf(who, actor)`
+ * gives for who the application says they are — replace it to show names the application knows.
  */
 export function join(url, doc, pass = '') {
     const shown = async () => encoder.encode(typeof pass === 'function' ? await pass() : pass);
@@ -72,16 +79,54 @@ export function join(url, doc, pass = '') {
             closed: false,
             wait: FIRST_WAIT,
             waiting: [],
+            /** What was said about the others before the editor was attached. */
+            early: [],
+            telling: null,
             onState: () => {},
+            nameOf: (who) => who,
             /** From now on the editor's changes go to the server and the server's come to the editor. */
             attach(view, engine) {
                 this.view = view;
                 this.engine = engine;
-                view.onChange(() => this.flush());
+                view.onChange(() => {
+                    this.flush();
+                    this.tellSoon();
+                });
                 for (const commits of this.waiting.splice(0)) {
                     view.receive(commits);
                 }
+                for (const said of this.early.splice(0)) {
+                    this.other(...said);
+                }
                 this.flush();
+                this.tellSoon();
+            },
+            /** Tell the others where this page's caret is, a little later, and not for every key. */
+            tellSoon() {
+                if (this.telling !== null) {
+                    return;
+                }
+                this.telling = setTimeout(() => {
+                    this.telling = null;
+                    if (this.live && this.engine) {
+                        this.socket.send(joined(word(5), padded(this.engine.selection())));
+                    }
+                }, TELL_EVERY);
+            },
+            /** Show where another one in the room is; with nothing for where, that they left. */
+            other(actor, who, at) {
+                if (!this.view) {
+                    this.early.push([actor, who, at]);
+                    return;
+                }
+                const color = COLOURS[Number(actor % BigInt(COLOURS.length))];
+                this.view.showOther(actor, at, this.nameOf(who, actor), color);
+            },
+            /** Nobody is shown anywhere: said when the connection goes, since nothing more is heard. */
+            forgetOthers() {
+                for (const actor of [...(this.view?.others.keys() ?? [])]) {
+                    this.view.showOther(actor, new Uint8Array());
+                }
             },
             /** Send transactions as the engine hands them over: each its length and its bytes. */
             send(made) {
@@ -142,6 +187,7 @@ export function join(url, doc, pass = '') {
                 }
                 if (link.live) {
                     link.live = false;
+                    link.forgetOthers();
                     link.onState('away');
                 }
                 setTimeout(connect, link.wait);
@@ -192,7 +238,17 @@ export function join(url, doc, pass = '') {
                     link.live = true;
                     link.wait = FIRST_WAIT;
                     link.send(link.engine.unconfirmed());
+                    link.tellSoon();
                     link.onState('live');
+                } else if (kind === 5) {
+                    // Where another one in the room is: their actor, who they are, and their own
+                    // editor's word for the place.
+                    const name = data.getUint32(12, true);
+                    const at = 16 + Math.ceil(name / 4) * 4;
+                    const where = bytes.slice(at + 4, at + 4 + data.getUint32(at, true));
+                    link.other(data.getBigUint64(4, true), decoder.decode(bytes.subarray(16, 16 + name)), where);
+                } else if (kind === 6) {
+                    link.other(data.getBigUint64(4, true), '', new Uint8Array());
                 } else {
                     const length = data.getUint32(4, true);
                     refuse(decoder.decode(bytes.subarray(8, 8 + length)));

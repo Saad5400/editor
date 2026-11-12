@@ -51,6 +51,10 @@ impl Out {
         self.0.extend_from_slice(&value.to_le_bytes());
     }
 
+    pub(crate) fn long(&mut self, value: u64) {
+        self.0.extend_from_slice(&value.to_le_bytes());
+    }
+
     pub(crate) fn count(&mut self, value: usize) {
         self.word(u32::try_from(value).unwrap_or(u32::MAX));
     }

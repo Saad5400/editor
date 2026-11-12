@@ -171,6 +171,48 @@ def main():
             ann.reload()
             ann.wait_for_function('window.editor !== undefined')
             check('a page loaded again sees the document', whole(ann) == whole(ben), whole(ann))
+            # Each sees where the others write, under the name the application gave them; a caret that
+            # moves is seen to move, and one whose page is closed is seen no longer.
+            shown = lambda page: page.evaluate("[...window.editor.others.values()].map((other) => other.name).sort()")
+            caret_of = lambda page, name: page.evaluate("""(name) => {
+                const { others } = window.wire;
+                const key = [...window.editor.others].find(([, other]) => other.name === name)?.[0];
+                for (let page = 0; page < window.editor.state.pages; page += 1) {
+                    const found = others(window.editor.engine.others(page)).find((other) => other.who === key);
+                    if (found) return [page, found.x, found.y];
+                }
+                return null;
+            }""", name)
+            ann.keyboard.press('Control+Home')
+            ben.keyboard.press('Control+End')
+            ann.wait_for_timeout(400)
+            check('each sees the others by name', shown(ann) == ['ben', 'rima'] and shown(ben) == ['ann', 'rima'] and shown(late) == ['ann', 'ben'], (shown(ann), shown(ben), shown(late)))
+            first = caret_of(ben, 'ann')
+            own = ann.evaluate('[window.editor.state.caret.page, window.editor.state.caret.x, window.editor.state.caret.y]')
+            check("another's caret stands where it stands in their own page", first == own, (first, own))
+            ann.keyboard.press('ArrowRight')
+            ann.keyboard.press('ArrowRight')
+            ann.wait_for_timeout(400)
+            moved = caret_of(ben, 'ann')
+            check('and moves when they move', moved is not None and moved != first, (first, moved))
+            # The name is written over the caret, in the other's colour: blue enough where Ann's caret is.
+            label = ben.evaluate("""([page, x, y]) => {
+                const canvas = document.querySelectorAll('canvas')[page * 2];
+                const ratio = window.devicePixelRatio || 1;
+                const k = canvas.width / (window.editor.sheet.width * 64);
+                const pixels = canvas.getContext('2d').getImageData(Math.round(x * k), Math.round(y * k - 13 * ratio), Math.round(20 * ratio), Math.round(13 * ratio)).data;
+                let coloured = 0;
+                for (let at = 0; at < pixels.length; at += 4) {
+                    if (pixels[at] < 200 || pixels[at + 1] < 200) coloured += 1;
+                }
+                return coloured / (pixels.length / 4);
+            }""", moved)
+            check('their name is written over their caret', label > 0.5, label)
+            if os.environ.get('ED_SHOTS'):
+                ben.screenshot(path=os.path.join(os.environ['ED_SHOTS'], 'others.png'))
+            late.close()
+            ann.wait_for_timeout(300)
+            check('who closes their page is seen no longer', shown(ann) == ['ben'] and shown(ben) == ['ann'], (shown(ann), shown(ben)))
             # A page whose connection is cut goes on writing, comes back by itself, and nothing is lost.
             ben.evaluate('window.link.socket.close()')
             ben.wait_for_function("window.linkState === 'away'")
@@ -181,6 +223,7 @@ def main():
             ben.wait_for_function("window.linkState === 'live'", timeout=10000)
             ann.wait_for_timeout(400)
             both = (whole(ann), whole(ben))
+            check('and sees the others again', shown(ben) == ['ann'] and shown(ann) == ['ben'], (shown(ann), shown(ben)))
             check('a page cut off comes back with what it wrote and what it missed', both[0] == both[1] and 'Ben while cut off.' in both[0] and 'Ann meanwhile.' in both[0], both)
             # The server itself stops and starts again while the pages are open and written in.
             server.terminate()
@@ -217,6 +260,8 @@ def main():
             second.wait_for_function('window.editor.state.pages > 0')
             second.wait_for_timeout(300)
             check('what is written in it reaches another page', 'ثم كُتب فيه' in whole(second), whole(second))
+            # While the server was stopped the pages' tries to come back were refused: that is no fault.
+            errors = [error for error in errors if 'ERR_CONNECTION_REFUSED' not in error]
             check('the browsers reported no errors', not errors, errors)
             browser.close()
     finally:

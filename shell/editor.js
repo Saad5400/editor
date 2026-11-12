@@ -1,7 +1,7 @@
 // The editor in a web page: pages drawn on canvases, the keyboard and the mouse handed to the engine.
 // The engine decides everything; this file draws what it says and tells it what the user did.
 
-import { MOTION, PICK, Request, answers, list, look, outlines, overlay, reply } from './wire.js';
+import { MOTION, PICK, Request, answers, list, look, others, outlines, overlay, reply } from './wire.js';
 
 const AU = 64;
 const GAP = 16;
@@ -48,6 +48,9 @@ export class EditorView {
         this.shown = new Map();
         this.state = { pages: 0, caret: null, complete: false };
         this.listeners = new Set();
+        // The others writing this document, by their number: the name and colour each is shown in.
+        this.others = new Map();
+        this.othersStamp = 0;
         this.dragging = false;
         this.composing = false;
 
@@ -134,6 +137,50 @@ export class EditorView {
     /** Commits from the server, as byte arrays. */
     receive(commits) {
         return this.send(new Request().receive(commits));
+    }
+
+    /**
+     * Show where another user is: `selection` as their editor's `engine.selection()` gave it, under
+     * their name, in a colour of four bytes (red, green, blue, how solid). Nothing for a selection
+     * shows them no longer.
+     */
+    showOther(who, selection, name = '', color = 0x1c7ed6ff) {
+        const key = BigInt(who);
+        const shown = selection.length > 0 && this.engine.show_other(key, selection, color);
+        if (shown) {
+            this.others.set(key, { name, color });
+        } else {
+            this.engine.show_other(key, new Uint8Array(), 0);
+            this.others.delete(key);
+        }
+        this.othersStamp += 1;
+        this.draw();
+    }
+
+    /** Write each other's name over their caret on a page. */
+    nameOthers(context, page, k, ratio) {
+        if (this.others.size === 0) {
+            return;
+        }
+        // Painting leaves the canvas turned for the last glyph: names are written in plain pixels.
+        context.setTransform(1, 0, 0, 1, 0, 0);
+        context.font = `${11 * ratio}px sans-serif`;
+        context.textBaseline = 'bottom';
+        // From the flag's left edge, also in a page that reads from the right.
+        context.textAlign = 'left';
+        for (const other of others(this.engine.others(page))) {
+            const known = this.others.get(other.who);
+            if (!known || !known.name) {
+                continue;
+            }
+            const color = `#${(known.color >>> 8).toString(16).padStart(6, '0')}`;
+            const [x, y] = [other.x * k, other.y * k];
+            const wide = context.measureText(known.name).width + 6 * ratio;
+            context.fillStyle = color;
+            context.fillRect(x, y - 13 * ratio, wide, 13 * ratio);
+            context.fillStyle = '#fff';
+            context.fillText(known.name, x + 3 * ratio, y);
+        }
     }
 
     /** The server's whole document, after too long away to be told what was missed. */
@@ -253,8 +300,8 @@ export class EditorView {
         const height = Math.round(this.pageHeight * ratio);
         const digest = signature(this.engine.digests(page, 1));
         const marks = this.engine.overlay(page);
-        // Drawn again only when what the page shows, its marks or its size differ.
-        const stamp = `${width}x${height} ${digest} ${signature(marks)} ${this.focused}`;
+        // Drawn again only when what the page shows, its marks, the others' names or its size differ.
+        const stamp = `${width}x${height} ${digest} ${signature(marks)} ${this.focused} ${this.othersStamp}`;
         if (entry.drawn === stamp) {
             return;
         }
@@ -278,6 +325,7 @@ export class EditorView {
         main.fillRect(0, 0, width, height);
         this.paint(main, behind, k);
         this.paint(main, items, k);
+        this.nameOthers(main, page, k, ratio);
         const top = entry.front.getContext('2d');
         top.setTransform(1, 0, 0, 1, 0, 0);
         top.clearRect(0, 0, width, height);

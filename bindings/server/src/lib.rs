@@ -10,6 +10,11 @@
 //! something asked for is refused; on coming back `4, seat, the last transaction of the actor's the
 //! server has taken (two words)` and then either `0, count, commit...` — what was missed — or `1,
 //! sequence number, snapshot` when that is no longer kept commit by commit.
+//!
+//! Where each one's caret is goes round the room without being stored or put in order: a client says
+//! `5, where` (bytes the server does not read) and the others are told `5, actor (two words), who,
+//! where` — also those who come in later, told where everyone last was; when someone leaves the others
+//! are told `6, actor (two words)`.
 
 pub mod pass;
 mod serve;
@@ -37,6 +42,10 @@ const WELCOME: u32 = 1;
 const COMMITS: u32 = 2;
 const REFUSED: u32 = 3;
 const BACK: u32 = 4;
+const WHERE: u32 = 5;
+const GONE: u32 = 6;
+/// The longest a client's word about where it is may be, in bytes.
+const LONGEST_WHERE: usize = 64;
 
 struct In<'a>(&'a [u8]);
 
@@ -119,11 +128,35 @@ impl Policy for Gate {
     }
 }
 
+/// One connection in a room.
+struct Peer {
+    /// The actor it writes as.
+    actor: u64,
+    /// Who that is, as the application names them; nothing where the server has no door.
+    who: String,
+    /// Where what the connection must be told is sent.
+    sender: Sender<Vec<u8>>,
+    /// Where its caret last was, as it said; nothing until it says.
+    at: Vec<u8>,
+}
+
+impl Peer {
+    /// The message that tells the others where this one is.
+    fn whereabouts(&self) -> Vec<u8> {
+        let mut out = Out::default();
+        out.word(WHERE);
+        out.long(self.actor);
+        out.bytes(self.who.as_bytes());
+        out.bytes(&self.at);
+        out.0
+    }
+}
+
 /// Everyone writing one document, and the document's log.
 struct Room {
     sequencer: Sequencer,
     /// Each one in the room: the actor they write as and where what they must apply is sent.
-    peers: BTreeMap<u64, (u64, Sender<Vec<u8>>)>,
+    peers: BTreeMap<u64, Peer>,
     next_peer: u64,
     next_actor: u64,
     actors: PathBuf,
@@ -336,7 +369,12 @@ impl Hub {
         let (sender, inbox) = channel();
         let peer = room.next_peer;
         room.next_peer = peer.saturating_add(1);
-        room.peers.insert(peer, (actor, sender));
+        // The newcomer is told where everyone last said they were.
+        for other in room.peers.values().filter(|other| !other.at.is_empty()) {
+            let _ = sender.send(other.whereabouts());
+        }
+        let who = admitted.as_ref().map_or_else(String::new, |(who, _)| who.clone());
+        room.peers.insert(peer, Peer { actor, who, sender, at: Vec::new() });
         let mut out = Out::default();
         if let Some(seq) = back {
             if seq > room.sequencer.seq() {
@@ -373,11 +411,11 @@ impl Hub {
     pub fn submit(&self, seat: &Seat, txn: &[u8]) -> Result<(), Vec<u8>> {
         let room = self.room(&seat.doc).map_err(|reason| refused(&reason))?;
         let mut room = locked(&room);
-        let Some((actor, _)) = room.peers.get(&seat.peer) else {
+        let Some(actor) = room.peers.get(&seat.peer).map(|peer| peer.actor) else {
             return Err(refused("not in the room"));
         };
         let txn = Txn::decode(txn).map_err(|_| refused("a transaction that cannot be read"))?;
-        if txn.actor.get() != *actor {
+        if txn.actor.get() != actor {
             return Err(refused("a transaction of another actor"));
         }
         let before = room.sequencer.seq();
@@ -392,8 +430,27 @@ impl Hub {
         out.word(1);
         out.bytes(&commit.encode());
         // Someone whose connection is gone is taken out when their seat is given up.
-        for (_, sender) in room.peers.values() {
-            let _ = sender.send(out.0.clone());
+        for peer in room.peers.values() {
+            let _ = peer.sender.send(out.0.clone());
+        }
+        Ok(())
+    }
+
+    /// Take from a seat where its caret is — bytes only its fellows read — and tell the others in the
+    /// room. Nothing is stored and nothing put in order; who comes in later is told the last of it.
+    pub fn tell(&self, seat: &Seat, at: &[u8]) -> Result<(), Vec<u8>> {
+        if at.len() > LONGEST_WHERE {
+            return Err(refused("too long a word about where one is"));
+        }
+        let room = self.room(&seat.doc).map_err(|reason| refused(&reason))?;
+        let mut room = locked(&room);
+        let Some(peer) = room.peers.get_mut(&seat.peer) else {
+            return Err(refused("not in the room"));
+        };
+        at.clone_into(&mut peer.at);
+        let message = peer.whereabouts();
+        for (_, other) in room.peers.iter().filter(|(other, _)| **other != seat.peer) {
+            let _ = other.sender.send(message.clone());
         }
         Ok(())
     }
@@ -405,7 +462,15 @@ impl Hub {
             return;
         };
         let mut room = locked(&room);
-        room.peers.remove(&seat.peer);
+        let Some(left) = room.peers.remove(&seat.peer) else {
+            return;
+        };
+        let mut gone = Out::default();
+        gone.word(GONE);
+        gone.long(left.actor);
+        for other in room.peers.values() {
+            let _ = other.sender.send(gone.0.clone());
+        }
         if room.peers.is_empty() {
             let _ = room.sequencer.checkpoint();
         }
@@ -452,7 +517,11 @@ impl Hub {
                 Some(txn) => self.submit(seat, txn).err(),
                 None => Some(refused("a message that cannot be read")),
             },
-            (Some(TXN), None) => Some(refused("not in a room")),
+            (Some(WHERE), Some(seat)) => match input.bytes() {
+                Some(at) => self.tell(seat, at).err(),
+                None => Some(refused("a message that cannot be read")),
+            },
+            (Some(TXN | WHERE), None) => Some(refused("not in a room")),
             _ => Some(refused("a message that cannot be read")),
         }
     }

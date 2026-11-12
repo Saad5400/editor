@@ -26,14 +26,14 @@ mod wire;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use ed_api::display::{List, encode};
+use ed_api::display::{Color, List, encode};
 use ed_api::inline::Fonts;
-use ed_api::{Args, Name, Plugin, Registry};
-use ed_base::ActorId;
+use ed_api::{Args, Name, Plugin, Registry, Selection};
 use ed_base::Au;
-use ed_engine::{Editor, Motion, Pick, Ran, Received, Replica, View};
+use ed_base::{ActorId, ElemId};
+use ed_engine::{Editor, Motion, Other, Pick, Ran, Received, Replica, View};
 use ed_layout::{Geometry, Paginator, Policy, Resources, Step};
-use ed_model::{AllowAll, AttrValue, Commit, Document, Txn};
+use ed_model::{AllowAll, Anchor, AttrValue, Commit, Document, Side, Txn};
 use ed_text::{Font, Seg};
 
 use wire::{In, Out};
@@ -386,6 +386,68 @@ impl Session {
         out.0
     }
 
+    /// Where the user's caret or picked text is, to tell the others: two ends, each a word (0 the start
+    /// of a block, 1 before a character, 2 after one) and the block's or the character's id as two
+    /// numbers of two words. Empty with no caret.
+    pub fn selection(&self) -> Vec<u8> {
+        let mut out = Out::default();
+        let Some(selection) = self.view.editor().selection() else {
+            return out.0;
+        };
+        for end in [selection.anchor, selection.head] {
+            let (kind, id) = match end {
+                Anchor::Start(node) => (0, node),
+                Anchor::Elem(id, Side::Before) => (1, id),
+                Anchor::Elem(id, Side::After) => (2, id),
+            };
+            out.word(kind);
+            out.long(id.actor().get());
+            out.long(id.counter());
+        }
+        out.0
+    }
+
+    /// Show where another user is, as their `selection` says, in a colour (red, green, blue and how
+    /// solid, a byte each), under a number of the caller's choosing; with nothing for a selection, show
+    /// them no longer. `false` for a selection that cannot be read, which shows nothing.
+    pub fn show_other(&mut self, who: u64, selection: &[u8], color: u32) -> bool {
+        fn end(input: &mut In<'_>) -> Option<Anchor> {
+            let kind = input.word()?;
+            let id = ElemId::new(ActorId::new(input.long()?), input.long()?).ok()?;
+            Some(match kind {
+                0 => Anchor::Start(id),
+                1 => Anchor::Elem(id, Side::Before),
+                2 => Anchor::Elem(id, Side::After),
+                _ => return None,
+            })
+        }
+        if selection.is_empty() {
+            self.view.set_other(who, None);
+            return true;
+        }
+        let mut input = In(selection);
+        let ends = end(&mut input).zip(end(&mut input)).filter(|_| input.is_empty());
+        let other =
+            ends.map(|(anchor, head)| Other { selection: Selection { anchor, head }, color: Color(color) });
+        self.view.set_other(who, other);
+        other.is_some()
+    }
+
+    /// Where the others' carets stand on a page, for writing their names beside them: a count, then
+    /// for each their number (two words) and the caret's place and size, in 1/64 point.
+    pub fn others(&self, page: u32) -> Vec<u8> {
+        let others = self.view.others(usize::try_from(page).unwrap_or(usize::MAX));
+        let mut out = Out::default();
+        out.count(others.len());
+        for (who, rect) in others {
+            out.long(who);
+            for side in [rect.x, rect.y, rect.width, rect.height] {
+                out.au(side);
+            }
+        }
+        out.0
+    }
+
     /// The shapes of glyphs. The request is a font's digest in four words, low first, then glyph ids. The
     /// reply is the font's units per em, then per glyph a count of words and that many words: a step's
     /// kind (0 move, 1 line, 2 curve with one control point, 3 curve with two, 4 close) and its numbers as
@@ -595,6 +657,18 @@ macro_rules! export {
 
             pub fn outlines(&self, request: &[u8]) -> Vec<u8> {
                 self.0.outlines(request)
+            }
+
+            pub fn selection(&self) -> Vec<u8> {
+                self.0.selection()
+            }
+
+            pub fn show_other(&mut self, who: u64, selection: &[u8], color: u32) -> bool {
+                self.0.show_other(who, selection, color)
+            }
+
+            pub fn others(&self, page: u32) -> Vec<u8> {
+                self.0.others(page)
             }
 
             pub fn picked_text(&self) -> String {
