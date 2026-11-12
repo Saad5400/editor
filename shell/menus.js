@@ -18,7 +18,7 @@
 //
 // Answers `{ close(), destroy() }`.
 
-import { ITEMS, toolbar, WORDS as BAR_WORDS } from './toolbar.js';
+import { ITEMS, spoken, toolbar, WORDS as BAR_WORDS } from './toolbar.js';
 import { Request } from './wire.js';
 
 const title = (level) => ({ can: ['set-heading', { level }], run: (view) => view.run('set-heading', { level }) });
@@ -31,7 +31,8 @@ export const ENTRIES = {
     'title-2': title(2),
     'title-3': title(3),
     copy: { needs: 'picked', run: (view) => view.toClipboard() },
-    cut: { needs: 'picked', run: (view) => view.toClipboard().then(() => view.run('delete-backward')) },
+    // What is picked may have gone while the clipboard was written: then nothing is erased.
+    cut: { needs: 'picked', run: (view) => view.toClipboard().then(() => view.picked() && view.run('delete-backward')) },
     paste: { run: (view) => view.fromClipboard() },
     'add-row': does('add-row'),
     'add-column': does('add-column'),
@@ -116,8 +117,7 @@ function styled(root) {
 
 export function menus(view, options = {}) {
     const page = view.host.ownerDocument;
-    const said = view.host.closest('[lang]')?.lang ?? '';
-    const lang = options.lang ?? (said.toLowerCase().startsWith('en') ? 'en' : 'ar');
+    const lang = spoken(view.host, options.lang);
     const words = { ...(BAR_WORDS[lang] ?? BAR_WORDS.ar), ...(WORDS[lang] ?? WORDS.ar), ...options.words };
     const dir = options.dir ?? (lang === 'ar' ? 'rtl' : 'ltr');
     styled(view.host.getRootNode());
@@ -170,6 +170,10 @@ export function menus(view, options = {}) {
     const choose = (found) => {
         const before = list?.before;
         close();
+        // What could be done when the list opened may not be now.
+        if (!found.can()) {
+            return;
+        }
         busy = true;
         before?.();
         busy = false;
@@ -273,7 +277,8 @@ export function menus(view, options = {}) {
         }
         return false;
     };
-    listen(page, 'pointerdown', (event) => list && !list.box.contains(event.target) && close(), true);
+    // A press anywhere else closes the list — also from inside a part of the page with a root of its own.
+    listen(page, 'pointerdown', (event) => list && !event.composedPath().includes(list.box) && close(), true);
 
     // --- A `/` where a block starts: the list of things to put in, narrowed by what follows. ---
     const slash = options.slash === false ? null : (options.slash ?? SLASH).map(entry);
@@ -300,9 +305,10 @@ export function menus(view, options = {}) {
             return;
         }
         const found = asked[1] ? narrowed(asked[1]) : slash;
-        // What was typed to ask goes before the thing asked for comes.
+        // What was typed to ask goes before the thing asked for comes: a sign at a time, whatever
+        // a sign is made of.
         const erase = () => {
-            for (let n = before.length; n > 0; n -= 1) {
+            for (let n = [...before].length; n > 0 && view.before() !== ''; n -= 1) {
                 view.run('delete-backward');
             }
         };
@@ -328,13 +334,27 @@ export function menus(view, options = {}) {
         listen(view.pages, 'contextmenu', (event) => {
             event.preventDefault();
             const at = view.place(event);
-            // Pressed outside what is picked, it puts the caret there first.
-            if (!view.picked()) {
+            // Pressed outside what is picked, it puts the caret there first: what the list does is
+            // done where the press was.
+            const ends = view.picked();
+            const within = () => {
+                const [a, b] = ends;
+                const first = a.page < b.page || (a.page === b.page && a.y <= b.y) ? a : b;
+                const last = first === a ? b : a;
+                const from = [first.page, first.y];
+                const to = [last.page, last.y + last.height];
+                const after = at.page > from[0] || (at.page === from[0] && at.y >= from[1]);
+                const before = at.page < to[0] || (at.page === to[0] && at.y <= to[1]);
+                return after && before;
+            };
+            if (!ends || !within()) {
                 view.send(new Request().click(at.page, at.x, at.y, false));
             }
             const spot = view.spot(at);
             open(context, { left: spot.left, top: spot.top }, { hides: true });
             slashed = false;
+            // The keys stay the pages': the arrows walk the list, a letter is written.
+            view.focus();
         });
     }
 
@@ -383,7 +403,12 @@ export function menus(view, options = {}) {
             }
         });
     }
-    const stop = view.onChange(() => {
+    const stop = view.onChange((change) => {
+        // A list opened by the mouse is about what was there when it opened: anything that changes
+        // meanwhile — a key, another's writing — closes it. Pages made in the background change nothing.
+        if (list && !slashed && !busy && (change.docChanged || change.selectionChanged)) {
+            close();
+        }
         typed();
         float();
     });

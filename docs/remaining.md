@@ -107,8 +107,8 @@ a reader who had not written it. What it found and the groups above did not say,
 - **Smaller editors** are built (ADR 0054: `profile: 'text' | 'plain'`, or `without`): the
   server does not yet refuse what such an editor's user sends another way.
 - **For the application's code**: no
-  place of an offset asked from outside; the whole text with a separator of choice; several
-  commands as one step to undo; no way back to the old JSON.
+  place of an offset asked from outside; the whole text with a separator of choice; no way
+  back to the old JSON. (Several commands are one step to undo: `view.together`.)
 - **Notes of the old review**: cannot be put back where they were (no search for their words).
 - **Not carried at all**: the old stored versions, the old Yjs state.
 

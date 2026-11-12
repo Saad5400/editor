@@ -67,6 +67,16 @@ function styleOnce(doc) {
     }
 }
 
+/** A name nobody has: a field put in without one is given it. */
+function fresh() {
+    if (globalThis.crypto?.randomUUID) {
+        return globalThis.crypto.randomUUID();
+    }
+    // On a page not served safely the browser gives no such name; one is made of what it does give.
+    const part = () => Math.floor((1 + Math.random()) * 0x10000).toString(16).slice(1);
+    return `${part()}${part()}-${part()}-4${part().slice(1)}-a${part().slice(1)}-${part()}${part()}${part()}`;
+}
+
 /**
  * The kind of thing an application lets its user drag onto the pages: on `dragstart` it says
  * `event.dataTransfer.setData(DRAGGED, JSON.stringify({ name, args, float }))` — a command, what it
@@ -100,6 +110,8 @@ export class EditorView {
         this.placeholder = options.placeholder ?? '';
         // Words shown in the empty paragraph the caret stands in: what can be done there.
         this.hint = options.hint ?? '';
+        // The commands a thing dragged onto the pages may run: those that put something in.
+        this.droppable = options.droppable ?? ['insert-field', 'insert-image', 'insert-clause', 'insert-table', 'insert-rule'];
         // The plugins kept quiet in this editor, by name: what is pasted is made fit for it.
         this.without = options.without ?? [];
         // A picture's file dropped on a page floats where it fell, where otherwise it stands in the line there.
@@ -293,8 +305,11 @@ export class EditorView {
                 try {
                     // With the shift key held, a thing that would stand in the line floats, and the other way round.
                     const asked = JSON.parse(carried);
-                    this.putAt(page, x, y, { ...asked, float: Boolean(asked.float) !== event.shiftKey });
-                    this.focus();
+                    // Only what puts something in: a drag from elsewhere runs no other command.
+                    if (this.droppable.includes(asked.name)) {
+                        this.putAt(page, x, y, { name: asked.name, args: asked.args ?? {}, float: Boolean(asked.float) !== event.shiftKey });
+                        this.focus();
+                    }
                 } catch {
                     // What is no command of ours is not for these pages.
                 }
@@ -1181,6 +1196,19 @@ export class EditorView {
     }
 
     /**
+     * Do several things as one step to take back: everything `work` runs — commands, whatever it
+     * calls of this view — is undone by one press, and done again by one. Answers what `work` did.
+     */
+    together(work) {
+        const mark = this.engine.steps();
+        try {
+            return work();
+        } finally {
+            this.engine.join_since(mark);
+        }
+    }
+
+    /**
      * Put something in at a place of a page: the caret goes there and the command `name` is run with
      * `args`. A field (`insert-field`) is given a name of its own where it has none, and with
      * `float` it floats with its corner at the place, where otherwise it stands in the line. What a
@@ -1189,24 +1217,27 @@ export class EditorView {
     putAt(page, x, y, { name, args = {}, float = false }) {
         this.send(new Request().click(page, x, y, false));
         const field = name === 'insert-field';
-        const given = field && !args.id ? { ...args, id: crypto.randomUUID() } : args;
+        const given = field && !args.id ? { ...args, id: fresh() } : args;
         if (!field || !float) {
             return this.run(name, given);
         }
-        // It is put in at the corner of its block, seen there, and taken the rest of the way.
-        const done = this.run(name, { ...given, x: 0, y: 0 });
-        const where = () => (this.ask('fields') ?? []).find((other) => other.id === given.id);
-        const first = where();
-        if (first && first.page === page) {
-            const [across, down] = [Math.round(x - first.x), Math.round(y - first.y)];
-            this.run('set-field', { id: given.id, x: across, y: down });
-            // In a block that reads from the right, further across is further left.
-            const then = where();
-            if (then && (then.x - first.x) * across < 0) {
-                this.run('set-field', { id: given.id, x: -across, y: down });
+        // It is put in at the corner of its block, seen there, and taken the rest of the way: one
+        // step to take back.
+        return this.together(() => {
+            const done = this.run(name, { ...given, x: 0, y: 0 });
+            const where = () => (this.ask('fields') ?? []).find((other) => other.id === given.id);
+            const first = where();
+            if (first && first.page === page) {
+                const [across, down] = [Math.round(x - first.x), Math.round(y - first.y)];
+                this.run('set-field', { id: given.id, x: across, y: down });
+                // In a block that reads from the right, further across is further left.
+                const then = where();
+                if (then && (then.x - first.x) * across < 0) {
+                    this.run('set-field', { id: given.id, x: -across, y: down });
+                }
             }
-        }
-        return done;
+            return done;
+        });
     }
 
     /** The whole document as HTML — its looks, titles, lists, tables — as it reads now. */
@@ -1467,10 +1498,12 @@ export class EditorView {
         if (edge?.row) {
             if (moved) {
                 // The caret goes into the cell, whose row is from now on no shorter than this.
-                const { cell } = edge;
-                // A row is as tall as from its cells' tops to the tops of the row under it.
-                // What was known of the cells may have been dropped since the line was taken hold of.
+                // What was known of the cells may have been dropped since the line was taken hold of,
+                // and the cell may stand elsewhere now: it is found again by its table, row and column.
                 this.cells ??= this.ask('cells') ?? [];
+                const same = (other) => other.table === edge.cell.table && other.row === edge.cell.row && other.col === edge.cell.col;
+                const cell = this.cells.find(same) ?? edge.cell;
+                // A row is as tall as from its cells' tops to the tops of the row under it.
                 const below = this.cells.find((other) => other.table === cell.table && other.row === cell.row + 1 && other.page === cell.page);
                 const tall = below ? below.y - cell.y : cell.height;
                 const height = Math.round(Math.max(10 * AU, tall + box.down));
@@ -1583,6 +1616,9 @@ export class EditorView {
         this.grip.style.top = `${this.top(block.page) + block.y * k}px`;
         this.pages.append(this.grip);
         // Where the application has something to offer for a block, a sign beside the grip asks for it.
+        if (!this.onPlus) {
+            this.plus?.remove();
+        }
         if (this.onPlus) {
             if (!this.plus) {
                 this.plus = this.host.ownerDocument.createElement('button');
@@ -1595,7 +1631,7 @@ export class EditorView {
                 });
                 this.plus.addEventListener('click', (event) => {
                     event.stopPropagation();
-                    this.onPlus(this.gripped);
+                    this.onPlus?.(this.gripped);
                 });
             }
             this.plus.style.left = `${block.x * k + (fromRight ? 22 : -38)}px`;
@@ -2069,12 +2105,22 @@ export class EditorView {
             [width, height] = [WIDEST, (height * WIDEST) / width];
         }
         const size = { width: Math.max(1, Math.round(width)) * AU, height: Math.max(1, Math.round(height)) * AU };
-        const was = this.ask('images') ?? [];
-        this.send(new Request().run('insert-image', { src, ...size }), true);
-        if (floats) {
-            // The one that is new among the pictures is taken from its line to the place.
+        if (!floats) {
+            this.send(new Request().run('insert-image', { src, ...size }), true);
+            return true;
+        }
+        // Put in, then taken from its line to the place: one step to take back.
+        this.together(() => {
+            const was = this.ask('images') ?? [];
+            this.send(new Request().run('insert-image', { src, ...size }), true);
+            // The pictures are told as the text reads: the new one is where the two tellings first
+            // differ in what they show, or at the end where they do not.
             const now = this.ask('images') ?? [];
-            const index = now.findIndex((image, at) => image.src !== was[at]?.src || image.x !== was[at]?.x || image.y !== was[at]?.y);
+            const differs = now.findIndex((image, at) => image.src !== was[at]?.src);
+            const index = differs >= 0 ? differs : now.length - 1;
+            if (index < 0 || now.length !== was.length + 1) {
+                return;
+            }
             // It floats at its block's corner first, is seen there, and is taken the rest of the way.
             this.run('set-image-place', { index, x: 0, y: 0 });
             const first = (this.ask('images') ?? [])[index];
@@ -2087,7 +2133,7 @@ export class EditorView {
                     this.run('set-image-place', { index, x: -across, y: down });
                 }
             }
-        }
+        });
         return true;
     }
 

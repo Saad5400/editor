@@ -172,6 +172,18 @@ impl Editor {
         Ok(Some(tx.finish()))
     }
 
+    /// How many steps there are to take back; see `Session::steps`.
+    pub fn steps(&self) -> usize {
+        self.session.steps()
+    }
+
+    /// Make one step of the steps done since a mark; see `Session::join_since`. What is typed next
+    /// starts a step of its own.
+    pub fn join_since(&mut self, mark: usize) {
+        self.session.join_since(mark);
+        self.step = None;
+    }
+
     /// Keep plugins quiet from now on, by their names: their commands are unknown here and they
     /// change nothing as others' commands run — nothing typed makes a table where tables are quiet.
     /// What the document holds of theirs is shown as ever.

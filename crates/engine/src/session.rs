@@ -120,6 +120,21 @@ impl Session {
         !self.redo.is_empty()
     }
 
+    /// How many steps there are to take back: a mark to make one step of what is done after it.
+    pub fn steps(&self) -> usize {
+        self.undo.len()
+    }
+
+    /// Make one step of the steps done since a mark (`steps`): what an application does in several
+    /// commands — put a thing in, then move it where it belongs — is taken back together. Nothing
+    /// where no more than one was done since, or a step before the mark was taken back meanwhile.
+    pub fn join_since(&mut self, mark: usize) {
+        if self.undo.len() > mark.saturating_add(1) {
+            let together: Vec<Entry> = self.undo.drain(mark..).flatten().collect();
+            self.undo.push(together);
+        }
+    }
+
     /// Apply a user edit: one undo step. Clears the redo history.
     pub fn edit(&mut self, ops: Vec<Op>) -> Result<Txn, (Fail, usize)> {
         let entries = record(self.replica.view(), &ops)?;

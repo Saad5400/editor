@@ -174,6 +174,21 @@ def bar_checks(browser, url):
     some.wait_for_function("window.heard.includes('ready')")
     few = some.evaluate("[...document.querySelectorAll('ed-editor .ed-bar > *')].map((item) => item.dataset.item ?? '|')")
     check('the element takes the names of the items its bar should hold', few == ['bold', 'italic', '|', 'undo'], few)
+    # A language said with its country is the language: Arabic from the right, English from the left.
+    spoken = some.evaluate(f"""(async () => {{
+        const {{ toolbar }} = await import('./toolbar.js');
+        const home = document.createElement('div');
+        document.body.append(home);
+        const told = ['ar-SA', 'en-US', 'fr'].map((lang) => {{
+            const bar = toolbar({element}.view, home, {{ items: ['bold'], lang }});
+            const found = [bar.element.dir, bar.element.querySelector('[data-item=bold]').title];
+            bar.destroy();
+            return found;
+        }});
+        home.remove();
+        return told;
+    }})()""")
+    check('a language said with its country is that language, and one the bar has no words in is Arabic', spoken == [['rtl', 'خط عريض'], ['ltr', 'Bold'], ['rtl', 'خط عريض']], spoken)
     # Signs typed around words give them a look, and a key strikes text through.
     some.evaluate(f"{element}.view.focus()")
     some.keyboard.type('**bo** ')
@@ -265,6 +280,16 @@ def menu_checks(browser, url):
     page.click('.ed-list [data-entry=bullets]')
     listed = page.evaluate(f"{view}.look().attrs.list ?? null")
     check('a sign beside the block under the mouse offers the list for that block', len(offered) == 10 and listed == 'bullet' and not faults, (offered, listed, faults))
+    # The other button pressed away from what is picked puts the caret where it was pressed, so
+    # that what is chosen is done there; a key pressed while the list is open closes it.
+    page.keyboard.press('Control+Home')
+    page.keyboard.press('Shift+End')
+    page.mouse.click(cell[0], cell[1], button='right')
+    elsewhere = page.evaluate(f"[{view}.picked() === null, document.querySelectorAll('.ed-list').length, {view}.ask('cells').some((one) => one.row === 0 && one.col === 0)]")
+    page.keyboard.type('k')
+    shut_by_key = page.evaluate("document.querySelectorAll('.ed-list').length")
+    page.keyboard.press('Backspace')
+    check('the other button pressed away from what is picked moves the caret there, and a key closes its list', elsewhere == [True, 1, True] and shut_by_key == 0, (elsewhere, shut_by_key))
     # In a document shown to be read only there is no list and no bar; taken away, the menus leave nothing.
     page.evaluate(f"{view}.setEditable(false)")
     page.mouse.click(box[0] + 20, box[1], button='right')
@@ -273,7 +298,9 @@ def menu_checks(browser, url):
     page.keyboard.press('Control+End')
     page.keyboard.press('Enter')
     page.keyboard.type('/')
-    after = page.evaluate("[document.querySelectorAll('.ed-list, .ed-float').length]")
+    page.mouse.move(box[0] + 30, box[1])
+    page.mouse.move(box[0] + 44, box[1])
+    after = page.evaluate("[document.querySelectorAll('.ed-list, .ed-float, .ed-plus').length]")
     check('read only, the mouse is offered nothing to change; taken away, the menus leave nothing behind', read == [] and after == [0] and not faults, (read, after, faults))
 
 
@@ -393,6 +420,38 @@ def put_checks(browser, url):
           offered == [True, True, True, True, False, False] and brought_in['done'] and brought_in['texts'] == ['# x', 'Title', 'item', 'c1', 'c2', 'said']
           and brought_in['kinds'] == ['paragraph'] and brought_in['cells'] == 0 and '<b>c2</b>' in brought_in['html'] and '<ul' not in brought_in['html'] and '<blockquote' not in brought_in['html'], (offered, brought_in))
     less.close()
+    # What is dragged runs only what puts something in; a thing that floats where it fell is taken
+    # back by one step; several commands are made one step by the application.
+    guarded = page.evaluate(f"""async () => {{
+        const {{ DRAGGED }} = await import('./editor.js');
+        const view = {view};
+        const pages = view.pages.getBoundingClientRect();
+        const block = view.ask('blocks')[1];
+        const spot = view.spot({{ page: block.page, x: block.x + 640, y: block.y + 320 }});
+        const drop = (asked) => {{
+            const carried = new DataTransfer();
+            carried.setData(DRAGGED, JSON.stringify(asked));
+            view.pages.dispatchEvent(new DragEvent('drop', {{ clientX: pages.left + spot.left, clientY: pages.top + spot.top, bubbles: true, cancelable: true, dataTransfer: carried }}));
+        }};
+        const before = view.ask('blocks').length;
+        drop({{ name: 'remove-block', args: {{}} }});
+        drop({{ name: 'split-block', args: {{}} }});
+        const kept = view.ask('blocks').length === before;
+        const fields = () => (view.ask('fields') ?? []).length;
+        const had = fields();
+        drop({{ name: 'insert-field', args: {{ name: 'once', type: 'text', width: 3200, height: 960 }}, float: true }});
+        const made = fields() - had;
+        view.undo();
+        const undone = fields() - had;
+        const texts = () => view.ask('blocks').map((one) => one.text).join('|');
+        const was = texts();
+        view.together(() => {{ view.run('split-block'); view.run('insert-text', {{ text: 'joined' }}); view.run('split-block'); }});
+        const grown = view.ask('blocks').length;
+        view.undo();
+        return {{ kept, made, undone, grown: grown - before, back: texts() === was }};
+    }}""")
+    check('a thing dragged runs only what puts something in, floats in one step, and several commands are one step where the application says',
+          guarded == {'kept': True, 'made': 1, 'undone': 0, 'grown': 2, 'back': True}, guarded)
     # A picture's file dropped on a page floats where it fell, where the application wants that.
     fallen = page.evaluate(f"""async (written) => {{
         const view = {view};

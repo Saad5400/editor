@@ -96,9 +96,9 @@ export const ITEMS = {
         run: (view, value) => view.run('set-highlight', value === null ? {} : { value }),
     },
     link: { draw: 'link', on: (look) => typeof look.props.link === 'string', run: (view) => view.editLink() },
-    'align-start': { draw: 'align-start', on: attr('align', 'start'), ...command('set-align', { value: 'start' }) },
+    'align-start': { draw: 'align-start', flips: true, on: attr('align', 'start'), ...command('set-align', { value: 'start' }) },
     'align-center': { draw: 'align-center', on: attr('align', 'center'), ...command('set-align', { value: 'center' }) },
-    'align-end': { draw: 'align-end', on: attr('align', 'end'), ...command('set-align', { value: 'end' }) },
+    'align-end': { draw: 'align-end', flips: true, on: attr('align', 'end'), ...command('set-align', { value: 'end' }) },
     'align-justify': { draw: 'align-justify', on: attr('align', 'justify'), ...command('set-align', { value: 'justify' }) },
     rtl: { draw: 'rtl', on: attr('dir', 'rtl'), ...command('set-direction', { value: 'rtl' }) },
     ltr: { draw: 'ltr', on: attr('dir', 'ltr'), ...command('set-direction', { value: 'ltr' }) },
@@ -234,15 +234,18 @@ function styled(root) {
     }
 }
 
-/** The language the page around an element speaks, of the two the bar has words in. */
-function spoken(host) {
-    const said = host.closest('[lang]')?.lang ?? '';
-    return said.toLowerCase().startsWith('en') ? 'en' : 'ar';
+/**
+ * The language a bar speaks, of the two it has words in: what is said (`ar-SA` is Arabic, `en-US`
+ * English), or what the page around an element speaks; Arabic where neither says.
+ */
+export function spoken(host, said = null) {
+    const named = (said ?? host.closest('[lang]')?.lang ?? '').toLowerCase();
+    return named.startsWith('en') ? 'en' : 'ar';
 }
 
 export function toolbar(view, host, options = {}) {
     const page = host.ownerDocument;
-    const lang = options.lang ?? spoken(host);
+    const lang = spoken(host, options.lang);
     const words = { ...(WORDS[lang] ?? WORDS.ar), ...options.words };
     const say = (name) => words[name] ?? name;
     styled(host.getRootNode());

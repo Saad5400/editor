@@ -1987,6 +1987,38 @@ fn a_step_that_may_not_be_undone_now_waits_until_it_may() {
 }
 
 #[test]
+fn several_commands_are_made_one_step_to_take_back() {
+    let mut session = open(7);
+    let undo = |session: &mut Session| send(session, Request::default().word(4));
+    send(&mut session, Request::default().typed("first"));
+    // Three commands, each a step of its own, joined: one press takes all three back and no more.
+    let mark = session.steps();
+    send(&mut session, Request::default().run(editing::SPLIT_BLOCK, &[]));
+    send(&mut session, Request::default().run(heading::SET_HEADING, &[("level", Arg::Int(2))]));
+    send(&mut session, Request::default().typed("title"));
+    assert_eq!(session.steps(), mark + 3);
+    session.join_since(mark);
+    assert_eq!(session.steps(), mark + 1);
+    undo(&mut session);
+    assert_eq!(texts(&session), ["first"]);
+    // Done again together, and what is typed after joining is a step of its own.
+    send(&mut session, Request::default().word(5));
+    assert_eq!(texts(&session), ["first", "title"]);
+    send(&mut session, Request::default().typed("!"));
+    undo(&mut session);
+    assert_eq!(texts(&session), ["first", "title"]);
+    // A mark with one step or none after it joins nothing; one past the end neither.
+    let now = session.steps();
+    session.join_since(now);
+    session.join_since(now.saturating_sub(1));
+    session.join_since(now + 5);
+    assert_eq!(session.steps(), now);
+    undo(&mut session);
+    undo(&mut session);
+    assert_eq!(texts(&session), [""]);
+}
+
+#[test]
 fn a_step_that_is_refused_does_not_stand_in_the_way_of_one_before_it_that_is_not() {
     use ed_product_clm::comment;
     let may = ed_product_clm::seated("owner");

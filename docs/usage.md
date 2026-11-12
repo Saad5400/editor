@@ -211,7 +211,10 @@ chip.addEventListener('dragstart', (event) => {
 While it is drawn over the pages the caret shows where it would go. Dropped, the command is run
 there: a field stands in the line, or with `float` floats with its corner where it fell — the
 shift key turns the one into the other — and is given a name of its own where `args` has no
-`id`. `view.putAt(page, x, y, { name, args, float })` does the same by hand.
+`id`. `view.putAt(page, x, y, { name, args, float })` does the same by hand. Only commands that
+put something in are run from a drag (`insert-field`, `insert-image`, `insert-clause`,
+`insert-table`, `insert-rule`; `mount(host, { droppable: [...] })` names others): a thing dragged
+from another page runs nothing else.
 
 ## Columns
 
@@ -246,11 +249,18 @@ is still shown whole. Plugin names: `table`, `image`, `field`, `clause`, `rule`,
   up (the element's `focused` event). `onChange` says with `selectionChanged` that the caret
   or what is picked moved.
 
+## Several commands as one step
+
+`view.together(() => { view.run('insert-table', { rows: 2, cols: 2 }); view.run('set-table-header', { rows: 1 }); })`
+makes one step of everything the function runs: one press of undo takes all of it back.
+
 ## The whole document as words or HTML
 
 `view.text()` gives the document as words alone — a block a line, an item after its number, a
 field as the words it shows, a table's row a line with tabs between its cells — and `view.html()`
-as HTML with its looks, titles, lists and tables. The server gives the same of a stored document:
+as HTML with its looks, titles, lists and tables — for a reader: without what makes a field a
+field again where it is pasted (its name for the application, who fills it), which only what is
+copied carries. The server gives the same of a stored document:
 `/v1/docs/<doc>/text` and `/html` (`docs/hosting.md`).
 
 ## Working with others

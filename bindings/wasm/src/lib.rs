@@ -461,6 +461,17 @@ impl Session {
         self.view.edit(|editor| editor.set_policy(may));
     }
 
+    /// How many steps there are to take back: a mark for `join_since`.
+    pub fn steps(&self) -> u32 {
+        u32::try_from(self.view.editor().steps()).unwrap_or(u32::MAX)
+    }
+
+    /// Make one step of what was done since a mark: several commands taken back together.
+    pub fn join_since(&mut self, mark: u32) {
+        let mark = usize::try_from(mark).unwrap_or(usize::MAX);
+        self.view.edit(|editor| editor.join_since(mark));
+    }
+
     /// Keep plugins quiet from now on, their names with spaces between: an editor that offers less
     /// than the document can hold. Their commands are unknown here and nothing typed or pasted
     /// makes what they make; what the document holds of theirs is shown as ever.
@@ -1188,6 +1199,14 @@ macro_rules! export {
             /// The user holds another seat from now on: what the server said.
             pub fn reseat(&mut self, seat: &str) {
                 self.0.seat_as($seated(seat));
+            }
+
+            pub fn steps(&self) -> u32 {
+                self.0.steps()
+            }
+
+            pub fn join_since(&mut self, mark: u32) {
+                self.0.join_since(mark);
             }
 
             /// Keep plugins quiet, their names with spaces between.
