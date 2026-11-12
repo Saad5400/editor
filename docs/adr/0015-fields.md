@@ -77,7 +77,7 @@ Status: accepted, 2026-11-12. Source: `editor-study/study/07-current-editor-inve
 
 ## Not built yet
 
-A field that floats moved by the mouse and picked by a click on its box, fields on the cover, a
+A field that floats moved by the mouse (a click on a field's box is told to the application: `onField` in the shell), fields on the cover, a
 field's own way of showing its kind (a date turned from one calendar to another, the choices of
 `single` and `multi`), who may fill which field when signing, values shown from the application's own records
 without writing them into the document, where each field stands on its page told to the application,

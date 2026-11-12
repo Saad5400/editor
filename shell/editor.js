@@ -127,6 +127,24 @@ export class EditorView {
         return () => this.listeners.delete(listener);
     }
 
+    /**
+     * What happens when the user clicks a field's box: replace it to let them fill it. It is handed
+     * the field as `ask('fields')` tells it — its `id`, `type`, `party`, `value`, and where it stands.
+     */
+    onField() {}
+
+    /** The field whose box holds a place of a page, if one does: places in 1/64 point. */
+    fieldAt(page, x, y) {
+        const inside = (field) =>
+            field.page === page &&
+            x >= field.x &&
+            x <= field.x + field.width &&
+            y >= field.y &&
+            y <= field.y + field.height;
+        // The last drawn lies on top: a field that floats over one in the line is the one clicked.
+        return (this.ask('fields') ?? []).filter(inside).pop() ?? null;
+    }
+
     /** What happens when the user follows a link; replace it to do something else. */
     onLink(address) {
         window.open(address, '_blank', 'noopener');
@@ -613,6 +631,12 @@ export class EditorView {
         this.dragging = true;
         this.pages.setPointerCapture(event.pointerId);
         this.send(new Request().click(page, x, y, event.shiftKey));
+        // A click on a field's box tells the application which field: to fill it, to sign in it.
+        const field = this.fieldAt(page, x, y);
+        if (field) {
+            this.dragging = false;
+            this.onField(field);
+        }
         // A click with the command key on text that leads somewhere goes there.
         const address = (MAC ? event.metaKey : event.ctrlKey) ? this.look().props.link : null;
         if (address && /^(https?:\/\/|mailto:)/i.test(address)) {

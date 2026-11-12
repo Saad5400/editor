@@ -359,6 +359,20 @@ def main():
         check('and where each stands on its page', stands == [last, 150 * 64, 30 * 64] and told[1].get('width') == 100 * 64 and told[0]['y'] > 0, told)
         waited = page.evaluate("[window.editor.ask('fields', { waiting: true }).map((field) => field.id), window.editor.ask('weather')]")
         check('and which of them the document waits for', waited == [['float'], None], waited)
+        # A click on a field's box tells the application which field it is; a click beside it does not.
+        page.evaluate("() => { window.clicked = []; window.editor.onField = (field) => window.clicked.push(field.id); }")
+        spots = page.evaluate("""() => window.editor.ask('fields').map((field) => {
+            const k = window.editor.scale / 64;
+            const box = document.querySelector(`.ed-page[data-page="${field.page}"]`).getBoundingClientRect();
+            return [box.left + (field.x + field.width / 2) * k, box.top + (field.y + field.height / 2) * k, box.left + (field.x + field.width) * k + 40, box.top + (field.y + field.height) * k + 40];
+        })""")
+        page.mouse.click(spots[0][0], spots[0][1])
+        page.mouse.click(spots[1][0], spots[1][1])
+        hit = page.evaluate('window.clicked')
+        page.mouse.click(spots[1][2], spots[1][3])
+        check('a click on a field tells the application which', hit == ['party', 'float'] and page.evaluate('window.clicked') == hit, (hit, page.evaluate('window.clicked')))
+        page.evaluate("() => { window.editor.onField = () => {}; }")
+        page.keyboard.press('Control+End')
         page.evaluate("window.editor.run('remove-field', { id: 'float' })")
         if SHOTS:
             page.screenshot(path=f'{SHOTS}/field.png')
