@@ -270,13 +270,6 @@ fn stand(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let Some((node, at)) = found.get(index).and_then(|picture| picture.at) else {
         return Err(bad("index"));
     };
-    // What the picture's own character says now.
-    let ids = tx.doc().ids_between(node, at, at.saturating_add(1)).unwrap_or_default();
-    let now = ids.iter().flat_map(|range| tx.doc().char_props(range)).map(|(_, props)| props).next();
-    let now = now.unwrap_or_default();
-    if now.get(key(X)) == x.as_ref() && now.get(key(Y)) == y.as_ref() {
-        return Ok(Applied::NotApplicable);
-    }
     tx.set_props(node, at, at.saturating_add(1), vec![(key(X), x), (key(Y), y)])?;
     Ok(Applied::Yes)
 }

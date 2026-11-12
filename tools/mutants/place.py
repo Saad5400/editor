@@ -5,7 +5,6 @@ MUTANTS = [
  ('the first picture is always the one meant', I, "let Some((node, at)) = found.get(index).and_then(|picture| picture.at) else {", "let Some((node, at)) = found.first().and_then(|picture| picture.at) else {"),
  ('a place may be one length', I, "    if x.is_some() != y.is_some() {\n        return Err(bad(\"y\"));\n    }\n", ''),
  ('a place as far as one likes', I, "Some(AttrValue::Int(units)) if (-FAR..=FAR).contains(units) => Ok(Some(AttrValue::Int(*units))),\n        Some(_) => Err(bad(name)),\n    };\n    let (x, y)", "Some(AttrValue::Int(units)) => Ok(Some(AttrValue::Int(*units))),\n        Some(_) => Err(bad(name)),\n    };\n    let (x, y)"),
- ('the place it stands at already is set again', I, "    if now.get(key(X)) == x.as_ref() && now.get(key(Y)) == y.as_ref() {\n        return Ok(Applied::NotApplicable);\n    }\n", ''),
  ('only how far across is set', I, "vec![(key(X), x), (key(Y), y)])?;", "vec![(key(X), x)])?;"),
  ('how far down is told as how far across', I, 'said = said.with("across", AttrValue::Int(*across)).with("down", AttrValue::Int(*down));', 'said = said.with("across", AttrValue::Int(*down)).with("down", AttrValue::Int(*across));'),
  ('how far it stands is not told', I, '                    said = said.with("across", AttrValue::Int(*across)).with("down", AttrValue::Int(*down));\n', ''),
