@@ -149,6 +149,8 @@ pub enum Stand {
 pub struct Grid {
     /// How wide each column is.
     pub columns: Vec<Au>,
+    /// How wide each column says it is; one that says nothing shares the room that is left.
+    pub asked: Vec<Option<Au>>,
     pub rows: Vec<GridRow>,
     pub lines: GridLines,
     /// Its first column is at the right.

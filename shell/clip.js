@@ -306,7 +306,17 @@ class Reader {
             }
             rows.push(cells);
         }
-        this.blocks.push(...squared(rows));
+        // How wide the columns say they are, in the editor's units: a point is sixty-four.
+        const widths = [];
+        for (const col of element.querySelectorAll(':scope > colgroup > col, :scope > col')) {
+            const said = /^([\d.]+)(pt|px)?$/.exec((col.style.width || col.getAttribute('width') || '').trim());
+            const points = said ? parseFloat(said[1]) * (said[2] === 'pt' ? 1 : 0.75) : 0;
+            const units = points > 0 ? Math.min(Math.max(Math.round(points * 64), 10 * 64), 2000 * 64) : null;
+            for (let span = Math.min(Math.max(col.span || 1, 1), MOST.cols); span > 0 && widths.length < MOST.cols; span -= 1) {
+                widths.push(units);
+            }
+        }
+        this.blocks.push(...squared(rows).map((table) => ({ ...table, widths })));
     }
 }
 
@@ -338,6 +348,11 @@ export function said(blocks, under, args) {
             args[`${here}kind`] = 'table';
             args[`${here}rows`] = block.rows.length;
             args[`${here}cols`] = block.rows[0].length;
+            (block.widths ?? []).slice(0, block.rows[0].length).forEach((width, col) => {
+                if (width) {
+                    args[`${here}width.${col}`] = width;
+                }
+            });
             block.rows.forEach((cells, row) =>
                 cells.forEach((cell, col) => {
                     said(cell.blocks, `${here}${row}.${col}.`, args);

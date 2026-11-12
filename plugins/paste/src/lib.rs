@@ -28,7 +28,9 @@ pub const ID: &str = "paste";
 /// from that address, `0.0.width` by `0.0.height` in 1/64 point, with `0.0.alt` for what it shows
 /// in words. A table says `0.rows` and `0.cols`, and each cell its own blocks
 /// the same way under `0.<row>.<col>.`; a cell that lies over more than its own place says
-/// `0.<row>.<col>.cols` and `.rows`, and the places it lies over hold nothing.
+/// `0.<row>.<col>.cols` and `.rows`, and the places it lies over hold nothing; a column that says
+/// how wide it is says `0.width.<col>` in 1/64 point. A block of text that says `0.block` was
+/// carried as what its plugin wrote of it — a block of a clause — and is made that again.
 ///
 /// The first block of text goes into the caret's block, and gives it its kind if that block was
 /// empty; every block after it is a block of its own, and what stood after the caret ends the
@@ -86,8 +88,8 @@ struct Cell {
 
 enum Block {
     Words(Words),
-    /// Rows of cells.
-    Table(Vec<Vec<Cell>>),
+    /// Rows of cells, and how wide each column says it is.
+    Table(Vec<Vec<Cell>>, Vec<Option<i64>>),
 }
 
 fn bad(name: &str) -> CommandError {
@@ -199,7 +201,13 @@ fn blocks(args: &Args, under: &str, depth: usize) -> Result<Vec<Block>, CommandE
                 }
                 all.push(cells);
             }
-            found.push(Block::Table(all));
+            // How wide its columns say they are, where they say.
+            let mut widths = Vec::new();
+            for col in 0..cols {
+                let said = number(args, &format!("{under}width.{col}"), table::WIDTHS, Some(0))?;
+                widths.push(Some(said).filter(|said| *said > 0));
+            }
+            found.push(Block::Table(all, widths));
             continue;
         }
         let level = match kind.as_deref() {
@@ -266,6 +274,27 @@ fn dress(tx: &mut Tx<'_>, node: NodeId, words: &Words) -> Result<(), CommandErro
     Ok(())
 }
 
+/// Make the columns of a table just made as wide as they say: each said in the first of the
+/// column's places that is a cell's own. `cells` are the table's places row by row, `shown` the
+/// blocks of text that are seen, `across` how many columns the table has.
+fn widen(
+    tx: &mut Tx<'_>,
+    cells: &[NodeId],
+    shown: &[NodeId],
+    across: usize,
+    widths: &[Option<i64>],
+) -> Result<(), CommandError> {
+    for (col, said) in widths.iter().enumerate() {
+        let mut places = cells.iter().skip(col).step_by(across.max(1));
+        let (Some(said), Some(cell)) = (said, places.find(|cell| shown.contains(cell))) else {
+            continue;
+        };
+        tx.place_caret(*cell, 0)?;
+        tx.run(table::SET_COLUMN_WIDTH, &Args::new().with("width", AttrValue::Int(*said)))?;
+    }
+    Ok(())
+}
+
 /// The blocks that took the kind of what was brought, in their order, each with what it was
 /// carried as.
 type Brought = Vec<(NodeId, Option<Args>)>;
@@ -320,7 +349,7 @@ fn put(tx: &mut Tx<'_>, all: &[Block], brought: &mut Brought) -> Result<(), Comm
                 tx.place_caret(target, at)?;
                 here = false;
             }
-            Block::Table(rows) => {
+            Block::Table(rows, widths) => {
                 // What stood after the caret goes after the table.
                 let tail =
                     if at < tx.doc().text_len(node).unwrap_or(0) { Some(tx.split(node, at)?) } else { None };
@@ -360,6 +389,7 @@ fn put(tx: &mut Tx<'_>, all: &[Block], brought: &mut Brought) -> Result<(), Comm
                     }
                 }
                 let shown = ed_api::text_nodes(tx.doc());
+                widen(tx, &cells, &shown, width, widths)?;
                 for (cell, inside) in cells.iter().zip(rows.iter().flatten()) {
                     // A place another cell lies over holds nothing, and nothing is written there.
                     if !shown.contains(cell) {
@@ -419,7 +449,7 @@ fn paste(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     }
     // A table and nothing else, brought to a table: its cells go into the cells there.
     let at = tx.spans().first().map(|(node, ..)| *node);
-    if let ([Block::Table(rows)], Some(at)) = (all.as_slice(), at)
+    if let ([Block::Table(rows, _)], Some(at)) = (all.as_slice(), at)
         && table::cell_beside(tx.doc(), at, 0, 0).is_some()
     {
         return into_cells(tx, at, rows);

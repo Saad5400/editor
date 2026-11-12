@@ -92,7 +92,7 @@ const HEIGHTS: (i64, i64) = (64, 2000 * 64);
 pub const WIDTH: &str = "cell-width";
 /// No column is narrower than this, or said to be wider than the second.
 pub const NARROWEST: Au = Au::points(10);
-const WIDTHS: (i64, i64) = (10 * 64, 2000 * 64);
+pub const WIDTHS: (i64, i64) = (10 * 64, 2000 * 64);
 
 /// The most rows and columns a new table is made with.
 pub const MOST: (i64, i64) = (100, 20);
@@ -246,16 +246,7 @@ pub(crate) fn shape(node: &Node, rows: &[LineId], cols: &[LineId]) -> Vec<Vec<Sl
 /// each at least where the table has that much room. Columns that say more than there is room for are
 /// made narrower together.
 pub(crate) fn widths(node: &Node, rows: &[LineId], cols: &[LineId], inline: Au) -> Vec<Au> {
-    let Body::Grid(grid) = node.body() else {
-        return Vec::new();
-    };
-    let said = |col: &LineId| {
-        rows.iter().find_map(|row| match grid.cell(*row, *col)?.attr(key(WIDTH))? {
-            AttrValue::Int(width) => i32::try_from((*width).clamp(WIDTHS.0, WIDTHS.1)).ok(),
-            _ => None,
-        })
-    };
-    let asked: Vec<Option<i32>> = cols.iter().map(said).collect();
+    let asked = asked(node, rows, cols);
     let free = i64::try_from(asked.iter().filter(|width| width.is_none()).count()).unwrap_or(i64::MAX);
     let fixed: i64 = asked.iter().flatten().map(|width| i64::from(*width)).sum();
     let narrowest = i64::from(NARROWEST.0);
@@ -272,6 +263,20 @@ pub(crate) fn widths(node: &Node, rows: &[LineId], cols: &[LineId], inline: Au) 
     let share = room.saturating_sub(taken).checked_div(free).unwrap_or(0);
     let au = |width: i64| Au(i32::try_from(width).unwrap_or(i32::MAX));
     asked.iter().map(|width| width.map_or(au(share), |width| au(scaled(width)))).collect()
+}
+
+/// How wide each column of a table says it is: what the first of its cells that says a width says.
+fn asked(node: &Node, rows: &[LineId], cols: &[LineId]) -> Vec<Option<i32>> {
+    let Body::Grid(grid) = node.body() else {
+        return Vec::new();
+    };
+    let said = |col: &LineId| {
+        rows.iter().find_map(|row| match grid.cell(*row, *col)?.attr(key(WIDTH))? {
+            AttrValue::Int(width) => i32::try_from((*width).clamp(WIDTHS.0, WIDTHS.1)).ok(),
+            _ => None,
+        })
+    };
+    cols.iter().map(said).collect()
 }
 
 /// The table as prose: its columns as wide as in a room of `room`, its rows, and each cell that is
@@ -324,6 +329,7 @@ fn prose(
     };
     Some(Grid {
         columns,
+        asked: asked(node, &rows, &cols).into_iter().map(|width| width.map(Au)).collect(),
         rows: found,
         lines,
         rtl: false,

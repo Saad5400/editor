@@ -596,6 +596,7 @@ fn cell(col: usize, cols: usize, rows: usize, text: &str) -> GridCell {
 fn grid(rows: Vec<GridRow>) -> Grid {
     Grid {
         columns: vec![Au::points(100), Au::points(150), Au::points(50)],
+        asked: Vec::new(),
         rows,
         lines: GridLines::All,
         rtl: false,

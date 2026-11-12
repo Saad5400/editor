@@ -1225,6 +1225,25 @@ def main():
         page.wait_for_timeout(100)
         pair = page.evaluate("window.editor.ask('clauses').filter((clause) => clause.title === 'Carried clause')")
         check('a clause copied and pasted is a clause again, with a name of its own', clause_html.count('data-ed-block="clause?') == 2 and len(pair) == 2 and pair[0]['id'] != pair[1]['id'] and all(one.get('text') == 'its body' and one.get('optional') is True and one.get('group') == 'carried' for one in pair), (clause_html, pair))
+        # A table copied keeps how wide its columns say they are, also read from another program's HTML.
+        page.keyboard.press('Control+End')
+        page.keyboard.press('Enter')
+        page.evaluate("window.editor.run('insert-table', { rows: 1, cols: 2 })")
+        page.keyboard.type('w')
+        page.evaluate("window.editor.run('set-column-width', { width: 60 * 64 })")
+        page.evaluate("window.editor.run('pick-row')")
+        wide_html = page.evaluate("""() => {
+            const data = new DataTransfer();
+            document.querySelector('.ed-input').dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, cancelable: true }));
+            return data.getData('text/html');
+        }""")
+        tables_before = max(cell['table'] for cell in page.evaluate("window.editor.ask('cells')"))
+        page.keyboard.press('Control+End')
+        page.evaluate(paste, [wide_html, 'w'])
+        page.evaluate(paste, ['<table><col width="80"><col style="width:45pt"><tr><td>m</td><td>n</td></tr></table>', 'm n'])
+        page.wait_for_timeout(100)
+        widths = page.evaluate("(after) => window.editor.ask('cells').filter((cell) => cell.table > after).map((cell) => cell['width-said'] ?? null)", tables_before)
+        check('the columns of a table pasted are as wide as they said', '<colgroup><col style="width:60pt"><col></colgroup>' in wide_html and widths == [60 * 64, None, 60 * 64, 45 * 64], (wide_html, widths))
         # A page of its own: words in grey say what to write while the document is empty; the page
         # lets its user write or only read; a toolbar asks whether a command would do anything; the
         # pages are shown as wide as the window.

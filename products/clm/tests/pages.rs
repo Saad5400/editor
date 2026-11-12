@@ -8750,6 +8750,23 @@ fn a_clause_brought_as_itself_is_a_clause_again_with_a_name_of_its_own() {
     assert_eq!(all(&world).len(), 2);
     world.settle();
     world.editor.undo().unwrap();
+    // A plain block ends the clause before it: what comes after is no part of that clause.
+    let gap = brought(&[
+        ("n", int(3)),
+        ("0.block", word(title)),
+        ("0.n", int(1)),
+        ("0.0.text", word("Title")),
+        ("1.n", int(1)),
+        ("1.0.text", word("plain")),
+        ("2.block", word(body)),
+        ("2.n", int(1)),
+        ("2.0.text", word("late")),
+    ]);
+    world.caret(5, 0);
+    world.run(paste::PASTE, &gap);
+    assert_eq!((of(&world, 5).is_some(), of(&world, 6), of(&world, 7)), (true, None, None));
+    world.settle();
+    world.editor.undo().unwrap();
     // Brought into a clause, the blocks are that clause's: there is no clause inside a clause.
     world.caret(3, 12);
     world.run(paste::PASTE, &whole(title, body));
@@ -8787,6 +8804,91 @@ fn a_clause_brought_as_itself_is_a_clause_again_with_a_name_of_its_own() {
     refused(&mut world, word("clause?of=s:pay&title=b:1&optional=s:yes"), "optional");
     refused(&mut world, word("clause?of=s:pay&title=b:1&group=s:a\tb"), "group");
     assert_eq!(world.texts(), before);
+}
+
+#[test]
+fn the_columns_of_a_table_brought_are_as_wide_as_they_say() {
+    let mut world = World::new(sheet(260, 4000));
+    world.write(&["before", "after"]);
+    // What is copied says how wide the columns say they are, and nothing for those that say nothing;
+    // of a table copied in part, the columns that are copied.
+    world.table(0, 2, 3);
+    world.name_cells();
+    world.caret(3, 0);
+    world.run(table::SET_COLUMN_WIDTH, &Args::new().with("width", int(50 * 64)));
+    let asked = |world: &World| {
+        let picked = world.editor.selection().unwrap();
+        let spans = ed_api::picked_spans(world.doc(), &picked, Some(&world.registry));
+        let pieces = world.registry.prose_picked(world.doc(), &spans, world.pages.geometry());
+        match pieces.as_slice() {
+            [ed_api::inline::Piece::Grid(grid)] => Some((grid.asked.clone(), grid.columns.len())),
+            _ => None,
+        }
+    };
+    world.across((1, 0), (6, 2));
+    assert_eq!(asked(&world), Some((vec![None, None, Some(pt(50))], 3)));
+    world.caret(3, 0);
+    world.run(table::PICK_COLUMN, &Args::new());
+    assert_eq!(asked(&world), Some((vec![Some(pt(50))], 1)));
+    world.caret(1, 0);
+    world.run(table::PICK_ROW, &Args::new());
+    assert_eq!(asked(&world), Some((vec![None, None, Some(pt(50))], 3)));
+    world.across((2, 0), (5, 2));
+    assert_eq!(asked(&world), Some((vec![None], 1)), "the middle column");
+    world.across((2, 0), (2, 1));
+    assert_eq!(asked(&world), None, "words in one cell are words");
+    // Brought, a table's columns are as wide as they say: the first is a merged cell's in the
+    // first row, so it is said in the second.
+    let table = |widths: &[(&str, AttrValue)]| {
+        let mut pairs = vec![
+            ("n", int(1)),
+            ("0.kind", word("table")),
+            ("0.rows", int(2)),
+            ("0.cols", int(3)),
+            ("0.0.0.cols", int(2)),
+        ];
+        for name in ["0.0.0.n", "0.0.1.n", "0.0.2.n", "0.1.0.n", "0.1.1.n", "0.1.2.n"] {
+            pairs.push((name, int(0)));
+        }
+        pairs.extend(widths.iter().cloned());
+        brought(&pairs)
+    };
+    let last = world.texts().len() - 1;
+    world.caret(last, 5);
+    world.run(paste::PASTE, &table(&[("0.width.1", int(30 * 64)), ("0.width.2", int(80 * 64))]));
+    let cells = world.registry.ask(&Name::new(table::CELLS), world.doc(), &Args::new()).unwrap();
+    let said: Vec<(Option<AttrValue>, Option<AttrValue>, Option<AttrValue>)> = cells
+        .iter()
+        .filter(|cell| cell.said.get("table") == Some(&int(1)))
+        .map(|cell| {
+            (
+                cell.said.get("row").cloned(),
+                cell.said.get("col").cloned(),
+                cell.said.get("width-said").cloned(),
+            )
+        })
+        .collect();
+    let at = |row: i64, col: i64, width: Option<i64>| (Some(int(row)), Some(int(col)), width.map(int));
+    assert_eq!(
+        said,
+        [
+            at(0, 0, None),
+            at(0, 2, Some(80 * 64)),
+            at(1, 0, None),
+            at(1, 1, Some(30 * 64)),
+            at(1, 2, Some(80 * 64))
+        ]
+    );
+    world.doc().check().unwrap();
+    world.settle();
+    world.editor.undo().unwrap();
+    assert_eq!(world.texts().len(), last + 1, "one step back takes the table and its widths");
+    // A width that is no width is refused.
+    let bad = |name: &str| Err(CommandError::BadArg(Arc::from(name)));
+    assert_eq!(world.try_run(paste::PASTE, &table(&[("0.width.0", int(5))])), bad("0.width.0"));
+    assert_eq!(world.try_run(paste::PASTE, &table(&[("0.width.2", int(2001 * 64))])), bad("0.width.2"));
+    assert_eq!(world.try_run(paste::PASTE, &table(&[("0.width.1", word("wide"))])), bad("0.width.1"));
+    assert_eq!(world.texts().len(), last + 1);
 }
 
 #[test]

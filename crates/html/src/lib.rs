@@ -187,6 +187,19 @@ fn opens(counted: Counted) -> &'static str {
 
 fn grid(out: &mut String, grid: &Grid) {
     out.push_str(if grid.rtl { r#"<table dir="rtl">"# } else { "<table>" });
+    // The columns that say how wide they are say so; the others say nothing.
+    if grid.asked.iter().any(Option::is_some) {
+        out.push_str("<colgroup>");
+        for width in &grid.asked {
+            match width {
+                Some(width) => {
+                    let _ = write!(out, r#"<col style="width:{}pt">"#, points(*width));
+                }
+                None => out.push_str("<col>"),
+            }
+        }
+        out.push_str("</colgroup>");
+    }
     for row in &grid.rows {
         out.push_str("<tr>");
         for cell in &row.cells {

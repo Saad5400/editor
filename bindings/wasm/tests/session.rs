@@ -607,6 +607,48 @@ fn a_clause_is_copied_with_what_makes_it_a_clause_again() {
 }
 
 #[test]
+fn of_a_table_the_cells_picked_are_copied_and_no_more() {
+    let mut session = open(7);
+    let mut table =
+        Request::default().run(table::INSERT_TABLE, &[("rows", Arg::Int(3)), ("cols", Arg::Int(3))]);
+    for (at, text) in ["a", "b", "c", "d", "e", "f", "g", "h", "i"].into_iter().enumerate() {
+        if at > 0 {
+            table = table.run(editing::TAB, &[]);
+        }
+        table = table.typed(text);
+    }
+    send(&mut session, table);
+    let cell = |text: &str| format!(r#"<td><p dir="ltr">{text}</p></td>"#);
+    // The caret's row, and its column: a table of those cells.
+    send(&mut session, Request::default().run(table::PICK_ROW, &[]));
+    assert_eq!(
+        session.picked_html(),
+        format!("<table><tr>{}{}{}</tr></table>", cell("g"), cell("h"), cell("i"))
+    );
+    send(&mut session, Request::default().run(table::PICK_COLUMN, &[]));
+    let column = format!("<table><tr>{}</tr><tr>{}</tr><tr>{}</tr></table>", cell("c"), cell("f"), cell("i"));
+    assert_eq!(session.picked_html(), column);
+    // Words picked inside one cell are words, not a table.
+    send(&mut session, Request::default().press(DOC_END, false).press(LEFT, false).press(LEFT, true));
+    assert_eq!(session.picked_html(), r#"<p dir="ltr">i</p>"#);
+    // A cell with nothing in it is a cell of what is copied all the same.
+    let emptied =
+        Request::default().press(DOC_END, false).press(LEFT, false).run(editing::DELETE_BACKWARD, &[]);
+    send(&mut session, emptied.run(table::PICK_ROW, &[]));
+    let empty = r#"<td><p dir="ltr"><br></p></td>"#;
+    assert_eq!(session.picked_html(), format!("<table><tr>{}{}{empty}</tr></table>", cell("g"), cell("h")));
+    send(&mut session, Request::default().press(DOC_END, false).press(LEFT, false).typed("i"));
+    // A column that says how wide it is says so where it is copied.
+    let wide = Request::default().run(table::SET_COLUMN_WIDTH, &[("width", Arg::Int(50 * 64))]);
+    send(&mut session, wide.run(table::PICK_ROW, &[]));
+    let columns = r#"<colgroup><col><col><col style="width:50pt"></colgroup>"#;
+    assert_eq!(
+        session.picked_html(),
+        format!("<table>{columns}<tr>{}{}{}</tr></table>", cell("g"), cell("h"), cell("i"))
+    );
+}
+
+#[test]
 fn what_is_picked_is_copied_as_html_with_its_looks_titles_lists_and_tables() {
     use ed_product_clm::list;
     let mut session = open(7);

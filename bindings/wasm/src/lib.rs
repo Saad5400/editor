@@ -876,8 +876,11 @@ impl Session {
         };
         let doc = editor.view();
         let mut spans = ed_api::picked_spans(doc, &picked, Some(editor.registry()));
-        // A block what is picked only touches the start of is not copied.
-        if spans.len() > 1 && spans.last().is_some_and(|(_, _, to)| *to == 0) {
+        // A block what is picked only touches the start of is not copied — unless it is a cell
+        // picked whole with nothing in it.
+        let ends = spans.first().zip(spans.last()).map(|(first, last)| (first.0, last.0));
+        let cells = ends.is_some_and(|(first, last)| editor.registry().picked(doc, first, last).is_some());
+        if spans.len() > 1 && !cells && spans.last().is_some_and(|(_, _, to)| *to == 0) {
             spans.pop();
         }
         let sheet = self.view.pages().geometry();

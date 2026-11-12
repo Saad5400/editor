@@ -158,9 +158,48 @@ fn cut(mut passage: Passage, from: u64, to: u64) -> Passage {
     passage
 }
 
-/// Whether anything is in a grid's cells.
-fn holds(grid: &Grid) -> bool {
-    grid.rows.iter().any(|row| row.cells.iter().any(|cell| !cell.pieces.is_empty()))
+/// Of a grid read in part, what is read: nothing where no cell holds anything, what the cell holds
+/// where only one does, and otherwise the grid's rows and columns from the first cell that holds
+/// something to the last.
+fn part(mut grid: Grid) -> Vec<Piece> {
+    // The rows and columns the cells that hold something lie over.
+    let mut edges: Option<(usize, usize, usize, usize)> = None;
+    let mut holding = 0_usize;
+    for (row, line) in grid.rows.iter().enumerate() {
+        for cell in line.cells.iter().filter(|cell| !cell.pieces.is_empty()) {
+            holding = holding.saturating_add(1);
+            let last_row = row.saturating_add(cell.rows.saturating_sub(1));
+            let last_col = cell.col.saturating_add(cell.cols.saturating_sub(1));
+            edges = Some(match edges {
+                None => (row, last_row, cell.col, last_col),
+                Some((top, bottom, first, last)) => {
+                    (top.min(row), bottom.max(last_row), first.min(cell.col), last.max(last_col))
+                }
+            });
+        }
+    }
+    let Some((top, bottom, first, last)) = edges else {
+        return Vec::new();
+    };
+    if holding == 1 {
+        let cells = grid.rows.into_iter().flat_map(|line| line.cells);
+        return cells.flat_map(|cell| cell.pieces).collect();
+    }
+    let (tall, wide) =
+        (bottom.saturating_sub(top).saturating_add(1), last.saturating_sub(first).saturating_add(1));
+    grid.rows = grid.rows.into_iter().skip(top).take(tall).collect();
+    for (row, line) in grid.rows.iter_mut().enumerate() {
+        line.cells.retain(|cell| (first..=last).contains(&cell.col));
+        for cell in &mut line.cells {
+            cell.col = cell.col.saturating_sub(first);
+            cell.cols = cell.cols.min(wide.saturating_sub(cell.col));
+            cell.rows = cell.rows.min(tall.saturating_sub(row));
+        }
+    }
+    grid.columns = grid.columns.into_iter().skip(first).take(wide).collect();
+    grid.asked = grid.asked.into_iter().skip(first).take(wide).collect();
+    grid.header = grid.header.saturating_sub(top).min(tall);
+    vec![Piece::Grid(grid)]
 }
 
 /// What the open suggestions and the notes of a document do to its blocks of text, and the notes.
@@ -321,11 +360,14 @@ impl Walk<'_> {
         }
         if let Some(grid) = self.registry.said().grids.get(&node.kind()) {
             let mut inside = |cell: &Arc<Node>, room: Au| self.children(cell, room);
-            // Read in part, a grid none of whose cells is read is left out.
-            if let Some(grid) =
-                grid(node, room, &mut inside).filter(|grid| self.only.is_none() || holds(grid))
-            {
-                found.push(Piece::Grid(Grid { rtl: self.rtl, ..grid }));
+            if let Some(grid) = grid(node, room, &mut inside) {
+                let grid = Grid { rtl: self.rtl, ..grid };
+                // Read in part, a grid is the cells that are read.
+                if self.only.is_some() {
+                    found.extend(part(grid));
+                } else {
+                    found.push(Piece::Grid(grid));
+                }
             }
             return;
         }

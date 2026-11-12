@@ -63,8 +63,20 @@ Enforced by `a_clause_brought_as_itself_is_a_clause_again_with_a_name_of_its_own
 `products/clm/tests/pages.rs`, `a_clause_is_copied_with_what_makes_it_a_clause_again` in
 `bindings/wasm/tests/session.rs`, one check in `web-test`, planted bugs in `tools/mutants/clip.py`.
 
+## A table's cells and columns
+
+Of a table, the cells that are picked are copied and no more: a table of the rows and columns
+from the first picked cell to the last, an empty cell picked being a cell of it; words picked
+inside one cell are words. The columns that say how wide they are say so in what is copied
+(`<col style="width:…pt">`), and a table pasted — from here or from another program that writes
+`<col>` widths — has columns as wide as they said (`0.width.<col>` of the paste command); the
+columns that said nothing share the room as before. Enforced by
+`the_columns_of_a_table_brought_are_as_wide_as_they_say` in `products/clm/tests/pages.rs`,
+`of_a_table_the_cells_picked_are_copied_and_no_more` in `bindings/wasm/tests/session.rs`, one
+check in `web-test`, planted bugs in `tools/mutants/clip.py`.
+
 ## Not built yet
 
 - A clause whose title is hidden copied as a clause (its blocks are pasted plain); a pasted picture kept by the application's `upload` (it keeps the address it came with).
-- The widths of a pasted table's columns (cells that lie over others are brought so).
+- Widths a program says on its cells and not on its columns (`<td width>`).
 - What Word puts on the clipboard beyond HTML (its own lists say their numbers as text).
