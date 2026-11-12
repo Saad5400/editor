@@ -1094,7 +1094,12 @@ fn the_application_is_handed_a_document_as_a_file_over_http() {
         if blocks > 2 {
             Err("too many blocks to print".to_owned())
         } else {
-            let kind = if wanted.kind == ed_bind_server::FileKind::Word { "WORD" } else { "%PDF" };
+            let kind = match wanted.kind {
+                ed_bind_server::FileKind::Word => "WORD",
+                ed_bind_server::FileKind::Html => "HTML",
+                ed_bind_server::FileKind::Text => "TEXT",
+                ed_bind_server::FileKind::Pdf => "%PDF",
+            };
             let about: String = [("title", &wanted.title), ("author", &wanted.author)]
                 .iter()
                 .filter_map(|(name, said)| said.as_ref().map(|said| format!(" {name}={said}")))
@@ -1151,6 +1156,18 @@ fn the_application_is_handed_a_document_as_a_file_over_http() {
     );
     assert!(get("/v1/docs/deal/docx", None).starts_with("HTTP/1.1 401 "));
     assert!(get("/v1/docs/deal/docx/more", Some(&reader)).starts_with("HTTP/1.1 404 "));
+    // As words alone and as HTML it is asked for the same way, and each is called what it is.
+    for (path, kind, media) in
+        [("text", "TEXT", "text/plain; charset=utf-8"), ("html", "HTML", "text/html; charset=utf-8")]
+    {
+        let file = get(&format!("/v1/docs/deal/{path}"), Some(&reader));
+        assert!(
+            file.starts_with("HTTP/1.1 200 OK\r\n") && file.ends_with(&format!("\r\n\r\n{kind} 2")),
+            "{file}"
+        );
+        assert!(file.contains(&format!("content-type: {media}\r\n")), "{file}");
+        assert!(get(&format!("/v1/docs/deal/{path}"), None).starts_with("HTTP/1.1 401 "));
+    }
     // No pass, no file; a printer that cannot, says why; another path or way of asking leads nowhere.
     assert!(get("/v1/docs/deal/pdf", None).starts_with("HTTP/1.1 401 "));
     // Asked with POST, the pictures the application keeps go along, each under its address.

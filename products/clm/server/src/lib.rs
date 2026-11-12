@@ -157,6 +157,13 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
         // The colours that mark the fields to fill: not in the file that is signed and kept.
         let marks =
             [ed_product_clm::field::EMPTY, ed_product_clm::field::FILLED, ed_product_clm::field::WAITED_FOR];
+        // The words alone, or the words with their looks: read as the text reads now.
+        if wanted.kind == FileKind::Text {
+            return Ok(ed_html::plain(&registry.prose(doc, a4()).body).into_bytes());
+        }
+        if wanted.kind == FileKind::Html {
+            return Ok(ed_html::write(&registry.prose(doc, a4()).body).into_bytes());
+        }
         if wanted.kind == FileKind::Word {
             let plain: &[ed_api::display::Color] = if wanted.clean { &marks } else { &[] };
             // The file to sign and keep reads as the text reads now; any other shows what is under review.

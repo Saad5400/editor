@@ -89,8 +89,9 @@ a reader who had not written it. What it found and the groups above did not say,
 - **Fields**: none is dragged from a list onto the page; a filled field is one line in a box,
   not text that wraps; no least and most size by kind; Hijri dates are digits only; no "other"
   among choices.
-- **Whole-document words and HTML**: the server gives PDF and Word only — nothing for e-mail,
-  search or a reader that wants text.
+- **Whole-document words and HTML** are built (`/v1/docs/<doc>/text`, `/html`; `view.text()`,
+  `view.html()`). Left: HTML with a style sheet of an e-mail's own, words with a separator the
+  application chooses.
 - **Tables**: a colour for the lines, a lock.
 - **Pictures**: a lock, least size and kept shape while made larger, a dropped file standing
   where it was dropped, pictures of pasted HTML kept by the application.

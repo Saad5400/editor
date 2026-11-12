@@ -89,6 +89,7 @@ const LAYERS: &[(&str, &[&str], &[&str])] = &[
             "ed-bind-server",
             "ed-clm-import",
             "ed-docx",
+            "ed-html",
             "ed-layout",
             "ed-pdf",
             "ed-product-clm",

@@ -185,6 +185,8 @@ def bar_checks(browser, url):
     some.keyboard.press('Home')
     some.keyboard.press('Shift+ArrowRight')
     bold = some.evaluate(f"{element}.view.look().props.bold ?? null")
+    whole = some.evaluate(f"[{element}.view.text(), {element}.view.html()]")
+    check('the whole document is told as words and as HTML', whole[0] == 'bo x' and '<b>bo</b>' in whole[1] and '<s>x</s>' in whole[1], whole)
     check('signs typed around words make them bold, and a key strikes text through', plain_after is None and struck == [['bo x'], True] and bold is True, (plain_after, struck, bold))
 
 

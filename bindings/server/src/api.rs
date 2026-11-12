@@ -130,10 +130,15 @@ enum Answer {
 fn answer(hub: &Hub, asked: &Asked) -> (u16, Answer) {
     let (path, query) = asked.path.split_once('?').unwrap_or((&asked.path, ""));
     let parts: Vec<&str> = path.split('/').collect();
-    if let (["", "v1", "docs", doc, file @ ("pdf" | "docx")], "GET" | "POST") =
+    if let (["", "v1", "docs", doc, file @ ("pdf" | "docx" | "html" | "text")], "GET" | "POST") =
         (parts.as_slice(), asked.method.as_str())
     {
-        let kind = if *file == "docx" { FileKind::Word } else { FileKind::Pdf };
+        let kind = match *file {
+            "docx" => FileKind::Word,
+            "html" => FileKind::Html,
+            "text" => FileKind::Text,
+            _ => FileKind::Pdf,
+        };
         // Asked with POST, the application sends along the pictures it keeps for the document.
         let Some(wanted) = wanted(&asked.method, &asked.body).map(|wanted| Wanted { kind, ..wanted }) else {
             return (

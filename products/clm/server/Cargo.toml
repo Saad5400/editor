@@ -12,6 +12,7 @@ ed-base.workspace = true
 ed-bind-server.workspace = true
 ed-clm-import.workspace = true
 ed-docx.workspace = true
+ed-html.workspace = true
 ed-layout.workspace = true
 ed-pdf.workspace = true
 ed-product-clm.workspace = true

@@ -186,6 +186,10 @@ pub enum FileKind {
     Pdf,
     /// Its text and tables, for Word to set and its reader to go on writing in.
     Word,
+    /// Its text with its looks, lists and tables as HTML: what goes into an e-mail or a page.
+    Html,
+    /// Its words alone, a block a line: what a search or a reader of text is given.
+    Text,
 }
 
 impl FileKind {
@@ -194,6 +198,8 @@ impl FileKind {
         match self {
             Self::Pdf => "application/pdf",
             Self::Word => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            Self::Html => "text/html; charset=utf-8",
+            Self::Text => "text/plain; charset=utf-8",
         }
     }
 }

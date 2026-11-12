@@ -1057,6 +1057,18 @@ impl Session {
         before.collect()
     }
 
+    /// The whole document as HTML, with its looks, titles, lists and tables.
+    pub fn html(&self) -> String {
+        let editor = self.view.editor();
+        ed_html::write(&editor.registry().prose(editor.view(), self.view.pages().geometry()).body)
+    }
+
+    /// The whole document as words alone, a block a line.
+    pub fn text(&self) -> String {
+        let editor = self.view.editor();
+        ed_html::plain(&editor.registry().prose(editor.view(), self.view.pages().geometry()).body)
+    }
+
     /// What is picked as HTML, with its looks, titles, lists and tables: what a browser's
     /// clipboard carries beside the plain text, so that it is pasted as it was. Nothing where
     /// nothing is picked.
@@ -1213,6 +1225,14 @@ macro_rules! export {
 
             pub fn picked_html(&self) -> String {
                 self.0.picked_html()
+            }
+
+            pub fn html(&self) -> String {
+                self.0.html()
+            }
+
+            pub fn text(&self) -> String {
+                self.0.text()
             }
 
             pub fn before_caret(&self) -> String {

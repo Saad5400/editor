@@ -197,6 +197,59 @@ fn the_file_to_sign_is_without_the_clauses_that_were_left() {
 }
 
 #[test]
+fn a_contract_is_handed_over_as_its_words_and_as_html() {
+    let json = r#"{"type":"doc","content":[
+      {"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Sale"}]},
+      {"type":"paragraph","content":[
+        {"type":"text","text":"Between "},
+        {"type":"variable","attrs":{"id":"p1","name":"Party","type":"text","value":"Acme <Ltd>"}},
+        {"type":"text","text":" and ","marks":[{"type":"bold"}]},
+        {"type":"image","attrs":{"src":"/media/1/logo.png","width":20,"height":20,"alt":"a logo"}}
+      ]},
+      {"type":"orderedList","content":[
+        {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"first"}]}]},
+        {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"second"}]}]}
+      ]},
+      {"type":"table","content":[
+        {"type":"tableRow","content":[
+          {"type":"tableCell","content":[{"type":"paragraph","content":[{"type":"text","text":"a"}]},
+                                         {"type":"paragraph","content":[{"type":"text","text":"b"}]}]},
+          {"type":"tableCell","content":[{"type":"paragraph","content":[{"type":"text","text":"c"}]}]}]},
+        {"type":"tableRow","content":[
+          {"type":"tableCell","content":[{"type":"paragraph","content":[{"type":"text","text":"d"}]}]},
+          {"type":"tableCell"}]}
+      ]},
+      {"type":"clause","attrs":{"id":"left","optional":true,"optionalValue":false},"content":[
+        {"type":"clauseTitle","content":[{"type":"text","text":"Left title"}]},
+        {"type":"clauseBody","content":[{"type":"paragraph","content":[{"type":"text","text":"Left wording."}]}]}
+      ]}
+    ]}"#;
+    let doc = ed_clm_import::import(json).unwrap().0;
+    let registry = Registry::build(&plugins()).unwrap();
+    let print = printer(&fonts()).unwrap();
+    let asked = |kind: FileKind, clean: bool| {
+        let wanted = ed_bind_server::Wanted { kind, clean, ..ed_bind_server::Wanted::default() };
+        String::from_utf8(print(&doc, &registry, &wanted).unwrap()).unwrap()
+    };
+    // A block a line: a field as the words it shows, a picture as what it is said to show, an item
+    // after its number, a row a line with a tab between its cells.
+    let words = asked(FileKind::Text, false);
+    let expected =
+        "Sale\nBetween Acme <Ltd> and a logo\n1. first\n2. second\na b\tc\nd\t\nLeft title\nLeft wording.";
+    assert_eq!(words, expected);
+    // The file to sign is without the clause that was left.
+    assert_eq!(asked(FileKind::Text, true), expected.rsplitn(3, '\n').nth(2).unwrap());
+    // As HTML: titles, lists and tables as such, looks kept, what is written made safe.
+    let html = asked(FileKind::Html, true);
+    assert!(html.contains("Sale</h2>") && html.contains("<ol") && html.contains("<table"), "{html}");
+    assert!(html.contains("Acme &lt;Ltd&gt;") && !html.contains("<Ltd>"), "{html}");
+    assert!(html.contains("<b>") || html.contains("font-weight"), "{html}");
+    assert!(!html.contains("Left wording") && asked(FileKind::Html, false).contains("Left wording"));
+    assert_eq!(FileKind::Html.media(), "text/html; charset=utf-8");
+    assert_eq!(FileKind::Text.media(), "text/plain; charset=utf-8");
+}
+
+#[test]
 fn a_printer_needs_a_directory_with_fonts_in_it() {
     let reason = |dir: &std::path::Path| printer(dir).err().unwrap();
     let missing = std::env::temp_dir().join("ed-print-no-such-directory");

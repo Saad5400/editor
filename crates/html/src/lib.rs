@@ -321,6 +321,54 @@ fn pieces(out: &mut String, all: &[Piece]) {
     }
 }
 
+/// The pieces as words alone: a block a line, an item of a list after its label, a field as the
+/// words it shows, a picture as what it is said to show, a table's row a line with a tab between
+/// its cells — and where a cell holds more than one block, a space between them.
+pub fn plain(all: &[Piece]) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    for piece in all {
+        match piece {
+            Piece::Text(passage) => lines.push(line(passage)),
+            Piece::Grid(grid) => {
+                for row in &grid.rows {
+                    let cells: Vec<String> = row
+                        .cells
+                        .iter()
+                        .map(|cell| plain(&cell.pieces).split('\n').collect::<Vec<_>>().join(" "))
+                        .collect();
+                    lines.push(cells.join("\t"));
+                }
+            }
+        }
+    }
+    lines.join("\n")
+}
+
+/// The words of one block of text, after its label where it has one.
+fn line(passage: &Passage) -> String {
+    let mut out = String::new();
+    if let Some(label) = passage.label.as_deref().filter(|label| !label.is_empty()) {
+        out.push_str(label);
+        out.push(' ');
+    }
+    for stretch in &passage.text {
+        match &stretch.look.object {
+            None => out.push_str(&stretch.text),
+            Some(object) => {
+                let said = match &object.shown {
+                    Shown::Boxed { text, .. } => &**text,
+                    Shown::Picture(_) => object.said.as_deref().unwrap_or(""),
+                };
+                // Each character of the stretch stands for one object.
+                for _ in stretch.text.chars() {
+                    out.push_str(said);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The pieces as HTML: a paragraph a block, titles by their level, blocks with a label as items of
 /// a list, grids as tables; text in what its look differs by from its block's.
 pub fn write(all: &[Piece]) -> String {

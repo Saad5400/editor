@@ -191,6 +191,13 @@ To build your own instead: `view.picked()` (the two ends of what is picked), `vi
 caret), `view.onKey = (event) => handled` (a key your menu takes for itself) and
 `view.onPlus = (block) => …` (the sign beside a block) are what these are made of.
 
+## The whole document as words or HTML
+
+`view.text()` gives the document as words alone — a block a line, an item after its number, a
+field as the words it shows, a table's row a line with tabs between its cells — and `view.html()`
+as HTML with its looks, titles, lists and tables. The server gives the same of a stored document:
+`/v1/docs/<doc>/text` and `/html` (`docs/hosting.md`).
+
 ## Working with others
 
 - **Carets**: everyone sees where the others write, under the names `names` gives.

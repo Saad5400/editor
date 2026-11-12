@@ -1136,6 +1136,16 @@ export class EditorView {
         this.input.style.fontSize = `${caret.height * k}px`;
     }
 
+    /** The whole document as HTML — its looks, titles, lists, tables — as it reads now. */
+    html() {
+        return this.engine.html();
+    }
+
+    /** The whole document as words alone: a block a line, a table's row a line with tabs between its cells. */
+    text() {
+        return this.engine.text();
+    }
+
     /**
      * The two ends of what is picked, each `{ page, x, y, height }` in 1/64 point — the end that
      * stays first, then the one that moves — or null where nothing is: what a menu over picked text
