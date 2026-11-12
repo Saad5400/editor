@@ -44,6 +44,11 @@ COMMANDS = [
     ('set-table-lines', lambda r: r.choice([{}, {'value': 'none'}, {'value': 'between'}])),
     ('set-cell-fill', lambda r: r.choice([{}, {'value': 0xFFEE00FF}])), ('set-cell-align', lambda r: r.choice([{}, {'value': 'middle'}, {'value': 'bottom'}])),
     ('set-row-height', lambda r: {'height': r.randint(10, 200) * 64}), ('set-column-width', lambda r: r.choice([{}, {'width': r.randint(20, 300) * 64}])),
+    ('set-table-side', lambda r: r.choice([{}, {'value': 'other'}])), ('set-table-lock', lambda r: {'value': r.random() < 0.5}),
+    ('set-table-lines', lambda r: r.choice([{'color': 0xCC0000FF}, {'color': None}])),
+    ('insert-image', lambda r: {'src': '/fixtures/images/red.png', 'width': r.randint(10, 200) * 64, 'height': r.randint(10, 120) * 64}),
+    ('set-image-lock', lambda r: {'index': 0, 'value': r.random() < 0.5}), ('set-image-place', lambda r: r.choice([{'index': 0}, {'index': 0, 'x': r.randint(-50, 300) * 64, 'y': r.randint(-50, 300) * 64}])),
+    ('set-image-size', lambda r: {'index': 0, 'width': r.randint(10, 300) * 64, 'height': r.randint(10, 300) * 64}),
     ('insert-rule', lambda r: {}), ('toggle-quote', lambda r: {}), ('toggle-code', lambda r: {}),
     ('toggle-list', lambda r: {'kind': r.choice(['bullet', 'decimal', 'abjad', 'legal', 'arabic-indic'])}),
     ('indent-list', lambda r: {}), ('outdent-list', lambda r: {}),
@@ -167,6 +172,9 @@ def main():
 
         for at in range(steps):
             done.append(step())
+            # A page shown to be read only is written in again before long: most of a run writes.
+            if at % 30 == 29:
+                page.evaluate(f"{VIEW}.setEditable(true)")
             if at % 25 == 24:
                 sound(f'after step {at + 1}')
         page.evaluate(f"(() => {{ const view = {VIEW}; view.setEditable(true); view.setReading(false); view.setZoom(1); }})()")
