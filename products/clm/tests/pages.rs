@@ -6761,3 +6761,70 @@ fn links_and_titles_are_found_where_they_stand_on_the_pages() {
     assert!(found.links[1].1.y > found.links[0].1.y);
     assert_eq!(found.links[0].1.x, from.x);
 }
+
+#[test]
+fn a_field_of_choices_is_filled_only_with_what_may_be_chosen() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["Pay by ", "Days: ", "Any: "]);
+    world.field(0, 7, "how", "Payment", "single");
+    world.field(1, 6, "days", "Days", "multi");
+    world.field(2, 5, "any", "Anything", "single");
+    let set = |world: &mut World, id: &str, pairs: &[(&str, &str)]| {
+        let args = pairs
+            .iter()
+            .fold(Args::new().with("id", word(id)), |args, (key, value)| args.with(key, word(value)));
+        world.try_run(field::SET_FIELD, &args)
+    };
+    let bad = |name: &str| Err(CommandError::BadArg(Arc::from(name)));
+    // What may be chosen is said once each, with something in each; the room around a choice goes.
+    assert_eq!(set(&mut world, "how", &[("choices", "cash|cash")]), bad("choices"));
+    assert_eq!(set(&mut world, "how", &[("choices", "cash||card")]), bad("choices"));
+    assert!(set(&mut world, "how", &[("choices", " cash | bank transfer |card ")]).is_ok());
+    let told = |world: &World, id: &str, key: &str| {
+        let fields = world.registry.ask(&Name::new(field::FIELDS), world.doc(), &Args::new()).unwrap();
+        let found = fields.iter().find(|told| told.said.get("id") == Some(&word(id))).unwrap();
+        match found.said.get(key) {
+            Some(AttrValue::Str(said)) => said.to_string(),
+            _ => String::new(),
+        }
+    };
+    assert_eq!(told(&world, "how", "choices"), "cash|bank transfer|card");
+    // One of them fills the field; anything else is refused and the field is as it was.
+    assert_eq!(set(&mut world, "how", &[("value", "cheque")]), bad("value"));
+    assert!(set(&mut world, "how", &[("value", "bank transfer")]).is_ok());
+    assert_eq!(set(&mut world, "how", &[("value", "cash|card")]), bad("value"));
+    assert_eq!(told(&world, "how", "value"), "bank transfer");
+    // The choices may not be changed so that what was chosen is none of them, unless the value goes
+    // with them; emptied, the field is filled again.
+    assert_eq!(set(&mut world, "how", &[("choices", "cash|card")]), bad("value"));
+    assert!(set(&mut world, "how", &[("choices", "cash|card"), ("value", "card")]).is_ok());
+    assert!(set(&mut world, "how", &[("value", "")]).is_ok());
+    assert!(set(&mut world, "how", &[("value", "cash")]).is_ok());
+    // Of several, any may be chosen, each once; they are shown as a list.
+    assert!(set(&mut world, "days", &[("choices", "30|60|90")]).is_ok());
+    assert_eq!(set(&mut world, "days", &[("value", "30|45")]), bad("value"));
+    assert_eq!(set(&mut world, "days", &[("value", "30|30")]), bad("value"));
+    assert!(set(&mut world, "days", &[("value", "30|90")]).is_ok());
+    world.settle();
+    let shown = lettered(&world.pages.show(0).unwrap());
+    assert!(
+        shown.iter().any(|run| run.3 == "30, 90"),
+        "{:?}",
+        shown.iter().map(|run| &run.3).collect::<Vec<_>>()
+    );
+    assert!(set(&mut world, "days", &[("value", "60")]).is_ok());
+    // A field that says no choices takes any value; a kind that is not chosen from is not held to them.
+    assert!(set(&mut world, "any", &[("value", "whatever")]).is_ok());
+    assert!(set(&mut world, "how", &[("type", "text"), ("value", "by hand")]).is_ok());
+    assert_eq!(set(&mut world, "how", &[("type", "single")]), bad("value"), "a kind chosen from, again");
+    // A field put in with choices and a value that is none of them is refused.
+    world.caret(2, 0);
+    let args = |value: &str| {
+        let args = Args::new().with("id", word("new")).with("type", word("choice")).with("name", word("N"));
+        args.with("choices", word("a|b")).with("value", word(value))
+    };
+    assert_eq!(world.try_run(field::INSERT_FIELD, &args("c")), bad("value"));
+    assert!(world.try_run(field::INSERT_FIELD, &args("b")).is_ok());
+    assert_eq!(told(&world, "new", "value"), "b");
+    world.doc().check().unwrap();
+}

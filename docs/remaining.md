@@ -35,7 +35,7 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 
 - Clauses: other wordings swapped in, the explanation, a hidden title, the body of a clause that was
   left, numbers in levels and in Arabic letters, the library's panel.
-- Fields: choices (`single`, `multi`), a mark drawn on fields that must be filled, a field that may
+- Fields: a mark drawn on fields that must be filled, a field that may
   no longer be changed once its party signed, what a field may be filled with by its kind, fields on
   the cover.
 - Suggestions (ADR 0038 shows and answers them): what would be taken out struck through, a colour

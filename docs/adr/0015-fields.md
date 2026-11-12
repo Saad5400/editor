@@ -65,10 +65,16 @@ Status: accepted, 2026-11-12. Source: `editor-study/study/07-current-editor-inve
     everyone. Let go where it was taken, it was a click. The plugin tells how far `across` and
     `down` a floating field is said to stand, which is what moving changes.
 
+15. A field that is chosen from (`choice`, `single`, `multi`) says what may be chosen
+    (`field-choices`, the choices with `|` between them) and is then filled only with one of them — a
+    `multi` with any of them, each once, shown as a list. Changing its kind, its choices or its value
+    is refused where the three would no longer agree. A field that says no choices takes any value.
+
 ## Enforced by
 
 | Decision | Enforcing artifact |
 | --- | --- |
+| 15 | `a_field_of_choices_is_filled_only_with_what_may_be_chosen` in `products/clm/tests/pages.rs` |
 | 1, 4 | `a_field_is_a_box_in_its_line_that_shows_its_name_until_it_is_filled`; four checks in `cargo xtask web-test` |
 | 2, 3 | `commands_about_fields_refuse_what_makes_no_sense` |
 | 4, 5 | `a_field_too_long_for_its_line_is_cut_short_and_a_signature_is_a_picture` |

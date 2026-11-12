@@ -39,6 +39,17 @@ pub const FORMATS: [&str; 3] = ["dd/mm/yyyy", "mm/dd/yyyy", "yyyy-mm-dd"];
 /// them from the right, the first part rightmost, as a line of Arabic reads.
 pub const DIRECTION: &str = "field-dir";
 
+/// On a field of choices (`choice`, `single`, `multi`): what may be chosen, the choices one after
+/// another with `|` between them. Such a field is filled only with one of them — a `multi` with any
+/// of them, written the same way. A field that says none takes any value.
+pub const CHOICES: &str = "field-choices";
+/// What stands between two choices, where they are written one after another.
+pub const BETWEEN: char = '|';
+/// The kinds that are filled by choosing.
+const CHOSEN: [&str; 3] = ["choice", "single", "multi"];
+/// No field has more choices than this.
+const MOST_CHOICES: usize = 100;
+
 /// Words shown in a filled field in place of what it was filled with: the name of a file, where the
 /// field is filled with the file's address.
 pub const SHOWN: &str = "field-shown";
@@ -153,6 +164,16 @@ fn look(props: &Props, style: &mut TextStyle) {
             let from_left = text(props, DIRECTION).is_some_and(|dir| &**dir == "ltr");
             Shown::Boxed { text: Arc::from(date_text(value, format, from_left)), fill: FILLED }
         }
+        // What was chosen of several is read as a list, in the script it is written in.
+        Some(value)
+            if text(props, SHOWN).is_none()
+                && text(props, KIND).is_some_and(|kind| &**kind == "multi")
+                && value.contains(BETWEEN) =>
+        {
+            let arabic = value.chars().find_map(ed_api::inline::strong) == Some(true);
+            let listed = value.split(BETWEEN).collect::<Vec<_>>().join(if arabic { "، " } else { ", " });
+            Shown::Boxed { text: Arc::from(listed), fill: FILLED }
+        }
         Some(value) => Shown::Boxed { text: Arc::clone(text(props, SHOWN).unwrap_or(value)), fill: FILLED },
         None => {
             let name = text(props, NAME).map_or_else(|| Arc::from(""), Arc::clone);
@@ -251,6 +272,7 @@ fn told(doc: &Document, args: &Args) -> Vec<Told> {
                 ("party", PARTY),
                 ("shown", SHOWN),
                 ("data", DATA),
+                ("choices", CHOICES),
             ];
             for (arg, prop) in words {
                 if let Some(said) = text(props, prop) {
@@ -327,6 +349,25 @@ fn said(args: &Args) -> Result<Vec<(PropKey, Option<AttrValue>)>, CommandError> 
             Some(_) => return Err(bad(arg)),
         }
     }
+    match args.get("choices") {
+        None => {}
+        Some(AttrValue::Null) => changes.push((key(CHOICES), None)),
+        Some(AttrValue::Str(text)) if text.is_empty() => changes.push((key(CHOICES), None)),
+        Some(AttrValue::Str(text)) if plain(text, LONGEST_DATA) => {
+            // Each choice once, with something in it, without the room around it.
+            let choices: Vec<&str> = text.split(BETWEEN).map(str::trim).collect();
+            let twice = choices
+                .iter()
+                .enumerate()
+                .any(|(at, choice)| choices.iter().skip(at.saturating_add(1)).any(|other| other == choice));
+            if twice || choices.len() > MOST_CHOICES || choices.iter().any(|choice| choice.is_empty()) {
+                return Err(bad("choices"));
+            }
+            let kept = choices.join(&BETWEEN.to_string());
+            changes.push((key(CHOICES), Some(AttrValue::Str(Arc::from(kept)))));
+        }
+        Some(_) => return Err(bad("choices")),
+    }
     match args.get("required") {
         None => {}
         Some(AttrValue::Bool(true)) => changes.push((key(REQUIRED), Some(AttrValue::Bool(true)))),
@@ -372,6 +413,42 @@ fn said(args: &Args) -> Result<Vec<(PropKey, Option<AttrValue>)>, CommandError> 
     Ok(changes)
 }
 
+/// Whether a field of this kind with these choices may be filled with this value: a field that is
+/// chosen from, and says what may be chosen, takes one of its choices — a `multi` any of them, each
+/// once.
+fn chosen(kind: Option<&str>, choices: Option<&str>, value: Option<&str>) -> bool {
+    let (Some(kind), Some(choices), Some(value)) = (kind, choices, value) else {
+        return true;
+    };
+    if !CHOSEN.contains(&kind) {
+        return true;
+    }
+    let known = |one: &str| choices.split(BETWEEN).any(|choice| choice == one);
+    if kind != "multi" {
+        return known(value);
+    }
+    let picked: Vec<&str> = value.split(BETWEEN).collect();
+    let twice = picked
+        .iter()
+        .enumerate()
+        .any(|(at, one)| picked.iter().skip(at.saturating_add(1)).any(|other| other == one));
+    !twice && picked.iter().all(|one| known(one))
+}
+
+/// What a field would say of its kind, its choices and its value once `changes` are made to `now`,
+/// and whether that value may fill it.
+fn fits(now: &Props, changes: &[(PropKey, Option<AttrValue>)]) -> bool {
+    let after = |name: &str| {
+        let said = changes.iter().rev().find(|(prop, _)| *prop == key(name));
+        match said {
+            Some((_, Some(AttrValue::Str(said)))) => Some(said.to_string()),
+            Some(_) => None,
+            None => text(now, name).map(ToString::to_string),
+        }
+    };
+    chosen(after(KIND).as_deref(), after(CHOICES).as_deref(), after(VALUE).as_deref())
+}
+
 fn named(args: &Args) -> Result<&str, CommandError> {
     let id = args.str("id")?;
     if id.is_empty() || !plain(id, LONGEST_ID) {
@@ -387,6 +464,9 @@ fn insert(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     }
     args.str("type")?;
     let changes = said(args)?;
+    if !fits(&Props::default(), &changes) {
+        return Err(CommandError::BadArg(Arc::from("value")));
+    }
     let Some((node, at)) = tx.head() else {
         return Ok(Applied::NotApplicable);
     };
@@ -420,6 +500,13 @@ fn set(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let Some((node, from, to)) = target(tx, args)? else {
         return Ok(Applied::NotApplicable);
     };
+    // A field that is chosen from is filled with what may be chosen, whichever of the two is said.
+    let now = tx.doc().ids_between(node, from, to).and_then(|ids| {
+        ids.iter().find_map(|range| tx.doc().char_props(range).into_iter().next().map(|(_, props)| props))
+    });
+    if !fits(&now.unwrap_or_default(), &changes) {
+        return Err(CommandError::BadArg(Arc::from("value")));
+    }
     tx.set_props(node, from, to, changes)?;
     Ok(Applied::Yes)
 }
@@ -445,7 +532,7 @@ impl Plugin for Field {
             inherits: false,
             on: Scope::Everywhere,
         };
-        for name in [FIELD, NAME, KIND, VALUE, PARTY, DATA, FORMAT, DIRECTION, SHOWN] {
+        for name in [FIELD, NAME, KIND, VALUE, PARTY, DATA, FORMAT, DIRECTION, SHOWN, CHOICES] {
             r.prop(spec(name, ValueType::Str))?;
         }
         r.prop(spec(REQUIRED, ValueType::Bool))?;
