@@ -1,0 +1,54 @@
+// The editor, put on a page in one call: the engine, its fonts, the page's view, and — for a document
+// the server keeps — the link to its room. What an application imports.
+
+import init, { Engine } from './pkg/ed_clm_wasm.js';
+import { EditorView } from './editor.js';
+import { join } from './sync.js';
+
+let started = null;
+
+/**
+ * Put the editor into `host`, an element that scrolls.
+ *
+ * `fonts`: `[{ family, url, bold, italic }]` — the files the pages are set in; the first families
+ * given are also where letters are looked for that a text's own family has not.
+ *
+ * For a document the server keeps: `server` (the address its rooms are reached at, `wss://…`), `doc`
+ * (the document's name) and `pass` (what the application signed for this user and document, or a
+ * function that gives a fresh one — asked again whenever the page comes back after its connection
+ * was cut). Without `server` the document is a new one of this page alone.
+ *
+ * `names`: a function from who the application says someone is to the name shown over their caret.
+ * `cover`, `backdrop`, `zoom`, `resolve`, `sheet`: as the view takes them.
+ *
+ * Resolves with `{ view, engine, link, seat }`: `link` and `seat` are nothing for a document of the
+ * page's own. `seat` is what the server lets this user do (`owner`, `reader`, `party:…`).
+ */
+export async function mount(host, options = {}) {
+    started ??= init();
+    await started;
+    const { server, doc, pass = '', fonts = [], names } = options;
+    const room = server ? await join(server, doc, pass) : null;
+    const engine = room
+        ? new Engine(room.actor, room.counter, room.seq, room.snapshot, room.seat)
+        : new Engine(7n, 1n, 0n, Engine.blank(), '');
+    const fetched = await Promise.all(
+        fonts.map(async (font) => new Uint8Array(await (await fetch(font.url)).arrayBuffer())),
+    );
+    fonts.forEach((font, index) => {
+        if (!engine.add_font(font.family, font.bold === true, font.italic === true, fetched[index])) {
+            throw new Error(`${font.url} is no font`);
+        }
+    });
+    for (const family of new Set(fonts.map((font) => font.family))) {
+        engine.fall_back_to(family);
+    }
+    const view = new EditorView(host, engine, options);
+    if (room) {
+        if (names) {
+            room.link.nameOf = names;
+        }
+        room.link.attach(view, engine);
+    }
+    return { view, engine, link: room ? room.link : null, seat: room ? room.seat : null };
+}

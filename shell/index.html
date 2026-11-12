@@ -114,34 +114,24 @@
         </div>
         <div id="host"></div>
         <script type="module">
-            import init, { Engine } from './pkg/ed_clm_wasm.js';
-            import { EditorView } from './editor.js';
+            import { mount } from './mount.js';
 
-            import { join } from './sync.js';
-
-            await init();
             // With `?server=ws://…&doc=name` the document is the server's and shared with everyone in
             // its room; without, it is a new one of this page alone.
             const query = new URLSearchParams(location.search);
-            const room = query.get('server')
-                ? await join(query.get('server'), query.get('doc') ?? 'trial', query.get('pass') ?? '')
-                : null;
+            const { view, engine, link, seat } = await mount(document.getElementById('host'), {
+                server: query.get('server'),
+                doc: query.get('doc') ?? 'trial',
+                pass: query.get('pass') ?? '',
+                fonts: [
+                    { family: 'amiri', url: '../fixtures/fonts/Amiri-Regular.ttf' },
+                    { family: 'crimson', url: '../fixtures/fonts/CrimsonText-Regular.ttf' },
+                ],
+            });
             // The seat the pass gave: what the server lets this page's user do.
-            window.seat = room ? room.seat : null;
-            window.link = room ? room.link : null;
-            const engine = room
-                ? new Engine(room.actor, room.counter, room.seq, room.snapshot, room.seat)
-                : new Engine(7n, 1n, 0n, Engine.blank(), '');
-            const fonts = [
-                ['amiri', '../fixtures/fonts/Amiri-Regular.ttf'],
-                ['crimson', '../fixtures/fonts/CrimsonText-Regular.ttf'],
-            ];
-            for (const [family, url] of fonts) {
-                const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
-                engine.add_font(family, false, false, bytes);
-                engine.fall_back_to(family);
-            }
-            const view = new EditorView(document.getElementById('host'), engine);
+            window.seat = seat;
+            window.link = link;
+            const room = link ? { link } : null;
             const status = document.getElementById('status');
             const marks = { 'toggle-bold': 'bold', 'toggle-italic': 'italic', 'toggle-underline': 'underline', 'toggle-strike': 'strike' };
             const attrs = { 'set-align': 'align', 'set-direction': 'dir' };
@@ -220,7 +210,6 @@
                     view.focus();
                 });
             }
-            room?.link.attach(view, engine);
             if (room) {
                 // What the page says while its connection is cut: what is written waits and is sent on
                 // coming back.
