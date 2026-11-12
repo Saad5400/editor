@@ -493,6 +493,20 @@ def main():
         bigger = last_image()
         scale = page.evaluate('64 / window.editor.scale')
         check('a picture is made larger by its corner', drawn['width'] == 60 * 64 and abs(bigger['width'] - drawn['width'] - 40 * scale) < 3 and abs(bigger['height'] - drawn['height'] - 20 * scale) < 3 and bigger['floats'] is False, (drawn, bigger))
+        # A click on a picture picks it: the erase key then takes that picture away and nothing else.
+        middle = page.evaluate("""(image) => {
+            const k = window.editor.scale / 64;
+            const box = document.querySelector(`.ed-page[data-page="${image.page}"]`).getBoundingClientRect();
+            return [box.left + (image.x + image.width / 2) * k, box.top + (image.y + image.height / 2) * k];
+        }""", bigger)
+        many = page.evaluate("window.editor.ask('images').length")
+        page.mouse.click(middle[0], middle[1])
+        picked = page.evaluate('window.editor.engine.picked_text()')
+        page.keyboard.press('Backspace')
+        fewer = page.evaluate("window.editor.ask('images').length")
+        check('a click on a picture picks it, and the erase key takes it away', picked == '\ufffc' and fewer == many - 1, (picked, many, fewer))
+        page.keyboard.press('Control+z')
+        check('one step back brings the picture back', page.evaluate("window.editor.ask('images').length") == many)
         # The edge between two columns of a table is dragged: the column grows, its neighbour gives way.
         page.keyboard.press('Control+End')
         page.keyboard.press('Enter')

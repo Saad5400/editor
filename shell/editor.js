@@ -897,6 +897,14 @@ export class EditorView {
             this.pages.setPointerCapture(event.pointerId);
             return;
         }
+        // A click on a picture in its line picks the picture: what is typed next takes its place, the
+        // erase key takes it away, a command about pictures is about it.
+        const clicked = (this.ask('images') ?? []).find((image) => !image.floats && inside(image));
+        if (clicked && !event.shiftKey) {
+            const middle = Math.round(clicked.y + clicked.height / 2);
+            this.send(new Request().click(page, clicked.x + 1, middle, false).press(MOTION.right, true));
+            return;
+        }
         const held = this.fieldAt(page, x, y);
         const corner = held && atCorner(held);
         if (held && (corner || held.floats)) {
