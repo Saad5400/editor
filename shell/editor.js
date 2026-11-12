@@ -7,6 +7,8 @@ const AU = 64;
 const GAP = 16;
 /** How near its corner, in pixels, a field's box is taken hold of to change its size. */
 const GRIP = 8;
+/** How long a finger is held in place, in milliseconds, before the word under it is picked. */
+const HOLD = 500;
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
 const A4 = { width: 595, height: 842, top: 72, bottom: 72, start: 72, end: 72, rtl: false };
@@ -63,6 +65,7 @@ export class EditorView {
         this.grab = null;
         this.ghost = null;
         this.cells = null;
+        this.holding = null;
         this.dragging = false;
         this.composing = false;
         // How many UTF-16 units of the text being composed stand in the document.
@@ -137,6 +140,14 @@ export class EditorView {
         this.resizes.observe(host);
         this.pages.addEventListener('pointerdown', (event) => this.pointerDown(event));
         this.pages.addEventListener('pointermove', (event) => this.pointerMove(event));
+        for (const over of ['pointerup', 'pointercancel', 'pointerleave']) {
+            this.pages.addEventListener(over, () => clearTimeout(this.holding));
+        }
+        this.pages.addEventListener('pointermove', (event) => {
+            if (event.pointerType === 'touch' && Math.hypot(event.movementX, event.movementY) > 2) {
+                clearTimeout(this.holding);
+            }
+        });
         this.pages.addEventListener('pointerup', (event) => {
             this.dragging = false;
             if (this.grab) {
@@ -731,6 +742,13 @@ export class EditorView {
         const clicks = this.clicks(event);
         if (clicks >= 2 && !event.shiftKey) {
             this.send(new Request().pick(page, x, y, clicks === 2 ? PICK.word : PICK.block));
+            return;
+        }
+        if (event.pointerType === 'touch') {
+            // A finger held where it came down picks the word under it; a finger that moves scrolls.
+            clearTimeout(this.holding);
+            this.holding = setTimeout(() => this.send(new Request().pick(page, x, y, PICK.word)), HOLD);
+            this.click(page, x, y, event.shiftKey);
             return;
         }
         this.dragging = true;

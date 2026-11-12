@@ -684,6 +684,25 @@ def main():
         small.wait_for_timeout(500)
         stroked = small.evaluate("[document.getElementById('host').scrollTop, window.editor.engine.picked_text()]")
         check("a finger's stroke scrolls and picks nothing", stroked[0] > 100 and stroked[1] == '', stroked)
+        # A finger held in place picks the word under it; lifted at once, it picks nothing.
+        small.evaluate("document.getElementById('host').scrollTop = 0")
+        small.wait_for_timeout(100)
+        word_at = small.evaluate("""() => {
+            const { caret } = window.editor.send(new window.wire.Request().press(window.wire.MOTION.docStart, false));
+            const k = window.editor.scale / 64;
+            const box = document.querySelector('.ed-page[data-page="0"]').getBoundingClientRect();
+            return [box.left + caret.x * k + 4, box.top + (caret.y + caret.height / 2) * k];
+        }""")
+        point = [{'x': word_at[0], 'y': word_at[1]}]
+        finger.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': point})
+        finger.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
+        small.wait_for_timeout(700)
+        quick = small.evaluate('window.editor.engine.picked_text()')
+        finger.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': point})
+        small.wait_for_timeout(700)
+        finger.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
+        held = small.evaluate('window.editor.engine.picked_text()')
+        check('a finger held in place picks the word under it', quick == '' and held == 'line', (quick, held))
         # Two fingers drawn apart show the pages larger; drawn together, smaller again.
         two = lambda gap: [{'x': 200 - gap, 'y': 350, 'id': 1}, {'x': 200 + gap, 'y': 350, 'id': 2}]
         was = small.evaluate('window.editor.zoom')
