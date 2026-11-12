@@ -1019,7 +1019,10 @@ impl Writer {
         // The colour behind the cell, unless it is the white of the page, and where its content
         // stands in its room.
         let about = |name: &str| old.get("attrs").and_then(|attrs| attrs.get(name)).and_then(Value::as_str);
-        if let Some(fill) = about("backgroundColor").and_then(color).filter(|fill| *fill != 0xFFFF_FFFF) {
+        // A cell of titles that said no colour was shown on the old editor's grey.
+        let said = about("backgroundColor").and_then(color);
+        let fill = said.or(titles(old).then_some(TITLES_BEHIND));
+        if let Some(fill) = fill.filter(|fill| *fill != 0xFFFF_FFFF) {
             self.set(holder, table::FILL, AttrValue::Int(fill))?;
         }
         match about("verticalAlign") {
@@ -1103,7 +1106,13 @@ impl Writer {
                 let first = cell_child_id(grid, *row_id, *col_id);
                 let mut inside = Place { holder, after: Some(first) };
                 let before = self.report.blocks;
-                self.blocks(&mut inside, cell.old.get("content"), &Setting::default())?;
+                // The old editor showed the words of a cell of titles bold.
+                let mut setting = Setting::default();
+                if titles(cell.old) {
+                    let bold = (prop_key(&Name::new(marks::BOLD), true), Some(AttrValue::Bool(true)));
+                    setting.text = setting.text.with(&[bold]);
+                }
+                self.blocks(&mut inside, cell.old.get("content"), &setting)?;
                 if self.report.blocks > before {
                     let mut elems = ed_api::base::IdRangeSet::new();
                     elems.insert_id(first);
@@ -1114,6 +1123,14 @@ impl Writer {
         }
         Ok(Some(grid))
     }
+}
+
+/// The grey the old editor showed behind a cell of titles that said no colour of its own.
+const TITLES_BEHIND: i64 = 0xF5F5_F5FF;
+
+/// Whether an old cell is a cell of titles: the old editor showed those on grey, their words bold.
+fn titles(cell: &Value) -> bool {
+    kind_of(cell) == "tableHeader"
 }
 
 /// The least height each row of an old table said, in the order `rows_of` gives the rows.

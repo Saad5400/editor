@@ -31,7 +31,6 @@ MUTANTS = [
  ('every item says where to start', I, '                    if first_item && ordered {', '                    if ordered {'),
  ('a list starts at one whatever it says', I, 'AttrValue::Int(start.unwrap_or(1).max(1))', 'AttrValue::Int(1)'),
  ('the second paragraph of an item is an item', I, '                first_block = false;\n', ''),
- ('a quote is not set in', I, '                    inner.attrs.push((paragraph::INDENT_START, length(INDENT)));\n', ''),
  ('the text inside what is left out is lost', I, '                    self.left_out(&format!("node {other}"));\n                    self.blocks(place, node.get("content"), base)?;', '                    self.left_out(&format!("node {other}"));'),
  ('the empty block of a cell stays before its text', I, '                if self.report.blocks > before {', '                if false {'),
  ('the empty block of an empty cell goes too', I, '                if self.report.blocks > before {', '                if true {'),
@@ -93,4 +92,10 @@ MUTANTS = [
  ('a field on a PDF stands at the corner', I, '                (key(field::X), Some(AttrValue::Int(x))),\n                (key(field::Y), Some(AttrValue::Int(y))),\n                (key(field::WIDTH)', '                (key(field::X), Some(AttrValue::Int(0))),\n                (key(field::Y), Some(AttrValue::Int(y))),\n                (key(field::WIDTH)'),
  ('a field on a PDF may have no size', I, '                (key(field::HEIGHT), Some(AttrValue::Int(down.max(64)))),', '                (key(field::HEIGHT), Some(AttrValue::Int(down))),'),
  ('a field on a PDF is under the picture of its page', I, '            let after = self.doc.text_len(block).unwrap_or(0);', '            let after = 0;'),
+ ('a cell of titles is on white', I, "let fill = said.or(titles(old).then_some(TITLES_BEHIND));", "let fill = said;"),
+ ('every cell is on the grey of titles', I, "let fill = said.or(titles(old).then_some(TITLES_BEHIND));", "let fill = said.or(Some(TITLES_BEHIND));"),
+ ('the words of a cell of titles are plain', I, "                if titles(cell.old) {", "                if false {"),
+ ('the words of every cell are bold', I, "                if titles(cell.old) {", "                if true {"),
+ ('a field of the cover floats on the first page', I, 'if old_field.get("surface").and_then(Value::as_str) == Some("cover") {', 'if false {'),
+ ('a quote of the old editor is plain', I, "                    inner.attrs.push((quote::QUOTE, AttrValue::Bool(true)));\n", ''),
 ]

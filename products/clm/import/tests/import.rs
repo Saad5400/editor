@@ -205,6 +205,14 @@ fn tables_and_pictures_come_over() {
     assert_eq!(cell(4), cell(5), "two blocks of one cell");
     let ed_api::model::Body::Grid(grid) = holder.body() else { panic!("a table") };
     assert_eq!(grid.regions().count(), 1, "one merged cell");
+    // A cell of titles is on the grey the old editor showed it on, its words bold; a plain cell is not.
+    let behind = |at: usize| attr(&doc, cell(at), table::FILL);
+    assert_eq!(
+        (behind(0), behind(1), behind(3)),
+        (Some(AttrValue::Int(0xF5F5_F5FF)), Some(AttrValue::Int(0xF5F5_F5FF)), None)
+    );
+    let bold = |at: usize| prop(&doc, blocks[at], 0, marks::BOLD, true);
+    assert_eq!((bold(0), bold(1), bold(3)), (Some(AttrValue::Bool(true)), Some(AttrValue::Bool(true)), None));
     // Pixels become points: 200 by 100 pixels are 150 by 75 points; a picture that says no size has one.
     let side = |points: i32| Some(AttrValue::Int(i64::from(Au::points(points).0)));
     assert_eq!(prop(&doc, blocks[9], 4, image::IMAGE, false), word("/media/1/stamp.png"));
