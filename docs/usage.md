@@ -126,14 +126,14 @@ passes), and anything it wants to say *about* a document without it being part o
 give blocks names (`set-ref`), ask where they stand (`ask('blocks')`), and lay your own colours
 over text (`view.mark(group, [{ ref, from, to, color }])`).
 
-## On a telephone
+## Links
 
-A finger held in place picks the word under it, with a handle at each end to draw elsewhere; a handle
-held at the window's upper or lower edge scrolls it. Beside what is picked stands a small menu: copy,
-cut, paste, pick everything. Its words are English unless `mount` is given others:
-`words: { copy: 'نسخ', cut: 'قص', paste: 'لصق', all: 'تحديد الكل' }`. Paste reads the clipboard, which a
-browser allows only on a secure page and may ask the user about. `reading: 'auto'` shows the document
-in a narrow window as text to read rather than as sheets ([ADR 0042](adr/0042-a-layout-for-reading-on-a-small-screen.md)).
+`view.run('set-link', { value })` makes what is picked a link; with nothing picked and the caret in
+a link, it changes that whole link, and without a `value` takes it away. The command key with K
+does this for the user: it asks for the address through `view.askLink(now)` — the browser's own
+box unless you replace it with your dialog (return the address, `''` to take the link away, `null`
+for never mind; a promise is fine). A click with the command key follows a link through
+`view.onLink(address)`.
 
 ## Pictures
 
@@ -144,6 +144,12 @@ without one, a picture under about 3 MB is kept inside the document. A click on 
 its lower corner makes it larger or smaller.
 
 ## On a telephone
+
+A finger held in place picks the word under it, with a handle at each end to draw elsewhere; a handle
+held at the window's upper or lower edge scrolls it. Beside what is picked stands a small menu: copy,
+cut, paste, pick everything. Its words are English unless `mount` is given others:
+`words: { copy: 'نسخ', cut: 'قص', paste: 'لصق', all: 'تحديد الكل' }`. Paste reads the clipboard, which a
+browser allows only on a secure page and may ask the user about.
 
 Give `mount` `reading: 'auto'` and a window narrower than 640 pixels shows the document to be read:
 one column as wide as the screen in letters of their true size, without the page's margins, head
