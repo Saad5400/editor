@@ -831,6 +831,16 @@ def main():
         page.keyboard.type('!')
         closed = page.evaluate("[window.editor.ask('suggestions').length, window.editor.engine.picked_text()]")
         check('accepted, it is text like any other, and writing goes on unsuggested', closed[0] == 0 and last_line().endswith(' suggested!'), (closed, last_line()))
+        # The outline for a panel beside the pages: a title is told with its level, its number and
+        # the page it stands on; made a paragraph again, it is no longer in it.
+        before = page.evaluate("window.editor.ask('titles').length")
+        page.evaluate("() => { window.editor.run('set-heading', { level: 2 }); window.editor.run('set-heading-numbered', { value: true }); }")
+        outline = page.evaluate("window.editor.ask('titles')")
+        mine = outline[-1] if outline else {}
+        where = page.evaluate("window.editor.state.caret.page")
+        check('the outline tells a title with its level, its number and where it stands', len(outline) == before + 1 and mine.get('level') == 2 and mine.get('number', '').endswith('.') and mine.get('text', '').endswith(' suggested!') and mine.get('page') == where and 'y' in mine, (before, mine, where))
+        page.evaluate("window.editor.run('set-heading', {})")
+        check('made a paragraph again, it is in the outline no longer', page.evaluate("window.editor.ask('titles').length") == before, before)
         check('the browser reported no errors', not errors, errors)
         # On a telephone: the editor alone on its page, a finger's tap puts the caret and brings the
         # keyboard's field, and a finger's stroke scrolls without picking text.
