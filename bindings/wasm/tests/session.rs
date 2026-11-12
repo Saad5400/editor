@@ -259,7 +259,7 @@ fn a_request_that_cannot_be_read_stops_there_and_says_so() {
     assert!(short.results[0].is_err());
     let odd = reply(&session.dispatch(&[1, 2, 3]));
     assert!(odd.results[0].is_err());
-    let bad_motion = send(&mut session, Request::default().press(12, false));
+    let bad_motion = send(&mut session, Request::default().press(14, false));
     assert!(bad_motion.results[0].is_err());
     // A command nobody has and an argument of the wrong kind are refused with the reason.
     let none = send(&mut session, Request::default().run("no-such", &[]).typed("c"));
@@ -1057,7 +1057,26 @@ fn a_second_click_picks_the_word_and_a_third_the_block() {
     send(&mut session, Request::default().pick(0, x, y, 1));
     assert_eq!(session.picked_text(), "one two  three");
     assert_eq!(send(&mut session, Request::default().pick(5, x, y, 1)).results, [Ok(0)], "no such page");
-    assert!(send(&mut session, Request::default().pick(0, x, y, 2)).results[0].is_err());
+    assert!(send(&mut session, Request::default().pick(0, x, y, 3)).results[0].is_err());
+    // Held after a second click, the mouse picks on from the word that click picked: to the end
+    // of a word further on, to the start of one before it; with no word picked before, nothing.
+    let (x, y) = at(&mut session, 5);
+    send(&mut session, Request::default().pick(0, x, y, 0));
+    assert_eq!(session.picked_text(), "two");
+    let (far_x, _) = at(&mut session, 11);
+    send(&mut session, Request::default().pick(0, x, y, 0));
+    assert_eq!(send(&mut session, Request::default().pick(0, far_x, y, 2)).results, [Ok(1)]);
+    assert_eq!(session.picked_text(), "two  three");
+    let (near_x, _) = at(&mut session, 1);
+    send(&mut session, Request::default().pick(0, x, y, 0));
+    send(&mut session, Request::default().pick(0, near_x, y, 2));
+    assert_eq!(session.picked_text(), "one two");
+    // By blocks: to the start of the caret's block, then to the start of the one before.
+    send(&mut session, Request::default().press(DOC_END, false).press(12, false).typed("<"));
+    send(&mut session, Request::default().press(12, false).press(12, false).typed("^"));
+    assert_eq!(texts(&session), ["^one two  three", "<next"]);
+    send(&mut session, Request::default().press(13, false).typed(">"));
+    assert_eq!(texts(&session), ["^one two  three", "><next"]);
 }
 
 #[test]
