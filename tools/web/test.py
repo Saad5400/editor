@@ -1099,6 +1099,29 @@ def main():
         }""")
         wrote = [found for found in (versions['differs'] or []) if found.get('what') == 'inserted']
         check('a saved version is shown to be read, and how it differs from an earlier one', versions['read'] == ['The price is fixed. It is paid monthly.'] and versions['refused'] and versions['still'] == versions['read'] and len(wrote) == 1 and wrote[0].get('text') == ' It is paid monthly.', versions)
+        # A row of cells copied and pasted in the row under it: its cells are written into those
+        # cells, and no table is made.
+        page.keyboard.press('Control+End')
+        page.keyboard.press('Enter')
+        page.evaluate("window.editor.run('insert-table', { rows: 2, cols: 2 })")
+        page.keyboard.type('p')
+        page.keyboard.press('Tab')
+        page.keyboard.type('q')
+        cells_before = page.evaluate("window.editor.ask('cells').length")
+        page.evaluate("window.editor.run('pick-row')")
+        row = page.evaluate("""() => {
+            const data = new DataTransfer();
+            document.querySelector('.ed-input').dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, cancelable: true }));
+            return data.getData('text/html');
+        }""")
+        page.keyboard.press('ArrowRight')
+        page.keyboard.press('Tab')
+        count = len(texts())
+        page.evaluate(paste, [row, 'p q'])
+        page.wait_for_timeout(100)
+        after = texts()
+        filled = [text for text in after[-6:] if text]
+        check('cells copied are written into the cells they are pasted on', row.startswith('<table><tr><td>') and len(after) == count and page.evaluate("window.editor.ask('cells').length") == cells_before and filled[-4:] == ['p', 'q', 'p', 'q'], (row[:80], count, len(after), filled))
         # With the shift key the words alone go in.
         page.keyboard.press('Control+End')
         page.evaluate("document.querySelector('.ed-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'V', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }))")

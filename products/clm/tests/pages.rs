@@ -8476,6 +8476,71 @@ fn a_table_brought_with_cells_that_lie_over_others_has_them_so() {
 }
 
 #[test]
+fn cells_brought_to_a_table_are_written_into_its_cells() {
+    let start = || {
+        let mut world = World::new(sheet(260, 4000));
+        world.write(&["before", "after"]);
+        world.table(0, 3, 3);
+        world.name_cells();
+        world
+    };
+    let grid = |rows: &[&[&str]]| {
+        let mut pairs = vec![
+            ("n".to_owned(), int(1)),
+            ("0.kind".to_owned(), word("table")),
+            ("0.rows".to_owned(), int(rows.len() as i64)),
+            ("0.cols".to_owned(), int(rows[0].len() as i64)),
+        ];
+        for (row, cells) in rows.iter().enumerate() {
+            for (col, text) in cells.iter().enumerate() {
+                let filled = i64::from(!text.is_empty());
+                pairs.push((format!("0.{row}.{col}.n"), int(filled)));
+                if filled == 1 {
+                    pairs.push((format!("0.{row}.{col}.0.n"), int(1)));
+                    pairs.push((format!("0.{row}.{col}.0.0.text"), word(text)));
+                }
+            }
+        }
+        pairs.iter().fold(Args::new(), |args, (name, value)| args.with(name, value.clone()))
+    };
+    // Two by two, brought to the middle cell: it and its neighbours to the right and below take
+    // what is brought in place of what they held; no table is made inside a cell.
+    let mut world = start();
+    world.caret(5, 1);
+    world.run(paste::PASTE, &grid(&[&["A", "B"], &["C", "D"]]));
+    assert_eq!(world.texts(), ["before", "c1", "c2", "c3", "c4", "A", "B", "c7", "C", "D", "after"]);
+    world.doc().check().unwrap();
+    world.editor.undo().unwrap();
+    assert_eq!(world.texts()[5], "c5", "one step back");
+    // What would stand past the table's edge is left out; a cell brought empty empties its cell.
+    world.caret(9, 0);
+    world.run(paste::PASTE, &grid(&[&["", "X"], &["Y", "Z"]]));
+    assert_eq!(world.texts(), ["before", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "", "after"]);
+    // With cells picked, the first of them is where the writing starts; a cell with two blocks is
+    // one block again with what is brought.
+    let mut world = start();
+    world.caret(1, 2);
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    world.type_text("more");
+    world.across((7, 0), (1, 0));
+    world.run(paste::PASTE, &grid(&[&["new"]]));
+    assert_eq!(world.texts()[..4], ["before", "new", "c2", "c3"]);
+    // A table brought with something else, or to a block that is in no table, is a table of its own.
+    let mut world = start();
+    world.caret(0, 6);
+    world.run(paste::PASTE, &grid(&[&["own"]]));
+    assert_eq!(world.texts()[..3], ["before", "own", "c1"]);
+    let mut world = start();
+    world.caret(5, 2);
+    let both = grid(&[&["in"]]).with("n", int(2)).with("1.n", int(1)).with("1.0.text", word("and words"));
+    world.run(paste::PASTE, &both);
+    // No table is made inside a cell: it goes after the table the caret is in, the words after it.
+    assert_eq!(world.texts()[9..], ["c9", "in", "and words", "after"]);
+    world.doc().check().unwrap();
+    world.settle();
+}
+
+#[test]
 fn content_that_makes_no_sense_is_refused_and_nothing_goes_in() {
     let mut world = World::new(sheet(260, 4000));
     world.write(&["text"]);

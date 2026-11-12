@@ -18,7 +18,9 @@ Status: accepted, 2026-11-12. Source: the old editor (Tiptap reads and writes HT
    that makes no sense, refuse the whole of it — and is one step to undo. The first block of
    text goes into the caret's block and gives it its kind if it was empty; each block after it
    is a block of its own; what stood after the caret ends the last. A table goes after the
-   caret's block, by the table plugin's own command (`Tx::run`).
+   caret's block, by the table plugin's own command (`Tx::run`) — unless a table is all that is
+   brought and the caret is in a table: then its cells are written into the cells there, from
+   the caret's cell or the first of those picked, as a sheet of numbers takes them.
 4. With the shift key (the command key, shift and V) the words alone go in. So do they wherever
    the HTML holds nothing to put in, or the command refuses it.
 5. A finger's menu copies and pastes the same two ways where the browser allows it.
@@ -35,7 +37,6 @@ Status: accepted, 2026-11-12. Source: the old editor (Tiptap reads and writes HT
 ## Not built yet
 
 - Fields and clauses copied from this editor and put back as what they were (a field is pasted
-  as the words it shows); cells copied put into the cells under the caret (they are pasted as a
-  table); a pasted picture kept by the application's `upload` (it keeps the address it came with).
+  as the words it shows); a pasted picture kept by the application's `upload` (it keeps the address it came with).
 - The widths of a pasted table's columns (cells that lie over others are brought so).
 - What Word puts on the clipboard beyond HTML (its own lists say their numbers as text).

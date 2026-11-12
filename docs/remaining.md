@@ -17,8 +17,7 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 - Picking: from outside a table into it as whole cells (ADR 0043 picks cells from corner to
   corner, and `pick-column` a column).
 - Copying and pasting (ADR 0044 keeps looks, titles, lists, tables, links and pictures): fields
-  and clauses put back as what they were; cells put into the cells under the caret; the widths
-  of a pasted table's columns.
+  and clauses put back as what they were; the widths of a pasted table's columns.
 - Tables: lines and padding of a single cell, a table wider than the page.
 - Pictures: text flowing round one, cropping; its
   words (`alt`) are kept in the Word file and not yet in the PDF, which has no tags.

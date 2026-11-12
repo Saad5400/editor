@@ -614,6 +614,20 @@ fn texts_under(doc: &Document, cell: NodeId) -> Vec<NodeId> {
     ed_api::text_nodes(doc).into_iter().filter(under).collect()
 }
 
+/// The blocks of text of the cell that stands `down` rows under and `across` columns beside the
+/// cell a block is in, for whoever writes cells into cells: none of them for a place another cell
+/// lies over, and nothing at all outside the table or for a block that is in no table.
+pub fn cell_beside(doc: &Document, from: NodeId, down: usize, across: usize) -> Option<Vec<NodeId>> {
+    let at = place(doc, from)?;
+    let (row, col) = (at.row.checked_add(down)?, at.col.checked_add(across)?);
+    if row >= at.rows.len() || col >= at.cols.len() {
+        return None;
+    }
+    let starts = at.slot(row, col);
+    let cell = at.cell(row, col).filter(|_| (starts.row, starts.col) == (row, col));
+    Some(cell.map_or_else(Vec::new, |cell| texts_under(doc, cell.id())))
+}
+
 /// What is picked between two blocks that stand in different cells of one table: the cells from
 /// the one's to the other's as corners, each whole, whatever lies between them in reading order.
 fn picks(doc: &Document, first: NodeId, last: NodeId) -> Option<ed_api::Picked> {

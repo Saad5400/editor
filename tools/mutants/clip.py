@@ -40,4 +40,9 @@ MUTANTS = [
  ('a cell lies over columns only', P, "let down = cell.rows.saturating_sub(1).saturating_mul(width);", "let down = 0_usize;"),
  ('a cell lies over rows only', P, "let last = at.saturating_add(down).saturating_add(cell.cols.saturating_sub(1));", "let last = at.saturating_add(down);"),
  ('a cell may lie past the edge of its table', P, "(1, most.saturating_sub(at)), Some(1))?;", "(1, most), Some(1))?;"),
+ ('cells brought to a table make a table of their own', P, "        return into_cells(tx, at, rows);", "        let _ = rows;"),
+ ('what a cell held stays beside what is brought', P, "                tx.run(editing::DELETE_BACKWARD, &Args::new())?;\n            }\n            tx.place_caret(first, 0)?;", "            }\n            tx.place_caret(first, 0)?;"),
+ ('every cell brought is written into the first', 'plugins/table/src/lib.rs', "let (row, col) = (at.row.checked_add(down)?, at.col.checked_add(across)?);", "let (row, col) = (at.row, at.col);"),
+ ('cells past the edge are written into the last', 'plugins/table/src/lib.rs', "    if row >= at.rows.len() || col >= at.cols.len() {\n        return None;\n    }\n    let starts", "    let (row, col) = (row.min(at.rows.len().saturating_sub(1)), col.min(at.cols.len().saturating_sub(1)));\n    let starts"),
+ ('a table with something else is written into cells', P, "if let ([Block::Table(rows)], Some(at)) = (all.as_slice(), at)", "if let ([Block::Table(rows), ..], Some(at)) = (all.as_slice(), at)"),
 ]

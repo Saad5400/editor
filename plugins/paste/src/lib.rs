@@ -29,7 +29,9 @@ pub const ID: &str = "paste";
 ///
 /// The first block of text goes into the caret's block, and gives it its kind if that block was
 /// empty; every block after it is a block of its own, and what stood after the caret ends the
-/// last one. A table goes after the caret's block.
+/// last one. A table goes after the caret's block — unless it is all that is brought and the
+/// caret is in a table: then its cells are written into the cells there, from the caret's cell
+/// (or the first of the cells picked) on, each in place of what its cell held.
 pub const PASTE: &str = "paste";
 
 /// No more blocks than this are put in at once, and no more stretches in one block.
@@ -321,10 +323,48 @@ fn put(tx: &mut Tx<'_>, all: &[Block]) -> Result<(), CommandError> {
     Ok(())
 }
 
+/// Write the cells of a table brought into the cells of the table the caret is in, from the
+/// caret's cell — or the first of the cells picked — on: each takes the place of what its cell
+/// held. Cells that would stand past the table's edge are left out, and a place a cell lies over
+/// takes nothing.
+fn into_cells(tx: &mut Tx<'_>, from: NodeId, rows: &[Vec<Cell>]) -> Result<Applied, CommandError> {
+    let mut written = false;
+    for (down, cells) in rows.iter().enumerate() {
+        for (across, cell) in cells.iter().enumerate() {
+            let Some(texts) = table::cell_beside(tx.doc(), from, down, across) else { continue };
+            let (Some(first), Some(last)) = (texts.first().copied(), texts.last().copied()) else { continue };
+            // What the cell held goes: all of it is picked and erased, and one empty block is left.
+            let end = tx.doc().text_len(last).unwrap_or(0);
+            if texts.len() > 1 || end > 0 {
+                let doc = tx.doc();
+                let ends = doc.anchor_at(first, 0, ed_api::model::Side::Before).zip(doc.anchor_at(
+                    last,
+                    end,
+                    ed_api::model::Side::After,
+                ));
+                let Some((anchor, head)) = ends else { continue };
+                tx.select(Some(ed_api::Selection { anchor, head }));
+                tx.run(editing::DELETE_BACKWARD, &Args::new())?;
+            }
+            tx.place_caret(first, 0)?;
+            put(tx, &cell.blocks)?;
+            written = true;
+        }
+    }
+    Ok(if written { Applied::Yes } else { Applied::NotApplicable })
+}
+
 fn paste(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let all = blocks(args, "", 0)?;
     if all.is_empty() || tx.head().is_none() {
         return Ok(Applied::NotApplicable);
+    }
+    // A table and nothing else, brought to a table: its cells go into the cells there.
+    let at = tx.spans().first().map(|(node, ..)| *node);
+    if let ([Block::Table(rows)], Some(at)) = (all.as_slice(), at)
+        && table::cell_beside(tx.doc(), at, 0, 0).is_some()
+    {
+        return into_cells(tx, at, rows);
     }
     // What is picked goes first, as when text is typed over it.
     let picked = tx.spans().iter().any(|(_, from, to)| to > from);
