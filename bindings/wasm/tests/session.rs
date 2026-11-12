@@ -539,6 +539,12 @@ fn the_two_ends_of_what_is_picked_are_told_and_taken_hold_of() {
         ends[6].cast_signed() > ends[2].cast_signed(),
         "the end that moves is on a line further down: {ends:?}"
     );
+    // Each end is told on the page it stands on: the second block on a page of its own.
+    let own_page = Request::default().run(paragraph::SET_KEEP, &[(paragraph::PAGE_BREAK, Arg::Yes(true))]);
+    send(&mut session, Request::default().press(DOC_END, false));
+    send(&mut session, own_page.layout(8).press(DOC_START, false).press(DOC_END, true));
+    let ends = words(&session.ends());
+    assert_eq!((ends[0], ends[4]), (0, 1), "{ends:?}");
 }
 
 #[test]
