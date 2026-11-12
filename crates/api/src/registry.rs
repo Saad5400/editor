@@ -234,7 +234,7 @@ impl Registrar<'_> {
     /// A question the application may ask about a document, which changes nothing.
     pub fn answer<F>(&mut self, name: &Name, answer: F) -> Result<(), RegisterError>
     where
-        F: Fn(&Document, &crate::Args) -> Vec<crate::Args> + Send + Sync + 'static,
+        F: Fn(&Document, &crate::Args) -> Vec<crate::Told> + Send + Sync + 'static,
     {
         if let Some((first, _)) = self.build.answers.get(name) {
             return Err(RegisterError::DuplicateName {
@@ -619,7 +619,7 @@ impl Registry {
 
     /// What the plugin that answers this question says about the document; `None` for a question
     /// nobody answers.
-    pub fn ask(&self, name: &Name, doc: &Document, args: &crate::Args) -> Option<Vec<crate::Args>> {
+    pub fn ask(&self, name: &Name, doc: &Document, args: &crate::Args) -> Option<Vec<crate::Told>> {
         self.answers.get(name).map(|(_, answer)| answer(doc, args))
     }
 

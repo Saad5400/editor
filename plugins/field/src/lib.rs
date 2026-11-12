@@ -10,8 +10,8 @@ use ed_api::display::Color;
 use ed_api::inline::{Object, Shown, TextStyle, picture_address};
 use ed_api::model::{AttrValue, Body, Document, NodeId, PropKey, Props, TextProps};
 use ed_api::{
-    Applied, Args, CommandError, Name, Plugin, PropSpec, RegisterError, Registrar, Scope, Tx, ValueType,
-    prop_key, text_nodes,
+    Applied, Args, CommandError, Name, Plugin, PropSpec, RegisterError, Registrar, Scope, Told, Tx,
+    ValueType, prop_key, text_nodes,
 };
 
 pub const ID: &str = "field";
@@ -71,6 +71,8 @@ const DRAWN: [&str; 3] = ["signature", "initials", "stamp"];
 /// A question: every field of the document in reading order, each with its `id`, `name`, `type`,
 /// `value`, `party`, `shown` and `data` where it has them, and whether it is `required`, `filled` and
 /// `floats`. Asked with `waiting` true: only the fields the document waits for before it is signed.
+/// Each record is about the field's character, so whoever lays the document out adds where its box
+/// stands.
 pub const FIELDS: &str = "fields";
 
 /// The character a field is in the text.
@@ -208,17 +210,20 @@ pub fn fields(doc: &Document) -> Vec<Arc<str>> {
 /// must be filled and are not.
 pub fn waiting(doc: &Document) -> Vec<Arc<str>> {
     let waited = told(doc, &Args::new().with("waiting", AttrValue::Bool(true)));
-    waited.iter().filter_map(|field| field.str("id").ok().map(Arc::from)).collect()
+    waited.iter().filter_map(|field| field.said.str("id").ok().map(Arc::from)).collect()
 }
 
 /// The answer to `FIELDS`.
-fn told(doc: &Document, args: &Args) -> Vec<Args> {
+fn told(doc: &Document, args: &Args) -> Vec<Told> {
     let only_waiting = matches!(args.get("waiting"), Some(AttrValue::Bool(true)));
     let mut found = Vec::new();
     for node in text_nodes(doc) {
-        let Some(node) = doc.node(node) else { continue };
-        let Body::Inline(runs) = node.body() else { continue };
+        let Some(holder) = doc.node(node) else { continue };
+        let Body::Inline(runs) = holder.body() else { continue };
+        let mut end = 0_u64;
         for run in runs.iter().filter(|run| run.is_live()) {
+            let at = end;
+            end = at.saturating_add(u64::try_from(run.text().encode_utf16().count()).unwrap_or(u64::MAX));
             let props = run.props();
             let Some(id) = text(props, FIELD) else { continue };
             let must = text(props, KIND).is_some_and(|kind| DRAWN.contains(&&**kind))
@@ -245,7 +250,7 @@ fn told(doc: &Document, args: &Args) -> Vec<Args> {
                     field = field.with(arg, AttrValue::Str(Arc::clone(said)));
                 }
             }
-            found.push(field);
+            found.push(Told { said: field, at: Some((node, at)) });
         }
     }
     found

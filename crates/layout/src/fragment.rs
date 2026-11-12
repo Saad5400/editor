@@ -61,6 +61,12 @@ pub trait Payload: Any + Send + Sync + fmt::Debug {
     fn cover(&self, at: Rect, from: u64, to: u64, boxes: &mut Vec<Rect>) {
         let _ = (at, from, to, boxes);
     }
+
+    /// Add the box of every object that stands in the node's text in this fragment — a picture, a box
+    /// with words in it — with the offset of its character, whether it stands in its line or floats.
+    fn objects(&self, at: Rect, found: &mut Vec<(u64, Rect)>) {
+        let _ = (at, found);
+    }
 }
 
 /// A move of the caret that the node's own text decides.

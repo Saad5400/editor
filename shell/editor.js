@@ -110,8 +110,9 @@ export class EditorView {
 
     /**
      * Ask a plugin about the document, which changes nothing: `ask('fields')` gives every field,
-     * `ask('fields', { waiting: true })` those still to be filled before signing. Null for a question
-     * nobody answers.
+     * `ask('fields', { waiting: true })` those still to be filled before signing. A record about an
+     * object whose page is made says where it stands: `page`, and `x`, `y`, `width`, `height` in 1/64
+     * point from the sheet's top left corner. Null for a question nobody answers.
      */
     ask(name, args = {}) {
         return answers(this.engine.ask(new Request().named(name, args).encode()));

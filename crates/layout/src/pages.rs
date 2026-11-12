@@ -242,6 +242,15 @@ impl Paginator {
         })
     }
 
+    /// The page the object at an offset of a node's text is on, and its box there. `None` if no object
+    /// is there, or while that page is not made.
+    pub fn object(&self, node: NodeId, offset: u64) -> Option<(usize, ed_display::Rect)> {
+        self.pages_of(node).find_map(|number| {
+            let found = crate::paint::object(self.pages.get(number)?, &self.geometry, node, offset)?;
+            Some((number, found))
+        })
+    }
+
     fn forget_pages(&mut self) {
         self.pages.clear();
         self.tail = None;

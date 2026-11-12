@@ -443,6 +443,8 @@ impl Session {
     /// a command's are written. The reply: a word that is 1, the count of records, and each record a
     /// count of names with their values; or a single word 0 for a question nobody answers, or one that
     /// cannot be read.
+    /// A record about an object in the text whose page is made also says where the object stands:
+    /// `page`, `x`, `y`, `width`, `height`.
     pub fn ask(&self, request: &[u8]) -> Vec<u8> {
         let mut input = In(request);
         let asked = input.str().map(Name::new).zip(args(&mut input));
@@ -455,9 +457,20 @@ impl Session {
         };
         out.word(1);
         out.count(records.len());
-        for record in &records {
-            out.count(record.iter().count());
-            for (name, found) in record.iter() {
+        for record in records {
+            // Where the record's object stands, if its page is made: in 1/64 point from the sheet's
+            // top left corner, as a caret's place is.
+            let stands = record.at.and_then(|(node, offset)| self.view.pages().object(node, offset));
+            let mut said = record.said;
+            if let Some((page, rect)) = stands {
+                let sides = [("x", rect.x), ("y", rect.y), ("width", rect.width), ("height", rect.height)];
+                said = said.with("page", AttrValue::Int(i64::try_from(page).unwrap_or(i64::MAX)));
+                for (name, side) in sides {
+                    said = said.with(name, AttrValue::Int(i64::from(side.0)));
+                }
+            }
+            out.count(said.iter().count());
+            for (name, found) in said.iter() {
                 out.bytes(name.as_bytes());
                 value(&mut out, found);
             }

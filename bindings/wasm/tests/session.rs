@@ -968,8 +968,20 @@ fn what_another_user_writes_between_two_letters_is_not_undone_with_them() {
     assert_eq!(texts(&ann), ["B"], "both of her letters go in one step, his stays");
 }
 
-/// What a question is answered with: the records, each its names and values in the order they came.
+/// Where on the pages the binding says a record's object stands.
+const PLACE: [&str; 5] = ["height", "page", "width", "x", "y"];
+
+/// What a question is answered with: the records, each its names and values in the order they came,
+/// without where each stands.
 fn ask(session: &Session, name: &str, args: &[(&str, Arg<'_>)]) -> Option<Vec<Vec<(String, String)>>> {
+    let mut records = ask_all(session, name, args)?;
+    for record in &mut records {
+        record.retain(|(name, _)| !PLACE.contains(&name.as_str()));
+    }
+    Some(records)
+}
+
+fn ask_all(session: &Session, name: &str, args: &[(&str, Arg<'_>)]) -> Option<Vec<Vec<(String, String)>>> {
     let request = Request::default().run(name, args).0;
     let bytes = session.ask(&request[4..]);
     let all = words(&bytes);
@@ -996,6 +1008,10 @@ fn ask(session: &Session, name: &str, args: &[(&str, Arg<'_>)]) -> Option<Vec<Ve
                 1 => {
                     at += 1;
                     (all[at - 1] != 0).to_string()
+                }
+                2 => {
+                    at += 2;
+                    (u64::from(all[at - 2]) | u64::from(all[at - 1]) << 32).cast_signed().to_string()
                 }
                 3 => text(&mut at),
                 other => panic!("a value of type {other}"),
@@ -1057,6 +1073,27 @@ fn the_application_asks_a_plugin_about_the_document_and_is_told() {
     // A question whose arguments are cut off is not one.
     let cut = Request::default().bytes(field::FIELDS.as_bytes()).0;
     assert_eq!(words(&session.ask(&cut)), [0]);
+    // Each field is told with where its box is drawn: the page, and the box in 1/64 point.
+    let boxes: Vec<Vec<(String, String)>> = shown(&session, 0)
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Fill { rect, color } if [field::EMPTY, field::FILLED].contains(color) => Some(record(&[
+                ("height", &rect.height.0.to_string()),
+                ("page", "0"),
+                ("width", &rect.width.0.to_string()),
+                ("x", &rect.x.0.to_string()),
+                ("y", &rect.y.0.to_string()),
+            ])),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(boxes.len(), 2);
+    let mut places = ask_all(&session, field::FIELDS, &[]).unwrap();
+    for record in &mut places {
+        record.retain(|(name, _)| PLACE.contains(&name.as_str()));
+    }
+    assert_eq!(places, boxes);
     // Asking changes nothing, and a question nobody answers has no answer.
     let before = session.snapshot();
     assert_eq!(ask(&session, "weather", &[]), None);

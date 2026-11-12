@@ -16,6 +16,8 @@ pub use layout::{
     Prepared, Rest, RoomFn, Rules, Sheet, SheetFn, Space, Stats,
 };
 pub use pages::{Geometry, Page, Paginator};
-pub use paint::{Hit, caret, cover, hit, line_edge, line_step, paint, paint_fragment, step, text_nodes};
+pub use paint::{
+    Hit, caret, cover, hit, line_edge, line_step, object, paint, paint_fragment, step, text_nodes,
+};
 pub use resources::Resources;
 pub use token::{Part, Token};

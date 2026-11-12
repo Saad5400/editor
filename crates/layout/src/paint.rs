@@ -130,6 +130,18 @@ pub fn cover(page: &Page, geometry: &Geometry, node: NodeId, from: u64, to: u64)
     found
 }
 
+/// The box on the page of the object that is the character at an offset of a node's text. `None` if
+/// that character is no object, or stands on another page.
+pub fn object(page: &Page, geometry: &Geometry, node: NodeId, offset: u64) -> Option<Rect> {
+    let mut found = Vec::new();
+    for (fragment, at) in boxes(page, geometry) {
+        if let (true, Some(payload)) = (fragment.node == node, &fragment.payload) {
+            payload.objects(at, &mut found);
+        }
+    }
+    found.into_iter().find(|(at, _)| *at == offset).map(|(_, rect)| rect)
+}
+
 /// Where a caret goes from a place in a node's text, asked of the node's part on this page. `None` if
 /// the node has no text here.
 pub fn step(page: &Page, geometry: &Geometry, at: Hit, how: Step) -> Option<Stepped> {

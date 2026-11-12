@@ -5964,8 +5964,10 @@ fn a_field_says_what_it_shows_and_whether_the_document_waits_for_it() {
     assert_eq!(waiting(&world), ["sign"]);
     // Asked, the plugin tells all of it: what each field has, and nothing it has not.
     world.run(field::SET_FIELD, &named("file").with("data", word("{}")).with("x", int(640)));
-    let told =
-        |world: &World| world.registry.ask(&Name::new(field::FIELDS), world.doc(), &Args::new()).unwrap();
+    let told = |world: &World| {
+        let all = world.registry.ask(&Name::new(field::FIELDS), world.doc(), &Args::new()).unwrap();
+        all.into_iter().map(|field| field.said).collect::<Vec<_>>()
+    };
     let yes = |yes: bool| AttrValue::Bool(yes);
     let file = Args::new()
         .with("id", word("file"))
@@ -6005,5 +6007,96 @@ fn a_field_says_what_it_shows_and_whether_the_document_waits_for_it() {
     for (arg, value) in [("required", word("yes")), ("required", int(1)), ("shown", word(&long))] {
         let bad = Err(CommandError::BadArg(Arc::from(arg)));
         assert_eq!(world.try_run(field::SET_FIELD, &named("note").with(arg, value)), bad, "{arg}");
+    }
+}
+
+#[test]
+fn the_layout_says_where_each_object_of_the_text_stands() {
+    // Fields in their lines, one that floats, one in a block from the right, some on a later page:
+    // where the layout says each stands is where its box is drawn.
+    for rtl_sheet in [false, true] {
+        let mut world = World::new(sheet(260, 150));
+        if rtl_sheet {
+            world.run(document::SET_PAGE, &Args::new().with(document::PAGE_DIRECTION, word("rtl")));
+        }
+        world.write(&["one two three", "four five", &LATIN.repeat(2), "six seven", "eight"]);
+        world.field(4, 5, "last", "Last", "text");
+        world.field(3, 4, "late", "Late", "date");
+        // In the last lines of a block that goes over to the next page, and floating from that block.
+        world.field(2, LATIN.len() * 2 - 10, "deep", "Deep", "text");
+        world.field(1, 9, "end", "End", "text");
+        world.field(1, 0, "start", "Start", "text");
+        world.field(0, 4, "mid", "Mid", "text");
+        let far = |points: i32| int(i64::from(pt(points).0));
+        let floats =
+            Args::new().with("id", word("over")).with("name", word("Over")).with("type", word("text"));
+        world.caret(0, 9);
+        world.run(field::INSERT_FIELD, &floats.with("x", far(30)).with("y", far(12)).with("width", far(40)));
+        let hangs =
+            Args::new().with("id", word("hangs")).with("name", word("Hangs")).with("type", word("text"));
+        world.caret(2, 3);
+        world.run(field::INSERT_FIELD, &hangs.with("x", far(100)).with("y", far(2)).with("width", far(30)));
+        world.caret(1, 3);
+        world.run(paragraph::SET_DIRECTION, &Args::new().with("value", word("rtl")));
+        world.fill("mid", "filled");
+        let pages = if rtl_sheet {
+            world.pages.update(world.editor.view());
+            assert!(world.pages.run(usize::MAX));
+            world.pages.pages().to_vec()
+        } else {
+            world.settle()
+        };
+        let geometry = world.pages.geometry();
+        assert_eq!(geometry.rtl, rtl_sheet);
+        assert!(pages.len() > 1, "{}", pages.len());
+        let painted: Vec<Vec<ed_display::Rect>> = pages
+            .iter()
+            .map(|page| boxes(&paint(page, &geometry)).into_iter().map(|found| found.1).collect())
+            .collect();
+        let fields = world.registry.ask(&Name::new(field::FIELDS), world.doc(), &Args::new()).unwrap();
+        assert_eq!(fields.len(), 8);
+        let mut stood: Vec<Vec<ed_display::Rect>> = vec![Vec::new(); pages.len()];
+        for field in &fields {
+            let (node, offset) = field.at.unwrap();
+            let (page, rect) = world.pages.object(node, offset).unwrap();
+            assert!(
+                painted[page].contains(&rect),
+                "{rtl_sheet} {field:?} at {rect:?} of {:?}",
+                painted[page]
+            );
+            stood[page].push(rect);
+            // Beside the object there is none.
+            assert_eq!(world.pages.object(node, offset + 1), None, "{field:?}");
+        }
+        // Every box drawn is some field's, and no two fields stand in one place.
+        for (page, drawn) in painted.iter().enumerate() {
+            let mut said = stood[page].clone();
+            let mut drawn = drawn.clone();
+            let order = |rect: &ed_display::Rect| (rect.y, rect.x);
+            said.sort_by_key(order);
+            drawn.sort_by_key(order);
+            assert_eq!(said, drawn, "page {page}");
+        }
+        assert!(stood.iter().filter(|page| !page.is_empty()).count() > 1, "fields on more than one page");
+        // The one that floats is as large as it says, the others as the helper made them.
+        let over = fields.iter().find(|field| field.said.str("id") == Ok("over")).unwrap();
+        let (node, offset) = over.at.unwrap();
+        let (page, rect) = world.pages.object(node, offset).unwrap();
+        assert_eq!((page, rect.width, rect.height), (0, pt(40), pt(18)));
+        // In a block on two pages: what floats stands once, with the block's first line; what is in
+        // its last lines stands on the later page.
+        let long = world.block(2);
+        let on = world.pages.pages_of(long);
+        assert_eq!(on.len(), 2, "{on:?}");
+        let place =
+            |id: &str| fields.iter().find(|field| field.said.str("id") == Ok(id)).unwrap().at.unwrap();
+        let (hangs, deep) = (place("hangs"), place("deep"));
+        assert_eq!((hangs.0, deep.0), (long, long));
+        assert_eq!(world.pages.object(long, hangs.1).map(|found| found.0), Some(on.start));
+        assert_eq!(ed_api::layout::object(&pages[on.start + 1], &geometry, long, hangs.1), None);
+        assert_eq!(world.pages.object(long, deep.1).map(|found| found.0), Some(on.start + 1));
+        // A letter is no object, and a block without pages has none.
+        assert_eq!(world.pages.object(world.block(0), 0), None);
+        assert_eq!(world.pages.object(id(9, 9), 0), None);
     }
 }

@@ -218,9 +218,23 @@ pub trait PluginState: Any + Send + Sync + fmt::Debug {
 }
 
 pub type CommandFn = dyn Fn(&mut Tx<'_>, &Args) -> Result<Applied, CommandError> + Send + Sync;
-/// What a plugin tells the application about a document when asked: a row of records, each named
-/// values as the arguments of a command are.
-pub type AnswerFn = dyn Fn(&Document, &Args) -> Vec<Args> + Send + Sync;
+/// What a plugin tells the application about a document when asked: a row of records.
+pub type AnswerFn = dyn Fn(&Document, &Args) -> Vec<Told> + Send + Sync;
+
+/// One record of an answer: named values as the arguments of a command are, and, if the record is
+/// about an object in the text, the node and the offset of its character — so that whoever lays the
+/// document out can add where on its pages the object stands.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Told {
+    pub said: Args,
+    pub at: Option<(NodeId, u64)>,
+}
+
+impl From<Args> for Told {
+    fn from(said: Args) -> Self {
+        Self { said, at: None }
+    }
+}
 pub type FilterFn = dyn Fn(&Tx<'_>) -> Result<(), Arc<str>> + Send + Sync;
 pub type NormaliseFn = dyn Fn(&mut Tx<'_>) -> Result<(), CommandError> + Send + Sync;
 pub type StateInit = dyn Fn(&Document) -> Arc<dyn PluginState> + Send + Sync;

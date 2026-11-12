@@ -320,15 +320,51 @@ impl Para {
             return;
         }
         for drawn in self.paints.iter().filter_map(|paint| paint.object.as_ref()) {
-            let Some((across, down)) = drawn.float else { continue };
-            let from_start = Au(at.x.0.saturating_add(across.0));
-            let from_end =
-                Au(at.x.0.saturating_add(at.width.0).saturating_sub(across.0).saturating_sub(drawn.width.0));
-            drawn.paint_box(
-                if self.rtl { from_end } else { from_start },
-                Au(at.y.0.saturating_add(down.0)),
-                list,
-            );
+            if let Some((x, top)) = self.floats_at(drawn, at) {
+                drawn.paint_box(x, top, list);
+            }
+        }
+    }
+
+    /// The corner of an object that floats from this block, whose box is `at`.
+    fn floats_at(&self, drawn: &Drawn, at: Rect) -> Option<(Au, Au)> {
+        let (across, down) = drawn.float?;
+        let from_start = Au(at.x.0.saturating_add(across.0));
+        let from_end =
+            Au(at.x.0.saturating_add(at.width.0).saturating_sub(across.0).saturating_sub(drawn.width.0));
+        Some((if self.rtl { from_end } else { from_start }, Au(at.y.0.saturating_add(down.0))))
+    }
+
+    /// The box of every object in some of the rows, drawn into a box whose top is the top of the first
+    /// of them, each with the offset of its character in UTF-16 units; and, with the block's first
+    /// line, of every object that floats from the block.
+    pub fn objects(&self, rows: &Range<usize>, at: Rect, found: &mut Vec<(u64, Rect)>) {
+        let first_top = self.rows.get(rows.start).map_or(Au::ZERO, |row| row.top);
+        let object =
+            |byte: usize| self.paints.get(self.paint_at(byte)).and_then(|paint| paint.object.as_ref());
+        for row in self.rows.get(rows.clone()).unwrap_or(&[]) {
+            let baseline = at.y.plus(row.top.minus(first_top)).plus(row.baseline);
+            for seen in &row.line.seen {
+                let Some(cluster) = self.shaped.clusters.get(seen.cluster) else { continue };
+                let Some(drawn) = object(cluster.start).filter(|drawn| drawn.float.is_none()) else {
+                    continue;
+                };
+                let x = Au(at.x.0.saturating_add(row.x.0).saturating_add(seen.x.0));
+                let rect = Rect { x, y: drawn.top(baseline), width: drawn.width, height: drawn.height };
+                found.push((self.units(cluster.start), rect));
+            }
+        }
+        if rows.start != 0 {
+            return;
+        }
+        for cluster in &self.shaped.clusters {
+            let Some(drawn) = object(cluster.start) else { continue };
+            if let Some((x, y)) = self.floats_at(drawn, at) {
+                found.push((
+                    self.units(cluster.start),
+                    Rect { x, y, width: drawn.width, height: drawn.height },
+                ));
+            }
         }
     }
 
@@ -462,13 +498,18 @@ impl Drawn {
     /// baseline. A box reaches as far under the baseline as its text does, so that text in a box no
     /// taller than its line reads on the line.
     fn paint(&self, x: Au, baseline: Au, list: &mut List) {
+        self.paint_box(x, self.top(baseline), list);
+    }
+
+    /// Where the object's top is on a line with this baseline.
+    fn top(&self, baseline: Au) -> Au {
         let under = match &self.what {
             What::Picture(_) => Au::ZERO,
             What::Boxed { text, .. } => {
                 text.rows.first().map_or(Au::ZERO, |row| row.height.minus(row.baseline))
             }
         };
-        self.paint_box(x, baseline.plus(under).minus(self.height), list);
+        baseline.plus(under).minus(self.height)
     }
 
     /// Draw the object with its corner at `x` and `top`.
@@ -579,6 +620,10 @@ impl Payload for TextPiece {
             let y = at.y.plus(row.top.minus(first_top));
             lines.push(Rect { x: at.x, y, width: at.width, height: row.height });
         }
+    }
+
+    fn objects(&self, at: Rect, found: &mut Vec<(u64, Rect)>) {
+        self.para.objects(&self.rows, at, found);
     }
 
     fn cover(&self, at: Rect, from: u64, to: u64, boxes: &mut Vec<Rect>) {
