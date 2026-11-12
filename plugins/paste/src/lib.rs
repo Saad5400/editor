@@ -22,7 +22,8 @@ pub const ID: &str = "paste";
 /// values that start with the block's number and a dot: `n` is how many blocks; `0.kind` is `p`
 /// for a paragraph, `h` for a title (with `0.level`, 1 to 6) or `table`. A block of text may say
 /// `0.list` (a kind of list) with `0.depth`, `0.align` (`center`, `end`, `justify`), `0.dir`
-/// (`rtl`, `ltr`) and `0.quote` (yes for a quote); its text is `0.n` stretches, each `0.0.text` with, where wanted, `0.0.bold`,
+/// (`rtl`, `ltr`), `0.quote` (yes for a quote) and any of a paragraph's settings under its own
+/// name (`0.indent-start`, `0.space-after`, `0.line-percent`, `0.tabs`, …); its text is `0.n` stretches, each `0.0.text` with, where wanted, `0.0.bold`,
 /// `0.0.italic`, `0.0.underline`, `0.0.strike`, `0.0.code`, `0.0.color`, `0.0.highlight`, `0.0.size`,
 /// `0.0.font` and `0.0.link`. A stretch that says `0.0.object` is an object carried as itself —
 /// a field — written as its plugin wrote it out. A stretch that says `0.0.image` in place of text is a picture had
@@ -77,6 +78,8 @@ struct Words {
     dir: Option<Arc<str>>,
     /// It is a quote.
     quote: bool,
+    /// What it says of how it is set, as the paragraph's own settings are named.
+    set: Vec<(&'static str, AttrValue)>,
     /// What the block was carried as, for the plugin whose it is to make it that again.
     carried: Option<Args>,
     runs: Vec<Run>,
@@ -235,6 +238,16 @@ fn blocks(args: &Args, under: &str, depth: usize) -> Result<Vec<Block>, CommandE
         };
         let align = one_of(args, &format!("{under}align"), &["center", "end", "justify"])?;
         let dir = one_of(args, &format!("{under}dir"), &["rtl", "ltr"])?;
+        // What the block says of how it is set: its indents, the room around it, its lines, its tabs.
+        let mut set = Vec::new();
+        for name in paragraph::SETTINGS {
+            let said = format!("{under}{name}");
+            match args.get(&said) {
+                None | Some(AttrValue::Null) => {}
+                Some(value) if paragraph::admits(name, value) => set.push((name, value.clone())),
+                Some(_) => return Err(bad(&said)),
+            }
+        }
         let quote = match args.get(&format!("{under}quote")) {
             None | Some(AttrValue::Null) => false,
             Some(AttrValue::Bool(quote)) => *quote,
@@ -245,7 +258,7 @@ fn blocks(args: &Args, under: &str, depth: usize) -> Result<Vec<Block>, CommandE
         for at in 0..count {
             runs.push(run(args, &format!("{under}{at}."))?);
         }
-        found.push(Block::Words(Words { level, list, align, dir, quote, carried, runs }));
+        found.push(Block::Words(Words { level, list, align, dir, quote, set, carried, runs }));
     }
     Ok(found)
 }
@@ -281,6 +294,10 @@ fn dress(tx: &mut Tx<'_>, node: NodeId, words: &Words) -> Result<(), CommandErro
     tx.set_attr(node, key(paragraph::ALIGN), word(&words.align))?;
     tx.set_attr(node, key(paragraph::DIRECTION), word(&words.dir))?;
     tx.set_attr(node, key(quote::QUOTE), words.quote.then_some(AttrValue::Bool(true)))?;
+    for name in paragraph::SETTINGS {
+        let said = words.set.iter().find(|(set, _)| *set == name).map(|(_, value)| value.clone());
+        tx.set_attr(node, key(name), said)?;
+    }
     Ok(())
 }
 

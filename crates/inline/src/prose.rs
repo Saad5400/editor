@@ -63,8 +63,15 @@ pub enum Change {
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Piece {
-    Text(Passage),
+    Text(Box<Passage>),
     Grid(Grid),
+}
+
+impl Piece {
+    /// A block of text as a piece.
+    pub fn text(passage: Passage) -> Self {
+        Self::Text(Box::new(passage))
+    }
 }
 
 /// What the items of a list are counted with.

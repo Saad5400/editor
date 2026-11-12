@@ -125,7 +125,7 @@ fn body(prose: &Prose) -> String {
 }
 
 fn only(passage: Passage) -> String {
-    body(&prose(vec![Piece::Text(passage)]))
+    body(&prose(vec![Piece::text(passage)]))
 }
 
 /// How often one text is in another.
@@ -135,7 +135,7 @@ fn times(whole: &str, piece: &str) -> usize {
 
 #[test]
 fn a_word_file_says_what_it_is_called_and_who_wrote_it() {
-    let prose = prose(vec![Piece::Text(plain("Hello."))]);
+    let prose = prose(vec![Piece::text(plain("Hello."))]);
     let about = |title: Option<&str>, author: Option<&str>| {
         let sources = Sources { image: &picture, plain: &[], family: None, review: true, title, author };
         let named = |(name, bytes): (String, Vec<u8>)| (name, String::from_utf8_lossy(&bytes).into_owned());
@@ -165,7 +165,7 @@ fn a_word_file_says_what_it_is_called_and_who_wrote_it() {
 
 #[test]
 fn a_word_file_is_a_zip_file_of_its_parts() {
-    let prose = prose(vec![Piece::Text(plain("Hello."))]);
+    let prose = prose(vec![Piece::text(plain("Hello."))]);
     let file = export(
         &prose,
         &Sources { image: &picture, plain: &[], family: None, review: true, title: None, author: None },
@@ -215,7 +215,7 @@ fn a_word_file_is_a_zip_file_of_its_parts() {
 }
 
 fn prose_of_many() -> Prose {
-    prose((0..200).map(|_| Piece::Text(plain("The same words again and again."))).collect())
+    prose((0..200).map(|_| Piece::text(plain("The same words again and again."))).collect())
 }
 
 #[test]
@@ -348,7 +348,7 @@ fn text_keeps_its_look() {
         ],
         ..plain("")
     };
-    let prose = prose(vec![Piece::Text(linked)]);
+    let prose = prose(vec![Piece::text(linked)]);
     let said = body(&prose);
     assert_eq!(times(&said, r#"<w:hyperlink r:id="rIdLink1" w:history="1"><w:r>"#), 2, "{said}");
     assert!(said.contains(r#"terms</w:t></w:r></w:hyperlink><w:hyperlink r:id="rIdLink1""#), "{said}");
@@ -361,7 +361,7 @@ fn text_keeps_its_look() {
         edge: Au::points(30),
         skip_first: false,
         first: None,
-        pieces: vec![Piece::Text(Passage { text: vec![to("x", "https://h.example")], ..plain("") })],
+        pieces: vec![Piece::text(Passage { text: vec![to("x", "https://h.example")], ..plain("") })],
     };
     let parts = parts(&Prose { head: Some(head), ..self::prose(vec![]) });
     assert!(
@@ -479,7 +479,7 @@ fn items_of_lists_are_word_s_own_lists_that_count_on_and_start_again() {
     use ed_inline::{Counted, Listed};
     let item = |counted: Counted, depth: u8, number: u64, label: &str, text: &str| {
         let list = Some(Listed { counted, depth, number });
-        Piece::Text(Passage { label: Some(Arc::from(label)), list, ..plain(text) })
+        Piece::text(Passage { label: Some(Arc::from(label)), list, ..plain(text) })
     };
     let numbers = Counted::Numbers;
     let prose = prose(vec![
@@ -488,7 +488,7 @@ fn items_of_lists_are_word_s_own_lists_that_count_on_and_start_again() {
         item(numbers, 1, 1, "1.", "under b"),
         item(numbers, 0, 3, "3.", "c"),
         item(numbers, 1, 1, "1.", "under c, counted from one again"),
-        Piece::Text(plain("between")),
+        Piece::text(plain("between")),
         item(numbers, 0, 4, "4.", "d goes on"),
         item(numbers, 0, 1, "1.", "starts again"),
         item(Counted::Dots, 0, 0, "•", "dot"),
@@ -496,7 +496,7 @@ fn items_of_lists_are_word_s_own_lists_that_count_on_and_start_again() {
         item(Counted::Letters, 0, 3, "c.", "from the third letter"),
         item(Counted::Abjad, 1, 2, "ب.", "from the second, a level down"),
         item(Counted::Levels, 1, 2, "1.2", "levels stay written"),
-        Piece::Text(Passage {
+        Piece::text(Passage {
             title: Some(2),
             label: Some(Arc::from("7.")),
             list: Some(Listed { counted: numbers, depth: 0, number: 7 }),
@@ -570,7 +570,7 @@ fn items_of_lists_are_word_s_own_lists_that_count_on_and_start_again() {
     assert!(parts["[Content_Types].xml"].contains(r#"PartName="/word/numbering.xml""#));
     assert!(parts["word/_rels/document.xml.rels"].contains(r#"Target="numbering.xml""#));
     // A file without lists has no such part.
-    let plain_parts = self::parts(&self::prose(vec![Piece::Text(plain("no lists"))]));
+    let plain_parts = self::parts(&self::prose(vec![Piece::text(plain("no lists"))]));
     assert!(!plain_parts.contains_key("word/numbering.xml"));
     assert!(!plain_parts["[Content_Types].xml"].contains("numbering"));
 }
@@ -602,7 +602,7 @@ fn a_label_stands_before_the_first_line() {
 }
 
 fn cell(col: usize, cols: usize, rows: usize, text: &str) -> GridCell {
-    GridCell { col, cols, rows, fill: None, stand: Stand::Top, pieces: vec![Piece::Text(plain(text))] }
+    GridCell { col, cols, rows, fill: None, stand: Stand::Top, pieces: vec![Piece::text(plain(text))] }
 }
 
 fn grid(rows: Vec<GridRow>) -> Grid {
@@ -708,7 +708,7 @@ fn a_table_is_written_with_its_columns_and_its_merged_cells() {
     assert!(!rows[2].contains("over") && rows[2].contains("long"), "{}", rows[2]);
     assert!(rows[2].contains(r#"<w:tcW w:w="1000" w:type="dxa"/></w:tcPr><w:p>"#), "{}", rows[2]);
     // A table left with no rows, or no columns, is not written at all.
-    let none = body(&prose(vec![Piece::Grid(grid(vec![])), Piece::Text(plain("after"))]));
+    let none = body(&prose(vec![Piece::Grid(grid(vec![])), Piece::text(plain("after"))]));
     assert!(!none.contains("<w:tbl>") && none.contains("after"), "{none}");
     let no_columns = Grid { columns: vec![], ..grid(vec![GridRow { height: None, cells: vec![] }]) };
     assert_eq!(body(&prose(vec![Piece::Grid(no_columns)])), "");
@@ -719,7 +719,7 @@ fn a_table_is_written_with_its_columns_and_its_merged_cells() {
     );
     let one = || Piece::Grid(grid(vec![GridRow { height: None, cells: vec![cell(0, 3, 1, "x")] }]));
     assert_eq!(times(&body(&prose(vec![one(), one()])), "<w:spacing w:line=\"20\""), 2);
-    let then_text = body(&prose(vec![one(), Piece::Text(plain("after"))]));
+    let then_text = body(&prose(vec![one(), Piece::text(plain("after"))]));
     assert_eq!(times(&then_text, "<w:spacing w:line=\"20\""), 0, "text after a table needs nothing between");
 }
 
@@ -765,10 +765,10 @@ fn what_stands_at_the_ends_of_pages_is_in_parts_of_its_own() {
         edge: Au::points(30),
         skip_first: false,
         first: None,
-        pieces: vec![Piece::Text(plain("Page {page} of {pages}."))],
+        pieces: vec![Piece::text(plain("Page {page} of {pages}."))],
     };
     let head = End { edge: Au::points(100), skip_first: false, pieces: vec![], first: None };
-    let prose = Prose { head: Some(head), foot: Some(foot), ..prose(vec![Piece::Text(plain("{page}"))]) };
+    let prose = Prose { head: Some(head), foot: Some(foot), ..prose(vec![Piece::text(plain("{page}"))]) };
     let parts = parts(&prose);
     let kinds = &parts["[Content_Types].xml"];
     assert!(kinds.contains(r#"PartName="/word/header1.xml""#) && kinds.contains("header+xml"));
@@ -785,7 +785,7 @@ fn what_stands_at_the_ends_of_pages_is_in_parts_of_its_own() {
         edge: Au::points(30),
         skip_first: false,
         first: None,
-        pieces: vec![Piece::Text(plain("صفحة {page} من {pages}"))],
+        pieces: vec![Piece::text(plain("صفحة {page} من {pages}"))],
     };
     let said = self::parts(&Prose { foot: Some(arabic), ..self::prose(vec![]) })["word/footer1.xml"].clone();
     assert_eq!(
@@ -816,7 +816,7 @@ fn what_stands_at_the_ends_of_pages_is_in_parts_of_its_own() {
     assert!(said.contains("<w:titlePg/></w:sectPr>"), "{said}");
     // Other words for the first page: a part of their own, which that page's head is; the foot, which
     // says nothing of the first page, is the same again there.
-    let cover = vec![Piece::Text(plain("Cover head"))];
+    let cover = vec![Piece::text(plain("Cover head"))];
     let own =
         Prose { head: prose.head.clone().map(|head| End { first: Some(cover), ..head }), ..prose.clone() };
     let own = self::parts(&own);
@@ -856,9 +856,9 @@ fn a_picture_keeps_the_words_that_say_what_it_shows() {
     let mut floating = object(Shown::Picture(Arc::from("/photo.jpg")), Some((Au::points(10), Au::points(5))));
     floating.object.as_mut().unwrap().said = Some(Arc::from("صورة"));
     let prose = prose(vec![
-        Piece::Text(with_objects(seal, 1)),
-        Piece::Text(with_objects(floating, 1)),
-        Piece::Text(with_objects(object(Shown::Picture(Arc::from("/moving.gif")), None), 1)),
+        Piece::text(with_objects(seal, 1)),
+        Piece::text(with_objects(floating, 1)),
+        Piece::text(with_objects(object(Shown::Picture(Arc::from("/moving.gif")), None), 1)),
     ]);
     let said = body(&prose);
     assert!(
@@ -877,11 +877,11 @@ fn a_picture_keeps_the_words_that_say_what_it_shows() {
 fn pictures_are_carried_in_the_file() {
     let logo = object(Shown::Picture(Arc::from("/logo.png")), None);
     let prose = prose(vec![
-        Piece::Text(with_objects(logo.clone(), 2)),
-        Piece::Text(with_objects(object(Shown::Picture(Arc::from("/photo.jpg")), None), 1)),
-        Piece::Text(with_objects(object(Shown::Picture(Arc::from("/moving.gif")), None), 1)),
-        Piece::Text(with_objects(object(Shown::Picture(Arc::from("/new.webp")), None), 1)),
-        Piece::Text(with_objects(object(Shown::Picture(Arc::from("/nowhere.png")), None), 1)),
+        Piece::text(with_objects(logo.clone(), 2)),
+        Piece::text(with_objects(object(Shown::Picture(Arc::from("/photo.jpg")), None), 1)),
+        Piece::text(with_objects(object(Shown::Picture(Arc::from("/moving.gif")), None), 1)),
+        Piece::text(with_objects(object(Shown::Picture(Arc::from("/new.webp")), None), 1)),
+        Piece::text(with_objects(object(Shown::Picture(Arc::from("/nowhere.png")), None), 1)),
     ]);
     let file = export(
         &prose,
@@ -934,7 +934,7 @@ fn pictures_are_carried_in_the_file() {
     let head = End {
         edge: Au::points(30),
         skip_first: false,
-        pieces: vec![Piece::Text(with_objects(logo, 1))],
+        pieces: vec![Piece::text(with_objects(logo, 1))],
         first: None,
     };
     let parts = self::parts(&Prose { head: Some(head), ..self::prose(vec![]) });
@@ -956,7 +956,7 @@ fn a_field_is_its_text_on_its_colour() {
     assert!(said.contains(r#"w:fill="FFF1C2""#));
     // The file that is kept leaves the colours that mark fields out, and the text reads as text.
     let clean = |passage: Passage| {
-        let prose = prose(vec![Piece::Text(passage)]);
+        let prose = prose(vec![Piece::text(passage)]);
         parts_with(&prose, &[empty, filled], None).remove("word/document.xml").unwrap()
     };
     let said = clean(with_objects(boxed("Ali", filled), 1));
@@ -1002,7 +1002,7 @@ fn what_is_under_review_is_written_as_word_shows_it() {
         Note { who: Arc::from("Ben"), text: Arc::from("Why <high>?\nSay.") },
         Note { who: Arc::from(""), text: Arc::from("Both.") },
     ];
-    let prose = Prose { notes, ..prose(vec![Piece::Text(first), Piece::Text(second)]) };
+    let prose = Prose { notes, ..prose(vec![Piece::text(first), Piece::text(second)]) };
     let said = body(&prose);
     // What a suggestion would take out is text Word shows struck, what it wrote is text Word shows
     // as new, each under its maker's name and a number of its own.
@@ -1053,5 +1053,5 @@ fn what_is_under_review_is_written_as_word_shows_it() {
     }
     assert!(document.contains(">high </w:t>") && document.contains(">fair</w:t>"));
     // A document without notes has no part for them.
-    assert!(!self::parts(&self::prose(vec![Piece::Text(plain("x"))])).contains_key("word/comments.xml"));
+    assert!(!self::parts(&self::prose(vec![Piece::text(plain("x"))])).contains_key("word/comments.xml"));
 }

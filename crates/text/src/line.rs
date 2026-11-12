@@ -30,21 +30,176 @@ pub struct LineEnd {
     pub kind: Break,
 }
 
-fn step(cluster: &Cluster, pen: Au) -> Au {
-    if !cluster.tab {
-        return cluster.advance;
+/// What the text after a tab does at the tab's stop.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TabKind {
+    /// It starts there.
+    Start,
+    /// It stands with its middle there.
+    Center,
+    /// It ends there.
+    End,
+}
+
+/// A place a tab goes to: how far from the edge the block's lines start at, what the text after
+/// the tab does there, and whether dots lead up to it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Stop {
+    pub at: Au,
+    pub kind: TabKind,
+    pub dots: bool,
+}
+
+/// The stops a block of text says; no block says more than eight. Kept small: a block's style
+/// is copied wherever the block is set.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Tabs {
+    /// Each stop in one number: how far it is in its low bits, then its kind, its dots, and that
+    /// it is there.
+    packed: [u32; 8],
+}
+
+impl Tabs {
+    /// How many stops a block may say, and the furthest one may be.
+    pub const MOST: usize = 8;
+    pub const FURTHEST: i32 = (1 << 24) - 1;
+
+    /// These stops; nothing where there are more than a block may say or one is too far.
+    pub fn new(stops: &[Stop]) -> Option<Self> {
+        let mut packed = [0_u32; 8];
+        if stops.len() > Self::MOST {
+            return None;
+        }
+        for (slot, stop) in packed.iter_mut().zip(stops) {
+            let at = u32::try_from(stop.at.0).ok().filter(|at| *at <= Self::FURTHEST.cast_unsigned())?;
+            let kind = match stop.kind {
+                TabKind::Start => 0,
+                TabKind::Center => 1,
+                TabKind::End => 2,
+            };
+            *slot = at | (kind << 28) | (u32::from(stop.dots) << 30) | (1 << 31);
+        }
+        Some(Self { packed })
     }
-    let stops = pen.0.checked_div(TAB.0).unwrap_or(0).saturating_add(1);
-    Au(stops.saturating_mul(TAB.0)).minus(pen)
+
+    /// The stops, in the order they were said.
+    pub fn stops(&self) -> impl Iterator<Item = Stop> + '_ {
+        self.packed.iter().filter(|packed| **packed >> 31 == 1).map(|packed| Stop {
+            at: Au(i32::try_from(packed & Self::FURTHEST.cast_unsigned()).unwrap_or(0)),
+            kind: match (packed >> 28) & 3 {
+                1 => TabKind::Center,
+                2 => TabKind::End,
+                _ => TabKind::Start,
+            },
+            dots: (packed >> 30) & 1 == 1,
+        })
+    }
+
+    /// The first stop further along than `at`.
+    fn after(&self, at: Au) -> Option<Stop> {
+        self.stops().filter(|stop| stop.at > at).min_by_key(|stop| stop.at)
+    }
+}
+
+/// Where the pen is as a line is set: tabs go to their stops, and the text after a tab that ends
+/// or is centred at its stop pulls the tab's room in as it grows.
+struct Pen<'a> {
+    tabs: &'a Tabs,
+    /// How far the line's text starts from the edge the stops are counted from.
+    lead: Au,
+    /// The pen before the tab that is still open, or the pen itself where none is.
+    base: Au,
+    /// The open tab: its stop from the line's start, what the text does there, its cluster, dots.
+    open: Option<(Au, TabKind, usize, bool)>,
+    /// The room the text since the open tab takes.
+    since: Au,
+}
+
+impl<'a> Pen<'a> {
+    fn new(shaped: &'a Shaped, start: usize) -> Self {
+        let lead = if start == 0 { shaped.leads.0 } else { shaped.leads.1 };
+        Self { tabs: &shaped.tabs, lead, base: Au::ZERO, open: None, since: Au::ZERO }
+    }
+
+    /// Where the pen is now.
+    fn at(&self) -> Au {
+        match self.open {
+            None => self.base,
+            Some((stop, TabKind::End, ..)) => stop.max(self.base.plus(self.since)),
+            Some((stop, TabKind::Center, ..)) => {
+                stop.plus(Au(self.since.0.div_euclid(2))).max(self.base.plus(self.since))
+            }
+            Some((stop, TabKind::Start, ..)) => stop.plus(self.since),
+        }
+    }
+
+    /// The open tab is closed: its cluster, how wide it came out, and whether dots lead over it.
+    fn close(&mut self) -> Option<(usize, Au, bool)> {
+        let at = self.at();
+        let (_, _, cluster, dots) = self.open.take()?;
+        let wide = at.minus(self.base).minus(self.since);
+        self.base = at;
+        self.since = Au::ZERO;
+        Some((cluster, wide, dots))
+    }
+
+    /// Take a cluster; a tab that was open before it is closed and told.
+    fn take(&mut self, index: usize, cluster: &Cluster) -> Option<(usize, Au, bool)> {
+        if !cluster.tab {
+            if self.open.is_some() {
+                self.since = self.since.plus(cluster.advance);
+            } else {
+                self.base = self.base.plus(cluster.advance);
+            }
+            return None;
+        }
+        let closed = self.close();
+        let from = self.lead.plus(self.base);
+        // Past the stops said, or where none is: one every 36 points.
+        let usual = || {
+            let stops = from.0.checked_div(TAB.0).unwrap_or(0).saturating_add(1);
+            (Au(stops.saturating_mul(TAB.0)).minus(self.lead), TabKind::Start, false)
+        };
+        let said = self.tabs.after(from).map(|stop| (stop.at.minus(self.lead), stop.kind, stop.dots));
+        let (stop, kind, dots) = said.unwrap_or_else(usual);
+        self.open = Some((stop, kind, index, dots));
+        closed
+    }
+}
+
+/// How wide each of the clusters `[start, end)` is on one line, and which of them are tabs dots
+/// lead over.
+fn widths(shaped: &Shaped, start: usize, end: usize) -> (Vec<Au>, Vec<usize>) {
+    let clusters = shaped.clusters.get(start..end).unwrap_or(&[]);
+    let mut widths: Vec<Au> = clusters.iter().map(|cluster| cluster.advance).collect();
+    let mut dotted = Vec::new();
+    let mut pen = Pen::new(shaped, start);
+    let mut tell = |closed: Option<(usize, Au, bool)>, widths: &mut Vec<Au>| {
+        if let Some((index, wide, dots)) = closed {
+            if let Some(width) = widths.get_mut(index) {
+                *width = wide;
+            }
+            if dots {
+                dotted.push(start.saturating_add(index));
+            }
+        }
+    };
+    for (index, cluster) in clusters.iter().enumerate() {
+        let closed = pen.take(index, cluster);
+        tell(closed, &mut widths);
+    }
+    let closed = pen.close();
+    tell(closed, &mut widths);
+    (widths, dotted)
 }
 
 /// The room clusters `[start, end)` take on one line, white space at the end not counted.
 pub fn solid(shaped: &Shaped, start: usize, end: usize) -> Au {
-    let (mut pen, mut solid) = (Au::ZERO, Au::ZERO);
-    for cluster in shaped.clusters.get(start..end).unwrap_or(&[]) {
-        pen = pen.plus(step(cluster, pen));
+    let (mut pen, mut solid) = (Pen::new(shaped, start), Au::ZERO);
+    for (index, cluster) in shaped.clusters.get(start..end).unwrap_or(&[]).iter().enumerate() {
+        pen.take(index, cluster);
         if !cluster.space && !cluster.tab && !cluster.hidden {
-            solid = pen;
+            solid = pen.at();
         }
     }
     solid
@@ -54,7 +209,7 @@ pub fn solid(shaped: &Shaped, start: usize, end: usize) -> Au {
 /// a line may end. A line always takes at least one cluster. The answer depends on `start` and `width`
 /// only, so lines after an edit can be taken up again from any earlier line start.
 pub fn next_line(shaped: &Shaped, start: usize, width: Au) -> LineEnd {
-    let (mut pen, mut taken) = (Au::ZERO, Au::ZERO);
+    let (mut pen, mut taken) = (Pen::new(shaped, start), Au::ZERO);
     let mut soft: Option<(usize, Au)> = None;
     for (index, cluster) in shaped.clusters.iter().enumerate().skip(start) {
         if index > start && cluster.mandatory {
@@ -63,7 +218,8 @@ pub fn next_line(shaped: &Shaped, start: usize, width: Au) -> LineEnd {
         if index > start && cluster.break_before {
             soft = Some((index, taken));
         }
-        let after = pen.plus(step(cluster, pen));
+        pen.take(index.saturating_sub(start), cluster);
+        let after = pen.at();
         let hangs = cluster.space || cluster.tab || cluster.hidden;
         if !hangs && after > width && index > start {
             if let Some((end, width)) = soft {
@@ -76,9 +232,8 @@ pub fn next_line(shaped: &Shaped, start: usize, width: Au) -> LineEnd {
             let end = range.rev().find(safe).unwrap_or(index);
             return LineEnd { end, width: solid(shaped, start, end), kind: Break::Emergency };
         }
-        pen = after;
         if !hangs {
-            taken = pen;
+            taken = after;
         }
     }
     LineEnd { end: shaped.clusters.len(), width: taken, kind: Break::End }
@@ -109,6 +264,8 @@ pub struct Line {
     pub size: Au,
     /// The height of the tallest object on the line, if it has one.
     pub tall: Au,
+    /// The tabs of the line that dots lead over, by their clusters.
+    pub dotted: Vec<usize>,
 }
 
 /// The order clusters with these levels are seen in: the rule of the bidirectional algorithm.
@@ -140,13 +297,8 @@ fn seen_order(levels: &[u8]) -> Vec<usize> {
 impl Line {
     pub fn new(shaped: &Shaped, start: usize, end: usize) -> Self {
         let clusters = shaped.clusters.get(start..end).unwrap_or(&[]);
-        let mut widths = Vec::new();
-        let mut pen = Au::ZERO;
-        for cluster in clusters {
-            let width = step(cluster, pen);
-            pen = pen.plus(width);
-            widths.push(width);
-        }
+        let (widths, dotted) = widths(shaped, start, end);
+        let pen = widths.iter().fold(Au::ZERO, |pen, width| pen.plus(*width));
         // White space at the end of the line, and a tab with the spaces before it, take the paragraph's
         // direction whatever stands around them.
         let mut levels: Vec<u8> = clusters.iter().map(|cluster| cluster.level).collect();
@@ -203,7 +355,7 @@ impl Line {
         if size == Au::ZERO {
             size = shaped.strut_size;
         }
-        Self { start, end, seen, width: pen, ascent, descent, size, tall }
+        Self { start, end, seen, width: pen, ascent, descent, size, tall, dotted }
     }
 
     /// Widen the spaces between the words so that the line's text fills `room`, white space at the end

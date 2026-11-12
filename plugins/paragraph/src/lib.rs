@@ -36,6 +36,53 @@ pub const LINE_LEAST: &str = "line-least";
 /// empty line is as large as, and what is typed into it.
 pub const TEXT_SIZE: &str = "text-size";
 
+/// The stops the block's tabs go to: up to eight, each `at:kind` or `at:kind:d` with `;` between —
+/// `at` how far from the edge the block's lines start at, in 1/64 point; `kind` what the text
+/// after the tab does there: `s` starts, `c` stands with its middle, `e` ends; `d`, dots lead up
+/// to it. A tab past the last stop goes to the next of one every 36 points, as where none is said.
+pub const TABS: &str = "tabs";
+/// Say the stops of the blocks picked: `value` as `TABS` is written, or nothing to take them away.
+pub const SET_TABS: &str = "set-tabs";
+
+/// The stops a word says, if it says stops and nothing else.
+pub fn tabs_of(said: &str) -> Option<ed_api::inline::Tabs> {
+    use ed_api::inline::{Stop, TabKind};
+    let mut stops = Vec::new();
+    for part in said.split(';') {
+        let mut fields = part.split(':');
+        let at: i64 = fields.next()?.parse().ok()?;
+        let kind = match fields.next()? {
+            "s" => TabKind::Start,
+            "c" => TabKind::Center,
+            "e" => TabKind::End,
+            _ => return None,
+        };
+        let dots = match fields.next() {
+            None => false,
+            Some("d") => true,
+            Some(_) => return None,
+        };
+        if fields.next().is_some() || !(1..=LONGEST).contains(&at) {
+            return None;
+        }
+        stops.push(Stop { at: Au(i32::try_from(at).ok()?), kind, dots });
+    }
+    ed_api::inline::Tabs::new(&stops)
+}
+
+fn set_tabs(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let value = match args.get("value") {
+        None | Some(AttrValue::Null) => None,
+        Some(AttrValue::Str(said)) if tabs_of(said).is_some() => Some(AttrValue::Str(Arc::clone(said))),
+        Some(_) => return Err(CommandError::BadArg(Arc::from("value"))),
+    };
+    let blocks = tx.blocks();
+    for node in &blocks {
+        tx.set_attr(*node, key(TABS), value.clone())?;
+    }
+    Ok(if blocks.is_empty() { Applied::NotApplicable } else { Applied::Yes })
+}
+
 /// The size a block says for its text, within what a size may be.
 pub fn text_size(node: &Node) -> Option<Au> {
     match node.attr(key(TEXT_SIZE)) {
@@ -434,6 +481,11 @@ fn set(node: &Node, style: &mut BlockStyle) {
     if let Some(exact) = length(node, LINE_EXACT) {
         style.leading = Leading::Exact(exact);
     }
+    if let Some(AttrValue::Str(said)) = node.attr(key(TABS))
+        && let Some(tabs) = tabs_of(said)
+    {
+        style.tabs = tabs;
+    }
     if let Some(least) = length(node, LINE_LEAST) {
         style.least = least;
     }
@@ -485,6 +537,45 @@ fn set_each(
         }
     }
     Ok(if blocks.is_empty() { Applied::NotApplicable } else { Applied::Yes })
+}
+
+/// What a block of text may say of how it is set, beside where its lines stand and start: the
+/// names its settings are stored under, for whoever brings blocks with their settings from
+/// elsewhere.
+pub const SETTINGS: [&str; 15] = [
+    INDENT_START,
+    INDENT_END,
+    FIRST_LINE,
+    HANGING,
+    SPACE_BEFORE,
+    SPACE_AFTER,
+    LINE_PERCENT,
+    LINE_EXACT,
+    LINE_OF_SIZE,
+    LINE_LEAST,
+    TEXT_SIZE,
+    TABS,
+    KEEP_NEXT,
+    KEEP_LINES,
+    PAGE_BREAK,
+];
+
+/// Whether a setting of `SETTINGS` may have this value, as the commands that say it would take it.
+pub fn admits(name: &str, value: &AttrValue) -> bool {
+    let within =
+        |least: i64, most: i64| matches!(value, AttrValue::Int(said) if (least..=most).contains(said));
+    match name {
+        INDENT_START | INDENT_END | FIRST_LINE | HANGING | SPACE_BEFORE | SPACE_AFTER | LINE_LEAST => {
+            is_length(value)
+        }
+        LINE_PERCENT => within(PERCENT.0, PERCENT.1),
+        LINE_EXACT => within(i64::from(SHORTEST_LINE.0), LONGEST),
+        LINE_OF_SIZE => within(OF_SIZE.0, OF_SIZE.1),
+        TEXT_SIZE => within(64, 400 * 64),
+        TABS => matches!(value, AttrValue::Str(said) if tabs_of(said).is_some()),
+        KEEP_NEXT | KEEP_LINES | PAGE_BREAK => matches!(value, AttrValue::Bool(true)),
+        _ => false,
+    }
 }
 
 fn is_length(value: &AttrValue) -> bool {
@@ -623,6 +714,12 @@ impl Plugin for Paragraph {
         r.command(&Name::new(SET_KEEP), |tx, args| set_each(tx, args, &FLAGS, is_flag))?;
         r.command(&Name::new(SET_LINE_HEIGHT), set_line_height)?;
         r.command(&Name::new(SET_TEXT_SIZE), set_text_size)?;
+        r.attr(AttrSpec {
+            name: Name::new(TABS),
+            value: ValueType::Str,
+            on: Scope::Only(vec![Name::new(TEXT_BLOCK)]),
+        })?;
+        r.command(&Name::new(SET_TABS), set_tabs)?;
         Ok(())
     }
 }

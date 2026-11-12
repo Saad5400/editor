@@ -8484,6 +8484,74 @@ fn a_table_says_the_room_around_it_and_in_its_cells() {
     assert_eq!(world.try_run(table::SET_TABLE_ROOM, &room(1, 1, 1)), Ok(Ran::NotApplicable));
 }
 
+#[test]
+fn tabs_go_to_the_stops_a_block_says() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["ab\tcd\tef", "after"]);
+    let geometry = world.pages.geometry();
+    // Where the letters of the first line stand from its start, and how wide each is; the tabs
+    // dots lead over; the dots drawn on the page.
+    let line = |world: &mut World| {
+        let pages = world.settle();
+        let found = pieces(&pages[0], &geometry);
+        let row = &found[0].text.para.rows[0];
+        let mut seen: Vec<(usize, Au, Au)> =
+            row.line.seen.iter().map(|seen| (seen.cluster, seen.x, seen.width)).collect();
+        seen.sort_by_key(|(cluster, ..)| *cluster);
+        let dots = paint(&pages[0], &geometry).items.iter().filter(|item| matches!(item, Item::Fill { rect, .. } if rect.width == Au(48) && rect.height == Au(48))).count();
+        (seen, row.line.dotted.clone(), dots)
+    };
+    let stops = |world: &mut World, said: &str| {
+        world.run(paragraph::SET_TABS, &Args::new().with("value", word(said)));
+    };
+    // No stop said: one every 36 points.
+    let (seen, dotted, dots) = line(&mut world);
+    assert_eq!((seen[3].1, seen[6].1, dotted.len(), dots), (pt(36), pt(72), 0, 0));
+    // A stop text starts at, and one it ends at with dots leading up to it.
+    world.caret(0, 0);
+    stops(&mut world, "6400:s;12800:e:d");
+    let (seen, dotted, dots) = line(&mut world);
+    assert_eq!(seen[3].1, pt(100));
+    assert_eq!(seen[7].1.plus(seen[7].2), pt(200), "the last letter ends at the stop");
+    assert_eq!(dotted, [5]);
+    assert!(dots > 5, "{dots} dots");
+    // Past the last stop a tab goes on to the next of the usual ones.
+    stops(&mut world, "640:s");
+    let (seen, ..) = line(&mut world);
+    assert_eq!((seen[3].1, seen[6].1), (pt(36), pt(72)));
+    // Text stands with its middle at a stop.
+    stops(&mut world, "6400:c");
+    let (seen, ..) = line(&mut world);
+    let middle = seen[3].1.plus(Au(i32::midpoint(seen[3].2.0, seen[4].2.0)));
+    assert!((middle.0 - pt(100).0).abs() <= 1, "{middle:?}");
+    // Stops are counted from the edge the block's lines start at, whatever sets its text in.
+    stops(&mut world, "6400:s");
+    world.run(paragraph::SET_INDENT, &Args::new().with(paragraph::INDENT_START, int(i64::from(pt(20).0))));
+    let (seen, ..) = line(&mut world);
+    assert_eq!(seen[3].1, pt(80));
+    // Text that does not fit before the stop it ends at stands after what is before it.
+    world.run(paragraph::SET_INDENT, &Args::new().with(paragraph::INDENT_START, AttrValue::Null));
+    stops(&mut world, "1280:e");
+    let (seen, ..) = line(&mut world);
+    assert_eq!(seen[3].1, seen[1].1.plus(seen[1].2), "the tab has no room");
+    // Read as prose the block says its stops, for the files; nothing said takes them away.
+    stops(&mut world, "6400:s;12800:e:d");
+    let prose = world.registry.prose(world.doc(), geometry).body;
+    let Some(ed_api::inline::Piece::Text(passage)) = prose.first() else { panic!("a block of text") };
+    let said: Vec<_> = passage.block.tabs.stops().map(|stop| (stop.at, stop.dots)).collect();
+    assert_eq!(said, [(pt(100), false), (pt(200), true)]);
+    world.run(paragraph::SET_TABS, &Args::new());
+    assert_eq!(world.attr(0, paragraph::TABS), None);
+    // What says no stops is refused.
+    for said in
+        ["", "x", "0:s", "6400", "6400:q", "6400:s:x", "6400:s:d:d", "1:s;2:s;3:s;4:s;5:s;6:s;7:s;8:s;9:s"]
+    {
+        let refused = world.try_run(paragraph::SET_TABS, &Args::new().with("value", word(said)));
+        assert_eq!(refused, Err(CommandError::BadArg(Arc::from("value"))), "{said}");
+    }
+    world.doc().check().unwrap();
+}
+
 /// Content to put in, said as the command is told it: named values.
 fn brought(pairs: &[(&str, AttrValue)]) -> Args {
     pairs.iter().fold(Args::new(), |args, (name, value)| args.with(name, value.clone()))

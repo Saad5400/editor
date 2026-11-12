@@ -103,7 +103,7 @@ struct Build {
 enum Laid {
     Model(Model),
     /// In lines of text, starting from this look.
-    Text(TextStyle, BlockStyle),
+    Text(Box<(TextStyle, BlockStyle)>),
 }
 
 /// Handed to one plugin while it registers.
@@ -280,7 +280,7 @@ impl Registrar<'_> {
         text: TextStyle,
         block: BlockStyle,
     ) -> Result<(), RegisterError> {
-        self.laid(name, Laid::Text(text, block))
+        self.laid(name, Laid::Text(Box::new((text, block))))
     }
 
     /// A kind of node is a table, for whoever reads the document as prose: the function says its
@@ -644,7 +644,8 @@ impl Registry {
             }
             let model = match laid {
                 Laid::Model(model) => model.clone(),
-                Laid::Text(text, block) => {
+                Laid::Text(looks) => {
+                    let (text, block) = &**looks;
                     build.said.texts.insert(*kind, (text.clone(), *block));
                     let styles = Arc::clone(&styles);
                     Model::Block(Arc::new(TextBlock { styles, text: text.clone(), block: *block }))

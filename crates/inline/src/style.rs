@@ -131,6 +131,8 @@ pub struct BlockStyle {
     pub leading: Leading,
     /// No line of the block is less tall than this, whatever its text asks for.
     pub least: Au,
+    /// The stops its tabs go to, from the edge its lines start at.
+    pub tabs: ed_text::Tabs,
     pub rules: Rules,
     /// A line of this colour is drawn across the block, through the middle of its first line.
     pub ruled: Option<Color>,
@@ -149,6 +151,7 @@ impl Default for BlockStyle {
             hanging: Au::ZERO,
             leading: Leading::Font,
             least: Au::ZERO,
+            tabs: ed_text::Tabs::default(),
             rules: Rules::default(),
             ruled: None,
             barred: None,

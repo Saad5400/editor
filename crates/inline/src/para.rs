@@ -80,6 +80,9 @@ pub struct Para {
 
 /// How thick the line across a ruled block is.
 pub const RULE: Au = Au(48);
+/// A dot of those that lead over a tab, and how far one stands from the next.
+const DOT: Au = Au(48);
+const DOT_STEP: Au = Au(192);
 /// How thick the line down a block is.
 pub const BAR: Au = Au(128);
 
@@ -172,8 +175,10 @@ impl Para {
         inline: Au,
         size: Au,
     ) -> Self {
-        let shaped = shape(text, spans, style.base);
+        let mut shaped = shape(text, spans, style.base);
         let setting = Setting { style, inline, rtl: shaped.base_level % 2 == 1, size };
+        shaped.tabs = style.tabs;
+        shaped.leads = (setting.lead(true), setting.lead(false));
         let mut rows: Vec<Row> = Vec::new();
         let (mut start, mut top) = (0usize, Au::ZERO);
         loop {
@@ -441,6 +446,17 @@ impl Para {
             // A tab, a line break and a mark that only steers the text show nothing, whatever glyph a
             // font has for them.
             let unseen = |text: &str| !text.is_empty() && text.chars().all(char::is_control);
+            // Dots lead over a tab that says so, to the stop it goes to.
+            if cluster.tab && row.line.dotted.contains(&seen.cluster) {
+                let color = self.paints.get(paint).map_or(Color::BLACK, |paint| paint.color);
+                let from = Au(x.0.saturating_add(seen.x.0));
+                let mut at = Au(DOT_STEP.0.saturating_mul(from.0.div_euclid(DOT_STEP.0).saturating_add(1)));
+                while at.plus(DOT) <= from.plus(seen.width) {
+                    let rect = Rect { x: at, y: baseline.minus(DOT), width: DOT, height: DOT };
+                    list.push(Item::Fill { rect, color });
+                    at = at.plus(DOT_STEP);
+                }
+            }
             if cluster.tab || cluster.hidden || self.text.get(cluster.start..cluster.end).is_some_and(unseen)
             {
                 continue;

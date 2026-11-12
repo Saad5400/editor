@@ -19,3 +19,5 @@ pub use style::{
     Align, BlockFn, BlockStyle, Leading, NodeTextFn, Object, Shown, Styles, TextFn, TextStyle,
     picture_address,
 };
+
+pub use ed_text::{Stop, TabKind, Tabs};

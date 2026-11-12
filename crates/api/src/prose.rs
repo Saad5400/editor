@@ -352,8 +352,8 @@ impl Walk<'_> {
         if let Some((text, block)) = self.registry.said().texts.get(&node.kind()) {
             let whole = || Passage { list: listed, ..self.passage(node, text, block, room) };
             match self.only.as_ref().map(|only| only.get(&node.id())) {
-                None => found.push(Piece::Text(whole())),
-                Some(Some((from, to))) => found.push(Piece::Text(cut(whole(), *from, *to))),
+                None => found.push(Piece::text(whole())),
+                Some(Some((from, to))) => found.push(Piece::text(cut(whole(), *from, *to))),
                 Some(None) => {}
             }
             return;
@@ -508,7 +508,7 @@ impl Registry {
         for ended in self.said().ends.iter().flat_map(|ends| ends(doc, &sheet)) {
             let pieces = match ended.what {
                 Stands::Blocks(node) => walk.children(&node, room),
-                Stands::Line(passage) => vec![Piece::Text(*passage)],
+                Stands::Line(passage) => vec![Piece::text(*passage)],
             };
             let end = if ended.head { &mut head } else { &mut foot };
             // An end there was nothing of yet stands as far from the edge as its first part says.

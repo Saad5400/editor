@@ -6,5 +6,5 @@ mod shape;
 
 pub use ed_base::Affinity;
 pub use font::{Font, Seg};
-pub use line::{Break, Line, LineEnd, Seen, next_line, solid};
+pub use line::{Break, Line, LineEnd, Seen, Stop, TabKind, Tabs, next_line, solid};
 pub use shape::{Base, Cluster, Glyph, Item, Shaped, Span, Style, ends_line, graphemes, shape, word_starts};

@@ -107,6 +107,10 @@ pub struct Shaped {
     pub strut: (Au, Au),
     /// The size of text in the first style: what an empty line is as large as.
     pub strut_size: Au,
+    /// The stops tabs go to, counted from the edge the block's lines start at; whoever sets the
+    /// lines says them, and how far from that edge the first line's text starts and the others'.
+    pub tabs: crate::line::Tabs,
+    pub leads: (Au, Au),
 }
 
 struct Char {
@@ -381,6 +385,8 @@ pub fn shape(text: &str, spans: &[Span], base: Base) -> Shaped {
         text_len: text.len(),
         strut,
         strut_size,
+        tabs: crate::line::Tabs::default(),
+        leads: (Au::ZERO, Au::ZERO),
     }
 }
 
