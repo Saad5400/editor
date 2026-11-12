@@ -856,3 +856,78 @@ fn the_application_asks_and_runs_commands_from_its_own_side() {
     assert!(cut.as_ref().is_none_or(|(status, _)| *status == 400), "{cut:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_application_is_handed_a_document_as_a_file_over_http() {
+    use std::io::{Read as _, Write as _};
+    let dir = fresh("file");
+    // A printer that says what it was handed: how many blocks of text the document has.
+    let counting: Arc<ed_bind_server::Printer> = Arc::new(|doc, _| {
+        let blocks = text_blocks(doc).len();
+        if blocks > 2 {
+            Err("too many blocks to print".to_owned())
+        } else {
+            Ok(format!("%PDF {blocks}").into_bytes())
+        }
+    });
+    let hub = Arc::new(guarded(&dir).with_printer(counting));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let served = Arc::clone(&hub);
+    std::thread::spawn(move || serve_api(&listener, &served));
+    // The whole answer to a GET, head and body.
+    let get = |path: &str, pass: Option<&[u8]>| {
+        let mut stream = std::net::TcpStream::connect(address).unwrap();
+        let pass = pass.map_or_else(String::new, |pass| {
+            format!("Authorization: Bearer {}\r\n", String::from_utf8(pass.to_vec()).unwrap())
+        });
+        stream.write_all(format!("GET {path} HTTP/1.1\r\nHost: x\r\n{pass}\r\n").as_bytes()).unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        answer
+    };
+    let reader = pass_for("deal", "backend", "reader");
+    let file = get("/v1/docs/deal/pdf", Some(&reader));
+    assert!(file.starts_with("HTTP/1.1 200 OK\r\n"), "{file}");
+    assert!(
+        file.contains("content-type: application/pdf\r\n") && file.contains("content-length: 6\r\n"),
+        "{file}"
+    );
+    assert!(file.ends_with("\r\n\r\n%PDF 1"), "{file}");
+    // The file is of the document as it stands: after a block is added, of two.
+    let owner = pass_for("deal", "backend", "owner");
+    let word = |text: &str| AttrValue::Str(Arc::from(text));
+    let mut member = come_in(&hub, "deal", 0, "u1", "owner").unwrap();
+    member.session.dispatch(&command("set-ref", &[("value", "first")]));
+    let mut room = [member];
+    settle(&hub, &mut room);
+    let added = Args::new().with("after", word("first"));
+    assert_eq!(hub.run("deal", &owner, "add-block", &added), Ok(true));
+    assert!(get("/v1/docs/deal/pdf", Some(&reader)).ends_with("%PDF 2"));
+    // No pass, no file; a printer that cannot, says why; another path or way of asking leads nowhere.
+    assert!(get("/v1/docs/deal/pdf", None).starts_with("HTTP/1.1 401 "));
+    assert_eq!(hub.run("deal", &owner, "add-block", &added), Ok(true));
+    let failed = get("/v1/docs/deal/pdf", Some(&reader));
+    assert!(failed.starts_with("HTTP/1.1 422 ") && failed.contains("too many blocks"), "{failed}");
+    assert!(get("/v1/docs/deal/pdf/more", Some(&reader)).starts_with("HTTP/1.1 404 "));
+    assert!(get("/v1/docs/deal/doc", Some(&reader)).starts_with("HTTP/1.1 405 "));
+    assert_eq!(http(address, "POST", "/v1/docs/deal/pdf", Some(&reader), "{}").0, 404);
+    // A server that was given no printer says it makes no such files.
+    let plain_dir = fresh("no-file");
+    let plain = Arc::new(guarded(&plain_dir));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let plain_address = listener.local_addr().unwrap();
+    std::thread::spawn(move || serve_api(&listener, &plain));
+    let mut stream = std::net::TcpStream::connect(plain_address).unwrap();
+    let pass = String::from_utf8(pass_for("deal", "backend", "reader")).unwrap();
+    stream
+        .write_all(
+            format!("GET /v1/docs/deal/pdf HTTP/1.1\r\nAuthorization: Bearer {pass}\r\n\r\n").as_bytes(),
+        )
+        .unwrap();
+    let mut none = String::new();
+    stream.read_to_string(&mut none).unwrap();
+    assert!(none.starts_with("HTTP/1.1 404 ") && none.contains("makes no files"), "{none}");
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&plain_dir);
+}

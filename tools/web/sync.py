@@ -1,6 +1,6 @@
 """Two browser pages writing one document through the server, and a document of the old editor moved under
 the server and opened. Usage: sync.py path/to/ed-clm-server path/to/ed-clm-migrate"""
-import base64, functools, glob, hashlib, hmac, http.server, os, socket, subprocess, sys, tempfile, threading, time, urllib.parse
+import base64, functools, glob, hashlib, hmac, http.server, os, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
 from playwright.sync_api import sync_playwright
 
 ROOT = __file__.rsplit('/tools/', 1)[0]
@@ -62,6 +62,9 @@ def pass_for(doc, who, seat, secret=SECRET, good_for=600):
 
 
 def main():
+    # Stopped from outside while it hangs, the test says where it was.
+    import faulthandler, signal
+    faulthandler.register(signal.SIGTERM, all_threads=False)
     files = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Quiet, directory=ROOT))
     threading.Thread(target=files.serve_forever, daemon=True).start()
     store = tempfile.mkdtemp(prefix='ed-sync-')
@@ -92,16 +95,16 @@ def main():
     with socket.socket() as probe:
         probe.bind(('127.0.0.1', 0))
         api_port = probe.getsockname()[1]
-    start = lambda: subprocess.Popen([SERVER, f'127.0.0.1:{port}', store, secret_file, f'127.0.0.1:{api_port}'], stdout=subprocess.PIPE, text=True)
+    fonts = os.path.join(ROOT, 'fixtures', 'fonts')
+    start = lambda: subprocess.Popen([SERVER, f'127.0.0.1:{port}', store, secret_file, f'127.0.0.1:{api_port}', fonts], stdout=subprocess.PIPE, text=True)
 
     def application(doc, what, body, who='backend', seat='owner', signed=True):
         """What the application's own side is answered: the status and the body."""
-        import urllib.request, urllib.error
         request = urllib.request.Request(f'http://127.0.0.1:{api_port}/v1/docs/{doc}/{what}', data=json.dumps(body).encode(), method='POST')
         if signed:
             request.add_header('Authorization', f'Bearer {pass_for(doc, who, seat)}')
         try:
-            with urllib.request.urlopen(request) as answer:
+            with urllib.request.urlopen(request, timeout=20) as answer:
                 return answer.status, json.loads(answer.read())
         except urllib.error.HTTPError as refused:
             return refused.code, json.loads(refused.read())
@@ -243,6 +246,39 @@ def main():
             as_reader = application('shared', 'run', {'command': 'add-block', 'args': {'after': 'opening', 'text': 'no'}}, seat='reader')
             unsigned = application('shared', 'ask', {'question': 'blocks'}, signed=False)
             check('a reader writes nothing there, and nobody asks without a pass', as_reader[0] == 422 and unsigned[0] == 401 and 'no' not in whole(ben).split(), (as_reader, unsigned))
+            # The document as a PDF file, made by the server for the application: read back with tools
+            # from outside.
+            asked = urllib.request.Request(f'http://127.0.0.1:{api_port}/v1/docs/shared/pdf')
+            asked.add_header('Authorization', f"Bearer {pass_for('shared', 'backend', 'reader')}")
+            with urllib.request.urlopen(asked, timeout=20) as answer:
+                kind, made = answer.headers['content-type'], answer.read()
+            pdf_file = os.path.join(os.path.dirname(store), 'shared.pdf')
+            with open(pdf_file, 'wb') as out:
+                out.write(made)
+            words = subprocess.run(['pdftotext', pdf_file, '-'], capture_output=True, text=True).stdout
+            info = subprocess.run(['pdfinfo', pdf_file], capture_output=True, text=True).stdout
+            check('the server makes the document a PDF file for the application', kind == 'application/pdf' and 'Written by the application.' in words and 'Pages:           1' in info and 'A4' in info, (kind, words[:200], info))
+            # A document of several pages is a file of as many, with its last words on its last page.
+            line = 'A paragraph long enough to take a few lines of its page when it is set in type. ' * 4
+            for number in range(30):
+                application('long-one', 'run' if number else 'ask', {'command': 'add-block', 'args': {'after': f'p{number - 1}', 'text': f'{line}Paragraph {number}.', 'ref': f'p{number}'}} if number else {'question': 'blocks'})
+                if number == 0:
+                    # The first block of a new document is written by an editor: a page names it.
+                    first = open_page(address_of('long-one', 'ann', 'owner'))
+                    first.evaluate("window.editor.run('set-ref', { value: 'p0' })")
+                    first.wait_for_timeout(300)
+                    first.close()
+            asked = urllib.request.Request(f'http://127.0.0.1:{api_port}/v1/docs/long-one/pdf')
+            asked.add_header('Authorization', f"Bearer {pass_for('long-one', 'backend', 'reader')}")
+            with urllib.request.urlopen(asked, timeout=20) as answer:
+                made = answer.read()
+            long_file = os.path.join(os.path.dirname(store), 'long.pdf')
+            with open(long_file, 'wb') as out:
+                out.write(made)
+            info = subprocess.run(['pdfinfo', long_file], capture_output=True, text=True).stdout
+            count = int(info.split('Pages:')[1].split()[0])
+            last_page = subprocess.run(['pdftotext', '-f', str(count), '-l', str(count), long_file, '-'], capture_output=True, text=True).stdout
+            check('a long document is a file of all its pages', count >= 3 and 'Paragraph 29.' in last_page, (count, last_page[-200:]))
             # A page whose connection is cut goes on writing, comes back by itself, and nothing is lost.
             ben.evaluate('window.link.socket.close()')
             ben.wait_for_function("window.linkState === 'away'")

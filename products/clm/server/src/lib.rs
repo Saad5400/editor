@@ -1,0 +1,97 @@
+//! What the contracts' server adds to the rooms: how a contract is made into a PDF file.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use ed_api::inline::Fonts;
+use ed_base::Au;
+use ed_bind_server::Printer;
+use ed_layout::{Geometry, Paginator, Policy, Resources};
+use ed_text::Font;
+
+/// The sheet of a document that says nothing about its own: A4 with margins of an inch.
+fn a4() -> Geometry {
+    let inch = Au::points(72);
+    Geometry {
+        width: Au::points(595),
+        height: Au::points(842),
+        top: inch,
+        bottom: inch,
+        start: inch,
+        end: inch,
+        rtl: false,
+    }
+}
+
+/// What a font file's name says: its family, and whether it is the bold and the italic of it.
+/// `amiri.ttf` is the family `amiri`; `amiri-bold.ttf`, `amiri-italic.ttf` and `amiri-bold-italic.ttf`
+/// are its other three. `None` for a file that is no font's by its name.
+pub fn named(file: &str) -> Option<(String, bool, bool)> {
+    let (stem, kind) = file.rsplit_once('.')?;
+    if !["ttf", "otf"].contains(&kind.to_lowercase().as_str()) {
+        return None;
+    }
+    let mut parts = stem.split('-').map(str::to_lowercase);
+    let family = parts.next().filter(|family| !family.is_empty())?;
+    let (mut bold, mut italic) = (false, false);
+    for part in parts {
+        match part.as_str() {
+            "bold" => bold = true,
+            "italic" => italic = true,
+            "regular" => {}
+            _ => return None,
+        }
+    }
+    Some((family, bold, italic))
+}
+
+/// What makes a contract into a PDF file, set in the fonts of a directory: each file a font, named as
+/// [`named`] reads names. Text in a family the directory has not is set in the first family, by name,
+/// that has its letters. Pictures written into the document itself are drawn; pictures the document
+/// only names the address of are left out, for the server fetches nothing.
+pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
+    let listed = std::fs::read_dir(dir)
+        .map_err(|error| format!("cannot read the fonts in {}: {error}", dir.display()))?;
+    let mut files: Vec<_> = listed.filter_map(Result::ok).map(|entry| entry.path()).collect();
+    files.sort();
+    let mut fonts = Fonts::new();
+    let mut by_digest = Vec::new();
+    let mut families = Vec::new();
+    for path in files {
+        let said = path.file_name().and_then(|name| name.to_str()).and_then(named);
+        let Some((family, bold, italic)) = said else {
+            continue;
+        };
+        let bytes =
+            std::fs::read(&path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+        let font = Font::new(bytes.clone()).ok_or_else(|| format!("{} is no font", path.display()))?;
+        by_digest.push((font.digest(), bytes));
+        fonts.add(&family, bold, italic, font);
+        if !families.contains(&family) {
+            families.push(family);
+        }
+    }
+    if families.is_empty() {
+        return Err(format!("no fonts in {}", dir.display()));
+    }
+    for family in &families {
+        fonts.fall_back_to(family);
+    }
+    let fonts = Arc::new(fonts);
+    Ok(Arc::new(move |doc, registry| {
+        let mut pages = Paginator::new(Arc::clone(registry.layouts()), Policy::default(), a4());
+        pages.set_resources(Resources::new().with(Arc::clone(&fonts)));
+        pages.update(doc);
+        if !pages.run(usize::MAX) || pages.gave_up() {
+            return Err("the document could not be laid out on pages".to_owned());
+        }
+        let lists: Vec<_> = (0..pages.pages().len()).filter_map(|page| pages.show(page)).collect();
+        let font = |digest: u128| {
+            by_digest.iter().find(|(found, _)| *found == digest).map(|(_, bytes)| bytes.clone())
+        };
+        let picture = |src: &str| ed_clm_import::picture_bytes(src);
+        let sheet = pages.geometry();
+        let sources = ed_pdf::Sources { font: &font, image: &picture };
+        ed_pdf::export(&lists, sheet.width, sheet.height, &sources).map_err(|error| format!("{error:?}"))
+    }))
+}

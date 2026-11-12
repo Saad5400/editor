@@ -108,7 +108,7 @@ export function join(url, doc, pass = '') {
                 }
                 this.telling = setTimeout(() => {
                     this.telling = null;
-                    if (this.live && this.engine) {
+                    if (this.open && this.engine) {
                         this.socket.send(joined(word(5), padded(this.engine.selection())));
                     }
                 }, TELL_EVERY);
@@ -140,9 +140,13 @@ export function join(url, doc, pass = '') {
             },
             /** Send every transaction the editor made since the last time. While away they wait. */
             flush() {
-                if (this.live && this.engine) {
+                if (this.open && this.engine) {
                     this.send(this.engine.take_outbox());
                 }
+            },
+            /** Whether the server hears this page now: in the room, and the line not going down. */
+            get open() {
+                return this.live && this.socket.readyState === WebSocket.OPEN;
             },
             /** Leave the room for good. */
             close() {

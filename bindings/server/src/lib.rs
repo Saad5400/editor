@@ -124,6 +124,10 @@ pub struct Door {
     pub allows: fn(&str, ActorId, &Op, &Document) -> bool,
 }
 
+/// What makes a document into a file to print — a PDF — for a server that was given one: it is
+/// handed the document and the plugins' registry, and says why if it cannot.
+pub type Printer = dyn Fn(&Document, &Registry) -> Result<Vec<u8>, String> + Send + Sync;
+
 /// Who each actor of a document is and the seat they hold: what the door's rule is asked with.
 type Seated = Arc<Mutex<BTreeMap<u64, (String, String)>>>;
 
@@ -235,6 +239,7 @@ pub struct Hub {
     registry: Arc<Registry>,
     blank: Document,
     door: Option<Door>,
+    printer: Option<Arc<Printer>>,
     rooms: Mutex<BTreeMap<String, Arc<Mutex<Room>>>>,
 }
 
@@ -279,7 +284,21 @@ impl Hub {
     pub fn new(dir: PathBuf, plugins: &[Arc<dyn Plugin>], blank: Document) -> Result<Self, String> {
         let registry = Registry::build(plugins).map_err(|error| format!("{error:?}"))?;
         std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-        Ok(Self { dir, registry: Arc::new(registry), blank, door: None, rooms: Mutex::new(BTreeMap::new()) })
+        Ok(Self {
+            dir,
+            registry: Arc::new(registry),
+            blank,
+            door: None,
+            printer: None,
+            rooms: Mutex::new(BTreeMap::new()),
+        })
+    }
+
+    /// Make documents into files to print with this, when the application asks for one.
+    #[must_use]
+    pub fn with_printer(mut self, printer: Arc<Printer>) -> Self {
+        self.printer = Some(printer);
+        self
     }
 
     /// Let in only who shows a pass the application signed, each to do what their seat allows.
@@ -488,6 +507,22 @@ impl Hub {
         let room = self.room(doc).map_err(Refusal::Room)?;
         let room = locked(&room);
         Ok(self.registry.ask(&Name::new(question), room.sequencer.state(), args))
+    }
+
+    /// A document as a file to print, as it stands now, for the application asking from its own side.
+    /// `Ok(None)` on a server that was given nothing to make such files with. Any seat may ask. The
+    /// room is not held while the file is made: those writing go on writing.
+    pub fn print(&self, doc: &str, pass: &[u8]) -> Result<Option<Vec<u8>>, Refusal> {
+        if !named(doc) {
+            return Err(Refusal::Room("a document's name is letters, digits, - and _".to_owned()));
+        }
+        self.admitted(doc, pass).map_err(Refusal::Door)?;
+        let Some(printer) = &self.printer else {
+            return Ok(None);
+        };
+        let room = self.room(doc).map_err(Refusal::Room)?;
+        let state = locked(&room).sequencer.state().clone();
+        printer(&state, &self.registry).map(Some).map_err(Refusal::Room)
     }
 
     /// Run a command on a document for the application, from its own side: as an editor with no

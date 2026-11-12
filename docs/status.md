@@ -78,7 +78,7 @@ cluster one unit wide.
 | Rules across the page (ADR 0017) | built: `plugins/rule`: an empty paragraph that says it is a rule, drawn with a line across it (`BlockStyle::ruled`); written into, it is a paragraph again. Missing: thickness, colour, style | one test in `products/clm/tests/pages.rs`, one check in the browser |
 | Heads and feet of pages (ADR 0019) | built: blocks at the head and the foot of every page, held in the document outside its flow and its text, laid out when a page is drawn; `{page}` and `{pages}` in their text; the text of a page starts under them; pictures that float, pictures carried in the document, pictures of one colour. Missing: writing in them with the caret, another head for the first page or for even pages, sections | four tests in `products/clm/tests/pages.rs`; a stored contract looked at as a PDF |
 | Lines on every page (ADR 0011) | built: one line at the head and one at the foot of every page, with the page's number and the number of pages, kept by the document plugin and drawn through `Registrar::furniture`. Missing: heads and feet that are documents of their own, a different first page | one test in `products/clm/tests/pages.rs`, one through the bridge, two checks in the browser |
-| PDF (ADR 0012) | built: `ed-pdf` writes pages as a PDF file from their display lists, with the text of every run so that it can be copied and searched; pictures and fonts are handed to it. Missing: links, an outline, tags (PDF/UA, PDF/A), the best order of text for every reader, a service for CLM | one test in `products/clm/tests/pages.rs`; `cargo xtask pdf-test`, 22 checks with tools from outside |
+| PDF (ADR 0012) | built: `ed-pdf` writes pages as a PDF file from their display lists, with the text of every run so that it can be copied and searched; pictures and fonts are handed to it. the server makes one for the application (ADR 0029). Missing: links, an outline, tags (PDF/UA, PDF/A), the best order of text for every reader | one test in `products/clm/tests/pages.rs`; `cargo xtask pdf-test`, 22 checks with tools from outside |
 | First real plugins (study 06 §3.1) | built: `plugins/paragraph` (the node and the settings of any block of text), `plugins/document` (the root), `plugins/marks` (bold, italic, underline, strike, font, size, colour), `plugins/editing` (typing, line break, erasing both ways, new block, text picked across blocks), named as a set in `products/clm`. Each depends on `ed-api` only. Missing: every other plugin; the tests still bring their own way to put a caret by block number | `the_set_of_plugins_builds`, `commands_refuse_what_they_cannot_mean`, the `LAYERS` check |
 
 Planted bugs (`tools/mutants/pages_real.py`, 58): all caught. The first round caught 46 of 54; the eight
@@ -103,14 +103,14 @@ the order of mixed text, alignment and the rules under and through text.
 
 | Part | State | Proved by |
 | --- | --- | --- |
-| Rooms and transport (ADR 0013) | built: `ed-bind-server` (one room per document over the sequencer and its store; actor numbers; commit repair by the plugins' normalisers; WebSocket connections), `products/clm/server`, `shell/sync.js`. only who shows a pass the application signed comes in, to do what their seat allows; the room remembers who each actor is (ADR 0023). a page whose connection is cut comes back by itself with what it wrote and what it missed, also when the server itself stopped and started (ADR 0024); everyone sees where the others write, by name (ADR 0025); the application asks questions and runs commands from its own side over HTTP (ADR 0028). Missing: closing idle rooms, a list of who is in the document, a document's PDF from the server | `bindings/server/tests/rooms.rs` (9 tests, two over real sockets); `cargo xtask sync-test`, 33 checks with browser pages |
+| Rooms and transport (ADR 0013) | built: `ed-bind-server` (one room per document over the sequencer and its store; actor numbers; commit repair by the plugins' normalisers; WebSocket connections), `products/clm/server`, `shell/sync.js`. only who shows a pass the application signed comes in, to do what their seat allows; the room remembers who each actor is (ADR 0023). a page whose connection is cut comes back by itself with what it wrote and what it missed, also when the server itself stopped and started (ADR 0024); everyone sees where the others write, by name (ADR 0025); the application asks questions and runs commands from its own side over HTTP (ADR 0028). and is handed a document as a PDF file set in the server's fonts (ADR 0029). Missing: closing idle rooms, a list of who is in the document | `bindings/server/tests/rooms.rs` (10 tests, three over real sockets), `products/clm/server/tests/print.rs` (4); `cargo xtask sync-test`, 35 checks with browser pages |
 
 ## Moving the old documents
 
 | Part | State | Proved by |
 | --- | --- | --- |
 | Import (ADR 0014) | built for what this editor has a like of: text and looks, titles, lists, tables, pictures, fields, clauses, the sheet; tables and text that are not built as the old rules say keep every letter; the rest is left out and counted. Missing: PDF pages of another size than A4, the run over production | `products/clm/import/tests/import.rs` (16 tests); the run over 244 local documents |
-| Moving under the server (ADR 0020) | built: `ed-clm-migrate` makes old documents into documents the server serves, each under its name, never over one that is stored. Missing: the move run from CLM, the way back | `cargo xtask sync-test` (33 checks: a moved document opened and written in from two browser pages), one test in `bindings/server/tests/rooms.rs`; 244 local documents moved |
+| Moving under the server (ADR 0020) | built: `ed-clm-migrate` makes old documents into documents the server serves, each under its name, never over one that is stored. Missing: the move run from CLM, the way back | `cargo xtask sync-test` (35 checks: a moved document opened and written in from two browser pages), one test in `bindings/server/tests/rooms.rs`; 244 local documents moved |
 
 Planted bugs in fields (`tools/mutants/field.py`, 67) and in clauses (`tools/mutants/clause.py`, 69),
 each with what the import makes of the old ones: 61 of 68 and 64 of 69 caught in the first round. The
@@ -165,7 +165,9 @@ through, answered by a caret that must stand at the end its owner moves. Text be
 `tools/mutants/compose.py` (13); one got through, a limit that could not matter, now gone. Blocks by name and marks over text
 (ADR 0027): `tools/mutants/marks.py` (19, all caught) and `tools/mutants/rewrite.py` (19): two got
 through, both checks made twice, now made once. The application's own way in (ADR 0028):
-`tools/mutants/api.py` (21, all caught).
+`tools/mutants/api.py` (21, all caught). A document as a PDF from the server (ADR 0029):
+`tools/mutants/printer.py` (18, all caught); that every page is in the file is counted with tools
+from outside, in `cargo xtask sync-test`.
 
 The random test of suggestions in the core (`a_suggest_only_user_cannot_change_the_original`) found,
 with a seed it had not met, a fault older than this stage: rejecting a suggestion that had split a

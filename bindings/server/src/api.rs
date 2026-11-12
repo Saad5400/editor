@@ -5,7 +5,8 @@
 //! `POST /v1/docs/<document>/ask` with `{"question": "...", "args": {...}}` answers
 //! `{"records": [{...}, ...]}`; `POST /v1/docs/<document>/run` with `{"command": "...", "args": {...}}`
 //! answers `{"changed": true}` or `{"changed": false}`. Arguments are words, whole numbers, yes or no,
-//! or nothing. Where the server has a door the pass goes in `Authorization: Bearer <pass>`. What goes
+//! or nothing. `GET /v1/docs/<document>/pdf` answers the document as a PDF file, on a server that was
+//! given what makes one. Where the server has a door the pass goes in `Authorization: Bearer <pass>`. What goes
 //! wrong is answered with `{"error": "..."}`: 400 for a request that cannot be read, 401 at the door,
 //! 404 for a question nobody answers or a path that leads nowhere, 422 for a command that is refused.
 
@@ -106,15 +107,35 @@ fn record(said: &Args) -> Value {
     Value::Object(said.iter().map(pair).collect())
 }
 
+/// What a request is answered with.
+enum Answer {
+    Said(Value),
+    File(Vec<u8>),
+}
+
 /// The status and the body that answer a request.
-fn answer(hub: &Hub, asked: &Asked) -> (u16, Value) {
-    let wrong = |status: u16, reason: &str| (status, json!({ "error": reason }));
+fn answer(hub: &Hub, asked: &Asked) -> (u16, Answer) {
     let parts: Vec<&str> = asked.path.split('/').collect();
-    let ["", "v1", "docs", doc, what] = parts.as_slice() else {
+    if let (["", "v1", "docs", doc, "pdf"], "GET") = (parts.as_slice(), asked.method.as_str()) {
+        return match hub.print(doc, &asked.pass) {
+            Ok(Some(file)) => (200, Answer::File(file)),
+            Ok(None) => (404, Answer::Said(json!({ "error": "this server makes no files to print" }))),
+            Err(Refusal::Door(reason)) => (401, Answer::Said(json!({ "error": reason }))),
+            Err(Refusal::Room(reason)) => (422, Answer::Said(json!({ "error": reason }))),
+        };
+    }
+    let (status, said) = said(hub, asked, &parts);
+    (status, Answer::Said(said))
+}
+
+/// The answer to a question or a command.
+fn said(hub: &Hub, asked: &Asked, parts: &[&str]) -> (u16, Value) {
+    let wrong = |status: u16, reason: &str| (status, json!({ "error": reason }));
+    let ["", "v1", "docs", doc, what] = parts else {
         return wrong(404, "no such path");
     };
     if asked.method != "POST" {
-        return wrong(405, "only POST is taken");
+        return wrong(405, "this path takes POST only");
     }
     let Ok(Value::Object(body)) = serde_json::from_slice::<Value>(&asked.body) else {
         return wrong(400, "a body that is not an object of JSON");
@@ -151,9 +172,12 @@ fn connection(hub: &Hub, mut stream: TcpStream) {
     }
     let (status, body) = match read(&mut stream) {
         Some(asked) => answer(hub, &asked),
-        None => (400, json!({ "error": "a request that cannot be read" })),
+        None => (400, Answer::Said(json!({ "error": "a request that cannot be read" }))),
     };
-    let body = body.to_string();
+    let (kind, body) = match body {
+        Answer::Said(said) => ("application/json", said.to_string().into_bytes()),
+        Answer::File(file) => ("application/pdf", file),
+    };
     let said = match status {
         200 => "OK",
         400 => "Bad Request",
@@ -163,10 +187,10 @@ fn connection(hub: &Hub, mut stream: TcpStream) {
         _ => "Unprocessable Content",
     };
     let head = format!(
-        "HTTP/1.1 {status} {said}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+        "HTTP/1.1 {status} {said}\r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
         body.len()
     );
-    let _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(body.as_bytes()));
+    let _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(&body));
 }
 
 /// Take the application's requests until the listener fails: one request a connection.

@@ -7,8 +7,17 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+ed-api.workspace = true
+ed-base.workspace = true
 ed-bind-server.workspace = true
+ed-clm-import.workspace = true
+ed-layout.workspace = true
+ed-pdf.workspace = true
 ed-product-clm.workspace = true
+ed-text.workspace = true
+
+[dev-dependencies]
+ed-model.workspace = true
 
 [lints]
 workspace = true

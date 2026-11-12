@@ -345,8 +345,15 @@ dependencies = [
 name = "ed-clm-server"
 version = "0.0.0"
 dependencies = [
+ "ed-api",
+ "ed-base",
  "ed-bind-server",
+ "ed-clm-import",
+ "ed-layout",
+ "ed-model",
+ "ed-pdf",
  "ed-product-clm",
+ "ed-text",
 ]
 
 [[package]]

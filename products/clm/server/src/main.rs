@@ -1,8 +1,11 @@
 //! The server of contracts written by several people at once.
-//! `ed-clm-server <address> <directory> <secret file> [application's address]`: listens for WebSocket
-//! connections on the address and keeps one directory per document under the directory. With a second
-//! address it also takes the application's own questions and commands there over HTTP (see
-//! `ed_bind_server::serve_api`): an address only the application's own machines should reach. Only who shows a pass the application
+//! `ed-clm-server <address> <directory> <secret file> [application's address [fonts]]`: listens for
+//! WebSocket connections on the address and keeps one directory per document under the directory.
+//! With a second address it also takes the application's own questions and commands there over HTTP
+//! (see `ed_bind_server::serve_api`): an address only the application's own machines should reach.
+//! With a directory of fonts after it, it also answers there with a contract as a PDF file, set in
+//! those fonts (see `ed_clm_server::printer`).
+//! Only who shows a pass the application
 //! signed with the secret in the file comes in, to do what the pass's seat allows: `owner`, `editor`,
 //! `suggester`, `reader`, or `party:` and a party's name. With `--open` in place of the file everyone
 //! comes in and does everything: for trying things out on one's own machine.
@@ -46,7 +49,7 @@ fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let (Some(address), Some(dir), Some(secret)) = (args.next(), args.next(), args.next()) else {
         eprintln!(
-            "usage: ed-clm-server <address> <directory> <secret file | --open> [application's address]"
+            "usage: ed-clm-server <address> <directory> <secret file | --open> [application's address [fonts]]"
         );
         return ExitCode::FAILURE;
     };
@@ -61,13 +64,27 @@ fn main() -> ExitCode {
         eprintln!("no empty document can be made");
         return ExitCode::FAILURE;
     };
+    let (api_address, fonts) = (args.next(), args.next());
+    let printer = match fonts.map(|fonts| ed_clm_server::printer(&PathBuf::from(fonts))).transpose() {
+        Ok(printer) => printer,
+        Err(reason) => {
+            eprintln!("{reason}");
+            return ExitCode::FAILURE;
+        }
+    };
     let hub = match Hub::new(PathBuf::from(dir), &ed_product_clm::plugins(), blank) {
-        Ok(hub) => Arc::new(if let Some(door) = door {
-            hub.with_door(door)
-        } else {
-            eprintln!("open to everyone: no passes are asked for");
-            hub
-        }),
+        Ok(hub) => {
+            let hub = match printer {
+                Some(printer) => hub.with_printer(printer),
+                None => hub,
+            };
+            Arc::new(if let Some(door) = door {
+                hub.with_door(door)
+            } else {
+                eprintln!("open to everyone: no passes are asked for");
+                hub
+            })
+        }
         Err(reason) => {
             eprintln!("{reason}");
             return ExitCode::FAILURE;
@@ -84,7 +101,7 @@ fn main() -> ExitCode {
         Ok(bound) => println!("listening on {bound}"),
         Err(_) => println!("listening"),
     }
-    if let Some(address) = args.next() {
+    if let Some(address) = api_address {
         let api = match TcpListener::bind(&address) {
             Ok(api) => api,
             Err(error) => {
