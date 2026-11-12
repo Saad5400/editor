@@ -16,8 +16,11 @@ Status: accepted, 2026-11-12. Source: the old editor's seven sets of extensions 
    a table as the blocks of its cells one after another, a title, an item or a quote as a
    paragraph, a field and a picture as nothing. So pasting and a Word file work in a small
    editor instead of being refused whole.
-4. Two are named (`PROFILES` in `mount.js`): `text` — text with titles, lists, quotes and links —
-   and `plain` — paragraphs with their looks. An application names any other by its plugins.
+4. Three are named (`PROFILES` in `mount.js`): `text` — text with titles, lists, quotes and
+   links —, `plain` — paragraphs with their looks — and `pages` — nothing is written at all, and
+   fields are put on what is there, filled and taken away: a contract that is the pages of a
+   PDF, whose pages the import marks as kept where they are. An application names any other by
+   its plugins.
 
 ## Not done
 

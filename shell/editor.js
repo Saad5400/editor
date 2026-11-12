@@ -1377,10 +1377,19 @@ export class EditorView {
         }
     }
 
+    /** The erase key where nothing is written: the field that was clicked last goes, or the one picked. */
+    eraseField(request) {
+        const id = this.clicked;
+        this.clicked = null;
+        return request.run('remove-field', id ? { id } : {});
+    }
+
     /** Put the caret at a place of a page, and tell the application if a field's box is there. */
     click(page, x, y, extend) {
         this.send(new Request().click(page, x, y, extend));
         const field = this.fieldAt(page, x, y);
+        // The field last clicked: what the erase key takes away where nothing is written.
+        this.clicked = field?.id ?? null;
         if (field) {
             this.dragging = false;
             this.onField(field);
@@ -1831,9 +1840,9 @@ export class EditorView {
             case 'Backspace':
                 // Where nothing is written — the pages of a contract that is a PDF — the erase keys
                 // still take away the field that is picked.
-                return request.run(this.without.includes('editing') ? 'remove-field' : 'delete-backward');
+                return this.without.includes('editing') ? this.eraseField(request) : request.run('delete-backward');
             case 'Delete':
-                return request.run(this.without.includes('editing') ? 'remove-field' : 'delete-forward');
+                return this.without.includes('editing') ? this.eraseField(request) : request.run('delete-forward');
             case 'Tab':
                 // A tab in the text, a level in a list, the next cell in a table: the plugins decide.
                 return event.ctrlKey || event.metaKey || event.altKey ? null : request.run(event.shiftKey ? 'back-tab' : 'tab');

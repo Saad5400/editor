@@ -236,6 +236,7 @@ caret follows it.
 ```js
 await mount(host, { profile: 'text', fonts });       // text with titles, lists, quotes, links
 await mount(host, { profile: 'plain', fonts });      // paragraphs with their looks
+await mount(host, { profile: 'pages', fonts });      // nothing is written: fields are put on what is there
 await mount(host, { without: ['table', 'clause', 'field'], fonts });
 ```
 
@@ -243,7 +244,9 @@ await mount(host, { without: ['table', 'clause', 'field'], fonts });
 <ed-editor profile="text" toolbar="bold italic link | bullets numbers"></ed-editor>
 ```
 
-For a message, a note, what a clause is for. The plugins named are kept quiet: their commands do
+For a message, a note, what a clause is for — and, with `pages`, for a contract that is the
+pages of a PDF: its pages are pictures nobody moves, fields are dragged or put onto them
+(`view.putAt`), filled, and taken away by the erase key after a click on one. The plugins named are kept quiet: their commands do
 nothing, nothing typed makes what they make, and what is pasted or read from a Word file comes
 in as what the editor does offer (a table as its cells' paragraphs). A document that holds more
 is still shown whole. Plugin names: `table`, `image`, `field`, `clause`, `rule`, `comment`,

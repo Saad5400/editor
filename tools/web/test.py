@@ -369,6 +369,31 @@ def put_checks(browser, url):
             wantedRtl: [Math.round((arabic.x - 150 * 64) / 64), Math.round((arabic.y + 40 * 64) / 64)], line: Math.round(second.y / 64) }};
     }}""")
     near = lambda got, want: got is not None and abs(got[0] - want[0]) <= 1 and abs(got[1] - want[1]) <= 1
+    # An editor for a contract that is the pages of a PDF: nothing is written, fields are put on
+    # what is there, filled, and taken away by the erase key.
+    pdf = browser.new_page(viewport={'width': 1100, 'height': 700})
+    pdf.on('pageerror', lambda e: faults.append(str(e)))
+    pdf.goto(url.replace('index.html', 'element.html?profile=pages'))
+    pdf.wait_for_function("window.heard.includes('ready')")
+    pdf.evaluate(f"{view}.focus()")
+    pdf.keyboard.type('written?')
+    pdf.keyboard.press('Enter')
+    placed = pdf.evaluate(f"""(() => {{
+        const view = {view};
+        const written = view.ask('blocks').map((block) => block.text);
+        view.putAt(0, 20 * 64 + 4608, 30 * 64 + 4608, {{ name: 'insert-field', args: {{ id: 'sig', name: 'Signature', type: 'text', width: 6400, height: 1280 }}, float: true }});
+        view.run('set-field', {{ id: 'sig', value: 'Ann' }});
+        const field = view.ask('fields')[0];
+        const pages = view.pages.getBoundingClientRect();
+        const spot = view.spot({{ page: field.page, x: field.x + field.width / 2, y: field.y + field.height / 2 }});
+        return {{ written, fields: view.ask('fields').map((one) => [one.id, one.value, one.floats]), at: [pages.left + spot.left, pages.top + spot.top] }};
+    }})()""")
+    pdf.mouse.click(placed['at'][0], placed['at'][1])
+    pdf.keyboard.press('Delete')
+    left_over = pdf.evaluate(f"[({view}.ask('fields') ?? []).length, {view}.ask('blocks').length]")
+    check('an editor for the pages of a PDF writes nothing, puts fields on them, fills them and takes them away',
+          placed['written'] == [''] and placed['fields'] == [['sig', 'Ann', True]] and left_over == [0, 1], (placed, left_over))
+    pdf.close()
     # Text set in two columns: the blocks of a page stand in two places across, a click in the
     # second column puts the caret in its text, and the keys go down one column and on to the next.
     cols = browser.new_page(viewport={'width': 1100, 'height': 900})
