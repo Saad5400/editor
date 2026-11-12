@@ -188,6 +188,93 @@ def bar_checks(browser, url):
     check('signs typed around words make them bold, and a key strikes text through', plain_after is None and struck == [['bo x'], True] and bold is True, (plain_after, struck, bold))
 
 
+def menu_checks(browser, url):
+    """The ready menus on the pages: over picked text, at a `/`, at a `+`, at the other button."""
+    faults = []
+    element = "document.querySelector('ed-editor')"
+    view = f"{element}.view"
+    page = browser.new_page(viewport={'width': 1100, 'height': 700})
+    page.on('console', lambda m: faults.append(m.text) if m.type == 'error' else None)
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'element.html?menus'))
+    page.wait_for_function("window.heard.includes('ready')")
+    settle = "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))"
+    texts = f"{view}.ask('blocks').map((block) => block.text)"
+    entries = "[...document.querySelectorAll('.ed-list button')].map((button) => button.dataset.entry + (button.disabled ? ' (grey)' : '') + (button.getAttribute('aria-selected') === 'true' ? ' *' : ''))"
+    page.evaluate(f"{view}.focus()")
+    # A `/` where a block starts opens the list; letters narrow it; the arrows walk it; Enter takes one.
+    page.keyboard.type('/')
+    opened = page.evaluate(entries)
+    page.keyboard.type('title')
+    narrowed = page.evaluate(entries)
+    page.keyboard.press('ArrowDown')
+    walked = page.evaluate(entries)
+    page.keyboard.press('Enter')
+    page.keyboard.type('Heading')
+    taken = page.evaluate(f"[{texts}, {view}.look().attrs.level ?? 0, document.querySelectorAll('.ed-list').length]")
+    check('a list opens at a sign typed where a block starts, is narrowed by letters, walked by the arrows, and puts in what is chosen',
+          opened[0] == 'paragraph *' and 'table' in opened and len(opened) == 10 and narrowed == ['title-1 *', 'title-2', 'title-3'] and walked == ['title-1', 'title-2 *', 'title-3'] and taken == [['Heading'], 2, 0], (opened, narrowed, walked, taken))
+    # Escape closes it and the sign stays a sign; inside a line the sign opens nothing.
+    page.keyboard.press('Enter')
+    page.keyboard.type('/')
+    page.keyboard.press('Escape')
+    page.keyboard.type('x a/')
+    left = page.evaluate(f"[{texts}, document.querySelectorAll('.ed-list').length]")
+    check('Escape leaves the sign as it was typed, and a sign inside a line opens nothing', left == [['Heading', '/x a/'], 0], left)
+    # Text picked with the mouse has a small bar over it; its buttons work on what is picked.
+    box = page.evaluate(f"(() => {{ const block = {view}.ask('blocks')[0]; const spot = {view}.spot(block); const pages = {view}.pages.getBoundingClientRect(); const k = {view}.scale / 64; return [pages.left + spot.left, pages.top + spot.top + block.height * k / 2, block.width * k]; }})()")
+    page.mouse.move(box[0] + 2, box[1])
+    page.mouse.down()
+    during = None
+    page.mouse.move(box[0] + 60, box[1], steps=4)
+    during = page.evaluate("document.querySelectorAll('.ed-float').length")
+    page.mouse.up()
+    page.evaluate(settle)
+    floats = page.evaluate("(() => { const bar = document.querySelector('.ed-float'); if (!bar) return null; const box = bar.getBoundingClientRect(); return [[...bar.querySelectorAll('[data-item]')].map((item) => item.dataset.item), box.width > 100]; })()")
+    page.click('.ed-float [data-item=italic]')
+    page.evaluate(settle)
+    slanted = page.evaluate(f"[{view}.look().props.italic ?? null, document.querySelectorAll('.ed-float').length]")
+    page.keyboard.press('End')
+    page.evaluate(settle)
+    gone = page.evaluate("document.querySelectorAll('.ed-float').length")
+    check('text picked with the mouse has a small bar over it once the button is let go, and none when nothing is picked',
+          during == 0 and floats == [['bold', 'italic', 'underline', 'strike', 'link', 'color', 'highlight'], True] and slanted == [True, 1] and gone == 0, (during, floats, slanted, gone))
+    # The other button of the mouse: what can be done there, and only that.
+    page.keyboard.press('Enter')
+    page.evaluate(f"{view}.run('insert-table', {{ rows: 2, cols: 2 }})")
+    page.evaluate(settle)
+    cell = page.evaluate(f"(() => {{ const cell = {view}.ask('cells')[0]; const spot = {view}.spot(cell); const pages = {view}.pages.getBoundingClientRect(); return [pages.left + spot.left + 8, pages.top + spot.top + 8]; }})()")
+    page.mouse.click(cell[0], cell[1], button='right')
+    in_table = page.evaluate(entries)
+    page.click('.ed-list [data-entry=add-row]')
+    rows = page.evaluate(f"[new Set({view}.ask('cells').map((cell) => cell.row)).size, document.querySelectorAll('.ed-list').length]")
+    page.mouse.click(box[0] + 20, box[1], button='right')
+    in_text = page.evaluate(entries)
+    page.mouse.click(box[0] + 300, box[1] + 400)
+    shut = page.evaluate("document.querySelectorAll('.ed-list').length")
+    check('the other button of the mouse lists what can be done where it was pressed',
+          in_table[0] == 'paste *' and 'add-row' in in_table and 'delete-table' in in_table and 'merge-cells' not in in_table and rows == [3, 0] and in_text == ['paste *'] and shut == 0, (in_table, rows, in_text, shut))
+    # A sign beside the block under the mouse offers the same list for that block.
+    page.mouse.move(box[0] + 30, box[1])
+    page.mouse.move(box[0] + 40, box[1])
+    plus = page.evaluate("(() => { const plus = document.querySelector('.ed-plus'); if (!plus) return null; const box = plus.getBoundingClientRect(); return [box.left + box.width / 2, box.top + box.height / 2]; })()")
+    page.mouse.click(plus[0], plus[1])
+    offered = page.evaluate(entries)
+    page.click('.ed-list [data-entry=bullets]')
+    listed = page.evaluate(f"{view}.look().attrs.list ?? null")
+    check('a sign beside the block under the mouse offers the list for that block', len(offered) == 10 and listed == 'bullet' and not faults, (offered, listed, faults))
+    # In a document shown to be read only there is no list and no bar; taken away, the menus leave nothing.
+    page.evaluate(f"{view}.setEditable(false)")
+    page.mouse.click(box[0] + 20, box[1], button='right')
+    read = page.evaluate(entries)
+    page.evaluate(f"(() => {{ {element}.menus.destroy(); {view}.setEditable(true); {view}.focus(); }})()")
+    page.keyboard.press('Control+End')
+    page.keyboard.press('Enter')
+    page.keyboard.type('/')
+    after = page.evaluate("[document.querySelectorAll('.ed-list, .ed-float').length]")
+    check('read only, the mouse is offered nothing to change; taken away, the menus leave nothing behind', read == [] and after == [0] and not faults, (read, after, faults))
+
+
 def main():
     server = serve()
     url = f'http://127.0.0.1:{server.server_address[1]}/shell/index.html'
@@ -1570,6 +1657,7 @@ def main():
             printed = small.evaluate("[document.querySelector('.ed-page').getBoundingClientRect().width, window.editor.reading]")
             check('and the printed pages are a call away', printed[0] > 700 and printed[1] is False and not faults, (printed, faults))
             bar_checks(browser, url)
+            menu_checks(browser, url)
             # Fingers that hold and draw are driven through Chromium's own tools: tried there only.
             browser.close()
             print(f"web-test: {checks} checks passed in {'Firefox' if asked == 'firefox' else 'WebKit'} {browser.version}")
@@ -1782,6 +1870,7 @@ def main():
         again = plain.evaluate(f"[window.heard, typeof {element}.view.upload]")
         check('taken off the page it leaves nothing; put on again it opens, with what was set on it', gone == [None, 0] and again == [['ready'], 'function'] and not faults, (gone, again, faults))
         bar_checks(browser, url)
+        menu_checks(browser, url)
         browser.close()
     print(f'web-test: {checks} checks passed in a browser')
 

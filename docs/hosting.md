@@ -81,6 +81,7 @@ const { view, link, seat } = await mount(hostElement, {
 
 | For | Call |
 | --- | --- |
+| menus on the pages | ready: `<ed-editor menus>` or `menus(view, { picked, slash, context })` from `shell/menus.js`; your own: `view.picked()`, `view.spot(place)`, `view.before()`, `view.onKey`, `view.onPlus` |
 | a toolbar | ready: `<ed-editor toolbar>` or `toolbar(view, host, { items, words })` from `shell/toolbar.js`; your own: `view.run(name, args)`, `view.can(name, args)`, `view.look()`, `view.onChange(listener)`, `view.undo()`, `view.redo()` |
 | suggestions [0038] | `view.suggest(true, who)` / `view.suggest(false)`; `view.ask('suggestions')`; `view.run('accept-suggestion', { id })`, `view.run('reject-suggestion', { id })` (no id: all). In a suggester's seat `mount` turns suggesting on, under `who` |
 | comments [0039] | `view.run('add-comment', { text, who })` about what is picked, `reply-comment`, `edit-comment`, `remove-comment` with `{ id }`; `view.ask('comments')` (each with its page and box) |

@@ -83,9 +83,9 @@ a reader who had not written it. What it found and the groups above did not say,
   columns that say their share, a field's choices and a clause's explanation in words all come
   over.)
 - **The PDF the server makes**: no cover, no picture behind the pages, no form fields.
-- **Menus on the page**: none but the finger's — no menu over what is picked, none at a `/`,
-  none at the other mouse button, none beside a block. (`view.before()` and `state.caret` are
-  what an application would build one on.)
+- **Menus on the page** (`shell/menus.js` gives a bar over picked text, a list at a `/`, at a
+  `+` beside a block and at the other mouse button): a menu on a picture, lists with pictures
+  or groups' names in them, a list that opens to the side for a table's size.
 - **Fields**: none is dragged from a list onto the page; a filled field is one line in a box,
   not text that wraps; no least and most size by kind; Hijri dates are digits only; no "other"
   among choices.

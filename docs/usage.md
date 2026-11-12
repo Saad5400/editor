@@ -152,6 +152,45 @@ const bar = toolbar(view, document.getElementById('bar'), {
 
 `shell/index.html` is a larger hand-made bar, to copy from where you want your own.
 
+## Menus on the pages
+
+```html
+<ed-editor toolbar menus></ed-editor>
+```
+
+```js
+import { menus, SLASH } from './shell/menus.js';
+
+const menu = menus(view, {
+    picked: ['bold', 'italic', 'link'],
+    slash: [...SLASH, '|', { name: 'party-name', label: 'حقل اسم الطرف', run: (view) => view.run('insert-field', { id: crypto.randomUUID(), name: 'اسم الطرف', type: 'text', width: 9600, height: 1152 }) }],
+    context: false,
+});
+```
+
+- **Over text picked with the mouse** a small bar (`picked`: names of toolbar items, or items
+  of your own as the toolbar takes them). It comes when the button is let go and goes with what
+  is picked.
+- **At a `/` typed where a block starts** a list of things to put in (`slash`). What is typed
+  after the sign narrows it, the arrows walk it, Enter or a click takes one — the sign and what
+  followed it go first — and Escape leaves the sign a sign.
+- **At a `+` beside the block under the mouse** the same list, for that block (`plus: false`
+  leaves it out).
+- **At the other button of the mouse** what can be done where it was pressed (`context`): cut,
+  copy and paste, and in a table its rows, columns and cells.
+- An entry is a name from `ENTRIES` or of a toolbar button, `'|'` for a line between groups, or
+  your own `{ name, label, run(view), can?(view) }`. `false` leaves a part out. Words by `lang`
+  and `words`, as the toolbar's.
+- The lists' look: `--ed-list-back`, `--ed-list-ink`, `--ed-list-line`, `--ed-list-on`,
+  `--ed-list-shadow`, `--ed-list-font`; the small bar's is the toolbar's.
+- `menu.destroy()` takes them away. On the element they are `element.menus`, and
+  `element.menuOptions` is what `menus()` takes.
+
+To build your own instead: `view.picked()` (the two ends of what is picked), `view.spot(place)`
+(where a place of a page stands inside `view.pages`), `view.before()` (the text before the
+caret), `view.onKey = (event) => handled` (a key your menu takes for itself) and
+`view.onPlus = (block) => …` (the sign beside a block) are what these are made of.
+
 ## Working with others
 
 - **Carets**: everyone sees where the others write, under the names `names` gives.

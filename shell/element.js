@@ -7,7 +7,8 @@
 //
 // Attributes: `toolbar` (the ready bar of buttons over the pages: alone for the usual ones, or the
 // names of those wanted with spaces between, `|` for a gap), `lang` (`ar` or `en`: the bar's words),
-// `server`, `doc`, `who`, `zoom`, `placeholder` (words shown while the document is empty), `reading` (`auto`, or `true`: the document shown to
+// `menus` (the ready menus on the pages: a bar over picked text, a list at a `/`, at a `+` beside
+// a block and at the other button of the mouse), `server`, `doc`, `who`, `zoom`, `placeholder` (words shown while the document is empty), `reading` (`auto`, or `true`: the document shown to
 // be read on a small screen), `fonts` (JSON, as `mount` takes them), and one of
 // `pass` (the pass itself) or `pass-url` (an address that answers a fresh pass as text, asked again
 // whenever the connection comes back). Without `server` the document is one of the page alone.
@@ -21,7 +22,9 @@
 // application's own box in place of the browser's).
 //
 // `tools` (what the bar holds, where names are not enough: as `toolbar()` in `toolbar.js` takes
-// its `items`) and `toolWords` (words of the bar to say otherwise, by item name).
+// its `items`), `toolWords` (words of the bar to say otherwise, by item name) and `menuOptions`
+// (what `menus()` in `menus.js` takes: which parts, their entries, their words).
+// `element.menus` is what `menus()` answered.
 //
 // Once the editor stands: `element.view`, `element.link`, `element.seat`, `element.bar` (the bar,
 // if one was asked for), and the events `ready`
@@ -31,6 +34,7 @@
 // cannot be reached).
 
 import { mount } from './mount.js';
+import { menus } from './menus.js';
 import { toolbar } from './toolbar.js';
 
 class EdEditor extends HTMLElement {
@@ -47,6 +51,8 @@ class EdEditor extends HTMLElement {
         this.tools = null;
         this.toolWords = null;
         this.bar = null;
+        this.menuOptions = null;
+        this.menus = null;
         this.opening = null;
     }
 
@@ -65,6 +71,8 @@ class EdEditor extends HTMLElement {
     disconnectedCallback() {
         this.link?.close();
         this.bar?.destroy();
+        this.menus?.destroy();
+        this.menus = null;
         this.view?.destroy();
         this.view = null;
         this.bar = null;
@@ -129,6 +137,9 @@ class EdEditor extends HTMLElement {
             }
             if (this.askLink) {
                 view.askLink = this.askLink;
+            }
+            if (this.menuOptions !== null || this.hasAttribute('menus')) {
+                this.menus = menus(view, { lang: said('lang'), ...this.menuOptions });
             }
             view.onChange((change) => this.tell('change', change));
             view.onField = (field) => this.tell('field', field);

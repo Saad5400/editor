@@ -29,6 +29,9 @@
                     editor.setAttribute(name, query.get(name));
                 }
             }
+            if (query.has('menus')) {
+                editor.setAttribute('menus', '');
+            }
             if (query.has('toolbar')) {
                 editor.setAttribute('toolbar', query.get('toolbar'));
             }

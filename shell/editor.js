@@ -33,6 +33,9 @@ const STYLE = `
 .ed-grip { position: absolute; width: 14px; height: 18px; margin-top: 1px; border-radius: 3px; cursor: grab; z-index: 2;
   background: radial-gradient(circle, #868e96 1.2px, transparent 1.6px) 0 0 / 7px 6px; opacity: 0.55; touch-action: none; }
 .ed-grip:hover { opacity: 1; background-color: rgb(0 0 0 / 0.06); }
+.ed-plus { position: absolute; width: 16px; height: 18px; margin-top: 1px; padding: 0; border: 0; border-radius: 3px; background: none;
+  color: #6b7280; font: 16px/18px system-ui, sans-serif; cursor: pointer; opacity: 0.55; z-index: 2; }
+.ed-plus:hover { opacity: 1; background-color: rgb(0 0 0 / 0.06); }
 .ed-drop { position: absolute; height: 2px; background: #1c7ed6; pointer-events: none; z-index: 2; }
 .ed-menu { position: absolute; z-index: 4; display: flex; gap: 2px; padding: 3px; border-radius: 8px; background: #212529;
   box-shadow: 0 2px 8px rgb(0 0 0 / 0.3); touch-action: none; white-space: nowrap; }
@@ -1133,6 +1136,24 @@ export class EditorView {
         this.input.style.fontSize = `${caret.height * k}px`;
     }
 
+    /**
+     * The two ends of what is picked, each `{ page, x, y, height }` in 1/64 point — the end that
+     * stays first, then the one that moves — or null where nothing is: what a menu over picked text
+     * is placed by.
+     */
+    picked() {
+        return ends(this.engine.ends());
+    }
+
+    /**
+     * Where a place of a page stands inside `view.pages`, in its pixels: `{ left, top }` for
+     * something an application puts over the pages (as a child of `view.pages`, placed absolutely).
+     */
+    spot({ page, x, y }) {
+        const k = this.scale / AU;
+        return { left: x * k, top: this.top(page) + y * k };
+    }
+
     /** Where on which page a pointer is, in 1/64 point. */
     place(event) {
         const box = this.pages.getBoundingClientRect();
@@ -1447,6 +1468,7 @@ export class EditorView {
     showGrip(block) {
         if (!block) {
             this.grip?.remove();
+            this.plus?.remove();
             return;
         }
         if (!this.grip) {
@@ -1469,6 +1491,26 @@ export class EditorView {
         this.grip.style.left = `${block.x * k + (fromRight ? 6 : -20)}px`;
         this.grip.style.top = `${this.top(block.page) + block.y * k}px`;
         this.pages.append(this.grip);
+        // Where the application has something to offer for a block, a sign beside the grip asks for it.
+        if (this.onPlus) {
+            if (!this.plus) {
+                this.plus = this.host.ownerDocument.createElement('button');
+                this.plus.type = 'button';
+                this.plus.className = 'ed-plus';
+                this.plus.textContent = '+';
+                this.plus.addEventListener('pointerdown', (event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                });
+                this.plus.addEventListener('click', (event) => {
+                    event.stopPropagation();
+                    this.onPlus(this.gripped);
+                });
+            }
+            this.plus.style.left = `${block.x * k + (fromRight ? 22 : -38)}px`;
+            this.plus.style.top = this.grip.style.top;
+            this.pages.append(this.plus);
+        }
     }
 
     /** While a block is carried: the block the pointer is over, and the line where it would go. */
@@ -1522,6 +1564,11 @@ export class EditorView {
         if (sized !== undefined) {
             event.preventDefault();
             this.setZoom(sized === 0 ? 1 : this.zoom * sized);
+            return;
+        }
+        // A menu the application shows may take a key for itself: the arrows, Enter, Escape.
+        if (this.onKey?.(event)) {
+            event.preventDefault();
             return;
         }
         // The command key with shift and V puts in the words alone, without their looks.

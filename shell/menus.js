@@ -1,0 +1,405 @@
+// Menus on the pages, ready to use: `menus(view)` gives the editor
+//
+//   - a small bar over text picked with the mouse (`picked`: names of toolbar items),
+//   - a list at a `/` typed where a block starts, narrowed by what is typed after it (`slash`),
+//   - the same list at a `+` beside the block under the mouse (`plus`),
+//   - a list at the other button of the mouse (`context`).
+//
+//   const menu = menus(view);
+//   const menu = menus(view, { picked: ['bold', 'italic', 'link'], context: false, lang: 'en',
+//       slash: [...SLASH, { name: 'party', label: 'حقل اسم الطرف', run: (view) => view.run('insert-field', {...}) }] });
+//
+// An entry of a list is the name of a ready one (`ENTRIES`, or any item of the toolbar that is a
+// plain button), `'|'` for a line between two groups, or one of the application's own:
+// `{ name, label, run(view), can?(view) }`. `false` for a part leaves it out; `words` replaces
+// any of the words shown, by name. The look is CSS variables: the bar's are the toolbar's
+// (`--ed-bar-*`), the list's `--ed-list-back`, `--ed-list-ink`, `--ed-list-line`,
+// `--ed-list-on`, `--ed-list-shadow`, `--ed-list-font`.
+//
+// Answers `{ close(), destroy() }`.
+
+import { ITEMS, toolbar, WORDS as BAR_WORDS } from './toolbar.js';
+import { Request } from './wire.js';
+
+const title = (level) => ({ can: ['set-heading', { level }], run: (view) => view.run('set-heading', { level }) });
+const does = (name, args = {}) => ({ can: [name, args], run: (view) => view.run(name, args) });
+
+/** The ready entries of a list, beside the toolbar's buttons. */
+export const ENTRIES = {
+    paragraph: title(0),
+    'title-1': title(1),
+    'title-2': title(2),
+    'title-3': title(3),
+    copy: { needs: 'picked', run: (view) => view.toClipboard() },
+    cut: { needs: 'picked', run: (view) => view.toClipboard().then(() => view.run('delete-backward')) },
+    paste: { run: (view) => view.fromClipboard() },
+    'add-row': does('add-row'),
+    'add-column': does('add-column'),
+    'delete-row': does('delete-row'),
+    'delete-column': does('delete-column'),
+    'merge-cells': does('merge-cells'),
+    'split-cell': does('split-cell'),
+    'delete-table': does('delete-table'),
+};
+
+/** What stands in the bar over picked text, the list at a `/` and the list at the other button. */
+export const PICKED = ['bold', 'italic', 'underline', 'strike', 'link', 'color', 'highlight'];
+export const SLASH = ['paragraph', 'title-1', 'title-2', 'title-3', '|', 'bullets', 'numbers', 'quote', '|', 'table', 'rule', 'picture'];
+export const CONTEXT = [
+    'cut', 'copy', 'paste', '|',
+    'add-row', 'add-column', 'delete-row', 'delete-column', 'merge-cells', 'split-cell', 'delete-table',
+];
+
+export const WORDS = {
+    ar: {
+        paragraph: 'نص عادي',
+        'title-1': 'عنوان رئيسي',
+        'title-2': 'عنوان فرعي',
+        'title-3': 'عنوان أصغر',
+        copy: 'نسخ',
+        cut: 'قص',
+        paste: 'لصق',
+        'add-row': 'صف جديد تحت هذا الصف',
+        'add-column': 'عمود جديد بعد هذا العمود',
+        'delete-row': 'حذف الصف',
+        'delete-column': 'حذف العمود',
+        'merge-cells': 'دمج الخلايا المحددة',
+        'split-cell': 'فك دمج الخلية',
+        'delete-table': 'حذف الجدول',
+        list: 'قائمة الإدراج',
+        none: 'لا شيء بهذا الاسم',
+    },
+    en: {
+        paragraph: 'Paragraph',
+        'title-1': 'Title',
+        'title-2': 'Subtitle',
+        'title-3': 'Smaller title',
+        copy: 'Copy',
+        cut: 'Cut',
+        paste: 'Paste',
+        'add-row': 'Row below',
+        'add-column': 'Column after',
+        'delete-row': 'Delete row',
+        'delete-column': 'Delete column',
+        'merge-cells': 'Merge the picked cells',
+        'split-cell': 'Unmerge the cell',
+        'delete-table': 'Delete table',
+        list: 'Things to put in',
+        none: 'Nothing by that name',
+    },
+};
+
+const STYLE = `
+.ed-over{position:absolute;z-index:5}
+.ed-over .ed-bar{border:1px solid var(--ed-bar-line,#d0d4d9);border-radius:8px;flex-wrap:nowrap;
+box-shadow:var(--ed-list-shadow,0 4px 14px rgb(0 0 0 / .16));padding:3px 4px}
+.ed-list{min-width:190px;max-height:280px;overflow-y:auto;padding:4px;border-radius:8px;box-sizing:border-box;
+background:var(--ed-list-back,#fff);color:var(--ed-list-ink,#1f2329);border:1px solid var(--ed-list-line,#d0d4d9);
+box-shadow:var(--ed-list-shadow,0 4px 14px rgb(0 0 0 / .16));font:var(--ed-list-font,13px system-ui,sans-serif)}
+.ed-list button{display:block;width:100%;padding:6px 10px;border:0;border-radius:6px;background:none;color:inherit;
+font:inherit;text-align:start;cursor:pointer;white-space:nowrap}
+.ed-list button[aria-selected="true"]{background:var(--ed-list-on,#e6edff)}
+.ed-list button:disabled{opacity:.4;cursor:default}
+.ed-list hr{border:0;border-top:1px solid var(--ed-list-line,#d0d4d9);margin:4px 2px}
+.ed-list p{margin:0;padding:6px 10px;opacity:.6}
+`;
+
+function styled(root) {
+    const home = root instanceof ShadowRoot ? root : root.head;
+    if (!home.querySelector('style[data-ed-menus]')) {
+        const style = (root.ownerDocument ?? root).createElement('style');
+        style.dataset.edMenus = '';
+        style.textContent = STYLE;
+        home.append(style);
+    }
+}
+
+export function menus(view, options = {}) {
+    const page = view.host.ownerDocument;
+    const said = view.host.closest('[lang]')?.lang ?? '';
+    const lang = options.lang ?? (said.toLowerCase().startsWith('en') ? 'en' : 'ar');
+    const words = { ...(BAR_WORDS[lang] ?? BAR_WORDS.ar), ...(WORDS[lang] ?? WORDS.ar), ...options.words };
+    const dir = options.dir ?? (lang === 'ar' ? 'rtl' : 'ltr');
+    styled(view.host.getRootNode());
+    const undo = [];
+    const listen = (target, name, heard, how) => {
+        target.addEventListener(name, heard, how);
+        undo.push(() => target.removeEventListener(name, heard, how));
+    };
+    // An entry as the list shows it: its words, what it does, whether it may be done now.
+    const entry = (given) => {
+        if (given === '|') {
+            return given;
+        }
+        const known = typeof given === 'string' ? { name: given, ...(ENTRIES[given] ?? ITEMS[given]) } : given;
+        if (!known.run) {
+            throw new Error(`the menus know no entry named ${known.name}`);
+        }
+        const can = () => {
+            if (view.editable === false) {
+                return known.name === 'copy' && view.picked() !== null;
+            }
+            if (known.needs === 'picked') {
+                return view.picked() !== null;
+            }
+            const command = known.can ?? known.command;
+            return typeof command === 'function' ? command(view) : command ? view.can(...command) : true;
+        };
+        return { name: known.name, label: known.label ?? words[known.name] ?? known.name, file: known.file, run: known.run, can };
+    };
+
+    // What stands over the pages keeps its presses to itself: the pages under it put no caret.
+    const shield = (box) => {
+        for (const name of ['pointerdown', 'mousedown', 'contextmenu', 'dblclick']) {
+            box.addEventListener(name, (event) => {
+                event.stopPropagation();
+                if (name === 'contextmenu') {
+                    event.preventDefault();
+                }
+            });
+        }
+    };
+
+    // --- The list: at a `/`, at the `+` beside a block, at the other button of the mouse. ---
+    let list = null;
+    const close = () => {
+        list?.box.remove();
+        list = null;
+    };
+    let busy = false;
+    const choose = (found) => {
+        const before = list?.before;
+        close();
+        busy = true;
+        before?.();
+        busy = false;
+        if (found.file) {
+            const input = page.createElement('input');
+            input.type = 'file';
+            input.accept = found.file;
+            input.addEventListener('change', () => input.files[0] && found.run(view, input.files[0]));
+            input.click();
+        } else {
+            Promise.resolve(found.run(view)).catch(() => {});
+        }
+        view.focus();
+    };
+    const mark = (at) => {
+        list.at = at;
+        list.buttons.forEach((button, index) => button.setAttribute('aria-selected', String(index === at)));
+        list.buttons[at]?.scrollIntoView({ block: 'nearest' });
+    };
+    /** Show `entries` at a place of `view.pages`; `before` is done before the one chosen. */
+    const open = (entries, spot, { before = null, hides = false } = {}) => {
+        close();
+        const box = page.createElement('div');
+        box.className = 'ed-over ed-list';
+        box.dir = dir;
+        box.setAttribute('role', 'listbox');
+        box.setAttribute('aria-label', words.list);
+        shield(box);
+        const buttons = [];
+        const shown = [];
+        let lined = true;
+        for (const found of entries) {
+            if (found === '|') {
+                if (!lined) {
+                    box.append(page.createElement('hr'));
+                    lined = true;
+                }
+                continue;
+            }
+            const may = found.can();
+            // A list at the mouse shows only what can be done there; a list of things to put in
+            // shows them all, the ones that cannot be put here grey.
+            if (!may && hides) {
+                continue;
+            }
+            const button = page.createElement('button');
+            button.type = 'button';
+            button.dataset.entry = found.name;
+            button.setAttribute('role', 'option');
+            button.textContent = found.label;
+            button.disabled = !may;
+            button.addEventListener('pointerdown', (event) => event.preventDefault());
+            button.addEventListener('click', () => choose(found));
+            button.addEventListener('pointermove', () => !button.disabled && mark(buttons.indexOf(button)));
+            box.append(button);
+            if (may) {
+                buttons.push(button);
+                shown.push(found);
+            }
+            lined = false;
+        }
+        if (box.lastElementChild?.tagName === 'HR') {
+            box.lastElementChild.remove();
+        }
+        if (!box.childElementCount) {
+            const none = page.createElement('p');
+            none.textContent = words.none;
+            box.append(none);
+        }
+        view.pages.append(box);
+        // Kept inside the pages: turned to the other side of its place where it would run out.
+        const wide = view.pages.clientWidth;
+        const left = dir === 'rtl' ? spot.left - box.offsetWidth : spot.left;
+        box.style.left = `${Math.min(Math.max(left, 4), Math.max(wide - box.offsetWidth - 4, 4))}px`;
+        box.style.top = `${spot.top}px`;
+        list = { box, buttons, shown, before, at: -1 };
+        if (buttons.length) {
+            mark(0);
+        }
+    };
+    view.onKey = (event) => {
+        if (!list) {
+            return false;
+        }
+        if (event.key === 'Escape') {
+            close();
+            dismissed = view.before();
+            return true;
+        }
+        if (!list.buttons.length) {
+            return false;
+        }
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            const step = event.key === 'ArrowDown' ? 1 : -1;
+            mark((list.at + step + list.buttons.length) % list.buttons.length);
+            return true;
+        }
+        if (event.key === 'Enter' || event.key === 'Tab') {
+            choose(list.shown[list.at]);
+            return true;
+        }
+        return false;
+    };
+    listen(page, 'pointerdown', (event) => list && !list.box.contains(event.target) && close(), true);
+
+    // --- A `/` where a block starts: the list of things to put in, narrowed by what follows. ---
+    const slash = options.slash === false ? null : (options.slash ?? SLASH).map(entry);
+    let dismissed = null;
+    let slashed = false;
+    const narrowed = (query) => {
+        const wanted = query.toLowerCase();
+        const fits = (found) => found.label.toLowerCase().includes(wanted) || found.name.toLowerCase().includes(wanted);
+        return slash.filter((found) => found !== '|' && fits(found));
+    };
+    const typed = () => {
+        if (!slash || busy || view.editable === false) {
+            return;
+        }
+        const before = view.before();
+        const caret = view.state.caret;
+        const asked = /^\/(\S{0,30})$/.exec(before);
+        if (!asked || !caret || before === dismissed) {
+            if (slashed) {
+                close();
+                slashed = false;
+            }
+            dismissed = asked ? dismissed : null;
+            return;
+        }
+        const found = asked[1] ? narrowed(asked[1]) : slash;
+        // What was typed to ask goes before the thing asked for comes.
+        const erase = () => {
+            for (let n = before.length; n > 0; n -= 1) {
+                view.run('delete-backward');
+            }
+        };
+        const spot = view.spot({ page: caret.page, x: caret.x, y: caret.y + caret.height });
+        open(found, { left: spot.left, top: spot.top + 4 }, { before: erase });
+        slashed = true;
+    };
+
+    // --- A `+` beside the block under the mouse: the same list, for that block. ---
+    if (slash && options.plus !== false) {
+        view.onPlus = (block) => {
+            const spot = view.spot({ page: block.page, x: block.x, y: block.y });
+            const place = new Request().click(block.page, block.x + 1, block.y + 1, false);
+            view.send(place);
+            open(slash, { left: spot.left, top: spot.top + 22 });
+            slashed = false;
+        };
+    }
+
+    // --- The other button of the mouse: what can be done where it was pressed. ---
+    const context = options.context === false ? null : (options.context ?? CONTEXT).map(entry);
+    if (context) {
+        listen(view.pages, 'contextmenu', (event) => {
+            event.preventDefault();
+            const at = view.place(event);
+            // Pressed outside what is picked, it puts the caret there first.
+            if (!view.picked()) {
+                view.send(new Request().click(at.page, at.x, at.y, false));
+            }
+            const spot = view.spot(at);
+            open(context, { left: spot.left, top: spot.top }, { hides: true });
+            slashed = false;
+        });
+    }
+
+    // --- A small bar over text picked with the mouse. ---
+    const picked = options.picked === false ? null : (options.picked ?? PICKED);
+    let over = null;
+    let held = false;
+    const lift = () => {
+        over?.bar.destroy();
+        over?.box.remove();
+        over = null;
+    };
+    const float = () => {
+        const found = picked && !held && !view.touching && view.editable !== false && !list ? view.picked() : null;
+        if (!found) {
+            lift();
+            return;
+        }
+        if (!over) {
+            const box = page.createElement('div');
+            box.className = 'ed-over ed-float';
+            shield(box);
+            view.pages.append(box);
+            over = { box, bar: toolbar(view, box, { items: picked, lang, dir, words: options.words }) };
+        }
+        const [a, b] = found;
+        const upper = a.page < b.page || (a.page === b.page && a.y <= b.y) ? a : b;
+        const spot = view.spot(upper);
+        const wide = view.pages.clientWidth;
+        const { offsetWidth, offsetHeight } = over.box;
+        over.box.style.left = `${Math.min(Math.max(spot.left - offsetWidth / 2, 4), Math.max(wide - offsetWidth - 4, 4))}px`;
+        // Above the first line of what is picked; under it where there is no room above.
+        const above = spot.top - offsetHeight - 8;
+        over.box.style.top = `${above >= 0 ? above : spot.top + upper.height * (view.scale / 64) + 8}px`;
+    };
+    if (picked) {
+        // While the button is down the text is still being picked: the bar waits for it to lift.
+        listen(view.pages, 'pointerdown', () => {
+            held = true;
+            lift();
+        });
+        listen(page, 'pointerup', () => {
+            if (held) {
+                held = false;
+                float();
+            }
+        });
+    }
+    const stop = view.onChange(() => {
+        typed();
+        float();
+    });
+    return {
+        close,
+        destroy() {
+            stop();
+            close();
+            lift();
+            for (const one of undo) {
+                one();
+            }
+            if (view.onKey) {
+                view.onKey = null;
+            }
+            view.onPlus = null;
+        },
+    };
+}
