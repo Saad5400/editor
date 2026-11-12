@@ -95,8 +95,9 @@ a reader who had not written it. What it found and the groups above did not say,
   `view.html()`). Left: HTML with a style sheet of an e-mail's own, words with a separator the
   application chooses.
 - **Tables**: a colour for the lines, a lock.
-- **Pictures**: a lock, least size and kept shape while made larger, a dropped file standing
-  where it was dropped, pictures of pasted HTML kept by the application.
+- **Pictures**: a lock, pictures of pasted HTML kept by the application. (A picture keeps its
+  shape while its corner is drawn and is no smaller than thirty points — the shift key frees
+  it — and a dropped file floats where it fell where the application asks: `dropFloats`.)
 - **Typing**: a picture typed as `![words](address)`; lines pasted with
   their numbers made a numbered list. (`**bold**` and its like as they are typed, a key for
   struck text, the erase key in an empty clause title and at the start of a title, and the

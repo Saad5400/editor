@@ -100,6 +100,8 @@ export class EditorView {
         this.placeholder = options.placeholder ?? '';
         // Words shown in the empty paragraph the caret stands in: what can be done there.
         this.hint = options.hint ?? '';
+        // A picture's file dropped on a page floats where it fell, where otherwise it stands in the line there.
+        this.dropFloats = options.dropFloats === true;
         this.menu = null;
         this.scale = (96 / 72) * (options.zoom ?? 1);
         // The sheet the pages are printed on where the document asks for none, and whether the
@@ -304,7 +306,7 @@ export class EditorView {
                 this.send(new Request().click(page, x, y, false));
                 // A Word file dropped on a page is put in where it was dropped, as a picture is.
                 if (PICTURES.test(dropped.type)) {
-                    this.insertPicture(dropped);
+                    this.insertPicture(dropped, this.dropFloats ? { page, x, y } : null);
                 } else {
                     this.bringWord(dropped);
                 }
@@ -1396,6 +1398,12 @@ export class EditorView {
             return { x: edge.at + across, y: cell.y, width: 0, height: cell.height, across, down };
         }
         const least = 10 * AU;
+        if (corner && this.grab.picture && !event.shiftKey) {
+            // A picture keeps its shape as its corner is drawn, and is never smaller than thirty
+            // points across; with the shift key it is drawn to any shape.
+            const width = Math.max(30 * AU, field.width + across);
+            return { x: field.x, y: field.y, width, height: (width * field.height) / field.width, across, down };
+        }
         if (corner) {
             const [width, height] = [Math.max(least, field.width + across), Math.max(least, field.height + down)];
             return { x: field.x, y: field.y, width, height, across, down };
@@ -2029,9 +2037,10 @@ export class EditorView {
      * application's `upload(file)` says the address it is kept at; without one a picture small
      * enough is kept in the document itself. It stands as large as it is, no wider than a column.
      * Resolves with whether it was put in: not a file that is no PNG, JPEG, GIF or WebP, nor one too
-     * large to keep in the document.
+     * large to keep in the document. With a place of a page (`{ page, x, y }`) it floats with its
+     * corner there, where otherwise it stands in the line.
      */
-    async insertPicture(file) {
+    async insertPicture(file, floats = null) {
         if (!PICTURES.test(file.type)) {
             return false;
         }
@@ -2056,7 +2065,25 @@ export class EditorView {
             [width, height] = [WIDEST, (height * WIDEST) / width];
         }
         const size = { width: Math.max(1, Math.round(width)) * AU, height: Math.max(1, Math.round(height)) * AU };
+        const was = this.ask('images') ?? [];
         this.send(new Request().run('insert-image', { src, ...size }), true);
+        if (floats) {
+            // The one that is new among the pictures is taken from its line to the place.
+            const now = this.ask('images') ?? [];
+            const index = now.findIndex((image, at) => image.src !== was[at]?.src || image.x !== was[at]?.x || image.y !== was[at]?.y);
+            // It floats at its block's corner first, is seen there, and is taken the rest of the way.
+            this.run('set-image-place', { index, x: 0, y: 0 });
+            const first = (this.ask('images') ?? [])[index];
+            if (first && first.page === floats.page) {
+                const [across, down] = [Math.round(floats.x - first.x), Math.round(floats.y - first.y)];
+                this.run('set-image-place', { index, x: across, y: down });
+                // In a block that reads from the right, further across is further left.
+                const then = (this.ask('images') ?? [])[index];
+                if (then && (then.x - first.x) * across < 0) {
+                    this.run('set-image-place', { index, x: -across, y: down });
+                }
+            }
+        }
         return true;
     }
 

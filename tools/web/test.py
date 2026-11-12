@@ -342,6 +342,23 @@ def put_checks(browser, url):
             wantedRtl: [Math.round((arabic.x - 150 * 64) / 64), Math.round((arabic.y + 40 * 64) / 64)], line: Math.round(second.y / 64) }};
     }}""")
     near = lambda got, want: got is not None and abs(got[0] - want[0]) <= 1 and abs(got[1] - want[1]) <= 1
+    # A picture's file dropped on a page floats where it fell, where the application wants that.
+    fallen = page.evaluate(f"""async (written) => {{
+        const view = {view};
+        view.dropFloats = true;
+        const bytes = Uint8Array.from(atob(written), (c) => c.charCodeAt(0));
+        const file = new File([bytes], 'dot.png', {{ type: 'image/png' }});
+        const carried = new DataTransfer();
+        carried.items.add(file);
+        const block = view.ask('blocks')[1];
+        const pages = view.pages.getBoundingClientRect();
+        const spot = view.spot({{ page: block.page, x: block.x + 120 * 64, y: block.y + 70 * 64 }});
+        view.pages.dispatchEvent(new DragEvent('drop', {{ clientX: pages.left + spot.left, clientY: pages.top + spot.top, bubbles: true, cancelable: true, dataTransfer: carried }}));
+        await new Promise((done) => setTimeout(done, 300));
+        const image = (view.ask('images') ?? []).pop();
+        return image && [image.floats, Math.round((image.x - block.x) / 64), Math.round((image.y - block.y) / 64)];
+    }}""", 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==')
+    check('a picture dropped on a page floats where it fell, where the application asks for that', fallen is not None and fallen[0] is True and abs(fallen[1] - 120) <= 1 and abs(fallen[2] - 70) <= 1, fallen)
     check('a field dragged from the application\'s list stands in the line where it is dropped, or floats there with the shift key, from either side',
           dropped['taken'] and not dropped['ignored'] and dropped['count'] == 3 and dropped['texts'][1].count('\ufffc') >= 1 and abs(dropped['inline'][1] - dropped['line']) <= 12 and abs(dropped['inline'][0] - 92) <= 6
           and near(dropped['floats'], dropped['wanted']) and near(dropped['rtl'], dropped['wantedRtl']) and dropped['floats'][2] == 36 and not faults, (dropped, faults))
@@ -788,7 +805,22 @@ def main():
         page.wait_for_timeout(150)
         bigger = last_image()
         scale = page.evaluate('64 / window.editor.scale')
-        check('a picture is made larger by its corner', drawn['width'] == 60 * 64 and abs(bigger['width'] - drawn['width'] - 40 * scale) < 3 and abs(bigger['height'] - drawn['height'] - 20 * scale) < 3 and bigger['floats'] is False, (drawn, bigger))
+        # With the shift key its corner is drawn to any shape.
+        again = page.evaluate("""(image) => {
+            const k = window.editor.scale / 64;
+            const box = document.querySelector(`.ed-page[data-page="${image.page}"]`).getBoundingClientRect();
+            return [box.left + (image.x + image.width) * k - 3, box.top + (image.y + image.height) * k - 3];
+        }""", bigger)
+        page.keyboard.down('Shift')
+        page.mouse.move(again[0], again[1])
+        page.mouse.down()
+        page.mouse.move(again[0], again[1] + 15, steps=3)
+        page.mouse.move(again[0], again[1] + 30, steps=3)
+        page.mouse.up()
+        page.keyboard.up('Shift')
+        page.wait_for_timeout(150)
+        freed = last_image()
+        check('a picture is made larger by its corner and keeps its shape, unless the shift key is held', drawn['width'] == 60 * 64 and abs(bigger['width'] - drawn['width'] - 40 * scale) < 3 and abs(bigger['height'] - bigger['width'] * 40 / 60) < 3 and bigger['floats'] is False and abs(freed['width'] - bigger['width']) < 3 and abs(freed['height'] - bigger['height'] - 30 * scale) < 4, (drawn, bigger, freed))
         # A click on a picture picks it: the erase key then takes that picture away and nothing else.
         middle = page.evaluate("""(image) => {
             const k = window.editor.scale / 64;

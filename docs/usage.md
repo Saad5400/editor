@@ -213,6 +213,14 @@ there: a field stands in the line, or with `float` floats with its corner where 
 shift key turns the one into the other — and is given a name of its own where `args` has no
 `id`. `view.putAt(page, x, y, { name, args, float })` does the same by hand.
 
+## Pictures
+
+`view.insertPicture(file)` puts a picture in at the caret (kept by your `upload`, or inside the
+document when small); a file pasted or dropped on a page goes the same way. With
+`mount(host, { dropFloats: true })` a dropped file floats with its corner where it fell. A
+picture's corner is drawn to make it larger or smaller: it keeps its shape and is never less
+than thirty points across; with the shift key it takes any shape.
+
 ## Hints, and the keyboard
 
 - `mount(host, { hint: 'اكتب، أو اضغط / لإدراج شيء' })` (or the element's `hint`) shows those words
