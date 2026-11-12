@@ -563,6 +563,29 @@ impl Session {
         self.view.set_marked(LAID_OVER, over.collect());
     }
 
+    /// A record: put other words in place of one of the places the last search found — or, with
+    /// no words, take the place's words away. Nothing where the place is gone.
+    fn replace_found(&mut self, input: &mut In<'_>) -> Option<Done> {
+        let index = usize::try_from(input.word()?).ok()?;
+        let words = input.str()?;
+        self.elsewhere = true;
+        if !self.view.pick_found(index) {
+            return Some(Done::Nothing);
+        }
+        self.suggest_here();
+        let (name, args) = if words.is_empty() {
+            ("delete-backward", Args::new())
+        } else {
+            ("insert-text", Args::new().with("text", AttrValue::Str(Arc::from(words))))
+        };
+        Some(match self.view.run(&Name::new(name), &args) {
+            Ok(Ran::NotApplicable) => Done::Nothing,
+            Ok(Ran::Selected) => Done::Selected,
+            Ok(Ran::Sent(txn)) => self.sent(Some(txn)),
+            Err(error) => Done::Refused(format!("{error:?}")),
+        })
+    }
+
     /// The records that pick by something other than a place of a page: one end to another as
     /// `selection` told them earlier (17), or one of the places the last search found, counted
     /// from none (16).
@@ -639,6 +662,7 @@ impl Session {
             // Turn what is picked round: its other end is the one that moves now.
             13 => moved(self.view.turn()),
             code @ (16 | 17) => self.picks(code, input)?,
+            18 => self.replace_found(input)?,
             15 => {
                 // Lay the document out to be read on a small screen — one column on the sheet
                 // given, without what belongs to print — or, with a flag of no, as it is printed.
@@ -825,6 +849,12 @@ impl Session {
             ends.map(|(anchor, head)| Other { selection: Selection { anchor, head }, color: Color(color) });
         self.view.set_other(who, other);
         other.is_some()
+    }
+
+    /// The first place the last search found that starts at the caret or after it, counted from
+    /// none; the largest number there is where every place is before the caret.
+    pub fn found_onward(&self) -> u32 {
+        self.view.found_onward().and_then(|index| u32::try_from(index).ok()).unwrap_or(u32::MAX)
     }
 
     /// Where a caret would stand at a place of a page (`x` and `y` in 1/64 point), without putting
@@ -1396,6 +1426,10 @@ macro_rules! export {
 
             pub fn aim(&mut self, page: u32, x: i32, y: i32) -> Vec<u8> {
                 self.0.aim(page, x, y)
+            }
+
+            pub fn found_onward(&self) -> u32 {
+                self.0.found_onward()
             }
 
             pub fn link_at(&mut self, page: u32, x: i32, y: i32) -> String {

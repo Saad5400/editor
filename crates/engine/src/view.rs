@@ -594,6 +594,16 @@ impl View {
         self.found.len()
     }
 
+    /// The first of the places the last search found that starts at the caret or after it,
+    /// counted from none: where a search goes on from. None where every place is before it.
+    pub fn found_onward(&self) -> Option<usize> {
+        let doc = self.editor.view();
+        let head = self.head()?;
+        self.found
+            .iter()
+            .position(|(from, _)| place(doc, from).is_some_and(|at| self.order(head, at).is_le()))
+    }
+
     /// Pick one of the places the last search found, counted from none: its words, from their
     /// start to their end. `false` where there is no such place, or its words are gone.
     pub fn pick_found(&mut self, index: usize) -> bool {

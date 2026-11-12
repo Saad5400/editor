@@ -176,6 +176,11 @@ export class Request {
         return this;
     }
 
+    /** Put words in place of one of the places the last search found; no words take its words away. */
+    replaced(index, words) {
+        return this.word(18).word(index).str(words);
+    }
+
     /** Pick one of the places the last search found, counted from none. */
     found(index) {
         return this.word(16).word(index);

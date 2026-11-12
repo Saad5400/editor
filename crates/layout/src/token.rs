@@ -26,6 +26,9 @@ pub struct Token {
     pub cursor: u64,
     /// The children still in progress.
     pub parts: Vec<Part>,
+    /// The room the node kept its text out of where it was started: what it is laid out with
+    /// again where it carries on, so that its lines are the same lines.
+    pub kept: Vec<crate::Kept>,
     hash: u64,
 }
 
@@ -46,7 +49,21 @@ impl Token {
             };
         }
         let [low, _] = words(digest.finish());
-        Arc::new(Self { node, after, cursor, parts, hash: low })
+        Arc::new(Self { node, after, cursor, parts, kept: Vec::new(), hash: low })
+    }
+
+    /// The same place to carry on from, for a node that was laid out keeping out of `kept`.
+    #[must_use]
+    pub fn keeping(&self, kept: Vec<crate::Kept>) -> Arc<Self> {
+        let mut digest = Digest::new(0x31);
+        digest.u64(self.hash).count(kept.len());
+        for room in &kept {
+            for length in [room.left, room.right, room.top, room.bottom] {
+                digest.u64(u64::from(length.0.cast_unsigned()));
+            }
+        }
+        let [low, _] = words(digest.finish());
+        Arc::new(Self { kept, hash: low, ..self.clone() })
     }
 
     /// A short digest of the whole token, for finding an equal one quickly.

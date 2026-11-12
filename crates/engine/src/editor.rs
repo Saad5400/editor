@@ -292,7 +292,8 @@ impl Editor {
         let place = ops.iter().rev().find_map(|op| {
             let anchor = match op {
                 Op::InsertText { id0, text, .. } => {
-                    let more = u64::try_from(text.encode_utf16().count()).unwrap_or(1).saturating_sub(1);
+                    // Every sign of the text has a name of its own, whatever it takes to write.
+                    let more = u64::try_from(text.chars().count()).unwrap_or(1).saturating_sub(1);
                     elem(id0.actor(), id0.counter().saturating_add(more))
                         .map(|id| Anchor::Elem(id, Side::After))
                 }

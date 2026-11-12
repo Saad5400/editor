@@ -8229,6 +8229,45 @@ fn the_line_down_a_quote_stands_before_the_number_of_an_item_not_over_it() {
 }
 
 #[test]
+fn text_beside_a_floating_picture_that_runs_over_a_page_end_loses_no_letter() {
+    // Pages that hold a few lines: the paragraph beside the picture goes on to the next pages.
+    let mut world = World::new(sheet(300, 100));
+    let long = format!("{LATIN} {LATIN} {LATIN}");
+    world.write(&["", long.as_str(), "after"]);
+    let far = |points: i32| int(i64::from(pt(points).0));
+    world.caret(0, 0);
+    world.run(
+        image::INSERT_IMAGE,
+        &Args::new().with("src", word("/p.png")).with("width", far(80)).with("height", far(70)),
+    );
+    let nth = || Args::new().with("index", int(0));
+    world.run(image::SET_IMAGE_PLACE, &nth().with("x", far(0)).with("y", far(0)));
+    let letters = |world: &mut World| -> (usize, usize) {
+        let drawn = world.drawn();
+        let count = |list: &List| -> usize {
+            list.items
+                .iter()
+                .map(|item| if let Item::Glyphs { glyphs, .. } = item { glyphs.len() } else { 0 })
+                .sum()
+        };
+        (drawn.iter().map(count).sum(), drawn.len())
+    };
+    let (over, pages) = letters(&mut world);
+    assert!(pages >= 2, "{pages}");
+    world.run(image::SET_IMAGE_WRAP, &nth().with("value", AttrValue::Bool(true)));
+    let (round, _) = letters(&mut world);
+    assert_eq!(round, over, "every letter is drawn, on whichever page its line falls");
+    // And when words are written before the paragraph, so that it starts elsewhere on its page.
+    world.caret(1, 0);
+    world.type_text("More words before. ");
+    let (more, _) = letters(&mut world);
+    world.run(image::SET_IMAGE_WRAP, &nth());
+    assert_eq!(more, letters(&mut world).0);
+    assert!(more > over);
+    world.doc().check().unwrap();
+}
+
+#[test]
 fn things_to_tick_have_a_drawn_box_that_is_ticked_and_unticked() {
     let mut world = World::new(sheet(300, 2000));
     world.write(&["buy paper", "sign it", "plain"]);

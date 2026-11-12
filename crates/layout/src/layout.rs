@@ -636,6 +636,11 @@ impl Cx<'_> {
         space: &Space,
         resume: Option<&Token>,
     ) -> Outcome {
+        // A node that carries on from an earlier page is laid out as it was there: keeping out
+        // of the room it kept out of when it was started, or its lines would be other lines.
+        if let Some(kept) = resume.map(|token| token.kept.clone()) {
+            self.intruding = kept;
+        }
         // What is kept for a node holds for its content and for the room it must keep out of.
         let mix = |hash: u128, value: Au| {
             hash.wrapping_mul(0x0000_0100_0000_01B3).wrapping_add(u128::from(value.0.cast_unsigned()))
@@ -656,7 +661,15 @@ impl Cx<'_> {
         let fits = space.page.is_none_or(|page| prepared.block_size() <= page.left);
         if resume.is_some() || !fits {
             self.stats.fragmented = self.stats.fragmented.saturating_add(1);
-            return layout.fragment(node, &*prepared, space, resume, self);
+            let outcome = layout.fragment(node, &*prepared, space, resume, self);
+            // Where it stops, it notes the room it kept out of for the page that carries on.
+            return match outcome {
+                Outcome::Placed { fragment, rest: Some(rest) } if !self.intruding.is_empty() => {
+                    let token = rest.token.keeping(self.intruding.clone());
+                    Outcome::Placed { fragment, rest: Some(Rest { token, appeal: rest.appeal }) }
+                }
+                other => other,
+            };
         }
         // Placed whole, a node looks the same wherever on the page it lands.
         if let Some(fragment) = whole {

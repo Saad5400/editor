@@ -138,7 +138,8 @@ export function crop(host, bitmap, words = {}) {
             if (event.key === 'Escape') {
                 event.preventDefault();
                 done(null);
-            } else if (event.key === 'Enter') {
+            } else if (event.key === 'Enter' && event.target.tagName !== 'BUTTON') {
+                // On a button Enter presses that button, whichever it is.
                 event.preventDefault();
                 cut();
             }

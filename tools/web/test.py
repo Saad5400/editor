@@ -268,12 +268,15 @@ def look_checks(browser, url):
     page.click('.ed-bar [data-item=color]')
     if SHOTS:
         page.screenshot(path=f'{SHOTS}/colors.png')
+    # Any other colour is the browser's own to ask for: its press is not taken from it.
+    more = page.evaluate("(() => { const input = document.querySelector('.ed-bar [data-item=color] input'); let stopped = null; input.addEventListener('click', (event) => { stopped = event.defaultPrevented; event.preventDefault(); }, { once: true }); const seen = (event) => { stopped = stopped ?? event.defaultPrevented; }; document.addEventListener('click', seen, { once: true }); document.querySelector('.ed-bar-colors [data-color=more]').click(); return [stopped, document.querySelectorAll('.ed-bar-colors').length]; })()")
+    page.click('.ed-bar [data-item=color]')
     page.click(".ed-bar-colors [data-color=none]")
     auto = page.evaluate(f"[{view}.look().props.color ?? null, {view}.look().props.highlight ?? null]")
     page.click('.ed-bar [data-item=highlight]')
     page.click(".ed-bar-colors [data-color=none]")
     check('a colour is chosen from ready ones under its button, and taken off by the first of them',
-          ready == [18, 'اللون التلقائي'] and red == [0xff0000ff, 0] and auto == [None, 0xffff00ff] and page.evaluate(f"{view}.look().props.highlight ?? null") is None, (ready, red, auto))
+          more == [False, 0] and ready == [18, 'اللون التلقائي'] and red == [0xff0000ff, 0] and auto == [None, 0xffff00ff] and page.evaluate(f"{view}.look().props.highlight ?? null") is None, (ready, red, auto))
     # The list of sizes shows the size the text has, said by the text or given by its block.
     page.keyboard.press('End')
     shown_size = page.evaluate(f"(async () => {{ await {settle}; return document.querySelector('.ed-bar [data-item=size]').value; }})()")
@@ -464,6 +467,17 @@ def look_checks(browser, url):
     page.mouse.move((beta[0] + delta[0]) / 2, delta[1], steps=3)
     page.mouse.move(delta[0], delta[1], steps=3)
     grown = page.evaluate(f"{view}.engine.picked_text()")
+    # A hand that trembles a dot between two clicks is still clicking twice.
+    page.mouse.up()
+    page.keyboard.press('ArrowRight')
+    page.wait_for_timeout(600)
+    page.mouse.move(beta[0], beta[1])
+    page.mouse.down()
+    page.mouse.move(beta[0] + 1, beta[1])
+    page.mouse.up()
+    page.mouse.down()
+    trembled = page.evaluate(f"{view}.engine.picked_text()")
+    page.mouse.move(delta[0], delta[1], steps=3)
     page.mouse.move(word_at(1)[0], beta[1], steps=3)
     back_words = page.evaluate(f"{view}.engine.picked_text()")
     page.mouse.up()
@@ -475,7 +489,7 @@ def look_checks(browser, url):
         blocks_at.append(page.evaluate(f"{view}.ask('blocks').map((block) => block.text).join('/')"))
         page.keyboard.press('Backspace')
     check('a second click held and drawn on picks word by word, either way, and the word key with the arrows goes by blocks',
-          grown == 'beta gamma delta' and back_words == 'alpha beta'
+          grown == 'beta gamma delta' and trembled == 'beta' and back_words == 'alpha beta'
           and blocks_at == ['alpha beta gamma delta/second block/|third', 'alpha beta gamma delta/|second block/third', '|alpha beta gamma delta/second block/third',
                             'alpha beta gamma delta/|second block/third', 'alpha beta gamma delta/second block/|third', 'alpha beta gamma delta/second block/third|'], (grown, back_words, blocks_at))
     # A sign no key types is put in from a box of them; the titles are listed with their pages.
@@ -765,6 +779,21 @@ def find_checks(browser, url):
     check('one place is replaced, then all of them, and all of them are one step to take back',
           one == ['The side pays. the party signs.', '1 من 3'] and all_[0][0] == 'The side pays. the side signs.' and all_[0][2] == 'Third side, sideing.' and all_[1] == 'لا نتائج'
           and undone[0] == 'The side pays. the party signs.' and undone[2] == 'Third party, partying.', (one, all_, undone))
+    # Words put in place that hold what is looked for themselves are passed over: the next place is next.
+    page.evaluate(f"window.keptBefore = {view}.engine.snapshot()")
+    page.evaluate(f"(() => {{ const view = {view}; view.together(() => {{ view.run('split-block'); view.run('insert-text', {{ text: 'cat dog cat' }}); }}); }})()")
+    page.fill('.ed-find input[type=search]', 'cat')
+    page.fill('.ed-find input[type=text]', 'cats')
+    for _ in range(2):
+        page.click(".ed-find button[data-does='one']")
+    onward = page.evaluate(f"{texts}.at(-1).slice(0, 13)")
+    # A great many places are replaced at once, and soon.
+    page.evaluate(f"(() => {{ const view = {view}; view.run('split-block'); view.run('insert-text', {{ text: 'zq '.repeat(600) }}); }})()")
+    page.fill('.ed-find input[type=search]', 'zq')
+    many = page.evaluate(f"(() => {{ const view = {view}; const from = performance.now(); const done = view.replaceFound('w'); return [done, performance.now() - from < 4000, view.ask('blocks').at(-1).text.slice(0, 8)]; }})()")
+    page.evaluate(f"(() => {{ const view = {view}; view.restoreTo(window.keptBefore); view.send(new (view.request().constructor)().press(9, false)); }})()")
+    check('words put in place are passed over though they hold what is looked for, and six hundred places are replaced at once',
+          onward == 'cats dog cats' and many == [600, True, 'w w w w '], (onward, many))
     # Escape closes the bar, takes the colour away and hands the keyboard back to the pages.
     page.keyboard.press('Escape')
     page.keyboard.type('!')
@@ -885,7 +914,19 @@ def picture_checks(browser, url):
     page.mouse.click(*[where()[0] + 10, where()[1] + 10])
     page.click(item('crop'))
     page.wait_for_selector('.ed-crop')
-    page.keyboard.press('Escape')
+    # Enter on the button that gives up gives up: nothing is cut though the frame was drawn in.
+    frame = page.evaluate("(() => { const r = document.querySelector('.ed-crop-frame').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()")
+    page.mouse.move(frame[0] + frame[2], frame[1] + frame[3])
+    page.mouse.down()
+    page.mouse.move(frame[0] + frame[2] * 0.7, frame[1] + frame[3], steps=3)
+    page.mouse.up()
+    cut_src = page.evaluate(f"{images}[0].src")
+    page.focus(".ed-crop button[data-does='leave']")
+    page.keyboard.press('Enter')
+    page.wait_for_function("document.querySelectorAll('.ed-crop').length === 0")
+    page.wait_for_timeout(200)
+    left_alone = page.evaluate(f"{images}[0].src") == cut_src
+    check('Enter on the button that gives the cutting up gives it up', left_alone, left_alone)
     page.evaluate(f"{view}.undo()")
     whole = page.evaluate(f"[{images}[0].src === {repr(before['src'])}, Math.round({images}[0].width / 64), document.querySelectorAll('.ed-crop').length]")
     check('Escape gives the cutting up, and one step back gives the whole picture again', whole == [True, 120, 0], whole)

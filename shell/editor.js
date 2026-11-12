@@ -581,22 +581,21 @@ export class EditorView {
         if (!this.sought?.words) {
             return 0;
         }
-        const put = (at) => {
-            if (!this.send(new Request().found(at)).results[0]?.selected) {
-                return false;
-            }
-            return (words === '' ? this.run('delete-backward') : this.run('insert-text', { text: words }))?.changed === true;
-        };
         let done = 0;
         if (index !== null) {
-            done = put(index) ? 1 : 0;
+            done = this.send(new Request().replaced(index, words), true).results[0]?.changed ? 1 : 0;
         } else {
+            // All of them in one request, last to first: the pages are made and drawn once.
             const count = this.find(this.sought.words, this.sought);
-            this.together(() => {
-                for (let at = count - 1; at >= 0; at -= 1) {
-                    done += put(at) ? 1 : 0;
-                }
-            });
+            const request = new Request();
+            for (let at = count - 1; at >= 0; at -= 1) {
+                request.replaced(at, words);
+            }
+            if (count) {
+                this.together(() => {
+                    done = this.send(request).results.filter((result) => result.changed).length;
+                });
+            }
         }
         this.find(this.sought.words, this.sought);
         return done;
@@ -1474,6 +1473,7 @@ export class EditorView {
 
     pointerDown(event) {
         this.linkBox(null);
+        this.pressed = [event.clientX, event.clientY];
         if (event.button !== 0) {
             return;
         }
@@ -1868,7 +1868,10 @@ export class EditorView {
         if (!this.dragging) {
             return;
         }
-        this.lastClick = null;
+        // A hand that trembles a dot or two between two clicks is still clicking.
+        if (!this.pressed || Math.hypot(event.clientX - this.pressed[0], event.clientY - this.pressed[1]) > 4) {
+            this.lastClick = null;
+        }
         this.pointer = { clientX: event.clientX, clientY: event.clientY };
         const { page, x, y } = this.place(event);
         this.send(this.dragging === 'words' ? new Request().pick(page, x, y, PICK.more) : new Request().click(page, x, y, true));
@@ -2140,7 +2143,8 @@ export class EditorView {
         this.linked?.remove();
         this.linked = null;
         const { caret } = this.state;
-        if (!address || !caret || this.asking) {
+        // Only an address the editor itself would follow: none that runs anything.
+        if (!address || !/^(https?:\/\/|mailto:)/i.test(address) || !caret || this.asking) {
             return;
         }
         const doc = this.host.ownerDocument;
@@ -2291,7 +2295,13 @@ export class EditorView {
      */
     contents() {
         const mine = (ref) => /^contents-\d+$/.test(ref ?? '');
-        const listed = () => (this.ask('titles') ?? []).filter((title) => title.page !== undefined);
+        // Every page is made before the titles are asked for: each must know the page it is on.
+        const listed = () => {
+            for (let turn = 0; turn < 5000 && !this.state.complete; turn += 1) {
+                this.send(new Request().layout(200));
+            }
+            return (this.ask('titles') ?? []).filter((title) => title.page !== undefined);
+        };
         const line = (title) => `${title.number ? `${title.number} ` : ''}${title.text}\t${title.page + 1}`;
         const step = 18 * AU;
         const wide = Math.round((this.sheet.width - this.sheet.start - this.sheet.end) * AU);
@@ -2400,7 +2410,9 @@ export class EditorView {
             return false;
         }
         const said = await this.askWords(found.alt ?? '', { label: this.words.alt, at: found });
-        if (said === null) {
+        // The picture may have gone, or another may stand at its number, while the user wrote.
+        const now = (this.ask('images') ?? [])[index];
+        if (said === null || !now || (now.src ?? null) !== (found.src ?? null)) {
             return false;
         }
         return this.run('set-image-alt', { index, value: said })?.changed === true;

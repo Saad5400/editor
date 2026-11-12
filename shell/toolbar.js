@@ -679,6 +679,10 @@ export function toolbar(view, host, options = {}) {
                 swatches(item, element, input);
             };
             element.addEventListener('click', (event) => {
+                // The press that asks the browser for any colour is the browser's own.
+                if (event.target === input) {
+                    return;
+                }
                 event.preventDefault();
                 choose();
             });
