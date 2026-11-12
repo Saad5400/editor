@@ -507,6 +507,29 @@ def main():
         check('a click on a picture picks it, and the erase key takes it away', picked == '\ufffc' and fewer == many - 1, (picked, many, fewer))
         page.keyboard.press('Control+z')
         check('one step back brings the picture back', page.evaluate("window.editor.ask('images').length") == many)
+        # A picture the user brings — here a red dot of one pixel, as a file: kept in the document
+        # where the application keeps none, and at the application's address where it does; what is
+        # no picture is not put in. A picture pasted from the clipboard is put in the same way.
+        brought = page.evaluate("""async (base64) => {
+            const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+            const file = new File([bytes], 'dot.png', { type: 'image/png' });
+            const all = () => window.editor.ask('images');
+            const before = all().length;
+            const kept = await window.editor.insertPicture(file);
+            // A dot of one pixel stands one point wide: 64 of the engine's units.
+            const inside = all().filter((image) => image.width === 64 && image.height === 64 && image.src !== '/fixtures/images/red.png?as=dot.png').length;
+            window.editor.upload = async (given) => `/fixtures/images/red.png?as=${given.name}`;
+            const sent = await window.editor.insertPicture(file);
+            const refused = await window.editor.insertPicture(new File(['x'], 'notes.txt', { type: 'text/plain' }));
+            const carried = new DataTransfer();
+            carried.items.add(file);
+            document.querySelector('.ed-input').dispatchEvent(new ClipboardEvent('paste', { clipboardData: carried, cancelable: true }));
+            await new Promise((done) => setTimeout(done, 200));
+            window.editor.upload = null;
+            const uploaded = all().filter((image) => image.src === '/fixtures/images/red.png?as=dot.png').length;
+            return { kept, sent, refused, inside, uploaded, more: all().length - before };
+        }""", 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==')
+        check('a picture the user brings is put in: kept in the document, or where the application keeps it', brought == {'kept': True, 'sent': True, 'refused': False, 'inside': 1, 'uploaded': 2, 'more': 3}, brought)
         # The edge between two columns of a table is dragged: the column grows, its neighbour gives way.
         page.keyboard.press('Control+End')
         page.keyboard.press('Enter')

@@ -115,6 +115,14 @@ passes), and anything it wants to say *about* a document without it being part o
 give blocks names (`set-ref`), ask where they stand (`ask('blocks')`), and lay your own colours
 over text (`view.mark(group, [{ ref, from, to, color }])`).
 
+## Pictures
+
+A picture's file that the user pastes or drops on a page is put in where the caret is; for a button,
+call `view.insertPicture(file)` with the `File` of a file input. Give `mount` an `upload(file)` that
+keeps the file and resolves with its address, and the document names the picture by that address;
+without one, a picture under about 3 MB is kept inside the document. A click on a picture picks it;
+its lower corner makes it larger or smaller.
+
 ## Looks and size
 
 - `view.setZoom(1.25)`; the wheel with Ctrl/⌘ and a pinch do the same.
@@ -131,6 +139,6 @@ sign and keep.
 
 ## What is not there
 
-[`remaining.md`](remaining.md). The ones an application meets first: no upload of pictures from
-the editor (your application uploads and then runs `insert-image` with the address), no menu on
-touch for copy and paste, and the Word file's lists are numbers written out, not Word's own.
+[`remaining.md`](remaining.md). The ones an application meets first: no menu on touch for copy
+and paste, text does not flow round a picture, and the Word file's lists are numbers written out,
+not Word's own.

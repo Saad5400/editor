@@ -18,8 +18,8 @@ version shown on the pages, the Word file, handles for a finger — are built (A
   column of a table (`pick-row` and `pick-table` pick a row and the table).
 - Tables: the height of a row dragged, lines and padding of a
   single cell, a table wider than the page.
-- Pictures: text flowing round one, moved by the mouse when it floats,
-  uploaded from the editor, a text read out in its place, cropping.
+- Pictures: text flowing round one, moved by the mouse when it floats, a text read out in its
+  place, cropping.
 - Touch: the window scrolling while a handle is held at its edge, a menu beside what is picked
   (copy, cut, paste).
 - A block dragged to another place by a handle.

@@ -21,6 +21,10 @@ let started = null;
  * `who`: the name this user's suggestions are made under. In the seat of a suggester the user
  * suggests from the start; anyone else does once the application says `view.suggest(true, who)`.
  *
+ * `upload`: a function handed a picture's `File` the user chose, pasted or dropped, that keeps it
+ * and resolves with the address the document names it by. Without it small pictures are kept in
+ * the document itself.
+ *
  * `names`: a function from who the application says someone is to the name shown over their caret.
  * `cover`, `backdrop`, `zoom`, `resolve`, `sheet`: as the view takes them.
  *

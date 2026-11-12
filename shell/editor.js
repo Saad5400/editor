@@ -9,6 +9,12 @@ const GAP = 16;
 const GRIP = 8;
 /** How long a finger is held in place, in milliseconds, before the word under it is picked. */
 const HOLD = 500;
+/** The kinds of picture a document may hold. */
+const PICTURES = /^image\/(png|jpeg|gif|webp)$/;
+/** The largest file kept in the document itself, in bytes: as its address it is a third longer. */
+const KEPT_INSIDE = 2_900_000;
+/** No picture is put in wider than this, in points. */
+const WIDEST = 420;
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
 const A4 = { width: 595, height: 842, top: 72, bottom: 72, start: 72, end: 72, rtl: false };
@@ -52,6 +58,9 @@ export class EditorView {
         // Where a picture the document names is really had from, if the page that hosts the editor
         // knows better: the pages of a contract that is a PDF are named `/pdf-page/3` in the document.
         this.resolve = options.resolve ?? ((src) => src);
+        // Where the application keeps a picture the user brings: handed the file, it answers the
+        // address the document is to name it by. Without it a small picture is kept in the document.
+        this.upload = options.upload ?? null;
         this.scale = (96 / 72) * (options.zoom ?? 1);
         this.fonts = new Map();
         this.images = new Map();
@@ -196,6 +205,21 @@ export class EditorView {
         this.input.addEventListener('copy', (event) => this.copy(event, false));
         this.input.addEventListener('cut', (event) => this.copy(event, true));
         this.input.addEventListener('paste', (event) => this.paste(event));
+        // A picture's file dropped on a page is put in where it was dropped.
+        this.pages.addEventListener('dragover', (event) => {
+            if ([...(event.dataTransfer?.types ?? [])].includes('Files')) {
+                event.preventDefault();
+            }
+        });
+        this.pages.addEventListener('drop', (event) => {
+            const brought = [...(event.dataTransfer?.files ?? [])].find((file) => PICTURES.test(file.type));
+            if (brought) {
+                event.preventDefault();
+                const { page, x, y } = this.place(event);
+                this.send(new Request().click(page, x, y, false));
+                this.insertPicture(brought);
+            }
+        });
         this.input.addEventListener('focus', () => this.draw());
         this.input.addEventListener('blur', () => this.draw());
 
@@ -1212,7 +1236,49 @@ export class EditorView {
 
     paste(event) {
         event.preventDefault();
+        // A picture on the clipboard is put in as a picture.
+        const brought = [...(event.clipboardData.files ?? [])].find((file) => PICTURES.test(file.type));
+        if (brought) {
+            this.insertPicture(brought);
+            return;
+        }
         this.insert(event.clipboardData.getData('text/plain'));
+    }
+
+    /**
+     * Put a picture the user brought — chosen, pasted or dropped: a `File` — at the caret. The
+     * application's `upload(file)` says the address it is kept at; without one a picture small
+     * enough is kept in the document itself. It stands as large as it is, no wider than a column.
+     * Resolves with whether it was put in: not a file that is no PNG, JPEG, GIF or WebP, nor one too
+     * large to keep in the document.
+     */
+    async insertPicture(file) {
+        if (!PICTURES.test(file.type)) {
+            return false;
+        }
+        let src;
+        if (this.upload) {
+            src = await this.upload(file);
+        } else if (file.size <= KEPT_INSIDE) {
+            src = await new Promise((done, failed) => {
+                const reader = new FileReader();
+                reader.onload = () => done(reader.result);
+                reader.onerror = failed;
+                reader.readAsDataURL(file);
+            });
+        }
+        if (!src) {
+            return false;
+        }
+        // A picture's dots are 1/96 inch each; a point is 1/72.
+        const shape = await createImageBitmap(file);
+        let [width, height] = [shape.width * 0.75, shape.height * 0.75];
+        if (width > WIDEST) {
+            [width, height] = [WIDEST, (height * WIDEST) / width];
+        }
+        const size = { width: Math.max(1, Math.round(width)) * AU, height: Math.max(1, Math.round(height)) * AU };
+        this.send(new Request().run('insert-image', { src, ...size }), true);
+        return true;
     }
 
     /** Take the listeners off and the pages out of the host. */
