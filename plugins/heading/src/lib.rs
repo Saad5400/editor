@@ -78,6 +78,24 @@ fn labels(children: &[Arc<Node>]) -> Vec<Option<Arc<str>>> {
     children.iter().map(label).collect()
 }
 
+/// The erase key at the start of a title makes it a paragraph before it takes anything away.
+fn erase(
+    tx: &mut ed_api::Tx<'_>,
+    heading: ed_api::model::KindId,
+    plain: ed_api::model::KindId,
+) -> Result<Applied, CommandError> {
+    let Some((block, 0, 0)) = tx.span() else {
+        return Ok(Applied::NotApplicable);
+    };
+    if tx.doc().node(block).is_none_or(|found| found.kind() != heading) {
+        return Ok(Applied::NotApplicable);
+    }
+    tx.set_kind(block, plain)?;
+    tx.set_attr(block, level_key(), None)?;
+    tx.set_attr(block, attr_key(&Name::new(NUMBERED)), None)?;
+    Ok(Applied::Yes)
+}
+
 impl Plugin for Heading {
     fn id(&self) -> Name {
         Name::new(ID)
@@ -151,6 +169,7 @@ impl Plugin for Heading {
             tx.place_caret(block, 0)?;
             Ok(Applied::Yes)
         });
+        r.before(&Name::new(editing::DELETE_BACKWARD), move |tx, _| erase(tx, heading, plain));
         r.command(&Name::new(SET_HEADING), move |tx, args| {
             let level = match args.get("level") {
                 None | Some(AttrValue::Null | AttrValue::Int(0)) => None,

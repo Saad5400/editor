@@ -94,10 +94,10 @@ a reader who had not written it. What it found and the groups above did not say,
 - **Tables**: a colour for the lines, a lock.
 - **Pictures**: a lock, least size and kept shape while made larger, a dropped file standing
   where it was dropped, pictures of pasted HTML kept by the application.
-- **Typing**: `**bold**`, `*italic*`, `~~struck~~` and `` `code` `` as they are typed; a key for
-  struck text; the erase key in an empty clause title (takes the clause away) and at the start
-  of a title (makes it a paragraph); an empty paragraph kept after a table that ends the
-  document; a hint in an empty block.
+- **Typing**: a hint in an empty block; a picture typed as `![words](address)`; lines pasted with
+  their numbers made a numbered list. (`**bold**` and its like as they are typed, a key for
+  struck text, the erase key in an empty clause title and at the start of a title, and the
+  paragraph after a table that ends the document are built.)
 - **Smaller editors**: one set of plugins — none for a saved message, a clause's keeper, an
   explanation.
 - **For the application's code**: no event for the caret alone, for focus gained and lost; no

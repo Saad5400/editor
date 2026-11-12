@@ -193,8 +193,16 @@ is written). Ctrl/⌘ with +, − and 0 shows the pages larger, smaller, and as 
 Beside the usual ones (bold, italic, underline, undo, redo, pick everything; Ctrl/⌘+E for code,
 Ctrl/⌘+. and Ctrl/⌘+, for text small above and below its line): Ctrl/⌘+Alt+1…6
 makes the caret's block a title of that level and Ctrl/⌘+Alt+0 a paragraph; Ctrl/⌘+Shift+7 a
-numbered list, +8 a list of dots, +B a quote; Ctrl/⌘+Shift+L, E, R, J put the lines at the start, the middle,
+numbered list, +8 a list of dots, +B a quote, +S strikes the text through; Ctrl/⌘+Shift+L, E, R, J put the lines at the start, the middle,
 the end, or from edge to edge; Ctrl/⌘+K makes or changes a link; Alt+Shift+↑/↓ moves the block.
+
+Typed, not chosen: `- `, `1. `, `# ` and their like at the start of a paragraph make a list or a
+title, `> ` a quote, `---` a line across; `**words**` makes the words bold as the last sign is
+typed, `*words*` italic, `~~words~~` struck through and `` `words` `` code. The erase key at the
+start of a list item, a quote or a title makes it a paragraph before it takes anything away; in
+a clause's empty title it takes the clause away where nothing is in it, and leaves its words
+without the clause where something is. A table that ends the document always has an empty
+paragraph after it.
 
 ## A toolbar's state, a page to read only, a hint
 

@@ -528,6 +528,24 @@ fn leave_title(tx: &mut Tx<'_>) -> Result<Applied, CommandError> {
     Ok(Applied::Yes)
 }
 
+/// The erase key in a title that holds nothing: a clause with nothing in it at all goes; one with
+/// words in it stays as those words, a clause no longer.
+fn erase_title(tx: &mut Tx<'_>) -> Result<Applied, CommandError> {
+    let Some((node, 0, 0)) = tx.span() else {
+        return Ok(Applied::NotApplicable);
+    };
+    let empty = |block: &Node| tx.doc().text_len(block.id()) == Some(0);
+    let Some(title) = tx.doc().node(node).filter(|found| is_title(found) && empty(found)) else {
+        return Ok(Applied::NotApplicable);
+    };
+    let Some(id) = clause_of(&title).cloned() else {
+        return Ok(Applied::NotApplicable);
+    };
+    let bare = members(tx.doc(), &id).iter().all(|block| empty(block));
+    let said = Args::new().with("id", AttrValue::Str(id));
+    if bare { remove(tx, &said) } else { unwrap(tx, &said) }
+}
+
 impl Plugin for Clause {
     fn id(&self) -> Name {
         Name::new(ID)
@@ -584,6 +602,7 @@ impl Plugin for Clause {
         r.command(&Name::new(SET_CLAUSE_WORDING), set_wording)?;
         r.answer(&Name::new(CLAUSES), told)?;
         r.before(&Name::new(editing::SPLIT_BLOCK), |tx, _| leave_title(tx));
+        r.before(&Name::new(editing::DELETE_BACKWARD), |tx, _| erase_title(tx));
         Ok(())
     }
 }

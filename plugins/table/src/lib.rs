@@ -1169,6 +1169,19 @@ fn tables(doc: &Document) -> Vec<Arc<Node>> {
     found
 }
 
+/// A table that ends the document has an empty paragraph after it: somewhere to write on.
+fn followed(tx: &mut Tx<'_>) -> Result<(), CommandError> {
+    let root = Arc::clone(tx.doc().root());
+    let Body::Blocks(children) = root.body() else {
+        return Ok(());
+    };
+    let last = children.iter().map(ed_api::model::Child::node).filter(|child| child.is_live()).last();
+    if let Some(table) = last.filter(|last| last.kind() == kind_id(&Name::new(NODE))) {
+        tx.insert_node(kind_id(&Name::new(paragraph::NODE)), NodePos::After(table.id()))?;
+    }
+    Ok(())
+}
+
 /// A cell another cell lies over says that it is not shown, and no other cell does.
 fn mend(tx: &mut Tx<'_>) -> Result<(), CommandError> {
     let table_kind = kind_id(&Name::new(NODE));
@@ -1314,6 +1327,7 @@ impl Plugin for Table {
         r.command(&Name::new(SET_CELL_ALIGN), set_align)?;
         r.command(&Name::new(SET_ROW_HEIGHT), set_height)?;
         r.normaliser(0, mend);
+        r.normaliser(0, followed);
         // In a table the tab key goes from cell to cell.
         r.before(&Name::new(editing::TAB), |tx, _| step(tx, false));
         r.before(&Name::new(editing::BACK_TAB), |tx, _| step(tx, true));

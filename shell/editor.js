@@ -1676,6 +1676,7 @@ export class EditorView {
                 Digit7: ['toggle-list', { kind: 'decimal' }],
                 Digit8: ['toggle-list', { kind: 'bullet' }],
                 KeyB: ['toggle-quote', {}],
+                KeyS: ['toggle-strike', {}],
                 KeyL: ['set-align', { value: 'start' }],
                 KeyE: ['set-align', { value: 'center' }],
                 KeyR: ['set-align', { value: 'end' }],

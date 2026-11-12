@@ -1812,7 +1812,9 @@ fn a_version_read_against_an_earlier_one_shows_what_was_taken_out_struck_where_i
     let word = Request::default().press(DOC_START, false).press(3, false).press(3, true);
     let end = word.run(editing::DELETE_BACKWARD, &[]).press(5, false).typed(" four");
     let whole = end.press(DOWN, false).press(LINE_START, false).press(5, true);
+    // Emptied, the title is made a paragraph by the erase key, and by the next joined to the first.
     let gone = whole.run(editing::DELETE_BACKWARD, &[]).run(editing::DELETE_BACKWARD, &[]);
+    let gone = gone.run(editing::DELETE_BACKWARD, &[]);
     let last = gone.press(DOC_END, false).press(LINE_START, true).run(marks::TOGGLE_BOLD, &[]);
     assert!(send(&mut session, last.layout(4)).results.iter().all(Result::is_ok));
     assert_eq!(texts(&session), ["one three four", "last"]);

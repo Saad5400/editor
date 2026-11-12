@@ -258,6 +258,74 @@ fn give(
     Ok(Applied::Yes)
 }
 
+/// The signs that, typed around words, say a look: `**bold**`, `~~struck~~`, `` `code` ``,
+/// `*italic*`.
+const SIGNS: [(&str, &str); 4] = [("**", BOLD), ("~~", STRIKE), ("`", CODE), ("*", ITALIC)];
+
+/// The last sign of a pair typed after words that started with the same: the words take the look
+/// and the signs go. The signs must hug the words, the first must start a word, and the words hold
+/// no such sign themselves — `2 * 3 * 4` stays as it is typed.
+fn signed(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let (Some(AttrValue::Str(typed)), None) = (args.get("text"), args.get("replace")) else {
+        return Ok(Applied::NotApplicable);
+    };
+    let Some((node, from, _)) = tx.span().filter(|(_, from, to)| from == to) else {
+        return Ok(Applied::NotApplicable);
+    };
+    // The text before the caret, counted in UTF-16 units as places in text are.
+    let text = tx.doc().text(node).unwrap_or_default();
+    let mut units = 0_u64;
+    let mut before = String::new();
+    for c in text.chars() {
+        if units >= from {
+            break;
+        }
+        units = units.saturating_add(u64::try_from(c.len_utf16()).unwrap_or(1));
+        before.push(c);
+    }
+    let all = format!("{before}{typed}");
+    let wide = |text: &str| u64::try_from(text.encode_utf16().count()).unwrap_or(u64::MAX);
+    for (sign, name) in SIGNS {
+        let mark = sign.chars().next().unwrap_or(' ');
+        let Some(words_end) = all.len().checked_sub(sign.len()).filter(|_| all.ends_with(sign)) else {
+            continue;
+        };
+        let head = all.get(..words_end).unwrap_or("");
+        let Some(open) = head.rfind(sign) else {
+            continue;
+        };
+        let words = head.get(open.saturating_add(sign.len())..).unwrap_or("");
+        let lead = all.get(..open).unwrap_or("").chars().next_back();
+        let starts = lead.is_none_or(|c| c.is_whitespace() || "([{\"'«،".contains(c));
+        let hugged = words.chars().next().is_some_and(|c| !c.is_whitespace())
+            && words.chars().next_back().is_some_and(|c| !c.is_whitespace());
+        if typed.len() != mark.len_utf8() || !starts || !hugged || words.contains([mark, OBJECT]) {
+            continue;
+        }
+        let (first, last) = (wide(all.get(..open).unwrap_or("")), wide(head));
+        let sign_wide = wide(sign);
+        // What of the closing sign was typed before now goes, then the words take the look, then
+        // the opening sign goes; what is typed next does not have the look.
+        if last < from {
+            tx.delete_text(node, last, from)?;
+        }
+        tx.set_props(
+            node,
+            first.saturating_add(sign_wide),
+            last,
+            vec![(key(name), Some(AttrValue::Bool(true)))],
+        )?;
+        tx.delete_text(node, first, first.saturating_add(sign_wide))?;
+        tx.place_caret(node, last.saturating_sub(sign_wide))?;
+        tx.carry(vec![(key(name), None)]);
+        return Ok(Applied::Yes);
+    }
+    Ok(Applied::NotApplicable)
+}
+
+/// The sign an object stands as in text.
+const OBJECT: char = '\u{FFFC}';
+
 impl Plugin for Marks {
     fn id(&self) -> Name {
         Name::new(ID)
@@ -323,6 +391,7 @@ impl Plugin for Marks {
             tx.place_caret(node, from.saturating_add(1))?;
             Ok(Applied::Yes)
         });
+        r.before(&Name::new("insert-text"), signed);
         r.command(&Name::new(SET_HIGHLIGHT), |tx, args| give(tx, args, HIGHLIGHT, is_color))?;
         r.command(&Name::new(SET_LINK), |tx, args| give(tx, args, LINK, is_address))?;
         // Where text leads, for a file that keeps its links.

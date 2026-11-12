@@ -174,6 +174,18 @@ def bar_checks(browser, url):
     some.wait_for_function("window.heard.includes('ready')")
     few = some.evaluate("[...document.querySelectorAll('ed-editor .ed-bar > *')].map((item) => item.dataset.item ?? '|')")
     check('the element takes the names of the items its bar should hold', few == ['bold', 'italic', '|', 'undo'], few)
+    # Signs typed around words give them a look, and a key strikes text through.
+    some.evaluate(f"{element}.view.focus()")
+    some.keyboard.type('**bo** ')
+    plain_after = some.evaluate(f"{element}.view.look().props.bold ?? null")
+    some.keyboard.press('ControlOrMeta+Shift+S')
+    some.keyboard.type('x')
+    some.keyboard.press('Shift+ArrowLeft')
+    struck = some.evaluate(f"[{element}.view.ask('blocks').map((block) => block.text), {element}.view.look().props.strike ?? null]")
+    some.keyboard.press('Home')
+    some.keyboard.press('Shift+ArrowRight')
+    bold = some.evaluate(f"{element}.view.look().props.bold ?? null")
+    check('signs typed around words make them bold, and a key strikes text through', plain_after is None and struck == [['bo x'], True] and bold is True, (plain_after, struck, bold))
 
 
 def main():

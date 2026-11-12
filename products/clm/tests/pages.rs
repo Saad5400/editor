@@ -3285,7 +3285,8 @@ fn a_table_is_made_where_it_makes_sense_and_goes_whole() {
     world.run(DROP, &Args::new());
     world.caret(1, 0);
     world.run(table::DELETE_TABLE, &Args::new());
-    assert_eq!((world.texts(), world.head()), (vec!["one".to_owned()], (0, 0)));
+    // A table that ended the document had an empty paragraph put after it, to write on in.
+    assert_eq!((world.texts(), world.head()), (vec!["one".to_owned(), String::new()], (1, 0)));
     world.settle();
 }
 
@@ -4798,6 +4799,8 @@ fn commands_about_clauses_refuse_what_makes_no_sense() {
     let unnamed = Op::SetAttr { op: id(9, 1), node: world.block(0), key, value: Some(word("")) };
     assert!(clause::members(&world.doc().apply(&unnamed).unwrap().0, "").is_empty());
     // A clause whose title is gone has nothing to set, and can still be unwrapped.
+    world.caret(4, 0);
+    world.type_text("t");
     world.caret(4, 0);
     world.run(editing::DELETE_BACKWARD, &Args::new());
     assert_eq!(
@@ -6415,9 +6418,11 @@ fn a_table_in_a_cell_is_written_in_and_laid_out_like_any_table() {
     let mut world = with_a_table_in_a_cell(sheet(260, 2000));
     // In reading order: the first block, the outer first cell, the outer second cell's own block, the
     // two cells of the table inside it.
+    // two cells of the table inside it. On the first change the table that ends the document is
+    // given a paragraph after it.
     assert_eq!(world.texts().len(), 5);
     world.name_cells();
-    assert_eq!(world.texts(), ["c0", "c1", "c2", "c3", "c4"]);
+    assert_eq!(world.texts(), ["c0", "c1", "c2", "c3", "c4", ""]);
     let geometry = world.pages.geometry();
     let pages = world.settle();
     let found = pieces(&pages[0], &geometry);
@@ -6437,14 +6442,14 @@ fn a_table_in_a_cell_is_written_in_and_laid_out_like_any_table() {
     world.run(editing::TAB, &Args::new());
     assert_eq!(world.head(), (4, 0));
     world.run(editing::TAB, &Args::new());
-    assert_eq!(world.texts().len(), 7, "a new row of two cells in the inner table");
+    assert_eq!(world.texts().len(), 8, "a new row of two cells in the inner table");
     assert_eq!(world.head(), (5, 0));
     // A column added with the caret in the inner table is the inner table's.
     world.run(table::ADD_COLUMN, &Args::new());
-    assert_eq!(world.texts().len(), 9);
+    assert_eq!(world.texts().len(), 10);
     // The inner table is taken away alone.
     world.run(table::DELETE_TABLE, &Args::new());
-    assert_eq!(world.texts(), ["c0", "c1", "c2"]);
+    assert_eq!(world.texts(), ["c0", "c1", "c2", ""]);
     world.settle();
     // On a small sheet both tables go over pages, and nothing is set below a page's end.
     let mut small = with_a_table_in_a_cell(sheet(260, 100));
@@ -7221,6 +7226,152 @@ fn the_document_is_read_as_prose_for_a_file_of_text() {
         (true, Align::End),
         "Arabic at the left of a sheet from the left is at its own end"
     );
+}
+
+impl World {
+    /// For each letter of a block, whether it says a look.
+    fn marked(&self, block: usize, name: &str) -> String {
+        let doc = self.doc();
+        let node = self.block(block);
+        let key = ed_api::prop_key(&Name::new(name), true);
+        let ids = doc.ids_between(node, 0, doc.text_len(node).unwrap()).unwrap();
+        let mut out = String::new();
+        for range in ids.iter() {
+            for (part, props) in doc.char_props(range) {
+                let sign = if props.get(key) == Some(&AttrValue::Bool(true)) { 'x' } else { '-' };
+                out.extend(std::iter::repeat_n(sign, (part.end - part.start) as usize));
+            }
+        }
+        out
+    }
+
+    /// Type letter by letter, as keys do.
+    fn keys(&mut self, text: &str) {
+        for letter in text.chars() {
+            self.type_text(&letter.to_string());
+        }
+    }
+}
+
+#[test]
+fn a_table_that_ends_the_document_has_a_paragraph_after_it_to_write_on_in() {
+    let mut world = World::new(sheet(400, 2000));
+    world.write(&["one"]);
+    world.table(0, 1, 2);
+    // The table was made at the end: a block follows its two cells.
+    assert_eq!(world.texts(), ["one", "", "", ""]);
+    let last = world.doc().node(world.block(3)).unwrap();
+    assert_eq!(last.kind(), kind_id(&Name::new(paragraph::NODE)));
+    assert_eq!(world.doc().parent_of(last.id()), Some(world.doc().root().id()), "after the table, not in it");
+    // Erased, it is there again with the next change; with text after the table there is no other.
+    world.caret(3, 0);
+    world.run(editing::DELETE_BACKWARD, &Args::new());
+    world.caret(1, 0);
+    world.type_text("a");
+    assert_eq!(world.texts().len(), 4);
+    world.caret(3, 0);
+    world.type_text("end");
+    world.caret(1, 0);
+    world.type_text("b");
+    assert_eq!(world.texts(), ["one", "ba", "", "end"]);
+    // One step back takes the table and its paragraph together.
+    let mut fresh = World::new(sheet(400, 2000));
+    fresh.write(&["one"]);
+    fresh.table(0, 1, 2);
+    fresh.editor.undo().unwrap();
+    assert_eq!(fresh.texts(), ["one"]);
+    // A table inside a cell needs none: the cell's own blocks go on after it or the row does.
+    let mut nested = World::new(sheet(400, 2000));
+    nested.write(&["one", "two"]);
+    nested.table(0, 1, 1);
+    assert_eq!(nested.texts(), ["one", "", "two"]);
+}
+
+#[test]
+fn signs_typed_around_words_give_them_a_look() {
+    let mut world = World::new(sheet(400, 2000));
+    world.write(&["", "", "", "", "", ""]);
+    world.caret(0, 0);
+    world.keys("say **yes sir** now");
+    assert_eq!(world.texts()[0], "say yes sir now");
+    assert_eq!(world.marked(0, marks::BOLD), "----xxxxxxx----", "what is typed after is not bold");
+    world.caret(1, 0);
+    world.keys("*it* and ~~no~~ and `x*y` (*in*)");
+    assert_eq!(world.texts()[1], "it and no and x*y (in)");
+    assert_eq!(world.marked(1, marks::ITALIC), "xx-----------------xx-");
+    assert_eq!(world.marked(1, marks::STRIKE), "-------xx-------------");
+    assert_eq!(world.marked(1, marks::CODE), "--------------xxx-----");
+    // In Arabic as in any letters.
+    world.caret(2, 0);
+    world.keys("**\u{645}\u{647}\u{645}**");
+    assert_eq!(
+        (world.texts()[2].as_str(), world.marked(2, marks::BOLD).as_str()),
+        ("\u{645}\u{647}\u{645}", "xxx")
+    );
+    // Signs that do not hug words, or do not start one, or hold their like, are signs.
+    world.caret(3, 0);
+    world.keys("2 * 3 * 4, a*b*, ** x**, **a*b**, ~no~, ****");
+    assert_eq!(world.texts()[3], "2 * 3 * 4, a*b*, ** x**, **a*b**, ~no~, ****");
+    assert!(!world.marked(3, marks::BOLD).contains('x') && !world.marked(3, marks::ITALIC).contains('x'));
+    // One step back gives the signs again, without the one that was being typed.
+    world.caret(4, 0);
+    world.keys("**b**");
+    world.editor.undo().unwrap();
+    assert_eq!(world.texts()[4], "**b*");
+    // Text put in whole, not typed, is left as it is.
+    world.caret(5, 0);
+    world.type_text("**whole**");
+    assert_eq!(world.texts()[5], "**whole**");
+}
+
+#[test]
+fn the_erase_key_makes_a_title_a_paragraph_and_takes_an_empty_clause_s_title() {
+    let mut world = World::new(sheet(400, 2000));
+    world.write(&["Title", "after"]);
+    world.caret(0, 0);
+    world.run(heading::SET_HEADING, &Args::new().with("level", int(2)));
+    world.run(heading::SET_NUMBERED, &Args::new().with("value", AttrValue::Bool(true)));
+    let back = |world: &mut World| world.try_run(editing::DELETE_BACKWARD, &Args::new());
+    // Inside the title the key erases a letter; at its start it makes the title a paragraph, once.
+    world.caret(0, 2);
+    back(&mut world).unwrap();
+    assert_eq!((world.texts()[0].as_str(), world.attr(0, heading::LEVEL)), ("Ttle", Some(int(2))));
+    world.caret(0, 0);
+    back(&mut world).unwrap();
+    assert_eq!((world.texts()[0].as_str(), world.attr(0, heading::LEVEL)), ("Ttle", None));
+    assert_eq!(world.attr(0, heading::NUMBERED), None);
+    assert_eq!(world.doc().node(world.block(0)).unwrap().kind(), kind_id(&Name::new(paragraph::NODE)));
+    world.editor.undo().unwrap();
+    assert_eq!(world.attr(0, heading::LEVEL), Some(int(2)), "one step back makes it a title again");
+    // A clause with words under an empty title: the key leaves the words, no clause any more.
+    world.clause(1, 5, "c1");
+    let titles = |world: &World| world.kinds().iter().filter(|kind| **kind == "title").count();
+    assert_eq!(titles(&world), 1);
+    let title = world.kinds().iter().position(|kind| *kind == "title").unwrap();
+    world.caret(title, 0);
+    world.type_text("x");
+    back(&mut world).unwrap();
+    assert_eq!(titles(&world), 1, "the last letter of a title goes, the clause stays");
+    world.caret(title.saturating_add(1), 0);
+    world.type_text("kept");
+    world.caret(title, 0);
+    back(&mut world).unwrap();
+    assert_eq!(titles(&world), 0);
+    assert!(world.clause_of().iter().all(String::is_empty));
+    assert!(world.texts().contains(&"kept".to_owned()));
+    // A clause with nothing in it at all goes whole, and the caret is in what is left.
+    let before = world.texts().len();
+    let last = before.saturating_sub(1);
+    let end = world.texts()[last].encode_utf16().count();
+    world.clause(last, end, "c2");
+    let made = world.texts().len();
+    assert!(made > before);
+    let title = world.kinds().iter().position(|kind| *kind == "title").unwrap();
+    world.caret(title, 0);
+    back(&mut world).unwrap();
+    assert_eq!((titles(&world), world.texts().len()), (0, before));
+    world.type_text("!");
+    assert_eq!(world.texts().concat().matches('!').count(), 1, "what is typed next is seen");
 }
 
 #[test]
