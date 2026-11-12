@@ -30,8 +30,11 @@ pub const ID: &str = "paste";
 /// from that address, `0.0.width` by `0.0.height` in 1/64 point, with `0.0.alt` for what it shows
 /// in words. A table says `0.rows` and `0.cols`, and each cell its own blocks
 /// the same way under `0.<row>.<col>.`; a cell that lies over more than its own place says
-/// `0.<row>.<col>.cols` and `.rows`, and the places it lies over hold nothing; a column that says
-/// how wide it is says `0.width.<col>` in 1/64 point. A block of text that says `0.block` was
+/// `0.<row>.<col>.cols` and `.rows`, and the places it lies over hold nothing; a cell may say the
+/// colour behind it (`.fill`) and where what it holds stands (`.stand`: `middle`, `bottom`). A
+/// column that says how wide it is says `0.width.<col>` in 1/64 point, a row the least it is tall
+/// `0.height.<row>`, and the table how many rows at its head are shown again on each page
+/// (`0.header`). A block of text that says `0.block` was
 /// carried as what its plugin wrote of it — a block of a clause — and is made that again.
 ///
 /// The first block of text goes into the caret's block, and gives it its kind if that block was
@@ -90,12 +93,23 @@ struct Cell {
     cols: usize,
     rows: usize,
     blocks: Vec<Block>,
+    /// The colour behind it and where what it holds stands in its room, where it says.
+    fill: Option<AttrValue>,
+    stand: Option<AttrValue>,
+}
+
+/// What a table brought says of itself beside its cells: how wide each column says it is, the
+/// least each row is tall, and how many rows at its head are shown again on every page.
+struct Shape {
+    widths: Vec<Option<i64>>,
+    heights: Vec<Option<i64>>,
+    header: Option<i64>,
 }
 
 enum Block {
     Words(Words),
-    /// Rows of cells, and how wide each column says it is.
-    Table(Vec<Vec<Cell>>, Vec<Option<i64>>),
+    /// Rows of cells, and what the table says of itself.
+    Table(Vec<Vec<Cell>>, Shape),
 }
 
 fn bad(name: &str) -> CommandError {
@@ -204,7 +218,16 @@ fn blocks(args: &Args, under: &str, depth: usize) -> Result<Vec<Block>, CommandE
                     };
                     let (wide, tall) = (over("cols", cols, col)?, over("rows", rows, row)?);
                     let blocks = blocks(args, &under, depth.saturating_add(1))?;
-                    cells.push(Cell { cols: wide, rows: tall, blocks });
+                    let fill = match args.get(&format!("{under}fill")) {
+                        None | Some(AttrValue::Null) => None,
+                        Some(AttrValue::Int(color)) if u32::try_from(*color).is_ok() => {
+                            Some(AttrValue::Int(*color))
+                        }
+                        Some(_) => return Err(bad(&format!("{under}fill"))),
+                    };
+                    let stand = one_of(args, &format!("{under}stand"), &[table::MIDDLE, table::BOTTOM])?;
+                    let stand = stand.map(AttrValue::Str);
+                    cells.push(Cell { cols: wide, rows: tall, blocks, fill, stand });
                 }
                 all.push(cells);
             }
@@ -214,7 +237,14 @@ fn blocks(args: &Args, under: &str, depth: usize) -> Result<Vec<Block>, CommandE
                 let said = number(args, &format!("{under}width.{col}"), table::WIDTHS, Some(0))?;
                 widths.push(Some(said).filter(|said| *said > 0));
             }
-            found.push(Block::Table(all, widths));
+            let mut heights = Vec::new();
+            for row in 0..rows {
+                let said = number(args, &format!("{under}height.{row}"), table::HEIGHTS, Some(0))?;
+                heights.push(Some(said).filter(|said| *said > 0));
+            }
+            let header = number(args, &format!("{under}header"), (1, table::MOST_HEADER.min(rows)), Some(0))?;
+            let header = Some(header).filter(|header| *header > 0);
+            found.push(Block::Table(all, Shape { widths, heights, header }));
             continue;
         }
         let level = match kind.as_deref() {
@@ -301,14 +331,25 @@ fn dress(tx: &mut Tx<'_>, node: NodeId, words: &Words) -> Result<(), CommandErro
     Ok(())
 }
 
-/// Make the columns of a table just made as wide as they say, each said in the column's first
-/// cell. `cells` are the table's cells row by row, none lying over another yet.
-fn widen(tx: &mut Tx<'_>, cells: &[NodeId], widths: &[Option<i64>]) -> Result<(), CommandError> {
-    for (said, cell) in widths.iter().zip(cells) {
+/// Give a table just made what it says of itself: its columns as wide as they say, each said in
+/// the column's first cell; its rows as tall as they say; its rows at the head. `cells` are the
+/// table's cells row by row, none lying over another yet, `across` how many a row has.
+fn widen(tx: &mut Tx<'_>, cells: &[NodeId], across: usize, shape: &Shape) -> Result<(), CommandError> {
+    for (said, cell) in shape.widths.iter().zip(cells) {
         if let Some(said) = said {
             tx.place_caret(*cell, 0)?;
             tx.run(table::SET_COLUMN_WIDTH, &Args::new().with("width", AttrValue::Int(*said)))?;
         }
+    }
+    for (said, cell) in shape.heights.iter().zip(cells.iter().step_by(across.max(1))) {
+        if let Some(said) = said {
+            tx.place_caret(*cell, 0)?;
+            tx.run(table::SET_ROW_HEIGHT, &Args::new().with("height", AttrValue::Int(*said)))?;
+        }
+    }
+    if let (Some(rows), Some(cell)) = (shape.header, cells.first()) {
+        tx.place_caret(*cell, 0)?;
+        tx.run(table::SET_TABLE_HEADER, &Args::new().with("rows", AttrValue::Int(rows)))?;
     }
     Ok(())
 }
@@ -367,7 +408,7 @@ fn put(tx: &mut Tx<'_>, all: &[Block], brought: &mut Brought) -> Result<(), Comm
                 tx.place_caret(target, at)?;
                 here = false;
             }
-            Block::Table(rows, widths) => {
+            Block::Table(rows, shape) => {
                 // What stood after the caret goes after the table.
                 let tail =
                     if at < tx.doc().text_len(node).unwrap_or(0) { Some(tx.split(node, at)?) } else { None };
@@ -385,7 +426,7 @@ fn put(tx: &mut Tx<'_>, all: &[Block], brought: &mut Brought) -> Result<(), Comm
                 let count = rows.len().saturating_mul(width);
                 let cells: Vec<NodeId> = order.iter().skip(from).take(count).copied().collect();
                 let after = order.get(from.saturating_add(count)).copied();
-                widen(tx, &cells, widths)?;
+                widen(tx, &cells, width, shape)?;
                 // Cells that lie over more than their own place are made so first, while all are
                 // empty: from the cell's own place to the last it lies over.
                 for (at, cell) in rows.iter().flatten().enumerate() {
@@ -414,6 +455,12 @@ fn put(tx: &mut Tx<'_>, all: &[Block], brought: &mut Brought) -> Result<(), Comm
                         continue;
                     }
                     tx.place_caret(*cell, 0)?;
+                    if let Some(fill) = &inside.fill {
+                        tx.run(table::SET_CELL_FILL, &Args::new().with("value", fill.clone()))?;
+                    }
+                    if let Some(stand) = &inside.stand {
+                        tx.run(table::SET_CELL_ALIGN, &Args::new().with("value", stand.clone()))?;
+                    }
                     put(tx, &inside.blocks, &mut Brought::new())?;
                 }
                 // The caret goes on after the table: into what stood after it, or the block that follows.

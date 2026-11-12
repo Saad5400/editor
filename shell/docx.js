@@ -282,6 +282,8 @@ class Reader {
         this.blocks = [];
         // The run settings the paragraph being read gives all its text.
         this.given = [];
+        // A page break was met: the next paragraph starts a page.
+        this.breaks = false;
     }
 
     /** A picture drawn in a run: its file read into an address, with the size it is drawn at. */
@@ -321,6 +323,7 @@ class Reader {
                 // all, the paragraph says for itself.
                 const own = child(part, 'rPr');
                 const near = [own, ...chain(this.about, value(child(own, 'rStyle'))).map((style) => style.r)];
+                const capitals = on(first([...near, ...this.given], 'caps'));
                 const looks = looksOf([...near, ...this.given], link, near);
                 const write = (text) => {
                     const last = out[out.length - 1];
@@ -336,13 +339,19 @@ class Reader {
                         continue;
                     }
                     if (piece.localName === 't') {
-                        const text = piece.textContent.replace(/[\u0000-\u0008\u000a-\u001f\u007f-\u009f]/g, '');
+                        const plain = piece.textContent.replace(/[\u0000-\u0008\u000a-\u001f\u007f-\u009f]/g, '');
+                        // Text Word shows in capitals is written in capitals.
+                        const text = capitals ? plain.toUpperCase() : plain;
                         if (text) {
                             write(text);
                         }
                     } else if (piece.localName === 'tab') {
                         write('\t');
-                    } else if (piece.localName === 'br' && value(piece, 'type') !== 'page') {
+                    } else if (piece.localName === 'br' && value(piece, 'type') === 'page') {
+                        // What follows starts a page: the paragraph the break stands in, where
+                        // nothing of it stands before the break, and the next one otherwise.
+                        this.breaks = true;
+                    } else if (piece.localName === 'br') {
                         write('\n');
                     } else if (piece.localName === 'drawing') {
                         const picture = await this.picture(piece);
@@ -379,7 +388,17 @@ class Reader {
         }
         // Word's left and right mean the start and the end of a line, whichever side it starts at.
         block.align = { center: 'center', both: 'justify', distribute: 'justify', right: 'end', end: 'end' }[firstValue(sources, 'jc', 'val')] ?? null;
+        // A page break asked for before this paragraph, by a break in the one before it.
+        if (this.breaks) {
+            block.set['page-break-before'] = true;
+            this.breaks = false;
+        }
         await this.runs(element, null, block.runs);
+        // A break with nothing of the paragraph before it starts the page with this paragraph.
+        if (this.breaks && !block.runs.length) {
+            this.breaks = false;
+            block.set['page-break-before'] = true;
+        }
         this.blocks.push(block);
     }
 
@@ -391,7 +410,17 @@ class Reader {
         // The cell that goes on down each column, where one does: Word writes a cell in every row
         // it lies over, and says of each but the first that it goes on.
         const above = [];
+        // How wide the table says its columns are, the least each row is tall, and how many rows
+        // at its head it shows again on each page.
+        const widths = children(child(element, 'tblGrid'), 'gridCol').map((column) => twips(value(column, 'w'), 10, 2000));
+        const heights = [];
+        let header = 0;
         for (const line of children(element, 'tr').slice(0, this.depth ? MOST.rows : MOST.long)) {
+            const about = child(line, 'trPr');
+            heights.push(twips(value(child(about, 'trHeight')), 1, 2000));
+            if (on(child(about, 'tblHeader')) && header === heights.length - 1) {
+                header += 1;
+            }
             const cells = [];
             let col = 0;
             for (const cell of children(line, 'tc')) {
@@ -409,6 +438,16 @@ class Reader {
                     // A cell with one empty paragraph has nothing in it.
                     const empty = inside.blocks.length === 1 && inside.blocks[0].kind === 'p' && !inside.blocks[0].runs.length && !inside.blocks[0].list;
                     cells[col] = { blocks: empty ? [] : inside.blocks, cols: wide, rows: 1 };
+                    // The colour behind the cell, unless it is white or none, and where what it
+                    // holds stands in its room.
+                    const shade = /^[0-9a-f]{6}$/i.exec(value(child(settings, 'shd'), 'fill') ?? '');
+                    if (shade && shade[0].toLowerCase() !== 'ffffff') {
+                        cells[col].fill = ((parseInt(shade[0], 16) << 8) | 0xff) >>> 0;
+                    }
+                    const stand = { center: 'middle', bottom: 'bottom' }[value(child(settings, 'vAlign'))];
+                    if (stand) {
+                        cells[col].stand = stand;
+                    }
                     for (let across = 0; across < wide; across += 1) {
                         above[col + across] = down ? cells[col] : null;
                     }
@@ -419,7 +458,8 @@ class Reader {
         }
         // A table of more rows than a table is made with is as many tables, one under another.
         for (let from = 0; from < rows.length; from += MOST.rows) {
-            this.blocks.push(...squared(rows.slice(from, from + MOST.rows)));
+            const part = squared(rows.slice(from, from + MOST.rows));
+            this.blocks.push(...part.map((table) => ({ ...table, widths, heights: heights.slice(from, from + MOST.rows), header: from ? 0 : Math.min(header, 5) })));
         }
     }
 

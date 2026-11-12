@@ -210,6 +210,19 @@ fn grid(out: &mut String, grid: &Grid) {
             if cell.rows > 1 {
                 let _ = write!(out, r#" rowspan="{}""#, cell.rows);
             }
+            // The colour behind the cell, and where what it holds stands in its room.
+            let mut styles = String::new();
+            if let Some(fill) = cell.fill {
+                let _ = write!(styles, "background-color:{};", hex(fill));
+            }
+            match cell.stand {
+                ed_inline::Stand::Top => {}
+                ed_inline::Stand::Middle => styles.push_str("vertical-align:middle;"),
+                ed_inline::Stand::Bottom => styles.push_str("vertical-align:bottom;"),
+            }
+            if !styles.is_empty() {
+                let _ = write!(out, r#" style="{styles}""#);
+            }
             out.push('>');
             pieces(out, &cell.pieces);
             out.push_str("</td>");

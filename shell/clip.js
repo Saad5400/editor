@@ -307,6 +307,15 @@ class Reader {
                     }
                 }
                 cells[col] = { blocks: inside.blocks, ...over };
+                // The colour behind the cell, unless it is white, and where what it holds stands.
+                const fill = colour(cell.style.backgroundColor || cell.getAttribute('bgcolor') || '');
+                if (fill !== null && fill !== 0xffffffff) {
+                    cells[col].fill = fill;
+                }
+                const stand = { middle: 'middle', bottom: 'bottom' }[(cell.style.verticalAlign || cell.getAttribute('valign') || '').toLowerCase()];
+                if (stand) {
+                    cells[col].stand = stand;
+                }
                 col += over.cols;
             }
             rows.push(cells);
@@ -358,6 +367,14 @@ export function said(blocks, under, args) {
                     args[`${here}width.${col}`] = width;
                 }
             });
+            (block.heights ?? []).slice(0, block.rows.length).forEach((height, row) => {
+                if (height) {
+                    args[`${here}height.${row}`] = height;
+                }
+            });
+            if (block.header > 0) {
+                args[`${here}header`] = Math.min(block.header, block.rows.length);
+            }
             block.rows.forEach((cells, row) =>
                 cells.forEach((cell, col) => {
                     said(cell.blocks, `${here}${row}.${col}.`, args);
@@ -366,6 +383,12 @@ export function said(blocks, under, args) {
                     }
                     if (cell.rows > 1) {
                         args[`${here}${row}.${col}.rows`] = cell.rows;
+                    }
+                    if (cell.fill) {
+                        args[`${here}${row}.${col}.fill`] = cell.fill;
+                    }
+                    if (cell.stand) {
+                        args[`${here}${row}.${col}.stand`] = cell.stand;
                     }
                 }),
             );

@@ -1074,6 +1074,8 @@ def main():
             }""")
             # The file's own font goes with its text; what is checked here is the rest.
             again = re.sub(r'</?span[^>]*>', '', again)
+            again = re.sub(r'<colgroup>.*?</colgroup>', '', again)
+            again = re.sub(r'<td([^>]*) style="[^"]*"', r'<td\1', again)
             again = again[again.rfind('Lease</h1>'):]
             check('with its looks, its link, and what its lists count with', '<b>tenant</b>' in again and '<a href="https://example.com/rent">the rent</a>' in again and '<ol><li dir="ltr">first</li><li dir="ltr">second</li></ol><ul><li dir="ltr">dot</li></ul>' in again and '<i>100</i>' in again and 'dir="rtl" style="text-align:center">عقد إيجار' in again and '<td colspan="2">' in again, again[:900])
             # The Word file this editor writes (`cargo xtask docx-test` leaves one) is read too.
@@ -1157,6 +1159,11 @@ def main():
             <w:p><w:pPr><w:pStyle w:val="Body2"/></w:pPr><w:r><w:t>styled</w:t></w:r><w:r><w:tab/></w:r><w:r><w:rPr><w:rStyle w:val="Loud"/></w:rPr><w:t>loud</w:t></w:r></w:p>
             <w:p><w:pPr><w:spacing w:line="280" w:lineRule="exact"/></w:pPr><w:r><w:t>usual</w:t></w:r></w:p>
             <w:p><w:pPr><w:spacing w:before="100" w:line="300" w:lineRule="atLeast"/><w:ind w:hanging="200"/><w:pageBreakBefore/></w:pPr><w:r><w:t>own</w:t></w:r></w:p>
+            <w:p><w:r><w:t>before a break</w:t></w:r><w:r><w:br w:type="page"/></w:r></w:p>
+            <w:p><w:r><w:rPr><w:caps/></w:rPr><w:t>shout</w:t></w:r></w:p>
+            <w:tbl><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="3000"/></w:tblGrid>
+              <w:tr><w:trPr><w:trHeight w:val="600"/><w:tblHeader/></w:trPr><w:tc><w:tcPr><w:shd w:val="clear" w:fill="FFEE00"/></w:tcPr><w:p><w:r><w:t>h1</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:vAlign w:val="center"/></w:tcPr><w:p><w:r><w:t>h2</w:t></w:r></w:p></w:tc></w:tr>
+              <w:tr><w:tc><w:p><w:r><w:t>c1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>c2</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
             </w:body></w:document>'''
         packed_styles = io.BytesIO()
         with zipfile.ZipFile(packed_styles, 'w', zipfile.ZIP_DEFLATED) as made:
@@ -1182,13 +1189,22 @@ def main():
                 press(7, 4, 1);
             }
             press(8, 1, 1, 1, 1, 1, 1, 1, 1);
-            return { done, said, loud: view.look().props, texts: view.ask('blocks').map((block) => block.text) };
+            const loud = view.look().props;
+            // The block after the break, and the table as it is copied.
+            press(8, 7, 7, 7, 7, 4, 1);
+            const broken = view.look().attrs;
+            view.send(new window.wire.Request().press(8, false).press(9, true));
+            const copied = view.engine.picked_html();
+            const cells = view.ask('cells');
+            return { done, said, loud, broken, table: copied.slice(copied.indexOf('<table')), head: cells.filter((cell) => cell.head).length, tall: cells[0]?.['height-said'] ?? null, fill: cells[0]?.fill ?? null, stand: cells[1]?.stand ?? null, texts: view.ask('blocks').map((block) => block.text) };
         }""", base64.b64encode(packed_styles.getvalue()).decode())
         first, second, third = (styled['said'] + [{}, {}, {}])[:3]
         expected_first = {'indent-start': 36 * 64, 'first-line': 18 * 64, 'space-after': 12 * 64, 'line-percent': 150, 'keep-next': True, 'tabs': '28800:e:d', 'text-size': 14 * 64}
         expected_second = {'space-after': 8 * 64, 'line-exact': 14 * 64, 'text-size': 11 * 64}
         expected_third = {'space-before': 5 * 64, 'space-after': 8 * 64, 'line-least': 15 * 64, 'hanging': 10 * 64, 'page-break-before': True, 'text-size': 11 * 64}
         check('a Word file\'s paragraphs are set as its styles say', styled['done'] is True and styled['texts'][:3] == ['styled\tloud', 'usual', 'own'] and first.get('attrs') == expected_first and first.get('props', {}).get('bold') is True and second.get('attrs') == expected_second and third.get('attrs') == expected_third and styled['loud'].get('size') == 20 * 64 and styled['loud'].get('italic') is True and styled['loud'].get('bold') is True, styled)
+        table_said = re.sub(r'</?span[^>]*>| dir="ltr"', '', styled.get('table', ''))
+        check('and its page breaks, its capitals, and what its tables say of their cells, columns and rows', styled['texts'][3:9] == ['before a break', 'SHOUT', 'h1', 'h2', 'c1', 'c2'] and styled['broken'].get('page-break-before') is True and table_said.startswith('<table><colgroup><col style="width:100pt"><col style="width:150pt"></colgroup><tr><td style="background-color:#ffee00;"><p>h1</p></td><td style="vertical-align:middle;"><p>h2</p></td></tr>') and styled.get('head') == 2 and styled.get('tall') == 30 * 64 and styled.get('fill') == 0xFFEE00FF and styled.get('stand') == 'middle', (styled['texts'], styled['broken'], table_said, styled.get('head'), styled.get('tall'), styled.get('fill'), styled.get('stand')))
         # A saved version is shown on a page of its own, to be looked at and not written in, and how
         # it differs from another is shown there: two earlier versions compared.
         versions = page.evaluate("""async () => {

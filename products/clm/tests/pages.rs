@@ -9356,6 +9356,57 @@ fn another_wording_brought_with_its_looks_takes_the_place_of_a_clause_s() {
 }
 
 #[test]
+fn a_table_brought_says_its_cells_colours_its_rows_heights_and_its_head() {
+    let mut world = World::new(sheet(260, 4000));
+    world.write(&["before", ""]);
+    let table = |more: &[(&str, AttrValue)]| {
+        let mut pairs =
+            vec![("n", int(1)), ("0.kind", word("table")), ("0.rows", int(3)), ("0.cols", int(2))];
+        for (row, col) in [(0, 0), (0, 1), (1, 0), (1, 1), (2, 0), (2, 1)] {
+            let name: &'static str = Box::leak(format!("0.{row}.{col}.n").into_boxed_str());
+            pairs.push((name, int(0)));
+        }
+        pairs.extend(more.iter().cloned());
+        brought(&pairs)
+    };
+    world.caret(1, 0);
+    let said = [
+        ("0.0.1.fill", int(0xFFEE_00FF)),
+        ("0.1.0.stand", word("middle")),
+        ("0.2.1.stand", word("bottom")),
+        ("0.height.1", int(i64::from(pt(40).0))),
+        ("0.header", int(2)),
+    ];
+    world.run(paste::PASTE, &table(&said));
+    let cell = |world: &World, block: usize, name: &str| {
+        let cell = world.doc().parent_of(world.block(block)).unwrap();
+        world.doc().node(cell).unwrap().attr(attr_key(&Name::new(name))).cloned()
+    };
+    // The six cells are the blocks after the first two, row by row.
+    let fills: Vec<_> = (2..8).map(|block| cell(&world, block, table::FILL)).collect();
+    assert_eq!(fills, [None, Some(int(0xFFEE_00FF)), None, None, None, None]);
+    let stands: Vec<_> = (2..8).map(|block| cell(&world, block, table::ALIGN)).collect();
+    assert_eq!(stands, [None, None, Some(word("middle")), None, None, Some(word("bottom"))]);
+    let heights: Vec<_> = (2..8).map(|block| cell(&world, block, table::HEIGHT)).collect();
+    let tall = Some(int(i64::from(pt(40).0)));
+    assert_eq!(heights, [None, None, tall.clone(), tall, None, None]);
+    let holder = world.doc().parent_of(world.doc().parent_of(world.block(2)).unwrap()).unwrap();
+    let head = world.doc().node(holder).unwrap().attr(attr_key(&Name::new(table::HEADER))).cloned();
+    assert_eq!(head, Some(int(2)));
+    world.doc().check().unwrap();
+    world.settle();
+    world.editor.undo().unwrap();
+    assert_eq!(world.texts(), ["before", ""], "one step back takes the table with all it said");
+    // What makes no sense is refused.
+    let bad = |name: &str| Err(CommandError::BadArg(Arc::from(name)));
+    assert_eq!(world.try_run(paste::PASTE, &table(&[("0.0.0.fill", int(-1))])), bad("0.0.0.fill"));
+    assert_eq!(world.try_run(paste::PASTE, &table(&[("0.0.0.stand", word("top"))])), bad("0.0.0.stand"));
+    assert_eq!(world.try_run(paste::PASTE, &table(&[("0.height.0", int(1))])), bad("0.height.0"));
+    assert_eq!(world.try_run(paste::PASTE, &table(&[("0.header", int(4))])), bad("0.header"));
+    assert_eq!(world.texts(), ["before", ""]);
+}
+
+#[test]
 fn content_that_makes_no_sense_is_refused_and_nothing_goes_in() {
     let mut world = World::new(sheet(260, 4000));
     world.write(&["text"]);

@@ -205,6 +205,14 @@ fn tables_and_pictures_come_over() {
     assert_eq!(cell(4), cell(5), "two blocks of one cell");
     let ed_api::model::Body::Grid(grid) = holder.body() else { panic!("a table") };
     assert_eq!(grid.regions().count(), 1, "one merged cell");
+    // The table has the room the old style sheet gave one: none above or below it of its own,
+    // eleven pixels above and below what its cells hold.
+    let room = |name: &str| attr(&doc, holder.id(), name);
+    assert_eq!(room(table::PAD_DOWN), Some(AttrValue::Int(11 * 48)));
+    assert_eq!(
+        (room(table::SPACE_BEFORE), room(table::SPACE_AFTER)),
+        (Some(AttrValue::Int(0)), Some(AttrValue::Int(0)))
+    );
     // A cell of titles is on the grey the old editor showed it on, its words bold; a plain cell is not.
     let behind = |at: usize| attr(&doc, cell(at), table::FILL);
     assert_eq!(

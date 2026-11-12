@@ -122,7 +122,7 @@ fn set_room(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
 }
 
 /// No table shows more rows again than this.
-const MOST_HEADER: i64 = 5;
+pub const MOST_HEADER: i64 = 5;
 /// On a table: `none` or `between`; a table that says nothing is drawn with all its lines.
 pub const LINES: &str = "table-lines";
 pub const NO_LINES: &str = "none";
@@ -143,7 +143,7 @@ pub const MIDDLE: &str = "middle";
 pub const BOTTOM: &str = "bottom";
 /// On a cell: its row is no shorter than this, in 1/64 point.
 pub const HEIGHT: &str = "cell-height";
-const HEIGHTS: (i64, i64) = (64, 2000 * 64);
+pub const HEIGHTS: (i64, i64) = (64, 2000 * 64);
 /// On a cell: how wide its column is, in 1/64 point.
 pub const WIDTH: &str = "cell-width";
 /// No column is narrower than this, or said to be wider than the second.
@@ -453,7 +453,9 @@ fn place(doc: &Document, from: NodeId) -> Option<Place> {
 
 /// A question: every cell that is shown, of every table, in reading order: which `table` it is of
 /// (counted from none), its `row` and `col`, and how wide its column is said to be (`width-said`, in
-/// 1/64 point) if it is said. Each record is about the cell itself, so whoever lays the document out adds
+/// 1/64 point) if it is said; the least its row is tall (`height-said`), the colour behind it
+/// (`fill`), where what it holds stands (`stand`) and that its row is at the table's head
+/// (`head`), where they are said. Each record is about the cell itself, so whoever lays the document out adds
 /// the box it takes: what a hand that drags the edge of a column needs.
 pub const CELLS: &str = "cells";
 
@@ -474,6 +476,16 @@ fn told(doc: &Document, _: &Args) -> Vec<Told> {
             Args::new().with("table", number(table)).with("row", number(at.row)).with("col", number(at.col));
         if let Some(AttrValue::Int(width)) = cell.attr(key(WIDTH)) {
             said = said.with("width-said", AttrValue::Int(*width));
+        }
+        // What else a toolbar shows of the cell: the least its row is tall, the colour behind it,
+        // where what it holds stands, and whether its row is one of those at the table's head.
+        for (told, attr) in [("height-said", HEIGHT), ("fill", FILL), ("stand", ALIGN)] {
+            if let Some(value) = cell.attr(key(attr)).filter(|value| **value != AttrValue::Null) {
+                said = said.with(told, value.clone());
+            }
+        }
+        if at.row < header_of(&at.table) {
+            said = said.with("head", AttrValue::Bool(true));
         }
         found.push(Told { said, at: None, of: Some(cell.id()) });
     }
