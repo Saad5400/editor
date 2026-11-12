@@ -7445,6 +7445,79 @@ fn a_note_is_a_number_in_the_text_and_its_words_at_the_document_s_end() {
 }
 
 #[test]
+fn notes_brought_with_what_is_pasted_are_notes_with_their_words() {
+    use ed_product_clm::note;
+    let mut world = World::new(sheet(400, 4000));
+    world.write(&["before", "after"]);
+    world.caret(0, 6);
+    // Three blocks, the first and the last with a note each among their words.
+    let content = brought(&[
+        ("n", int(3)),
+        ("0.n", int(3)),
+        ("0.0.text", word("one")),
+        ("0.1.object", word("insert-note?text=s:first note")),
+        ("0.2.text", word(" on")),
+        ("1.n", int(1)),
+        ("1.0.text", word("two")),
+        ("2.n", int(2)),
+        ("2.0.text", word("three")),
+        ("2.1.object", word("insert-note?text=s:second %26 last")),
+    ]);
+    world.run(paste::PASTE, &content);
+    assert_eq!(
+        world.texts(),
+        ["beforeone\u{FFFC} on", "two", "three\u{FFFC}", "after", "first note", "second & last"]
+    );
+    let told = world.registry.ask(&Name::new(note::NOTES), world.doc(), &Args::new()).unwrap();
+    let numbers: Vec<_> = told.iter().map(|told| told.said.get("number").cloned()).collect();
+    assert_eq!(numbers, [Some(int(1)), Some(int(2))]);
+    world.doc().check().unwrap();
+    // One step back takes all of it.
+    world.editor.undo().unwrap();
+    assert_eq!(world.texts(), ["before", "after"]);
+    // With a table between the two blocks that hold them.
+    let around = brought(&[
+        ("n", int(3)),
+        ("0.n", int(2)),
+        ("0.0.text", word("one")),
+        ("0.1.object", word("insert-note?text=s:first note")),
+        ("1.kind", word("table")),
+        ("1.rows", int(1)),
+        ("1.cols", int(1)),
+        ("1.0.0.n", int(1)),
+        ("1.0.0.0.n", int(1)),
+        ("1.0.0.0.0.text", word("cell")),
+        ("2.n", int(2)),
+        ("2.0.text", word("three")),
+        ("2.1.object", word("insert-note?text=s:last note")),
+    ]);
+    world.run(paste::PASTE, &around);
+    assert_eq!(
+        world.texts(),
+        ["beforeone\u{FFFC}", "cell", "three\u{FFFC}", "after", "first note", "last note"]
+    );
+    world.doc().check().unwrap();
+    world.editor.undo().unwrap();
+    // The same into a document with nothing in it: the notes stay last, the text before them.
+    let mut empty = World::new(sheet(400, 4000));
+    empty.caret(0, 0);
+    let ran = empty.try_run(paste::PASTE, &around);
+    assert!(matches!(ran, Ok(Ran::Sent(_))), "{ran:?}");
+    assert_eq!(empty.texts(), ["one\u{FFFC}", "cell", "three\u{FFFC}", "first note", "last note"]);
+    empty.doc().check().unwrap();
+    // Brought into the last block of a document too, and into a cell of a table.
+    world.caret(1, 5);
+    world.run(paste::PASTE, &content);
+    assert_eq!(world.texts()[world.texts().len() - 2..], ["first note", "second & last"]);
+    world.editor.undo().unwrap();
+    world.table(0, 1, 1);
+    world.caret(1, 0);
+    world.run(paste::PASTE, &content);
+    assert_eq!(world.texts()[world.texts().len() - 2..], ["first note", "second & last"]);
+    world.doc().check().unwrap();
+}
+
+#[test]
 fn signs_typed_around_words_give_them_a_look() {
     let mut world = World::new(sheet(400, 2000));
     world.write(&["", "", "", "", "", ""]);

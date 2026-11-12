@@ -762,6 +762,8 @@ impl Writer {
             (key(image::HEIGHT), Some(length(tall))),
             (key(image::X), Some(AttrValue::Int(0))),
             (key(image::Y), Some(AttrValue::Int(0))),
+            // The page is what was agreed to: nothing moves it or makes it another size.
+            (key(image::LOCKED), Some(AttrValue::Bool(true))),
         ]);
         let id0 = self.fresh(1)?;
         let text = Arc::from(image::OBJECT.to_string());

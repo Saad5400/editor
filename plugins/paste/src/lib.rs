@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use ed_api::model::{AttrValue, NodeId, PropKey, Props, TextProps};
+use ed_api::model::{AttrValue, NodeId, NodePos, PropKey, Props, TextProps};
 use ed_api::{Applied, Args, CommandError, Name, Plugin, RegisterError, Registrar, Tx, attr_key, kind_id};
 use ed_plugin_clause as clause;
 use ed_plugin_document as document;
@@ -371,6 +371,26 @@ fn widen(tx: &mut Tx<'_>, cells: &[NodeId], across: usize, shape: &Shape) -> Res
     Ok(())
 }
 
+/// Where the caret goes on after a table that was brought, whose first cell's block is `first`:
+/// into what stood after the caret (`tail`), or the block that follows the table (`after`). A
+/// note's paragraph is no place to go on in, and where
+/// nothing follows there is nowhere: then a paragraph is made after the table for what comes next.
+fn onward(
+    tx: &mut Tx<'_>,
+    first: NodeId,
+    tail: Option<NodeId>,
+    after: Option<NodeId>,
+) -> Result<Option<NodeId>, CommandError> {
+    let follows = after.filter(|next| tx.doc().node(*next).is_some_and(|node| note::of(&node).is_none()));
+    if let Some(next) = tail.or(follows) {
+        return Ok(Some(next));
+    }
+    let Some(table) = tx.doc().parent_of(first).and_then(|cell| tx.doc().parent_of(cell)) else {
+        return Ok(None);
+    };
+    Ok(Some(tx.insert_node(kind_id(&Name::new(paragraph::NODE)), NodePos::After(table))?))
+}
+
 /// The blocks that took the kind of what was brought, in their order, each with what it was
 /// carried as.
 type Brought = Vec<(NodeId, Option<Args>)>;
@@ -480,8 +500,7 @@ fn put(tx: &mut Tx<'_>, all: &[Block], brought: &mut Brought) -> Result<(), Comm
                     }
                     put(tx, &inside.blocks, &mut Brought::new())?;
                 }
-                // The caret goes on after the table: into what stood after it, or the block that follows.
-                let Some(next) = tail.or(after) else {
+                let Some(next) = onward(tx, first, tail, after)? else {
                     return Ok(());
                 };
                 tx.place_caret(next, 0)?;

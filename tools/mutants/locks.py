@@ -1,5 +1,5 @@
 """Bugs planted in a table's line colour, its lock, and a picture's lock."""
-CMD = 'cargo test -q -p ed-product-clm -p ed-clm-import -p ed-docx --test pages --test import --test file -- a_table_s_lines a_picture_that_is_kept cells_merged pictures_kept a_table_whose_rows a_picture_may_float'
+CMD = 'cargo test -q -p ed-product-clm -p ed-clm-import -p ed-docx --test pages --test import --test file -- a_table_s_lines a_picture_that_is_kept cells_merged pictures_kept a_table_whose_rows a_picture_may_float a_contract_that_is_pdf'
 T = 'plugins/table/src/lib.rs'
 Y = 'plugins/table/src/layout.rs'
 G = 'plugins/image/src/lib.rs'
@@ -20,4 +20,5 @@ MUTANTS = [
  ('whoever asks is not told the picture is kept', G, '                    said = said.with("locked", AttrValue::Bool(true));\n', ""),
  ('what comes over forgets the colour of its lines', I, "            self.set(grid, table::LINE_COLOR, AttrValue::Int(line))?;\n", ""),
  ('what comes over forgets its table was locked', I, "            self.set(grid, table::LOCKED, AttrValue::Bool(true))?;\n", ""),
+ ('a page of a contract that is a PDF may be moved', I, "            (key(image::LOCKED), Some(AttrValue::Bool(true))),\n        ]);\n        let id0 = self.fresh(1)?;\n        let text = Arc::from(image::OBJECT.to_string());\n        self.apply(&Op::InsertText { id0, at: Anchor::Start(block)", "        ]);\n        let id0 = self.fresh(1)?;\n        let text = Arc::from(image::OBJECT.to_string());\n        self.apply(&Op::InsertText { id0, at: Anchor::Start(block)"),
 ]

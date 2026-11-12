@@ -43,7 +43,7 @@ const NARROW = 640;
  * `placeholder`: words shown in grey on the first page while the document has nothing in it.
  * `dropFloats`: true where a picture's file dropped on a page should float where it fell (it
  *   stands in the line there otherwise).
- * `profile`: `text` or `plain` for an editor that offers less (`PROFILES`), or `without`: the names
+ * `profile`: `text`, `plain` or `pages` for an editor that offers less (`PROFILES`), or `without`: the names
  *   of the plugins to keep quiet. What a document holds of theirs is still shown.
  * `hint`: words shown in grey in the empty paragraph the caret stands in — what can be done there.
  *
@@ -59,12 +59,15 @@ const NARROW = 640;
 /**
  * Editors that offer less than the whole: for each, the plugins kept quiet. `text` writes text
  * with titles, lists, quotes and links — a message, a note, what a clause is for; `plain`
- * paragraphs with their looks and nothing else. Either still shows whatever a document holds.
+ * paragraphs with their looks and nothing else; `pages` writes nothing at all and only puts
+ * fields on what is there, moves and fills them — a contract that is the pages of a PDF. Each
+ * still shows whatever a document holds.
  */
 export const PROFILES = {
     full: [],
     text: ['table', 'image', 'field', 'clause', 'rule', 'comment', 'suggest', 'note'],
     plain: ['table', 'image', 'field', 'clause', 'rule', 'comment', 'suggest', 'note', 'heading', 'list', 'quote'],
+    pages: ['table', 'image', 'clause', 'rule', 'comment', 'suggest', 'note', 'heading', 'list', 'quote', 'marks', 'paste', 'editing', 'paragraph'],
 };
 
 export async function mount(host, options = {}) {

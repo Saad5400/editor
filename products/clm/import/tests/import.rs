@@ -1121,6 +1121,7 @@ fn a_contract_that_is_pdf_pages_is_a_block_a_page_with_its_fields_on_them() {
     let units = |points: i32| Some(AttrValue::Int(i64::from(Au::points(points).0)));
     for (block, number) in [(0, 1), (1, 2), (2, 3)] {
         assert_eq!(said(block, 0, image::IMAGE), word(&format!("{}{number}", ed_clm_import::PDF_PAGE)));
+        assert_eq!(said(block, 0, image::LOCKED), Some(AttrValue::Bool(true)), "a page stays where it is");
         assert_eq!((said(block, 0, image::WIDTH), said(block, 0, image::HEIGHT)), (units(595), units(842)));
         assert_eq!((said(block, 0, image::X), said(block, 0, image::Y)), (units(0), units(0)));
     }

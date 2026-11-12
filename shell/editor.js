@@ -1829,9 +1829,11 @@ export class EditorView {
             case 'End':
                 return move(command ? MOTION.docEnd : MOTION.lineEnd);
             case 'Backspace':
-                return request.run('delete-backward');
+                // Where nothing is written — the pages of a contract that is a PDF — the erase keys
+                // still take away the field that is picked.
+                return request.run(this.without.includes('editing') ? 'remove-field' : 'delete-backward');
             case 'Delete':
-                return request.run('delete-forward');
+                return request.run(this.without.includes('editing') ? 'remove-field' : 'delete-forward');
             case 'Tab':
                 // A tab in the text, a level in a list, the next cell in a table: the plugins decide.
                 return event.ctrlKey || event.metaKey || event.altKey ? null : request.run(event.shiftKey ? 'back-tab' : 'tab');
