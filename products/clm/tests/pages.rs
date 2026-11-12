@@ -6197,6 +6197,12 @@ fn a_party_seated_to_sign_fills_its_own_fields_and_nothing_else() {
         assert!(!seat_allows(no_seat, writer, &erase, &doc), "{no_seat:?}");
     }
     assert!(seat_known("party:4") && seat_known("reader"));
+    // Only the owner makes a contract out of another and takes one away.
+    let keeps: Vec<&str> = ["owner", "editor", "suggester", "reader", "party:4", "king", ""]
+        .into_iter()
+        .filter(|name| ed_product_clm::seat_keeps(name))
+        .collect();
+    assert_eq!(keeps, ["owner"]);
     assert!(seat_allows("party:4", buyer, &on("buyer", value("x")), &doc));
     assert!(!seat_allows("party:44", buyer, &on("buyer", value("x")), &doc));
     assert!(seat_allows("editor", buyer, &erase, &doc) && seat_allows("owner", buyer, &erase, &doc));

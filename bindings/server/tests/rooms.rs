@@ -18,7 +18,7 @@ use ed_bind_server::pass::{self, Pass};
 use ed_bind_server::{Door, FIRST_USER, Hub, Refusal, Seat, seed, serve, serve_api};
 use ed_bind_wasm::Session;
 use ed_model::AttrValue;
-use ed_product_clm::{blank, field, plugins, seat_allows, seat_known};
+use ed_product_clm::{blank, field, plugins, seat_allows, seat_keeps, seat_known};
 use ed_testkit::text_blocks;
 
 fn words(bytes: &[u8]) -> Vec<u32> {
@@ -305,7 +305,13 @@ const SECRET: &[u8] = b"a secret of the application, long enough";
 const NOW: u64 = 1_000;
 
 fn guarded(dir: &Path) -> Hub {
-    let door = Door { secret: SECRET.to_vec(), now: || NOW, known: seat_known, allows: seat_allows };
+    let door = Door {
+        secret: SECRET.to_vec(),
+        now: || NOW,
+        known: seat_known,
+        allows: seat_allows,
+        keeps: seat_keeps,
+    };
     hub(dir).with_door(door)
 }
 
@@ -930,4 +936,109 @@ fn the_application_is_handed_a_document_as_a_file_over_http() {
     assert!(none.starts_with("HTTP/1.1 404 ") && none.contains("makes no files"), "{none}");
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&plain_dir);
+}
+
+#[test]
+fn the_application_makes_a_document_out_of_another_and_takes_one_away() {
+    let dir = fresh("keep");
+    let hub = Arc::new(guarded(&dir));
+    // A model of a contract, written by its owner, who then leaves.
+    let mut writer = come_in(&hub, "model", 0, "u1", "owner").unwrap();
+    writer.session.dispatch(&typed("the model's words"));
+    let mut room = [writer];
+    settle(&hub, &mut room);
+    let [writer] = room;
+    hub.leave(&writer.seat);
+    let owner = |doc: &str| pass_for(doc, "backend", "owner");
+    // A contract made out of it holds its words, and is its own document from then on.
+    assert_eq!(hub.copy("model", "deal-9", &owner("deal-9")), Ok(()));
+    let mut signer = come_in(&hub, "deal-9", 0, "u2", "editor").unwrap();
+    assert_eq!(texts(&signer.session), ["the model's words"]);
+    assert!(
+        signer.actor > writer.actor,
+        "numbered after those who wrote the model: {} {}",
+        signer.actor,
+        writer.actor
+    );
+    signer.session.dispatch(&typed("the deal's: "));
+    let mut room = [signer];
+    settle(&hub, &mut room);
+    let [signer] = room;
+    signer.session.view().editor().view().check().unwrap();
+    assert_eq!(texts(&signer.session), ["the deal's: the model's words"]);
+    let model = come_in(&hub, "model", 0, "u1", "owner").unwrap();
+    assert_eq!(texts(&model.session), ["the model's words"]);
+    hub.leave(&model.seat);
+    // Only a seat that keeps documents makes one; never over one that is stored, never out of none.
+    let turned = |made: Result<(), Refusal>| match made {
+        Err(Refusal::Door(reason) | Refusal::Room(reason)) => reason,
+        Ok(()) => panic!("made"),
+    };
+    assert!(
+        turned(hub.copy("model", "deal-10", &pass_for("deal-10", "u2", "editor")))
+            .contains("keeps no documents")
+    );
+    assert!(matches!(hub.copy("model", "deal-10", &[]), Err(Refusal::Door(_))));
+    assert!(
+        matches!(hub.copy("model", "deal-10", &owner("model")), Err(Refusal::Door(_))),
+        "a pass for the other"
+    );
+    assert!(!dir.join("deal-10").exists());
+    assert!(turned(hub.copy("model", "deal-9", &owner("deal-9"))).contains("stored already"));
+    assert!(turned(hub.copy("nothing", "deal-10", &owner("deal-10"))).contains("no such document"));
+    assert!(turned(hub.copy("../model", "deal-10", &owner("deal-10"))).contains("no such document"));
+    assert!(turned(hub.copy("", "deal-10", &owner("deal-10"))).contains("no such document"));
+    assert!(matches!(hub.copy("model", "../x", &owner("../x")), Err(Refusal::Room(_))));
+    assert!(!dir.join("nothing").exists() && !dir.join("deal-10").exists(), "asking makes nothing");
+    // Taken away: not by who keeps no documents, not while anyone is in it; then for good.
+    assert!(matches!(hub.remove("deal-9", &pass_for("deal-9", "u2", "editor")), Err(Refusal::Door(_))));
+    assert!(matches!(hub.remove("deal-9", &[]), Err(Refusal::Door(_))));
+    assert!(
+        matches!(hub.remove("deal-9", &owner("deal-9")), Err(Refusal::Room(reason)) if reason.contains("people"))
+    );
+    hub.leave(&signer.seat);
+    assert_eq!(hub.remove("deal-9", &owner("deal-9")), Ok(true));
+    assert!(!dir.join("deal-9").exists());
+    assert_eq!(hub.remove("deal-9", &owner("deal-9")), Ok(false));
+    assert_eq!(hub.remove("never-was", &owner("never-was")), Ok(false));
+    // Under the name a new document starts empty; the model is as it was.
+    let fresh_one = come_in(&hub, "deal-9", 0, "u3", "owner").unwrap();
+    assert_eq!(texts(&fresh_one.session), [""]);
+    hub.leave(&fresh_one.seat);
+    // Over HTTP.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let served = Arc::clone(&hub);
+    std::thread::spawn(move || serve_api(&listener, &served));
+    let made = http(address, "PUT", "/v1/docs/deal-11", Some(&owner("deal-11")), r#"{"copy_of":"model"}"#);
+    assert_eq!(made, (200, serde_json::json!({ "made": true })));
+    let read =
+        http(address, "POST", "/v1/docs/deal-11/ask", Some(&owner("deal-11")), r#"{"question":"blocks"}"#);
+    assert_eq!(read.1["records"][0]["text"], "the model's words");
+    let status =
+        |method: &str, path: &str, pass: Option<&[u8]>, body: &str| http(address, method, path, pass, body).0;
+    assert_eq!(status("PUT", "/v1/docs/deal-11", Some(&owner("deal-11")), r#"{"copy_of":"model"}"#), 422);
+    assert_eq!(status("PUT", "/v1/docs/deal-12", Some(&owner("deal-12")), "{}"), 422, "a copy of nothing");
+    assert_eq!(status("PUT", "/v1/docs/deal-12", Some(&owner("deal-12")), "not json"), 422);
+    assert_eq!(status("PUT", "/v1/docs/deal-12", None, r#"{"copy_of":"model"}"#), 401);
+    assert_eq!(
+        status(
+            "PUT",
+            "/v1/docs/deal-12",
+            Some(&pass_for("deal-12", "u", "reader")),
+            r#"{"copy_of":"model"}"#
+        ),
+        401
+    );
+    assert_eq!(status("DELETE", "/v1/docs/deal-11", Some(&pass_for("deal-11", "u", "editor")), ""), 401);
+    assert_eq!(
+        http(address, "DELETE", "/v1/docs/deal-11", Some(&owner("deal-11")), ""),
+        (200, serde_json::json!({ "removed": true }))
+    );
+    assert_eq!(
+        http(address, "DELETE", "/v1/docs/deal-11", Some(&owner("deal-11")), ""),
+        (200, serde_json::json!({ "removed": false }))
+    );
+    assert_eq!(status("GET", "/v1/docs/deal-11", Some(&owner("deal-11")), ""), 404);
+    let _ = std::fs::remove_dir_all(&dir);
 }

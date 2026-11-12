@@ -122,6 +122,8 @@ pub struct Door {
     pub known: fn(&str) -> bool,
     /// Whether the holder of a seat may apply an operation.
     pub allows: fn(&str, ActorId, &Op, &Document) -> bool,
+    /// Whether the holder of a seat may make a document out of another, and take a document away.
+    pub keeps: fn(&str) -> bool,
 }
 
 /// What makes a document into a file to print — a PDF — for a server that was given one: it is
@@ -507,6 +509,62 @@ impl Hub {
         let room = self.room(doc).map_err(Refusal::Room)?;
         let room = locked(&room);
         Ok(self.registry.ask(&Name::new(question), room.sequencer.state(), args))
+    }
+
+    /// What the application shows to make or take away the document `doc`: where there is a door, a
+    /// pass for it in a seat that keeps documents.
+    fn keeper(&self, doc: &str, pass: &[u8]) -> Result<(), Refusal> {
+        if !named(doc) {
+            return Err(Refusal::Room("a document's name is letters, digits, - and _".to_owned()));
+        }
+        let admitted = self.admitted(doc, pass).map_err(Refusal::Door)?;
+        match (&self.door, admitted) {
+            (Some(door), Some((_, seat))) if !(door.keeps)(&seat) => {
+                Err(Refusal::Door("a pass for a seat that keeps no documents".to_owned()))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Make the document `doc` as a copy of `from` as that one stands now: a contract from a model
+    /// of one. Refused if anything is stored under the name already, or nothing under the other. The
+    /// copy is its own document from then on; who sat in the other has no seat in it.
+    pub fn copy(&self, from: &str, doc: &str, pass: &[u8]) -> Result<(), Refusal> {
+        self.keeper(doc, pass)?;
+        if !named(from) || !self.dir.join(from).is_dir() {
+            return Err(Refusal::Room("no such document to copy".to_owned()));
+        }
+        if self.dir.join(doc).exists() {
+            return Err(Refusal::Room(format!("{doc} is stored already")));
+        }
+        let source = self.room(from).map_err(Refusal::Room)?;
+        let (state, next_actor) = {
+            let source = locked(&source);
+            (source.sequencer.state().clone(), source.next_actor)
+        };
+        seed(&self.dir, doc, state).map_err(Refusal::Room)?;
+        // The copy holds what the other's actors wrote: its own actors are numbered after them.
+        std::fs::write(self.dir.join(doc).join("actors"), next_actor.to_le_bytes())
+            .map_err(|error| Refusal::Room(error.to_string()))
+    }
+
+    /// Take the document `doc` away for good. Refused while anyone is in its room. `Ok(false)` if
+    /// nothing was stored under the name.
+    pub fn remove(&self, doc: &str, pass: &[u8]) -> Result<bool, Refusal> {
+        self.keeper(doc, pass)?;
+        // Held to the end: nobody opens the room while its document is taken away.
+        let mut rooms = locked(&self.rooms);
+        if let Some(room) = rooms.get(doc) {
+            if !locked(room).peers.is_empty() {
+                return Err(Refusal::Room("people are in the document".to_owned()));
+            }
+            rooms.remove(doc);
+        }
+        let place = self.dir.join(doc);
+        if !place.exists() {
+            return Ok(false);
+        }
+        std::fs::remove_dir_all(&place).map(|()| true).map_err(|error| Refusal::Room(error.to_string()))
     }
 
     /// A document as a file to print, as it stands now, for the application asking from its own side.

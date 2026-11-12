@@ -6,8 +6,10 @@
 //! `{"records": [{...}, ...]}`; `POST /v1/docs/<document>/run` with `{"command": "...", "args": {...}}`
 //! answers `{"changed": true}` or `{"changed": false}`. Arguments are words, whole numbers, yes or no,
 //! or nothing. `GET /v1/docs/<document>/pdf` answers the document as a PDF file, on a server that was
-//! given what makes one. Where the server has a door the pass goes in `Authorization: Bearer <pass>`. What goes
-//! wrong is answered with `{"error": "..."}`: 400 for a request that cannot be read, 401 at the door,
+//! given what makes one. `PUT /v1/docs/<document>` with `{"copy_of": "<another>"}` makes the document
+//! as a copy of another and answers `{"made": true}`; `DELETE /v1/docs/<document>` takes it away and
+//! answers `{"removed": true}`, or `false` if there was none. Where the server has a door the pass
+//! goes in `Authorization: Bearer <pass>`. What goes wrong is answered with `{"error": "..."}`: 400 for a request that cannot be read, 401 at the door,
 //! 404 for a question nobody answers or a path that leads nowhere, 422 for a command that is refused.
 
 use std::io::{Read, Write};
@@ -124,8 +126,31 @@ fn answer(hub: &Hub, asked: &Asked) -> (u16, Answer) {
             Err(Refusal::Room(reason)) => (422, Answer::Said(json!({ "error": reason }))),
         };
     }
-    let (status, said) = said(hub, asked, &parts);
+    let (status, said) = match (parts.as_slice(), asked.method.as_str()) {
+        (["", "v1", "docs", doc], "PUT") => {
+            kept(hub.copy(&copied(&asked.body), doc, &asked.pass).map(|()| json!({ "made": true })))
+        }
+        (["", "v1", "docs", doc], "DELETE") => {
+            kept(hub.remove(doc, &asked.pass).map(|removed| json!({ "removed": removed })))
+        }
+        _ => said(hub, asked, &parts),
+    };
     (status, Answer::Said(said))
+}
+
+/// The document a request to make one says to copy; nothing if it says none.
+fn copied(body: &[u8]) -> String {
+    let said = serde_json::from_slice::<Value>(body).ok();
+    said.as_ref().and_then(|said| said.get("copy_of")).and_then(Value::as_str).unwrap_or("").to_owned()
+}
+
+/// The answer to making or taking away a document.
+fn kept(done: Result<Value, Refusal>) -> (u16, Value) {
+    match done {
+        Ok(said) => (200, said),
+        Err(Refusal::Door(reason)) => (401, json!({ "error": reason })),
+        Err(Refusal::Room(reason)) => (422, json!({ "error": reason })),
+    }
 }
 
 /// The answer to a question or a command.

@@ -78,6 +78,12 @@ pub fn seat_allows(name: &str, actor: ActorId, op: &Op, state: &Document) -> boo
     Seat::named(name).is_some_and(|seat| seat.allows(actor, op, state))
 }
 
+/// Whether the holder of the seat of this name may make a contract out of another and take one away:
+/// the owner alone.
+pub fn seat_keeps(name: &str) -> bool {
+    Seat::named(name) == Some(Seat::Writer(Role::Owner))
+}
+
 /// What the holder of the seat of this name may do, for their own editor to refuse the rest at once.
 /// No name is the seat of a server without a door, where everyone does everything; a name that is no
 /// seat's allows nothing.

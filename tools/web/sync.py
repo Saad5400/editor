@@ -98,9 +98,10 @@ def main():
     fonts = os.path.join(ROOT, 'fixtures', 'fonts')
     start = lambda: subprocess.Popen([SERVER, f'127.0.0.1:{port}', store, secret_file, f'127.0.0.1:{api_port}', fonts], stdout=subprocess.PIPE, text=True)
 
-    def application(doc, what, body, who='backend', seat='owner', signed=True):
+    def application(doc, what, body, who='backend', seat='owner', signed=True, method='POST'):
         """What the application's own side is answered: the status and the body."""
-        request = urllib.request.Request(f'http://127.0.0.1:{api_port}/v1/docs/{doc}/{what}', data=json.dumps(body).encode(), method='POST')
+        path = f'/v1/docs/{doc}/{what}' if what else f'/v1/docs/{doc}'
+        request = urllib.request.Request(f'http://127.0.0.1:{api_port}{path}', data=json.dumps(body).encode(), method=method)
         if signed:
             request.add_header('Authorization', f'Bearer {pass_for(doc, who, seat)}')
         try:
@@ -279,6 +280,21 @@ def main():
             count = int(info.split('Pages:')[1].split()[0])
             last_page = subprocess.run(['pdftotext', '-f', str(count), '-l', str(count), long_file, '-'], capture_output=True, text=True).stdout
             check('a long document is a file of all its pages', count >= 3 and 'Paragraph 29.' in last_page, (count, last_page[-200:]))
+            # A document made out of another by the application: opened, it holds the other's words;
+            # written in, it leaves the other as it was; then it is taken away.
+            made = application('copy-of-shared', '', {'copy_of': 'shared'}, method='PUT')
+            copy = open_page(address_of('copy-of-shared', 'ann', 'owner'))
+            copy.wait_for_function('window.editor.state.pages > 0')
+            same = whole(copy) == whole(ann)
+            copy.keyboard.type('Only in the copy. ')
+            copy.wait_for_timeout(400)
+            check('the application makes a document out of another', made == (200, {'made': True}) and same and 'Only in the copy.' in whole(copy) and 'Only in the copy.' not in whole(ann), (made, same, whole(copy)[:80]))
+            in_use = application('copy-of-shared', '', {}, method='DELETE')
+            copy.close()
+            ann.wait_for_timeout(300)
+            gone = application('copy-of-shared', '', {}, method='DELETE')
+            by_reader = application('shared', '', {}, seat='reader', method='DELETE')
+            check('and takes one away, once nobody is in it', in_use[0] == 422 and gone == (200, {'removed': True}) and by_reader[0] == 401 and not os.path.exists(os.path.join(store, 'copy-of-shared')), (in_use, gone, by_reader))
             # A page whose connection is cut goes on writing, comes back by itself, and nothing is lost.
             ben.evaluate('window.link.socket.close()')
             ben.wait_for_function("window.linkState === 'away'")

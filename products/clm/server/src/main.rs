@@ -42,7 +42,13 @@ fn door(asked: &str) -> Result<Option<Door>, String> {
     if secret.len() < SHORTEST_SECRET {
         return Err(format!("the secret in {asked} is shorter than {SHORTEST_SECRET} bytes"));
     }
-    Ok(Some(Door { secret, now, known: ed_product_clm::seat_known, allows: ed_product_clm::seat_allows }))
+    Ok(Some(Door {
+        secret,
+        now,
+        known: ed_product_clm::seat_known,
+        allows: ed_product_clm::seat_allows,
+        keeps: ed_product_clm::seat_keeps,
+    }))
 }
 
 fn main() -> ExitCode {
