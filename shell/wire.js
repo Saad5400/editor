@@ -165,6 +165,15 @@ export class Request {
         return this.word(13);
     }
 
+    /** Pick from one end to another: the bytes `engine.selection()` gave earlier. */
+    select(ends) {
+        this.word(17);
+        for (const word of new Uint32Array(ends.buffer, ends.byteOffset, ends.byteLength >> 2)) {
+            this.word(word);
+        }
+        return this;
+    }
+
     /** Pick one of the places the last search found, counted from none. */
     found(index) {
         return this.word(16).word(index);

@@ -561,6 +561,20 @@ impl Session {
         self.view.set_marked(LAID_OVER, over.collect());
     }
 
+    /// The records that pick by something other than a place of a page: one end to another as
+    /// `selection` told them earlier (17), or one of the places the last search found, counted
+    /// from none (16).
+    fn picks(&mut self, code: u32, input: &mut In<'_>) -> Option<Done> {
+        self.elsewhere = true;
+        let moved = if code == 17 {
+            let (anchor, head) = (Self::end(input)?, Self::end(input)?);
+            self.view.select_ends(anchor, head)
+        } else {
+            self.view.pick_found(usize::try_from(input.word()?).ok()?)
+        };
+        Some(if moved { Done::Selected } else { Done::Nothing })
+    }
+
     /// One record. `None` if it cannot be read.
     fn one(&mut self, input: &mut In<'_>) -> Option<Done> {
         let moved = |moved: bool| if moved { Done::Selected } else { Done::Nothing };
@@ -621,12 +635,7 @@ impl Session {
             }
             // Turn what is picked round: its other end is the one that moves now.
             13 => moved(self.view.turn()),
-            // Pick one of the places the last search found, counted from none.
-            16 => {
-                let index = usize::try_from(input.word()?).ok()?;
-                self.elsewhere = true;
-                moved(self.view.pick_found(index))
-            }
+            code @ (16 | 17) => self.picks(code, input)?,
             15 => {
                 // Lay the document out to be read on a small screen — one column on the sheet
                 // given, without what belongs to print — or, with a flag of no, as it is printed.
@@ -803,26 +812,32 @@ impl Session {
     /// solid, a byte each), under a number of the caller's choosing; with nothing for a selection, show
     /// them no longer. `false` for a selection that cannot be read, which shows nothing.
     pub fn show_other(&mut self, who: u64, selection: &[u8], color: u32) -> bool {
-        fn end(input: &mut In<'_>) -> Option<Anchor> {
-            let kind = input.word()?;
-            let id = ElemId::new(ActorId::new(input.long()?), input.long()?).ok()?;
-            Some(match kind {
-                0 => Anchor::Start(id),
-                1 => Anchor::Elem(id, Side::Before),
-                2 => Anchor::Elem(id, Side::After),
-                _ => return None,
-            })
-        }
         if selection.is_empty() {
             self.view.set_other(who, None);
             return true;
         }
         let mut input = In(selection);
-        let ends = end(&mut input).zip(end(&mut input)).filter(|_| input.is_empty());
+        let ends = Self::end(&mut input).zip(Self::end(&mut input)).filter(|_| input.is_empty());
         let other =
             ends.map(|(anchor, head)| Other { selection: Selection { anchor, head }, color: Color(color) });
         self.view.set_other(who, other);
         other.is_some()
+    }
+
+    /// Where a caret would stand at a place of a page (`x` and `y` in 1/64 point), without putting
+    /// it there: five words — whether the place lies in the picked text, then the page and the
+    /// caret's `x`, `y` and height. Empty where there is no text to stand in.
+    pub fn aim(&mut self, page: u32, x: i32, y: i32) -> Vec<u8> {
+        let mut out = Out::default();
+        let found = usize::try_from(page).ok().and_then(|page| self.view.aim(page, Au(x), Au(y)));
+        if let Some((page, caret, inside)) = found {
+            out.word(u32::from(inside));
+            out.count(page);
+            out.au(caret.x);
+            out.au(caret.y);
+            out.au(caret.height);
+        }
+        out.0
     }
 
     /// Look for words in all the text that is shown and lay a colour over every place they stand
@@ -928,6 +943,18 @@ impl Session {
             out.0.extend_from_slice(&steps.0);
         }
         out.0
+    }
+
+    /// One end of what is picked, as `Session::selection` writes it.
+    fn end(input: &mut In<'_>) -> Option<Anchor> {
+        let kind = input.word()?;
+        let id = ElemId::new(ActorId::new(input.long()?), input.long()?).ok()?;
+        Some(match kind {
+            0 => Anchor::Start(id),
+            1 => Anchor::Elem(id, Side::Before),
+            2 => Anchor::Elem(id, Side::After),
+            _ => return None,
+        })
     }
 
     /// What a toolbar shows: a word of flags (1 there is something to undo, 2 something to redo), the
@@ -1317,6 +1344,10 @@ macro_rules! export {
 
             pub fn find(&mut self, request: &[u8]) -> u32 {
                 self.0.find(request)
+            }
+
+            pub fn aim(&mut self, page: u32, x: i32, y: i32) -> Vec<u8> {
+                self.0.aim(page, x, y)
             }
 
             pub fn picked_text(&self) -> String {

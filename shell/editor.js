@@ -46,6 +46,7 @@ const STYLE = `
 .ed-plus { position: absolute; width: 16px; height: 18px; margin-top: 1px; padding: 0; border: 0; border-radius: 3px; background: none;
   color: #6b7280; font: 16px/18px system-ui, sans-serif; cursor: pointer; opacity: 0.55; z-index: 2; }
 .ed-plus:hover { opacity: 1; background-color: rgb(0 0 0 / 0.06); }
+.ed-drop-caret { position: absolute; width: 2px; margin-left: -1px; background: #1c7ed6; pointer-events: none; z-index: 3; }
 .ed-drop { position: absolute; height: 2px; background: #1c7ed6; pointer-events: none; z-index: 2; }
 .ed-menu { position: absolute; z-index: 4; display: flex; gap: 2px; padding: 3px; border-radius: 8px; background: #212529;
   box-shadow: 0 2px 8px rgb(0 0 0 / 0.3); touch-action: none; white-space: nowrap; }
@@ -156,6 +157,9 @@ export class EditorView {
         this.pictured = null;
         // The looks taken from text to give to the text picked next.
         this.brush = null;
+        // Picked text the mouse took hold of, and the line that shows where it would go.
+        this.lifted = null;
+        this.dropLine = null;
         this.cells = null;
         this.holding = null;
         // The two handles at the ends of what a finger picked, and the one a finger holds.
@@ -253,6 +257,13 @@ export class EditorView {
         });
         this.resizes.observe(host);
         this.pages.addEventListener('pointerdown', (event) => this.pointerDown(event));
+        // A press beside the pages — on the room around them — leaves the keyboard with the text.
+        host.addEventListener('pointerdown', (event) => {
+            if (event.target === host || event.target === this.pages) {
+                event.preventDefault();
+                this.focus();
+            }
+        });
         this.pages.addEventListener('pointermove', (event) => this.pointerMove(event));
         for (const over of ['pointerup', 'pointercancel', 'pointerleave']) {
             this.pages.addEventListener(over, () => clearTimeout(this.holding));
@@ -260,6 +271,8 @@ export class EditorView {
         // A touch the browser takes over to scroll is no tap.
         this.pages.addEventListener('pointercancel', () => {
             this.tap = null;
+            this.lifted = null;
+            this.showDrop(null);
         });
         this.pages.addEventListener('pointermove', (event) => {
             if (event.pointerType === 'touch' && Math.hypot(event.movementX, event.movementY) > 2) {
@@ -276,6 +289,18 @@ export class EditorView {
             }
             if (this.grab) {
                 this.drop(event);
+            }
+            if (this.lifted) {
+                const { moved, page, x, y } = this.lifted;
+                this.lifted = null;
+                this.showDrop(null);
+                this.pages.style.cursor = '';
+                if (moved) {
+                    const to = this.place(event);
+                    this.movePicked(to.page, to.x, to.y, MAC ? event.altKey : event.ctrlKey);
+                } else {
+                    this.click(page, x, y, false);
+                }
             }
             // The looks taken from other text go to the text the mouse just picked, once.
             if (this.brush && this.picked()) {
@@ -469,6 +494,8 @@ export class EditorView {
 
     /** Run a command of a plugin by its name. */
     run(name, args = {}) {
+        // What is typed after a command is a step of its own to take back.
+        this.breakNext = true;
         return this.send(new Request().run(name, args), true).results[0];
     }
 
@@ -1367,7 +1394,8 @@ export class EditorView {
             event.timeStamp - last.time < 500 &&
             Math.abs(event.clientX - last.x) < 5 &&
             Math.abs(event.clientY - last.y) < 5;
-        const count = again ? (last.count % 3) + 1 : 1;
+        // A fourth click and those after it are a third: the block stays picked.
+        const count = again ? Math.min(last.count + 1, 3) : 1;
         this.lastClick = { time: event.timeStamp, x: event.clientX, y: event.clientY, count };
         return count;
     }
@@ -1445,6 +1473,13 @@ export class EditorView {
                 this.tap = null;
                 this.send(new Request().pick(page, x, y, PICK.word));
             }, HOLD);
+            return;
+        }
+        // A press on picked text takes hold of it: drawn elsewhere it goes there (with the command
+        // key, a copy of it); let go where it was pressed, the caret goes there as after any click.
+        if (!event.shiftKey && this.editable && !this.without.includes('editing') && this.aim(page, x, y)?.inside) {
+            this.lifted = { from: [event.clientX, event.clientY], moved: false, page, x, y };
+            this.pages.setPointerCapture(event.pointerId);
             return;
         }
         this.dragging = true;
@@ -1644,6 +1679,19 @@ export class EditorView {
     }
 
     pointerMove(event) {
+        if (this.lifted) {
+            const [dx, dy] = [event.clientX - this.lifted.from[0], event.clientY - this.lifted.from[1]];
+            this.lifted.moved ||= Math.hypot(dx, dy) > 4;
+            if (this.lifted.moved) {
+                this.lastClick = null;
+                // A line where the text would go, and a pointer that says whether it moves or is copied.
+                const { page, x, y } = this.place(event);
+                const to = this.aim(page, x, y);
+                this.pages.style.cursor = !to || to.inside ? 'no-drop' : (MAC ? event.altKey : event.ctrlKey) ? 'copy' : 'move';
+                this.showDrop(to && !to.inside ? to : null);
+            }
+            return;
+        }
         if (this.grab) {
             const [dx, dy] = [event.clientX - this.grab.from[0], event.clientY - this.grab.from[1]];
             this.grab.moved ||= Math.hypot(dx, dy) > 3;
@@ -1656,17 +1704,54 @@ export class EditorView {
             // Over the edge of a column the pointer says the edge can be moved.
             const { page, x, y } = this.place(event);
             const edge = this.edgeAt(page, x, y);
-            this.pages.style.cursor = edge ? (edge.row ? 'row-resize' : 'col-resize') : '';
-            // Beside the block under a mouse stands a grip to take it by and move it.
+            if (!this.brush) {
+                this.pages.style.cursor = edge ? (edge.row ? 'row-resize' : 'col-resize') : '';
+            }
+            // Beside the block under a mouse stands a grip to take it by and move it — not while
+            // the mouse is on a table's edge, which the grip would lie over.
             if (event.pointerType === 'mouse' && !this.carried) {
-                this.showGrip(this.blockAt(page, x, y));
+                this.showGrip(edge ? null : this.blockAt(page, x, y));
             }
         }
         if (!this.dragging) {
             return;
         }
+        this.lastClick = null;
+        this.pointer = { clientX: event.clientX, clientY: event.clientY };
         const { page, x, y } = this.place(event);
         this.send(new Request().click(page, x, y, true));
+        this.drift();
+    }
+
+    /**
+     * While text is being picked with the mouse held near the window's upper or lower edge — or
+     * past it — the pages scroll under it and what is picked follows, faster the further out.
+     */
+    drift() {
+        if (this.drifting) {
+            return;
+        }
+        const step = () => {
+            this.drifting = 0;
+            if (!this.dragging || !this.pointer) {
+                return;
+            }
+            const box = this.host.getBoundingClientRect();
+            const [top, bottom] = [Math.max(box.top, 0), Math.min(box.bottom, this.host.ownerDocument.defaultView.innerHeight)];
+            const near = 28;
+            const past = this.pointer.clientY > bottom - near ? this.pointer.clientY - (bottom - near) : this.pointer.clientY < top + near ? this.pointer.clientY - (top + near) : 0;
+            if (past === 0) {
+                return;
+            }
+            const before = this.host.scrollTop;
+            this.host.scrollTop = before + Math.sign(past) * Math.min(40, 6 + Math.abs(past) / 3);
+            if (this.host.scrollTop !== before) {
+                const { page, x, y } = this.place(this.pointer);
+                this.send(new Request().click(page, x, y, true));
+            }
+            this.drifting = requestAnimationFrame(step);
+        };
+        this.drifting = requestAnimationFrame(step);
     }
 
     /**
@@ -1804,9 +1889,11 @@ export class EditorView {
             this.dropLooks();
             return;
         }
-        // A key is about the text again, not about the picture last pressed on.
+        // A key is about the text again, not about the picture last pressed on; and a click after
+        // it is a first click.
         if (!['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) {
             this.pictured = null;
+            this.lastClick = null;
         }
         // The command key with Enter: what follows the caret starts a page of its own, as in Word —
         // one step to take back.
@@ -1849,13 +1936,84 @@ export class EditorView {
      */
     async editLink() {
         const now = this.look().props.link ?? '';
-        const address = await this.askLink(now);
-        if (address === null || address === undefined || address === now) {
+        const said = await this.askLink(now);
+        if (said === null || said === undefined || said === now) {
             return false;
+        }
+        // An address written as people write them — `www.example.com`, `name@example.com` — is
+        // given the start it lacks.
+        const bare = said.trim();
+        const address = bare === '' || /^(https?:\/\/|mailto:)/i.test(bare) ? bare : /^[^\s@/]+@[^\s@/]+\.[^\s@/]+$/.test(bare) ? `mailto:${bare}` : `https://${bare}`;
+        // With nothing picked and no link at the caret, the address itself is written, leading there.
+        if (address && !now && !this.picked()) {
+            let written = false;
+            this.together(() => {
+                written = this.run('set-link', { value: address })?.refused === undefined && this.run('insert-text', { text: bare })?.changed === true;
+                this.run('set-link', {});
+            });
+            this.focus();
+            return written;
         }
         const [done] = this.send(this.request().run('set-link', address === '' ? {} : { value: address }), true).results;
         this.focus();
         return !done.refused;
+    }
+
+    /**
+     * Where a caret would stand at a place of a page, without putting it there: `{ inside, page,
+     * x, y, height }` — `inside` says the place lies in the picked text. Null where no text is.
+     */
+    aim(page, x, y) {
+        const told = this.engine.aim(page, Math.round(x), Math.round(y));
+        if (!told.length) {
+            return null;
+        }
+        const [inside, at, across, down, height] = new Int32Array(told.buffer, told.byteOffset, 5);
+        return { inside: inside !== 0, page: at, x: across, y: down, height };
+    }
+
+    /** The line that shows where text carried by the mouse would go; nothing takes it away. */
+    showDrop(at) {
+        if (!at) {
+            this.dropLine?.remove();
+            this.dropLine = null;
+            return;
+        }
+        if (!this.dropLine) {
+            this.dropLine = this.host.ownerDocument.createElement('div');
+            this.dropLine.className = 'ed-drop-caret';
+            this.pages.append(this.dropLine);
+        }
+        const spot = this.spot(at);
+        Object.assign(this.dropLine.style, { left: `${spot.left}px`, top: `${spot.top}px`, height: `${(at.height * this.scale) / AU}px` });
+    }
+
+    /**
+     * Take the picked text to a place of a page — with its looks, its fields and its pictures —
+     * or, with `copy`, put a copy of it there: what drawing picked text with the mouse does. One
+     * step to take back. False where the place lies in the picked text itself, or nothing is picked.
+     */
+    movePicked(page, x, y, copy = false) {
+        const to = this.aim(page, x, y);
+        if (!this.picked() || !to || to.inside) {
+            return false;
+        }
+        const [html, words, source] = [this.engine.picked_html(), this.engine.picked_text(), this.engine.selection()];
+        let done = false;
+        this.together(() => {
+            this.send(new Request().click(page, x, y, false));
+            done = (html && this.bring(html)) || Boolean(this.insert(words)?.docChanged);
+            if (!done || copy) {
+                return;
+            }
+            // What was picked is still held by its ends, wherever the new text pushed it.
+            const after = this.engine.selection();
+            if (this.send(new Request().select(source)).results[0]?.selected) {
+                this.run('delete-backward');
+            }
+            this.send(new Request().select(after), true);
+        });
+        return done;
     }
 
     /**
@@ -2045,6 +2203,15 @@ export class EditorView {
                 }
             });
             box.addEventListener('pointerdown', (event) => event.stopPropagation());
+            const away = (event) => {
+                if (!box.contains(event.target)) {
+                    doc.removeEventListener('pointerdown', away, true);
+                    if (this.asking === box) {
+                        done(null);
+                    }
+                }
+            };
+            doc.addEventListener('pointerdown', away, true);
             field.focus();
             field.select();
         });
@@ -2063,7 +2230,9 @@ export class EditorView {
         const box = doc.createElement('form');
         box.className = 'ed-ask';
         const field = doc.createElement('input');
-        field.type = 'url';
+        // Not a field of addresses the browser checks: `www.example.com` is taken as it is written.
+        field.type = 'text';
+        field.inputMode = 'url';
         field.value = now;
         field.placeholder = this.words.link;
         field.setAttribute('aria-label', this.words.link);
@@ -2104,8 +2273,18 @@ export class EditorView {
                     done(null);
                 }
             });
-            // A press in the box is the box's: it puts no caret on the page under it.
+            // A press in the box is the box's: it puts no caret on the page under it; a press
+            // anywhere else is never mind.
             box.addEventListener('pointerdown', (event) => event.stopPropagation());
+            const away = (event) => {
+                if (!box.contains(event.target)) {
+                    doc.removeEventListener('pointerdown', away, true);
+                    if (this.asking === box) {
+                        done(null);
+                    }
+                }
+            };
+            doc.addEventListener('pointerdown', away, true);
             field.focus();
             field.select();
         });
@@ -2114,13 +2293,30 @@ export class EditorView {
     /** A new request, saying first that the user paused if the last key was a while ago. */
     request() {
         const now = performance.now();
-        const paused = now - (this.lastKey ?? 0) > 1000;
+        const paused = this.breakNext || now - (this.lastKey ?? 0) > 1000;
         this.lastKey = now;
+        this.breakNext = false;
         return paused ? new Request().pause() : new Request();
     }
 
-    /** The request a key stands for, if it is one of the editor's. */
+    /**
+     * The request a key stands for, if it is one of the editor's. A key that is none — a letter,
+     * which arrives as text — leaves the time of the last key alone: the pause before it is seen
+     * by the text it types. A key that changes looks or what a block is ends the step of typing
+     * before it: what is typed next is taken back on its own.
+     */
     key(event) {
+        const [was, broke] = [this.lastKey, this.breakNext];
+        const made = this.keyed(event);
+        if (!made) {
+            [this.lastKey, this.breakNext] = [was, broke];
+        } else if ((event.ctrlKey || event.metaKey) && !['z', 'y'].includes(event.key.toLowerCase())) {
+            this.breakNext = true;
+        }
+        return made;
+    }
+
+    keyed(event) {
         const request = this.request();
         const extend = event.shiftKey;
         const word = MAC ? event.altKey : event.ctrlKey;
@@ -2254,6 +2450,12 @@ export class EditorView {
     /** Put plain text at the caret; each line end starts a new block. */
     insert(text) {
         const request = this.request();
+        // A word is a step of its own to take back: the space after a word starts a new one.
+        const spaces = /^\s+$/u.test(text);
+        if (spaces && this.typedLast === false && request.empty) {
+            request.pause();
+        }
+        this.typedLast = spaces;
         const before = request.words.length;
         text.split(/\r\n|\r|\n/).forEach((line, index) => {
             if (index > 0) {

@@ -48,6 +48,59 @@ fn letters(text: &str, exact_case: bool) -> Vec<(char, u64, u64)> {
     found
 }
 
+/// A sign that is part of a word: a letter, a digit, or a sign written on one.
+fn of_word(c: char) -> bool {
+    c.is_alphanumeric() || passed_over(c) || matches!(c, '\u{0300}'..='\u{036F}' | '_')
+}
+
+/// The word a place in a text stands in or right after, from its start to its end in UTF-16
+/// units, in the order the text is written in. A place among spaces is that run of spaces; a
+/// sign that is neither is itself alone. An empty text has none: nought to nought.
+pub(crate) fn word_at(text: &str, offset: u64) -> (u64, u64) {
+    let mut signs: Vec<(char, u64, u64)> = Vec::new();
+    let mut at = 0_u64;
+    for c in text.chars() {
+        let end = at.saturating_add(u64::try_from(c.len_utf16()).unwrap_or(1));
+        signs.push((c, at, end));
+        at = end;
+    }
+    // The sign the place stands before; at the end of a word, or of the text, the one before it.
+    let after = signs.iter().position(|(_, start, end)| *start <= offset && offset < *end);
+    let before = signs.iter().rposition(|(_, _, end)| *end <= offset);
+    let word =
+        |index: Option<usize>| index.and_then(|index| signs.get(index)).is_some_and(|(c, _, _)| of_word(*c));
+    let Some(index) = (if word(after) || !word(before) { after.or(before) } else { before }) else {
+        return (0, 0);
+    };
+    let kind = |c: char| {
+        if of_word(c) {
+            0
+        } else if c.is_whitespace() {
+            1
+        } else {
+            2
+        }
+    };
+    let Some((clicked, start, end)) = signs.get(index).copied() else {
+        return (0, 0);
+    };
+    if kind(clicked) == 2 {
+        return (start, end);
+    }
+    let same = |(c, _, _): &(char, u64, u64)| kind(*c) == kind(clicked);
+    let first = signs
+        .get(..index)
+        .map_or(index, |left| left.iter().rposition(|sign| !same(sign)).map_or(0, |at| at.saturating_add(1)));
+    let last = signs.get(index..).map_or(index, |right| {
+        right
+            .iter()
+            .position(|sign| !same(sign))
+            .map_or(signs.len(), |at| index.saturating_add(at))
+            .saturating_sub(1)
+    });
+    (signs.get(first).map_or(start, |sign| sign.1), signs.get(last).map_or(end, |sign| sign.2))
+}
+
 /// Where the words stand in a text, first to last, none over another: each from where it starts
 /// to where it ends, in UTF-16 units.
 pub fn find_in(text: &str, wanted: &Wanted<'_>) -> Vec<(u64, u64)> {
@@ -113,6 +166,26 @@ mod tests {
         // A lengthened join is no letter, and an alef under a hamza is an alef.
         assert_eq!(all("الـــعقد", "العقد"), [(0, 8)]);
         assert_eq!(all("أحكام الإيجار", "احكام الايجار"), [(0, 13)]);
+    }
+
+    #[test]
+    fn the_word_at_a_place_is_found_in_the_order_the_text_is_written_in() {
+        use super::word_at;
+        let text = "one two, three";
+        assert_eq!(word_at(text, 0), (0, 3));
+        assert_eq!(word_at(text, 2), (0, 3));
+        assert_eq!(word_at(text, 3), (0, 3), "at a word's end, that word");
+        assert_eq!(word_at(text, 5), (4, 7));
+        assert_eq!(word_at(text, 7), (4, 7), "before a comma that follows a word, the word");
+        assert_eq!(word_at(text, 8), (8, 9), "among spaces, the spaces");
+        assert_eq!(word_at(text, 14), (9, 14), "at the text's end, the last word");
+        assert_eq!(word_at(", x", 0), (0, 1), "a sign that is neither is itself alone");
+        assert_eq!(word_at("", 0), (0, 0));
+        // Arabic, with its short vowels: one word, whichever way its line runs.
+        let arabic = "هذا العَقْدُ قصير";
+        assert_eq!(word_at(arabic, 6), (4, 12));
+        assert_eq!(word_at(arabic, 1), (0, 3));
+        assert_eq!(word_at(arabic, 14), (13, 17));
     }
 
     #[test]

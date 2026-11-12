@@ -199,6 +199,16 @@ class Reader {
                     this.open.runs.pop();
                 }
             }
+            // A space that must not be folded away is written as one that does not break: at a
+            // block's edge, after another space. Here it is a space again — and a block that
+            // holds nothing else, as Word writes an empty paragraph, holds nothing.
+            const words = this.open.runs.filter((run) => !run.picture && !run.object);
+            if (words.length === this.open.runs.length && words.every((run) => /^[\u00a0 ]*$/.test(run.text))) {
+                this.open.runs.length = 0;
+            }
+            for (const run of words) {
+                run.text = run.text.replaceAll('\u00a0', ' ');
+            }
             this.blocks.push(this.open);
             this.open = null;
         }
@@ -222,7 +232,8 @@ class Reader {
             }
             if (child.nodeType === 3) {
                 // Room between words is one space; room where a block starts is none.
-                let text = typable(pre ? child.data : child.data.replace(/\s+/g, ' '));
+                // Room that folds is the room HTML folds: a space that does not break stays.
+                let text = typable(pre ? child.data : child.data.replace(/[ \t\n\r\f]+/g, ' '));
                 const at = this.open?.runs[this.open.runs.length - 1];
                 if (!pre && (!at || (!at.picture && !at.object && (at.text.endsWith(' ') || at.text.endsWith('\n'))))) {
                     text = text.replace(/^ /, '');

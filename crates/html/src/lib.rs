@@ -22,6 +22,22 @@ fn safe(text: &str) -> String {
     out
 }
 
+/// Text whose spaces HTML would fold away — the first of a block and its last, one after
+/// another — written as spaces that do not break, so that they are there when it is read again.
+/// `ends`: whether the text starts its block, and whether it ends it.
+fn kept(text: &str, (starts, ends): (bool, bool)) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut signs = text.chars().peekable();
+    let mut before: Option<char> = None;
+    while let Some(c) = signs.next() {
+        let edge = (starts && before.is_none()) || (ends && signs.peek().is_none());
+        let folded = c == ' ' && (edge || matches!(before, Some(' ' | '\u{a0}' | '\n')));
+        out.push(if folded { '\u{a0}' } else { c });
+        before = Some(c);
+    }
+    out
+}
+
 /// A colour as a stylesheet writes it: red, green and blue, without how solid it is.
 fn hex(color: Color) -> String {
     format!("#{:06x}", color.0 >> 8)
@@ -45,7 +61,7 @@ fn points(size: Au) -> String {
 }
 
 /// One stretch of a block's text, in what differs from the look the block's text starts from.
-fn stretch(out: &mut String, stretch: &Stretch, start: &TextStyle) {
+fn stretch(out: &mut String, stretch: &Stretch, start: &TextStyle, ends: (bool, bool)) {
     let look = &stretch.look;
     if let Some(object) = &look.object {
         // Each character of the stretch stands for one object.
@@ -127,7 +143,7 @@ fn stretch(out: &mut String, stretch: &Stretch, start: &TextStyle) {
         }
     }
     // A line that ends inside a block is a break there.
-    out.push_str(&safe(&stretch.text).replace('\n', "<br>"));
+    out.push_str(&kept(&safe(&stretch.text), ends).replace('\n', "<br>"));
     for (tag, on) in tags.iter().rev() {
         if *on {
             let _ = write!(out, "</{tag}>");
@@ -184,8 +200,9 @@ fn words(out: &mut String, passage: &Passage) {
     if passage.text.is_empty() {
         out.push_str("<br>");
     }
-    for part in &passage.text {
-        stretch(out, part, &passage.look);
+    let last = passage.text.len().saturating_sub(1);
+    for (at, part) in passage.text.iter().enumerate() {
+        stretch(out, part, &passage.look, (at == 0, at == last));
     }
 }
 

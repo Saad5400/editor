@@ -260,6 +260,7 @@ impl Editor {
         self.carried.clear();
         self.step = None;
         self.changed(&before, Some(&txn.ops), Origin::Undo);
+        self.go_to_change(&txn.ops);
         Some(txn)
     }
 
@@ -269,7 +270,44 @@ impl Editor {
         self.carried.clear();
         self.step = None;
         self.changed(&before, Some(&txn.ops), Origin::Redo);
+        self.go_to_change(&txn.ops);
         Some(txn)
+    }
+
+    /// After a step was taken back or made again the caret stands where the text changed, so
+    /// that the user sees what the step did: after what came back, or where what went stood.
+    fn go_to_change(&mut self, ops: &[Op]) {
+        let elem = |actor, counter| ed_base::ElemId::new(actor, counter).ok();
+        let first = |elems: &ed_base::IdRangeSet| {
+            elems.iter().next().and_then(|range| elem(range.actor, range.start))
+        };
+        let last = |elems: &ed_base::IdRangeSet| {
+            elems.iter().last().and_then(|range| elem(range.actor, range.end.saturating_sub(1)))
+        };
+        let doc = self.view();
+        let shown = |anchor: &Anchor| {
+            doc.anchor_offset(anchor)
+                .is_some_and(|at| doc.node(at.container).is_some_and(|node| node.is_live()))
+        };
+        let place = ops.iter().rev().find_map(|op| {
+            let anchor = match op {
+                Op::InsertText { id0, text, .. } => {
+                    let more = u64::try_from(text.encode_utf16().count()).unwrap_or(1).saturating_sub(1);
+                    elem(id0.actor(), id0.counter().saturating_add(more))
+                        .map(|id| Anchor::Elem(id, Side::After))
+                }
+                Op::Restore { elems, .. } => last(elems).map(|id| Anchor::Elem(id, Side::After)),
+                Op::Delete { elems, .. } => first(elems).map(|id| Anchor::Elem(id, Side::Before)),
+                Op::Split { at, .. } => Some(*at),
+                Op::SetProps { spans, .. } => spans.last().map(|(_, to)| *to),
+                Op::SetPropsOn { elems, .. } => last(elems).map(|id| Anchor::Elem(id, Side::After)),
+                _ => None,
+            };
+            anchor.filter(shown)
+        });
+        if let Some(at) = place {
+            self.selection = Some(Selection::caret(at));
+        }
     }
 
     /// Take commits from the server.

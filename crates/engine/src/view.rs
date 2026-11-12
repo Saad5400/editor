@@ -284,22 +284,8 @@ impl View {
         let len = doc.text_len(at.node).unwrap_or(0);
         let (mut from, mut to) = (0, len);
         if what == Pick::Word {
-            // The start of the next word, then back from it to the start of the word clicked.
-            let within = |found: Option<Hit>, edge: u64| {
-                found.filter(|found| found.node == at.node).map_or(edge, |found| found.offset)
-            };
-            to = within(self.in_text(at, Step::WordRight), len);
-            let end = Hit { node: at.node, offset: to, affinity: Affinity::Before };
-            from = within(self.in_text(end, Step::WordLeft), 0);
-            let mut unit = 0_u64;
-            let mut last_solid = from;
-            for c in text.chars() {
-                unit = unit.saturating_add(c.len_utf16() as u64);
-                if unit > from && unit <= to && !c.is_whitespace() {
-                    last_solid = unit;
-                }
-            }
-            to = last_solid;
+            // The word in the order the text is written in, whichever way its line runs.
+            (from, to) = crate::find::word_at(&text, at.offset);
         }
         let start = Hit { node: at.node, offset: from, affinity: Affinity::After };
         let end = Hit { node: at.node, offset: to, affinity: Affinity::Before };
@@ -492,6 +478,31 @@ impl View {
         } else {
             self.marked.insert(Arc::from(group), marked);
         }
+    }
+
+    /// Where a caret would stand at a place of a page, and whether that is inside the picked text:
+    /// what a hand that takes picked text to another place needs, before anything is changed.
+    pub fn aim(&mut self, page: usize, x: Au, y: Au) -> Option<(usize, Rect, bool)> {
+        let geometry = self.pages.geometry();
+        let at = self.pages.pages().get(page).and_then(|page| ed_layout::hit(page, &geometry, x, y))?;
+        let inside = self.head().zip(self.anchor()).is_some_and(|(head, kept)| {
+            let (first, last) = if self.order(head, kept).is_le() { (head, kept) } else { (kept, head) };
+            self.order(first, last).is_lt() && self.order(first, at).is_le() && self.order(at, last).is_le()
+        });
+        let (page, caret) = self.caret(at)?;
+        Some((page, caret, inside))
+    }
+
+    /// Pick from one end to another, each held by its id — what `selection` told earlier. `false`
+    /// where an end is no longer in the text.
+    pub fn select_ends(&mut self, anchor: Anchor, head: Anchor) -> bool {
+        let doc = self.editor.view();
+        let there = place(doc, &anchor).is_some() && place(doc, &head).is_some();
+        if there {
+            self.editor.select(Some(Selection { anchor, head }));
+            self.goal = None;
+        }
+        there
     }
 
     /// Look for words in all the text that is shown, and lay a colour over every place they stand
