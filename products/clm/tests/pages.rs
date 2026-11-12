@@ -24,8 +24,8 @@ use ed_engine::{Editor, Motion, Ran, Replica, View};
 use ed_layout::{Fragment, Geometry, Hit, Page, Paginator, Policy, Resources, Step as Go, paint};
 use ed_model::{AllowAll, AttrValue, Document, Fail, NodeId, NodePos, Op, Shape, Side};
 use ed_product_clm::{
-    clause, comment, document, editing, field, heading, image, list, marks, paragraph, paste, plugins, rule,
-    suggest, table,
+    clause, comment, document, editing, field, heading, image, list, marks, paragraph, paste, plugins, quote,
+    rule, suggest, table,
 };
 use ed_testkit::{Toy, text_blocks};
 use ed_text::{Base, Break, Font, Span, Style, next_line, shape};
@@ -471,6 +471,7 @@ fn the_set_of_plugins_builds() {
         image::ID,
         field::ID,
         rule::ID,
+        quote::ID,
         suggest::ID,
         comment::ID,
         editing::ID,
@@ -8217,6 +8218,100 @@ fn three_dashes_at_the_start_of_a_paragraph_are_a_rule() {
     world.caret(1, 1);
     world.type_text("-");
     assert_eq!((world.texts()[1].as_str(), ruled(&world, 1)), ("---", false));
+    world.doc().check().unwrap();
+    world.settle();
+}
+
+#[test]
+fn a_quote_is_set_in_with_a_line_down_the_side_its_lines_start_at() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["plain", "quoted", "after"]);
+    let geometry = world.pages.geometry();
+    let quoted = |world: &World, block: usize| world.attr(block, quote::QUOTE) == Some(AttrValue::Bool(true));
+    let bars = |list: &List| -> Vec<ed_display::Rect> {
+        let bar = |item: &Item| match item {
+            Item::Fill { rect, color } if *color == quote::COLOR => Some(*rect),
+            _ => None,
+        };
+        list.items.iter().filter_map(bar).collect()
+    };
+    world.caret(1, 2);
+    world.run(quote::TOGGLE_QUOTE, &Args::new());
+    assert_eq!([0, 1, 2].map(|block| quoted(&world, block)), [false, true, false]);
+    // Its text starts further in, and a line as tall as the block stands in that room.
+    let pages = world.settle();
+    let found = pieces(&pages[0], &geometry);
+    let lines = bars(&paint(&pages[0], &geometry));
+    assert_eq!(lines.len(), 1);
+    let row = &found[1].text.para.rows[0];
+    assert_eq!(row.x, found[0].text.para.rows[0].x.plus(quote::ROOM));
+    assert_eq!((lines[0].x, lines[0].width), (found[0].x.plus(quote::LINE_AT), ed_api::inline::BAR));
+    assert_eq!((lines[0].y, lines[0].height), (found[1].y, found[1].text.para.height));
+    // Read as prose it says so, for the files made of it.
+    let prose = world.registry.prose(world.doc(), geometry).body;
+    let barred: Vec<bool> = prose
+        .iter()
+        .map(|piece| matches!(piece, ed_api::inline::Piece::Text(passage) if passage.block.barred.is_some()))
+        .collect();
+    assert_eq!(barred, [false, true, false]);
+    // Where lines start at the right, the line stands at the right.
+    world.run(paragraph::SET_DIRECTION, &Args::new().with("value", word("rtl")));
+    let pages = world.settle();
+    let found = pieces(&pages[0], &geometry);
+    let lines = bars(&paint(&pages[0], &geometry));
+    let right = found[0].x.plus(pt(240));
+    assert_eq!(lines[0].x.plus(lines[0].width), right.minus(quote::LINE_AT));
+    world.run(paragraph::SET_DIRECTION, &Args::new());
+    // The key that starts a new block goes on quoting; in a quote with nothing in it, it ends the
+    // quote; the key that takes back, at a quote's start, makes the block plain with its words.
+    world.caret(1, 6);
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    assert_eq!((world.texts().len(), quoted(&world, 2), world.head()), (4, true, (2, 0)));
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    assert_eq!((world.texts().len(), quoted(&world, 2), world.head()), (4, false, (2, 0)));
+    world.caret(1, 0);
+    world.run(editing::DELETE_BACKWARD, &Args::new());
+    assert_eq!(
+        (world.texts()[..2].to_vec(), quoted(&world, 1)),
+        (vec!["plain".to_owned(), "quoted".into()], false)
+    );
+    world.run(editing::DELETE_BACKWARD, &Args::new());
+    assert_eq!(world.texts()[0], "plainquoted", "plain again, the key joins it to the block before");
+    // Several blocks picked are quoted together; where all are quotes already, they are plain again.
+    world.editor.undo().unwrap();
+    world.editor.undo().unwrap();
+    world.across((0, 1), (2, 0));
+    world.run(quote::TOGGLE_QUOTE, &Args::new());
+    assert_eq!([0, 1, 2, 3].map(|block| quoted(&world, block)), [true, true, true, false]);
+    world.run(quote::TOGGLE_QUOTE, &Args::new());
+    assert_eq!([0, 1, 2, 3].map(|block| quoted(&world, block)), [false; 4]);
+    // `>` and a space typed in an empty paragraph start a quote; anywhere else they are typed.
+    world.caret(2, 0);
+    world.type_text(">");
+    world.type_text(" ");
+    assert_eq!((world.texts()[2].as_str(), quoted(&world, 2), world.head()), ("", true, (2, 0)));
+    world.type_text(">");
+    world.type_text(" ");
+    assert_eq!((world.texts()[2].as_str(), quoted(&world, 2)), ("> ", true));
+    world.caret(0, 5);
+    world.type_text(">");
+    world.type_text(" ");
+    assert_eq!((world.texts()[0].as_str(), quoted(&world, 0)), ("plain> ", false));
+    // Brought from elsewhere a quote is a quote; what is no yes or no is refused.
+    world.caret(3, 5);
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    let content = |quote: AttrValue| {
+        brought(&[("n", int(1)), ("0.quote", quote), ("0.n", int(1)), ("0.0.text", word("q"))])
+    };
+    let refused = Err(CommandError::BadArg(Arc::from("0.quote")));
+    assert_eq!(world.try_run(paste::PASTE, &content(word("yes"))), refused);
+    assert_eq!((world.texts()[4].as_str(), quoted(&world, 4)), ("", false));
+    world.run(paste::PASTE, &content(AttrValue::Bool(true)));
+    assert_eq!((world.texts()[4].as_str(), quoted(&world, 4)), ("q", true));
+    // What is brought into it plain makes an empty quote plain.
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    world.run(paste::PASTE, &content(AttrValue::Bool(false)));
+    assert_eq!((world.texts()[5].as_str(), quoted(&world, 5)), ("q", false));
     world.doc().check().unwrap();
     world.settle();
 }

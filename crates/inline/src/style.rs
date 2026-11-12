@@ -128,6 +128,8 @@ pub struct BlockStyle {
     pub rules: Rules,
     /// A line of this colour is drawn across the block, through the middle of its first line.
     pub ruled: Option<Color>,
+    /// A line of this colour is drawn down the block, this far from the edge its lines start at.
+    pub barred: Option<(Color, Au)>,
 }
 
 impl Default for BlockStyle {
@@ -142,6 +144,7 @@ impl Default for BlockStyle {
             leading: Leading::Font,
             rules: Rules::default(),
             ruled: None,
+            barred: None,
         }
     }
 }

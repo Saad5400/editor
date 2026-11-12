@@ -18,6 +18,7 @@ ed-plugin-image.workspace = true
 ed-plugin-list.workspace = true
 ed-plugin-marks.workspace = true
 ed-plugin-paragraph.workspace = true
+ed-plugin-quote.workspace = true
 ed-plugin-rule.workspace = true
 ed-plugin-paste.workspace = true
 ed-plugin-suggest.workspace = true

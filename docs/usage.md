@@ -144,7 +144,7 @@ list the item goes a level deeper, in a table the caret goes to the next cell, i
 is written). Ctrl/⌘ with +, − and 0 shows the pages larger, smaller, and as they are.
 Beside the usual ones (bold, italic, underline, undo, redo, pick everything): Ctrl/⌘+Alt+1…6
 makes the caret's block a title of that level and Ctrl/⌘+Alt+0 a paragraph; Ctrl/⌘+Shift+7 a
-numbered list, +8 a list of dots; Ctrl/⌘+Shift+L, E, R, J put the lines at the start, the middle,
+numbered list, +8 a list of dots, +B a quote; Ctrl/⌘+Shift+L, E, R, J put the lines at the start, the middle,
 the end, or from edge to edge; Ctrl/⌘+K makes or changes a link; Alt+Shift+↑/↓ moves the block.
 
 ## A toolbar's state, a page to read only, a hint

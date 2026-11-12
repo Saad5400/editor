@@ -48,8 +48,8 @@ curl -o trial.docx http://127.0.0.1:8091/v1/docs/trial/docx
 
 - **Writing**: text with looks (bold, italic, underline, colour, highlight, font, size, links),
   titles numbered by their levels, lists of seven kinds, tables with merged cells whose cells are
-  picked from corner to corner, pictures with words that say what they show, rules, page breaks,
-  undo and redo, text composed by an input method, typing shortcuts (`1.`, `-`, `#` and a
+  picked from corner to corner, pictures with words that say what they show, rules, quotes, page breaks,
+  undo and redo, text composed by an input method, typing shortcuts (`1.`, `-`, `#`, `>` and a
   space) and keys for titles, lists and links.
 - **Copy and paste**: with looks, titles, lists, tables, links and pictures — from this editor,
   from Word, from a web page — or the words alone. A Word file (`.docx`) dropped on a page is

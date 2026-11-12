@@ -1664,11 +1664,13 @@ export class EditorView {
         if (command && event.altKey && !event.shiftKey && digit) {
             return request.run('set-heading', digit[1] === '0' ? {} : { level: Number(digit[1]) });
         }
-        // The command key with shift: a list of numbers (7) or of dots (8), and where the lines stand.
+        // The command key with shift: a list of numbers (7) or of dots (8), a quote (B), and where
+        // the lines stand.
         if (command && event.shiftKey && !event.altKey) {
             const made = {
                 Digit7: ['toggle-list', { kind: 'decimal' }],
                 Digit8: ['toggle-list', { kind: 'bullet' }],
+                KeyB: ['toggle-quote', {}],
                 KeyL: ['set-align', { value: 'start' }],
                 KeyE: ['set-align', { value: 'center' }],
                 KeyR: ['set-align', { value: 'end' }],

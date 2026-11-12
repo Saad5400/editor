@@ -24,5 +24,5 @@ Status: accepted, 2026-11-12. Source: the old editor's input rules (Tiptap's `Bu
 
 ## Not built yet
 
-- A key for a title's level, `>` for a quote, `[ ]` for a task.
+- `[ ]` for a task. (`>` and a space start a quote: ADR 0047.)
 - Signs changed as they are typed (straight quotes to curved, two dashes to a long one).

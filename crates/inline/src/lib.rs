@@ -10,7 +10,7 @@ mod style;
 pub use block::{PageNumbers, TextBlock, one_line};
 pub use ed_text::{Affinity, Base, Font, graphemes};
 pub use fonts::Fonts;
-pub use para::{LABEL_GAP, Para, RULE, Row, TextPiece};
+pub use para::{BAR, LABEL_GAP, Para, RULE, Row, TextPiece};
 pub use prose::{
     Change, Counted, End, Grid, GridCell, GridLines, GridRow, Listed, Note, NoteMark, Passage, Piece, Prose,
     Stand, Stretch, strong,

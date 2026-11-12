@@ -494,12 +494,23 @@ impl<'a> Book<'a> {
         if let Some((depth, list)) = listed {
             let _ = write!(out, r#"<w:numPr><w:ilvl w:val="{depth}"/><w:numId w:val="{list}"/></w:numPr>"#);
         }
-        if let Some(color) = block.ruled {
-            let _ = write!(
-                out,
-                r#"<w:pBdr><w:top w:val="single" w:sz="6" w:space="1" w:color="{}"/></w:pBdr>"#,
-                hex(color)
-            );
+        // A line across the block is a border above it; a line down it one at the side its lines
+        // start at.
+        if block.ruled.is_some() || block.barred.is_some() {
+            out.push_str("<w:pBdr>");
+            if let Some(color) = block.ruled {
+                let _ =
+                    write!(out, r#"<w:top w:val="single" w:sz="6" w:space="1" w:color="{}"/>"#, hex(color));
+            }
+            if let Some((color, _)) = block.barred {
+                let side = if passage.rtl { "right" } else { "left" };
+                let _ = write!(
+                    out,
+                    r#"<w:{side} w:val="single" w:sz="12" w:space="8" w:color="{}"/>"#,
+                    hex(color)
+                );
+            }
+            out.push_str("</w:pBdr>");
         }
         // Where the first line starts, and where the others do.
         let first = twips(block.indent_start.plus(block.first_line));

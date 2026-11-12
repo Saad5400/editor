@@ -34,12 +34,14 @@ const LAYERS: &[(&str, &[&str], &[&str])] = &[
     ("ed-plugin-field", &["ed-api"], &[]),
     ("ed-plugin-image", &["ed-api"], &[]),
     ("ed-plugin-list", &["ed-api", "ed-plugin-editing", "ed-plugin-paragraph"], &[]),
+    ("ed-plugin-quote", &["ed-api", "ed-plugin-paragraph"], &[]),
     ("ed-plugin-rule", &["ed-api", "ed-plugin-paragraph"], &[]),
     ("ed-plugin-suggest", &["ed-api"], &[]),
     (
         "ed-plugin-paste",
         &[
             "ed-api",
+            "ed-plugin-quote",
             "ed-plugin-clause",
             "ed-plugin-editing",
             "ed-plugin-field",
@@ -69,6 +71,7 @@ const LAYERS: &[(&str, &[&str], &[&str])] = &[
             "ed-plugin-marks",
             "ed-plugin-paragraph",
             "ed-plugin-paste",
+            "ed-plugin-quote",
             "ed-plugin-rule",
             "ed-plugin-suggest",
             "ed-plugin-table",

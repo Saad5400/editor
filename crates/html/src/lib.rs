@@ -229,7 +229,15 @@ fn pieces(out: &mut String, all: &[Piece]) {
             out.push_str(if counted { "</ol>" } else { "</ul>" });
         }
     };
+    // Blocks with a line down their side are a quote: those that follow one another, one quote.
+    let mut quoted = false;
     for piece in all {
+        let quote = matches!(piece, Piece::Text(passage) if passage.block.barred.is_some());
+        if quote != quoted {
+            close(out, &mut open, 0);
+            out.push_str(if quote { "<blockquote>" } else { "</blockquote>" });
+            quoted = quote;
+        }
         match piece {
             Piece::Grid(found) => {
                 close(out, &mut open, 0);
@@ -268,6 +276,9 @@ fn pieces(out: &mut String, all: &[Piece]) {
         }
     }
     close(out, &mut open, 0);
+    if quoted {
+        out.push_str("</blockquote>");
+    }
 }
 
 /// The pieces as HTML: a paragraph a block, titles by their level, blocks with a label as items of

@@ -35,6 +35,7 @@ ed-plugin-image = { path = "plugins/image" }
 ed-plugin-list = { path = "plugins/list" }
 ed-plugin-marks = { path = "plugins/marks" }
 ed-plugin-paragraph = { path = "plugins/paragraph" }
+ed-plugin-quote = { path = "plugins/quote" }
 ed-plugin-rule = { path = "plugins/rule" }
 ed-plugin-paste = { path = "plugins/paste" }
 ed-plugin-suggest = { path = "plugins/suggest" }

@@ -14,14 +14,15 @@ use ed_plugin_image as image;
 use ed_plugin_list as list;
 use ed_plugin_marks as marks;
 use ed_plugin_paragraph as paragraph;
+use ed_plugin_quote as quote;
 use ed_plugin_table as table;
 
 pub const ID: &str = "paste";
 /// Put content at the caret, in place of what is picked. The content is blocks, said in named
 /// values that start with the block's number and a dot: `n` is how many blocks; `0.kind` is `p`
 /// for a paragraph, `h` for a title (with `0.level`, 1 to 6) or `table`. A block of text may say
-/// `0.list` (a kind of list) with `0.depth`, `0.align` (`center`, `end`, `justify`) and `0.dir`
-/// (`rtl`, `ltr`); its text is `0.n` stretches, each `0.0.text` with, where wanted, `0.0.bold`,
+/// `0.list` (a kind of list) with `0.depth`, `0.align` (`center`, `end`, `justify`), `0.dir`
+/// (`rtl`, `ltr`) and `0.quote` (yes for a quote); its text is `0.n` stretches, each `0.0.text` with, where wanted, `0.0.bold`,
 /// `0.0.italic`, `0.0.underline`, `0.0.strike`, `0.0.color`, `0.0.highlight`, `0.0.size`,
 /// `0.0.font` and `0.0.link`. A stretch that says `0.0.object` is an object carried as itself —
 /// a field — written as its plugin wrote it out. A stretch that says `0.0.image` in place of text is a picture had
@@ -74,6 +75,8 @@ struct Words {
     list: Option<(Arc<str>, i64)>,
     align: Option<Arc<str>>,
     dir: Option<Arc<str>>,
+    /// It is a quote.
+    quote: bool,
     /// What the block was carried as, for the plugin whose it is to make it that again.
     carried: Option<Args>,
     runs: Vec<Run>,
@@ -231,12 +234,17 @@ fn blocks(args: &Args, under: &str, depth: usize) -> Result<Vec<Block>, CommandE
         };
         let align = one_of(args, &format!("{under}align"), &["center", "end", "justify"])?;
         let dir = one_of(args, &format!("{under}dir"), &["rtl", "ltr"])?;
+        let quote = match args.get(&format!("{under}quote")) {
+            None | Some(AttrValue::Null) => false,
+            Some(AttrValue::Bool(quote)) => *quote,
+            Some(_) => return Err(bad(&format!("{under}quote"))),
+        };
         let count = number(args, &format!("{under}n"), (0, MOST_RUNS), Some(0))?;
         let mut runs = Vec::new();
         for at in 0..count {
             runs.push(run(args, &format!("{under}{at}."))?);
         }
-        found.push(Block::Words(Words { level, list, align, dir, carried, runs }));
+        found.push(Block::Words(Words { level, list, align, dir, quote, carried, runs }));
     }
     Ok(found)
 }
@@ -271,6 +279,7 @@ fn dress(tx: &mut Tx<'_>, node: NodeId, words: &Words) -> Result<(), CommandErro
     tx.set_attr(node, key(list::START), None)?;
     tx.set_attr(node, key(paragraph::ALIGN), word(&words.align))?;
     tx.set_attr(node, key(paragraph::DIRECTION), word(&words.dir))?;
+    tx.set_attr(node, key(quote::QUOTE), words.quote.then_some(AttrValue::Bool(true)))?;
     Ok(())
 }
 
@@ -511,6 +520,7 @@ impl Plugin for Paste {
             list::ID,
             marks::ID,
             paragraph::ID,
+            quote::ID,
             table::ID,
         ]
         .map(Name::new)

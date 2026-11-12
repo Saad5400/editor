@@ -276,6 +276,18 @@ fn a_block_of_text_is_a_paragraph_set_as_it_says() {
     assert!(said.contains(r#"<w:ind w:left="600" w:right="0" w:hanging="400"/>"#), "{said}");
     assert!(said.contains(r#"w:line="280" w:lineRule="exact""#), "{said}");
     assert!(said.contains(r#"<w:jc w:val="right"/>"#));
+    // A line down the block is a border at the side its lines start at.
+    let quote = BlockStyle { barred: Some((Color(0xB4B4_B4FF), Au::points(4))), ..BlockStyle::default() };
+    let said = only(Passage { block: quote, ..plain("x") });
+    assert!(
+        said.contains(r#"<w:pBdr><w:left w:val="single" w:sz="12" w:space="8" w:color="B4B4B4"/></w:pBdr>"#),
+        "{said}"
+    );
+    let said = only(Passage { block: quote, rtl: true, ..plain("x") });
+    assert!(
+        said.contains(r#"<w:pBdr><w:right w:val="single" w:sz="12" w:space="8" w:color="B4B4B4"/></w:pBdr>"#),
+        "{said}"
+    );
     let middle = BlockStyle { align: Align::Center, ..BlockStyle::default() };
     assert!(only(Passage { block: middle, ..plain("x") }).contains(r#"<w:jc w:val="center"/>"#));
     // A title is one of Word's own titles of its level, said first; its look is still its own.

@@ -15,7 +15,7 @@ use ed_api::layout::{Geometry, Paginator, Policy};
 use ed_api::model::{AttrValue, Document, NodeId};
 use ed_api::{Name, attr_key, kind_id, prop_key};
 use ed_clm_import::{ImportError, Report, import, registry};
-use ed_product_clm::{clause, document, field, heading, image, list, marks, paragraph, rule, table};
+use ed_product_clm::{clause, document, field, heading, image, list, marks, paragraph, quote, rule, table};
 use ed_testkit::text_blocks;
 
 /// The document a JSON text makes, checked: sound, within the rules of the plugins, and laid out.
@@ -253,10 +253,7 @@ fn what_has_no_like_here_is_left_out_and_counted_and_its_text_is_kept() {
     assert_eq!(attr(&doc, doc.root().id(), document::MARGIN_TOP), Some(AttrValue::Int(480)));
     let blocks = text_blocks(&doc);
     assert_eq!(prop(&doc, blocks[0], 10, marks::LINK, true), None);
-    assert_eq!(
-        attr(&doc, blocks[2], paragraph::INDENT_START),
-        Some(AttrValue::Int(i64::from(Au::points(24).0)))
-    );
+    assert_eq!(attr(&doc, blocks[2], quote::QUOTE), Some(AttrValue::Bool(true)), "a quote is a quote");
 }
 
 #[test]

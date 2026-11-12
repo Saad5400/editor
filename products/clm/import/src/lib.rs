@@ -11,7 +11,7 @@ use ed_api::model::{
 };
 use ed_api::{Name, Registry, attr_key, kind_id, prop_key};
 use ed_product_clm::{
-    FOUNDER, clause, document, field, heading, image, list, marks, paragraph, plugins, rule, table,
+    FOUNDER, clause, document, field, heading, image, list, marks, paragraph, plugins, quote, rule, table,
 };
 use serde_json::Value;
 
@@ -782,7 +782,7 @@ impl Writer {
                 }
                 "blockquote" => {
                     let mut inner = base.clone();
-                    inner.attrs.push((paragraph::INDENT_START, length(INDENT)));
+                    inner.attrs.push((quote::QUOTE, AttrValue::Bool(true)));
                     self.blocks(place, node.get("content"), &inner)?;
                 }
                 // Code, and a clause's title that stands outside any clause, are plain text.

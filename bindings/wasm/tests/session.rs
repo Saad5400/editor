@@ -607,6 +607,29 @@ fn a_clause_is_copied_with_what_makes_it_a_clause_again() {
 }
 
 #[test]
+fn quotes_that_follow_one_another_are_copied_as_one_quote() {
+    use ed_product_clm::quote;
+    let mut session = open(7);
+    let split = |request: Request| request.run(editing::SPLIT_BLOCK, &[]);
+    let first = split(Request::default().typed("plain")).typed("said").run(quote::TOGGLE_QUOTE, &[]);
+    let second = split(first).typed("more");
+    // The key that starts a block twice: an empty quote, then the end of the quote.
+    let after = split(split(second)).typed("after");
+    send(&mut session, after.press(DOC_START, false).press(DOC_END, true));
+    assert_eq!(
+        session.picked_html(),
+        concat!(
+            r#"<p dir="ltr">plain</p>"#,
+            r#"<blockquote><p dir="ltr">said</p><p dir="ltr">more</p></blockquote>"#,
+            r#"<p dir="ltr">after</p>"#
+        )
+    );
+    // A quote at the end of what is copied is closed.
+    send(&mut session, Request::default().press(DOC_START, false).press(DOWN, false).press(DOWN, true));
+    assert_eq!(session.picked_html(), r#"<blockquote><p dir="ltr">said</p></blockquote>"#);
+}
+
+#[test]
 fn of_a_table_the_cells_picked_are_copied_and_no_more() {
     let mut session = open(7);
     let mut table =

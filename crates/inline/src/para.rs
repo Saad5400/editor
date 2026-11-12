@@ -74,10 +74,14 @@ pub struct Para {
     pub lead: Au,
     /// A line of this colour is drawn across the block, through the middle of its first line.
     pub ruled: Option<Color>,
+    /// A line of this colour is drawn down the block, this far from the edge its lines start at.
+    pub barred: Option<(Color, Au)>,
 }
 
 /// How thick the line across a ruled block is.
 pub const RULE: Au = Au(48);
+/// How thick the line down a block is.
+pub const BAR: Au = Au(128);
 
 /// The room between a label and the text it stands beside.
 pub const LABEL_GAP: Au = Au::points(6);
@@ -188,7 +192,17 @@ impl Para {
             rows.push(row);
         }
         let (rtl, lead) = (setting.rtl, setting.lead(true));
-        Self { text: Arc::from(text), shaped, rows, paints, height: top, rtl, lead, ruled: style.ruled }
+        Self {
+            text: Arc::from(text),
+            shaped,
+            rows,
+            paints,
+            height: top,
+            rtl,
+            lead,
+            ruled: style.ruled,
+            barred: style.barred,
+        }
     }
 
     /// A byte offset of the text as an offset in UTF-16 units.
@@ -306,6 +320,10 @@ impl Para {
                 height: RULE,
             };
             list.push(Item::Fill { rect, color });
+        }
+        if let Some((color, far)) = self.barred {
+            let x = if self.rtl { at.x.plus(at.width).minus(far).minus(BAR) } else { at.x.plus(far) };
+            list.push(Item::Fill { rect: Rect { x, y: at.y, width: BAR, height: self.span(rows) }, color });
         }
         for row in self.rows.get(rows.clone()).unwrap_or(&[]) {
             let x = Au(at.x.0.saturating_add(row.x.0));

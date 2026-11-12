@@ -19,6 +19,7 @@ pub use ed_plugin_list as list;
 pub use ed_plugin_marks as marks;
 pub use ed_plugin_paragraph as paragraph;
 pub use ed_plugin_paste as paste;
+pub use ed_plugin_quote as quote;
 pub use ed_plugin_rule as rule;
 pub use ed_plugin_suggest as suggest;
 pub use ed_plugin_table as table;
@@ -118,6 +119,7 @@ pub fn plugins() -> Vec<Arc<dyn Plugin>> {
         field::plugin(),
         clause::plugin(),
         rule::plugin(),
+        quote::plugin(),
         suggest::plugin(),
         comment::plugin(),
         editing::plugin(),

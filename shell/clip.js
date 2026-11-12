@@ -155,7 +155,7 @@ class Reader {
     /** The block text goes into: the open one, or a new one of the kind the place asks for. */
     block(place) {
         if (!this.open) {
-            this.open = { kind: place.level ? 'h' : 'p', level: place.level, list: place.list, depth: place.depth, align: place.align, dir: place.dir, carried: place.carried, runs: [] };
+            this.open = { kind: place.level ? 'h' : 'p', level: place.level, list: place.list, depth: place.depth, align: place.align, dir: place.dir, carried: place.carried, quote: place.quote === true, runs: [] };
         }
         return this.open;
     }
@@ -252,6 +252,8 @@ class Reader {
                     inside = { ...inside, lists: listKind(child, name), depth, list: null };
                 } else if (name === 'LI') {
                     inside = { ...inside, list: place.lists ?? 'bullet' };
+                } else if (name === 'BLOCKQUOTE') {
+                    inside = { ...inside, quote: true };
                 }
                 // A block of this editor's, carried as its plugin wrote it out: made that again.
                 const carried = child.getAttribute('data-ed-block');
@@ -381,6 +383,9 @@ export function said(blocks, under, args) {
         }
         if (block.carried) {
             args[`${here}block`] = block.carried;
+        }
+        if (block.quote) {
+            args[`${here}quote`] = true;
         }
         args[`${here}n`] = block.runs.length;
         block.runs.forEach((run, number) => {

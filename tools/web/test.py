@@ -1268,6 +1268,25 @@ def main():
             return { done, none, title: clause.title, text: clause.text, variant: clause.variant, group: clause.group };
         }""")
         check('another wording with its looks takes the place of a clause\'s', swapped == {'done': True, 'none': False, 'title': 'Swapped', 'text': 'New bold wording\nfirst\nsecond', 'variant': 'v2', 'group': 'carried'}, swapped)
+        # A quote: made by its key, pasted from another program's HTML, and copied as one.
+        page.keyboard.press('Control+End')
+        page.keyboard.press('Enter')
+        page.keyboard.type('quoted by key')
+        page.keyboard.press('Control+Shift+B')
+        by_key = page.evaluate("window.editor.look().attrs?.quote ?? null")
+        page.keyboard.press('Enter')
+        page.keyboard.press('Enter')
+        page.evaluate(paste, ['<blockquote><p>pasted one</p><p>pasted two</p></blockquote><p>plain end</p>', 'pasted one pasted two plain end'])
+        page.wait_for_timeout(100)
+        page.keyboard.press('Shift+Control+Home')
+        quotes = page.evaluate("""() => {
+            const data = new DataTransfer();
+            document.querySelector('.ed-input').dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, cancelable: true }));
+            return data.getData('text/html');
+        }""")
+        quotes = re.sub(r' (dir|style|data-ed-block)="[^"]*"', '', quotes)
+        page.keyboard.press('Control+End')
+        check('a quote is made by its key, pasted and copied as a quote', by_key is True and quotes.endswith('<blockquote><p>quoted by key</p><p>pasted one</p><p>pasted two</p></blockquote><p>plain end</p>'), (by_key, quotes[-300:]))
         # A table copied keeps how wide its columns say they are, also read from another program's HTML.
         page.keyboard.press('Control+End')
         page.keyboard.press('Enter')
