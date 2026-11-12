@@ -14,6 +14,7 @@ use ed_plugin_heading as heading;
 use ed_plugin_image as image;
 use ed_plugin_list as list;
 use ed_plugin_marks as marks;
+use ed_plugin_note as note;
 use ed_plugin_paragraph as paragraph;
 use ed_plugin_quote as quote;
 use ed_plugin_table as table;
@@ -63,7 +64,7 @@ struct Run {
 
 /// The commands that put an object in again as itself, by the name it was carried under: only
 /// these are run for what a clipboard says, whatever it says.
-const BRINGERS: [&str; 1] = [field::INSERT_FIELD];
+const BRINGERS: [&str; 2] = [field::INSERT_FIELD, note::INSERT_NOTE];
 
 /// What blocks are carried as on a clipboard, by name: only these are read, whatever it says.
 const BLOCKS: [&str; 1] = [clause::CARRIED];

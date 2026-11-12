@@ -53,6 +53,9 @@ pub enum Shown {
     /// A box of one colour with a line of text in it, in the look of the text around it. The box grows
     /// to hold its text as far as the line has room; text longer than that is cut short.
     Boxed { text: Arc<str>, fill: Color },
+    /// A sign in the text that stands for something written elsewhere — a note's number: its text
+    /// alone, as wide as it is, with no box around it.
+    Mark(Arc<str>),
 }
 
 /// The longest picture carried inside the document itself, in bytes of its address.

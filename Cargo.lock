@@ -519,6 +519,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ed-plugin-note"
+version = "0.0.0"
+dependencies = [
+ "ed-api",
+ "ed-plugin-paragraph",
+]
+
+[[package]]
 name = "ed-plugin-paragraph"
 version = "0.0.0"
 dependencies = [
@@ -538,6 +546,7 @@ dependencies = [
  "ed-plugin-image",
  "ed-plugin-list",
  "ed-plugin-marks",
+ "ed-plugin-note",
  "ed-plugin-paragraph",
  "ed-plugin-quote",
  "ed-plugin-table",
@@ -596,6 +605,7 @@ dependencies = [
  "ed-plugin-image",
  "ed-plugin-list",
  "ed-plugin-marks",
+ "ed-plugin-note",
  "ed-plugin-paragraph",
  "ed-plugin-paste",
  "ed-plugin-quote",

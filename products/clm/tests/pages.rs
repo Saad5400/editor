@@ -472,6 +472,7 @@ fn the_set_of_plugins_builds() {
         field::ID,
         rule::ID,
         quote::ID,
+        ed_product_clm::note::ID,
         suggest::ID,
         comment::ID,
         editing::ID,
@@ -7358,6 +7359,89 @@ fn a_table_that_ends_the_document_has_a_paragraph_after_it_to_write_on_in() {
     nested.write(&["one", "two"]);
     nested.table(0, 1, 1);
     assert_eq!(nested.texts(), ["one", "", "two"]);
+}
+
+#[test]
+fn a_note_is_a_number_in_the_text_and_its_words_at_the_document_s_end() {
+    use ed_product_clm::note;
+    let mut world = World::new(sheet(400, 2000));
+    world.write(&["first words", "second"]);
+    let number = |world: &World, block: usize, at: u64| {
+        let key = ed_api::prop_key(&Name::new(note::NUMBER), false);
+        let ids = world.doc().ids_between(world.block(block), at, at.saturating_add(1)).unwrap();
+        let range = ids.iter().next().unwrap();
+        world.doc().char_props(range).first().and_then(|(_, props)| props.get(key).cloned())
+    };
+    let notes = |world: &World| -> Vec<(i64, String)> {
+        let told = world.registry.ask(&Name::new(note::NOTES), world.doc(), &Args::new()).unwrap();
+        told.iter()
+            .map(|told| match (told.said.get("number"), told.said.get("text")) {
+                (Some(AttrValue::Int(number)), Some(AttrValue::Str(text))) => (*number, text.to_string()),
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    };
+    // Said with its words, it is a sign after the caret's place and a paragraph at the end; the
+    // caret writes on in the text.
+    world.caret(0, 5);
+    world.run(note::INSERT_NOTE, &Args::new().with("text", word("about first")));
+    assert_eq!(world.texts(), ["first\u{FFFC} words", "second", "about first"]);
+    assert_eq!((world.head(), number(&world, 0, 5)), ((0, 6), Some(int(1))));
+    assert_eq!(world.labels(), ["", "", "1"]);
+    // Said without words, the caret goes into its paragraph to write them.
+    world.caret(1, 6);
+    world.run(note::INSERT_NOTE, &Args::new());
+    assert_eq!(world.head(), (3, 0));
+    world.type_text("about second");
+    assert_eq!(notes(&world), [(1, "about first".to_owned()), (2, "about second".to_owned())]);
+    // One put in before them is the first: the numbers count as the text reads, and the
+    // paragraphs stand in that order.
+    world.caret(0, 0);
+    world.run(note::INSERT_NOTE, &Args::new().with("text", word("zero")));
+    assert_eq!(world.texts()[2..], ["zero", "about first", "about second"]);
+    assert_eq!(
+        (number(&world, 0, 0), number(&world, 0, 6), number(&world, 1, 6)),
+        (Some(int(1)), Some(int(2)), Some(int(3)))
+    );
+    assert_eq!(world.labels(), ["", "", "1", "2", "3"]);
+    // A note's words may be several paragraphs: the number stands before the first.
+    world.caret(3, 5);
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    assert_eq!(world.texts()[2..], ["zero", "about", " first", "about second"]);
+    assert_eq!(world.labels()[2..], ["1", "2", "", "3"]);
+    assert_eq!(notes(&world)[1], (2, "about\n first".to_owned()));
+    // No note in a note.
+    assert_eq!(world.try_run(note::INSERT_NOTE, &Args::new()), Ok(Ran::NotApplicable));
+    // The sign erased, the note's paragraphs go with it and the others count on from one.
+    world.caret(0, 7);
+    world.run(editing::DELETE_BACKWARD, &Args::new());
+    assert_eq!(world.texts(), ["\u{FFFC}first words", "second\u{FFFC}", "zero", "about second"]);
+    assert_eq!((number(&world, 0, 0), number(&world, 1, 6)), (Some(int(1)), Some(int(2))));
+    world.editor.undo().unwrap();
+    assert_eq!(world.texts()[2..], ["zero", "about", " first", "about second"]);
+    assert_eq!(world.labels()[2..], ["1", "2", "", "3"]);
+    // Taken away from inside its paragraph, by its name, or with the caret after its sign.
+    world.caret(5, 2);
+    world.run(note::REMOVE_NOTE, &Args::new());
+    assert_eq!(world.texts(), ["\u{FFFC}first\u{FFFC} words", "second", "zero", "about", " first"]);
+    world.caret(0, 1);
+    world.run(note::REMOVE_NOTE, &Args::new());
+    assert_eq!(world.texts(), ["first\u{FFFC} words", "second", "about", " first"]);
+    assert_eq!((number(&world, 0, 5), world.labels()[2].clone()), (Some(int(1)), "1".to_owned()));
+    world.caret(1, 0);
+    assert_eq!(world.try_run(note::REMOVE_NOTE, &Args::new()), Ok(Ran::NotApplicable));
+    let bad = Args::new().with("text", word("a\nb"));
+    assert_eq!(world.try_run(note::INSERT_NOTE, &bad), Err(CommandError::BadArg(Arc::from("text"))));
+    // A paragraph of a note whose sign is gone is no one's: a note's last paragraph erased leaves
+    // the note an empty one.
+    world.doc().check().unwrap();
+    let geometry = world.pages.geometry();
+    let pages = world.settle();
+    // The sign is drawn small above the line: its number is among what the page shows.
+    let shown = lettered(&paint(&pages[0], &geometry));
+    // — once in the text, once before the note's words.
+    let ones = shown.iter().filter(|run| run.3 == "1").count();
+    assert_eq!(ones, 2, "{:?}", shown.iter().map(|run| &run.3).collect::<Vec<_>>());
 }
 
 #[test]

@@ -109,6 +109,7 @@ export const ITEMS = {
     outdent: { draw: 'outdent', flips: true, ...command('outdent-list') },
     quote: { draw: 'quote', flips: true, on: attr('quote', true), ...command('toggle-quote') },
     rule: { draw: 'rule', ...command('insert-rule') },
+    note: { glyph: 'x¹', run: (view) => view.run('insert-note'), can: (view) => view.can('insert-note') },
     table: { draw: 'table', ...command('insert-table', { rows: 3, cols: 3 }) },
     picture: { draw: 'picture', file: 'image/*', run: (view, file) => view.insertPicture(file) },
 };
@@ -158,6 +159,7 @@ export const WORDS = {
         outdent: 'مستوى أعلى',
         quote: 'اقتباس',
         rule: 'خط فاصل عبر الصفحة',
+        note: 'حاشية في آخر المستند',
         table: 'إدراج جدول',
         picture: 'إدراج صورة',
     },
@@ -197,6 +199,7 @@ export const WORDS = {
         outdent: 'A level higher',
         quote: 'Quote',
         rule: 'Line across the page',
+        note: 'Note at the end of the document',
         table: 'Table',
         picture: 'Picture',
     },

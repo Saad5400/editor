@@ -45,7 +45,7 @@ export const ENTRIES = {
 
 /** What stands in the bar over picked text, the list at a `/` and the list at the other button. */
 export const PICKED = ['bold', 'italic', 'underline', 'strike', 'link', 'color', 'highlight'];
-export const SLASH = ['paragraph', 'title-1', 'title-2', 'title-3', '|', 'bullets', 'numbers', 'quote', '|', 'table', 'rule', 'picture'];
+export const SLASH = ['paragraph', 'title-1', 'title-2', 'title-3', '|', 'bullets', 'numbers', 'quote', '|', 'table', 'rule', 'picture', 'note'];
 export const CONTEXT = [
     'cut', 'copy', 'paste', '|',
     'add-row', 'add-column', 'delete-row', 'delete-column', 'merge-cells', 'split-cell', 'delete-table',

@@ -63,8 +63,8 @@ const NARROW = 640;
  */
 export const PROFILES = {
     full: [],
-    text: ['table', 'image', 'field', 'clause', 'rule', 'comment', 'suggest'],
-    plain: ['table', 'image', 'field', 'clause', 'rule', 'comment', 'suggest', 'heading', 'list', 'quote'],
+    text: ['table', 'image', 'field', 'clause', 'rule', 'comment', 'suggest', 'note'],
+    plain: ['table', 'image', 'field', 'clause', 'rule', 'comment', 'suggest', 'note', 'heading', 'list', 'quote'],
 };
 
 export async function mount(host, options = {}) {

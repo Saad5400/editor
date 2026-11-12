@@ -587,7 +587,10 @@ impl Drawn {
         match &self.what {
             What::Picture(src) => list.push(Item::Image { src: Arc::clone(src), rect }),
             What::Boxed { text, fill } => {
-                list.push(Item::Fill { rect, color: *fill });
+                // A box of no colour at all is its text alone.
+                if fill.0 & 0xFF != 0 {
+                    list.push(Item::Fill { rect, color: *fill });
+                }
                 // One line stands in the middle of its box; several stand in the middle together,
                 // each at the side its text starts from.
                 let all = text.rows.last().map_or(Au::ZERO, |row| row.top.plus(row.height));

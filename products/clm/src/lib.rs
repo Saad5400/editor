@@ -17,6 +17,7 @@ pub use ed_plugin_heading as heading;
 pub use ed_plugin_image as image;
 pub use ed_plugin_list as list;
 pub use ed_plugin_marks as marks;
+pub use ed_plugin_note as note;
 pub use ed_plugin_paragraph as paragraph;
 pub use ed_plugin_paste as paste;
 pub use ed_plugin_quote as quote;
@@ -120,6 +121,7 @@ pub fn plugins() -> Vec<Arc<dyn Plugin>> {
         clause::plugin(),
         rule::plugin(),
         quote::plugin(),
+        note::plugin(),
         suggest::plugin(),
         comment::plugin(),
         editing::plugin(),

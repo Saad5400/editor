@@ -31,7 +31,8 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 - Heads and feet: other words on even pages; sections with their own sheets (the first page
   has a head and a foot of its own where the document gives it one, or none: `first`,
   `skip-first`).
-- Footnotes; columns for a part of a document, a title across all columns (ADR 0055 sets the
+- Notes at the foot of the page their number is on (ADR 0056 gives notes at the document's
+  end); columns for a part of a document, a title across all columns (ADR 0055 sets the
   whole text in two to four columns); small capitals; lines of other kinds along a block's edges (ADR 0051 gives
   a block a colour behind it and plain lines along its edges, and text small above or below its
   line).
@@ -65,7 +66,8 @@ version shown on the pages, the Word file, handles for a finger — are built (A
   WebP pictures, a look in Word itself (checked with LibreOffice only).
 - Word file read (ADR 0046 reads text, looks, titles, lists, tables, links and pictures in the
   page, and its sheet and the words at the ends of its pages where it is opened as a new
-  document): heads and feet with looks or pictures, notes, tracked changes and comments, column
+  document): heads and feet with looks or pictures, tracked changes and comments (its notes come over
+  as notes), column
   widths, what floats; a file made by Word itself; reading one on the server's side.
 
 ## Found by going through the old editor's whole list (2026-11-12)

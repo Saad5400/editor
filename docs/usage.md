@@ -216,6 +216,14 @@ put something in are run from a drag (`insert-field`, `insert-image`, `insert-cl
 `insert-table`, `insert-rule`; `mount(host, { droppable: [...] })` names others): a thing dragged
 from another page runs nothing else.
 
+## Notes
+
+`view.run('insert-note', { text: 'ما يُقال عن هذا الموضع' })` puts a note in at the caret: a small
+number in the text and its words at the document's end; without `text` the caret goes into the
+note's paragraph to write them. `remove-note` takes one away, `ask('notes')` tells them
+(`id`, `number`, `text`, and where each number stands). A Word file's footnotes and endnotes
+come over as notes.
+
 ## Columns
 
 `view.run('set-page', { 'page-columns': 2 })` sets the text of every page in two columns (up to

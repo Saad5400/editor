@@ -230,7 +230,7 @@ def menu_checks(browser, url):
     page.keyboard.type('Heading')
     taken = page.evaluate(f"[{texts}, {view}.look().attrs.level ?? 0, document.querySelectorAll('.ed-list').length]")
     check('a list opens at a sign typed where a block starts, is narrowed by letters, walked by the arrows, and puts in what is chosen',
-          opened[0] == 'paragraph *' and 'table' in opened and len(opened) == 10 and narrowed == ['title-1 *', 'title-2', 'title-3'] and walked == ['title-1', 'title-2 *', 'title-3'] and taken == [['Heading'], 2, 0], (opened, narrowed, walked, taken))
+          opened[0] == 'paragraph *' and 'table' in opened and len(opened) == 11 and narrowed == ['title-1 *', 'title-2', 'title-3'] and walked == ['title-1', 'title-2 *', 'title-3'] and taken == [['Heading'], 2, 0], (opened, narrowed, walked, taken))
     # Escape closes it and the sign stays a sign; inside a line the sign opens nothing.
     page.keyboard.press('Enter')
     page.keyboard.type('/')
@@ -279,7 +279,7 @@ def menu_checks(browser, url):
     offered = page.evaluate(entries)
     page.click('.ed-list [data-entry=bullets]')
     listed = page.evaluate(f"{view}.look().attrs.list ?? null")
-    check('a sign beside the block under the mouse offers the list for that block', len(offered) == 10 and listed == 'bullet' and not faults, (offered, listed, faults))
+    check('a sign beside the block under the mouse offers the list for that block', len(offered) == 11 and listed == 'bullet' and not faults, (offered, listed, faults))
     # The other button pressed away from what is picked puts the caret where it was pressed, so
     # that what is chosen is done there; a key pressed while the list is open closes it.
     page.keyboard.press('Control+Home')
@@ -1559,6 +1559,7 @@ def main():
             <w:tbl><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="3000"/></w:tblGrid>
               <w:tr><w:trPr><w:cantSplit/><w:trHeight w:val="600"/><w:tblHeader/></w:trPr><w:tc><w:tcPr><w:shd w:val="clear" w:fill="FFEE00"/></w:tcPr><w:p><w:r><w:t>h1</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:vAlign w:val="center"/></w:tcPr><w:p><w:r><w:t>h2</w:t></w:r></w:p></w:tc></w:tr>
               <w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:p><w:r><w:t>c1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>c2</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+            <w:p><w:r><w:t>noted</w:t></w:r><w:r><w:footnoteReference w:id="2"/></w:r><w:r><w:t xml:space="preserve"> and on</w:t></w:r></w:p>
             <w:sectPr xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:headerReference w:type="default" r:id="rIdH"/><w:headerReference w:type="first" r:id="rIdF"/><w:footerReference w:type="default" r:id="rIdT"/><w:titlePg/></w:sectPr>
             </w:body></w:document>'''
         counted_page = '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>7</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>'
@@ -1566,6 +1567,7 @@ def main():
             'word/_rels/document.xml.rels': '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdH" Target="header1.xml"/><Relationship Id="rIdF" Target="header2.xml"/><Relationship Id="rIdT" Target="footer1.xml"/></Relationships>',
             'word/header1.xml': f'<w:hdr {W}><w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">Page </w:t></w:r>{counted_page}</w:p><w:p><w:r><w:t>second line</w:t></w:r></w:p></w:hdr>',
             'word/header2.xml': f'<w:hdr {W}><w:p><w:r><w:t>First only</w:t></w:r></w:p></w:hdr>',
+            'word/footnotes.xml': f'<w:footnotes {W}><w:footnote w:type="separator" w:id="0"><w:p><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:id="2"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> Said in a note,</w:t></w:r></w:p><w:p><w:r><w:t>in two paragraphs &amp; = 100%.</w:t></w:r></w:p></w:footnote></w:footnotes>',
             'word/footer1.xml': f'<w:ftr {W}><w:p><w:r><w:t>of </w:t></w:r><w:fldSimple w:instr=" NUMPAGES "><w:r><w:t>9</w:t></w:r></w:fldSimple></w:p></w:ftr>',
         }
         packed_styles = io.BytesIO()
@@ -1602,13 +1604,14 @@ def main():
             view.send(new window.wire.Request().press(8, false).press(9, true));
             const copied = view.engine.picked_html();
             const cells = view.ask('cells');
-            return { ends, done, said, loud, broken, table: copied.slice(copied.indexOf('<table')), head: cells.filter((cell) => cell.head).length, whole: cells.filter((cell) => cell.whole).length, tall: cells[0]?.['height-said'] ?? null, fill: cells[0]?.fill ?? null, stand: cells[1]?.stand ?? null, texts: view.ask('blocks').map((block) => block.text) };
+            return { ends, done, said, loud, broken, table: copied.slice(copied.indexOf('<table')), notes: (view.ask('notes') ?? []).map((note) => [note.number, note.text]), head: cells.filter((cell) => cell.head).length, whole: cells.filter((cell) => cell.whole).length, tall: cells[0]?.['height-said'] ?? null, fill: cells[0]?.fill ?? null, stand: cells[1]?.stand ?? null, texts: view.ask('blocks').map((block) => block.text) };
         }""", base64.b64encode(packed_styles.getvalue()).decode())
         first, second, third = (styled['said'] + [{}, {}, {}])[:3]
         expected_first = {'indent-start': 36 * 64, 'first-line': 18 * 64, 'space-after': 12 * 64, 'line-percent': 150, 'keep-next': True, 'tabs': '28800:e:d', 'text-size': 14 * 64}
         expected_second = {'space-after': 8 * 64, 'line-exact': 14 * 64, 'text-size': 11 * 64}
         expected_third = {'space-before': 5 * 64, 'space-after': 8 * 64, 'line-least': 15 * 64, 'hanging': 10 * 64, 'page-break-before': True, 'text-size': 11 * 64}
         check('a Word file\'s paragraphs are set as its styles say', styled['done'] is True and styled['texts'][:3] == ['styled\tloud', 'usual', 'own'] and first.get('attrs') == expected_first and first.get('props', {}).get('bold') is True and second.get('attrs') == expected_second and third.get('attrs') == expected_third and styled['loud'].get('size') == 20 * 64 and styled['loud'].get('italic') is True and styled['loud'].get('bold') is True, styled)
+        check('and a note of the file is a note here, with its words', styled['notes'] == [[1, 'Said in a note, in two paragraphs & = 100%.']] and any(text == 'noted\ufffc and on' for text in styled['texts']), (styled['notes'], styled['texts'][-4:]))
         check('and what stands at the head and the foot of its pages, the first page\'s own too, with the numbers it counts', styled['ends'] == [['head', False, False, 'Page {page}\nsecond line'], ['head', True, False, 'First only'], ['foot', False, True, 'of {pages}']], styled['ends'])
         table_said = re.sub(r'</?span[^>]*>| dir="ltr"', '', styled.get('table', ''))
         check('and its page breaks, its capitals, and what its tables say of their cells, columns and rows', styled['texts'][3:9] == ['before a break', 'SHOUT', 'h1', 'h2', 'c1', 'c2'] and styled['broken'].get('page-break-before') is True and table_said.startswith('<table><colgroup><col style="width:100pt"><col style="width:150pt"></colgroup><tr><td style="background-color:#ffee00;"><p>h1</p></td><td style="vertical-align:middle;"><p>h2</p></td></tr>') and styled.get('head') == 2 and styled.get('whole') == 4 and styled.get('tall') == 30 * 64 and styled.get('fill') == 0xFFEE00FF and styled.get('stand') == 'middle', (styled['texts'], styled['broken'], table_said, styled.get('head'), styled.get('whole'), styled.get('tall'), styled.get('fill'), styled.get('stand')))

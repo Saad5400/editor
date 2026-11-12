@@ -49,6 +49,7 @@ COMMANDS = [
     ('insert-image', lambda r: {'src': '/fixtures/images/red.png', 'width': r.randint(10, 200) * 64, 'height': r.randint(10, 120) * 64}),
     ('set-image-lock', lambda r: {'index': 0, 'value': r.random() < 0.5}), ('set-image-place', lambda r: r.choice([{'index': 0}, {'index': 0, 'x': r.randint(-50, 300) * 64, 'y': r.randint(-50, 300) * 64}])),
     ('set-image-size', lambda r: {'index': 0, 'width': r.randint(10, 300) * 64, 'height': r.randint(10, 300) * 64}),
+    ('insert-note', lambda r: r.choice([{}, {'text': 'حاشية'}])), ('insert-note', lambda r: {'text': 'note'}), ('remove-note', lambda r: {}),
     ('insert-rule', lambda r: {}), ('toggle-quote', lambda r: {}), ('toggle-code', lambda r: {}),
     ('toggle-list', lambda r: {'kind': r.choice(['bullet', 'decimal', 'abjad', 'legal', 'arabic-indic'])}),
     ('indent-list', lambda r: {}), ('outdent-list', lambda r: {}),

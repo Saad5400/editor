@@ -66,6 +66,10 @@ fn stretch(out: &mut String, stretch: &Stretch, start: &TextStyle) {
                     }
                     out.push('>');
                 }
+                // A sign for something written elsewhere stands small above the line.
+                Shown::Mark(text) => {
+                    let _ = write!(out, "<sup>{}</sup>", safe(text));
+                }
                 // What the object's plugin wrote of it goes along, so that it is put in again as itself.
                 Shown::Boxed { text, .. } => match &object.carried {
                     Some(carried) => {
@@ -386,13 +390,21 @@ fn line(passage: &Passage) -> String {
         match &stretch.look.object {
             None => out.push_str(&stretch.text),
             Some(object) => {
-                let said = match &object.shown {
-                    Shown::Boxed { text, .. } => &**text,
-                    Shown::Picture(_) => object.said.as_deref().unwrap_or(""),
+                let (said, sign) = match &object.shown {
+                    Shown::Boxed { text, .. } => (&**text, false),
+                    Shown::Mark(text) => (&**text, true),
+                    Shown::Picture(_) => (object.said.as_deref().unwrap_or(""), false),
                 };
-                // Each character of the stretch stands for one object.
+                // Each character of the stretch stands for one object; a sign for something written
+                // elsewhere is set off from the words it follows.
                 for _ in stretch.text.chars() {
+                    if sign {
+                        out.push('[');
+                    }
                     out.push_str(said);
+                    if sign {
+                        out.push(']');
+                    }
                 }
             }
         }

@@ -367,7 +367,7 @@ class Reader {
                 const looks = looksOf([...near, ...this.given], link, near);
                 const write = (text) => {
                     const last = out[out.length - 1];
-                    const same = last && !last.picture && Object.keys({ ...last.looks, ...looks }).every((key) => last.looks[key] === looks[key]);
+                    const same = last && !last.picture && !last.object && Object.keys({ ...last.looks, ...looks }).every((key) => last.looks[key] === looks[key]);
                     if (same) {
                         last.text += text;
                     } else {
@@ -416,6 +416,15 @@ class Reader {
                         const picture = await this.picture(piece);
                         if (picture) {
                             out.push({ picture, looks: {} });
+                        }
+                    } else if (piece.localName === 'footnoteReference' || piece.localName === 'endnoteReference') {
+                        // A note of the file's — at the foot of its page, or at its end — is a note here,
+                        // with its words; what parts one value from the next is written as numbers.
+                        const notes = piece.localName === 'footnoteReference' ? this.about.footnotes : this.about.endnotes;
+                        const words = notes?.get(value(piece, 'id'));
+                        if (words) {
+                            const written = words.replace(/%/g, '%25').replace(/&/g, '%26').replace(/=/g, '%3D');
+                            out.push({ object: `insert-note?text=s:${written}`, looks: {} });
                         }
                     }
                 }
@@ -593,6 +602,26 @@ export async function read(file, { without = [] } = {}) {
         return null;
     }
     const about = await setting(found);
+    // The words of the file's notes, by the number each is known by: one line each, a space
+    // between the paragraphs of one.
+    for (const [name, part, one] of [['footnotes', 'word/footnotes.xml', 'footnote'], ['endnotes', 'word/endnotes.xml', 'endnote']]) {
+        const notes = new Map();
+        const all = await xml(found, part);
+        for (const note of children(all?.documentElement, one)) {
+            // The lines Word draws between the text and its notes are notes of a kind too, and no words.
+            if (value(note, 'type')) {
+                continue;
+            }
+            const lines = [...note.getElementsByTagNameNS(W, 'p')].map((paragraph) =>
+                [...paragraph.getElementsByTagNameNS(W, 't')].map((text) => text.textContent).join(''),
+            );
+            const words = lines.join(' ').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 4000);
+            if (words) {
+                notes.set(value(note, 'id'), words);
+            }
+        }
+        about[name] = notes;
+    }
     const reader = new Reader(found, about, 0);
     await reader.body(body);
     // The last paragraph of a file is the one its sheet's settings hang on: empty, it is no text.

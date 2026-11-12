@@ -2019,7 +2019,7 @@ fn several_commands_are_made_one_step_to_take_back() {
 }
 
 #[test]
-fn a_step_that_is_refused_does_not_stand_in_the_way_of_one_before_it_that_is_not() {
+fn a_step_that_is_refused_waits_with_the_steps_before_it() {
     use ed_product_clm::comment;
     let may = ed_product_clm::seated("owner");
     let mut session = Session::open_as(&plugins(), may, 7, 1, 0, &blank().unwrap().snapshot()).unwrap();
@@ -2035,16 +2035,18 @@ fn a_step_that_is_refused_does_not_stand_in_the_way_of_one_before_it_that_is_not
     send(&mut session, Request::default().press(DOC_END, false).typed(" two"));
     assert_eq!((texts(&session), notes(&session)), (vec!["one two".to_owned()], 1));
     // In a seat that may write notes and no words, the words written last are not hers to take
-    // back: the note before them is, and goes; the words wait.
+    // back, and the note under them waits with them: a step is taken back in the state the steps
+    // after it left, never from under one that still stands.
     session.seat_as(ed_product_clm::seated("commenter"));
     undo(&mut session);
-    assert_eq!((texts(&session), notes(&session)), (vec!["one two".to_owned()], 0));
     undo(&mut session);
-    assert_eq!(texts(&session), ["one two"], "nothing else is hers to take back");
-    // In her own seat again the words that waited are taken back, last written first.
+    assert_eq!((texts(&session), notes(&session)), (vec!["one two".to_owned()], 1));
+    // In her own seat again every step is there, last first.
     session.seat_as(ed_product_clm::seated("owner"));
     undo(&mut session);
-    assert_eq!(texts(&session), ["one"]);
+    assert_eq!((texts(&session), notes(&session)), (vec!["one".to_owned()], 1));
+    undo(&mut session);
+    assert_eq!((texts(&session), notes(&session)), (vec!["one".to_owned()], 0));
     undo(&mut session);
     assert_eq!(texts(&session), [""]);
 }

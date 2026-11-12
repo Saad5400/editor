@@ -104,6 +104,17 @@ impl Looks<'_> {
                 let height = Au(i32::try_from(scaled).unwrap_or(i32::MAX)).max(least);
                 Some(Drawn { what: What::Picture(Arc::clone(src)), width, height, float })
             }
+            Shown::Mark(text) => {
+                let inner = TextStyle { object: None, ..look.clone() };
+                let (line, across) = self.fitted(text, &inner, room);
+                let tall = line.rows.first().map_or(least, |row| row.height);
+                Some(Drawn {
+                    what: What::Boxed { text: Arc::new(line), fill: ed_display::Color(0) },
+                    width: across.max(least),
+                    height: tall,
+                    float: None,
+                })
+            }
             Shown::Boxed { text, fill } => {
                 let inner = TextStyle { object: None, highlight: None, ..look.clone() };
                 let pad = BOX_PAD.times(2);

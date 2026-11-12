@@ -421,7 +421,7 @@ export function tamed(blocks, without) {
             delete plain.carried;
         }
         plain.runs = plain.runs
-            .filter((run) => !(run.object && quiet('field')) && !(run.picture && quiet('image')))
+            .filter((run) => !(run.object && quiet(run.object.startsWith('insert-note') ? 'note' : 'field')) && !(run.picture && quiet('image')))
             .map((run) => (quiet('marks') && run.looks ? { ...run, looks: {} } : run));
         found.push(plain);
     }
