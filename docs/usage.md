@@ -133,6 +133,14 @@ keeps the file and resolves with its address, and the document names the picture
 without one, a picture under about 3 MB is kept inside the document. A click on a picture picks it;
 its lower corner makes it larger or smaller.
 
+## On a telephone
+
+Give `mount` `reading: 'auto'` and a window narrower than 640 pixels shows the document to be read:
+one column as wide as the screen in letters of their true size, without the page's margins, head
+and foot; fields that float on the printed page stand in their line. `view.setReading(false)`
+shows the printed pages, `view.setReading(true)` the column again; `view.reading` says which. It is
+this user's view only: the document, the others and the files are not touched.
+
 ## Looks and size
 
 - `view.setZoom(1.25)`; the wheel with Ctrl/⌘ and a pinch do the same.

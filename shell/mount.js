@@ -6,6 +6,8 @@ import { EditorView } from './editor.js';
 import { join } from './sync.js';
 
 let started = null;
+/** A window narrower than this, in pixels, is a telephone's. */
+const NARROW = 640;
 
 /**
  * Put the editor into `host`, an element that scrolls.
@@ -24,6 +26,10 @@ let started = null;
  * `upload`: a function handed a picture's `File` the user chose, pasted or dropped, that keeps it
  * and resolves with the address the document names it by. Without it small pictures are kept in
  * the document itself.
+ *
+ * `reading`: `true` to show the document to be read on a small screen — one column as wide as the
+ * window — instead of as it is printed; `'auto'` to do so in a window narrower than 640 pixels.
+ * `view.setReading(true | false)` changes it at any time; `view.reading` says which it is.
  *
  * `names`: a function from who the application says someone is to the name shown over their caret.
  * `cover`, `backdrop`, `zoom`, `resolve`, `sheet`: as the view takes them.
@@ -51,6 +57,11 @@ export async function mount(host, options = {}) {
         engine.fall_back_to(family);
     }
     const view = new EditorView(host, engine, options);
+    // On a narrow window — a telephone — the document is shown to be read, not as it is printed,
+    // where the application asks for that; `view.setReading(false)` shows the printed pages.
+    if (options.reading === true || (options.reading === 'auto' && host.clientWidth < NARROW)) {
+        view.setReading(true);
+    }
     if (room) {
         if (names) {
             room.link.nameOf = names;

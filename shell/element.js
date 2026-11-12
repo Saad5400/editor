@@ -5,7 +5,8 @@
 //   <ed-editor server="wss://…" doc="contract-7" pass-url="/editor-pass/contract-7" who="Ann"
 //              fonts='[{"family":"amiri","url":"/fonts/Amiri-Regular.ttf"}]'></ed-editor>
 //
-// Attributes: `server`, `doc`, `who`, `zoom`, `fonts` (JSON, as `mount` takes them), and one of
+// Attributes: `server`, `doc`, `who`, `zoom`, `reading` (`auto`, or `true`: the document shown to
+// be read on a small screen), `fonts` (JSON, as `mount` takes them), and one of
 // `pass` (the pass itself) or `pass-url` (an address that answers a fresh pass as text, asked again
 // whenever the connection comes back). Without `server` the document is one of the page alone.
 //
@@ -73,6 +74,7 @@ class EdEditor extends HTMLElement {
                 pass,
                 who: said('who') ?? '',
                 zoom: Number(said('zoom')) || 1,
+                reading: said('reading') === 'auto' ? 'auto' : said('reading') === 'true' || said('reading') === '',
                 fonts: JSON.parse(said('fonts') ?? '[]'),
                 upload: this.upload ?? undefined,
                 names: this.names ?? undefined,

@@ -20,5 +20,5 @@ pub use paint::{
     Hit, caret, cover, frame, hit, line_edge, line_step, object, paint, paint_fragment, step, text_nodes,
     text_nodes_all,
 };
-pub use resources::Resources;
+pub use resources::{Reading, Resources};
 pub use token::{Part, Token};

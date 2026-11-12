@@ -878,6 +878,30 @@ def main():
         finger.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
         narrow = small.evaluate('window.editor.zoom')
         check('two fingers show the pages larger and smaller', abs(wide - was * 2) < 0.01 and abs(narrow - was * 0.75) < 0.01 and small.evaluate('window.editor.engine.picked_text()') == '', (was, wide, narrow))
+        # On the telephone the document is shown to be read: one column as wide as the window, in
+        # letters of their true size; a field that floats on the printed page stands in its line;
+        # a tap still puts the caret and typing still writes. The printed pages come back on request.
+        small.evaluate("window.editor.setZoom(0.45)")
+        small.evaluate("""() => {
+            window.editor.send(new window.wire.Request().press(window.wire.MOTION.docStart, false));
+            window.editor.run('insert-field', { id: 'floats', name: 'Sign', type: 'signature', width: 100 * 64, height: 30 * 64, x: 300 * 64, y: 20 * 64 });
+        }""")
+        before = small.evaluate("({ text: window.editor.ask('blocks').map((b) => b.text).join('|'), width: window.editor.sheet.width, field: window.editor.ask('fields').find((f) => f.id === 'floats') })")
+        small.evaluate("window.editor.setReading(true)")
+        small.wait_for_timeout(200)
+        read = small.evaluate("({ text: window.editor.ask('blocks').map((b) => b.text).join('|'), width: window.editor.sheet.width, zoom: window.editor.zoom, page: document.querySelector('.ed-page').getBoundingClientRect().width, field: window.editor.ask('fields').find((f) => f.id === 'floats'), reading: window.editor.reading })")
+        check('to be read, the document is one column as wide as the window in letters of true size', read['reading'] is True and abs(read['page'] - 400) < 3 and read['zoom'] == 1 and abs(read['width'] - 300) <= 1 and read['text'] == before['text'], read)
+        check('a field that floats on the printed page stands inside the column', before['field']['x'] > 300 * 64 and 0 <= read['field']['x'] and read['field']['x'] + read['field']['width'] <= read['width'] * 64, (before['field'], read['field']))
+        column = small.evaluate("(() => { const box = document.querySelector('.ed-page').getBoundingClientRect(); return [box.left, box.top]; })()")
+        small.touchscreen.tap(column[0] + 200, column[1] + 300)
+        small.wait_for_timeout(200)
+        small.keyboard.type('READ')
+        typed = small.evaluate("window.editor.ask('blocks').map((b) => b.text).join('|')")
+        check('a tap puts the caret there and typing writes', 'READ' in typed and len(typed) == len(before['text']) + 4, typed[:200])
+        small.evaluate("window.editor.setReading(false)")
+        small.wait_for_timeout(200)
+        printed = small.evaluate("({ width: window.editor.sheet.width, reading: window.editor.reading, text: window.editor.ask('blocks').map((b) => b.text).join('|'), field: window.editor.ask('fields').find((f) => f.id === 'floats') })")
+        check('the printed pages come back on request, with the field floating where it did', printed['reading'] is False and printed['width'] == before['width'] and printed['text'] == typed and printed['field']['x'] == before['field']['x'], (printed, before))
         # The editor as an element of a page: it opens, says so, takes keys, tells of changes, and
         # leaves nothing behind when it is taken off the page; put back, it opens again.
         plain = browser.new_page(viewport={'width': 900, 'height': 700})

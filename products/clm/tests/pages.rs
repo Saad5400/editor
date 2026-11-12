@@ -351,6 +351,7 @@ impl World {
         let mut fresh =
             Paginator::new(Arc::clone(self.registry.layouts()), Policy::default(), self.pages.geometry());
         fresh.set_resources(Resources::new().with(book()));
+        fresh.set_reading(self.pages.reading());
         fresh.update(self.doc());
         assert!(fresh.run(usize::MAX));
         fresh
@@ -7230,4 +7231,137 @@ fn a_block_is_moved_to_where_another_stands() {
     assert!(world.try_run(paragraph::MOVE_BLOCK, &Args::new()).is_err());
     world.doc().check().unwrap();
     world.settle();
+}
+
+#[test]
+fn the_document_is_laid_out_to_be_read_on_a_small_screen_and_as_printed_again() {
+    let mut world = World::new(sheet(260, 300));
+    world.write(&[LATIN, "sign here", LATIN, LATIN]);
+    world.run(document::ADD_PAGE_HEAD, &Args::new().with("text", word("HEAD")));
+    world.run(document::SET_FOOTER, &Args::new().with("text", word("p {page}")));
+    world.field(1, 9, "sign", "Sign", "signature");
+    let far = |points: i32| int(i64::from(pt(points).0));
+    world.run(field::SET_FIELD, &Args::new().with("id", word("sign")).with("x", far(150)).with("y", far(40)));
+    let printed = world.settle();
+    let print_sheet = world.pages.geometry();
+    let texts = |world: &World, page: usize| -> Vec<String> {
+        lettered(&world.pages.show(page).unwrap()).into_iter().map(|run| run.3).collect()
+    };
+    assert!(texts(&world, 0).contains(&"HEAD".to_owned()) && texts(&world, 0).contains(&"p 1".to_owned()));
+    let line_of = |pages: &[Page], geometry: &Geometry| pieces(&pages[0], geometry)[1].fragment.size.block;
+    let one_line = line_of(&printed, &print_sheet);
+    // To be read: one narrow column on the sheet that was set, starting at the side the document
+    // starts at, with nothing of the document's own sheet and nothing at the ends of pages.
+    let narrow = Geometry {
+        width: pt(160),
+        height: pt(900),
+        top: pt(8),
+        bottom: pt(8),
+        start: pt(10),
+        end: pt(10),
+        rtl: false,
+    };
+    world.pages.set_reading(true);
+    world.pages.set_geometry(narrow);
+    let read = world.settle();
+    let sheet_now = world.pages.geometry();
+    assert_eq!(sheet_now, narrow);
+    assert!(world.pages.reading());
+    assert!(
+        !texts(&world, 0).iter().any(|text| text == "HEAD" || text.starts_with("p ")),
+        "{:?}",
+        texts(&world, 0)
+    );
+    assert_eq!(pieces(&read[0], &sheet_now)[0].y, pt(8), "the text starts at the top of the column");
+    // What floats on the printed page stands in its line: the line is as tall as its box, and the
+    // box is inside the column.
+    let read_line = line_of(&read, &sheet_now);
+    assert!(read_line > one_line && read_line >= pt(20), "{read_line:?} {one_line:?}");
+    let shown = boxes(&paint(&read[0], &sheet_now));
+    assert_eq!(shown.len(), 1);
+    assert!(shown[0].1.x >= pt(10) && shown[0].1.x.plus(shown[0].1.width) <= pt(150), "{:?}", shown[0].1);
+    // The document itself is as it was: not a letter, not a setting.
+    assert_eq!(world.texts()[1], "sign here\u{FFFC}");
+    // As printed again: the document's sheet, its head and foot, the field floating where it did.
+    world.pages.set_reading(false);
+    world.pages.set_geometry(sheet(260, 300));
+    let again = world.settle();
+    assert_eq!(world.pages.geometry(), print_sheet);
+    assert_eq!(again.len(), printed.len());
+    assert!(texts(&world, 0).contains(&"HEAD".to_owned()));
+    assert_eq!(line_of(&again, &print_sheet), one_line);
+    // A document that starts at the right is read from the right: that much of its sheet stays.
+    world.run(document::SET_PAGE, &Args::new().with(document::PAGE_DIRECTION, word("rtl")));
+    world.pages.set_reading(true);
+    world.pages.set_geometry(narrow);
+    world.pages.update(world.editor.view());
+    assert_eq!(world.pages.geometry(), Geometry { rtl: true, ..narrow });
+}
+
+#[test]
+fn a_field_that_floats_keeps_its_place_by_its_block_through_changes() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["first block", "the block the field belongs to", "last block"]);
+    world.field(1, 4, "sign", "Sign", "signature");
+    let far = |points: i32| int(i64::from(pt(points).0));
+    world.run(field::SET_FIELD, &Args::new().with("id", word("sign")).with("x", far(120)).with("y", far(25)));
+    // Where the field's box stands on the page, and where its block starts.
+    let places = |world: &mut World| {
+        let geometry = world.pages.geometry();
+        let pages = world.settle();
+        let rect = boxes(&paint(&pages[0], &geometry))[0].1;
+        let block =
+            pieces(&pages[0], &geometry).into_iter().find(|piece| piece.node == world.block(1)).unwrap();
+        ((rect.x, rect.y), (block.x, block.y))
+    };
+    let (at, block) = places(&mut world);
+    assert_eq!(at, (block.0.plus(pt(120)), block.1.plus(pt(25))));
+    // Text written inside its own block, before and after the place it is anchored at, and a look
+    // that makes the block's lines taller: the field does not move.
+    world.caret(1, 0);
+    world.type_text("More words at the very start of ");
+    world.caret(1, 60);
+    world.type_text(" and more at its end");
+    assert_eq!(places(&mut world), (at, block), "typing in its block does not move it");
+    // A block written above pushes its block down, and the field with it by exactly as much; it
+    // stays as far across.
+    world.caret(0, 0);
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    let (moved, pushed) = places_after_blocks(&mut world, 3);
+    assert_eq!(moved.0, at.0);
+    assert_eq!(moved.1.minus(at.1), pushed.1.minus(block.1));
+    assert!(pushed.1 > block.1);
+    // Taken back, it is exactly where it was.
+    world.editor.undo();
+    world.editor.undo();
+    assert_eq!(places(&mut world), (at, block));
+    // The document stored and opened again — as the server keeps it — shows it at the same place:
+    // nothing about where it stands is worked out anew from the page.
+    let stored = world.doc().snapshot();
+    let opened = Document::from_snapshot(&stored).unwrap();
+    let mut pages = Paginator::new(Arc::clone(world.registry.layouts()), Policy::default(), sheet(260, 2000));
+    pages.set_resources(Resources::new().with(book()));
+    pages.update(&opened);
+    assert!(pages.run(usize::MAX));
+    let again = boxes(&paint(&pages.pages()[0], &pages.geometry()))[0].1;
+    assert_eq!((again.x, again.y), at);
+    // Its block split in two before its anchor: it goes with the half that holds its anchor.
+    world.caret(1, 5);
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    let geometry = world.pages.geometry();
+    let pages = world.settle();
+    let rect = boxes(&paint(&pages[0], &geometry))[0].1;
+    let holder = pieces(&pages[0], &geometry).into_iter().find(|piece| piece.node == world.block(2)).unwrap();
+    assert_eq!((rect.x, rect.y), (holder.x.plus(pt(120)), holder.y.plus(pt(25))));
+}
+
+/// As `places` in the test above, for the field's block at another number.
+fn places_after_blocks(world: &mut World, number: usize) -> ((Au, Au), (Au, Au)) {
+    let geometry = world.pages.geometry();
+    let pages = world.settle();
+    let rect = boxes(&paint(&pages[0], &geometry))[0].1;
+    let block =
+        pieces(&pages[0], &geometry).into_iter().find(|piece| piece.node == world.block(number)).unwrap();
+    ((rect.x, rect.y), (block.x, block.y))
 }

@@ -150,9 +150,37 @@ impl Paginator {
         self.on_sheet();
     }
 
+    /// Lay the document out to be read on a small screen, or — with `false` — as it is printed
+    /// again. For reading, the sheet is the one that was set and nothing else: the document's own
+    /// sheet, the head and the foot of pages and what floats are for print. Every page is made again.
+    pub fn set_reading(&mut self, reading: bool) {
+        if reading == self.reading() {
+            return;
+        }
+        let resources = self.resources.clone();
+        self.resources = if reading {
+            resources.with(Arc::new(crate::Reading))
+        } else {
+            resources.without::<crate::Reading>()
+        };
+        self.cache.clear();
+        self.forget_pages();
+        self.on_sheet();
+    }
+
+    /// Whether the document is laid out to be read on a small screen.
+    pub fn reading(&self) -> bool {
+        self.resources.get::<crate::Reading>().is_some()
+    }
+
     /// Put the pages on the sheet the document asks for, or the one set when it asks for none.
     fn on_sheet(&mut self) {
         let geometry = match &self.doc {
+            // Read on a small screen, the document keeps the side it starts at and nothing else of
+            // its sheet.
+            Some(doc) if self.reading() => {
+                Geometry { rtl: self.layouts.geometry(doc, self.base).rtl, ..self.base }
+            }
             Some(doc) => {
                 let geometry = self.layouts.geometry(doc, self.base);
                 let sheet = crate::layout::Sheet {
@@ -239,7 +267,7 @@ impl Paginator {
     /// number of pages, so it can change while pages are still being made.
     pub fn show(&self, page: usize) -> Option<ed_display::List> {
         let mut list = crate::paint::paint(self.pages.get(page)?, &self.geometry);
-        if let Some(doc) = &self.doc {
+        if let Some(doc) = self.doc.as_ref().filter(|_| !self.reading()) {
             let sheet = crate::layout::Sheet {
                 doc,
                 resources: &self.resources,
@@ -424,6 +452,9 @@ impl Paginator {
 
     /// What stands outside the flow on the page of a number, when there are `pages` of them.
     fn stood_on(&self, doc: &Document, number: usize, pages: usize) -> Vec<crate::layout::Stood> {
+        if self.reading() {
+            return Vec::new();
+        }
         let sheet = crate::layout::Sheet {
             doc,
             resources: &self.resources,

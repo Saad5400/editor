@@ -28,6 +28,7 @@
                 doc: query.get('doc') ?? 'trial',
                 pass: query.get('pass') ?? '',
                 zoom: Number(query.get('zoom')) || 1,
+                reading: query.get('reading') === 'auto' ? 'auto' : query.get('reading') === 'true',
                 fonts: [
                     { family: 'amiri', url: '../fixtures/fonts/Amiri-Regular.ttf' },
                     { family: 'crimson', url: '../fixtures/fonts/CrimsonText-Regular.ttf' },

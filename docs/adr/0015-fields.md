@@ -74,10 +74,18 @@ Status: accepted, 2026-11-12. Source: `editor-study/study/07-current-editor-inve
     stamp — stands in a colour of its own among the empty ones, until it is filled. The file to
     sign leaves that colour out with the others.
 
+17. A field that floats keeps its place by its block through every change: text written in its
+    block, before or after its anchor, does not move it; blocks written above move it down by
+    exactly as much as its block; undone, stored and opened again, it is where it was. Nothing
+    about its place is worked out from the page: it is two lengths from its block's corner, kept in
+    the document. (The old editor's floating inputs drifted on reload because their place was
+    measured from the page.)
+
 ## Enforced by
 
 | Decision | Enforcing artifact |
 | --- | --- |
+| 17 | `a_field_that_floats_keeps_its_place_by_its_block_through_changes` in `products/clm/tests/pages.rs` |
 | 16 | `an_empty_field_the_document_waits_for_stands_out` in `products/clm/tests/pages.rs` |
 | 15 | `a_field_of_choices_is_filled_only_with_what_may_be_chosen` in `products/clm/tests/pages.rs` |
 | 1, 4 | `a_field_is_a_box_in_its_line_that_shows_its_name_until_it_is_filled`; four checks in `cargo xtask web-test` |

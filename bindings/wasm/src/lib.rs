@@ -155,6 +155,19 @@ fn args(input: &mut In<'_>) -> Option<Args> {
     Some(args)
 }
 
+/// A sheet as a request says it: its two sides, its four margins, whether it starts at the right.
+fn sheet(input: &mut In<'_>) -> Option<Geometry> {
+    Some(Geometry {
+        width: input.au()?,
+        height: input.au()?,
+        top: input.au()?,
+        bottom: input.au()?,
+        start: input.au()?,
+        end: input.au()?,
+        rtl: input.flag()?,
+    })
+}
+
 impl Session {
     /// Open a document as one user. `first_counter` is the first id counter this actor has not used and
     /// `seq` the number of the last commit the snapshot holds.
@@ -346,15 +359,7 @@ impl Session {
                 Done::Nothing
             }
             7 => {
-                let geometry = Geometry {
-                    width: input.au()?,
-                    height: input.au()?,
-                    top: input.au()?,
-                    bottom: input.au()?,
-                    start: input.au()?,
-                    end: input.au()?,
-                    rtl: input.flag()?,
-                };
+                let geometry = sheet(input)?;
                 self.view.set_up(|pages| pages.set_geometry(geometry));
                 Done::Changed
             }
@@ -374,6 +379,17 @@ impl Session {
             }
             // Turn what is picked round: its other end is the one that moves now.
             13 => moved(self.view.turn()),
+            15 => {
+                // Lay the document out to be read on a small screen — one column on the sheet
+                // given, without what belongs to print — or, with a flag of no, as it is printed.
+                let reading = input.flag()?;
+                let geometry = sheet(input)?;
+                self.view.set_up(|pages| {
+                    pages.set_reading(reading);
+                    pages.set_geometry(geometry);
+                });
+                Done::Changed
+            }
             14 => {
                 // From now on what the user writes is suggested, under the name they give; or, with
                 // a flag of no, written as before.

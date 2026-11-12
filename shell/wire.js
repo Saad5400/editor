@@ -116,6 +116,16 @@ export class Request {
         return this.word(7).word(width).word(height).word(top).word(bottom).word(start).word(end).word(rtl ? 1 : 0);
     }
 
+    /**
+     * Lay the document out to be read on a small screen, on the sheet given — one column, without
+     * what belongs to print — or, with `on` false, as it is printed, on that sheet where the
+     * document asks for none of its own.
+     */
+    reading(on, { width, height, top, bottom, start, end, rtl }) {
+        this.word(15).word(on ? 1 : 0);
+        return this.word(width).word(height).word(top).word(bottom).word(start).word(end).word(rtl ? 1 : 0);
+    }
+
     /** `commits`: an array of byte arrays from the server. */
     receive(commits) {
         const inner = new Request();

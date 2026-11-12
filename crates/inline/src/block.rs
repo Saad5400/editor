@@ -38,6 +38,8 @@ struct Looks<'a> {
     /// No picture is set wider than this: the room a line has.
     widest: Au,
     fonts: Option<&'a Fonts>,
+    /// The text is set to be read on a small screen: nothing floats, everything stands in its line.
+    reading: bool,
     made: Vec<(TextStyle, Arc<Style>)>,
     spans: Vec<Span>,
     paints: Vec<Paint>,
@@ -86,8 +88,9 @@ impl Looks<'_> {
     fn object(&self, look: &TextStyle) -> Option<Drawn> {
         let object = look.object.as_ref()?;
         let least = Au::points(1);
+        let float = object.float.filter(|_| !self.reading);
         // What floats is not in a line, and no line's width holds it back.
-        let room = if object.float.is_some() { Au::MAX } else { self.widest.max(least) };
+        let room = if float.is_some() { Au::MAX } else { self.widest.max(least) };
         let (asked, height) = (object.width.max(least), object.height.max(least));
         match &object.shown {
             // A picture keeps its shape.
@@ -96,7 +99,7 @@ impl Looks<'_> {
                 let scaled =
                     i64::from(height.0).saturating_mul(i64::from(width.0)).div_euclid(i64::from(asked.0));
                 let height = Au(i32::try_from(scaled).unwrap_or(i32::MAX)).max(least);
-                Some(Drawn { what: What::Picture(Arc::clone(src)), width, height, float: object.float })
+                Some(Drawn { what: What::Picture(Arc::clone(src)), width, height, float })
             }
             Shown::Boxed { text, fill } => {
                 let inner = TextStyle { object: None, highlight: None, ..look.clone() };
@@ -109,7 +112,7 @@ impl Looks<'_> {
                     what: What::Boxed { text: Arc::new(line), fill: *fill },
                     width,
                     height: height.max(tall),
-                    float: object.float,
+                    float,
                 })
             }
         }
@@ -179,6 +182,7 @@ impl TextBlock {
                 .minus(block.indent_end)
                 .minus(block.first_line.max(block.hanging)),
             fonts: cx.resources.get::<Fonts>(),
+            reading: cx.resources.get::<ed_layout::Reading>().is_some(),
             made: Vec::new(),
             spans: Vec::new(),
             paints: Vec::new(),
@@ -210,8 +214,14 @@ impl TextBlock {
 /// One line of text in one look, not broken whatever its length: what stands outside the document's own
 /// text, such as the line at the head of a page.
 pub fn one_line(text: &str, look: &TextStyle, base: Base, fonts: Option<&Fonts>) -> Para {
-    let mut looks =
-        Looks { widest: Au(i32::MAX), fonts, made: Vec::new(), spans: Vec::new(), paints: Vec::new() };
+    let mut looks = Looks {
+        widest: Au(i32::MAX),
+        fonts,
+        reading: false,
+        made: Vec::new(),
+        spans: Vec::new(),
+        paints: Vec::new(),
+    };
     looks.push(look, text.len());
     let block = BlockStyle { base, ..BlockStyle::default() };
     Para::build(text, &looks.spans, looks.paints, &block, Au(i32::MAX), sane(look.size))

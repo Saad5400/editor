@@ -1,0 +1,33 @@
+# 0042 — A layout for reading on a small screen
+
+Status: accepted, 2026-11-12. Source: Saad, 2026-11-12: on a telephone the document should be shown as writing programs for telephones show it — easy to read, not "the print version" — with fields and inputs at places that make sense, and the print layout one choice away. A printed A4 page on a telephone is letters of three points.
+
+## Decisions
+
+1. A view is laid out for print or for reading (`Paginator::set_reading`, record 15,
+   `view.setReading`). It is a choice of one user's view: nothing in the document changes, the
+   server and everyone else are not told, and the files (PDF, Word) are always the printed ones.
+2. For reading, the sheet is the one the view sets and nothing else of the document's: one column
+   as wide as the window, in letters of their true size, with narrow margins. The document keeps
+   the side it starts at.
+3. What belongs to print is left out: the head and the foot of pages, the lines at the ends of
+   pages, page numbers. Pages are a few screens long with nothing between them: they read as one.
+4. What floats on the printed page — a field or a picture put beside the text — stands in its
+   line, at the place of the text it is anchored to: where it belongs in the reading. Fields stay
+   fields: they are clicked, filled and told as on the printed page.
+5. The shell lays out for reading when asked (`mount`'s `reading: true`), or by itself in a window
+   narrower than 640 pixels (`reading: 'auto'`); a window that changes its width is read at the
+   new width.
+
+## Enforced by
+
+| Decision | Enforcing artifact |
+| --- | --- |
+| 1–4 | `the_document_is_laid_out_to_be_read_on_a_small_screen_and_as_printed_again` in `products/clm/tests/pages.rs` |
+| 1, 2, 4, 5 | four checks in `cargo xtask web-test` on a page with a touch screen 400 pixels wide |
+
+## Not built yet
+
+- A table too wide to read in a narrow column scrolled sideways (its columns are made narrower).
+- The size of the letters chosen by the reader; the reading layout offered on a wide window.
+- Tried on a real telephone.

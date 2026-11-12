@@ -14,6 +14,8 @@ const props = withDefaults(
         doc?: string;
         // An address of the application that answers a fresh pass as text.
         passUrl?: string;
+        // `auto`: on a telephone the document is shown to be read, not as it is printed.
+        reading?: 'auto' | boolean;
         // The name this user's suggestions and comments are made under.
         who?: string;
         fonts?: { family: string; url: string; bold?: boolean; italic?: boolean }[];
@@ -22,7 +24,7 @@ const props = withDefaults(
         // The name shown over another user's caret, from who the pass says they are.
         names?: (who: string) => string;
     }>(),
-    { fonts: () => [] },
+    { fonts: () => [], reading: 'auto' },
 );
 
 const emit = defineEmits<{
@@ -53,6 +55,7 @@ onMounted(async () => {
         doc: props.doc,
         'pass-url': props.passUrl,
         who: props.who,
+        reading: props.reading === 'auto' ? 'auto' : props.reading ? 'true' : undefined,
         fonts: JSON.stringify(props.fonts),
     };
     for (const [name, value] of Object.entries(said)) {

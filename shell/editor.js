@@ -24,6 +24,8 @@ const STYLE = `
 .ed-pages { position: relative; margin: 0 auto; cursor: text; }
 .ed-page { position: absolute; left: 0; background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 0.25); cursor: inherit; }
 .ed-page canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ed-host.ed-reading { background: #fff; }
+.ed-reading .ed-page { box-shadow: none; }
 .ed-ghost { position: absolute; border: 1px dashed #1c7ed6; background: rgb(28 126 214 / 0.08); pointer-events: none; box-sizing: border-box; }
 .ed-front.ed-blink { animation: ed-blink 1.06s steps(1) infinite; }
 @keyframes ed-blink { 50% { visibility: hidden; } }
@@ -62,6 +64,11 @@ export class EditorView {
         // address the document is to name it by. Without it a small picture is kept in the document.
         this.upload = options.upload ?? null;
         this.scale = (96 / 72) * (options.zoom ?? 1);
+        // The sheet the pages are printed on where the document asks for none, and whether the
+        // document is shown to be read on a small screen instead: one column as wide as the window.
+        this.printSheet = { ...A4, ...options.sheet };
+        this.reading = false;
+        this.readingWidth = 0;
         this.fonts = new Map();
         this.images = new Map();
         this.shown = new Map();
@@ -156,7 +163,14 @@ export class EditorView {
             },
             { passive: false },
         );
-        this.resizes = new ResizeObserver(() => this.draw());
+        this.resizes = new ResizeObserver(() => {
+            // A window that changed its width — a telephone turned on its side — is read at the new width.
+            if (this.reading && Math.abs(this.host.clientWidth - this.readingWidth) > 1) {
+                this.setReading(true);
+                return;
+            }
+            this.draw();
+        });
         this.resizes.observe(host);
         this.pages.addEventListener('pointerdown', (event) => this.pointerDown(event));
         this.pages.addEventListener('pointermove', (event) => this.pointerMove(event));
@@ -283,7 +297,7 @@ export class EditorView {
     /** Go to a page: its top at the top of the window. */
     revealPage(page) {
         const to = Math.min(Math.max(0, page), Math.max(0, this.state.pages - 1));
-        this.host.scrollTop = this.top(to) - GAP;
+        this.host.scrollTop = this.top(to) - this.gap;
         this.draw();
     }
 
@@ -511,8 +525,8 @@ export class EditorView {
             return;
         }
         // The page at the top of the window and how far down it the window starts, in points.
-        const step = this.pageHeight + GAP;
-        const page = Math.max(0, Math.floor((this.host.scrollTop - GAP - this.lead) / step));
+        const step = this.pageHeight + this.gap;
+        const page = Math.max(0, Math.floor((this.host.scrollTop - this.gap - this.lead) / step));
         const down = (this.host.scrollTop - this.top(page)) / this.scale;
         this.scale = next;
         this.size();
@@ -520,9 +534,42 @@ export class EditorView {
         this.draw();
     }
 
+    /** The room between two pages: none where the document is read as one column. */
+    get gap() {
+        return this.reading ? 0 : GAP;
+    }
+
+    /**
+     * Show the document to be read on a small screen, as a telephone's own writing programs do: one
+     * column as wide as the window, in letters of their true size, without the sheet's margins, the
+     * head and the foot of pages; what floats on the printed page — a field put beside the text —
+     * stands in its line, where it belongs in the reading. Nothing in the document changes, and
+     * everyone else sees it as they chose to. With `false` the pages are shown as they are printed.
+     */
+    setReading(on) {
+        this.reading = on === true;
+        this.host.classList.toggle('ed-reading', this.reading);
+        let sheet = this.printSheet;
+        if (this.reading) {
+            this.scale = 96 / 72;
+            this.readingWidth = this.host.clientWidth;
+            const width = Math.max(160, Math.floor(this.readingWidth / this.scale));
+            // Pages a few screens long, with nothing between them: they read as one.
+            const height = Math.max(600, Math.floor((this.host.clientHeight / this.scale) * 3));
+            sheet = { width, height, top: 12, bottom: 12, start: 14, end: 14, rtl: this.printSheet.rtl };
+        }
+        const lengths = Object.fromEntries(
+            ['width', 'height', 'top', 'bottom', 'start', 'end'].map((side) => [side, Math.round(sheet[side] * AU)]),
+        );
+        for (const entry of this.shown.values()) {
+            entry.drawn = '';
+        }
+        return this.send(new Request().reading(this.reading, { ...lengths, rtl: sheet.rtl === true }), true);
+    }
+
     /** How far down the first page starts because a cover stands before it. */
     get lead() {
-        return this.cover ? this.pageHeight + GAP : 0;
+        return this.cover ? this.pageHeight + this.gap : 0;
     }
 
     /**
@@ -565,7 +612,7 @@ export class EditorView {
             picture.setAttribute('src', address);
         }
         picture.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block';
-        this.coverSheet.style.top = `${GAP}px`;
+        this.coverSheet.style.top = `${this.gap}px`;
         this.coverSheet.style.width = `${this.pageWidth}px`;
         this.coverSheet.style.height = `${this.pageHeight}px`;
     }
@@ -579,7 +626,7 @@ export class EditorView {
     }
 
     top(page) {
-        return GAP + this.lead + page * (this.pageHeight + GAP);
+        return this.gap + this.lead + page * (this.pageHeight + this.gap);
     }
 
     /** Scroll so that the caret is in the window. */
@@ -605,9 +652,9 @@ export class EditorView {
     draw() {
         const { pages } = this.state;
         this.size();
-        const step = this.pageHeight + GAP;
+        const step = this.pageHeight + this.gap;
         const from = this.host.scrollTop - this.lead;
-        const first = Math.max(0, Math.floor((from - GAP) / step));
+        const first = Math.max(0, Math.floor((from - this.gap) / step));
         const last = Math.min(pages - 1, Math.floor((from + this.host.clientHeight) / step));
         this.placeCover();
         for (const [page, entry] of this.shown) {
@@ -870,7 +917,7 @@ export class EditorView {
     place(event) {
         const box = this.pages.getBoundingClientRect();
         const y = event.clientY - box.top - this.lead;
-        const step = this.pageHeight + GAP;
+        const step = this.pageHeight + this.gap;
         const page = Math.min(Math.max(Math.floor(y / step), 0), Math.max(this.state.pages - 1, 0));
         const k = AU / this.scale;
         return {
