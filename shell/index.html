@@ -104,6 +104,9 @@
             <button data-run="set-align" data-value="justify">ضبط السطور من الطرفين</button>
             <button data-run="set-direction" data-value="rtl">فقرة من اليمين</button>
             <button data-run="set-direction" data-value="ltr">فقرة من اليسار</button>
+            <button id="zoom-in">تكبير الصفحة</button>
+            <button id="zoom-out">تصغير الصفحة</button>
+            <button id="zoom-true">الحجم الحقيقي</button>
             <button id="undo">تراجع</button>
             <button id="redo">إعادة</button>
             <span id="status"></span>
@@ -171,7 +174,10 @@
                 // Keep the caret: a button must not take the keyboard away from the page.
                 button.addEventListener('mousedown', (event) => event.preventDefault());
                 button.addEventListener('click', () => {
-                    if (button.id === 'footer') {
+                    if (button.id.startsWith('zoom')) {
+                        const steps = { 'zoom-in': view.zoom * 1.25, 'zoom-out': view.zoom / 1.25, 'zoom-true': 1 };
+                        view.setZoom(steps[button.id]);
+                    } else if (button.id === 'footer') {
                         view.run('set-footer', { text: 'صفحة {page} من {pages}', align: 'center' });
                     } else if (button.id === 'clause') {
                         view.run('insert-clause', { id: crypto.randomUUID() });

@@ -70,6 +70,17 @@ export class EditorView {
         host.append(this.pages);
 
         host.addEventListener('scroll', () => this.draw());
+        // The wheel with the command key shows the pages larger or smaller, as it does a web page.
+        host.addEventListener(
+            'wheel',
+            (event) => {
+                if (MAC ? event.metaKey : event.ctrlKey) {
+                    event.preventDefault();
+                    this.setZoom(this.zoom * (event.deltaY < 0 ? 1.1 : 1 / 1.1));
+                }
+            },
+            { passive: false },
+        );
         this.resizes = new ResizeObserver(() => this.draw());
         this.resizes.observe(host);
         this.pages.addEventListener('pointerdown', (event) => this.pointerDown(event));
@@ -234,6 +245,30 @@ export class EditorView {
             this.waiting = null;
             this.send(new Request().layout(8));
         }, 0);
+    }
+
+    /** How large the pages are shown: 1 is their true size. */
+    get zoom() {
+        return this.scale / (96 / 72);
+    }
+
+    /**
+     * Show the pages larger or smaller, between a quarter and four times their true size. What stood
+     * at the top of the window stays there.
+     */
+    setZoom(zoom) {
+        const next = (96 / 72) * Math.min(4, Math.max(0.25, Number(zoom) || 1));
+        if (next === this.scale) {
+            return;
+        }
+        // The page at the top of the window and how far down it the window starts, in points.
+        const step = this.pageHeight + GAP;
+        const page = Math.max(0, Math.floor((this.host.scrollTop - GAP) / step));
+        const down = (this.host.scrollTop - this.top(page)) / this.scale;
+        this.scale = next;
+        this.size();
+        this.host.scrollTop = Math.max(0, this.top(page) + down * next);
+        this.draw();
     }
 
     get pageWidth() {

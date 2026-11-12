@@ -428,6 +428,49 @@ def main():
         page.keyboard.up('Control')
         check('a click with the command key follows it', page.evaluate('window.followed') == ['https://example.com/terms'],
               page.evaluate('window.followed'))
+        # The pages shown larger and smaller: the same page, the same places, what was at the top of
+        # the window still there.
+        page.keyboard.press('Control+Home')
+        page.keyboard.press('Control+End')
+        measure = """() => {
+            const host = document.getElementById('host');
+            const element = document.querySelector('.ed-page');
+            const first = Number(element.dataset.page);
+            return { zoom: window.editor.zoom, width: element.getBoundingClientRect().width, first,
+                down: (host.scrollTop - window.editor.top(first)) / window.editor.scale,
+                caret: window.editor.state.caret, pages: window.editor.state.pages };
+        }"""
+        before = page.evaluate(measure)
+        page.evaluate('window.editor.setZoom(2)')
+        larger = page.evaluate(measure)
+        check('the pages are shown twice as large', larger['zoom'] == 2 and abs(larger['width'] - 2 * before['width']) < 1, (before, larger))
+        check('with the same pages and the same caret', (larger['pages'], larger['caret']) == (before['pages'], before['caret']), (before, larger))
+        check('and what was at the top of the window is still there', larger['first'] == before['first'] and abs(larger['down'] - before['down']) < 1, (before, larger))
+        # A click lands on the same text at any size: the caret is sent away, then put back by a click
+        # where it stood, in pages shown at half their size.
+        page.evaluate('window.editor.setZoom(0.5)')
+        page.keyboard.press('Control+Home')
+        away = page.evaluate('window.editor.state.caret')
+        page.keyboard.press('Control+End')
+        page.keyboard.press('Control+Home')
+        page.evaluate("document.getElementById('host').scrollTop = 1e9")
+        page.wait_for_timeout(100)
+        spot = page.evaluate("""(caret) => {
+            const k = window.editor.scale / 64;
+            const box = document.querySelector(`.ed-page[data-page="${caret.page}"]`).getBoundingClientRect();
+            return [box.left + caret.x * k + 1, box.top + (caret.y + caret.height / 2) * k];
+        }""", before['caret'])
+        page.mouse.click(spot[0], spot[1])
+        clicked = page.evaluate('window.editor.state.caret')
+        check('a click finds the same place in pages shown smaller', away != before['caret'] and clicked == before['caret'], (away, clicked, before['caret']))
+        page.evaluate('window.editor.setZoom(100)')
+        most = page.evaluate('window.editor.zoom')
+        page.evaluate('window.editor.setZoom(0.01)')
+        least = page.evaluate('window.editor.zoom')
+        check('no larger than four times and no smaller than a quarter', (most, least) == (4, 0.25), (most, least))
+        page.evaluate('window.editor.setZoom(1)')
+        again = page.evaluate(measure)
+        check('back at their true size the pages are as they were', abs(again['width'] - before['width']) < 1 and again['caret'] == before['caret'], (before, again))
         # Text composed by the keyboard — a word spelt out before it is chosen — stands in the document
         # while it changes, through the browser's own way of composing.
         page.keyboard.press('Control+End')
