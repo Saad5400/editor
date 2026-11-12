@@ -7,10 +7,10 @@ use std::sync::Arc;
 use ed_api::base::Au;
 use ed_api::display::Color;
 use ed_api::inline::{Object, Shown, TextStyle, picture_address};
-use ed_api::model::{AttrValue, PropKey, Props, TextProps};
+use ed_api::model::{AttrValue, Body, Document, PropKey, Props, TextProps};
 use ed_api::{
-    Applied, Args, CommandError, Name, Plugin, PropSpec, RegisterError, Registrar, Scope, Tx, ValueType,
-    prop_key,
+    Applied, Args, CommandError, Name, Plugin, PropSpec, RegisterError, Registrar, Scope, Told, Tx,
+    ValueType, prop_key,
 };
 
 pub const ID: &str = "image";
@@ -40,6 +40,36 @@ pub const OBJECT: char = '\u{FFFC}';
 const SIDES: (i64, i64) = (64, 4000 * 64);
 /// The side a picture stands with when none that makes sense is stored.
 const FALLBACK: i64 = 100 * 64;
+
+/// A question: every picture of the document in reading order, each with whether it `floats`. Each
+/// record is about the picture's character, so whoever lays the document out adds where its box
+/// stands: what a hand that drags its corner needs.
+pub const IMAGES: &str = "images";
+
+fn told(doc: &Document, _: &Args) -> Vec<Told> {
+    let mut found = Vec::new();
+    for node in ed_api::text_nodes(doc) {
+        let Some(holder) = doc.node(node) else { continue };
+        let Body::Inline(runs) = holder.body() else { continue };
+        let mut end = 0_u64;
+        for run in runs.iter().filter(|run| run.is_live()) {
+            let start = end;
+            let units = u64::try_from(run.text().encode_utf16().count()).unwrap_or(u64::MAX);
+            end = start.saturating_add(units);
+            if !run.props().get(key(IMAGE)).is_some_and(is_source) {
+                continue;
+            }
+            let floats =
+                [X, Y].iter().all(|name| matches!(run.props().get(key(name)), Some(AttrValue::Int(_))));
+            // Pictures side by side with one look are one run: each character is a picture.
+            for at in start..end {
+                let said = Args::new().with("floats", AttrValue::Bool(floats));
+                found.push(Told { said, at: Some((node, at)), of: None });
+            }
+        }
+    }
+    found
+}
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Image;
@@ -167,6 +197,7 @@ impl Plugin for Image {
         r.text_style(look);
         r.command(&Name::new(INSERT_IMAGE), insert)?;
         r.command(&Name::new(SET_IMAGE_SIZE), resize)?;
+        r.answer(&Name::new(IMAGES), told)?;
         Ok(())
     }
 }

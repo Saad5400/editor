@@ -730,9 +730,18 @@ export class EditorView {
             this.pages.setPointerCapture(event.pointerId);
             return;
         }
-        const held = this.fieldAt(page, x, y);
         const near = (GRIP * AU) / this.scale;
-        const corner = held && x > held.x + held.width - near && y > held.y + held.height - near;
+        const atCorner = (box) => x > box.x + box.width - near && y > box.y + box.height - near;
+        // A picture in its line is taken hold of by its lower corner to make it larger or smaller.
+        const inside = (box) => box.page === page && x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height;
+        const picture = (this.ask('images') ?? []).find((image) => !image.floats && inside(image) && atCorner(image));
+        if (picture) {
+            this.grab = { field: picture, picture: true, corner: true, from: [event.clientX, event.clientY], moved: false, page };
+            this.pages.setPointerCapture(event.pointerId);
+            return;
+        }
+        const held = this.fieldAt(page, x, y);
+        const corner = held && atCorner(held);
         if (held && (corner || held.floats)) {
             this.grab = { field: held, corner, from: [event.clientX, event.clientY], moved: false, page };
             this.pages.setPointerCapture(event.pointerId);
@@ -830,10 +839,20 @@ export class EditorView {
 
     /** The mouse let go of a field's box: where it took it, a click; elsewhere, it is moved or made another size. */
     drop(event) {
-        const { field, corner, moved, page, edge } = this.grab;
+        const { field, corner, moved, page, edge, picture } = this.grab;
         const box = this.grabbed(event);
         this.grab = null;
         this.ghost?.remove();
+        if (picture) {
+            if (moved) {
+                // The picture is picked — from one of its sides to the other — and told its new size.
+                const middle = field.y + field.height / 2;
+                const picked = new Request().click(page, field.x + 1, middle, false).click(page, field.x + field.width - 1, middle, true);
+                const size = { width: Math.round(box.width), height: Math.round(box.height) };
+                this.send(picked.run('set-image-size', size));
+            }
+            return;
+        }
         if (edge) {
             if (moved) {
                 // The caret goes into the cell, whose column the command is about.

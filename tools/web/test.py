@@ -470,6 +470,29 @@ def main():
         page.keyboard.up('Control')
         check('a click with the command key follows it', page.evaluate('window.followed') == ['https://example.com/terms'],
               page.evaluate('window.followed'))
+        # A picture is made larger by dragging its lower corner.
+        page.keyboard.press('Control+End')
+        page.keyboard.press('Enter')
+        page.evaluate("window.editor.run('insert-image', { src: '/fixtures/images/red.png', width: 60 * 64, height: 40 * 64 })")
+        page.wait_for_timeout(150)
+        last_image = lambda: page.evaluate("window.editor.ask('images').pop()")
+        drawn = last_image()
+        corner = page.evaluate("""(image) => {
+            const k = window.editor.scale / 64;
+            document.getElementById('host').scrollTop = window.editor.top(image.page) + image.y * k - 200;
+            window.editor.draw();
+            const box = document.querySelector(`.ed-page[data-page="${image.page}"]`).getBoundingClientRect();
+            return [box.left + (image.x + image.width) * k - 3, box.top + (image.y + image.height) * k - 3];
+        }""", drawn)
+        page.mouse.move(corner[0], corner[1])
+        page.mouse.down()
+        page.mouse.move(corner[0] + 20, corner[1] + 10, steps=3)
+        page.mouse.move(corner[0] + 40, corner[1] + 20, steps=3)
+        page.mouse.up()
+        page.wait_for_timeout(150)
+        bigger = last_image()
+        scale = page.evaluate('64 / window.editor.scale')
+        check('a picture is made larger by its corner', drawn['width'] == 60 * 64 and abs(bigger['width'] - drawn['width'] - 40 * scale) < 3 and abs(bigger['height'] - drawn['height'] - 20 * scale) < 3 and bigger['floats'] is False, (drawn, bigger))
         # The edge between two columns of a table is dragged: the column grows, its neighbour gives way.
         page.keyboard.press('Control+End')
         page.keyboard.press('Enter')
