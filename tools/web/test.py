@@ -118,9 +118,23 @@ def main():
         chrome = os.environ.get('ED_CHROME') or (found[-1] if found else None)
         # Asked for `webkit` — as the first word after the script, or in `ED_BROWSER` — what can be
         # run there is run on the engine Safari is built on.
-        chromium = (os.environ.get('ED_BROWSER') or (sys.argv[1:] + ['chromium'])[0]) == 'chromium'
-        browser = p.chromium.launch(executable_path=chrome) if chromium else p.webkit.launch()
+        asked = os.environ.get('ED_BROWSER') or (sys.argv[1:] + ['chromium'])[0]
+        chromium = asked == 'chromium'
+        browser = p.chromium.launch(executable_path=chrome) if chromium else p.firefox.launch() if asked == 'firefox' else p.webkit.launch()
+        # A clipboard event made by a script carries the data it was made with in every browser:
+        # Firefox makes such an event with a clipboard of its own, which a script cannot fill.
+        CLIPBOARD = """(() => {
+            const Native = window.ClipboardEvent;
+            window.ClipboardEvent = function (type, init = {}) {
+                const event = new Native(type, init);
+                if (init.clipboardData) {
+                    Object.defineProperty(event, 'clipboardData', { value: init.clipboardData });
+                }
+                return event;
+            };
+        })()"""
         page = browser.new_page(viewport={'width': 1100, 'height': 900}, device_scale_factor=2)
+        page.add_init_script(CLIPBOARD)
         errors = []
         page.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
         page.on('pageerror', lambda e: errors.append(str(e)))
@@ -1465,7 +1479,7 @@ def main():
             check('and the printed pages are a call away', printed[0] > 700 and printed[1] is False and not faults, (printed, faults))
             # Fingers that hold and draw are driven through Chromium's own tools: tried there only.
             browser.close()
-            print(f'web-test: {checks} checks passed in WebKit {browser.version}')
+            print(f"web-test: {checks} checks passed in {'Firefox' if asked == 'firefox' else 'WebKit'} {browser.version}")
             return
         # On a telephone: the editor alone on its page, a finger's tap puts the caret and brings the
         # keyboard's field, and a finger's stroke scrolls without picking text.

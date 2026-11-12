@@ -146,10 +146,11 @@ fn main() -> ExitCode {
         "web" => web(),
         "web-test" => web().and_then(|()| web_test()),
         "webkit-test" => web().and_then(|()| webkit_test()),
+        "firefox-test" => web().and_then(|()| firefox_test()),
         "pdf-test" => pdf_test(),
         "sync-test" => web().and_then(|()| sync_test()),
         "docx-test" => docx_test(),
-        _ => Err("usage: cargo xtask <arch-check|ci|wasm-test|web|web-test|webkit-test|pdf-test|docx-test|sync-test>"
+        _ => Err("usage: cargo xtask <arch-check|ci|wasm-test|web|web-test|webkit-test|firefox-test|pdf-test|docx-test|sync-test>"
             .to_owned()),
     };
     match result {
@@ -243,6 +244,11 @@ fn web() -> Result<(), String> {
 /// it fetches Playwright, which needs its Chromium (`playwright install chromium`).
 fn web_test() -> Result<(), String> {
     run("uv", &["run", "--with", PLAYWRIGHT, "python3", "tools/web/test.py"])
+}
+
+/// The same checks in Firefox, where Playwright brings it (`… playwright install firefox`).
+fn firefox_test() -> Result<(), String> {
+    run("uv", &["run", "--with", PLAYWRIGHT, "python3", "tools/web/test.py", "firefox"])
 }
 
 /// The same checks in the engine Safari is built on, as far as they can be driven there: composing

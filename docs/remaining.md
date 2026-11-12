@@ -86,7 +86,7 @@ version shown on the pages, the Word file, handles for a finger — are built (A
   reading layout, a tap and typing in WebKit set up as an iPhone).
 - Composing with a real Japanese, Chinese or telephone keyboard.
 - The contracts of production (244 local ones come over whole).
-- Firefox, and Safari itself on a telephone (`cargo xtask webkit-test` runs 145 of the browser's
-  checks in WebKit, the engine Safari is built on; composing and fingers that hold and draw are
-  driven only in Chromium).
+- Safari itself on a telephone (`cargo xtask webkit-test` runs 147 of the browser's checks in
+  WebKit, the engine Safari is built on, and `cargo xtask firefox-test` 148 in Firefox; composing
+  and fingers that hold and draw are driven only in Chromium).
 - The Word file opened in Word itself (LibreOffice opens and prints it).
