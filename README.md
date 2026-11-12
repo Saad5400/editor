@@ -47,18 +47,26 @@ curl -o trial.docx http://127.0.0.1:8091/v1/docs/trial/docx
 ## What is in it
 
 - **Writing**: text with looks (bold, italic, underline, colour, highlight, font, size, links),
-  titles, lists of six kinds, tables with merged cells, pictures, rules, page breaks, undo and redo,
-  copy and paste, text composed by an input method, typing shortcuts (`1.`, `-`, `#` and a space).
+  titles numbered by their levels, lists of seven kinds, tables with merged cells whose cells are
+  picked from corner to corner, pictures with words that say what they show, rules, page breaks,
+  undo and redo, text composed by an input method, typing shortcuts (`1.`, `-`, `#` and a
+  space) and keys for titles, lists and links.
+- **Copy and paste**: with looks, titles, lists, tables, links and pictures — from this editor,
+  from Word, from a web page — or the words alone.
 - **Pages**: real pages with margins, heads and feet written in where they stand, page numbers,
-  keep-with-next, widows and orphans, a sheet of any size, right-to-left sheets.
+  keep-with-next, widows and orphans, a sheet of any size, right-to-left sheets; an outline of the
+  titles for a panel beside them.
 - **Contracts**: fields (text, dates, signatures, choices) that parties fill, clauses with numbers,
-  seats that say who may do what (`owner`, `editor`, `suggester`, `reader`, `party:<name>`).
+  an explanation, a title that can be hidden, and a body struck out when a clause is left; seats
+  that say who may do what (`owner`, `editor`, `suggester`, `commenter`, `reader`,
+  `party:<name>`).
 - **Together**: one room per document on the server, everyone's carets by name, reconnecting by
-  itself, suggestions shown and accepted or rejected, comments with answers, saved versions and
-  what differs from one shown on the pages.
-- **Files**: PDF with text that can be searched, links and an outline; Word (`.docx`); the old
-  editor's stored JSON read in.
-- **Touch**: tap, hold to pick a word, handles to pick more, pinch to zoom.
+  itself, suggestions shown in each maker's colour and accepted or rejected, comments with
+  answers, saved versions and what differs from one shown on the pages.
+- **Files**: PDF with text that can be searched, links, an outline, a title and an author; Word
+  (`.docx`) with tracked changes and comments; the old editor's stored JSON read in.
+- **Touch**: tap, hold to pick a word, handles to pick more, a menu to copy and paste, pinch to
+  zoom, and on a narrow screen the document laid out to be read.
 
 ## The documentation
 
