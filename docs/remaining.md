@@ -24,7 +24,8 @@ version shown on the pages, the Word file, handles for a finger — are built (A
   words (`alt`) are kept in the Word file and not yet in the PDF, which has no tags.
 - Titles: numbers in other shapes than `1.1.` (titles that say so are numbered by their levels;
   `ask('titles')` tells the outline for a panel beside the pages).
-- Text: lengthened joins (kashida) in justified Arabic, tab stops, hyphenation.
+- Text: lengthened joins (kashida) in justified Arabic, hyphenation (tabs go to the stops a block
+  says: ADR 0050).
 - Versions: rows and columns of a table that were taken out put back struck (a version is read
   against an earlier one on a page of its own — `mount` with `snapshot` and `against` — with the
   text and the blocks that went struck through where they were).

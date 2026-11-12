@@ -8531,6 +8531,12 @@ fn tabs_go_to_the_stops_a_block_says() {
     assert_eq!(seen[3].1, pt(80));
     // Text that does not fit before the stop it ends at stands after what is before it.
     world.run(paragraph::SET_INDENT, &Args::new().with(paragraph::INDENT_START, AttrValue::Null));
+    // Where the lines after the first start is a stop for the first line, nearer than the usual ones.
+    world.run(paragraph::SET_TABS, &Args::new());
+    world.run(paragraph::SET_INDENT, &Args::new().with(paragraph::HANGING, int(i64::from(pt(30).0))));
+    let (seen, ..) = line(&mut world);
+    assert_eq!((seen[3].1, seen[6].1), (pt(30), pt(72)));
+    world.run(paragraph::SET_INDENT, &Args::new().with(paragraph::HANGING, AttrValue::Null));
     stops(&mut world, "1280:e");
     let (seen, ..) = line(&mut world);
     assert_eq!(seen[3].1, seen[1].1.plus(seen[1].2), "the tab has no room");

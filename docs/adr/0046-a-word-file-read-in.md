@@ -47,6 +47,20 @@ English, from one page to 840 — every file is read and laid out without a faul
 file has 99 in 100 of the words LibreOffice counts, the least 92 (LibreOffice counts the numbers
 of numbered paragraphs as words; here they are labels).
 
+## As its styles set it
+
+Added 2026-11-12. A paragraph of a Word file is set by more than what it says itself: by its
+style, the styles that one is based on, and what the file says of every paragraph. The reader
+follows that chain for what a paragraph is set by — where its lines stand and start, its
+indents (Word's hanging indent turned into this editor's: the first line where the block starts,
+the others further in), the room above and below it, its lines (a share of what the font asks
+for, an exact height, a least one), its tab stops (a nearer style's stop over a further one's, a
+cleared stop gone), whether it stays with the next and starts a page — and for the look of its
+text: a run's own settings, its character style's, then its paragraph's style's. The size a
+paragraph's style gives is the block's (`text-size`), so that an empty line is as large as its
+neighbours and what is typed there too; a run says a size only where the run or its own style
+does. Enforced by `a Word file's paragraphs are set as its styles say` in `web-test`.
+
 ## Not built yet
 
 - Heads and feet as written blocks with their looks and pictures (their words come over as a

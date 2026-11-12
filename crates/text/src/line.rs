@@ -107,6 +107,8 @@ struct Pen<'a> {
     tabs: &'a Tabs,
     /// How far the line's text starts from the edge the stops are counted from.
     lead: Au,
+    /// On a first line that starts before the others: where the others start. Nothing otherwise.
+    under: Au,
     /// The pen before the tab that is still open, or the pen itself where none is.
     base: Au,
     /// The open tab: its stop from the line's start, what the text does there, its cluster, dots.
@@ -118,7 +120,8 @@ struct Pen<'a> {
 impl<'a> Pen<'a> {
     fn new(shaped: &'a Shaped, start: usize) -> Self {
         let lead = if start == 0 { shaped.leads.0 } else { shaped.leads.1 };
-        Self { tabs: &shaped.tabs, lead, base: Au::ZERO, open: None, since: Au::ZERO }
+        let under = if start == 0 { shaped.leads.1 } else { Au::ZERO };
+        Self { tabs: &shaped.tabs, lead, under, base: Au::ZERO, open: None, since: Au::ZERO }
     }
 
     /// Where the pen is now.
@@ -160,7 +163,16 @@ impl<'a> Pen<'a> {
             let stops = from.0.checked_div(TAB.0).unwrap_or(0).saturating_add(1);
             (Au(stops.saturating_mul(TAB.0)).minus(self.lead), TabKind::Start, false)
         };
-        let said = self.tabs.after(from).map(|stop| (stop.at.minus(self.lead), stop.kind, stop.dots));
+        // Where the lines after the first start is a stop for the first: a number, a tab, and
+        // the text stands with the lines under it.
+        let hung = Some(self.under).filter(|under| *under > from);
+        let said = match (self.tabs.after(from), hung) {
+            (Some(stop), Some(under)) if under < stop.at => Some((under, TabKind::Start, false)),
+            (Some(stop), _) => Some((stop.at, stop.kind, stop.dots)),
+            (None, Some(under)) => Some((under, TabKind::Start, false)),
+            (None, None) => None,
+        };
+        let said = said.map(|(at, kind, dots)| (at.minus(self.lead), kind, dots));
         let (stop, kind, dots) = said.unwrap_or_else(usual);
         self.open = Some((stop, kind, index, dots));
         closed

@@ -179,10 +179,14 @@ function settingsOf(sources, runs) {
     };
     const indent = (attribute, other) => firstValue(sources, 'ind', attribute) ?? firstValue(sources, 'ind', other);
     // Word's left and right are the start and the end of a line, whichever side it starts at.
-    put('indent-start', twips(indent('start', 'left'), 0, 2000) || null);
+    // Word's hanging indent pulls the first line back from where the others start; here the first
+    // line starts where the block does and the others are set further in.
+    const start = twips(indent('start', 'left'), 0, 2000) ?? 0;
+    const hanging = twips(firstValue(sources, 'ind', 'hanging'), 0, 2000) ?? 0;
+    put('indent-start', Math.max(start - hanging, 0) || null);
     put('indent-end', twips(indent('end', 'right'), 0, 2000) || null);
-    put('first-line', twips(firstValue(sources, 'ind', 'firstLine'), 0, 2000) || null);
-    put('hanging', twips(firstValue(sources, 'ind', 'hanging'), 0, 2000) || null);
+    put('first-line', hanging ? null : twips(firstValue(sources, 'ind', 'firstLine'), 0, 2000) || null);
+    put('hanging', hanging || null);
     put('space-before', twips(firstValue(sources, 'spacing', 'before'), 0, 2000) || null);
     put('space-after', twips(firstValue(sources, 'spacing', 'after'), 0, 2000) || null);
     // A line is a share of what its font asks for (240 is one), an exact height, or a least one.
