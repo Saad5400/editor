@@ -751,6 +751,7 @@ export class EditorView {
         this.cells = null;
         this.blocks = null;
         this.pics = null;
+        this.boxes = null;
         // The document may ask for a sheet of its own: the pages are as large as the engine says.
         this.sheet.width = answer.sheet.width / AU;
         this.sheet.height = answer.sheet.height / AU;
@@ -1530,6 +1531,15 @@ export class EditorView {
             this.pages.setPointerCapture(event.pointerId);
             return;
         }
+        // A press on the box before a thing to tick ticks it, or unticks it.
+        const box = this.editable ? this.boxAt(page, x, y) : null;
+        if (box) {
+            this.together(() => {
+                this.send(new Request().click(page, box.x, box.y + box.height / 2, false));
+                this.run('toggle-check');
+            });
+            return;
+        }
         // A second click in the same place picks the word, a third the whole block.
         const clicks = this.clicks(event);
         if (clicks >= 2 && !event.shiftKey) {
@@ -1587,6 +1597,37 @@ export class EditorView {
             this.dragging = false;
             this.onField(field);
         }
+    }
+
+    /** The things to tick that start on a page, as the engine tells them, until something changes. */
+    boxesOn(page) {
+        this.boxes ??= new Map();
+        if (!this.boxes.has(page)) {
+            this.boxes.set(page, (this.ask('checks', { 'on-page': page }) ?? []).filter((item) => item.page === page));
+        }
+        return this.boxes.get(page);
+    }
+
+    /**
+     * The thing to tick whose box a place of a page is on, if it is on one: the box stands before
+     * the item's first line, at the side its lines start at.
+     */
+    boxAt(page, x, y) {
+        const reach = 24 * AU;
+        return (
+            this.boxesOn(page).find((item) => {
+                const across = x - item.x;
+                if (y < item.y || y > item.y + item.height || Math.abs(across) > reach || Math.abs(across) < 2 * AU) {
+                    return false;
+                }
+                // The item's words lie on one side of where they start; the box on the other. A
+                // caret asked for well inside the words stands away from their start.
+                const middle = Math.round(item.y + item.height / 2);
+                const words = (side) => (this.aim(page, Math.round(item.x + side * 3 * reach), middle)?.x ?? item.x) !== item.x;
+                const [left, right] = [words(-1), words(1)];
+                return left === right || (across < 0 ? right : left);
+            }) ?? null
+        );
     }
 
     /** The pictures of a page, each with its number among the document's, until something changes. */
@@ -1915,7 +1956,9 @@ export class EditorView {
         this.gripped = block;
         const k = this.scale / AU;
         const fromRight = block.x > (this.sheet.width * AU) / 2;
-        this.grip.style.left = `${block.x * k + (fromRight ? 6 : -20)}px`;
+        // Beside a thing to tick the grip stands further out: its box is pressed, not the grip.
+        const boxed = this.boxesOn(block.page).some((item) => item.x === block.x && item.y === block.y) ? 22 : 0;
+        this.grip.style.left = `${block.x * k + (fromRight ? 6 + boxed : -20 - boxed)}px`;
         this.grip.style.top = `${this.top(block.page) + block.y * k}px`;
         this.pages.append(this.grip);
         // Where the application has something to offer for a block, a sign beside the grip asks for it.
@@ -1939,7 +1982,7 @@ export class EditorView {
                     this.onPlus?.(this.gripped);
                 });
             }
-            this.plus.style.left = `${block.x * k + (fromRight ? 22 : -38)}px`;
+            this.plus.style.left = `${block.x * k + (fromRight ? 22 + boxed : -38 - boxed)}px`;
             this.plus.style.top = this.grip.style.top;
             this.pages.append(this.plus);
         }

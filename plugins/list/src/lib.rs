@@ -34,7 +34,18 @@ pub const ABJAD: &str = "abjad";
 pub const LEGAL: &str = "legal";
 /// Numbers in the digits Arabic is written with: ١ ٢ ٣.
 pub const INDIC: &str = "arabic-indic";
-pub const KINDS: [&str; 7] = [BULLET, DECIMAL, ALPHA, ROMAN, ABJAD, LEGAL, INDIC];
+/// Things to tick: a box before each item, empty or ticked (`CHECKED`).
+pub const CHECK: &str = "check";
+pub const KINDS: [&str; 8] = [BULLET, DECIMAL, ALPHA, ROMAN, ABJAD, LEGAL, INDIC, CHECK];
+/// True on an item of things to tick that is ticked.
+pub const CHECKED: &str = "list-checked";
+/// Tick the caret's item of things to tick — or every such item picked —, or untick it: with
+/// `value` true or false as said, without it the other way round from what the first one is.
+pub const TOGGLE_CHECK: &str = "toggle-check";
+/// A question: every item of things to tick, in reading order, each with whether it is
+/// `checked`. Each record is about its item's start, so whoever lays the document out adds
+/// where it stands: what a hand that presses the box needs.
+pub const CHECKS: &str = "checks";
 
 /// A number in the digits Arabic is written with.
 fn indic(n: u64) -> String {
@@ -134,7 +145,7 @@ fn counted(children: &[Arc<Node>]) -> Vec<Option<(&'static str, usize, [u64; 9])
         for deeper in counts.iter_mut().skip(level.saturating_add(1)) {
             *deeper = 0;
         }
-        if kind != BULLET {
+        if kind != BULLET && kind != CHECK {
             let count = counts.get_mut(level)?;
             *count = match node.attr(key(START)) {
                 Some(AttrValue::Int(start)) => u64::try_from((*start).max(1)).unwrap_or(1),
@@ -150,7 +161,7 @@ fn counted(children: &[Arc<Node>]) -> Vec<Option<(&'static str, usize, [u64; 9])
 fn listed(children: &[Arc<Node>]) -> Vec<Option<Listed>> {
     let said = |(kind, level, counts): (&'static str, usize, [u64; 9])| {
         let counted = match kind {
-            BULLET => Counted::Dots,
+            BULLET | CHECK => Counted::Dots,
             ALPHA => Counted::Letters,
             ROMAN => Counted::Roman,
             ABJAD => Counted::Abjad,
@@ -158,7 +169,8 @@ fn listed(children: &[Arc<Node>]) -> Vec<Option<Listed>> {
             LEGAL => Counted::Levels,
             _ => Counted::Numbers,
         };
-        let number = if kind == BULLET { 0 } else { counts.get(level).copied().unwrap_or(0) };
+        let number =
+            if kind == BULLET || kind == CHECK { 0 } else { counts.get(level).copied().unwrap_or(0) };
         Listed { counted, depth: u8::try_from(level).unwrap_or(8), number }
     };
     counted(children).into_iter().map(|item| item.map(said)).collect()
@@ -185,7 +197,45 @@ fn labels(children: &[Arc<Node>]) -> Vec<Option<Arc<str>>> {
         };
         Some(Arc::from(text))
     };
-    counted(children).into_iter().map(|item| item.and_then(label)).collect()
+    let boxed = |node: &Arc<Node>| {
+        let ticked = node.attr(key(CHECKED)) == Some(&AttrValue::Bool(true));
+        Arc::from(if ticked { ed_api::inline::TICKED_BOX } else { ed_api::inline::EMPTY_BOX })
+    };
+    let counted = counted(children).into_iter().zip(children);
+    counted
+        .map(|(item, node)| if kind(node) == Some(CHECK) { Some(boxed(node)) } else { item.and_then(label) })
+        .collect()
+}
+
+fn tick(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let said = match args.get("value") {
+        None | Some(AttrValue::Null) => None,
+        Some(AttrValue::Bool(on)) => Some(*on),
+        Some(_) => return Err(CommandError::BadArg(Arc::from("value"))),
+    };
+    let items: Vec<Arc<Node>> = blocks(tx).into_iter().filter(|node| kind(node) == Some(CHECK)).collect();
+    let ticked = |node: &Node| node.attr(key(CHECKED)) == Some(&AttrValue::Bool(true));
+    let Some(on) = said.or_else(|| items.first().map(|first| !ticked(first))) else {
+        return Ok(Applied::NotApplicable);
+    };
+    let mut changed = false;
+    for item in items.iter().filter(|item| ticked(item) != on) {
+        tx.set_attr(item.id(), key(CHECKED), on.then_some(AttrValue::Bool(true)))?;
+        changed = true;
+    }
+    Ok(if changed { Applied::Yes } else { Applied::NotApplicable })
+}
+
+fn checks(doc: &ed_api::model::Document, _: &Args) -> Vec<ed_api::Told> {
+    let items = ed_api::text_blocks(doc).into_iter().filter(|node| kind(node) == Some(CHECK));
+    items
+        .map(|node| ed_api::Told {
+            said: Args::new()
+                .with("checked", AttrValue::Bool(node.attr(key(CHECKED)) == Some(&AttrValue::Bool(true)))),
+            at: Some((node.id(), 0)),
+            of: None,
+        })
+        .collect()
 }
 
 /// The blocks of text a command is about: the caret's, or every one picked.
@@ -207,7 +257,7 @@ fn before(doc: &Document, node: NodeId) -> Option<Arc<Node>> {
 
 /// Take a block out of its list.
 fn leave(tx: &mut Tx<'_>, node: NodeId) -> Result<(), CommandError> {
-    for name in [LIST, LEVEL, START] {
+    for name in [LIST, LEVEL, START, CHECKED] {
         tx.set_attr(node, key(name), None)?;
     }
     Ok(())
@@ -236,6 +286,10 @@ fn toggle(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     }
     for node in &blocks {
         tx.set_attr(node.id(), key(LIST), Some(AttrValue::Str(Arc::from(asked))))?;
+        // A tick is of things to tick only.
+        if asked != CHECK && node.attr(key(CHECKED)).is_some_and(|said| *said != AttrValue::Null) {
+            tx.set_attr(node.id(), key(CHECKED), None)?;
+        }
     }
     Ok(Applied::Yes)
 }
@@ -270,6 +324,9 @@ fn shift(tx: &mut Tx<'_>, by: i64) -> Result<Applied, CommandError> {
 fn marker(typed: &str) -> Option<(&'static str, Option<i64>)> {
     if matches!(typed, "-" | "*" | "•") {
         return Some((BULLET, None));
+    }
+    if typed == "[]" {
+        return Some((CHECK, None));
     }
     let counted = typed.strip_suffix('.').or_else(|| typed.strip_suffix(')'))?;
     match counted {
@@ -344,7 +401,12 @@ impl Plugin for List {
         for name in [LEVEL, START] {
             r.attr(AttrSpec { name: Name::new(name), value: ValueType::Int, on: on() })?;
         }
+        r.attr(AttrSpec { name: Name::new(CHECKED), value: ValueType::Bool, on: on() })?;
         r.stays_at_split(&Name::new(START));
+        // The item split off one that is ticked is not ticked itself.
+        r.stays_at_split(&Name::new(CHECKED));
+        r.command(&Name::new(TOGGLE_CHECK), tick)?;
+        r.answer(&Name::new(CHECKS), checks)?;
         // An item's lines start one step further in for each level, after the block's own indent.
         r.block_style(|node, style| {
             if kind(node).is_some() {

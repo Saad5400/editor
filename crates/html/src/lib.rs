@@ -82,6 +82,7 @@ fn stretch(out: &mut String, stretch: &Stretch, start: &TextStyle, ends: (bool, 
                     }
                     out.push('>');
                 }
+                Shown::Tick(ticked) => out.push_str(if *ticked { "\u{2611}" } else { "\u{2610}" }),
                 // A sign for something written elsewhere stands small above the line.
                 Shown::Mark(text) => {
                     let _ = write!(out, "<sup>{}</sup>", safe(text));
@@ -410,6 +411,7 @@ fn line(passage: &Passage) -> String {
                 let (said, sign) = match &object.shown {
                     Shown::Boxed { text, .. } => (&**text, false),
                     Shown::Mark(text) => (&**text, true),
+                    Shown::Tick(ticked) => (if *ticked { "[x]" } else { "[ ]" }, false),
                     Shown::Picture(_) => (object.said.as_deref().unwrap_or(""), false),
                 };
                 // Each character of the stretch stands for one object; a sign for something written

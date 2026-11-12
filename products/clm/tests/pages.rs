@@ -8193,6 +8193,65 @@ fn a_field_of_choices_is_filled_only_with_what_may_be_chosen() {
 }
 
 #[test]
+fn things_to_tick_have_a_drawn_box_that_is_ticked_and_unticked() {
+    let mut world = World::new(sheet(300, 2000));
+    world.write(&["buy paper", "sign it", "plain"]);
+    let tick_colour = Color(0x4950_57FF);
+    // The bars and squares of the boxes drawn on the page: four bars a box, one more where ticked.
+    let drawn = |world: &mut World| -> usize {
+        let list = &world.drawn()[0];
+        list.items
+            .iter()
+            .filter(|item| matches!(item, Item::Fill { color, .. } if *color == tick_colour))
+            .count()
+    };
+    let checks = |world: &World| -> Vec<bool> {
+        let told = world.registry.ask(&Name::new(list::CHECKS), world.doc(), &Args::new()).unwrap();
+        told.iter().map(|item| item.said.get("checked") == Some(&AttrValue::Bool(true))).collect()
+    };
+    assert_eq!(drawn(&mut world), 0);
+    world.across((0, 0), (1, 2));
+    world.run(list::TOGGLE_LIST, &Args::new().with("kind", word(list::CHECK)));
+    assert_eq!((drawn(&mut world), checks(&world)), (8, vec![false, false]));
+    // No sign is written for the box: no font need have one.
+    let glyphs = |world: &mut World| -> usize {
+        world.drawn()[0].items.iter().filter(|item| matches!(item, Item::Glyphs { .. })).count()
+    };
+    assert_eq!(glyphs(&mut world), 3, "three lines of words and nothing else written");
+    // Ticked: the one the caret is in, the other way round from what it is; said, as said.
+    world.caret(1, 0);
+    world.run(list::TOGGLE_CHECK, &Args::new());
+    assert_eq!((drawn(&mut world), checks(&world)), (9, vec![false, true]));
+    world.run(list::TOGGLE_CHECK, &Args::new());
+    assert_eq!(checks(&world), [false, false]);
+    world.across((0, 0), (1, 2));
+    world.run(list::TOGGLE_CHECK, &Args::new().with("value", AttrValue::Bool(true)));
+    assert_eq!((drawn(&mut world), checks(&world)), (10, vec![true, true]));
+    assert_eq!(
+        world.try_run(list::TOGGLE_CHECK, &Args::new().with("value", AttrValue::Bool(true))),
+        Ok(Ran::NotApplicable)
+    );
+    let wrong = Args::new().with("value", int(1));
+    assert_eq!(world.try_run(list::TOGGLE_CHECK, &wrong), Err(CommandError::BadArg(Arc::from("value"))));
+    // Outside such a list there is nothing to tick.
+    world.caret(2, 0);
+    assert_eq!(world.try_run(list::TOGGLE_CHECK, &Args::new()), Ok(Ran::NotApplicable));
+    // The item split off a ticked one is not ticked; made another kind of list, a tick is gone.
+    world.caret(1, 7);
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    assert_eq!(checks(&world), [true, true, false]);
+    world.caret(0, 0);
+    world.run(list::TOGGLE_LIST, &Args::new().with("kind", word(list::BULLET)));
+    assert_eq!((checks(&world), world.attr(0, list::CHECKED)), (vec![true, false], None));
+    // Typed at a block's start, `[]` and a space start such a list.
+    world.caret(3, 0);
+    world.type_text("[]");
+    world.type_text(" ");
+    assert_eq!((world.texts()[3].as_str(), world.attr(3, list::LIST)), ("plain", Some(word(list::CHECK))));
+    world.doc().check().unwrap();
+}
+
+#[test]
 fn the_text_of_a_block_goes_round_a_picture_that_floats_and_asks_for_it() {
     let mut world = World::new(sheet(300, 2000));
     let long = format!("{LATIN} {LATIN}");

@@ -45,13 +45,11 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 
 ## What a user of Word or Google Docs reaches for (gone through 2026-11-12)
 
-Built since that reading: finding and replacing (ADR 0057), clearing looks, a brush that copies
+Built since that reading: things to tick (ADR 0059), finding and replacing (ADR 0057), clearing looks, a brush that copies
 them, a count of words, line spacing, a page break and a paragraph's indent in the toolbar, a
 bar at a picture with cutting. Not built:
 
 - Spelling: the pages are canvases, so the browser underlines nothing; no words are checked.
-- A list of things to tick (boxes before its items): a label is words, and the fonts that
-  come with the editor have no box to write; it needs a label that is drawn.
 - A ruler over the pages for margins, indents and tab stops (the commands are there).
 - A table of contents that follows the titles by itself (`view.contents()` and the bar's
   `contents` put one in and bring it up to date when asked; a box of signs no key types is in

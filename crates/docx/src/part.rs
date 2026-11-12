@@ -769,6 +769,11 @@ impl<'a> Book<'a> {
                     r#"<w:r><w:drawing>{open}<a:graphic><a:graphicData uri="{PICTURE}"><pic:pic><pic:nvPicPr><pic:cNvPr id="{number}" name="Picture {number}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="{id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>{close}</w:drawing></w:r>"#
                 );
             }
+            // A box to tick is the sign for one: Word's fonts have it.
+            Shown::Tick(ticked) => {
+                let inner = TextStyle { object: None, ..look.clone() };
+                part.alone(if *ticked { "\u{2611}" } else { "\u{2610}" }, around, &inner, None);
+            }
             // A sign for something written elsewhere is its text, small above the line as its look says.
             Shown::Mark(text) => {
                 let inner = TextStyle { object: None, ..look.clone() };

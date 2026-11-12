@@ -249,6 +249,13 @@ view.copyLooks();  view.dropLooks();                  // the brush
 view.count();      // { words, characters, spaced, pages, picked: { words, … } | null }
 ```
 
+## Things to tick
+
+The bar's `checks` — or `[]` and a space typed where a block starts — makes a list whose items
+have a box before them; a press on the box ticks it. `view.run('toggle-check')` ticks the
+caret's item (with `value` as said), and `view.ask('checks')` tells every item with whether it
+is `checked` and where it stands.
+
 ## A table of contents, and signs no key types
 
 `view.contents()` — the bar's `contents` — lists the document's titles at the caret, a line a

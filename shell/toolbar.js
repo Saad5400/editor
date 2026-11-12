@@ -28,6 +28,7 @@ const DRAWN = {
     indent: `${lines([[2, 3, 12], [7, 6.5, 7], [7, 10, 7], [2, 13.5, 12]])}M2 6.5l2.5 1.75L2 10`,
     outdent: `${lines([[2, 3, 12], [7, 6.5, 7], [7, 10, 7], [2, 13.5, 12]])}M4.5 6.5L2 8.25 4.5 10`,
     quote: 'M3 4v8M6 5h7M6 8h7M6 11h4',
+    checks: 'M2 2.5h4v4H2zM2 9.5h4v4H2zM8.5 4.5h5.5M8.5 11.5h5.5M2.8 11.4l1 1 1.6-2',
     rule: 'M2 8h12',
     find: 'M7 2.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 0 0 0-9M10.3 10.3L14 14',
     clear: 'M4 3h8M8 3l-2 10M3 13h5M10.5 9.5l4 4M14.5 9.5l-4 4',
@@ -133,6 +134,8 @@ export const ITEMS = {
     bullets: { draw: 'bullets', on: attr('list', 'bullet'), ...command('toggle-list', { kind: 'bullet' }) },
     numbers: { draw: 'numbers', on: attr('list', 'decimal'), ...command('toggle-list', { kind: 'decimal' }) },
     legal: { glyph: '1.1', on: attr('list', 'legal'), ...command('toggle-list', { kind: 'legal' }) },
+    // Things to tick: a box before each item, ticked by a press on it.
+    checks: { draw: 'checks', on: attr('list', 'check'), ...command('toggle-list', { kind: 'check' }) },
     // An item of a list goes a level deeper or back; any other block stands further in or out.
     indent: { draw: 'indent', flips: true, run: (view) => inward(view, 1), can: (view, look) => view.can('indent-list') || inset(look) < DEEPEST },
     outdent: { draw: 'outdent', flips: true, run: (view) => inward(view, -1), can: (view, look) => view.can('outdent-list') || inset(look) > 0 },
@@ -195,7 +198,7 @@ export const ITEMS = {
 export const STANDARD = [
     'undo', 'redo', 'painter', '|', 'block', 'size', '|', 'bold', 'italic', 'underline', 'strike', 'color', 'highlight', 'link', 'clear',
     '|', 'align-start', 'align-center', 'align-end', 'align-justify', 'line', 'rtl', 'ltr',
-    '|', 'bullets', 'numbers', 'outdent', 'indent', 'quote', '|', 'table', 'picture', 'rule', 'page-break', 'symbols', 'contents', '|', 'find', 'count', 'zoom',
+    '|', 'bullets', 'numbers', 'checks', 'outdent', 'indent', 'quote', '|', 'table', 'picture', 'rule', 'page-break', 'symbols', 'contents', '|', 'find', 'count', 'zoom',
 ];
 
 /** The words shown, in the two languages the editor speaks; `words` in the options replace any. */
@@ -244,6 +247,7 @@ export const WORDS = {
         'table-size': 'اختر عدد الصفوف والأعمدة',
         zoom: 'حجم العرض',
         'zoom-fit': 'ملء عرض النافذة',
+        checks: 'قائمة مهام بمربعات اختيار',
         'color-auto': 'اللون التلقائي',
         'color-none': 'بدون تظليل',
         'color-more': 'ألوان أخرى…',
@@ -303,6 +307,7 @@ export const WORDS = {
         'table-size': 'Choose rows and columns',
         zoom: 'Zoom',
         'zoom-fit': 'Fit the window',
+        checks: 'List of things to tick',
         'color-auto': 'Automatic',
         'color-none': 'No highlight',
         'color-more': 'More colours…',

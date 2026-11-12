@@ -52,7 +52,7 @@ export const ENTRIES = {
 
 /** What stands in the bar over picked text, the list at a `/` and the list at the other button. */
 export const PICKED = ['bold', 'italic', 'underline', 'strike', 'link', 'color', 'highlight'];
-export const SLASH = ['paragraph', 'title-1', 'title-2', 'title-3', '|', 'bullets', 'numbers', 'quote', '|', 'table', 'rule', 'picture', 'note'];
+export const SLASH = ['paragraph', 'title-1', 'title-2', 'title-3', '|', 'bullets', 'numbers', 'checks', 'quote', '|', 'table', 'rule', 'picture', 'note'];
 export const PICTURE = ['picture-float', 'picture-wrap', 'picture-lock', 'picture-alt', 'picture-crop', '|', 'picture-remove'];
 export const CONTEXT = [
     'cut', 'copy', 'paste', '|',

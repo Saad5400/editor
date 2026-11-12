@@ -140,7 +140,7 @@ def bar_checks(browser, url):
     barred.evaluate(settle)
     after = barred.evaluate(state, ['undo', 'redo', 'bold', 'italic', 'block'])
     made = barred.evaluate(f"[{element}.view.ask('blocks').map((block) => block.text), {element}.view.look().props.bold, {element}.view.look().attrs.level]")
-    check('the ready bar stands over the pages, runs commands, keeps the keys and lights what is on', first == ['rtl', 'toolbar', 34, 6, 'خط عريض', True] and before == ['off', 'off', 'false', '0'] and after == ['plain', 'off', 'true', 'false', '1'] and made == [['Bar!'], True, 1], (first, before, after, made))
+    check('the ready bar stands over the pages, runs commands, keeps the keys and lights what is on', first == ['rtl', 'toolbar', 35, 6, 'خط عريض', True] and before == ['off', 'off', 'false', '0'] and after == ['plain', 'off', 'true', 'false', '1'] and made == [['Bar!'], True, 1], (first, before, after, made))
     barred.click('.ed-bar [data-item=undo]')
     barred.evaluate(settle)
     back = barred.evaluate(state, ['redo', 'block'])
@@ -552,6 +552,32 @@ def look_checks(browser, url):
     as_is = page.evaluate(f"(async () => {{ await {settle}; return [{view}.zoom, document.querySelector('.ed-bar [data-item=zoom]').value]; }})()")
     check('a table is as large as the cell pressed in the grid, and the pages are shown as large as the list says',
           lit == [6, '\u20662 × 3\u2069'] and made_cells == [cells_before + 6, 0] and larger_pages == [1.5, '1.5'] and as_is == [1, '1'], (lit, made_cells, larger_pages, as_is))
+    # Things to tick: a box before each item, ticked and unticked by a press on it, in both directions of text.
+    page.keyboard.press('ControlOrMeta+a')
+    page.keyboard.press('Backspace')
+    page.evaluate(f"(() => {{ const view = {view}; const kind = view.look().attrs.list; if (kind) view.run('toggle-list', {{ kind }}); view.run('set-heading', {{}}); }})()")
+    page.keyboard.type('buy paper')
+    page.click('.ed-bar [data-item=checks]')
+    page.keyboard.press('Enter')
+    page.keyboard.type('توقيع العقد')
+    page.evaluate(settle)
+    boxes = page.evaluate(f"{view}.ask('checks').map((item) => [item.checked, item.page, item.x, item.y, item.height])")
+    def press_box(item, side):
+        at = page.evaluate(f"(() => {{ const spot = {view}.spot({{ page: {item[1]}, x: {item[2]} + {side} * 12 * 64, y: {item[3]} + {item[4]} / 2 }}); const pages = {view}.pages.getBoundingClientRect(); return [pages.left + spot.left, pages.top + spot.top]; }})()")
+        page.mouse.click(at[0], at[1])
+        return page.evaluate(f"{view}.ask('checks').map((item) => item.checked)")
+    latin = press_box(boxes[0], -1)
+    wrong_side = press_box(boxes[0], 1)
+    arabic = press_box(boxes[1], 1)
+    again = press_box(boxes[1], 1)
+    texts_now = page.evaluate(f"{view}.ask('blocks').map((block) => block.text)")
+    page.evaluate(f"{view}.setEditable(false)")
+    read_only = press_box(boxes[0], -1)
+    page.evaluate(f"{view}.setEditable(true)")
+    check('a box before a thing to tick is ticked and unticked by a press on it, whichever way its words run',
+          [box[0] for box in boxes] == [False, False] and latin == [True, False] and wrong_side == [True, False] and arabic == [True, True] and again == [True, False]
+          and texts_now == ['buy paper', 'توقيع العقد'] and read_only == [True, False], (boxes, latin, wrong_side, arabic, again, texts_now, read_only))
+    page.evaluate(f"{view}.focus()")
     # A reader counts too, and clears nothing.
     page.evaluate(f"{view}.setEditable(false)")
     page.evaluate(settle)
@@ -586,7 +612,7 @@ def menu_checks(browser, url):
     page.keyboard.type('Heading')
     taken = page.evaluate(f"[{texts}, {view}.look().attrs.level ?? 0, document.querySelectorAll('.ed-list').length]")
     check('a list opens at a sign typed where a block starts, is narrowed by letters, walked by the arrows, and puts in what is chosen',
-          opened[0] == 'paragraph *' and 'table' in opened and len(opened) == 11 and narrowed == ['title-1 *', 'title-2', 'title-3'] and walked == ['title-1', 'title-2 *', 'title-3'] and taken == [['Heading'], 2, 0], (opened, narrowed, walked, taken))
+          opened[0] == 'paragraph *' and 'table' in opened and len(opened) == 12 and narrowed == ['title-1 *', 'title-2', 'title-3'] and walked == ['title-1', 'title-2 *', 'title-3'] and taken == [['Heading'], 2, 0], (opened, narrowed, walked, taken))
     # Escape closes it and the sign stays a sign; inside a line the sign opens nothing.
     page.keyboard.press('Enter')
     page.keyboard.type('/')
@@ -646,7 +672,7 @@ def menu_checks(browser, url):
     offered = page.evaluate(entries)
     page.click('.ed-list [data-entry=bullets]')
     listed = page.evaluate(f"{view}.look().attrs.list ?? null")
-    check('a sign beside the block under the mouse offers the list for that block', len(offered) == 11 and listed == 'bullet' and not faults, (offered, listed, faults))
+    check('a sign beside the block under the mouse offers the list for that block', len(offered) == 12 and listed == 'bullet' and not faults, (offered, listed, faults))
     # The other button pressed away from what is picked puts the caret where it was pressed, so
     # that what is chosen is done there; a key pressed while the list is open closes it.
     page.keyboard.press('Control+Home')

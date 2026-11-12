@@ -63,6 +63,10 @@ impl PageNumbers {
     }
 }
 
+/// A label that is one of these is a box to tick, drawn: empty, and ticked.
+pub const EMPTY_BOX: &str = "\u{2610}";
+pub const TICKED_BOX: &str = "\u{2611}";
+
 /// The room between the sides of a box and the text in it.
 const BOX_PAD: Au = Au(4 * 64);
 /// The most lines a box's words go on over: a box is set whole on one page, and one taller than
@@ -104,6 +108,11 @@ impl Looks<'_> {
                 let height = Au(i32::try_from(scaled).unwrap_or(i32::MAX)).max(least);
                 let wrap = object.wrap && float.is_some();
                 Some(Drawn { what: What::Picture(Arc::clone(src)), width, height, float, wrap })
+            }
+            // A square to tick is three quarters as large as its text, whatever was asked.
+            Shown::Tick(ticked) => {
+                let side = Au(look.size.0.saturating_mul(3).div_euclid(4)).max(least);
+                Some(Drawn { what: What::Tick(*ticked), width: side, height: side, float: None, wrap: false })
             }
             Shown::Mark(text) => {
                 let inner = TextStyle { object: None, ..look.clone() };
@@ -269,6 +278,25 @@ impl TextBlock {
     fn label(&self, node: &Node, text: &str, rtl: bool, cx: &Cx<'_>) -> Para {
         let start = self.styles.node_text(node, &self.text);
         let base = if rtl { Base::Rtl } else { Base::Ltr };
+        // A box to tick is drawn, not written: no font need have its sign.
+        let ticked = match text {
+            EMPTY_BOX => Some(false),
+            TICKED_BOX => Some(true),
+            _ => None,
+        };
+        if let Some(ticked) = ticked {
+            let object = crate::Object {
+                shown: Shown::Tick(ticked),
+                width: start.size,
+                height: start.size,
+                float: None,
+                wrap: false,
+                said: None,
+                carried: None,
+            };
+            let look = TextStyle { object: Some(object), ..start };
+            return one_line("\u{FFFC}", &look, base, cx.resources.get::<Fonts>());
+        }
         one_line(text, &start, base, cx.resources.get::<Fonts>())
     }
 }

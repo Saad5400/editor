@@ -54,8 +54,16 @@ const BESIDE: Au = Au::points(8);
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) enum What {
     Picture(Arc<str>),
-    Boxed { text: Arc<Para>, fill: Color },
+    Boxed {
+        text: Arc<Para>,
+        fill: Color,
+    },
+    /// A square to tick: its outline, and filled inside where it is ticked.
+    Tick(bool),
 }
+
+/// The colour a square to tick is drawn in.
+const TICK: Color = Color(0x4950_57FF);
 
 impl Paint {
     pub(crate) fn same_look(&self, other: &Self) -> bool {
@@ -676,7 +684,8 @@ impl Drawn {
     /// Where the object's top is on a line with this baseline.
     fn top(&self, baseline: Au) -> Au {
         let under = match &self.what {
-            What::Picture(_) => Au::ZERO,
+            // A picture and a box to tick stand on the line.
+            What::Picture(_) | What::Tick(_) => Au::ZERO,
             What::Boxed { text, .. } => {
                 text.rows.last().map_or(Au::ZERO, |row| row.height.minus(row.baseline))
             }
@@ -689,6 +698,29 @@ impl Drawn {
         let rect = Rect { x, y: top, width: self.width, height: self.height };
         match &self.what {
             What::Picture(src) => list.push(Item::Image { src: Arc::clone(src), rect }),
+            What::Tick(ticked) => {
+                // Four thin bars round the square; ticked, a smaller square inside them.
+                let thin = Au(self.width.0.div_euclid(10).max(48));
+                let far = (rect.x.plus(rect.width).minus(thin), rect.y.plus(rect.height).minus(thin));
+                for bar in [
+                    Rect { height: thin, ..rect },
+                    Rect { y: far.1, height: thin, ..rect },
+                    Rect { width: thin, ..rect },
+                    Rect { x: far.0, width: thin, ..rect },
+                ] {
+                    list.push(Item::Fill { rect: bar, color: TICK });
+                }
+                if *ticked {
+                    let inset = thin.times(2).plus(Au(thin.0.div_euclid(2)));
+                    let inner = Rect {
+                        x: rect.x.plus(inset),
+                        y: rect.y.plus(inset),
+                        width: rect.width.minus(inset.times(2)),
+                        height: rect.height.minus(inset.times(2)),
+                    };
+                    list.push(Item::Fill { rect: inner, color: TICK });
+                }
+            }
             What::Boxed { text, fill } => {
                 // A box of no colour at all is its text alone.
                 if fill.0 & 0xFF != 0 {

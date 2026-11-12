@@ -59,6 +59,8 @@ pub enum Shown {
     /// A sign in the text that stands for something written elsewhere — a note's number: its text
     /// alone, as wide as it is, with no box around it.
     Mark(Arc<str>),
+    /// A small square to tick, drawn and not written — no font need have it: empty, or ticked.
+    Tick(bool),
 }
 
 /// The longest picture carried inside the document itself, in bytes of its address.
