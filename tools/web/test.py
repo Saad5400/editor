@@ -655,6 +655,35 @@ def main():
         page.keyboard.press('Control+z')
         check('one step back takes the composed text with the typing', last_line() == 'x漢字y', last_line())
         check('the browser reported no errors', not errors, errors)
+        # On a telephone: the editor alone on its page, a finger's tap puts the caret and brings the
+        # keyboard's field, and a finger's stroke scrolls without picking text.
+        phone = browser.new_context(viewport={'width': 400, 'height': 700}, has_touch=True, is_mobile=True, device_scale_factor=2)
+        small = phone.new_page()
+        small.goto(url.replace('index.html', 'plain.html?zoom=0.45'))
+        small.wait_for_function('window.editor !== undefined')
+        small.evaluate("""() => {
+            for (let n = 0; n < 60; n += 1) {
+                window.editor.run('insert-text', { text: `line ${n} of a long text to scroll` });
+                window.editor.run('split-block');
+            }
+            document.getElementById('host').scrollTop = 0;
+            document.activeElement.blur();
+        }""")
+        small.wait_for_timeout(200)
+        sheet = small.evaluate("(() => { const box = document.querySelector('.ed-page').getBoundingClientRect(); return [box.left, box.top]; })()")
+        start = small.evaluate('window.editor.state.caret')
+        small.touchscreen.tap(sheet[0] + 120, sheet[1] + 200)
+        small.wait_for_timeout(200)
+        tapped = small.evaluate('[window.editor.state.caret, window.editor.focused]')
+        check('a tap puts the caret and takes the keyboard', tapped[0] != start and tapped[0]['page'] == 0 and tapped[1] is True, (start, tapped))
+        finger = phone.new_cdp_session(small)
+        finger.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': 200, 'y': 500}]})
+        for y in range(480, 200, -20):
+            finger.send('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': [{'x': 200, 'y': y}]})
+        finger.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
+        small.wait_for_timeout(500)
+        stroked = small.evaluate("[document.getElementById('host').scrollTop, window.editor.engine.picked_text()]")
+        check("a finger's stroke scrolls and picks nothing", stroked[0] > 100 and stroked[1] == '', stroked)
         browser.close()
     print(f'web-test: {checks} checks passed in a browser')
 

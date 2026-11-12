@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>المحرر وحده</title>
+        <style>
+            html,
+            body {
+                margin: 0;
+                height: 100%;
+            }
+            #host {
+                height: 100%;
+            }
+        </style>
+    </head>
+    <body>
+        <div id="host"></div>
+        <script type="module">
+            // The least an application does to show the editor: one call. With
+            // `?server=…&doc=…&pass=…` the document is the server's; `?zoom=0.5` shows it smaller.
+            import { mount } from './mount.js';
+
+            const query = new URLSearchParams(location.search);
+            const { view, link, seat } = await mount(document.getElementById('host'), {
+                server: query.get('server'),
+                doc: query.get('doc') ?? 'trial',
+                pass: query.get('pass') ?? '',
+                zoom: Number(query.get('zoom')) || 1,
+                fonts: [
+                    { family: 'amiri', url: '../fixtures/fonts/Amiri-Regular.ttf' },
+                    { family: 'crimson', url: '../fixtures/fonts/CrimsonText-Regular.ttf' },
+                ],
+            });
+            window.editor = view;
+            window.link = link;
+            window.seat = seat;
+        </script>
+    </body>
+</html>
