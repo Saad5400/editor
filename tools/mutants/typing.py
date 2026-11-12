@@ -1,5 +1,5 @@
 """Bugs planted in signs typed around words, the erase key in titles, and the paragraph after a table."""
-CMD = 'cargo test -q -p ed-product-clm --test pages -- signs_typed the_erase_key_makes a_table_that_ends a_marker_and commands_about_clauses a_table_is_made'
+CMD = 'cargo test -q -p ed-product-clm --test pages -- signs_typed the_erase_key_makes a_table_that_ends a_marker_and commands_about_clauses a_table_is_made a_table_in_a_cell'
 M = 'plugins/marks/src/lib.rs'
 H = 'plugins/heading/src/lib.rs'
 C = 'plugins/clause/src/lib.rs'
@@ -22,5 +22,6 @@ MUTANTS = [
  ('a clause with words goes whole', C, "    if bare { remove(tx, &said) } else { unwrap(tx, &said) }", "    remove(tx, &said)"),
  ('an empty clause is left as empty blocks', C, "    if bare { remove(tx, &said) } else { unwrap(tx, &said) }", "    unwrap(tx, &said)"),
  ('no paragraph follows a table that ends the document', T, "        r.normaliser(0, followed);\n", ""),
- ('a paragraph follows any block that ends the document', T, "    if let Some(table) = last.filter(|last| last.kind() == kind_id(&Name::new(NODE))) {", "    if let Some(table) = last {"),
+ ('a paragraph follows any block that ends the document', T, "    let ends = last(tx.doc()).filter(|found| found.kind() == table);", "    let ends = last(tx.doc());"),
+ ('a change elsewhere gives a table that already ended the document its paragraph', T, "ends.filter(|now| ended.as_ref().is_none_or(|was| was.id() != now.id()))", "ends"),
 ]

@@ -6474,11 +6474,12 @@ fn a_table_in_a_cell_is_written_in_and_laid_out_like_any_table() {
     let mut world = with_a_table_in_a_cell(sheet(260, 2000));
     // In reading order: the first block, the outer first cell, the outer second cell's own block, the
     // two cells of the table inside it.
-    // two cells of the table inside it. On the first change the table that ends the document is
-    // given a paragraph after it.
+    // two cells of the table inside it. The table already ended the document before anything was
+    // done here: what is written into it gives it no paragraph after it — a change elsewhere is
+    // not held to mending what it did not make.
     assert_eq!(world.texts().len(), 5);
     world.name_cells();
-    assert_eq!(world.texts(), ["c0", "c1", "c2", "c3", "c4", ""]);
+    assert_eq!(world.texts(), ["c0", "c1", "c2", "c3", "c4"]);
     let geometry = world.pages.geometry();
     let pages = world.settle();
     let found = pieces(&pages[0], &geometry);
@@ -6498,14 +6499,14 @@ fn a_table_in_a_cell_is_written_in_and_laid_out_like_any_table() {
     world.run(editing::TAB, &Args::new());
     assert_eq!(world.head(), (4, 0));
     world.run(editing::TAB, &Args::new());
-    assert_eq!(world.texts().len(), 8, "a new row of two cells in the inner table");
+    assert_eq!(world.texts().len(), 7, "a new row of two cells in the inner table");
     assert_eq!(world.head(), (5, 0));
     // A column added with the caret in the inner table is the inner table's.
     world.run(table::ADD_COLUMN, &Args::new());
-    assert_eq!(world.texts().len(), 10);
+    assert_eq!(world.texts().len(), 9);
     // The inner table is taken away alone.
     world.run(table::DELETE_TABLE, &Args::new());
-    assert_eq!(world.texts(), ["c0", "c1", "c2", ""]);
+    assert_eq!(world.texts(), ["c0", "c1", "c2"]);
     world.settle();
     // On a small sheet both tables go over pages, and nothing is set below a page's end.
     let mut small = with_a_table_in_a_cell(sheet(260, 100));

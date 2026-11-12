@@ -1738,13 +1738,14 @@ pub fn import(json: &str) -> Result<(Document, Report), ImportError> {
     // block: the old page had something before it that was not seen.
     let first = old.get("content").and_then(Value::as_array).and_then(|blocks| blocks.first());
     writer.gap = first.map(|first| margins(first).top);
+    // The sheet first: what is as wide as a share of the text's room is measured on it.
+    writer.sheet(root, old.get("attrs").unwrap_or(&Value::Null))?;
     writer.blocks(&mut place, old.get("content"), &Setting::of_page())?;
     writer.gap = None;
     // A document always has a block to write in.
     if place.after.is_none() {
         writer.block(&mut place, paragraph::NODE, &Setting::default())?;
     }
-    writer.sheet(root, old.get("attrs").unwrap_or(&Value::Null))?;
     writer.floating(&old)?;
     for (name, kind) in [("wordPageHeader", document::PAGE_HEAD), ("wordPageFooter", document::PAGE_FOOT)] {
         if let Some(story) =

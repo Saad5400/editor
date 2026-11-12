@@ -1265,15 +1265,22 @@ fn tables(doc: &Document) -> Vec<Arc<Node>> {
     found
 }
 
-/// A table that ends the document has an empty paragraph after it: somewhere to write on.
+/// A table that comes to end the document is given an empty paragraph after it: somewhere to
+/// write on. Only a change that made the table the last thing does this — one that puts it in at
+/// the end, or takes away what followed it. A change elsewhere adds nothing: whoever may only
+/// fill a field, or write a note, is not held back by a table that already ended the document.
 fn followed(tx: &mut Tx<'_>) -> Result<(), CommandError> {
-    let root = Arc::clone(tx.doc().root());
-    let Body::Blocks(children) = root.body() else {
-        return Ok(());
+    let last = |doc: &Document| -> Option<Arc<Node>> {
+        let Body::Blocks(children) = doc.root().body() else {
+            return None;
+        };
+        children.iter().map(ed_api::model::Child::node).filter(|child| child.is_live()).last().cloned()
     };
-    let last = children.iter().map(ed_api::model::Child::node).filter(|child| child.is_live()).last();
-    if let Some(table) = last.filter(|last| last.kind() == kind_id(&Name::new(NODE))) {
-        tx.insert_node(kind_id(&Name::new(paragraph::NODE)), NodePos::After(table.id()))?;
+    let table = kind_id(&Name::new(NODE));
+    let ends = last(tx.doc()).filter(|found| found.kind() == table);
+    let ended = last(tx.before()).filter(|found| found.kind() == table);
+    if let Some(now) = ends.filter(|now| ended.as_ref().is_none_or(|was| was.id() != now.id())) {
+        tx.insert_node(kind_id(&Name::new(paragraph::NODE)), NodePos::After(now.id()))?;
     }
     Ok(())
 }
