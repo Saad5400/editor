@@ -136,6 +136,11 @@ export class EditorView {
         return this.send(new Request().receive(commits));
     }
 
+    /** The server's whole document, after too long away to be told what was missed. */
+    startAgain(snapshot, seq, acked) {
+        return this.send(new Request().startAgain(snapshot, seq, acked));
+    }
+
     /** Send a request built by the caller: several records in one call. */
     send(request, follow = false) {
         const answer = reply(this.engine.dispatch(request.encode()));

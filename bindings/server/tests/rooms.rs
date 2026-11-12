@@ -514,3 +514,123 @@ fn only_who_the_application_vouches_for_comes_in_to_do_what_their_seat_allows() 
     assert_eq!(texts(&all[0].session), before);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Come back into a room as the member one was: take what the server answers — what was missed, or the
+/// whole document — and send again what the server has not confirmed. The answer's kind: 0 for what
+/// was missed, 1 for the whole document.
+fn come_back(hub: &Hub, doc: &str, member: &mut Member, pass: &[u8]) -> u32 {
+    let (seat, answer) = hub.rejoin(doc, member.actor, pass, member.session.seq()).unwrap();
+    member.seat = seat;
+    let all = words(&answer);
+    assert_eq!(all[0], 4, "an answer to coming back");
+    let mut at = 2 + (all[1] as usize).div_ceil(4);
+    let acked = &answer[at * 4..at * 4 + 8];
+    at += 2;
+    let kind = all[at];
+    at += 1;
+    let request = if kind == 0 {
+        let mut request = 8u32.to_le_bytes().to_vec();
+        request.extend(padded(&answer[(at + 1) * 4..]));
+        request
+    } else {
+        let mut request = 11u32.to_le_bytes().to_vec();
+        request.extend_from_slice(&answer[at * 4..at * 4 + 8]);
+        request.extend_from_slice(acked);
+        request.extend_from_slice(&answer[(at + 2) * 4..]);
+        request
+    };
+    let reply = words(&member.session.dispatch(&request));
+    assert_ne!(reply[12], 3, "what the server answered is taken");
+    let again = member.session.unconfirmed();
+    let mut rest = &again[..];
+    while !rest.is_empty() {
+        let len = u32::from_le_bytes(rest[..4].try_into().unwrap()) as usize;
+        assert_eq!(hub.submit(&member.seat, &rest[4..4 + len]), Ok(()));
+        rest = &rest[4 + len.div_ceil(4) * 4..];
+    }
+    assert_eq!(member.session.take_outbox(), [] as [u8; 0], "what was sent again does not wait to be sent");
+    kind
+}
+
+#[test]
+fn one_whose_connection_was_cut_comes_back_and_loses_nothing() {
+    let dir = fresh("back");
+    let hub = hub(&dir);
+    let mut ann = join(&hub, "deal");
+    let mut ben = join(&hub, "deal");
+    ann.session.dispatch(&typed("ann. "));
+    let mut both = [ann, ben];
+    settle(&hub, &mut both);
+    [ann, ben] = both;
+    // Ben sends a word; it is committed, but his connection is cut before he hears so. He goes on
+    // writing; so does Ann.
+    ben.session.dispatch(&typed("sent. "));
+    let posted = outbox(&mut ben.session).remove(0);
+    assert_eq!(hub.submit(&ben.seat, &posted[8..8 + words(&posted)[1] as usize]), Ok(()));
+    hub.leave(&ben.seat);
+    ben.session.dispatch(&typed("offline. "));
+    ann.session.dispatch(&typed("meanwhile. "));
+    let mut alone = [ann];
+    settle(&hub, &mut alone);
+    [ann] = alone;
+    assert_ne!(texts(&ann.session), texts(&ben.session));
+    // He comes back: he is handed what he missed, his own commit among it, and sends the rest again.
+    assert_eq!(come_back(&hub, "deal", &mut ben, &[]), 0);
+    let mut both = [ann, ben];
+    settle(&hub, &mut both);
+    [ann, ben] = both;
+    let whole = texts(&ann.session);
+    assert_eq!(texts(&ben.session), whole);
+    for part in ["ann. ", "sent. ", "offline. ", "meanwhile. "] {
+        assert_eq!(whole.concat().matches(part).count(), 1, "{part:?} once in {whole:?}");
+    }
+    // A transaction posted again is committed once, and handed to nobody a second time.
+    assert_eq!(hub.submit(&ben.seat, &posted[8..8 + words(&posted)[1] as usize]), Ok(()));
+    assert_eq!((ann.seat.inbox.try_iter().count(), ben.seat.inbox.try_iter().count()), (0, 0));
+    assert_eq!(ben.session.unconfirmed(), [] as [u8; 0], "nothing is left to confirm");
+    // Away so long that the room was closed over what he missed: everyone left, and the document was
+    // stored whole. He is handed the document, and what he wrote meanwhile is written into it.
+    // Before he goes he sends one more word, committed without his hearing so.
+    ben.session.dispatch(&typed("last heard. "));
+    let unheard = outbox(&mut ben.session).remove(0);
+    assert_eq!(hub.submit(&ben.seat, &unheard[8..8 + words(&unheard)[1] as usize]), Ok(()));
+    hub.leave(&ben.seat);
+    // Who is turned back at the door keeps no place in the room.
+    assert!(hub.rejoin("deal", 0, &[], 0).unwrap_err().contains("new actor"));
+    assert!(hub.rejoin("deal", ben.actor, &[], 9_999).unwrap_err().contains("never made"));
+    ben.session.dispatch(&typed("far away. "));
+    ann.session.dispatch(&typed("closing. "));
+    let mut alone = [ann];
+    settle(&hub, &mut alone);
+    [ann] = alone;
+    hub.leave(&ann.seat);
+    assert_eq!(come_back(&hub, "deal", &mut ben, &[]), 1);
+    let mut late = join(&hub, "deal");
+    let mut both = [ben, late];
+    settle(&hub, &mut both);
+    [ben, late] = both;
+    let whole = texts(&late.session);
+    assert_eq!(texts(&ben.session), whole);
+    for part in ["ann. ", "sent. ", "offline. ", "meanwhile. ", "last heard. ", "closing. ", "far away. "] {
+        assert_eq!(whole.concat().matches(part).count(), 1, "{part:?} once in {whole:?}");
+    }
+    // Through a message it is the same, and a message cut short is not read.
+    let message = |actor: u64, seq: u64| {
+        let mut out = 4u32.to_le_bytes().to_vec();
+        out.extend(padded(b"deal"));
+        out.extend(actor.to_le_bytes());
+        out.extend(padded(&[]));
+        out.extend(seq.to_le_bytes());
+        out
+    };
+    let mut seat = None;
+    assert!(refusal(&hub.handle(&mut seat, &message(0, 0)).unwrap()).contains("new actor"));
+    let cut = &message(ben.actor, 0)[..20];
+    assert!(refusal(&hub.handle(&mut seat, cut).unwrap()).contains("cannot be read"));
+    assert!(seat.is_none());
+    hub.leave(&ben.seat);
+    let answer = hub.handle(&mut seat, &message(ben.actor, ben.session.seq())).unwrap();
+    assert_eq!((words(&answer)[0], seat.is_some()), (4, true));
+    assert!(refusal(&hub.handle(&mut seat, &message(ben.actor, 0)).unwrap()).contains("already"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -102,6 +102,11 @@ impl Replica {
         self.confirmed = confirmed;
         self.seq = seq;
         self.pending.retain(|pending| pending.txn.id > acked);
+        // What is still queued is now made on the state handed over: sent again, the server does not
+        // take it for the work of someone behind its last checkpoint.
+        for pending in &mut self.pending {
+            pending.txn.base_seq = seq;
+        }
         self.replay();
         self.pending.iter().filter(|pending| !pending.predicted).map(|pending| pending.txn.clone()).collect()
     }

@@ -4,9 +4,12 @@
 //! Messages are 32-bit little-endian words; a run of bytes is its length, the bytes, zeros to a whole
 //! word. From a client: `1, document name, actor (two words, low first; 0 for a new one), pass` to come
 //! in — the pass may be left out where the server has no door — then `2, transaction` for each change.
-//! To a client: `1, actor, first counter, sequence number (two words each), snapshot, seat` on coming
-//! in; `2, count, commit...` for what everyone must apply; `3, reason` when something asked for is
-//! refused.
+//! After its connection was cut a client comes back with `4, document name, actor, pass, the number of
+//! the last commit it has`. To a client: `1, actor, first counter, sequence number (two words each),
+//! snapshot, seat` on coming in; `2, count, commit...` for what everyone must apply; `3, reason` when
+//! something asked for is refused; on coming back `4, seat, the last transaction of the actor's the
+//! server has taken (two words)` and then either `0, count, commit...` — what was missed — or `1,
+//! sequence number, snapshot` when that is no longer kept commit by commit.
 
 pub mod pass;
 mod serve;
@@ -33,6 +36,7 @@ const TXN: u32 = 2;
 const WELCOME: u32 = 1;
 const COMMITS: u32 = 2;
 const REFUSED: u32 = 3;
+const BACK: u32 = 4;
 
 struct In<'a>(&'a [u8]);
 
@@ -284,6 +288,26 @@ impl Hub {
     /// Come into a document's room. The answer holds the first message for the connection: who it
     /// writes as, the document as it stands, and the seat it holds (empty where there is no door).
     pub fn join(&self, doc: &str, actor: u64, pass: &[u8]) -> Result<(Seat, Vec<u8>), String> {
+        self.enter(doc, actor, pass, None)
+    }
+
+    /// Come back into a room after the connection was cut, as the actor one was, having every commit
+    /// up to `seq`. The answer holds what was missed, or the document as it stands if that is no longer
+    /// kept commit by commit; either way nothing is handed to the seat twice.
+    pub fn rejoin(&self, doc: &str, actor: u64, pass: &[u8], seq: u64) -> Result<(Seat, Vec<u8>), String> {
+        if actor == 0 {
+            return Err("nobody comes back as a new actor".to_owned());
+        }
+        self.enter(doc, actor, pass, Some(seq))
+    }
+
+    fn enter(
+        &self,
+        doc: &str,
+        actor: u64,
+        pass: &[u8],
+        back: Option<u64>,
+    ) -> Result<(Seat, Vec<u8>), String> {
         if !named(doc) {
             return Err("a document's name is letters, digits, - and _".to_owned());
         }
@@ -314,12 +338,33 @@ impl Hub {
         room.next_peer = peer.saturating_add(1);
         room.peers.insert(peer, (actor, sender));
         let mut out = Out::default();
-        out.word(WELCOME);
-        out.long(actor);
-        out.long(counter);
-        out.long(room.sequencer.seq());
-        out.bytes(&room.sequencer.state().snapshot());
-        out.bytes(seat.as_bytes());
+        if let Some(seq) = back {
+            if seq > room.sequencer.seq() {
+                room.peers.remove(&peer);
+                return Err("commits the server never made".to_owned());
+            }
+            out.word(BACK);
+            out.bytes(seat.as_bytes());
+            out.long(room.sequencer.acked(ActorId::new(actor)));
+            if let Some(missed) = room.sequencer.log_since(seq) {
+                out.word(0);
+                out.word(u32::try_from(missed.len()).unwrap_or(u32::MAX));
+                for commit in missed {
+                    out.bytes(&commit.encode());
+                }
+            } else {
+                out.word(1);
+                out.long(room.sequencer.seq());
+                out.bytes(&room.sequencer.state().snapshot());
+            }
+        } else {
+            out.word(WELCOME);
+            out.long(actor);
+            out.long(counter);
+            out.long(room.sequencer.seq());
+            out.bytes(&room.sequencer.state().snapshot());
+            out.bytes(seat.as_bytes());
+        }
         Ok((Seat { doc: doc.to_owned(), peer, inbox }, out.0))
     }
 
@@ -335,7 +380,13 @@ impl Hub {
         if txn.actor.get() != *actor {
             return Err(refused("a transaction of another actor"));
         }
+        let before = room.sequencer.seq();
         let commit = room.sequencer.submit(&txn).map_err(|error| refused(&error.to_string()))?;
+        // A transaction sent again — after a connection was cut — was committed the first time:
+        // everyone has that commit, or is handed it on coming back.
+        if commit.seq <= before {
+            return Ok(());
+        }
         let mut out = Out::default();
         out.word(COMMITS);
         out.word(1);
@@ -380,7 +431,23 @@ impl Hub {
                     Err(reason) => Some(refused(&reason)),
                 }
             }
-            (Some(HELLO), Some(_)) => Some(refused("already in a room")),
+            (Some(BACK), None) => {
+                let name = input.bytes().and_then(|name| core::str::from_utf8(name).ok());
+                let (Some(name), Some(actor)) = (name, input.long()) else {
+                    return Some(refused("a message that cannot be read"));
+                };
+                let (Some(pass), Some(seq)) = (input.bytes(), input.long()) else {
+                    return Some(refused("a message that cannot be read"));
+                };
+                match self.rejoin(name, actor, pass, seq) {
+                    Ok((taken, back)) => {
+                        *seat = Some(taken);
+                        Some(back)
+                    }
+                    Err(reason) => Some(refused(&reason)),
+                }
+            }
+            (Some(HELLO | BACK), Some(_)) => Some(refused("already in a room")),
             (Some(TXN), Some(seat)) => match input.bytes() {
                 Some(txn) => self.submit(seat, txn).err(),
                 None => Some(refused("a message that cannot be read")),

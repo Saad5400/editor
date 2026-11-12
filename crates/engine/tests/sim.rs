@@ -1397,10 +1397,12 @@ fn a_client_that_fell_behind_starts_again_from_a_snapshot_and_keeps_its_work() {
 
     let snapshot = Document::from_snapshot(&server.state().snapshot()).unwrap();
     let lost = away.session.replica_mut().reset(snapshot, server.seq(), server.acked(ActorId::new(2)));
-    assert_eq!(lost, std::slice::from_ref(&doomed), "the edit on purged text is handed back");
+    // What is still queued now counts as made on the state handed over.
+    let rebased = |txn: &Txn| Txn { base_seq: server.seq(), ..txn.clone() };
+    assert_eq!(lost, [rebased(&doomed)], "the edit on purged text is handed back");
     assert_eq!(text_of(away.view()), ["", "efSgUh"]);
     let queued: Vec<Txn> = away.session.replica().unconfirmed().cloned().collect();
-    assert_eq!(queued, [unsent, doomed]);
+    assert_eq!(queued, [rebased(&unsent), rebased(&doomed)]);
 
     let from = server.seq();
     let commits: Vec<Commit> = queued.iter().map(|txn| server.submit(txn).unwrap()).collect();

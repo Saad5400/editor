@@ -2,6 +2,11 @@
 // See bindings/server/src/lib.rs for the messages.
 
 const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+/** How long after the connection is cut the first try to come back is made, and the longest wait. */
+const FIRST_WAIT = 300;
+const LONGEST_WAIT = 5000;
 
 function padded(bytes) {
     const out = new Uint8Array(4 + Math.ceil(bytes.length / 4) * 4);
@@ -26,21 +31,48 @@ function word(value) {
     return out;
 }
 
+function long(value) {
+    const out = new Uint8Array(8);
+    new DataView(out.buffer).setBigUint64(0, BigInt(value), true);
+    return out;
+}
+
+/** The commits of a message, from its count on: each as its own run of bytes, as the editor takes them. */
+function commitsAt(bytes, data, from) {
+    const commits = [];
+    let at = from + 4;
+    for (let n = data.getUint32(from, true); n > 0; n -= 1) {
+        const length = data.getUint32(at, true);
+        commits.push(bytes.slice(at + 4, at + 4 + length));
+        at += 4 + Math.ceil(length / 4) * 4;
+    }
+    return commits;
+}
+
 /**
  * Come into a document's room, showing the pass the application gave (none where the server asks for
- * none). Resolves with `{ actor, counter, seq, snapshot, seat, link }` once the server has answered;
- * `seat` is what the pass lets its bearer do there. `link.attach(view, engine)` then sends what the
- * editor makes and applies what arrives.
+ * none). `pass` is the pass, or a function that gives one — asked again each time the page comes back
+ * after its connection was cut, since a pass is good for a while only. Resolves with
+ * `{ actor, counter, seq, snapshot, seat, link }` once the server has answered; `seat` is what the pass
+ * lets its bearer do there. `link.attach(view, engine)` then sends what the editor makes and applies
+ * what arrives; `link.onState` is called with `'live'` and `'away'` as the connection comes and goes,
+ * and `link.close()` leaves for good. What is written while away is sent on coming back.
  */
 export function join(url, doc, pass = '') {
+    const shown = async () => encoder.encode(typeof pass === 'function' ? await pass() : pass);
     return new Promise((resolve, reject) => {
-        const socket = new WebSocket(url);
-        socket.binaryType = 'arraybuffer';
         const link = {
-            socket,
+            socket: null,
             view: null,
             engine: null,
+            actor: 0n,
+            seat: '',
+            /** Whether the server hears this page now. */
+            live: false,
+            closed: false,
+            wait: FIRST_WAIT,
             waiting: [],
+            onState: () => {},
             /** From now on the editor's changes go to the server and the server's come to the editor. */
             attach(view, engine) {
                 this.view = view;
@@ -51,59 +83,122 @@ export function join(url, doc, pass = '') {
                 }
                 this.flush();
             },
-            /** Send every transaction the editor made since the last time. */
-            flush() {
-                const made = this.engine.take_outbox();
+            /** Send transactions as the engine hands them over: each its length and its bytes. */
+            send(made) {
                 const data = new DataView(made.buffer, made.byteOffset, made.byteLength);
                 let at = 0;
                 while (at < made.length) {
                     const whole = 4 + Math.ceil(data.getUint32(at, true) / 4) * 4;
-                    socket.send(joined(word(2), made.subarray(at, at + whole)));
+                    this.socket.send(joined(word(2), made.subarray(at, at + whole)));
                     at += whole;
                 }
             },
-        };
-        socket.onopen = () => {
-            const none = new Uint8Array(8);
-            socket.send(joined(word(1), padded(encoder.encode(doc)), none, padded(encoder.encode(pass))));
-        };
-        socket.onerror = () => reject(new Error('the server cannot be reached'));
-        socket.onmessage = (event) => {
-            const bytes = new Uint8Array(event.data);
-            const data = new DataView(bytes.buffer);
-            const kind = data.getUint32(0, true);
-            if (kind === 1) {
-                const length = data.getUint32(28, true);
-                const after = 32 + Math.ceil(length / 4) * 4;
-                const seat = bytes.subarray(after + 4, after + 4 + data.getUint32(after, true));
-                resolve({
-                    seat: new TextDecoder().decode(seat),
-                    actor: data.getBigUint64(4, true),
-                    counter: data.getBigUint64(12, true),
-                    seq: data.getBigUint64(20, true),
-                    snapshot: bytes.slice(32, 32 + length),
-                    link,
-                });
-            } else if (kind === 2) {
-                // Each commit as its own run of bytes, as the editor takes them.
-                const commits = [];
-                let at = 8;
-                for (let n = data.getUint32(4, true); n > 0; n -= 1) {
-                    const length = data.getUint32(at, true);
-                    commits.push(bytes.slice(at + 4, at + 4 + length));
-                    at += 4 + Math.ceil(length / 4) * 4;
+            /** Send every transaction the editor made since the last time. While away they wait. */
+            flush() {
+                if (this.live && this.engine) {
+                    this.send(this.engine.take_outbox());
                 }
-                if (link.view) {
-                    link.view.receive(commits);
-                } else {
-                    link.waiting.push(commits);
-                }
-            } else {
-                const length = data.getUint32(4, true);
-                const reason = new TextDecoder().decode(bytes.subarray(8, 8 + length));
-                console.error(`the server refused: ${reason}`);
+            },
+            /** Leave the room for good. */
+            close() {
+                this.closed = true;
+                this.socket.close();
+            },
+        };
+        let welcomed = false;
+        const refuse = (reason) => {
+            if (!welcomed) {
                 reject(new Error(reason));
+            } else if (link.live) {
+                console.error(`the server refused: ${reason}`);
+            } else {
+                // Turned away on coming back — the pass is no longer good, say: no more tries.
+                link.closed = true;
+                link.socket.close();
+                link.onState('refused', reason);
             }
         };
+        const connect = () => {
+            const socket = new WebSocket(url);
+            socket.binaryType = 'arraybuffer';
+            link.socket = socket;
+            socket.onopen = async () => {
+                const name = padded(encoder.encode(doc));
+                const pass = padded(await shown());
+                if (welcomed) {
+                    socket.send(joined(word(4), name, long(link.actor), pass, long(link.engine.seq())));
+                } else {
+                    socket.send(joined(word(1), name, long(0), pass));
+                }
+            };
+            socket.onerror = () => {
+                if (!welcomed) {
+                    reject(new Error('the server cannot be reached'));
+                }
+            };
+            socket.onclose = () => {
+                if (!welcomed || link.closed) {
+                    return;
+                }
+                if (link.live) {
+                    link.live = false;
+                    link.onState('away');
+                }
+                setTimeout(connect, link.wait);
+                link.wait = Math.min(link.wait * 2, LONGEST_WAIT);
+            };
+            socket.onmessage = (event) => {
+                const bytes = new Uint8Array(event.data);
+                const data = new DataView(bytes.buffer);
+                const kind = data.getUint32(0, true);
+                if (kind === 1) {
+                    const length = data.getUint32(28, true);
+                    const after = 32 + Math.ceil(length / 4) * 4;
+                    const seat = bytes.subarray(after + 4, after + 4 + data.getUint32(after, true));
+                    welcomed = true;
+                    link.live = true;
+                    link.actor = data.getBigUint64(4, true);
+                    link.seat = decoder.decode(seat);
+                    resolve({
+                        seat: link.seat,
+                        actor: link.actor,
+                        counter: data.getBigUint64(12, true),
+                        seq: data.getBigUint64(20, true),
+                        snapshot: bytes.slice(32, 32 + length),
+                        link,
+                    });
+                } else if (kind === 2) {
+                    const commits = commitsAt(bytes, data, 4);
+                    if (link.view) {
+                        link.view.receive(commits);
+                    } else {
+                        link.waiting.push(commits);
+                    }
+                } else if (kind === 4) {
+                    // Back in the room: what was missed, or the whole document; then everything of this
+                    // page's the server has not confirmed is sent again.
+                    const length = data.getUint32(4, true);
+                    let at = 8 + Math.ceil(length / 4) * 4;
+                    link.seat = decoder.decode(bytes.subarray(8, 8 + length));
+                    const acked = data.getBigUint64(at, true);
+                    at += 8;
+                    if (data.getUint32(at, true) === 0) {
+                        link.view.receive(commitsAt(bytes, data, at + 4));
+                    } else {
+                        const seq = data.getBigUint64(at + 4, true);
+                        const size = data.getUint32(at + 12, true);
+                        link.view.startAgain(bytes.slice(at + 16, at + 16 + size), seq, acked);
+                    }
+                    link.live = true;
+                    link.wait = FIRST_WAIT;
+                    link.send(link.engine.unconfirmed());
+                    link.onState('live');
+                } else {
+                    const length = data.getUint32(4, true);
+                    refuse(decoder.decode(bytes.subarray(8, 8 + length)));
+                }
+            };
+        };
+        connect();
     });
 }

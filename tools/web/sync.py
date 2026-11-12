@@ -1,6 +1,6 @@
 """Two browser pages writing one document through the server, and a document of the old editor moved under
 the server and opened. Usage: sync.py path/to/ed-clm-server path/to/ed-clm-migrate"""
-import base64, functools, glob, hashlib, hmac, http.server, os, subprocess, sys, tempfile, threading, time, urllib.parse
+import base64, functools, glob, hashlib, hmac, http.server, os, socket, subprocess, sys, tempfile, threading, time, urllib.parse
 from playwright.sync_api import sync_playwright
 
 ROOT = __file__.rsplit('/tools/', 1)[0]
@@ -85,7 +85,12 @@ def main():
     short = subprocess.run([SERVER, '127.0.0.1:0', store, short_file], capture_output=True, text=True)
     nothing = subprocess.run([SERVER, '127.0.0.1:0', store], capture_output=True, text=True)
     check('the server does not start without a secret long enough', short.returncode != 0 and nothing.returncode != 0 and 'secret' in nothing.stderr, (short.stderr, nothing.stderr))
-    server = subprocess.Popen([SERVER, '127.0.0.1:0', store, secret_file], stdout=subprocess.PIPE, text=True)
+    # A port of its own, so that the server can be stopped and started again where the pages look for it.
+    with socket.socket() as probe:
+        probe.bind(('127.0.0.1', 0))
+        port = probe.getsockname()[1]
+    start = lambda: subprocess.Popen([SERVER, f'127.0.0.1:{port}', store, secret_file], stdout=subprocess.PIPE, text=True)
+    server = start()
     try:
         address = server.stdout.readline().strip().removeprefix('listening on ')
         base = f'http://127.0.0.1:{files.server_address[1]}/shell/index.html?server=ws://{address}'
@@ -166,6 +171,34 @@ def main():
             ann.reload()
             ann.wait_for_function('window.editor !== undefined')
             check('a page loaded again sees the document', whole(ann) == whole(ben), whole(ann))
+            # A page whose connection is cut goes on writing, comes back by itself, and nothing is lost.
+            ben.evaluate('window.link.socket.close()')
+            ben.wait_for_function("window.linkState === 'away'")
+            ben.keyboard.press('Control+End')
+            ben.keyboard.type(' Ben while cut off.')
+            ann.keyboard.press('Control+Home')
+            ann.keyboard.type('Ann meanwhile. ')
+            ben.wait_for_function("window.linkState === 'live'", timeout=10000)
+            ann.wait_for_timeout(400)
+            both = (whole(ann), whole(ben))
+            check('a page cut off comes back with what it wrote and what it missed', both[0] == both[1] and 'Ben while cut off.' in both[0] and 'Ann meanwhile.' in both[0], both)
+            # The server itself stops and starts again while the pages are open and written in.
+            server.terminate()
+            server.wait()
+            ann.wait_for_function("window.linkState === 'away'", timeout=10000)
+            ben.wait_for_function("window.linkState === 'away'", timeout=10000)
+            ann.keyboard.type('Ann with no server. ')
+            ben.keyboard.type(' Ben with no server.')
+            server = start()
+            server.stdout.readline()
+            ann.wait_for_function("window.linkState === 'live'", timeout=15000)
+            ben.wait_for_function("window.linkState === 'live'", timeout=15000)
+            ann.wait_for_timeout(600)
+            both = (whole(ann), whole(ben))
+            check('pages outlive the server stopping and starting', both[0] == both[1] and 'Ann with no server.' in both[0] and 'Ben with no server.' in both[0], both)
+            ann.keyboard.type('After. ')
+            ben.wait_for_timeout(400)
+            check('and write on together afterwards', 'After.' in whole(ben) and whole(ann) == whole(ben), (whole(ann), whole(ben)))
             # The document moved from the old editor is served like any other, and can be written in.
             old_url = address_of('contract-7', 'ann', 'owner')
             old_page = browser.new_page(viewport={'width': 1000, 'height': 800})
@@ -189,7 +222,7 @@ def main():
     finally:
         server.terminate()
     # The server started again on the same directory still has the document.
-    again = subprocess.Popen([SERVER, '127.0.0.1:0', store, secret_file], stdout=subprocess.PIPE, text=True)
+    again = start()
     try:
         check('the server starts again on what it stored', again.stdout.readline().startswith('listening on'))
         check('the document is kept in a directory of its own', os.path.isdir(os.path.join(store, 'shared')))

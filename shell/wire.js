@@ -125,6 +125,18 @@ export class Request {
         return this.word(8).bytes(inner.encode());
     }
 
+    /**
+     * Start again from the server's document, after too long away to be told what was missed: the
+     * number of its last commit, the last transaction of this user's it had taken, its snapshot.
+     */
+    startAgain(snapshot, seq, acked) {
+        const long = (value) => this.word(Number(value & 0xffffffffn)).word(Number(value >> 32n));
+        this.word(11);
+        long(BigInt(seq));
+        long(BigInt(acked));
+        return this.bytes(snapshot);
+    }
+
     encode() {
         return new Uint8Array(new Uint32Array(this.words).buffer);
     }

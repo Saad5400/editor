@@ -283,6 +283,16 @@ impl Session {
                 self.view.edit(Editor::break_step);
                 Done::Nothing
             }
+            11 => {
+                // Start again from the server's document, after too long away to be told what was
+                // missed: the last commit it holds, the last of this user's it had taken, the document.
+                let (seq, acked) = (input.long()?, input.long()?);
+                let Ok(doc) = Document::from_snapshot(input.bytes()?) else {
+                    return Some(Done::Refused("a document that cannot be read".to_owned()));
+                };
+                self.view.edit(|editor| editor.reset(doc, seq, acked));
+                Done::Changed
+            }
             _ => return None,
         })
     }
@@ -504,6 +514,22 @@ impl Session {
         out.0
     }
 
+    /// Everything made here that the server has not confirmed, oldest first, as `take_outbox` gives
+    /// transactions: what to send again after the connection was cut. Nothing is left in the outbox.
+    pub fn unconfirmed(&mut self) -> Vec<u8> {
+        self.outbox.clear();
+        let mut out = Out::default();
+        for txn in self.view.editor().session().replica().unconfirmed() {
+            out.bytes(&txn.encode());
+        }
+        out.0
+    }
+
+    /// The number of the last commit of the server this editor has.
+    pub fn seq(&self) -> u64 {
+        self.view.editor().session().replica().seq()
+    }
+
     /// The document as the user sees it now.
     pub fn snapshot(&self) -> Vec<u8> {
         self.view.editor().view().snapshot()
@@ -589,6 +615,14 @@ macro_rules! export {
 
             pub fn snapshot(&self) -> Vec<u8> {
                 self.0.snapshot()
+            }
+
+            pub fn unconfirmed(&mut self) -> Vec<u8> {
+                self.0.unconfirmed()
+            }
+
+            pub fn seq(&self) -> u64 {
+                self.0.seq()
             }
         }
     };
