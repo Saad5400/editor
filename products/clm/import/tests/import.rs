@@ -735,7 +735,7 @@ fn cells_merged_the_old_editor_s_own_way_and_columns_that_say_their_share_come_o
         ]),
     ];
     let json = format!(
-        r#"{{"type":"doc","content":[{{"type":"table","attrs":{{"columnSize":[50,30,20]}},"content":[{}]}},
+        r#"{{"type":"doc","content":[{{"type":"table","attrs":{{"columnSize":[50,30,20],"borderColor":"rgb(204, 0, 0)","locked":true}},"content":[{}]}},
            {{"type":"table","attrs":{{"columnSize":[50,50]}},"content":[{}]}}]}}"#,
         rows.join(","),
         row(&[cell(r#""colwidth":[100]"#, "x"), cell("", "y"), cell("", "z")])
@@ -777,6 +777,12 @@ fn cells_merged_the_old_editor_s_own_way_and_columns_that_say_their_share_come_o
         [width(0, 0), width(0, 1), width(0, 2)],
         [share(50), share(30), Some(AttrValue::Int(70 * 48))]
     );
+    // The colour of its lines and that its sizes were kept come over; the other table says neither.
+    assert_eq!(table.attr(attr_key(&Name::new(table::LINE_COLOR))), Some(&AttrValue::Int(0xCC00_00FF)));
+    assert_eq!(table.attr(attr_key(&Name::new(table::LOCKED))), Some(&AttrValue::Bool(true)));
+    let second = doc.node(doc.parent_of(cell_of(7)).unwrap()).unwrap();
+    assert_eq!(second.attr(attr_key(&Name::new(table::LINE_COLOR))), None);
+    assert_eq!(second.attr(attr_key(&Name::new(table::LOCKED))), None);
     // A table whose shares are not one for each column says nothing of them; a cell's own width stays.
     let other = |at: usize| attr(&doc, cell_of(at), table::WIDTH);
     assert_eq!([other(7), other(8), other(9)], [Some(AttrValue::Int(100 * 48)), None, None]);
@@ -976,6 +982,8 @@ fn pictures_kept_in_the_document_by_a_file_s_name_and_floating_over_the_page_com
     let units = |pixels: i64| Some(AttrValue::Int(pixels * 48));
     let kept = "/media/0a1b2c3d-0000-4000-8000-00000000abcd";
     assert_eq!((said(0, image::IMAGE), said(0, image::ALT)), (word(kept), word("stamp")));
+    // One the old editor kept from being moved is kept so; another is not.
+    assert_eq!((said(0, image::LOCKED), said(1, image::LOCKED)), (Some(AttrValue::Bool(true)), None));
     assert_eq!((said(0, image::X), said(0, image::Y)), (units(560), units(90)));
     assert_eq!((said(0, image::WIDTH), said(0, image::HEIGHT)), (units(140), units(60)));
     // One that said no size is three hundred pixels each way, as the old editor showed it.

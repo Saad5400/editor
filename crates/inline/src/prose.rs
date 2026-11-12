@@ -169,6 +169,8 @@ pub struct Grid {
     pub pad_down: Au,
     /// Its rows stay on one page each.
     pub whole: bool,
+    /// The colour of its lines where they are not black.
+    pub line: Option<Color>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]

@@ -1286,7 +1286,7 @@ export class EditorView {
         const atCorner = (box) => x > box.x + box.width - near && y > box.y + box.height - near;
         // A picture in its line is taken hold of by its lower corner to make it larger or smaller.
         const inside = (box) => box.page === page && x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height;
-        const picture = (this.ask('images') ?? []).find((image) => !image.floats && inside(image) && atCorner(image));
+        const picture = (this.ask('images') ?? []).find((image) => !image.floats && !image.locked && inside(image) && atCorner(image));
         if (picture) {
             this.grab = { field: picture, picture: true, corner: true, from: [event.clientX, event.clientY], moved: false, page };
             this.pages.setPointerCapture(event.pointerId);
@@ -1295,7 +1295,8 @@ export class EditorView {
         // A picture that floats is taken hold of anywhere and moved.
         const pictures = this.ask('images') ?? [];
         const floating = pictures.findIndex((image) => image.floats && inside(image));
-        if (floating >= 0) {
+        // One that is kept as it is takes no hold: a press on it is a press on the page.
+        if (floating >= 0 && !pictures[floating].locked) {
             // By its lower corner it is made larger or smaller; anywhere else it is moved.
             const corner = atCorner(pictures[floating]);
             this.grab = { field: pictures[floating], picture: true, corner, index: floating, from: [event.clientX, event.clientY], moved: false, page };
@@ -1364,7 +1365,8 @@ export class EditorView {
         const near = (4 * AU) / this.scale;
         const pad = 4 * AU;
         for (const cell of this.cells) {
-            if (cell.page !== page || y < cell.y - pad || y > cell.y + cell.height + pad) {
+            // A table that keeps its sizes has no edge to take hold of.
+            if (cell.locked || cell.page !== page || y < cell.y - pad || y > cell.y + cell.height + pad) {
                 continue;
             }
             // Columns run from the left unless the next one of this table stands to the left.
@@ -1379,7 +1381,7 @@ export class EditorView {
         // The line under a row is taken hold of to make the row taller or shorter.
         for (const cell of this.cells) {
             const under = cell.y + cell.height;
-            if (cell.page === page && Math.abs(y - under) <= near && x >= cell.x && x <= cell.x + cell.width) {
+            if (!cell.locked && cell.page === page && Math.abs(y - under) <= near && x >= cell.x && x <= cell.x + cell.width) {
                 return { cell, row: true, at: under };
             }
         }

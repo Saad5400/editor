@@ -95,8 +95,8 @@ a reader who had not written it. What it found and the groups above did not say,
 - **Whole-document words and HTML** are built (`/v1/docs/<doc>/text`, `/html`; `view.text()`,
   `view.html()`). Left: HTML with a style sheet of an e-mail's own, words with a separator the
   application chooses.
-- **Tables**: a colour for the lines, a lock.
-- **Pictures**: a lock, pictures of pasted HTML kept by the application. (A picture keeps its
+- **Pictures**: pictures of pasted HTML kept by the application. (A picture and a table may be
+  kept as they are — `set-image-lock`, `set-table-lock` — and a table's lines have a colour. A picture keeps its
   shape while its corner is drawn and is no smaller than thirty points — the shift key frees
   it — and a dropped file floats where it fell where the application asks: `dropFloats`.)
 - **Typing**: a picture typed as `![words](address)`; lines pasted with

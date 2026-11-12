@@ -838,6 +838,11 @@ impl Writer {
             (key(image::WIDTH), Some(length(side("width")))),
             (key(image::HEIGHT), Some(length(side("height")))),
             (key(image::ALT), said.map(word)),
+            // One the old editor kept from being moved or made larger is kept so.
+            (
+                key(image::LOCKED),
+                (attrs.get("locked") == Some(&Value::Bool(true))).then_some(AttrValue::Bool(true)),
+            ),
         ]))
     }
 
@@ -1287,6 +1292,23 @@ impl Writer {
         Ok(())
     }
 
+    /// What an old table said of itself as a whole, and what the old editor did with every table.
+    fn table_says(&mut self, grid: NodeId, node: &Value, other: bool) -> Result<(), ImportError> {
+        if other {
+            self.set(grid, table::SIDE, word(table::OTHER))?;
+        }
+        // The colour its lines were drawn in, and whether its columns kept their widths.
+        let about = |name: &str| node.get("attrs").and_then(|attrs| attrs.get(name));
+        if let Some(line) = about("borderColor").and_then(Value::as_str).and_then(color) {
+            self.set(grid, table::LINE_COLOR, AttrValue::Int(line))?;
+        }
+        if about("locked") == Some(&Value::Bool(true)) {
+            self.set(grid, table::LOCKED, AttrValue::Bool(true))?;
+        }
+        // And it never ended a page inside a row.
+        self.set(grid, table::ROWS_WHOLE, AttrValue::Bool(true))
+    }
+
     fn table(&mut self, place: &mut Place, node: &Value) -> Result<Option<NodeId>, ImportError> {
         // What stands in a cell starts at the cell's top; the table stands under what is before it.
         let above = self.gap.take().unwrap_or(0.0);
@@ -1313,11 +1335,7 @@ impl Writer {
         self.set(grid, table::SPACE_BEFORE, AttrValue::Int(units(above)))?;
         self.set(grid, table::SPACE_AFTER, AttrValue::Int(0))?;
         self.set(grid, table::PAD_DOWN, AttrValue::Int(units(11.0)))?;
-        if other {
-            self.set(grid, table::SIDE, word(table::OTHER))?;
-        }
-        // And it never ended a page inside a row.
-        self.set(grid, table::ROWS_WHOLE, AttrValue::Bool(true))?;
+        self.table_says(grid, node, other)?;
         let mut lines: [Vec<ElemId>; 2] = [Vec::new(), Vec::new()];
         for (axis, count, into) in [(Axis::Row, rows.len(), 0), (Axis::Col, cols, 1)] {
             let mut after = None;

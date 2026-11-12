@@ -83,6 +83,14 @@ pub const SIDE: &str = "table-side";
 pub const OTHER: &str = "other";
 /// Say which side the caret's table starts at: `value` `other`, or nothing for its page's own.
 pub const SET_TABLE_SIDE: &str = "set-table-side";
+/// The colour of a table's lines, four bytes: red, green, blue, how solid. Black without it.
+/// `set-table-lines` says it under `color`.
+pub const LINE_COLOR: &str = "table-line-color";
+/// True on a table whose columns and rows keep the sizes they have: nothing makes them wider,
+/// narrower or taller until it is taken off.
+pub const LOCKED: &str = "table-locked";
+/// Say whether the caret's table keeps its sizes: `value`, true or false.
+pub const SET_TABLE_LOCK: &str = "set-table-lock";
 /// None of them is more than this.
 const MOST_ROOM: i64 = 200 * 64;
 
@@ -152,6 +160,17 @@ fn room(r: &mut Registrar<'_>, table: &Name) -> Result<(), RegisterError> {
     r.command(&Name::new(SET_ROWS_WHOLE), set_whole)?;
     r.attr(AttrSpec { name: Name::new(SIDE), value: ValueType::Str, on: Scope::Only(vec![table.clone()]) })?;
     r.command(&Name::new(SET_TABLE_SIDE), set_side)?;
+    r.attr(AttrSpec {
+        name: Name::new(LINE_COLOR),
+        value: ValueType::Int,
+        on: Scope::Only(vec![table.clone()]),
+    })?;
+    r.attr(AttrSpec {
+        name: Name::new(LOCKED),
+        value: ValueType::Bool,
+        on: Scope::Only(vec![table.clone()]),
+    })?;
+    r.command(&Name::new(SET_TABLE_LOCK), set_lock)?;
     r.command(&Name::new(SET_TABLE_ROOM), set_room)
 }
 
@@ -236,6 +255,32 @@ pub(crate) fn header_of(node: &Node) -> usize {
 }
 
 /// Which lines a table says it is drawn with; whatever else is stored counts as all of them.
+/// The colour a table's lines are drawn in: what it says, or black.
+pub(crate) fn line_color(node: &Node) -> Color {
+    match node.attr(key(LINE_COLOR)) {
+        Some(AttrValue::Int(color)) => u32::try_from(*color).map_or(Color::BLACK, Color),
+        _ => Color::BLACK,
+    }
+}
+
+/// Whether a table says its columns and rows keep the sizes they have.
+pub(crate) fn locked(node: &Node) -> bool {
+    matches!(node.attr(key(LOCKED)), Some(AttrValue::Bool(true)))
+}
+
+fn set_lock(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let value = match args.get("value") {
+        None | Some(AttrValue::Null | AttrValue::Bool(false)) => None,
+        Some(AttrValue::Bool(true)) => Some(AttrValue::Bool(true)),
+        Some(_) => return Err(CommandError::BadArg(Arc::from("value"))),
+    };
+    let Some(at) = here(tx).filter(|at| locked(&at.table) != value.is_some()) else {
+        return Ok(Applied::NotApplicable);
+    };
+    tx.set_attr(at.table.id(), key(LOCKED), value)?;
+    Ok(Applied::Yes)
+}
+
 pub(crate) fn lines_of(node: &Node) -> Lines {
     match node.attr(key(LINES)) {
         Some(AttrValue::Str(said)) if &**said == NO_LINES => Lines::None,
@@ -448,6 +493,7 @@ fn prose(
         pad: PAD,
         pad_down: pad_of(node),
         whole: whole_of(node),
+        line: Some(line_color(node)).filter(|color| *color != Color::BLACK),
     })
 }
 
@@ -549,6 +595,9 @@ fn told(doc: &Document, _: &Args) -> Vec<Told> {
         }
         if flipped(&at.table) {
             said = said.with("side", AttrValue::Str(Arc::from(OTHER)));
+        }
+        if locked(&at.table) {
+            said = said.with("locked", AttrValue::Bool(true));
         }
         found.push(Told { said, at: None, of: Some(cell.id()) });
     }
@@ -1017,7 +1066,8 @@ fn set_width(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
         Some(AttrValue::Int(width)) if (WIDTHS.0..=WIDTHS.1).contains(width) => Some(AttrValue::Int(*width)),
         Some(_) => return Err(CommandError::BadArg(Arc::from("width"))),
     };
-    let Some(at) = here(tx) else {
+    // A table that keeps its sizes is not made wider or narrower.
+    let Some(at) = here(tx).filter(|at| !locked(&at.table)) else {
         return Ok(Applied::NotApplicable);
     };
     // Every cell of the column says the width, so that the column keeps it whichever rows go.
@@ -1039,11 +1089,28 @@ fn set_lines(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
         }
         Some(_) => return Err(CommandError::BadArg(Arc::from("value"))),
     };
-    let Some(at) = here(tx).filter(|at| at.table.attr(key(LINES)) != value.as_ref()) else {
+    // Their colour is said beside which of them are drawn, or alone: a command that says only a
+    // colour leaves which are drawn as it is.
+    let color = match args.get("color") {
+        None => None,
+        Some(AttrValue::Null) => Some(None),
+        Some(AttrValue::Int(color)) if u32::try_from(*color).is_ok() => Some(Some(AttrValue::Int(*color))),
+        Some(_) => return Err(CommandError::BadArg(Arc::from("color"))),
+    };
+    let only_color = color.is_some() && args.get("value").is_none();
+    let Some(at) = here(tx) else {
         return Ok(Applied::NotApplicable);
     };
-    tx.set_attr(at.table.id(), key(LINES), value)?;
-    Ok(Applied::Yes)
+    let mut changed = false;
+    if !only_color && at.table.attr(key(LINES)) != value.as_ref() {
+        tx.set_attr(at.table.id(), key(LINES), value)?;
+        changed = true;
+    }
+    if let Some(color) = color.filter(|color| at.table.attr(key(LINE_COLOR)) != color.as_ref()) {
+        tx.set_attr(at.table.id(), key(LINE_COLOR), color)?;
+        changed = true;
+    }
+    Ok(if changed { Applied::Yes } else { Applied::NotApplicable })
 }
 
 fn set_header(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
@@ -1159,7 +1226,7 @@ fn set_height(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
         }
         Some(_) => return Err(CommandError::BadArg(Arc::from("height"))),
     };
-    let Some(at) = here(tx) else {
+    let Some(at) = here(tx).filter(|at| !locked(&at.table)) else {
         return Ok(Applied::NotApplicable);
     };
     // Every cell of the row says the height, so that the row keeps it whichever columns go.

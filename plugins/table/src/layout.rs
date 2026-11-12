@@ -168,8 +168,8 @@ impl PartialEq for Ruled {
                 .map(|echo| (echo.inline, echo.block, echo.fragment.node, echo.fragment.size))
                 .collect()
         };
-        (&self.tops, &self.across, &self.edges, self.lines, &self.shades)
-            == (&other.tops, &other.across, &other.edges, other.lines, &other.shades)
+        (&self.tops, &self.across, &self.edges, self.lines, self.color, &self.shades)
+            == (&other.tops, &other.across, &other.edges, other.lines, other.color, &other.shades)
             && shown(self) == shown(other)
     }
 }
@@ -185,8 +185,9 @@ pub struct Ruled {
     pub across: Vec<Vec<(Au, Au)>>,
     /// For each row of the part, where its upright lines stand, from the table's edge.
     pub edges: Vec<Vec<Au>>,
-    /// Which of the lines are drawn.
+    /// Which of the lines are drawn, and in what colour.
     pub lines: Lines,
+    pub color: Color,
     /// The cells that have a colour behind them.
     pub shades: Vec<Shade>,
     /// The cells of the rows at the table's head, shown again at the top of a part on a later page.
@@ -248,7 +249,7 @@ impl Payload for Ruled {
                     width: to.minus(*from).plus(RULE),
                     height: RULE,
                 };
-                list.push(Item::Fill { rect, color: Color::BLACK });
+                list.push(Item::Fill { rect, color: self.color });
             }
         }
         // An upright line that goes on through the next row is one line, not two.
@@ -275,7 +276,7 @@ impl Payload for Ruled {
         for (x, from, to) in done {
             let rect =
                 Rect { x: at.x.plus(x), y: at.y.plus(from), width: RULE, height: to.minus(from).plus(RULE) };
-            list.push(Item::Fill { rect, color: Color::BLACK });
+            list.push(Item::Fill { rect, color: self.color });
         }
     }
 }
@@ -298,11 +299,31 @@ struct Piece<'a> {
     continues: bool,
     width: Au,
     lines: Lines,
+    color: Color,
     shades: Vec<Shade>,
     echo: Vec<Placed>,
 }
 
-impl Piece<'_> {
+impl<'a> Piece<'a> {
+    /// The part of a table on one page, with nothing in it yet: `width` across, in a room of `inline`.
+    fn start(node: &'a Node, inline: Au, continues: bool, width: Au) -> Self {
+        Piece {
+            node,
+            inline,
+            placed: Vec::new(),
+            tops: Vec::new(),
+            across: Vec::new(),
+            edges: Vec::new(),
+            block: Au::ZERO,
+            continues,
+            width,
+            lines: crate::lines_of(node),
+            color: crate::line_color(node),
+            shades: Vec::new(),
+            echo: Vec::new(),
+        }
+    }
+
     /// A row starts here: the line above it, whole above the first row of a part, and its upright lines.
     fn rule(&mut self, table: &Rows, r: usize) {
         let whole = vec![(Au::ZERO, self.width)];
@@ -391,6 +412,7 @@ impl Piece<'_> {
             across: self.across,
             edges: self.edges,
             lines: self.lines,
+            color: self.color,
             shades: self.shades,
             echo: self.echo,
         };
@@ -476,20 +498,7 @@ impl BlockLayout for TableLayout {
         let (rows, cols) = lines(node);
         let first = resume.map_or(0, |token| usize::try_from(token.cursor).unwrap_or(usize::MAX));
         let mut state = resume.map(|token| token.parts.clone()).filter(|parts| parts.len() == cols.len());
-        let mut piece = Piece {
-            node,
-            inline: space.inline,
-            placed: Vec::new(),
-            tops: Vec::new(),
-            across: Vec::new(),
-            edges: Vec::new(),
-            block: Au::ZERO,
-            continues: resume.is_some(),
-            width: table.offset(cols.len()),
-            lines: crate::lines_of(node),
-            shades: Vec::new(),
-            echo: Vec::new(),
-        };
+        let mut piece = Piece::start(node, space.inline, resume.is_some(), table.offset(cols.len()));
         piece.again(table, grid, (&rows, &cols), first, space.page.map(|page| page.full), cx);
         // The rows shown again take their room of every page the table goes on to.
         let shown_again = piece.block;

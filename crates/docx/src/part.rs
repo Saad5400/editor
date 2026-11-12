@@ -843,7 +843,10 @@ impl<'a> Book<'a> {
             part.xml.push_str("<w:bidiVisual/>");
         }
         let _ = write!(part.xml, r#"<w:tblW w:w="{whole}" w:type="dxa"/>"#);
-        let line = r#"w:val="single" w:sz="6" w:space="0" w:color="000000""#;
+        let line = format!(
+            r#"w:val="single" w:sz="6" w:space="0" w:color="{}""#,
+            grid.line.map_or_else(|| "000000".to_owned(), hex)
+        );
         match grid.lines {
             GridLines::All => {
                 let _ = write!(

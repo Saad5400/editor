@@ -671,6 +671,7 @@ fn grid(rows: Vec<GridRow>) -> Grid {
         pad: Au::points(5),
         pad_down: Au::points(3),
         whole: false,
+        line: None,
     }
 }
 
@@ -690,6 +691,9 @@ fn a_table_whose_rows_stay_whole_tells_word_not_to_break_them() {
         "{}",
         found[1]
     );
+    // Lines that are not black are written in their colour.
+    let red = body(&prose(vec![Piece::Grid(Grid { line: Some(Color(0xCC00_00FF)), ..grid(rows()) })]));
+    assert!(red.contains(r#"<w:insideV w:val="single" w:sz="6" w:space="0" w:color="CC0000"/>"#), "{red}");
     let plain = body(&prose(vec![Piece::Grid(grid(rows()))]));
     assert!(!plain.contains("cantSplit") && plain.split("<w:tr>").nth(1).unwrap().starts_with("<w:tc>"));
 }

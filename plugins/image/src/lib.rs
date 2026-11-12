@@ -54,6 +54,12 @@ const FALLBACK: i64 = 100 * 64;
 /// reading order, counted from none, as `images` tells them. With `x` and `y` it floats there,
 /// in 1/64 point from its block's corner; with neither it stands in its line again.
 pub const SET_IMAGE_PLACE: &str = "set-image-place";
+/// True on a picture that keeps its size and its place: nothing makes it larger or moves it
+/// until that is taken off.
+pub const LOCKED: &str = "image-locked";
+/// Say whether a picture keeps its size and its place: the picture that is `index` among the
+/// document's, or the one picked; `value` true or false.
+pub const SET_IMAGE_LOCK: &str = "set-image-lock";
 
 /// A question: every picture of the document in reading order, each with whether it `floats`, the
 /// address it is had from (`src`), unless the picture itself is written into the document, what
@@ -91,6 +97,9 @@ fn told(doc: &Document, _: &Args) -> Vec<Told> {
                     run.props().get(key(ALT)).filter(|alt| words(Some(alt)).is_ok())
                 {
                     said = said.with("alt", AttrValue::Str(Arc::clone(alt)));
+                }
+                if run.props().get(key(LOCKED)) == Some(&AttrValue::Bool(true)) {
+                    said = said.with("locked", AttrValue::Bool(true));
                 }
                 // Of one that floats: how far from its block's corner, for a hand that moves it.
                 if let (true, Some(AttrValue::Int(across)), Some(AttrValue::Int(down))) =
@@ -261,10 +270,36 @@ fn resize(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let (width, height) = sides(args)?;
     // The picture named by its number — one that floats cannot be picked — or the one picked.
     let found = if args.get("index").is_some() { Some(numbered(tx, args)?) } else { picked(tx) };
-    let Some((node, from, to)) = found else {
+    let Some((node, from, to)) = found.filter(|found| !kept(tx, *found)) else {
         return Ok(Applied::NotApplicable);
     };
     tx.set_props(node, from, to, vec![(key(WIDTH), Some(width)), (key(HEIGHT), Some(height))])?;
+    Ok(Applied::Yes)
+}
+
+/// Whether the picture at a stretch of text says it keeps its size and its place.
+fn kept(tx: &Tx<'_>, (node, from, to): (NodeId, u64, u64)) -> bool {
+    tx.doc().ids_between(node, from, to).is_some_and(|ids| {
+        ids.iter().any(|range| {
+            tx.doc()
+                .char_props(range)
+                .iter()
+                .any(|(_, props)| props.get(key(LOCKED)) == Some(&AttrValue::Bool(true)))
+        })
+    })
+}
+
+fn lock(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let value = match args.get("value") {
+        None | Some(AttrValue::Null | AttrValue::Bool(false)) => None,
+        Some(AttrValue::Bool(true)) => Some(AttrValue::Bool(true)),
+        Some(_) => return Err(CommandError::BadArg(Arc::from("value"))),
+    };
+    let found = if args.get("index").is_some() { Some(numbered(tx, args)?) } else { picked(tx) };
+    let Some((node, from, to)) = found.filter(|found| kept(tx, *found) != value.is_some()) else {
+        return Ok(Applied::NotApplicable);
+    };
+    tx.set_props(node, from, to, vec![(key(LOCKED), value)])?;
     Ok(Applied::Yes)
 }
 
@@ -281,6 +316,9 @@ fn stand(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
         return Err(bad("y"));
     }
     let (node, from, to) = numbered(tx, args)?;
+    if kept(tx, (node, from, to)) {
+        return Ok(Applied::NotApplicable);
+    }
     tx.set_props(node, from, to, vec![(key(X), x), (key(Y), y)])?;
     Ok(Applied::Yes)
 }
@@ -312,6 +350,8 @@ impl Plugin for Image {
             r.prop(spec(name, ValueType::Int))?;
         }
         r.prop(spec(ALT, ValueType::Str))?;
+        r.prop(spec(LOCKED, ValueType::Bool))?;
+        r.command(&Name::new(SET_IMAGE_LOCK), lock)?;
         r.text_style(look);
         r.command(&Name::new(INSERT_IMAGE), insert)?;
         r.command(&Name::new(SET_IMAGE_SIZE), resize)?;

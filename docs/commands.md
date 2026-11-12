@@ -13,7 +13,7 @@ This page is written by `cargo run -q -p ed-product-clm --example commands`.
 | `editing` | `back-tab`, `delete-backward`, `delete-forward`, `insert-line-break`, `insert-text`, `split-block`, `tab` |  |
 | `field` | `insert-field`, `remove-field`, `set-field`, `settle-fields` | `fields` |
 | `heading` | `set-heading`, `set-heading-numbered` |  |
-| `image` | `insert-image`, `set-image-alt`, `set-image-place`, `set-image-size` | `images` |
+| `image` | `insert-image`, `set-image-alt`, `set-image-lock`, `set-image-place`, `set-image-size` | `images` |
 | `list` | `indent-list`, `outdent-list`, `set-list-start`, `toggle-list` |  |
 | `marks` | `set-color`, `set-font`, `set-highlight`, `set-link`, `set-raise`, `set-size`, `toggle-bold`, `toggle-code`, `toggle-italic`, `toggle-strike`, `toggle-underline` |  |
 | `paragraph` | `add-block`, `move-block`, `move-block-down`, `move-block-up`, `remove-block`, `set-align`, `set-block-edges`, `set-block-fill`, `set-direction`, `set-indent`, `set-keep`, `set-line-height`, `set-ref`, `set-spacing`, `set-tabs`, `set-text-size`, `write-block` | `blocks` |
@@ -21,4 +21,4 @@ This page is written by `cargo run -q -p ed-product-clm --example commands`.
 | `quote` | `toggle-quote` |  |
 | `rule` | `insert-rule` |  |
 | `suggest` | `accept-suggestion`, `reject-suggestion` | `suggestions` |
-| `table` | `add-column`, `add-row`, `delete-column`, `delete-row`, `delete-table`, `duplicate-column`, `duplicate-row`, `insert-table`, `merge-cells`, `move-column`, `move-row`, `pick-column`, `pick-row`, `pick-table`, `set-cell-align`, `set-cell-fill`, `set-column-width`, `set-row-height`, `set-rows-whole`, `set-table-header`, `set-table-lines`, `set-table-room`, `set-table-side`, `split-cell` | `cells` |
+| `table` | `add-column`, `add-row`, `delete-column`, `delete-row`, `delete-table`, `duplicate-column`, `duplicate-row`, `insert-table`, `merge-cells`, `move-column`, `move-row`, `pick-column`, `pick-row`, `pick-table`, `set-cell-align`, `set-cell-fill`, `set-column-width`, `set-row-height`, `set-rows-whole`, `set-table-header`, `set-table-lines`, `set-table-lock`, `set-table-room`, `set-table-side`, `split-cell` | `cells` |

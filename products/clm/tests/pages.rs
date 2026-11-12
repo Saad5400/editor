@@ -7684,6 +7684,110 @@ fn a_field_of_choices_is_filled_only_with_what_may_be_chosen() {
 }
 
 #[test]
+fn a_picture_that_is_kept_as_it_is_is_neither_moved_nor_made_larger() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["ab"]);
+    let far = |points: i32| int(i64::from(pt(points).0));
+    let sized = |width: i32, height: i32| Args::new().with("width", far(width)).with("height", far(height));
+    world.caret(0, 1);
+    world.run(image::INSERT_IMAGE, &sized(40, 30).with("src", word("/logo.png")));
+    let told = |world: &World| {
+        let found = world.registry.ask(&Name::new(image::IMAGES), world.doc(), &Args::new()).unwrap();
+        (found[0].said.get("locked").cloned(), found[0].said.get("floats").cloned())
+    };
+    let nth = || Args::new().with("index", int(0));
+    let lock = |on: bool| nth().with("value", AttrValue::Bool(on));
+    assert_eq!(told(&world), (None, Some(AttrValue::Bool(false))));
+    world.run(image::SET_IMAGE_LOCK, &lock(true));
+    assert_eq!(world.try_run(image::SET_IMAGE_LOCK, &lock(true)), Ok(Ran::NotApplicable));
+    assert_eq!(told(&world).0, Some(AttrValue::Bool(true)));
+    // Kept so, it is told no other size and no other place, by its number or picked.
+    let larger = nth().with("width", far(80)).with("height", far(60));
+    assert_eq!(world.try_run(image::SET_IMAGE_SIZE, &larger), Ok(Ran::NotApplicable));
+    let floating = nth().with("x", far(10)).with("y", far(10));
+    assert_eq!(world.try_run(image::SET_IMAGE_PLACE, &floating), Ok(Ran::NotApplicable));
+    world.pick(0, 1, 2);
+    assert_eq!(world.try_run(image::SET_IMAGE_SIZE, &sized(80, 60)), Ok(Ran::NotApplicable));
+    assert_eq!(told(&world), (Some(AttrValue::Bool(true)), Some(AttrValue::Bool(false))));
+    // Let go — picked, without its number — it is made larger and moved again.
+    world.run(image::SET_IMAGE_LOCK, &Args::new().with("value", AttrValue::Bool(false)));
+    assert!(matches!(world.try_run(image::SET_IMAGE_SIZE, &larger), Ok(Ran::Sent(_))));
+    assert!(matches!(world.try_run(image::SET_IMAGE_PLACE, &floating), Ok(Ran::Sent(_))));
+    assert_eq!(told(&world), (None, Some(AttrValue::Bool(true))));
+    let wrong = nth().with("value", int(1));
+    assert_eq!(world.try_run(image::SET_IMAGE_LOCK, &wrong), Err(CommandError::BadArg(Arc::from("value"))));
+    world.caret(0, 0);
+    assert_eq!(
+        world.try_run(image::SET_IMAGE_LOCK, &Args::new().with("value", AttrValue::Bool(true))),
+        Ok(Ran::NotApplicable),
+        "nothing is picked"
+    );
+}
+
+#[test]
+fn a_table_s_lines_have_a_colour_and_its_sizes_may_be_kept() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["before"]);
+    world.table(0, 2, 2);
+    world.caret(1, 0);
+    let geometry = world.pages.geometry();
+    let red = Color(0xCC00_00FF);
+    let fills = |world: &mut World, color: Color| {
+        let pages = world.settle();
+        let list = paint(&pages[0], &geometry);
+        list.items
+            .iter()
+            .filter(|item| matches!(item, Item::Fill { color: found, .. } if *found == color))
+            .count()
+    };
+    let black = fills(&mut world, Color::BLACK);
+    assert!(black > 4 && fills(&mut world, red) == 0);
+    // Said a colour, every line is drawn in it; which lines are drawn is as it was.
+    let colored = Args::new().with("color", int(i64::from(red.0)));
+    world.run(table::SET_TABLE_LINES, &colored);
+    assert_eq!((fills(&mut world, Color::BLACK), fills(&mut world, red)), (0, black));
+    assert_eq!(world.try_run(table::SET_TABLE_LINES, &colored), Ok(Ran::NotApplicable));
+    // Which lines are drawn is said without a word about their colour, which stays.
+    world.run(table::SET_TABLE_LINES, &Args::new().with("value", word(table::LINES_BETWEEN)));
+    let between = fills(&mut world, red);
+    assert!(between > 0 && between < black);
+    // And their colour without a word about which are drawn, which stay.
+    let blue = Color(0x0000_CCFF);
+    world.run(table::SET_TABLE_LINES, &Args::new().with("color", int(i64::from(blue.0))));
+    assert_eq!((fills(&mut world, blue), fills(&mut world, red)), (between, 0));
+    world.run(table::SET_TABLE_LINES, &colored);
+    world.run(table::SET_TABLE_LINES, &Args::new());
+    assert_eq!(fills(&mut world, red), black);
+    // The files are told the colour.
+    let prose = world.registry.prose(world.doc(), geometry).body;
+    let Some(ed_api::inline::Piece::Grid(grid)) = prose.get(1) else { panic!("a table") };
+    assert_eq!(grid.line, Some(red));
+    // No colour is black again; a colour that is none is refused.
+    world.run(table::SET_TABLE_LINES, &Args::new().with("color", AttrValue::Null));
+    assert_eq!((fills(&mut world, Color::BLACK), fills(&mut world, red)), (black, 0));
+    let bad = Args::new().with("color", int(-1));
+    assert_eq!(world.try_run(table::SET_TABLE_LINES, &bad), Err(CommandError::BadArg(Arc::from("color"))));
+    // A table that keeps its sizes: no column is made wider and no row taller until it is let go.
+    let lock = |on: bool| Args::new().with("value", AttrValue::Bool(on));
+    let wide = Args::new().with("width", int(i64::from(pt(40).0)));
+    let tall = Args::new().with("height", int(i64::from(pt(60).0)));
+    world.run(table::SET_TABLE_LOCK, &lock(true));
+    assert_eq!(world.try_run(table::SET_TABLE_LOCK, &lock(true)), Ok(Ran::NotApplicable));
+    assert_eq!(world.try_run(table::SET_COLUMN_WIDTH, &wide), Ok(Ran::NotApplicable));
+    assert_eq!(world.try_run(table::SET_ROW_HEIGHT, &tall), Ok(Ran::NotApplicable));
+    let told = world.registry.ask(&Name::new(table::CELLS), world.doc(), &Args::new()).unwrap();
+    assert!(told.iter().all(|cell| cell.said.get("locked") == Some(&AttrValue::Bool(true))));
+    // Its text is written in as ever, and rows are still added.
+    world.type_text("x");
+    world.run(table::ADD_ROW, &Args::new());
+    world.run(table::SET_TABLE_LOCK, &lock(false));
+    assert!(matches!(world.try_run(table::SET_COLUMN_WIDTH, &wide), Ok(Ran::Sent(_))));
+    assert!(matches!(world.try_run(table::SET_ROW_HEIGHT, &tall), Ok(Ran::Sent(_))));
+    let wrong = Args::new().with("value", int(1));
+    assert_eq!(world.try_run(table::SET_TABLE_LOCK, &wrong), Err(CommandError::BadArg(Arc::from("value"))));
+}
+
+#[test]
 fn a_table_may_start_at_the_other_side_than_its_page() {
     let mut world = World::new(sheet(260, 2000));
     world.write(&["before"]);
