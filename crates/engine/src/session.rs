@@ -197,29 +197,41 @@ impl Session {
         Some(txn)
     }
 
-    /// Undo the latest step that still applies. `None` when there was nothing to send.
+    /// Undo the latest step that still applies and that the user may take back now. A step that no
+    /// longer applies is dropped; one that is refused — the page is shown to be read only, the text
+    /// it changed is no longer the user's to change — stays where it is among the steps, for when it
+    /// is not, and does not stand in the way of the steps before it. `None` when nothing was undone.
     pub fn undo(&mut self) -> Option<Txn> {
-        let entry = self.undo.pop()?;
-        // Not allowed now: the step waits for when it is.
-        let Ok(done) = self.revert(&entry) else {
-            self.undo.push(entry);
-            return None;
-        };
-        let (txn, inverse) = done?;
+        let (found, inverse) = self.take_back(true)?;
         self.redo.push(inverse);
-        Some(txn)
+        Some(found)
     }
 
     pub fn redo(&mut self) -> Option<Txn> {
-        let entry = self.redo.pop()?;
-        // Not allowed now: the step waits for when it is.
-        let Ok(done) = self.revert(&entry) else {
-            self.redo.push(entry);
-            return None;
-        };
-        let (txn, inverse) = done?;
+        let (found, inverse) = self.take_back(false)?;
         self.undo.push(inverse);
-        Some(txn)
+        Some(found)
+    }
+
+    /// Take back the latest step of the undo steps, or of the redo steps, that can be taken back.
+    fn take_back(&mut self, undo: bool) -> Option<(Txn, Vec<Entry>)> {
+        let mut refused: Vec<Vec<Entry>> = Vec::new();
+        let mut done = None;
+        while let Some(entry) = if undo { self.undo.pop() } else { self.redo.pop() } {
+            match self.revert(&entry) {
+                Ok(Some(taken)) => {
+                    done = Some(taken);
+                    break;
+                }
+                // Nothing of it applies any more: it is no step to take back.
+                Ok(None) => {}
+                Err(Refused) => refused.push(entry),
+            }
+        }
+        // The refused ones go back where they were, in their order.
+        let steps = if undo { &mut self.undo } else { &mut self.redo };
+        steps.extend(refused.into_iter().rev());
+        done
     }
 
     /// Build and apply the operations that take back `entry`; returns the entry that takes *those* back,

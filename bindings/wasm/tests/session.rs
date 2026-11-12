@@ -1987,6 +1987,37 @@ fn a_step_that_may_not_be_undone_now_waits_until_it_may() {
 }
 
 #[test]
+fn a_step_that_is_refused_does_not_stand_in_the_way_of_one_before_it_that_is_not() {
+    use ed_product_clm::comment;
+    let may = ed_product_clm::seated("owner");
+    let mut session = Session::open_as(&plugins(), may, 7, 1, 0, &blank().unwrap().snapshot()).unwrap();
+    assert!(session.add_font("crimson", false, false, font("CrimsonText-Regular.ttf")));
+    session.fall_back_to("crimson");
+    let undo = |session: &mut Session| send(session, Request::default().word(4));
+    let notes = |session: &Session| ask_all(session, comment::COMMENTS, &[]).unwrap().len();
+    // Words, then a note about them, then more words: three steps.
+    send(&mut session, Request::default().typed("one").layout(2));
+    let picked = Request::default().press(DOC_START, false).press(DOC_END, true);
+    let remark = picked.run(comment::ADD_COMMENT, &[("text", Arg::Str("why")), ("who", Arg::Str("Ann"))]);
+    assert!(send(&mut session, remark).results.iter().all(Result::is_ok));
+    send(&mut session, Request::default().press(DOC_END, false).typed(" two"));
+    assert_eq!((texts(&session), notes(&session)), (vec!["one two".to_owned()], 1));
+    // In a seat that may write notes and no words, the words written last are not hers to take
+    // back: the note before them is, and goes; the words wait.
+    session.seat_as(ed_product_clm::seated("commenter"));
+    undo(&mut session);
+    assert_eq!((texts(&session), notes(&session)), (vec!["one two".to_owned()], 0));
+    undo(&mut session);
+    assert_eq!(texts(&session), ["one two"], "nothing else is hers to take back");
+    // In her own seat again the words that waited are taken back, last written first.
+    session.seat_as(ed_product_clm::seated("owner"));
+    undo(&mut session);
+    assert_eq!(texts(&session), ["one"]);
+    undo(&mut session);
+    assert_eq!(texts(&session), [""]);
+}
+
+#[test]
 fn a_step_that_no_longer_applies_does_not_stand_in_the_way_of_those_before_it() {
     let mut server = Sequencer::new(blank().unwrap(), Arc::new(AllowAll));
     let (mut ann, mut ben) = (open(7), open(8));
@@ -2004,10 +2035,17 @@ fn a_step_that_no_longer_applies_does_not_stand_in_the_way_of_those_before_it() 
     let gone = commit(&mut server, &mut ben);
     deliver(&mut ann, &gone);
     assert_eq!(texts(&ann), ["one"]);
-    for _ in 0..4 {
+    let can_undo = |session: &Session| words(&session.look())[0] & 1 == 1;
+    let mut presses = 0;
+    while can_undo(&ann) && presses < 10 {
         send(&mut ann, Request::default().word(4));
+        presses += 1;
     }
+    // What she typed in the block that went is no step any more and takes no press of the key:
+    // one for the block she made, one for her first word.
+    assert_eq!(presses, 2);
     assert_eq!(texts(&ann), [""], "her first word is still hers to take back");
+    assert!(!can_undo(&ann), "the steps that no longer apply are gone");
 }
 
 #[test]

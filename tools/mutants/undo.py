@@ -3,10 +3,12 @@ CMD = 'cargo test -q -p ed-bind-wasm --test session -- a_step_that a_caret_whose
 S = 'crates/engine/src/session.rs'
 E = 'crates/engine/src/editor.rs'
 MUTANTS = [
- ('a step refused on undoing is lost', S, "            self.undo.push(entry);\n            return None;", "            return None;"),
- ('a step refused on doing again is lost', S, "            self.redo.push(entry);\n            return None;", "            return None;"),
- ('a step refused on undoing can be done again', S, "            self.undo.push(entry);\n            return None;", "            self.redo.push(entry);\n            return None;"),
- ('a step that no longer applies is kept for ever', S, "        if ops.is_empty() {\n            return Ok(None);\n        }\n        let txn = self.replica.local(ops).map_err(|_| Refused)?;", "        if ops.is_empty() {\n            return Err(Refused);\n        }\n        let txn = self.replica.local(ops).map_err(|_| Refused)?;"),
+ ('a step refused is lost', S, "                Err(Refused) => refused.push(entry),", "                Err(Refused) => {}"),
+ ('a step refused stops the steps before it', S, "                Err(Refused) => refused.push(entry),", "                Err(Refused) => {\n                    refused.push(entry);\n                    break;\n                }"),
+ ('a step that no longer applies stops the steps before it', S, "                Ok(None) => {}", "                Ok(None) => break,"),
+ ('the refused steps go back the wrong way round', S, "        steps.extend(refused.into_iter().rev());", "        steps.extend(refused);"),
+ ('a step refused on undoing can be done again', S, "        let steps = if undo { &mut self.undo } else { &mut self.redo };", "        let steps = if undo { &mut self.redo } else { &mut self.undo };"),
+ ('a step that no longer applies is kept for ever', S, "        if ops.is_empty() {\n            return Ok(None);\n        }", "        if ops.is_empty() {\n            return Err(Refused);\n        }"),
  ('a caret stays in a block that was taken away', E, "            self.selection = nearest(&after, &selection);", "            let _ = nearest(&after, &selection);"),
  ('a caret whose block went is no caret', E, "            self.selection = nearest(&after, &selection);", "            self.selection = None;"),
  ('the caret goes to the first block of all', E, "start(node).and_then(|anchor| doc.position(&anchor)).is_some_and(|place| place < was)", "start(node).and_then(|anchor| doc.position(&anchor)).is_some_and(|_| false)"),
