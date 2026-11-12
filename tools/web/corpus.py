@@ -3,7 +3,9 @@ of each: whether it was read, how many blocks and pages it made, how long it too
 page said went wrong. Usage: corpus.py <directory of .docx files> [file for the table]
 
 The words of each file as LibreOffice reads them (`soffice --convert-to txt`), where it is there,
-are counted against the words that came over."""
+are counted against the words that came over. With ED_SNAPSHOTS set to a directory, each document
+is also stored there as the editor stores one, for `ed-clm-server`'s `files` example to make a
+PDF and a Word file of."""
 import base64, functools, glob, http.server, json, os, re, subprocess, sys, tempfile, threading, time
 from playwright.sync_api import sync_playwright
 
@@ -54,7 +56,12 @@ OPEN = """async (base64) => {
     }
     const blocks = view.ask('blocks');
     const text = blocks.map((block) => block.text).join('\\n');
-    return { read, took, laid: performance.now() - started, blocks: blocks.length, pages: view.state.pages, complete: view.state.complete === true, tables: new Set(view.ask('cells').map((cell) => cell.table)).size, images: view.ask('images').length, text };
+    const stored = view.engine.snapshot();
+    let packed = '';
+    for (let at = 0; at < stored.length; at += 32768) {
+        packed += String.fromCharCode(...stored.subarray(at, at + 32768));
+    }
+    return { snapshot: btoa(packed), read, took, laid: performance.now() - started, blocks: blocks.length, pages: view.state.pages, complete: view.state.complete === true, tables: new Set(view.ask('cells').map((cell) => cell.table)).size, images: view.ask('images').length, text };
 }"""
 
 
@@ -76,6 +83,10 @@ def main():
                 payload = base64.b64encode(open(path, 'rb').read()).decode()
                 page.set_default_timeout(240000)
                 row.update(page.evaluate(OPEN, payload))
+                stored = row.pop('snapshot', None)
+                if stored and os.environ.get('ED_SNAPSHOTS'):
+                    with open(os.path.join(os.environ['ED_SNAPSHOTS'], os.path.splitext(name)[0] + '.ed'), 'wb') as out:
+                        out.write(base64.b64decode(stored))
                 office = said_by_office(path, scratch)
                 row['words'] = words(row.pop('text'))
                 row['office'] = words(office) if office is not None else None
