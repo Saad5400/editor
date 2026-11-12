@@ -8892,6 +8892,91 @@ fn the_columns_of_a_table_brought_are_as_wide_as_they_say() {
 }
 
 #[test]
+fn another_wording_brought_with_its_looks_takes_the_place_of_a_clause_s() {
+    let mut world = World::new(sheet(260, 4000));
+    world.write(&["intro", "", "outro"]);
+    world.clause(1, 0, "pay");
+    world.type_text("Payment");
+    world.caret(2, 0);
+    world.type_text("old one");
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    world.type_text("old two");
+    world.run(
+        clause::SET_CLAUSE,
+        &Args::new().with("id", word("pay")).with("optional", AttrValue::Bool(true)),
+    );
+    let before = world.texts();
+    assert_eq!(before, ["intro", "Payment", "old one", "old two", "outro"]);
+    // The new wording: words with a look and a field in a paragraph, then an item of a list.
+    let wording = |extra: &[(&str, AttrValue)]| {
+        let mut pairs = vec![
+            ("n", int(2)),
+            ("0.n", int(3)),
+            ("0.0.text", word("Pay ")),
+            ("0.1.text", word("now")),
+            ("0.1.bold", AttrValue::Bool(true)),
+            ("0.2.object", word("insert-field?type=s:text&name=s:Amount")),
+            ("1.list", word("bullet")),
+            ("1.n", int(1)),
+            ("1.0.text", word("by transfer")),
+        ];
+        pairs.extend(extra.iter().cloned());
+        brought(&pairs)
+    };
+    world.caret(0, 0);
+    let named = [("id", word("pay")), ("title", word("Fees")), ("variant", word("b"))];
+    world.run(paste::PUT_CLAUSE_WORDING, &wording(&named));
+    assert_eq!(world.texts(), ["intro", "Fees", "Pay now\u{FFFC}", "by transfer", "outro"]);
+    let all =
+        |world: &World| world.registry.ask(&Name::new(clause::CLAUSES), world.doc(), &Args::new()).unwrap();
+    let found = all(&world);
+    assert_eq!(found.len(), 1);
+    let said = |key: &str| found[0].said.get(key).cloned();
+    assert_eq!(said("text"), Some(word("Pay now\u{FFFC}\nby transfer")));
+    assert_eq!((said("variant"), said("optional")), (Some(word("b")), Some(AttrValue::Bool(true))));
+    // The blocks are the clause's, with their looks and kinds; the field is a field; the caret is in the title.
+    let node = |world: &World, block: usize| world.doc().node(world.block(block)).unwrap();
+    let of = |world: &World, block: usize| clause::clause_of(&node(world, block)).map(ToString::to_string);
+    assert_eq!([0, 1, 2, 3, 4].map(|block| of(&world, block).is_some()), [false, true, true, true, false]);
+    assert_eq!(node(&world, 3).attr(attr_key(&Name::new(list::LIST))), Some(&word("bullet")));
+    assert_eq!(world.registry.ask(&Name::new(field::FIELDS), world.doc(), &Args::new()).unwrap().len(), 1);
+    let prose = format!("{:?}", world.registry.prose(world.doc(), world.pages.geometry()).body);
+    assert_eq!(prose.matches("text: \"now\"").count(), 1, "the bold word is a stretch of its own");
+    assert_eq!(world.head(), (1, 0));
+    world.doc().check().unwrap();
+    world.settle();
+    world.editor.undo().unwrap();
+    assert_eq!(world.texts(), before, "one step back brings the old wording");
+    // Without a name, the caret's clause; in a clause that was left, the new wording is struck out too.
+    world.run(
+        clause::SET_CLAUSE,
+        &Args::new().with("id", word("pay")).with("accepted", AttrValue::Bool(false)),
+    );
+    world.caret(3, 2);
+    world.run(paste::PUT_CLAUSE_WORDING, &wording(&[]));
+    assert_eq!(world.texts(), ["intro", "Payment", "Pay now\u{FFFC}", "by transfer", "outro"]);
+    let struck = |world: &World, block: usize| {
+        node(world, block).attr(attr_key(&Name::new(clause::LEFT_OUT))) == Some(&AttrValue::Bool(true))
+    };
+    assert_eq!([1, 2, 3, 4].map(|block| struck(&world, block)), [false, true, true, false]);
+    world.doc().check().unwrap();
+    world.settle();
+    // Outside a clause there is nothing to do; content or a title that makes no sense is refused
+    // and the clause is as it was.
+    let kept = world.texts();
+    world.caret(0, 0);
+    assert_eq!(world.try_run(paste::PUT_CLAUSE_WORDING, &wording(&[])), Ok(Ran::NotApplicable));
+    let unknown = wording(&[("id", word("nobody"))]);
+    assert_eq!(world.try_run(paste::PUT_CLAUSE_WORDING, &unknown), Ok(Ran::NotApplicable));
+    let bad = |name: &str| Err(CommandError::BadArg(Arc::from(name)));
+    let nonsense = wording(&[("id", word("pay")), ("1.list", word("spiral"))]);
+    assert_eq!(world.try_run(paste::PUT_CLAUSE_WORDING, &nonsense), bad("1.list"));
+    let titled = wording(&[("id", word("pay")), ("title", word("a\tb"))]);
+    assert_eq!(world.try_run(paste::PUT_CLAUSE_WORDING, &titled), bad("title"));
+    assert_eq!(world.texts(), kept);
+}
+
+#[test]
 fn content_that_makes_no_sense_is_refused_and_nothing_goes_in() {
     let mut world = World::new(sheet(260, 4000));
     world.write(&["text"]);

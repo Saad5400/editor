@@ -346,7 +346,10 @@ fn set(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
 
 /// Say on every block of a clause, its title aside, whether the clause was left: what strikes
 /// them out.
-fn strike_body(tx: &mut Tx<'_>, id: &str) -> Result<(), CommandError> {
+///
+/// # Errors
+/// A block refuses what is said on it.
+pub fn strike_body(tx: &mut Tx<'_>, id: &str) -> Result<(), CommandError> {
     let blocks = members(tx.doc(), id);
     let gone = blocks.iter().find(|node| is_title(node)).is_some_and(|title| left(title));
     let said = gone.then_some(AttrValue::Bool(true));

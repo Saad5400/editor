@@ -1837,6 +1837,26 @@ export class EditorView {
     }
 
     /**
+     * Put another wording in the place of a clause's, from HTML — with its looks, lists, tables, and
+     * the fields this editor copied as themselves: the clause named `id`, or the caret's. `title`,
+     * if said, is the title's new words; `variant` which wording of the library's clause this is.
+     * False where there is no such clause or nothing of the HTML could go in.
+     */
+    putClauseWording(html, { id, title, variant } = {}) {
+        const content = brought(html);
+        if (!content) {
+            return false;
+        }
+        for (const [name, said] of Object.entries({ id, title, variant })) {
+            if (said !== undefined && said !== null) {
+                content[name] = said;
+            }
+        }
+        const [done] = this.send(this.request().run('put-clause-wording', content), true).results.slice(-1);
+        return Boolean(done.changed);
+    }
+
+    /**
      * Put a picture the user brought — chosen, pasted or dropped: a `File` — at the caret. The
      * application's `upload(file)` says the address it is kept at; without one a picture small
      * enough is kept in the document itself. It stands as large as it is, no wider than a column.

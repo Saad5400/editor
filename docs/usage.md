@@ -113,6 +113,10 @@ buttons there. `shell/index.html` is a complete small toolbar to copy from.
   maker without a name), what it would take out struck through, waiting for
   `view.run('accept-suggestion', { id })` or `'reject-suggestion'`. In the seat `suggester` this is
   on from the start.
+- **A clause's wording from the library**: `view.putClauseWording(html, { id, title, variant })`
+  puts another wording in the clause's place with its looks, lists, tables and fields (HTML as this
+  editor copies it, or any other); `view.run('set-clause-wording', { id, text })` does so with
+  plain lines.
 - **Comments**: `view.run('add-comment', { text, who })` about what is picked; `reply-comment`,
   `edit-comment`, `remove-comment` with `{ id }`.
 - **Two earlier versions side by side**: `mount(host, { snapshot: await link.version(seq),

@@ -1260,6 +1260,14 @@ def main():
         page.wait_for_timeout(100)
         pair = page.evaluate("window.editor.ask('clauses').filter((clause) => clause.title === 'Carried clause')")
         check('a clause copied and pasted is a clause again, with a name of its own', clause_html.count('data-ed-block="clause?') == 2 and len(pair) == 2 and pair[0]['id'] != pair[1]['id'] and all(one.get('text') == 'its body' and one.get('optional') is True and one.get('group') == 'carried' for one in pair), (clause_html, pair))
+        # Another wording takes the place of a clause's, with its looks and its list.
+        swapped = page.evaluate("""() => {
+            const done = window.editor.putClauseWording('<p>New <b>bold</b> wording</p><ul><li>first</li><li>second</li></ul>', { id: 'carry-c', title: 'Swapped', variant: 'v2' });
+            const none = window.editor.putClauseWording('<p>x</p>', { id: 'no-such-clause' });
+            const clause = window.editor.ask('clauses').find((found) => found.id === 'carry-c');
+            return { done, none, title: clause.title, text: clause.text, variant: clause.variant, group: clause.group };
+        }""")
+        check('another wording with its looks takes the place of a clause\'s', swapped == {'done': True, 'none': False, 'title': 'Swapped', 'text': 'New bold wording\nfirst\nsecond', 'variant': 'v2', 'group': 'carried'}, swapped)
         # A table copied keeps how wide its columns say they are, also read from another program's HTML.
         page.keyboard.press('Control+End')
         page.keyboard.press('Enter')

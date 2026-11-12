@@ -433,6 +433,37 @@ fn into_cells(tx: &mut Tx<'_>, from: NodeId, rows: &[Vec<Cell>]) -> Result<Appli
     Ok(if written { Applied::Yes } else { Applied::NotApplicable })
 }
 
+/// Put another wording in the place of a clause's, with its looks: the clause named by `id`, or
+/// the caret's. The new body is content said as `paste` takes it — blocks with their kinds, text
+/// with its looks, fields carried as themselves, tables; `title`, if said, is the new words of the
+/// title and `variant` which wording of the library's clause this is, as `set-clause-wording`
+/// takes them. The title's settings stay; what the clause held goes; one step back brings it.
+pub const PUT_CLAUSE_WORDING: &str = "put-clause-wording";
+
+fn put_wording(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let all = blocks(args, "", 0)?;
+    // The clause's own command changes its title and leaves its body one empty block.
+    let mut told = Args::new().with("text", AttrValue::Str(Arc::from("")));
+    for name in ["id", "title", "variant"] {
+        if let Some(said) = args.get(name) {
+            told = told.with(name, said.clone());
+        }
+    }
+    if tx.run(clause::SET_CLAUSE_WORDING, &told)? != Applied::Yes {
+        return Ok(Applied::NotApplicable);
+    }
+    // The caret is in the title now; the body is the clause's other block.
+    let title = tx.head().map(|(node, _)| node).ok_or_else(nowhere)?;
+    let id = tx.doc().node(title).and_then(|node| clause::clause_of(&node).cloned()).ok_or_else(nowhere)?;
+    let body = clause::members(tx.doc(), &id).into_iter().find(|node| node.id() != title);
+    let body = body.map(|node| node.id()).ok_or_else(nowhere)?;
+    tx.place_caret(body, 0)?;
+    put(tx, &all, &mut Brought::new())?;
+    clause::strike_body(tx, &id)?;
+    tx.place_caret(title, 0)?;
+    Ok(Applied::Yes)
+}
+
 fn paste(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let all = blocks(args, "", 0)?;
     if all.is_empty() || tx.head().is_none() {
@@ -487,6 +518,7 @@ impl Plugin for Paste {
 
     fn register(&self, r: &mut Registrar<'_>) -> Result<(), RegisterError> {
         r.command(&Name::new(PASTE), paste)?;
+        r.command(&Name::new(PUT_CLAUSE_WORDING), put_wording)?;
         Ok(())
     }
 }

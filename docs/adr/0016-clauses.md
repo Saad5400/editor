@@ -38,6 +38,15 @@ Status: accepted, 2026-11-12. Source: `editor-study/study/07-current-editor-inve
   over; `ask('clauses')` tells every clause with its title, its body, its group and its wording.
   Enforced by `another_wording_takes_the_place_of_a_clause_s_and_the_clauses_are_told` in
   `products/clm/tests/pages.rs`.
+- Added 2026-11-12. A wording with looks of its own takes a clause's place too
+  (`put-clause-wording`, `view.putClauseWording(html, …)`): the new body is content as the paste
+  command takes it (ADR 0044) — blocks with their kinds, text with its looks, lists, tables, and
+  fields carried as themselves, each a field with a name of its own. The paste plugin owns the
+  command, since it knows that content: it has the clause's own command change the title and
+  empty the body, then writes the content there; everything written is the clause's, and struck
+  out if the clause was left. One step. Enforced by
+  `another_wording_brought_with_its_looks_takes_the_place_of_a_clause_s` in
+  `products/clm/tests/pages.rs`, one check in `web-test`, planted bugs in `tools/mutants/clip.py`.
 
 ## Enforced by
 
