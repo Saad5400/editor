@@ -93,6 +93,9 @@ pub struct Marked {
     pub color: Color,
     /// A line in the colour, solid, is drawn through the stretch: text that would be taken out.
     pub struck: bool,
+    /// Nothing is laid over the stretch: a line in the colour, solid, is drawn under it — a
+    /// word that is not spelt as any the dictionary knows.
+    pub under: bool,
 }
 
 /// The group what a search found is marked as.
@@ -588,7 +591,13 @@ impl View {
                 }
             }
         }
-        let marked = found.iter().map(|(from, to)| Marked { from: *from, to: *to, color, struck: false });
+        let marked = found.iter().map(|(from, to)| Marked {
+            from: *from,
+            to: *to,
+            color,
+            struck: false,
+            under: false,
+        });
         self.set_marked(FOUND, marked.collect());
         self.found = found;
         self.found.len()
@@ -664,6 +673,18 @@ impl View {
                             overlay.front.push(Item::Fill { rect: line, color: solid });
                         }
                     }
+                }
+                // A line under each of its boxes, and no colour over them.
+                if marked.under {
+                    let solid = Color(marked.color.0 | 0xFF);
+                    for item in &stretch.behind.items {
+                        if let Item::Fill { rect, .. } = item {
+                            let down = rect.height.minus(STRIKE.times(2));
+                            let line = Rect { y: rect.y.plus(down), height: STRIKE, ..*rect };
+                            overlay.front.push(Item::Fill { rect: line, color: solid });
+                        }
+                    }
+                    continue;
                 }
                 overlay.behind.items.extend(stretch.behind.items);
                 // A mark that holds nothing is a place: where something was. It is drawn as a stroke.

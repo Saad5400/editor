@@ -42,6 +42,8 @@ const props = withDefaults(
         hint?: string;
         // The language of the bar's and the menus' words.
         lang?: 'ar' | 'en';
+        // Spelling checked as it is written: `true`, or what `speller()` takes (dictionaries, words left alone).
+        spelling?: boolean | Record<string, unknown>;
         // A ruler over the pages: `true` (centimetres) or `'in'`.
         ruler?: boolean | 'in';
         // Finding and replacing words (Ctrl+F, Ctrl+H) is there unless this says `false`; an
@@ -105,6 +107,10 @@ onMounted(async () => {
     if (props.menus) {
         element.setAttribute('menus', '');
         element.menuOptions = props.menus === true ? null : props.menus;
+    }
+    if (props.spelling) {
+        element.setAttribute('spelling', '');
+        element.spellOptions = props.spelling === true ? null : props.spelling;
     }
     if (props.ruler) {
         element.setAttribute('ruler', props.ruler === 'in' ? 'in' : '');

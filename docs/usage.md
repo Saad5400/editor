@@ -253,6 +253,23 @@ view.copyLooks();  view.dropLooks();                  // the brush
 view.count();      // { words, characters, spaced, pages, picked: { words, … } | null }
 ```
 
+## Spelling
+
+The pages are drawn by the editor, so the browser's spelling does not see their words. The
+element's attribute `spelling` — or `await speller(view)` from `spell.js` — draws a line under
+every word of the pages in the window that no dictionary knows, in Arabic and in English, and
+with the ready menus on, the other button of the mouse offers what the word may have been
+meant to be and to leave it alone. Serve `shell/spell-pkg/` and `dictionaries/` beside the
+shell: they are fetched only where spelling is asked for (the Arabic dictionary is 7 MB).
+
+```js
+const spelling = await speller(view, {
+    languages: { en: { aff: '/dict/en_GB.aff', dic: '/dict/en_GB.dic' } },  // any Hunspell dictionary; `false` leaves a language out
+    ignored: wordsTheUserKeeps, onIgnore: (word) => keep(word),
+});
+spelling.known('العقدد');  spelling.suggest('agrement');  spelling.ignore('Qanoniah');
+```
+
 ## A ruler
 
 `ruler(view, host)` from `ruler.js` — the element's attribute `ruler` (`ruler="in"` for inches)

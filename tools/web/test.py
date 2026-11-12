@@ -1073,6 +1073,55 @@ def ruler_checks(browser, url):
     page.close()
 
 
+def spell_checks(browser, url):
+    """Spelling checked as it is written: a line under a word no dictionary knows, and what it may have been meant to be."""
+    faults = []
+    element = "document.querySelector('ed-editor')"
+    view = f"{element}.view"
+    page = browser.new_page(viewport={'width': 1100, 'height': 700})
+    page.on('console', lambda m: faults.append(m.text) if m.type == 'error' else None)
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'element.html?menus&spelling'))
+    page.wait_for_function("window.heard.includes('ready')")
+    page.wait_for_function(f"Boolean({element}.spelling)", timeout=60000)
+    spelling = f"{element}.spelling"
+    page.evaluate(f"{view}.focus()")
+    page.keyboard.type('The agrement of the parties is bindng.')
+    page.keyboard.press('Enter')
+    page.keyboard.type('يلتزم الطرف الأول بأحكام العقدد وللطرفين فسخه.')
+    # The words a dictionary knows — with what Arabic joins to them — are let be; three are not known.
+    wrong = page.evaluate(f"[{spelling}.check(), ['agrement', 'parties', 'bindng', 'العقدد', 'وللطرفين', 'فسخه', 'يلتزم'].map((word) => {spelling}.known(word))]")
+    check('words no dictionary knows have a line under them, in Arabic and in English, and the others are let be',
+          wrong == [3, [False, True, False, False, True, True, True]], wrong)
+    lines = page.evaluate(f"(() => {{ const view = {view}; const front = view.shown.get(0).front ?? null; return Boolean(front); }})()")
+    # The other button of the mouse on such a word offers what it may have been meant to be; one chosen takes its place.
+    def word_spot(block, offset):
+        return page.evaluate(f"(() => {{ const view = {view}; view.send(new (view.request().constructor)().press(8, false)); for (let n = 0; n < {block}; n += 1) view.send(new (view.request().constructor)().press(13, false)); for (let n = 0; n < {offset}; n += 1) view.send(new (view.request().constructor)().press(1, false)); const c = view.state.caret; const spot = view.spot(c); const pages = view.pages.getBoundingClientRect(); return [pages.left + spot.left, pages.top + spot.top + c.height * view.scale / 128]; }})()")
+    at = word_spot(0, 7)
+    page.mouse.click(at[0], at[1], button='right')
+    offered = page.evaluate("[...document.querySelectorAll('.ed-list button')].map((button) => button.dataset.entry)")
+    page.click(".ed-list button[data-entry='spell:agreement']")
+    page.wait_for_timeout(600)
+    righted = page.evaluate(f"[{view}.ask('blocks')[0].text, {spelling}.check()]")
+    check('the words a slip may have been meant to be are offered at the mouse, and one chosen takes its place',
+          offered[0] == 'spell:agreement' and 'spell-ignore' in offered and 'paste' in offered and righted == ['The agreement of the parties is binding.'.replace('binding', 'bindng'), 2], (offered[:6], righted))
+    # A word said to be left alone has no line from then on; a word that is known is offered nothing.
+    at = word_spot(0, 34)
+    page.mouse.click(at[0], at[1], button='right')
+    page.click(".ed-list button[data-entry='spell-ignore']")
+    left = page.evaluate(f"{spelling}.check()")
+    at = word_spot(0, 20)
+    page.mouse.click(at[0], at[1], button='right')
+    plain = page.evaluate("[...document.querySelectorAll('.ed-list button')].map((button) => button.dataset.entry).filter((entry) => entry.startsWith('spell'))")
+    page.keyboard.press('Escape')
+    check('a word said to be left alone is left alone, and a word that is known is offered nothing', left == 1 and plain == [], (left, plain))
+    # Taken away, the lines go.
+    page.evaluate(f"{spelling}.destroy()")
+    gone = page.evaluate(f"{view}.spelling ?? null")
+    check('spelling raises no fault and leaves nothing behind', gone is None and not faults and lines is not None, (gone, faults))
+    page.close()
+
+
 def put_checks(browser, url):
     """What an application's user drags onto the pages, the words in an empty paragraph, and the keyboard taken and given up."""
     faults = []
@@ -2688,6 +2737,7 @@ def main():
             find_checks(browser, url)
             picture_checks(browser, url)
             ruler_checks(browser, url)
+            spell_checks(browser, url)
             # Fingers that hold and draw are driven through Chromium's own tools: tried there only.
             browser.close()
             print(f"web-test: {checks} checks passed in {'Firefox' if asked == 'firefox' else 'WebKit'} {browser.version}")
@@ -2906,6 +2956,7 @@ def main():
         find_checks(browser, url)
         picture_checks(browser, url)
         ruler_checks(browser, url)
+        spell_checks(browser, url)
         browser.close()
     print(f'web-test: {checks} checks passed in a browser')
 

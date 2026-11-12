@@ -233,7 +233,13 @@ fn differences(now: &Document, old: &Document, strokes: bool) -> Differs {
                 let (Some(first), Some(last)) = (first_of(piece), last_of(piece)) else { continue };
                 let Some((text, ..)) = run(now, piece) else { continue };
                 let ends = (Anchor::Elem(first, Side::Before), Anchor::Elem(last, Side::After));
-                found.marked.push(Marked { from: ends.0, to: ends.1, color: Color(color), struck: false });
+                found.marked.push(Marked {
+                    from: ends.0,
+                    to: ends.1,
+                    color: Color(color),
+                    struck: false,
+                    under: false,
+                });
                 let said = Args::new().with("what", word(what)).with("text", word(&text));
                 found.records.push((said, Where::Char(ends.0)));
             }
@@ -247,7 +253,13 @@ fn differences(now: &Document, old: &Document, strokes: bool) -> Differs {
             let place = first_of(piece).map(|first| Anchor::Elem(first, Side::Before));
             let was = place.filter(|place| strokes && now.anchor_offset(place).is_some());
             if let Some(place) = was {
-                found.marked.push(Marked { from: place, to: place, color: Color(DELETED), struck: false });
+                found.marked.push(Marked {
+                    from: place,
+                    to: place,
+                    color: Color(DELETED),
+                    struck: false,
+                    under: false,
+                });
             }
             let record = found.records.len();
             found.gone.push(Gone { text, props, block, offset, first: first_of(piece), record });
@@ -260,7 +272,7 @@ fn differences(now: &Document, old: &Document, strokes: bool) -> Differs {
             let end = now.text_len(*node).unwrap_or(0);
             let ends = now.anchor_at(*node, 0, Side::Before).zip(now.anchor_at(*node, end, Side::After));
             if let Some((from, to)) = ends {
-                found.marked.push(Marked { from, to, color: Color(CHANGED), struck: false });
+                found.marked.push(Marked { from, to, color: Color(CHANGED), struck: false, under: false });
             }
             let said = Args::new().with("what", word(what)).with("text", word(&text));
             found.records.push((said, Where::Block(*node)));
@@ -401,7 +413,7 @@ impl Session {
         let mut differs = differences(&now, &old, false);
         let (shown, back) = put_back(&registry, &now, &old, &differs.gone);
         for (record, from, to) in back {
-            differs.marked.push(Marked { from, to, color: Color(DELETED), struck: true });
+            differs.marked.push(Marked { from, to, color: Color(DELETED), struck: true, under: false });
             // What was taken out is told where it stands again; told once, where its first part is.
             if let Some((_, place)) =
                 differs.records.get_mut(record).filter(|(_, place)| *place == Where::Nowhere)
@@ -559,6 +571,7 @@ impl Session {
             to: laid.to,
             color: laid.color,
             struck: laid.struck,
+            under: false,
         });
         self.view.set_marked(LAID_OVER, over.collect());
     }
@@ -857,6 +870,38 @@ impl Session {
         self.view.found_onward().and_then(|index| u32::try_from(index).ok()).unwrap_or(u32::MAX)
     }
 
+    /// Draw a line under stretches of text, as one group in place of what the group showed
+    /// before: words that are not spelt as any a dictionary knows. The request: the group's
+    /// name, the colour, a count, and for each stretch the number of its block among the blocks
+    /// of text in reading order — as `blocks` tells them — and where it starts and ends in the
+    /// block in UTF-16 units. The answer is how many are shown. Nothing of it is the document's.
+    pub fn underline(&mut self, request: &[u8]) -> u32 {
+        let mut input = In(request);
+        let Some((group, (color, count))) = input.str().zip(input.word().zip(input.word())) else {
+            return 0;
+        };
+        let doc = self.view.editor().view();
+        let blocks = ed_api::text_nodes(doc);
+        let mut marked = Vec::new();
+        for _ in 0..count {
+            let Some((index, (from, to))) = input.word().zip(input.word().zip(input.word())) else {
+                return 0;
+            };
+            let Some(node) = usize::try_from(index).ok().and_then(|index| blocks.get(index)).copied() else {
+                continue;
+            };
+            let end = doc.text_len(node).unwrap_or(0);
+            let (from, to) = (u64::from(from).min(end), u64::from(to).min(end));
+            let ends = doc.anchor_at(node, from, Side::Before).zip(doc.anchor_at(node, to, Side::After));
+            if let Some((from, to)) = ends.filter(|_| from < to) {
+                marked.push(Marked { from, to, color: Color(color), struck: false, under: true });
+            }
+        }
+        let shown = u32::try_from(marked.len()).unwrap_or(u32::MAX);
+        self.view.set_marked(group, marked);
+        shown
+    }
+
     /// Where a caret would stand at a place of a page (`x` and `y` in 1/64 point), without putting
     /// it there: five words — whether the place lies in the picked text, then the page and the
     /// caret's `x`, `y` and height. Empty where there is no text to stand in.
@@ -951,7 +996,7 @@ impl Session {
             let (from, to) = (u64::from(from).min(end), u64::from(to).min(end));
             let ends = doc.anchor_at(node, from, Side::Before).zip(doc.anchor_at(node, to, Side::After));
             if let Some((from, to)) = ends.filter(|_| from < to) {
-                marked.push(Marked { from, to, color: Color(color), struck: false });
+                marked.push(Marked { from, to, color: Color(color), struck: false, under: false });
             }
         }
         let shown = u32::try_from(marked.len()).unwrap_or(u32::MAX);
@@ -1430,6 +1475,10 @@ macro_rules! export {
 
             pub fn found_onward(&self) -> u32 {
                 self.0.found_onward()
+            }
+
+            pub fn underline(&mut self, request: &[u8]) -> u32 {
+                self.0.underline(request)
             }
 
             pub fn link_at(&mut self, page: u32, x: i32, y: i32) -> String {

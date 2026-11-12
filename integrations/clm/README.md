@@ -58,6 +58,7 @@ outside the application.
        menus
        hint="اكتب، أو اضغط / لإدراج شيء"
        ruler
+       spelling
        :ask-link="askForLink"
        @ready="({ seat }) => (canWrite = seat !== 'reader')"
        @field="openFieldDialog"
@@ -65,6 +66,7 @@ outside the application.
    />
    ```
 
+   Serve `shell/spell-pkg/` and `dictionaries/` beside the shell for `spelling`.
    `toolbar`, `menus` and `ruler` are the ready ones (`docs/usage.md`: their items, words and
    look are CLM's to change); finding and replacing (Ctrl+F, Ctrl+H) is there unless
    `:find="false"`. The editor's own words are Arabic unless `lang="en"`. A contract that is the pages of a PDF takes `profile="pages"`, a saved

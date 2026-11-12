@@ -26,6 +26,10 @@
 // (what `menus()` in `menus.js` takes: which parts, their entries, their words).
 // `element.menus` is what `menus()` answered.
 //
+// The attribute `spelling` checks spelling as it is written (`spell.js`: Arabic and English
+// with the dictionaries that come with the editor; `spellOptions` is what `speller()` takes),
+// and `element.spelling` is what it answered, once it is there.
+//
 // The attribute `ruler` puts a ruler over the pages (`ruler="in"` counts in inches): the
 // sheet's margins and the caret's block's indents, each drawn to change it; `element.ruler` is
 // what `ruler()` in `ruler.js` answered.
@@ -88,6 +92,8 @@ class EdEditor extends HTMLElement {
         this.finder = null;
         this.ruler?.destroy();
         this.ruler = null;
+        this.spelling?.destroy();
+        this.spelling = null;
         this.view?.destroy();
         this.view = null;
         this.bar = null;
@@ -152,6 +158,20 @@ class EdEditor extends HTMLElement {
                     lang: said('lang'),
                     fonts: [...new Set(JSON.parse(said('fonts') ?? '[]').map((font) => font.family))],
                 });
+            }
+            // Spelling is checked where the page asks for it: the attribute `spelling`. The small
+            // program and the dictionaries are fetched then, and the pages do not wait for them.
+            if (this.hasAttribute('spelling')) {
+                import('./spell.js')
+                    .then(({ speller }) => speller(view, this.spellOptions ?? {}))
+                    .then((spelling) => {
+                        if (this.view === view) {
+                            this.spelling = spelling;
+                        } else {
+                            spelling.destroy();
+                        }
+                    })
+                    .catch((reason) => this.tell('failed', { reason: `spelling: ${String(reason?.message ?? reason)}` }));
             }
             // A ruler over the pages where the page asks for one: the attribute `ruler`.
             if (this.hasAttribute('ruler')) {

@@ -50,7 +50,8 @@ Built since that reading: things to tick (ADR 0059), finding and replacing (ADR 
 them, a count of words, line spacing, a page break and a paragraph's indent in the toolbar, a
 bar at a picture with cutting. Not built:
 
-- Spelling: the pages are canvases, so the browser underlines nothing; no words are checked.
+- Spelling (ADR 0061 checks Arabic and English as they are written): words a user adds to a
+  dictionary of their own kept by the editor, grammar, a language said for a stretch of text.
 - On the ruler (`shell/ruler.js`: margins, a block's indents and its tab stops, each drawn
   to change it): a stop's kind chosen there (one put by a press is where text starts).
 - A table of contents that follows the titles by itself (`view.contents()` and the bar's

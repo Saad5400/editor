@@ -619,6 +619,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ed-spell-wasm"
+version = "0.0.0"
+dependencies = [
+ "spellbook",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "ed-sync"
 version = "0.0.0"
 dependencies = [
@@ -1289,6 +1297,16 @@ name = "smallvec"
 version = "1.16.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "149309498a5f7334b12ddae0cad8aba81ce785fe91755068867e017cf98fee46"
+
+[[package]]
+name = "spellbook"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0d204abcbdf8e88729306a8d0ca01a79d8a49969fe1f84696909d6dbc4321c1a"
+dependencies = [
+ "foldhash",
+ "hashbrown",
+]
 
 [[package]]
 name = "stable_deref_trait"

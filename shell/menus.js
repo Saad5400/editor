@@ -80,6 +80,7 @@ export const WORDS = {
         'merge-cells': 'دمج الخلايا المحددة',
         'split-cell': 'فك دمج الخلية',
         'delete-table': 'حذف الجدول',
+        'spell-ignore': 'تجاهل هذه الكلمة',
         'picture-float': 'صورة حرة فوق النص، أو داخل السطر',
         'picture-wrap': 'التفاف النص حول الصورة الحرة',
         'picture-lock': 'تثبيت حجم الصورة ومكانها',
@@ -108,6 +109,7 @@ export const WORDS = {
         'merge-cells': 'Merge the picked cells',
         'split-cell': 'Unmerge the cell',
         'delete-table': 'Delete table',
+        'spell-ignore': 'Ignore this word',
         'picture-float': 'Float over the text, or back in the line',
         'picture-wrap': 'Text goes round the floating picture',
         'picture-lock': 'Keep the picture\'s size and place',
@@ -398,8 +400,18 @@ export function menus(view, options = {}) {
             if (!ends || !within()) {
                 view.send(new Request().click(at.page, at.x, at.y, false));
             }
+            // On a word no dictionary knows, the words it may have been meant to be come first:
+            // one chosen takes its place. Then, to leave the word alone from now on.
+            const slip = view.editable !== false && (!ends || !within()) ? view.spelling?.wordAt(at.page, at.x, at.y) : null;
+            const set_right = slip
+                ? [
+                      ...slip.suggestions.map((word) => ({ name: `spell:${word}`, label: word, run: () => view.run('insert-text', { text: word }), can: () => true })),
+                      { name: 'spell-ignore', label: words['spell-ignore'], run: () => view.spelling?.ignore(slip.word), can: () => true },
+                      '|',
+                  ]
+                : [];
             const spot = view.spot(at);
-            open(context, { left: spot.left, top: spot.top }, { hides: true });
+            open([...set_right, ...context], { left: spot.left, top: spot.top }, { hides: true });
             slashed = false;
             // The keys stay the pages': the arrows walk the list, a letter is written.
             view.focus();

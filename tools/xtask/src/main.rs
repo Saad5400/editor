@@ -101,6 +101,7 @@ const LAYERS: &[(&str, &[&str], &[&str])] = &[
         &[],
     ),
     ("ed-clm-wasm", &["ed-bind-wasm", "ed-product-clm"], &["wasm-bindgen"]),
+    ("ed-spell-wasm", &[], &["spellbook", "wasm-bindgen"]),
     ("xtask", &[], &["serde_json"]),
 ];
 
@@ -243,7 +244,11 @@ fn web() -> Result<(), String> {
     run(&cargo, &["build", "--release", "-p", "ed-clm-wasm", "--target", "wasm32-unknown-unknown"])?;
     let dir = std::env::var("CARGO_TARGET_DIR").unwrap_or_else(|_| "target".to_owned());
     let built = format!("{dir}/wasm32-unknown-unknown/release/ed_clm_wasm.wasm");
-    run("wasm-bindgen", &["--target", "web", "--out-dir", "shell/pkg", &built])
+    run("wasm-bindgen", &["--target", "web", "--out-dir", "shell/pkg", &built])?;
+    // And the small program that checks spelling, fetched only where spelling is checked.
+    run(&cargo, &["build", "--release", "-p", "ed-spell-wasm", "--target", "wasm32-unknown-unknown"])?;
+    let built = format!("{dir}/wasm32-unknown-unknown/release/ed_spell_wasm.wasm");
+    run("wasm-bindgen", &["--target", "web", "--out-dir", "shell/spell-pkg", &built])
 }
 
 /// Drive the built editor in a real browser: type, click, pick, and look at what is drawn. Needs `uv`;
