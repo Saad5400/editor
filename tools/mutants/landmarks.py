@@ -1,6 +1,6 @@
-"""Bugs planted in the links and the outline of the PDF file. The check is the one from outside:
+"""Bugs planted in the links and the outline of the PDF file. Checked on the pages and from outside:
 `cargo xtask pdf-test`."""
-CMD = 'cargo xtask pdf-test'
+CMD = 'cargo test -q -p ed-product-clm --test pages links_and_titles && cargo xtask pdf-test'
 A = 'crates/api/src/prose.rs'
 P = 'crates/pdf/src/lib.rs'
 MUTANTS = [

@@ -94,7 +94,7 @@ check('the text that leads somewhere can be clicked', leads == [['1', 'Annotatio
 inside = json.loads(run('qpdf', '--json', pdf).stdout)
 boxes = [value['value'] for objects in inside['qpdf'][1:] for value in objects.values() if isinstance(value.get('value'), dict) and value['value'].get('/Subtype') == '/Link']
 box = boxes[0]['/Rect'] if boxes else None
-check('where it is clicked is where its words are drawn: as tall as its line, a few words wide, on the left', box is not None and 5 < box[3] - box[1] < 45 and 40 < box[2] - box[0] < 200 and box[0] < 150, box)
+check('where it is clicked is where its words are drawn: as tall as its line, a few words wide, at the left margin, in the lower half of the page', box is not None and 5 < box[3] - box[1] < 45 and 40 < box[2] - box[0] < 200 and 60 < box[0] < 90 and 400 < box[1] < 700, box)
 listed = inside.get('outlines', [])
 check('the title is listed beside the pages, and leads to its place at the top of the first', len(listed) == 1 and listed[0]['title'] == 'عقد تقديم خدمات' and listed[0]['destpageposfrom1'] == 1 and listed[0]['dest'][1] == '/XYZ' and 700 < listed[0]['dest'][3] < 800, listed)
 print(f'pdf-test: {checks} checks passed on {pages} pages')

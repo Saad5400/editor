@@ -6720,3 +6720,44 @@ fn a_marker_and_a_space_typed_at_the_start_of_a_paragraph_start_a_list_or_a_titl
     world.doc().check().unwrap();
     world.settle();
 }
+
+#[test]
+fn links_and_titles_are_found_where_they_stand_on_the_pages() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["Title", "plain link more words to fill this line and the next one too", "", "after"]);
+    world.caret(0, 0);
+    world.run(heading::SET_HEADING, &Args::new().with("level", int(2)));
+    world.caret(2, 0);
+    world.run(heading::SET_HEADING, &Args::new().with("level", int(1)));
+    let address = "https://example.com/terms";
+    world.pick(1, 6, 10);
+    world.run(marks::SET_LINK, &Args::new().with("value", word(address)));
+    let pages = world.settle();
+    let geometry = world.pages.geometry();
+    let found = world.registry.landmarks(world.doc(), &world.pages);
+    // The link is one box, where its four letters are drawn: after the word before it, in its line.
+    let block = world.block(1);
+    let at = |offset: u64| {
+        let hit = Hit { node: block, offset, affinity: Affinity::After };
+        ed_layout::caret(&pages[0], &geometry, hit).unwrap()
+    };
+    let (from, to) = (at(6), at(10));
+    assert_eq!(found.links.len(), 1, "{:?}", found.links);
+    let (page, rect, leads) = &found.links[0];
+    assert_eq!((*page, &**leads), (0, address));
+    assert_eq!((rect.x, rect.x.plus(rect.width)), (from.x, to.x), "{rect:?}");
+    assert!(rect.x > pt(10) && rect.y == from.y);
+    // A title with words is found with its level, its words and its place; an empty one is not.
+    let frame = world.pages.frame(world.block(0)).unwrap();
+    assert_eq!(found.titles, [(2, "Title".to_owned(), 0, frame.1.y)]);
+    // A link over two lines is two boxes; two stretches side by side to one address are one link.
+    world.pick(1, 10, 55);
+    world.run(marks::SET_LINK, &Args::new().with("value", word(address)));
+    world.pick(1, 12, 14);
+    world.run(marks::TOGGLE_BOLD, &Args::new());
+    world.settle();
+    let found = world.registry.landmarks(world.doc(), &world.pages);
+    assert_eq!(found.links.len(), 2, "{:?}", found.links);
+    assert!(found.links[1].1.y > found.links[0].1.y);
+    assert_eq!(found.links[0].1.x, from.x);
+}
