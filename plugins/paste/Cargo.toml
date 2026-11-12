@@ -9,6 +9,7 @@ license.workspace = true
 [dependencies]
 ed-api.workspace = true
 ed-plugin-clause.workspace = true
+ed-plugin-document.workspace = true
 ed-plugin-editing.workspace = true
 ed-plugin-field.workspace = true
 ed-plugin-heading.workspace = true

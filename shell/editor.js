@@ -1831,13 +1831,33 @@ export class EditorView {
         for (const part of found.more ?? []) {
             request.run('split-block').run('paste', part);
         }
-        const more = sheet ? [['set-page', found.sheet], ['set-header', found.head], ['set-footer', found.foot]].filter(([, said]) => said) : [];
-        for (const [name, said] of more) {
+        // The sheet; what stands at the head and the foot of pages, as blocks with their looks
+        // where the file has such, each in place of what stood there; a first page that shows
+        // none of its own.
+        const ends = found.ends ?? {};
+        const more = [];
+        if (sheet) {
+            more.push(['set-page', found.sheet]);
+            for (const [into, content] of Object.entries(ends)) {
+                if (content) {
+                    more.push(['paste', { ...content, into }]);
+                }
+            }
+            for (const [name, into, line] of [['page-head', 'head', found.head], ['page-foot', 'foot', found.foot]]) {
+                if (ends[into] && found.titled && !ends[`first-${into}`]) {
+                    more.push([`set-${name}`, { 'skip-first': true }]);
+                } else if (!ends[into] && line) {
+                    more.push([into === 'head' ? 'set-header' : 'set-footer', line]);
+                }
+            }
+        }
+        const run = more.filter(([, said]) => said);
+        for (const [name, said] of run) {
             request.run(name, said);
         }
         // What the content's own command answered: the answers of the others come after it.
         const { results } = this.send(request, true);
-        return results.slice(0, results.length - more.length).some((done) => done?.changed);
+        return results.slice(0, results.length - run.length).some((done) => done?.changed);
     }
 
     /** Put what a clipboard holds as HTML in at the caret; false where nothing of it could go in. */

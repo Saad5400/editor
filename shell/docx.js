@@ -127,6 +127,9 @@ async function setting(found) {
     return about;
 }
 
+/** What a number Word counts is written as here: the page's number, how many pages there are; nothing for any other. */
+const counted = (asked) => (/\bNUMPAGES\b/.test(asked) ? '{pages}' : /\bPAGE\b/.test(asked) ? '{page}' : '');
+
 /** A style and the styles it is based on, the nearest first: `p` their paragraph settings, `r` their run settings. */
 function chain(about, id) {
     const found = [];
@@ -313,6 +316,12 @@ class Reader {
         this.given = [];
         // A page break was met: the next paragraph starts a page.
         this.breaks = false;
+        // At the head and the foot of pages, the numbers Word counts — the page's, how many there
+        // are — are written as this editor counts them; `field` is where in such a number the
+        // reader is (1 its name, 2 what it showed last, which is left out), `asked` its name.
+        this.counts = false;
+        this.field = 0;
+        this.asked = '';
     }
 
     /** A picture drawn in a run: its file read into an address, with the size it is drawn at. */
@@ -345,6 +354,8 @@ class Reader {
                 const target = this.about.targets.get(part.getAttributeNS(R, 'id'));
                 const address = target?.outside && /^(https?:\/\/|mailto:)\S+$/i.test(target.to) && target.to.length <= 2048 ? target.to : null;
                 await this.runs(part, address, out);
+            } else if (part.localName === 'fldSimple' && this.counts && counted(value(part, 'instr') ?? '')) {
+                out.push({ text: counted(value(part, 'instr')), looks: {} });
             } else if (['ins', 'smartTag', 'sdt', 'sdtContent', 'fldSimple'].includes(part.localName)) {
                 await this.runs(part, link, out);
             } else if (part.localName === 'r') {
@@ -367,7 +378,26 @@ class Reader {
                     if (piece.namespaceURI !== W) {
                         continue;
                     }
-                    if (piece.localName === 't') {
+                    if (piece.localName === 'fldChar') {
+                        const at = value(piece, 'fldCharType');
+                        if (at === 'begin') {
+                            this.field = 1;
+                            this.asked = '';
+                        } else if (at === 'separate' && this.counts && counted(this.asked)) {
+                            write(counted(this.asked));
+                            this.field = 2;
+                        } else {
+                            // A number that showed nothing is written where it ends.
+                            if (at === 'end' && this.field === 1 && this.counts && counted(this.asked)) {
+                                write(counted(this.asked));
+                            }
+                            this.field = 0;
+                        }
+                    } else if (piece.localName === 'instrText') {
+                        this.asked += piece.textContent;
+                    } else if (piece.localName === 't' && this.field === 2) {
+                        // What the number showed when the file was stored.
+                    } else if (piece.localName === 't') {
                         const plain = piece.textContent.replace(/[\u0000-\u0008\u000a-\u001f\u007f-\u009f]/g, '');
                         // Text Word shows in capitals is written in capitals.
                         const text = capitals ? plain.toUpperCase() : plain;
@@ -595,6 +625,35 @@ export async function read(file) {
         const target = about.targets.get(every?.getAttributeNS(R, 'id'));
         return target ? line((await xml(found, `word/${target.to.replace(/^\//, '')}`))?.documentElement) : null;
     };
+    // What stands at the head and the foot of pages, as blocks with their looks: of every page,
+    // and of the first where the file gives the first page its own.
+    const ended = async (name, type) => {
+        const said_so = children(section, name).find((one) => (value(one, 'type') ?? 'default') === type);
+        const target = about.targets.get(said_so?.getAttributeNS(R, 'id'));
+        const path = target ? `word/${target.to.replace(/^\//, '')}` : null;
+        const part = path ? await xml(found, path) : null;
+        if (!part) {
+            return null;
+        }
+        // What the part refers to — its pictures, its links — is said beside the part itself.
+        const beside = await xml(found, path.replace(/([^/]+)$/, '_rels/$1.rels'));
+        const targets = new Map();
+        for (const link of beside?.documentElement?.children ?? []) {
+            targets.set(link.getAttribute('Id'), { to: link.getAttribute('Target') ?? '', outside: link.getAttribute('TargetMode') === 'External' });
+        }
+        const inside = new Reader(found, { ...about, targets }, 1);
+        inside.counts = true;
+        await inside.body(part.documentElement);
+        const holds = inside.blocks.some((block) => block.kind === 'table' || block.runs?.length);
+        return holds ? said(inside.blocks.slice(0, 40), '', {}) : null;
+    };
+    const titled = on(child(section, 'titlePg'));
+    const ends = {
+        head: await ended('headerReference', 'default'),
+        foot: await ended('footerReference', 'default'),
+        'first-head': titled ? await ended('headerReference', 'first') : null,
+        'first-foot': titled ? await ended('footerReference', 'first') : null,
+    };
     // Where a long file is cut into parts: after a block of text, so that the next part starts a
     // block of its own under it.
     const cuts = [];
@@ -614,6 +673,9 @@ export async function read(file) {
         sheet: Object.keys(sheet).length ? sheet : null,
         head: await end('headerReference'),
         foot: await end('footerReference'),
+        ends,
+        // The first page has ends of its own: where the file gives it none, it shows none.
+        titled,
     };
 }
 

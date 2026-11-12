@@ -7,6 +7,7 @@ use std::sync::Arc;
 use ed_api::model::{AttrValue, NodeId, PropKey, Props, TextProps};
 use ed_api::{Applied, Args, CommandError, Name, Plugin, RegisterError, Registrar, Tx, attr_key, kind_id};
 use ed_plugin_clause as clause;
+use ed_plugin_document as document;
 use ed_plugin_editing as editing;
 use ed_plugin_field as field;
 use ed_plugin_heading as heading;
@@ -36,6 +37,9 @@ pub const ID: &str = "paste";
 /// `0.height.<row>`, and the table how many rows at its head are shown again on each page
 /// (`0.header`). A block of text that says `0.block` was
 /// carried as what its plugin wrote of it — a block of a clause — and is made that again.
+///
+/// With `into` — `head`, `foot`, `first-head`, `first-foot` — the content is what stands at the
+/// head or the foot of pages, of every page or of the first only, in place of what stood there.
 ///
 /// The first block of text goes into the caret's block, and gives it its kind if that block was
 /// empty; every block after it is a block of its own, and what stood after the caret ends the
@@ -545,6 +549,28 @@ fn paste(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     if all.is_empty() || tx.head().is_none() {
         return Ok(Applied::NotApplicable);
     }
+    // Content for the head or the foot of pages takes the place of what stood there, and the
+    // caret stays where it was.
+    if let Some(into) = one_of(args, "into", &["head", "foot", "first-head", "first-foot"])? {
+        let (head, first) = (into.ends_with("head"), into.starts_with("first"));
+        let stood = |doc: &ed_api::model::Document| {
+            if first { document::first_story(doc, head) } else { document::story(doc, head) }
+        };
+        let which = Args::new().with("first", AttrValue::Bool(first));
+        let before = tx.selection();
+        if stood(tx.doc()).is_some() {
+            tx.run(if head { document::REMOVE_PAGE_HEAD } else { document::REMOVE_PAGE_FOOT }, &which)?;
+        }
+        tx.run(if head { document::ADD_PAGE_HEAD } else { document::ADD_PAGE_FOOT }, &which)?;
+        let block = stood(tx.doc()).and_then(|story| match story.body() {
+            ed_api::model::Body::Blocks(children) => children.iter().next().map(|child| child.node().id()),
+            _ => None,
+        });
+        tx.place_caret(block.ok_or_else(nowhere)?, 0)?;
+        put(tx, &all, &mut Brought::new())?;
+        tx.select(before);
+        return Ok(Applied::Yes);
+    }
     // A table and nothing else, brought to a table: its cells go into the cells there.
     let at = tx.spans().first().map(|(node, ..)| *node);
     if let ([Block::Table(rows, _)], Some(at)) = (all.as_slice(), at)
@@ -579,6 +605,7 @@ impl Plugin for Paste {
     fn requires(&self) -> Vec<Name> {
         [
             clause::ID,
+            document::ID,
             editing::ID,
             field::ID,
             heading::ID,

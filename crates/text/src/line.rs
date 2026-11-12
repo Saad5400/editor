@@ -107,7 +107,7 @@ struct Pen<'a> {
     tabs: &'a Tabs,
     /// How far the line's text starts from the edge the stops are counted from.
     lead: Au,
-    /// On a first line that starts before the others: where the others start. Nothing otherwise.
+    /// Where the lines after the first start: a stop for a first line that starts before them.
     under: Au,
     /// The pen before the tab that is still open, or the pen itself where none is.
     base: Au,
@@ -120,8 +120,7 @@ struct Pen<'a> {
 impl<'a> Pen<'a> {
     fn new(shaped: &'a Shaped, start: usize) -> Self {
         let lead = if start == 0 { shaped.leads.0 } else { shaped.leads.1 };
-        let under = if start == 0 { shaped.leads.1 } else { Au::ZERO };
-        Self { tabs: &shaped.tabs, lead, under, base: Au::ZERO, open: None, since: Au::ZERO }
+        Self { tabs: &shaped.tabs, lead, under: shaped.leads.1, base: Au::ZERO, open: None, since: Au::ZERO }
     }
 
     /// Where the pen is now.
