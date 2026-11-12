@@ -5471,6 +5471,30 @@ fn with_stories(rtl: bool) -> World {
 }
 
 #[test]
+fn a_change_at_the_foot_shows_on_the_pages_that_are_kept() {
+    // The foot's blocks come last in the document: a change in them drops no page of the text.
+    let mut world = with_stories(false);
+    world.write(&[LATIN; 12]);
+    let pages = world.settle();
+    assert!(pages.len() >= 2);
+    let write = Op::InsertText {
+        id0: id(9, 1),
+        at: ed_model::Anchor::Start(id(1, 14)),
+        text: Arc::from("NEW "),
+        props: ed_model::TextProps::Inherit,
+    };
+    let changed = world.doc().apply(&write).unwrap().0;
+    world.pages.update(&changed);
+    // Before any page is made again, each one kept shows the new words at its foot.
+    let kept = world.pages.pages().len();
+    assert!(kept >= pages.len() - 1, "all but the last page of the text are kept: {kept}");
+    for number in 0..kept {
+        let runs = lettered(&world.pages.show(number).unwrap());
+        assert!(runs.iter().any(|run| run.3.starts_with("NEW FOOT")), "page {number}: {:?}", runs.last());
+    }
+}
+
+#[test]
 fn blocks_at_the_head_and_the_foot_of_every_page_are_no_part_of_the_text() {
     let mut world = with_stories(false);
     // The document's text is its one block: what stands at the head and the foot is not walked.
@@ -5728,6 +5752,16 @@ fn the_text_of_a_page_starts_under_a_tall_head_and_the_foot_says_the_page_s_numb
         let foot = runs.last().unwrap();
         assert!(foot.1 > pt(400 - 36).minus(line) && foot.1 < pt(400 - 36), "page {number}");
     }
+    // A page shows its head and its foot as soon as it is made, before the others are: they say
+    // then how many pages there are so far.
+    let mut early = Paginator::new(Arc::clone(world.registry.layouts()), Policy::default(), sheet(260, 400));
+    early.set_resources(Resources::new().with(book()));
+    early.update(world.doc());
+    assert!(!early.run(1), "more pages to make");
+    let made_so_far = early.pages().len();
+    assert!(made_so_far < count);
+    let runs = lettered(&early.show(0).unwrap());
+    assert!(runs.iter().any(|run| run.3.starts_with("Head of ")), "{:?}", runs.last());
     // In the document's own text the same words are words.
     world.caret(0, 0);
     world.type_text("{page} ");

@@ -19,8 +19,13 @@ Status: accepted, 2026-11-12. Source: the old editor handed a contract over as a
    the page, `{page}` and `{pages}` at the ends of pages as numbers Word counts. The same document
    gives the same bytes.
 4. Text is cut into runs where its direction turns, so that Word sets Arabic and Latin words each
-   in their own direction and with their own look: signs and spaces go with the letters around
-   them where those agree, digits go on with Arabic before them, the rest runs as its block does.
+   in their own direction and with their own look. The direction is read over the whole block, not
+   look by look: letters as they are; digits as the letters before them; signs, spaces and objects
+   as what stands on both their sides where the two agree, and as the block where they do not. A
+   field in its line counts as the first letter of what it says. The line at the head or the foot
+   of pages reads as its own words do and stands at the side of the sheet it was put at.
+6. A row has a cell for every column — a place no cell stands at is an empty one — and a table
+   left with no rows or no columns is not written: Word refuses a file that says otherwise.
 5. The server hands the application the file where it hands it the PDF (ADR 0029):
    `GET|POST /v1/docs/<doc>/docx`, with `?version=`, pictures sent along and `"clean": true` meaning
    what they mean there. Text that names no font family is said to be in the server's first.
@@ -30,7 +35,7 @@ Status: accepted, 2026-11-12. Source: the old editor handed a contract over as a
 | Decision | Enforcing artifact |
 | --- | --- |
 | 1, 2 | `the_document_is_read_as_prose_for_a_file_of_text` in `products/clm/tests/pages.rs` |
-| 3, 4 | `crates/docx/tests/file.rs` (11 tests: the zip read back, each part's words) |
+| 3, 4, 6 | `crates/docx/tests/file.rs` (11 tests: the zip read back, each part's words) |
 | 3, 4 | `cargo xtask docx-test`: the contract example's file read with Python's zip and XML readers, then opened and printed by LibreOffice |
 | 5 | `a_contract_is_made_into_a_word_file` in `products/clm/server/tests/print.rs`; two checks in `cargo xtask sync-test` |
 

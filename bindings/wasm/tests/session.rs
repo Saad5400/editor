@@ -1515,7 +1515,11 @@ fn the_head_of_the_pages_is_written_in_where_it_stands() {
         send(session, Request::default().click(0, 80, 200, false).press(DOC_START, false)).caret.1[1]
     };
     let before = first_line(&mut session);
-    send(&mut session, Request::default().click(1, 80, 42, false));
+    // A click on the head of the second page, after a word was picked on the first: the caret is
+    // on the page that was clicked.
+    send(&mut session, Request::default().pick(0, at(80), at(200), 0));
+    let there = send(&mut session, Request::default().click(1, 80, 42, false));
+    assert_eq!(there.caret.0, 1, "{:?}", there.caret);
     let split =
         send(&mut session, Request::default().run(editing::SPLIT_BLOCK, &[]).typed("second").layout(8));
     assert!(split.results.iter().all(Result::is_ok));

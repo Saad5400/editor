@@ -342,6 +342,16 @@ fn text_is_cut_where_its_direction_turns() {
         false,
     )));
     assert!(cut.iter().all(|(_, rtl)| *rtl), "{cut:?}");
+    // A field counts as the first letter of what it says: an Arabic name after Latin words runs
+    // from the right, colour and all, and an empty one runs as the words beside it.
+    let cut = runs(&only(mixed(vec![stretch("Name: ", &normal), stretch("\u{FFFC}", &field)], false)));
+    assert_eq!(cut, [("Name: ".to_owned(), false), ("\u{A0}علي\u{A0}".to_owned(), true)]);
+    let blank = object(Shown::Boxed { text: Arc::from(""), fill: Color(0xFFF1_C2FF) }, None);
+    let cut = runs(&only(mixed(
+        vec![stretch("السيد ", &normal), stretch("\u{FFFC}", &blank), stretch(" المحترم", &normal)],
+        false,
+    )));
+    assert!(cut.iter().all(|(_, rtl)| *rtl) && cut.len() == 3, "{cut:?}");
 }
 
 #[test]
