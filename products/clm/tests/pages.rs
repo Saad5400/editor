@@ -8296,6 +8296,20 @@ fn the_text_of_the_blocks_after_a_floating_picture_goes_round_it_too() {
     let again = starts(&mut world);
     assert!(again.iter().filter(|(_, y)| *y < foot).all(|(x, _)| *x == pt(10 + 80 + 8)), "{again:?}");
     world.editor.undo().unwrap();
+    // A block that reads from the right ends its lines before the picture, which stands at the
+    // left: no letter of the lines beside it is drawn over it.
+    world.caret(2, 0);
+    world.type_text(&format!("{ARABIC} {ARABIC} {ARABIC} "));
+    world.pick(1, 0, long.encode_utf16().count());
+    world.run(editing::DELETE_BACKWARD, &Args::new());
+    let arabic = starts(&mut world);
+    let beside: Vec<_> = arabic.iter().filter(|(_, y)| *y < foot).collect();
+    // (The space a line ends with hangs past its text, into the room left beside the picture.)
+    assert!(!beside.is_empty(), "{arabic:?}");
+    assert!(beside.iter().all(|(x, _)| *x >= pt(10 + 80)), "{arabic:?}");
+    assert!(arabic.iter().any(|(x, y)| *y >= foot.plus(pt(12)) && *x < pt(10 + 80)), "{arabic:?}");
+    world.editor.undo().unwrap();
+    world.editor.undo().unwrap();
     world.run(image::SET_IMAGE_WRAP, &nth());
     assert_eq!(starts(&mut world), over);
     world.doc().check().unwrap();
