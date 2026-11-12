@@ -1707,6 +1707,59 @@ fn line_keys_go_to_the_two_ends_of_the_caret_s_line() {
 }
 
 #[test]
+fn up_and_down_go_through_the_columns_of_a_page_as_the_text_reads() {
+    let mut world = World::new(sheet(400, 20 + 6 * 16));
+    world.write(&[LATIN, LATIN, LATIN, LATIN, LATIN]);
+    world.run(document::SET_PAGE, &Args::new().with(document::COLUMNS, int(2)));
+    world.caret(0, 0);
+    let mut view = View::new(world.editor, world.pages);
+    view.layout(usize::MAX);
+    let geometry = view.pages().geometry();
+    let lines: usize = view
+        .pages()
+        .pages()
+        .iter()
+        .map(|page| pieces(page, &geometry).iter().map(|piece| piece.text.rows.len()).sum::<usize>())
+        .sum();
+    assert!(view.pages().pages().len() > 1 && lines > 12);
+    // Down from the first line, a little way into it: every line once, down the first column, then
+    // down the second, then on the next page — never back up the text.
+    view.click(0, pt(40), pt(12), false);
+    let place = |view: &View| {
+        let (block, offset, _) = at(view);
+        (block, offset)
+    };
+    let mut seen = vec![(caret_box(&view), place(&view))];
+    while view.press(Motion::Down, false) {
+        seen.push((caret_box(&view), place(&view)));
+        assert!(seen.len() <= lines + 1, "more moves down than lines");
+    }
+    assert!(seen.len() == lines || seen.len() == lines + 1, "{} moves over {lines} lines", seen.len());
+    assert!(seen.windows(2).all(|pair| pair[0].1 < pair[1].1), "the caret only goes on in the text");
+    // Both columns of the first page were gone through, the second after the first, and the caret
+    // stood as far into each column's lines as it set out.
+    let column = Au(pt(380).minus(document::GAP).0 / 2);
+    let second = pt(10).plus(column).plus(document::GAP);
+    let on_first: Vec<&ed_display::Rect> =
+        seen.iter().filter(|((page, _), _)| *page == 0).map(|((_, rect), _)| rect).collect();
+    let turned = on_first.iter().position(|rect| rect.x >= second).unwrap();
+    assert!(turned > 1 && on_first[..turned].iter().all(|rect| rect.x < second));
+    assert!(on_first[turned..].iter().all(|rect| rect.x >= second));
+    let into = |rect: &ed_display::Rect, edge: Au| (rect.x.minus(edge).0 - pt(30).0).abs() < pt(8).0;
+    assert!(into(on_first[1], pt(10)) && into(on_first[turned], second), "{:?}", on_first[turned]);
+    assert!(on_first[turned].y < on_first[turned - 1].y, "the second column starts at the top again");
+    // And all the way up again over the same lines.
+    let mut back = vec![(caret_box(&view), place(&view))];
+    while view.press(Motion::Up, false) {
+        back.push((caret_box(&view), place(&view)));
+        assert!(back.len() <= lines + 2);
+    }
+    assert!(back.windows(2).all(|pair| pair[0].1 > pair[1].1), "and only back");
+    assert_eq!(place(&view), (0, 0));
+    assert!(back.len() >= lines);
+}
+
+#[test]
 fn up_and_down_go_line_by_line_and_keep_to_where_they_set_out() {
     let short = "ab";
     let mut view = looking_at(sheet(260, 20 + 7 * 16), &[LATIN, short, LATIN, ARABIC, LATIN]);
@@ -7722,6 +7775,91 @@ fn a_picture_that_is_kept_as_it_is_is_neither_moved_nor_made_larger() {
         Ok(Ran::NotApplicable),
         "nothing is picked"
     );
+}
+
+#[test]
+fn the_text_of_a_page_is_set_in_columns_side_by_side() {
+    use std::collections::BTreeSet;
+    // A sheet with 380 points across for text and room for a dozen lines.
+    let made = || {
+        let mut world = World::new(sheet(400, 220));
+        let paragraphs: Vec<String> = (0..12).map(|at| format!("{at} {LATIN}")).collect();
+        let texts: Vec<&str> = paragraphs.iter().map(String::as_str).collect();
+        world.write(&texts);
+        world
+    };
+    let mut plain = made();
+    let geometry = plain.pages.geometry();
+    let one = plain.settle().len();
+    let read = |world: &mut World| -> Vec<(usize, Au, Au, NodeId, usize)> {
+        let pages = world.settle();
+        let mut found = Vec::new();
+        for (number, page) in pages.iter().enumerate() {
+            for piece in pieces(page, &geometry) {
+                found.push((number, piece.x, piece.fragment.size.inline, piece.node, piece.text.rows.start));
+            }
+        }
+        found
+    };
+    let mut world = made();
+    let two = Args::new().with(document::COLUMNS, int(2));
+    world.run(document::SET_PAGE, &two);
+    let set = read(&mut world);
+    // Each column is half of what the room between them leaves, the second a column and that room on.
+    let column = Au(pt(380).minus(document::GAP).0 / 2);
+    let lefts: BTreeSet<Au> = set.iter().map(|piece| piece.1).collect();
+    assert_eq!(lefts, BTreeSet::from([pt(10), pt(10).plus(column).plus(document::GAP)]));
+    assert!(set.iter().all(|piece| piece.2 == column), "every piece is a column wide");
+    // The text reads on down the first column, then down the second, then on the next page:
+    // nothing is left out and nothing comes twice.
+    let order: Vec<(NodeId, usize)> = set.iter().map(|piece| (piece.3, piece.4)).collect();
+    let mut sorted = order.clone();
+    sorted.sort_by_key(|(node, row)| (text_blocks(world.doc()).iter().position(|block| block == node), *row));
+    assert_eq!(order, sorted);
+    assert_eq!(order.iter().map(|(node, _)| *node).collect::<BTreeSet<_>>().len(), 12);
+    let places: Vec<(usize, Au)> = set.iter().map(|piece| (piece.0, piece.1)).collect();
+    assert!(places.windows(2).all(|pair| pair[0] <= pair[1]), "a page's first column before its second");
+    // Narrower lines are more lines: about as many pages, never fewer than half.
+    let pages = world.settle().len();
+    assert!(pages >= one / 2 && pages <= one.saturating_add(1), "{pages} {one}");
+    // Every place in the text has its caret, and a click in the second column lands in its text.
+    world.check_carets();
+    let second = set.iter().find(|piece| piece.0 == 0 && piece.1 > pt(10)).unwrap();
+    let pages = world.settle();
+    let page_rects = pieces(&pages[0], &geometry);
+    let there = page_rects.iter().find(|piece| piece.x > pt(10)).unwrap();
+    let hit = ed_layout::hit(&pages[0], &geometry, there.x.plus(pt(20)), there.y.plus(pt(4))).unwrap();
+    assert_eq!(hit.node, second.3);
+    // The files are told how many columns there are, and that a block's lines have a column's room.
+    let prose = world.registry.prose(world.doc(), geometry);
+    assert_eq!(prose.columns, (2, document::GAP));
+    let Some(ed_api::inline::Piece::Text(passage)) = prose.body.first() else { panic!("text") };
+    assert_eq!(passage.room, column);
+    // Columns too narrow to read are not made: on this sheet four are two.
+    world.run(document::SET_PAGE, &Args::new().with(document::COLUMNS, int(4)));
+    let narrow = Geometry { width: pt(260), ..geometry };
+    world.pages.set_geometry(narrow);
+    let count = |world: &mut World| read(world).iter().map(|piece| piece.1).collect::<BTreeSet<Au>>().len();
+    assert_eq!(count(&mut world), 2);
+    world.pages.set_geometry(geometry);
+    assert_eq!(count(&mut world), 4);
+    // The room between them is what the document says; one column is a document that says nothing.
+    let wide =
+        Args::new().with(document::COLUMNS, int(2)).with(document::COLUMN_GAP, int(i64::from(pt(40).0)));
+    world.run(document::SET_PAGE, &wide);
+    let lefts: BTreeSet<Au> = read(&mut world).iter().map(|piece| piece.1).collect();
+    assert_eq!(lefts, BTreeSet::from([pt(10), pt(10).plus(pt(170)).plus(pt(40))]));
+    world.run(document::SET_PAGE, &Args::new().with(document::COLUMNS, int(1)));
+    assert_eq!(world.doc().root().attr(attr_key(&Name::new(document::COLUMNS))), None);
+    assert_eq!(count(&mut world), 1);
+    assert_eq!(world.settle().len(), one);
+    for wrong in [0, 5] {
+        let bad = Args::new().with(document::COLUMNS, int(wrong));
+        assert_eq!(
+            world.try_run(document::SET_PAGE, &bad),
+            Err(CommandError::BadArg(Arc::from(document::COLUMNS)))
+        );
+    }
 }
 
 #[test]

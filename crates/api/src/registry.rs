@@ -93,6 +93,7 @@ struct Build {
     layouts: BTreeMap<KindId, (Name, Name, Laid)>,
     labellers: Vec<Arc<ed_layout::LabelFn>>,
     sheets: Vec<Arc<ed_layout::SheetFn>>,
+    columns: Vec<Arc<ed_layout::ColumnsFn>>,
     furniture: Vec<Arc<ed_layout::FurnishFn>>,
     rooms: Vec<Arc<ed_layout::RoomFn>>,
     stands: Vec<Arc<ed_layout::StandFn>>,
@@ -424,6 +425,15 @@ impl Registrar<'_> {
         self.build.sheets.push(Arc::new(sheet));
     }
 
+    /// A say in how many columns the text of a document's pages is set in, and the room between
+    /// two of them. `None` leaves it to others; where nobody says, there is one column.
+    pub fn columns<F>(&mut self, columns: F)
+    where
+        F: Fn(&ed_model::Document) -> Option<(usize, ed_base::Au)> + Send + Sync + 'static,
+    {
+        self.build.columns.push(Arc::new(columns));
+    }
+
     /// What properties of text do to its look. Runs for every stretch of text with one set of properties.
     pub fn text_style<F>(&mut self, change: F)
     where
@@ -659,6 +669,9 @@ impl Registry {
         }
         for sheet in build.sheets.drain(..) {
             layouts.sheet(sheet);
+        }
+        for columns in build.columns.drain(..) {
+            layouts.column(columns);
         }
         for furnish in build.furniture.drain(..) {
             layouts.furnish(furnish);

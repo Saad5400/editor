@@ -187,6 +187,13 @@ fn references(out: &mut String, prose: &Prose, [head, foot, first_head, first_fo
     title_page
 }
 
+/// Text set in columns is set so in Word: as many, as far apart, each as wide as the others.
+fn columns(xml: &mut String, (count, gap): (usize, ed_base::Au)) {
+    if count > 1 {
+        let _ = write!(xml, r#"<w:cols w:num="{count}" w:space="{}" w:equalWidth="1"/>"#, twips(gap).max(0));
+    }
+}
+
 /// The document as a Word file.
 pub fn export(prose: &Prose, sources: &Sources<'_>) -> Vec<u8> {
     let mut book = Book::new(sources);
@@ -219,6 +226,7 @@ pub fn export(prose: &Prose, sources: &Sources<'_>) -> Vec<u8> {
         edge(prose.head.as_ref(), sheet.top),
         edge(prose.foot.as_ref(), sheet.bottom),
     );
+    columns(&mut body.xml, prose.columns);
     if title_page {
         body.xml.push_str("<w:titlePg/>");
     }

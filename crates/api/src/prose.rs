@@ -503,9 +503,16 @@ impl Registry {
         let (cuts, notes) = review(self, doc);
         let labels = self.layouts().labels(doc);
         let walk = Walk { registry: self, labels, rtl: sheet.rtl, cuts, only: None };
-        let room = sheet.body().inline;
+        // In columns, the room a block's lines have is a column's.
+        let columns = self.layouts().columns(doc);
+        let (count, gap) = (i32::try_from(columns.0).unwrap_or(1).max(1), columns.1);
+        let whole = sheet.body().inline;
+        let room =
+            Au(whole.minus(Au(gap.0.saturating_mul(count.saturating_sub(1)))).0.div_euclid(count)).max(Au(1));
         let mut body = Vec::new();
         walk.node(doc.root(), room, None, &mut body);
+        // What stands at the ends of pages has the whole width of the text.
+        let room = whole;
         let (mut head, mut foot): (Option<End>, Option<End>) = (None, None);
         for ended in self.said().ends.iter().flat_map(|ends| ends(doc, &sheet)) {
             let pieces = match ended.what {
@@ -527,6 +534,6 @@ impl Registry {
                 end.pieces.extend(pieces);
             }
         }
-        Prose { sheet, body, notes, head, foot }
+        Prose { sheet, body, notes, head, foot, columns }
     }
 }

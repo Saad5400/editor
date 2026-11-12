@@ -89,7 +89,7 @@ fn plain(text: &str) -> Passage {
 }
 
 fn prose(body: Vec<Piece>) -> Prose {
-    Prose { sheet: a4(false), body, notes: Vec::new(), head: None, foot: None }
+    Prose { sheet: a4(false), body, notes: Vec::new(), head: None, foot: None, columns: (1, Au::ZERO) }
 }
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n and the rest of a picture";
@@ -673,6 +673,16 @@ fn grid(rows: Vec<GridRow>) -> Grid {
         whole: false,
         line: None,
     }
+}
+
+#[test]
+fn text_set_in_columns_is_set_so_in_word() {
+    let two = Prose { columns: (2, Au::points(18)), ..prose(vec![Piece::text(plain("x"))]) };
+    let said = parts(&two)["word/document.xml"].clone();
+    assert!(said.contains(r#"<w:cols w:num="2" w:space="360" w:equalWidth="1"/>"#), "{said}");
+    let at = |part: &str| said.find(part).unwrap();
+    assert!(at("<w:pgMar") < at("<w:cols") && at("<w:cols") < at("</w:sectPr>"));
+    assert!(!parts(&prose(vec![Piece::text(plain("x"))]))["word/document.xml"].contains("<w:cols"));
 }
 
 #[test]

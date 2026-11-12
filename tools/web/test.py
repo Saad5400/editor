@@ -342,6 +342,35 @@ def put_checks(browser, url):
             wantedRtl: [Math.round((arabic.x - 150 * 64) / 64), Math.round((arabic.y + 40 * 64) / 64)], line: Math.round(second.y / 64) }};
     }}""")
     near = lambda got, want: got is not None and abs(got[0] - want[0]) <= 1 and abs(got[1] - want[1]) <= 1
+    # Text set in two columns: the blocks of a page stand in two places across, a click in the
+    # second column puts the caret in its text, and the keys go down one column and on to the next.
+    cols = browser.new_page(viewport={'width': 1100, 'height': 900})
+    cols.on('pageerror', lambda e: faults.append(str(e)))
+    cols.goto(url.replace('index.html', 'element.html'))
+    cols.wait_for_function("window.heard.includes('ready')")
+    two = cols.evaluate(f"""(async () => {{
+        const view = {view};
+        view.bring(Array.from({{ length: 90 }}, (_, at) => `<p>line ${{at}}</p>`).join(''));
+        const one = view.state.pages;
+        view.run('set-page', {{ 'page-columns': 2 }});
+        view.host.scrollTop = 0;
+        await {settle};
+        const blocks = view.ask('blocks').filter((block) => block.page === 0);
+        const lefts = [...new Set(blocks.map((block) => block.x))].sort((a, b) => a - b);
+        const far = blocks.find((block) => block.x === lefts[1]);
+        const pages = view.pages.getBoundingClientRect();
+        const spot = view.spot({{ page: 0, x: far.x + 64, y: far.y + 320 }});
+        return {{ one, pages: view.state.pages, lefts: lefts.length, first: blocks[0].text, far: far.text, at: [pages.left + spot.left, pages.top + spot.top],
+            last: blocks.filter((block) => block.x === lefts[0]).pop().text }};
+    }})()""")
+    cols.mouse.click(two['at'][0], two['at'][1])
+    cols.keyboard.type('X')
+    cols.keyboard.press('ArrowUp')
+    cols.keyboard.type('Y')
+    typed = cols.evaluate(f"{view}.ask('blocks').filter((block) => /[XY]/.test(block.text)).map((block) => block.text.replace(/[^XY]/g, '') + ' ' + block.text.replace(/[XY]/g, ''))")
+    check('text is set in columns side by side, a click lands in the column it is on, and a key up from the top of one goes to the foot of the one before',
+          two['lefts'] == 2 and two['pages'] < two['one'] and two['first'] == 'line 0' and len(typed) == 2 and typed[1] == 'X ' + two['far'] and typed[0] == 'Y ' + two['last'], (two, typed))
+    cols.close()
     # An editor that offers less: what it does not offer is neither run, nor made by typing, nor
     # pasted in as such — a table comes in as the blocks of its cells — and its bar greys it.
     less = browser.new_page(viewport={'width': 1100, 'height': 700})

@@ -28,6 +28,14 @@ pub const MARGIN_END: &str = "margin-end";
 pub const PAGE_DIRECTION: &str = "page-dir";
 /// Set any of the above; an argument of nothing takes a setting away.
 pub const SET_PAGE: &str = "set-page";
+/// On the document: how many columns the text of its pages is set in — two to four; one without
+/// it — and the room between two of them in 1/64 point, a quarter of an inch where it says none.
+/// `set-page` says both, under these names.
+pub const COLUMNS: &str = "page-columns";
+pub const COLUMN_GAP: &str = "page-column-gap";
+/// The most columns a page has, and the room between two where none is said.
+pub const MOST_COLUMNS: i64 = 4;
+pub const GAP: Au = Au::points(18);
 
 /// A line at the head of every page and one at its foot. In the text, `{page}` stands for the page's
 /// number and `{pages}` for how many there are.
@@ -355,6 +363,17 @@ fn fitted(first: Au, second: Au, whole: Au) -> (Au, Au) {
     (half, half)
 }
 
+/// How many columns a document says its text is set in and the room between two, whatever is
+/// stored; `None` where it says one column or nothing.
+pub fn columns(root: &Node) -> Option<(usize, Au)> {
+    let count = match root.attr(attr_key(&Name::new(COLUMNS))) {
+        Some(AttrValue::Int(count)) => usize::try_from((*count).clamp(1, MOST_COLUMNS)).ok()?,
+        _ => return None,
+    };
+    let gap = length(root, COLUMN_GAP, 0, MARGIN).unwrap_or(GAP);
+    (count > 1).then_some((count, gap))
+}
+
 /// The sheet a document asks for; what it does not say is as on the sheet it is given.
 fn sheet(root: &Node, otherwise: Geometry) -> Geometry {
     let side = |name: &str, otherwise: Au| length(root, name, SIDE.0, SIDE.1).unwrap_or(otherwise);
@@ -504,6 +523,10 @@ impl Plugin for Document {
         }
         r.attr(AttrSpec { name: Name::new(PAGE_DIRECTION), value: ValueType::Str, on: on() })?;
         r.sheet(|doc, otherwise| sheet(doc.root(), otherwise));
+        for name in [COLUMNS, COLUMN_GAP] {
+            r.attr(AttrSpec { name: Name::new(name), value: ValueType::Int, on: on() })?;
+        }
+        r.columns(|doc| columns(doc.root()));
         r.answer(&Name::new(ENDS), told)?;
         for name in [HEADER, FOOTER, HEADER_ALIGN, FOOTER_ALIGN] {
             r.attr(AttrSpec { name: Name::new(name), value: ValueType::Str, on: on() })?;
@@ -535,6 +558,19 @@ impl Plugin for Document {
                 let value = match args.get(name) {
                     None => continue,
                     Some(AttrValue::Null) => None,
+                    Some(AttrValue::Int(value)) if (least..=most).contains(value) => {
+                        Some(AttrValue::Int(*value))
+                    }
+                    Some(_) => return Err(CommandError::BadArg(Arc::from(name))),
+                };
+                changes.push((name, value));
+            }
+            for (name, least, most) in [(COLUMNS, 1, MOST_COLUMNS), (COLUMN_GAP, 0, MARGIN)] {
+                let value = match args.get(name) {
+                    None => continue,
+                    // One column is what a document that says nothing has.
+                    Some(AttrValue::Null) => None,
+                    Some(AttrValue::Int(1)) if name == COLUMNS => None,
                     Some(AttrValue::Int(value)) if (least..=most).contains(value) => {
                         Some(AttrValue::Int(*value))
                     }

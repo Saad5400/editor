@@ -79,6 +79,8 @@ pub struct Paginator {
     base: Geometry,
     /// The sheet the pages are made on.
     geometry: Geometry,
+    /// How many columns the text of a page is set in, and the room between two.
+    columns: (usize, Au),
     resources: Resources,
     cache: Cache,
     doc: Option<Document>,
@@ -107,6 +109,7 @@ impl Paginator {
             policy,
             base: geometry,
             geometry,
+            columns: (1, Au::ZERO),
             resources: Resources::default(),
             cache: Cache::default(),
             doc: None,
@@ -197,8 +200,14 @@ impl Paginator {
             }
             None => self.base,
         };
-        if geometry != self.geometry {
+        // Read on a small screen there is one column, as there is one of everything.
+        let columns = match &self.doc {
+            Some(doc) if !self.reading() => self.layouts.columns(doc),
+            _ => (1, Au::ZERO),
+        };
+        if geometry != self.geometry || columns != self.columns {
             self.geometry = geometry;
+            self.columns = columns;
             self.forget_pages();
         }
     }
@@ -523,8 +532,19 @@ impl Paginator {
 
     fn page(&mut self, doc: &Document, token_in: Option<Arc<Token>>) -> Page {
         let body = self.geometry.body();
+        // Each column is as wide as what the room between them leaves, shared; one that would be
+        // narrower than an inch is not made, and the page has as many as fit.
+        let (asked, gap) = self.columns;
+        let narrowest = i64::from(Au::points(72).0);
+        let fits = |count: usize| {
+            let count = i64::try_from(count).unwrap_or(1).max(1);
+            let rooms = i64::from(gap.0).saturating_mul(count.saturating_sub(1));
+            i64::from(body.inline.0).saturating_sub(rooms).div_euclid(count)
+        };
+        let count = (1..=asked).rev().find(|count| *count == 1 || fits(*count) >= narrowest).unwrap_or(1);
+        let wide = Au(i32::try_from(fits(count)).unwrap_or(body.inline.0));
         let space = Space {
-            inline: body.inline,
+            inline: if count == 1 { body.inline } else { wide },
             page: Some(Paged { full: body.block, left: body.block, at_start: true }),
         };
         let first = match &token_in {
@@ -543,17 +563,56 @@ impl Paginator {
         };
         let root = doc.root();
         // The root lays its children one under another unless a plugin says otherwise.
-        let outcome = match cx.layouts.get(root.kind()) {
-            Some(_) => cx.node(root, &space, token_in.as_deref(), Some(0)),
-            None => {
-                crate::flow::run(&mut cx, root, crate::Flow::default(), &space, token_in.as_deref(), Some(0))
-            }
+        let lay = |cx: &mut Cx<'_>, from: Option<&Token>| match cx.layouts.get(root.kind()) {
+            Some(_) => cx.node(root, &space, from, Some(0)),
+            None => crate::flow::run(cx, root, crate::Flow::default(), &space, from, Some(0)),
         };
+        // One column after another, each going on where the one before stopped, side by side from
+        // the side the text starts at.
+        let mut set: Vec<Arc<Fragment>> = Vec::new();
+        let mut token_out = token_in.clone();
+        for column in 0..count {
+            let from = if column == 0 { token_in.clone() } else { token_out.clone() };
+            match lay(&mut cx, from.as_deref()) {
+                Outcome::Placed { fragment, rest } => {
+                    set.push(fragment);
+                    token_out = rest.map(|rest| rest.token);
+                }
+                Outcome::BreakBefore => {
+                    token_out = if column == 0 { None } else { token_out };
+                    break;
+                }
+            }
+            if token_out.is_none() {
+                break;
+            }
+        }
         let examined = cx.examined;
         self.stats.pages = self.stats.pages.saturating_add(1);
-        let (body, token_out) = match outcome {
-            Outcome::Placed { fragment, rest } => (fragment, rest.map(|rest| rest.token)),
-            Outcome::BreakBefore => (empty(root.id(), body), None),
+        let body = match (count, set.len()) {
+            (_, 0) => empty(root.id(), body),
+            (1, _) => set.swap_remove(0),
+            _ => {
+                let tallest = set.iter().map(|column| column.size.block).max().unwrap_or(Au::ZERO);
+                let step = wide.plus(gap);
+                let children = set
+                    .into_iter()
+                    .enumerate()
+                    .map(|(at, fragment)| crate::Placed {
+                        inline: Au(step.0.saturating_mul(i32::try_from(at).unwrap_or(0))),
+                        block: Au::ZERO,
+                        fragment,
+                    })
+                    .collect();
+                Arc::new(Fragment {
+                    node: root.id(),
+                    size: Size { inline: body.inline, block: tallest },
+                    children,
+                    payload: None,
+                    continues: token_in.is_some(),
+                    more: token_out.is_some(),
+                })
+            }
         };
         let examined = if token_out.is_none() { u64::MAX } else { examined };
         Page { body, stood: Vec::new(), token_in, token_out, first: first.unwrap_or(0), examined }

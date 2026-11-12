@@ -238,12 +238,83 @@ fn rank(line: &Rect, x: Au, order: i64) -> (bool, i64, i64) {
     (beside > 0, order, beside)
 }
 
+/// The columns the text of a page is set in, each with its box, in reading order: none where the
+/// page has one column. A page of columns is its root's parts side by side.
+fn columns(page: &Page, geometry: &Geometry) -> Vec<Rect> {
+    let body = &page.body;
+    let set = body.payload.is_none()
+        && body.children.len() > 1
+        && body.children.iter().all(|child| child.fragment.node == body.node && child.block == Au::ZERO);
+    if !set {
+        return Vec::new();
+    }
+    let left = if geometry.rtl { geometry.end } else { geometry.start };
+    body.children
+        .iter()
+        .map(|child| {
+            let size = child.fragment.size;
+            let across = if geometry.rtl {
+                body.size.inline.minus(child.inline).minus(size.inline)
+            } else {
+                child.inline
+            };
+            // A column reaches down the whole page for whoever asks which one a place is in.
+            Rect { x: left.plus(across), y: geometry.top, width: size.inline, height: body.size.block }
+        })
+        .collect()
+}
+
+/// The column a place across the sheet is in, or the nearest: its number.
+fn column_at(columns: &[Rect], x: Au) -> Option<usize> {
+    (0..columns.len())
+        .min_by_key(|at| columns.get(*at).map_or(i64::MAX, |column| outside(x, column.x, column.width)))
+}
+
+/// The lines of one column, and `x` moved from the column it is in to that one.
+fn in_column<'a, 'b>(
+    all: &'a [Band<'b>],
+    columns: &[Rect],
+    to: usize,
+    x: Au,
+) -> Option<(Vec<&'a Band<'b>>, Au)> {
+    let target = columns.get(to)?;
+    let from = columns.get(column_at(columns, x)?)?;
+    let inside = |band: &&Band<'_>| {
+        let middle = band.0.x.plus(Au(band.0.width.0.div_euclid(2)));
+        outside(middle, target.x, target.width) == 0
+    };
+    Some((all.iter().filter(inside).collect(), x.minus(from.x).plus(target.x)))
+}
+
 /// The place one line down or up from a caret's box, as near to `x` as that line allows. `None` if the
 /// page has no line of text on that side.
 pub fn line_step(page: &Page, geometry: &Geometry, from: Rect, x: Au, down: bool) -> Option<Hit> {
     // Within the part of the page the caret is in: the flow, or the head or the foot.
     let middle = from.y.plus(Au(from.height.0.div_euclid(2)));
     let all = bands(around(page, geometry, from.x, middle));
+    // On a page of columns the next line is the next of the caret's own column; past its last the
+    // first of the column after it, and before its first the last of the column before.
+    let set = columns(page, geometry);
+    let in_flow = set.first().is_some_and(|first| outside(middle, first.y, first.height) == 0);
+    if let (true, Some(here)) = (in_flow, column_at(&set, from.x)) {
+        let (top, bottom) = (i64::from(from.y.0), i64::from(from.y.plus(from.height).0));
+        let side = |line: &Rect| {
+            let (y, end) = (i64::from(line.y.0), i64::from(line.y.plus(line.height).0));
+            if down { (y >= bottom).then_some(y) } else { (end <= top).then_some(end.saturating_neg()) }
+        };
+        let (own, _) = in_column(&all, &set, here, x)?;
+        let near = own.iter().filter_map(|band| Some((rank(&band.0, x, side(&band.0)?), *band)));
+        if let Some((_, band)) = near.min_by_key(|(rank, _)| *rank) {
+            return on_band(band, x);
+        }
+        let next = if down { here.checked_add(1) } else { here.checked_sub(1) }?;
+        let (other, moved) = in_column(&all, &set, next, x)?;
+        let order = |line: &Rect| {
+            let y = i64::from(line.y.0);
+            if down { y } else { y.saturating_neg() }
+        };
+        return on_band(other.into_iter().min_by_key(|band| rank(&band.0, moved, order(&band.0)))?, moved);
+    }
     let (top, bottom) = (i64::from(from.y.0), i64::from(from.y.plus(from.height).0));
     let side = |line: &Rect| {
         let (y, end) = (i64::from(line.y.0), i64::from(line.y.plus(line.height).0));
@@ -256,6 +327,24 @@ pub fn line_step(page: &Page, geometry: &Geometry, from: Rect, x: Au, down: bool
 /// The place on the first or the last line of a page, as near to `x` as that line allows.
 pub fn line_edge(page: &Page, geometry: &Geometry, x: Au, first: bool) -> Option<Hit> {
     let all = bands(flow(page, geometry));
+    // On a page of columns the first line is the first column's and the last the last column's
+    // that has any.
+    let set = columns(page, geometry);
+    if !set.is_empty() {
+        let order = |line: &Rect| {
+            let y = i64::from(line.y.0);
+            if first { y } else { y.saturating_neg() }
+        };
+        let numbers: Vec<usize> =
+            if first { (0..set.len()).collect() } else { (0..set.len()).rev().collect() };
+        for to in numbers {
+            let (lines, moved) = in_column(&all, &set, to, x)?;
+            if let Some(band) = lines.into_iter().min_by_key(|band| rank(&band.0, moved, order(&band.0))) {
+                return on_band(band, moved);
+            }
+        }
+        return None;
+    }
     let order = |line: &Rect| {
         let y = i64::from(line.y.0);
         if first { y } else { y.saturating_neg() }

@@ -621,6 +621,15 @@ export async function read(file, { without = [] } = {}) {
     if (section) {
         sheet['page-dir'] = fromRight ? 'rtl' : 'ltr';
     }
+    // Text set in columns: how many, two to four, and the room between two.
+    const columns = Number(value(child(section, 'cols'), 'num'));
+    if (columns >= 2 && columns <= 4) {
+        sheet['page-columns'] = columns;
+        const between = length(child(section, 'cols'), 'space', 0, 2000);
+        if (between !== null) {
+            sheet['page-column-gap'] = between;
+        }
+    }
     const end = async (name) => {
         const all = children(section, name);
         const every = all.find((one) => (value(one, 'type') ?? 'default') === 'default') ?? all[0];

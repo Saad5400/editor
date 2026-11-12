@@ -213,6 +213,13 @@ there: a field stands in the line, or with `float` floats with its corner where 
 shift key turns the one into the other — and is given a name of its own where `args` has no
 `id`. `view.putAt(page, x, y, { name, args, float })` does the same by hand.
 
+## Columns
+
+`view.run('set-page', { 'page-columns': 2 })` sets the text of every page in two columns (up to
+four), `'page-column-gap'` says the room between them in 1/64 point; `'page-columns': 1` is one
+column again. The text reads down the first column, then the second, then the next page; the
+caret follows it.
+
 ## An editor that offers less
 
 ```js

@@ -22,6 +22,9 @@ pub struct Prose {
     /// page's number and `{pages}` for how many there are.
     pub head: Option<End>,
     pub foot: Option<End>,
+    /// How many columns the text of its pages is set in and the room between two: one where it
+    /// says nothing.
+    pub columns: (usize, Au),
 }
 
 /// What stands at one end of every page.

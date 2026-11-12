@@ -159,6 +159,8 @@ pub type LabelFn = dyn Fn(&[Arc<Node>]) -> Vec<Option<Arc<str>>> + Send + Sync;
 
 /// Says what sheet a document asks for, given the sheet it would be laid out on otherwise.
 pub type SheetFn = dyn Fn(&Document, crate::Geometry) -> crate::Geometry + Send + Sync;
+/// How many columns the text of a document's pages is set in, and the room between two of them.
+pub type ColumnsFn = dyn Fn(&Document) -> Option<(usize, Au)> + Send + Sync;
 
 /// Says how much room what stands on every page needs at the top of the sheet and at its bottom: the
 /// text of a page starts no higher and ends no lower.
@@ -237,6 +239,7 @@ pub struct Layouts {
     by_kind: BTreeMap<KindId, Model>,
     labellers: Vec<Arc<LabelFn>>,
     sheets: Vec<Arc<SheetFn>>,
+    columns: Vec<Arc<ColumnsFn>>,
     furniture: Vec<Arc<FurnishFn>>,
     stands: Vec<Arc<StandFn>>,
     rooms: Vec<Arc<RoomFn>>,
@@ -250,6 +253,7 @@ impl fmt::Debug for Layouts {
             .field("by_kind", &self.by_kind)
             .field("labellers", &self.labellers.len())
             .field("sheets", &self.sheets.len())
+            .field("columns", &self.columns.len())
             .field("furniture", &self.furniture.len())
             .field("stands", &self.stands.len())
             .field("rooms", &self.rooms.len())
@@ -333,6 +337,18 @@ impl Layouts {
     /// Add a say in the sheet a document is laid out on. Each is handed what the one before it gave.
     pub fn sheet(&mut self, sheet: Arc<SheetFn>) {
         self.sheets.push(sheet);
+    }
+
+    /// Add a say in how many columns a document's text is set in. The first that says so is heard.
+    pub fn column(&mut self, columns: Arc<ColumnsFn>) {
+        self.columns.push(columns);
+    }
+
+    /// How many columns the text of a document's pages is set in and the room between two: one
+    /// column where nobody says, never fewer than one nor more than eight.
+    pub fn columns(&self, doc: &Document) -> (usize, Au) {
+        let said = self.columns.iter().find_map(|columns| columns(doc));
+        said.map_or((1, Au::ZERO), |(count, gap)| (count.clamp(1, 8), gap.max(Au::ZERO)))
     }
 
     /// The sheet a document is laid out on, `otherwise` being the one for a document that says nothing.
