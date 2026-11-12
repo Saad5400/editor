@@ -6,7 +6,8 @@ import base64, functools, glob, http.server, os, re, subprocess, sys, tempfile, 
 from playwright.sync_api import sync_playwright
 
 ROOT = __file__.rsplit('/tools/', 1)[0]
-SHOTS = sys.argv[1] if len(sys.argv) > 1 else None
+# A folder for pictures of the pages, where one is named; a browser's name is no folder.
+SHOTS = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] not in ('chromium', 'webkit', 'firefox') else None
 
 
 class Quiet(http.server.SimpleHTTPRequestHandler):
@@ -904,6 +905,59 @@ def picture_checks(browser, url):
     read = page.evaluate(f"[{images}.length, document.querySelectorAll('.ed-at-picture').length]")
     check('read only, a picture has no bar', read == [1, 0], read)
     check('the bar at a picture raises no fault', not faults, faults)
+    page.close()
+
+
+def ruler_checks(browser, url):
+    """The ruler over the pages: the sheet's margins and a block's indents, each drawn to change it."""
+    faults = []
+    view = "document.querySelector('ed-editor').view"
+    page = browser.new_page(viewport={'width': 1200, 'height': 700})
+    page.on('console', lambda m: faults.append(m.text) if m.type == 'error' else None)
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'element.html?ruler'))
+    page.wait_for_function("window.heard.includes('ready')")
+    settle = "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))"
+    page.evaluate(f"{view}.focus()")
+    page.keyboard.type('a paragraph to set in from the ruler')
+    page.evaluate(settle)
+    said = f"(() => {{ const view = {view}; const a = view.look().attrs; const s = view.sheetNow(); return [a['indent-start'] ?? 0, a['first-line'] ?? 0, a['indent-end'] ?? 0, s.start, s.end, s.rtl]; }})()"
+    def middle(at):
+        return page.evaluate(f"(() => {{ const r = document.querySelector(\".ed-ruler [data-at='{at}']\").getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }})()")
+    def draw(at, by):
+        spot = middle(at)
+        page.mouse.move(spot[0], spot[1])
+        page.mouse.down()
+        page.mouse.move(spot[0] + by / 2, spot[1], steps=2)
+        page.mouse.move(spot[0] + by, spot[1], steps=2)
+        page.mouse.up()
+        page.evaluate(settle)
+        return page.evaluate(said)
+    start = page.evaluate(said)
+    # The sheet starts at the right in this page: further in is further left there.
+    inward = -1 if start[5] else 1
+    k = page.evaluate(f"{view}.scale / 64")
+    strip = page.evaluate(f"(() => {{ const s = document.querySelector('.ed-ruler-strip').getBoundingClientRect(); const p = {view}.pages.getBoundingClientRect(); return [Math.abs(s.left - p.left) < 1, Math.abs(s.width - p.width) < 1, document.querySelectorAll('.ed-ruler [data-at]').length]; }})()")
+    indented = draw('indent-start', inward * 48)
+    first = draw('first-line', inward * 24)
+    ended = draw('indent-end', -inward * 36)
+    close = lambda value, pixels: abs(value - round(pixels / k / 64) * 64) <= 64
+    check('the ruler stands over the page, and its markers set where a block\'s lines start, where its first line does, and where they end',
+          strip == [True, True, 5] and start[:3] == [0, 0, 0] and close(indented[0], 48) and indented[1:3] == [0, 0]
+          and close(first[1], 24) and first[0] == indented[0] and close(ended[2], 36), (strip, start, indented, first, ended, k))
+    # The margins are the document's: an edge drawn inward makes one wider, and one step takes it back.
+    wider = draw('margin-start', inward * 30)
+    page.evaluate(f"{view}.undo()")
+    page.evaluate(settle)
+    back = page.evaluate(said)
+    check('a margin\'s edge is drawn to make the margin wider, and one step takes that back',
+          close(wider[3] - start[3], 30) and wider[4] == start[4] and back[3] == start[3], (start, wider, back))
+    # A reader sees the ruler and draws nothing.
+    page.evaluate(f"{view}.setEditable(false)")
+    page.evaluate(settle)
+    shown = page.evaluate("[...document.querySelectorAll('.ed-ruler [data-at]')].filter((handle) => getComputedStyle(handle).display !== 'none').length")
+    check('a reader sees the ruler and has nothing to draw on it', shown == 0, shown)
+    check('the ruler raises no fault', not faults, faults)
     page.close()
 
 
@@ -2521,6 +2575,7 @@ def main():
             put_checks(browser, url)
             find_checks(browser, url)
             picture_checks(browser, url)
+            ruler_checks(browser, url)
             # Fingers that hold and draw are driven through Chromium's own tools: tried there only.
             browser.close()
             print(f"web-test: {checks} checks passed in {'Firefox' if asked == 'firefox' else 'WebKit'} {browser.version}")
@@ -2738,6 +2793,7 @@ def main():
         put_checks(browser, url)
         find_checks(browser, url)
         picture_checks(browser, url)
+        ruler_checks(browser, url)
         browser.close()
     print(f'web-test: {checks} checks passed in a browser')
 

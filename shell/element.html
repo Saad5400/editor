@@ -38,6 +38,9 @@
             if (query.has('menus')) {
                 editor.setAttribute('menus', '');
             }
+            if (query.has('ruler')) {
+                editor.setAttribute('ruler', query.get('ruler'));
+            }
             if (query.has('toolbar')) {
                 editor.setAttribute('toolbar', query.get('toolbar'));
             }

@@ -50,7 +50,8 @@ them, a count of words, line spacing, a page break and a paragraph's indent in t
 bar at a picture with cutting. Not built:
 
 - Spelling: the pages are canvases, so the browser underlines nothing; no words are checked.
-- A ruler over the pages for margins, indents and tab stops (the commands are there).
+- Tab stops set on the ruler (`shell/ruler.js` shows the margins and a block's indents and
+  lets each be drawn; the command for tab stops is there).
 - A table of contents that follows the titles by itself (`view.contents()` and the bar's
   `contents` put one in and bring it up to date when asked; a box of signs no key types is in
   the bar too: `symbols`).

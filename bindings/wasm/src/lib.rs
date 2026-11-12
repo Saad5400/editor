@@ -843,6 +843,21 @@ impl Session {
         out.0
     }
 
+    /// The sheet the pages are made on now — the document's own where it says one —: its width
+    /// and height, the margins at its top and bottom, at the edge lines start at and at the
+    /// other, in 1/64 point, and a word that says whether lines start at the right.
+    pub fn sheet(&self) -> Vec<u8> {
+        let geometry = self.view.pages().geometry();
+        let mut out = Out::default();
+        for length in
+            [geometry.width, geometry.height, geometry.top, geometry.bottom, geometry.start, geometry.end]
+        {
+            out.au(length);
+        }
+        out.word(u32::from(geometry.rtl));
+        out.0
+    }
+
     /// Where the text at a place of a page leads, if it leads anywhere: the address, or nothing.
     /// For a pointer that says so before the text is clicked.
     pub fn link_at(&mut self, page: u32, x: i32, y: i32) -> String {
@@ -1385,6 +1400,10 @@ macro_rules! export {
 
             pub fn link_at(&mut self, page: u32, x: i32, y: i32) -> String {
                 self.0.link_at(page, x, y)
+            }
+
+            pub fn sheet(&self) -> Vec<u8> {
+                self.0.sheet()
             }
 
             pub fn picked_text(&self) -> String {

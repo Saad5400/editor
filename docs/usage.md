@@ -249,6 +249,14 @@ view.copyLooks();  view.dropLooks();                  // the brush
 view.count();      // { words, characters, spaced, pages, picked: { words, … } | null }
 ```
 
+## A ruler
+
+`ruler(view, host)` from `ruler.js` — the element's attribute `ruler` (`ruler="in"` for inches)
+— puts a strip over the pages that shows the sheet's width, its side margins and where the
+caret's block starts and ends its lines. The margins' edges and the three markers are drawn to
+change them: `set-page` with `margin-start` or `margin-end`, `set-indent` with `indent-start`,
+`first-line` or `indent-end`. `view.sheetNow()` tells the sheet in use.
+
 ## Things to tick
 
 The bar's `checks` — or `[]` and a space typed where a block starts — makes a list whose items

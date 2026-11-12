@@ -26,6 +26,10 @@
 // (what `menus()` in `menus.js` takes: which parts, their entries, their words).
 // `element.menus` is what `menus()` answered.
 //
+// The attribute `ruler` puts a ruler over the pages (`ruler="in"` counts in inches): the
+// sheet's margins and the caret's block's indents, each drawn to change it; `element.ruler` is
+// what `ruler()` in `ruler.js` answered.
+//
 // Looking for words and replacing them (the command key with F, with H) is there unless the
 // attribute `find` says `off`; `findOptions` is what `finder()` in `find.js` takes, and
 // `element.finder` what it answered.
@@ -38,6 +42,7 @@
 // cannot be reached).
 
 import { mount } from './mount.js';
+import { ruler } from './ruler.js';
 import { finder } from './find.js';
 import { menus } from './menus.js';
 import { toolbar } from './toolbar.js';
@@ -81,6 +86,8 @@ class EdEditor extends HTMLElement {
         this.menus = null;
         this.finder?.destroy();
         this.finder = null;
+        this.ruler?.destroy();
+        this.ruler = null;
         this.view?.destroy();
         this.view = null;
         this.bar = null;
@@ -145,6 +152,10 @@ class EdEditor extends HTMLElement {
                     lang: said('lang'),
                     fonts: [...new Set(JSON.parse(said('fonts') ?? '[]').map((font) => font.family))],
                 });
+            }
+            // A ruler over the pages where the page asks for one: the attribute `ruler`.
+            if (this.hasAttribute('ruler')) {
+                this.ruler = ruler(view, top, { lang: said('lang'), unit: said('ruler') === 'in' ? 'in' : 'cm' });
             }
             if (this.askLink) {
                 view.askLink = this.askLink;

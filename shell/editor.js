@@ -2179,6 +2179,17 @@ export class EditorView {
     }
 
     /**
+     * The sheet the pages are made on now — the document's own where it says one —, in 1/64
+     * point: `{ width, height, top, bottom, start, end, rtl }`, `start` the margin at the edge
+     * lines start at, which is the right one where `rtl` says so.
+     */
+    sheetNow() {
+        const told = this.engine.sheet();
+        const [width, height, top, bottom, start, end, rtl] = new Int32Array(told.buffer, told.byteOffset, 7);
+        return { width, height, top, bottom, start, end, rtl: rtl !== 0 };
+    }
+
+    /**
      * Where a caret would stand at a place of a page, without putting it there: `{ inside, page,
      * x, y, height }` — `inside` says the place lies in the picked text. Null where no text is.
      */
