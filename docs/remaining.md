@@ -32,7 +32,9 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 - Heads and feet: other words on even pages; sections with their own sheets (the first page
   has a head and a foot of its own where the document gives it one, or none: `first`,
   `skip-first`).
-- Footnotes; columns.
+- Footnotes; columns; small capitals; lines of other kinds along a block's edges (ADR 0051 gives
+  a block a colour behind it and plain lines along its edges, and text small above or below its
+  line).
 - The line under text being composed, where that text runs over more than one line.
 
 ## Contracts
