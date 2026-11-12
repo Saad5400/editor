@@ -1,6 +1,6 @@
 """Two browser pages writing one document through the server, and a document of the old editor moved under
 the server and opened. Usage: sync.py path/to/ed-clm-server path/to/ed-clm-migrate"""
-import functools, glob, http.server, os, subprocess, sys, tempfile, threading
+import base64, functools, glob, hashlib, hmac, http.server, os, subprocess, sys, tempfile, threading, time, urllib.parse
 from playwright.sync_api import sync_playwright
 
 ROOT = __file__.rsplit('/tools/', 1)[0]
@@ -51,6 +51,16 @@ def whole(page):
     }""")
 
 
+SECRET = b'the secret the application and the server share, for this test only'
+
+
+def pass_for(doc, who, seat, secret=SECRET, good_for=600):
+    """A pass as the application writes one: five lines, in base64 for URLs, a dot, their HMAC-SHA256."""
+    words = f'v1\n{doc}\n{who}\n{seat}\n{int(time.time()) + good_for}'.encode()
+    signed = hmac.new(secret, words, hashlib.sha256).hexdigest()
+    return base64.urlsafe_b64encode(words).decode().rstrip('=') + '.' + signed
+
+
 def main():
     files = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Quiet, directory=ROOT))
     threading.Thread(target=files.serve_forever, daemon=True).start()
@@ -66,24 +76,50 @@ def main():
     again = subprocess.run([MIGRATE, old_file, os.path.join(store, 'docs')], capture_output=True, text=True)
     check('a document that is stored is not replaced', 'contract-7 is stored already' in again.stdout and '0 documents moved' in again.stdout, again.stdout)
     store = os.path.join(store, 'docs')
-    server = subprocess.Popen([SERVER, '127.0.0.1:0', store], stdout=subprocess.PIPE, text=True)
+    secret_file = os.path.join(os.path.dirname(store), 'secret')
+    with open(secret_file, 'wb') as out:
+        out.write(SECRET + b'\n')
+    short_file = os.path.join(os.path.dirname(store), 'short')
+    with open(short_file, 'wb') as out:
+        out.write(b'too short a secret\n')
+    short = subprocess.run([SERVER, '127.0.0.1:0', store, short_file], capture_output=True, text=True)
+    nothing = subprocess.run([SERVER, '127.0.0.1:0', store], capture_output=True, text=True)
+    check('the server does not start without a secret long enough', short.returncode != 0 and nothing.returncode != 0 and 'secret' in nothing.stderr, (short.stderr, nothing.stderr))
+    server = subprocess.Popen([SERVER, '127.0.0.1:0', store, secret_file], stdout=subprocess.PIPE, text=True)
     try:
         address = server.stdout.readline().strip().removeprefix('listening on ')
-        url = f'http://127.0.0.1:{files.server_address[1]}/shell/index.html?server=ws://{address}&doc=shared'
+        base = f'http://127.0.0.1:{files.server_address[1]}/shell/index.html?server=ws://{address}'
+
+        def address_of(doc, who, seat, **more):
+            return f'{base}&doc={doc}&pass={urllib.parse.quote(pass_for(doc, who, seat, **more))}'
+
+        url = address_of('shared', 'ann', 'owner')
         with sync_playwright() as p:
             found = sorted(glob.glob(os.path.expanduser('~/.cache/ms-playwright/chromium-*/chrome-linux*/chrome')))
             browser = p.chromium.launch(executable_path=os.environ.get('ED_CHROME') or (found[-1] if found else None))
             errors = []
 
-            def open_page():
+            def open_page(address=None):
                 page = browser.new_page(viewport={'width': 1000, 'height': 800})
                 page.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
                 page.on('pageerror', lambda e: errors.append(str(e)))
-                page.goto(url)
+                page.goto(address or url)
                 page.wait_for_function('window.editor !== undefined')
                 return page
 
-            ann, ben = open_page(), open_page()
+            def turned_away(address):
+                """Why the server did not let a page in."""
+                page = browser.new_page(viewport={'width': 1000, 'height': 800})
+                said = []
+                page.on('pageerror', lambda e: said.append(str(e)))
+                page.goto(address)
+                page.wait_for_timeout(700)
+                opened = page.evaluate('window.editor !== undefined')
+                page.close()
+                return (opened, ' '.join(said))
+
+            ann, ben = open_page(), open_page(address_of('shared', 'ben', 'editor'))
+            check('each is told the seat their pass gives', (ann.evaluate('window.seat'), ben.evaluate('window.seat')) == ('owner', 'editor'))
             ann.keyboard.type('Ann writes this. ')
             ben.wait_for_function("window.editor.engine && window.editor.state.pages > 0")
             ben.wait_for_timeout(300)
@@ -109,13 +145,27 @@ def main():
             after = whole(ben)
             check('undo takes back only what its user wrote', 'together' in after and 'TOGETHER' not in after, (before, after))
             # A page that is opened later is handed the document as it stands, also after a reload.
-            late = open_page()
+            late = open_page(address_of('shared', 'rima', 'reader'))
             check('a page that comes later sees the document', whole(late) == whole(ben), whole(late))
+            # Who comes in as a reader reads: what they type is taken back, and reaches nobody.
+            before = whole(ben)
+            late.keyboard.type('a reader writes')
+            late.wait_for_timeout(400)
+            check('a reader cannot write', whole(ben) == before and whole(late) == before, (whole(late), whole(ben)))
+            # Nobody comes in without a pass the application signed for this document, still good.
+            turned = [
+                turned_away(f'{base}&doc=shared'),
+                turned_away(address_of('shared', 'eve', 'owner', secret=b'a secret that eve made up, long enough to try')),
+                turned_away(address_of('shared', 'eve', 'owner').replace('doc=shared', 'doc=contract-7')),
+                turned_away(address_of('shared', 'eve', 'owner', good_for=-5)),
+            ]
+            reasons = ['cannot be read', 'nobody signed', 'another document', 'no longer good']
+            check('who has no good pass is turned away', all(not opened and reason in said for (opened, said), reason in zip(turned, reasons)), turned)
             ann.reload()
             ann.wait_for_function('window.editor !== undefined')
             check('a page loaded again sees the document', whole(ann) == whole(ben), whole(ann))
             # The document moved from the old editor is served like any other, and can be written in.
-            old_url = url.replace('doc=shared', 'doc=contract-7')
+            old_url = address_of('contract-7', 'ann', 'owner')
             old_page = browser.new_page(viewport={'width': 1000, 'height': 800})
             old_page.on('pageerror', lambda e: errors.append(str(e)))
             old_page.goto(old_url)
@@ -137,7 +187,7 @@ def main():
     finally:
         server.terminate()
     # The server started again on the same directory still has the document.
-    again = subprocess.Popen([SERVER, '127.0.0.1:0', store], stdout=subprocess.PIPE, text=True)
+    again = subprocess.Popen([SERVER, '127.0.0.1:0', store, secret_file], stdout=subprocess.PIPE, text=True)
     try:
         check('the server starts again on what it stored', again.stdout.readline().startswith('listening on'))
         check('the document is kept in a directory of its own', os.path.isdir(os.path.join(store, 'shared')))

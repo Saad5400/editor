@@ -2,11 +2,13 @@
 //! transaction is put in order, stored, and handed on to everyone in the room.
 //!
 //! Messages are 32-bit little-endian words; a run of bytes is its length, the bytes, zeros to a whole
-//! word. From a client: `1, document name, actor (two words, low first; 0 for a new one)` to come in,
-//! then `2, transaction` for each change. To a client: `1, actor, first counter, sequence number (two
-//! words each), snapshot` on coming in; `2, count, commit...` for what everyone must apply; `3, reason`
-//! when something asked for is refused.
+//! word. From a client: `1, document name, actor (two words, low first; 0 for a new one), pass` to come
+//! in — the pass may be left out where the server has no door — then `2, transaction` for each change.
+//! To a client: `1, actor, first counter, sequence number (two words each), snapshot, seat` on coming
+//! in; `2, count, commit...` for what everyone must apply; `3, reason` when something asked for is
+//! refused.
 
+pub mod pass;
 mod serve;
 
 use std::collections::BTreeMap;
@@ -16,7 +18,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use ed_api::{CommitRepair, Plugin, Registry};
 use ed_base::ActorId;
-use ed_model::{AllowAll, Document, Txn};
+use ed_model::{AllowAll, Document, Op, Policy, Txn};
 use ed_sync::{FileStore, Sequencer};
 
 pub use serve::serve;
@@ -83,6 +85,36 @@ fn refused(reason: &str) -> Vec<u8> {
     out.0
 }
 
+/// The door of every room: who is let in, and what each seat lets its holder do. A hub without a door
+/// lets everyone in to do everything, which is for trying things out only.
+#[derive(Clone, Debug)]
+pub struct Door {
+    /// What the application signs passes with (see [`pass`]).
+    pub secret: Vec<u8>,
+    /// The time now, in seconds of Unix time.
+    pub now: fn() -> u64,
+    /// Whether there is a seat of this name.
+    pub known: fn(&str) -> bool,
+    /// Whether the holder of a seat may apply an operation.
+    pub allows: fn(&str, ActorId, &Op, &Document) -> bool,
+}
+
+/// Who each actor of a document is and the seat they hold: what the door's rule is asked with.
+type Seated = Arc<Mutex<BTreeMap<u64, (String, String)>>>;
+
+/// The policy of one room: each actor does what their seat allows; an actor nobody seated, nothing.
+struct Gate {
+    allows: fn(&str, ActorId, &Op, &Document) -> bool,
+    seated: Seated,
+}
+
+impl Policy for Gate {
+    fn allows(&self, actor: ActorId, op: &Op, state: &Document) -> bool {
+        let seat = locked(&self.seated).get(&actor.get()).map(|(_, seat)| seat.clone());
+        seat.is_some_and(|seat| (self.allows)(&seat, actor, op, state))
+    }
+}
+
 /// Everyone writing one document, and the document's log.
 struct Room {
     sequencer: Sequencer,
@@ -91,6 +123,8 @@ struct Room {
     next_peer: u64,
     next_actor: u64,
     actors: PathBuf,
+    seated: Seated,
+    seats: PathBuf,
 }
 
 impl Room {
@@ -102,6 +136,35 @@ impl Room {
         self.next_actor = next;
         Ok(actor)
     }
+
+    /// Seat an actor, for now and for after a restart: one line an actor — number, who, seat.
+    fn seat(&mut self, actor: u64, who: &str, seat: &str) -> Result<(), String> {
+        let mut seated = locked(&self.seated);
+        let before = seated.insert(actor, (who.to_owned(), seat.to_owned()));
+        let lines: Vec<String> =
+            seated.iter().map(|(actor, (who, seat))| format!("{actor}\t{who}\t{seat}\n")).collect();
+        if let Err(error) = std::fs::write(&self.seats, lines.concat()) {
+            // Not stored, not seated: after a restart the actor would hold a seat nobody knows of.
+            match before {
+                Some(before) => seated.insert(actor, before),
+                None => seated.remove(&actor),
+            };
+            return Err(error.to_string());
+        }
+        Ok(())
+    }
+}
+
+/// The actors seated in a document, as [`Room::seat`] stores them. Lines that cannot be read seat
+/// nobody.
+fn stored_seats(path: &std::path::Path) -> BTreeMap<u64, (String, String)> {
+    let stored = std::fs::read_to_string(path).unwrap_or_default();
+    let line = |line: &str| {
+        let mut parts = line.splitn(3, '\t');
+        let (actor, who, seat) = (parts.next()?, parts.next()?, parts.next()?);
+        Some((actor.parse().ok()?, (who.to_owned(), seat.to_owned())))
+    };
+    stored.lines().filter_map(line).collect()
 }
 
 /// One connection's place in a room.
@@ -118,6 +181,7 @@ pub struct Hub {
     dir: PathBuf,
     registry: Arc<Registry>,
     blank: Document,
+    door: Option<Door>,
     rooms: Mutex<BTreeMap<String, Arc<Mutex<Room>>>>,
 }
 
@@ -162,7 +226,14 @@ impl Hub {
     pub fn new(dir: PathBuf, plugins: &[Arc<dyn Plugin>], blank: Document) -> Result<Self, String> {
         let registry = Registry::build(plugins).map_err(|error| format!("{error:?}"))?;
         std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-        Ok(Self { dir, registry: Arc::new(registry), blank, rooms: Mutex::new(BTreeMap::new()) })
+        Ok(Self { dir, registry: Arc::new(registry), blank, door: None, rooms: Mutex::new(BTreeMap::new()) })
+    }
+
+    /// Let in only who shows a pass the application signed, each to do what their seat allows.
+    #[must_use]
+    pub fn with_door(mut self, door: Door) -> Self {
+        self.door = Some(door);
+        self
     }
 
     /// The room of a document, opened from what is stored if nobody is in it.
@@ -174,31 +245,70 @@ impl Hub {
         let dir = self.dir.join(doc);
         let store = FileStore::open(&dir).map_err(|error| error.to_string())?;
         let repair = Arc::new(CommitRepair(Arc::clone(&self.registry)));
-        let sequencer = Sequencer::new(self.blank.clone(), Arc::new(AllowAll))
+        let seats = dir.join("seats");
+        let seated: Seated = Arc::new(Mutex::new(stored_seats(&seats)));
+        let policy: Arc<dyn Policy> = match &self.door {
+            Some(door) => Arc::new(Gate { allows: door.allows, seated: Arc::clone(&seated) }),
+            None => Arc::new(AllowAll),
+        };
+        let sequencer = Sequencer::new(self.blank.clone(), policy)
             .with_repair(ActorId::new(REPAIRER), 1, repair)
             .with_store(Box::new(store))
             .map_err(|error| error.to_string())?;
         let actors = dir.join("actors");
         let stored = std::fs::read(&actors).ok().and_then(|bytes| bytes.first_chunk::<8>().copied());
         let next_actor = stored.map_or(FIRST_USER, u64::from_le_bytes).max(FIRST_USER);
-        let room = Room { sequencer, peers: BTreeMap::new(), next_peer: 1, next_actor, actors };
+        let room =
+            Room { sequencer, peers: BTreeMap::new(), next_peer: 1, next_actor, actors, seated, seats };
         let room = Arc::new(Mutex::new(room));
         rooms.insert(doc.to_owned(), Arc::clone(&room));
         Ok(room)
     }
 
+    /// What a pass lets its bearer be in a document: who they are and their seat. A hub without a door
+    /// asks for no pass and seats nobody.
+    fn admitted(&self, doc: &str, pass: &[u8]) -> Result<Option<(String, String)>, String> {
+        let Some(door) = &self.door else {
+            return Ok(None);
+        };
+        let pass = pass::read(&door.secret, pass, (door.now)())?;
+        if pass.doc != doc {
+            return Err("a pass for another document".to_owned());
+        }
+        if !(door.known)(&pass.seat) {
+            return Err("a pass for a seat nobody knows".to_owned());
+        }
+        Ok(Some((pass.who, pass.seat)))
+    }
+
     /// Come into a document's room. The answer holds the first message for the connection: who it
-    /// writes as and the document as it stands.
-    pub fn join(&self, doc: &str, actor: u64) -> Result<(Seat, Vec<u8>), String> {
+    /// writes as, the document as it stands, and the seat it holds (empty where there is no door).
+    pub fn join(&self, doc: &str, actor: u64, pass: &[u8]) -> Result<(Seat, Vec<u8>), String> {
         if !named(doc) {
             return Err("a document's name is letters, digits, - and _".to_owned());
         }
         if actor != 0 && actor < FIRST_USER {
             return Err("that actor is not a user's".to_owned());
         }
+        // The pass is looked at before the room is: who has none learns nothing of the document.
+        let admitted = self.admitted(doc, pass)?;
         let room = self.room(doc)?;
         let mut room = locked(&room);
+        if let (Some((who, _)), true) = (&admitted, actor != 0) {
+            // Coming back as an actor: only who was that actor before.
+            let was = locked(&room.seated).get(&actor).map(|(who, _)| who.clone());
+            if was.as_ref() != Some(who) {
+                return Err("that actor is someone else".to_owned());
+            }
+        }
         let (actor, counter) = if actor == 0 { (room.actor()?, 1) } else { (actor, 0) };
+        let seat = match &admitted {
+            Some((who, seat)) => {
+                room.seat(actor, who, seat)?;
+                seat.as_str()
+            }
+            None => "",
+        };
         let (sender, inbox) = channel();
         let peer = room.next_peer;
         room.next_peer = peer.saturating_add(1);
@@ -209,6 +319,7 @@ impl Hub {
         out.long(counter);
         out.long(room.sequencer.seq());
         out.bytes(&room.sequencer.state().snapshot());
+        out.bytes(seat.as_bytes());
         Ok((Seat { doc: doc.to_owned(), peer, inbox }, out.0))
     }
 
@@ -259,7 +370,9 @@ impl Hub {
                 let (Some(name), Some(actor)) = (name, input.long()) else {
                     return Some(refused("a message that cannot be read"));
                 };
-                match self.join(name, actor) {
+                // A client that shows no pass shows an empty one.
+                let pass = input.bytes().unwrap_or(&[]);
+                match self.join(name, actor, pass) {
                     Ok((taken, welcome)) => {
                         *seat = Some(taken);
                         Some(welcome)

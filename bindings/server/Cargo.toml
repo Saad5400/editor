@@ -11,6 +11,8 @@ ed-api.workspace = true
 ed-base.workspace = true
 ed-model.workspace = true
 ed-sync.workspace = true
+hmac.workspace = true
+sha2.workspace = true
 tungstenite.workspace = true
 
 [dev-dependencies]

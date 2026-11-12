@@ -1,6 +1,9 @@
 //! The server of contracts written by several people at once.
-//! `ed-clm-server <address> <directory>`: listens for WebSocket connections on the address and keeps one
-//! directory per document under the directory.
+//! `ed-clm-server <address> <directory> <secret file>`: listens for WebSocket connections on the address
+//! and keeps one directory per document under the directory. Only who shows a pass the application
+//! signed with the secret in the file comes in, to do what the pass's seat allows: `owner`, `editor`,
+//! `suggester`, `reader`, or `party:` and a party's name. With `--open` in place of the file everyone
+//! comes in and does everything: for trying things out on one's own machine.
 #![allow(
     clippy::print_stdout,
     clippy::print_stderr,
@@ -12,20 +15,55 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use ed_bind_server::{Hub, serve};
+use ed_bind_server::{Door, Hub, serve};
+
+/// The shortest secret passes may be signed with, in bytes.
+const SHORTEST_SECRET: usize = 32;
+
+#[allow(clippy::disallowed_types, reason = "the door of the server reads the clock; the core never does")]
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs())
+}
+
+/// The door the third argument asks for: none for `--open`, else one that checks passes against the
+/// secret in the file, without the white space around it.
+fn door(asked: &str) -> Result<Option<Door>, String> {
+    if asked == "--open" {
+        return Ok(None);
+    }
+    let stored =
+        std::fs::read(asked).map_err(|error| format!("cannot read the secret in {asked}: {error}"))?;
+    let secret = stored.trim_ascii().to_vec();
+    if secret.len() < SHORTEST_SECRET {
+        return Err(format!("the secret in {asked} is shorter than {SHORTEST_SECRET} bytes"));
+    }
+    Ok(Some(Door { secret, now, known: ed_product_clm::seat_known, allows: ed_product_clm::seat_allows }))
+}
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
-    let (Some(address), Some(dir)) = (args.next(), args.next()) else {
-        eprintln!("usage: ed-clm-server <address> <directory>");
+    let (Some(address), Some(dir), Some(secret)) = (args.next(), args.next(), args.next()) else {
+        eprintln!("usage: ed-clm-server <address> <directory> <secret file | --open>");
         return ExitCode::FAILURE;
+    };
+    let door = match door(&secret) {
+        Ok(door) => door,
+        Err(reason) => {
+            eprintln!("{reason}");
+            return ExitCode::FAILURE;
+        }
     };
     let Some(blank) = ed_product_clm::blank() else {
         eprintln!("no empty document can be made");
         return ExitCode::FAILURE;
     };
     let hub = match Hub::new(PathBuf::from(dir), &ed_product_clm::plugins(), blank) {
-        Ok(hub) => Arc::new(hub),
+        Ok(hub) => Arc::new(if let Some(door) = door {
+            hub.with_door(door)
+        } else {
+            eprintln!("open to everyone: no passes are asked for");
+            hub
+        }),
         Err(reason) => {
             eprintln!("{reason}");
             return ExitCode::FAILURE;

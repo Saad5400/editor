@@ -45,7 +45,7 @@ compiled-in plugin crate. It will replace the Tiptap editor in CLM.
 | `products/clm/wasm-editor` | `ed-clm-wasm` | the contract editor built for the browser: one line, the only crate that may use `wasm-bindgen` |
 | `products/clm/import` | `ed-clm-import` | documents of the old editor (its stored JSON) made into documents of this one, with a report of what was left out |
 | `products/clm/migrate` | `ed-clm-migrate` | the program that moves old documents under the server: `ed-clm-migrate <file> <directory>` |
-| `products/clm/server` | `ed-clm-server` | the server program for contracts: `ed-clm-server <address> <directory>` |
+| `products/clm/server` | `ed-clm-server` | the server program for contracts: `ed-clm-server <address> <directory> <secret file | --open>`; only who shows a pass signed with the secret comes in (ADR 0023) |
 | `shell` | — | the browser side, plain JavaScript modules: `wire.js` (requests, replies, lists), `editor.js` (pages on canvases, keys, mouse, clipboard), `sync.js` (the link to the server), `index.html` (a page to try it on; with `?server=ws://…&doc=name` it shares the document); `shell/pkg` is build output |
 | `tools/testkit` | `ed-testkit` | toy plugins whose every name comes from a seed |
 | `tools/xtask` | `xtask` | `arch-check`, `ci`, `wasm-test` (every test again inside 32-bit wasm under Node; `tools/wasi/run.mjs`), `web` (build the editor for the browser into `shell/pkg`), `web-test` (drive it in a real browser; `tools/web/test.py`, needs `uv` and a Chromium that Playwright downloaded), `pdf-test` (write the contract example as a PDF and read it back with `qpdf`, `pdftotext`, `pdftoppm`; `tools/pdf/test.py`), `sync-test` (the server and two pages of a real browser writing one document; `tools/web/sync.py`) |

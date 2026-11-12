@@ -27,10 +27,12 @@ function word(value) {
 }
 
 /**
- * Come into a document's room. Resolves with `{ actor, counter, seq, snapshot, link }` once the server
- * has answered; `link.attach(view, engine)` then sends what the editor makes and applies what arrives.
+ * Come into a document's room, showing the pass the application gave (none where the server asks for
+ * none). Resolves with `{ actor, counter, seq, snapshot, seat, link }` once the server has answered;
+ * `seat` is what the pass lets its bearer do there. `link.attach(view, engine)` then sends what the
+ * editor makes and applies what arrives.
  */
-export function join(url, doc) {
+export function join(url, doc, pass = '') {
     return new Promise((resolve, reject) => {
         const socket = new WebSocket(url);
         socket.binaryType = 'arraybuffer';
@@ -63,7 +65,7 @@ export function join(url, doc) {
         };
         socket.onopen = () => {
             const none = new Uint8Array(8);
-            socket.send(joined(word(1), padded(encoder.encode(doc)), none));
+            socket.send(joined(word(1), padded(encoder.encode(doc)), none, padded(encoder.encode(pass))));
         };
         socket.onerror = () => reject(new Error('the server cannot be reached'));
         socket.onmessage = (event) => {
@@ -72,7 +74,10 @@ export function join(url, doc) {
             const kind = data.getUint32(0, true);
             if (kind === 1) {
                 const length = data.getUint32(28, true);
+                const after = 32 + Math.ceil(length / 4) * 4;
+                const seat = bytes.subarray(after + 4, after + 4 + data.getUint32(after, true));
                 resolve({
+                    seat: new TextDecoder().decode(seat),
                     actor: data.getBigUint64(4, true),
                     counter: data.getBigUint64(12, true),
                     seq: data.getBigUint64(20, true),

@@ -119,7 +119,11 @@
             // With `?server=ws://…&doc=name` the document is the server's and shared with everyone in
             // its room; without, it is a new one of this page alone.
             const query = new URLSearchParams(location.search);
-            const room = query.get('server') ? await join(query.get('server'), query.get('doc') ?? 'trial') : null;
+            const room = query.get('server')
+                ? await join(query.get('server'), query.get('doc') ?? 'trial', query.get('pass') ?? '')
+                : null;
+            // The seat the pass gave: what the server lets this page's user do.
+            window.seat = room ? room.seat : null;
             const engine = room
                 ? new Engine(room.actor, room.counter, room.seq, room.snapshot)
                 : new Engine(7n, 1n, 0n, Engine.blank());

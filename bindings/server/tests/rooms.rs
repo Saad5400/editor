@@ -13,9 +13,10 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ed_bind_server::{FIRST_USER, Hub, Seat, seed, serve};
+use ed_bind_server::pass::{self, Pass};
+use ed_bind_server::{Door, FIRST_USER, Hub, Seat, seed, serve};
 use ed_bind_wasm::Session;
-use ed_product_clm::{blank, plugins};
+use ed_product_clm::{blank, field, plugins, seat_allows, seat_known};
 use ed_testkit::text_blocks;
 
 fn words(bytes: &[u8]) -> Vec<u32> {
@@ -114,7 +115,7 @@ struct Member {
 }
 
 fn join(hub: &Hub, doc: &str) -> Member {
-    let (seat, welcome) = hub.join(doc, 0).unwrap();
+    let (seat, welcome) = hub.join(doc, 0, &[]).unwrap();
     let (actor, session) = welcomed(&welcome);
     Member { seat, session, actor }
 }
@@ -175,10 +176,10 @@ fn what_cannot_be_done_is_refused_with_the_reason() {
     let dir = fresh("refusals");
     let hub = hub(&dir);
     for name in ["", "../etc", "a b", "a/b", &"x".repeat(65), "عقد"] {
-        assert!(hub.join(name, 0).is_err(), "{name:?}");
+        assert!(hub.join(name, 0, &[]).is_err(), "{name:?}");
     }
-    assert!(hub.join("ok", 1).is_err(), "the founder's number is no user's");
-    assert!(hub.join("ok", 2).is_err());
+    assert!(hub.join("ok", 1, &[]).is_err(), "the founder's number is no user's");
+    assert!(hub.join("ok", 2, &[]).is_err());
     let mut seat = None;
     assert!(refusal(&hub.handle(&mut seat, &[2, 0, 0, 0, 0, 0, 0, 0]).unwrap()).contains("not in a room"));
     assert!(refusal(&hub.handle(&mut seat, &[9, 9]).unwrap()).contains("cannot be read"));
@@ -293,5 +294,223 @@ fn a_document_made_elsewhere_is_put_under_a_name_once_and_served() {
         texts(&join(&again, "contract-7").session).concat().len(),
         "and written in, brought over".len()
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+const SECRET: &[u8] = b"a secret of the application, long enough";
+/// The time the door's clock shows in these tests.
+const NOW: u64 = 1_000;
+
+fn guarded(dir: &Path) -> Hub {
+    let door = Door { secret: SECRET.to_vec(), now: || NOW, known: seat_known, allows: seat_allows };
+    hub(dir).with_door(door)
+}
+
+fn pass_for(doc: &str, who: &str, seat: &str) -> Vec<u8> {
+    let pass = Pass { doc: doc.to_owned(), who: who.to_owned(), seat: seat.to_owned(), expires: NOW + 60 };
+    pass::write(SECRET, &pass).unwrap().into_bytes()
+}
+
+fn hello_with(doc: &str, actor: u64, pass: &[u8]) -> Vec<u8> {
+    let mut out = hello(doc, actor);
+    out.extend(padded(pass));
+    out
+}
+
+/// The seat a welcome names.
+fn seat_of(welcome: &[u8]) -> String {
+    let all = words(welcome);
+    let snapshot = all[7] as usize;
+    let at = 32 + snapshot.div_ceil(4) * 4;
+    let len = all[at / 4] as usize;
+    String::from_utf8(welcome[at + 4..at + 4 + len].to_vec()).unwrap()
+}
+
+fn come_in(hub: &Hub, doc: &str, actor: u64, who: &str, seat: &str) -> Result<Member, String> {
+    let (taken, welcome) = hub.join(doc, actor, &pass_for(doc, who, seat))?;
+    assert_eq!(seat_of(&welcome), seat);
+    let (actor, session) = welcomed(&welcome);
+    Ok(Member { seat: taken, session, actor })
+}
+
+/// A request that runs a command whose arguments are all words, as the shell writes it.
+fn command(name: &str, args: &[(&str, &str)]) -> Vec<u8> {
+    let mut out = 3u32.to_le_bytes().to_vec();
+    out.extend(padded(name.as_bytes()));
+    out.extend((args.len() as u32).to_le_bytes());
+    for (key, value) in args {
+        out.extend(padded(key.as_bytes()));
+        out.extend(3u32.to_le_bytes());
+        out.extend(padded(value.as_bytes()));
+    }
+    out
+}
+
+#[test]
+fn a_pass_is_what_the_application_signed_and_nothing_else() {
+    // Written by another language's HMAC-SHA256 and base64, read here.
+    let known = "djEKY29udHJhY3QtNwp1c2VyOjE1CnBhcnR5OjQKMjAwMDAwMDAwMA.7be622fb6116cbd5566a0eb33d00782d160e6087ffdbeb946957f364f5452b0b";
+    let said = Pass {
+        doc: "contract-7".to_owned(),
+        who: "user:15".to_owned(),
+        seat: "party:4".to_owned(),
+        expires: 2_000_000_000,
+    };
+    assert_eq!(pass::read(SECRET, known.as_bytes(), NOW), Ok(said.clone()));
+    assert_eq!(pass::write(SECRET, &said).as_deref(), Some(known));
+    let arabic =
+        "djEK2LnZgtivCtiz2LnYrwplZGl0b3IKNQ.22a375262c655d007878e9380eaf8c39f1bc8b6dcbad19e5ac4d20adf0cf96e0";
+    let read = pass::read(SECRET, arabic.as_bytes(), 5).unwrap();
+    assert_eq!(
+        (read.doc.as_str(), read.who.as_str(), read.seat.as_str(), read.expires),
+        ("عقد", "سعد", "editor", 5)
+    );
+    assert_eq!(pass::write(SECRET, &read).as_deref(), Some(arabic));
+    // Good to its last second, and no longer.
+    assert_eq!(pass::read(SECRET, arabic.as_bytes(), 6), Err("a pass that is no longer good"));
+    // Signed with another secret, or changed after it was signed: in what it says, in its signature.
+    assert_eq!(pass::read(b"another secret", known.as_bytes(), NOW), Err("a pass nobody signed"));
+    let (words, signature) = known.split_once('.').unwrap();
+    let other = pass::write(SECRET, &Pass { seat: "owner".to_owned(), ..said.clone() }).unwrap();
+    let forged = format!("{}.{signature}", other.split_once('.').unwrap().0);
+    assert_eq!(pass::read(SECRET, forged.as_bytes(), NOW), Err("a pass nobody signed"));
+    let mut bent = signature.to_owned();
+    bent.replace_range(..1, if signature.starts_with('7') { "8" } else { "7" });
+    assert_eq!(pass::read(SECRET, format!("{words}.{bent}").as_bytes(), NOW), Err("a pass nobody signed"));
+    assert_eq!(
+        pass::read(SECRET, format!("{words}.{}", &signature[..62]).as_bytes(), NOW),
+        Err("a pass nobody signed")
+    );
+    // What is no pass at all.
+    let unreadable = Err("a pass that cannot be read");
+    let long = format!("{}.{signature}", "A".repeat(2048));
+    for junk in ["", "no dot", "a.b", "djEK.zz", "dj EK.00", &format!("{words}.{signature}0"), "A.00", &long]
+    {
+        assert_eq!(pass::read(SECRET, junk.as_bytes(), NOW), unreadable, "{junk:?}");
+    }
+    assert_eq!(pass::read(SECRET, &[0xFF, 0xFE], NOW), unreadable);
+    // The same words written another way — bits that say nothing set in the last letter — are no pass,
+    // although the signature is theirs.
+    assert!(words.ends_with('A'));
+    let loose = format!("{}B.{signature}", &words[..words.len() - 1]);
+    assert_eq!(pass::read(SECRET, loose.as_bytes(), NOW), unreadable);
+    assert_eq!(pass::read(SECRET, b".", NOW), Err("a pass nobody signed"), "nothing, signed by nothing");
+    // Signed by the application, but not five lines of the first version with a time at the end.
+    let odd = [
+        (
+            "a pass of another version",
+            "djIKY29udHJhY3QtNwp1c2VyOjE1CnBhcnR5OjQKMjAwMDAwMDAwMA.26122ccfb2861dd95d67921671b706bc13e935b92e3b21aad33592936b842475",
+        ),
+        (
+            "a pass that cannot be read",
+            "djEKY29udHJhY3QtNwp1c2VyOjE1CnBhcnR5OjQ.2e56c5cba0fcfb9f0453b1c090b107ad4f7b411fbc91fc0f819795df793c2c4d",
+        ),
+        (
+            "a pass that cannot be read",
+            "djEKY29udHJhY3QtNwp1c2VyOjE1CnBhcnR5OjQKMjAwMDAwMDAwMAptb3Jl.9bf0ad7f0e556278407edf307b621de26197947b3bfbbc80aa86649871023321",
+        ),
+        (
+            "a pass that cannot be read",
+            "djEKY29udHJhY3QtNwp1c2VyOjE1CnBhcnR5OjQKc29vbg.748a3db29a38e0979a7ec272688b258b378902fb1a24e7e8c66ffcae10831f3d",
+        ),
+        (
+            "a pass that cannot be read",
+            "djEKY29udHJhY3QtNwp1c2VyOjE1CnBhcnR5OjQKLTU.86e6a2a6fc3aee3d850c938b7a0c01c8af45a68c55d9c52a576a8aabf8ab0d87",
+        ),
+        (
+            "a pass that cannot be read",
+            "djEKY29udHJhY3QtNwr__gpwYXJ0eTo0CjIwMDAwMDAwMDA.d7cd71dd69a7a4636f8fd49cabb7ff159782adc142f20d9075c1cbafe75cf544",
+        ),
+    ];
+    for (why, signed) in odd {
+        assert_eq!(pass::read(SECRET, signed.as_bytes(), NOW), Err(why), "{signed}");
+    }
+    // A name with a line break, or nothing for a name, is not written.
+    for bad in ["", "a\nb", "a\u{0}b"] {
+        assert_eq!(pass::write(SECRET, &Pass { doc: bad.to_owned(), ..said.clone() }), None);
+        assert_eq!(pass::write(SECRET, &Pass { who: bad.to_owned(), ..said.clone() }), None);
+        assert_eq!(pass::write(SECRET, &Pass { seat: bad.to_owned(), ..said.clone() }), None);
+    }
+}
+
+#[test]
+fn only_who_the_application_vouches_for_comes_in_to_do_what_their_seat_allows() {
+    let dir = fresh("door");
+    let hub = guarded(&dir);
+    // At the door: no pass, a pass nobody signed, one for another document, for a seat nobody knows,
+    // one that is no longer good.
+    let refused = |pass: &[u8]| hub.join("deal", 0, pass).unwrap_err();
+    assert!(refused(&[]).contains("cannot be read"));
+    let stranger =
+        Pass { doc: "deal".to_owned(), who: "u1".to_owned(), seat: "owner".to_owned(), expires: NOW };
+    assert!(refused(pass::write(b"guessed", &stranger).unwrap().as_bytes()).contains("nobody signed"));
+    assert!(refused(&pass_for("other", "u1", "owner")).contains("another document"));
+    assert!(refused(&pass_for("deal", "u1", "king")).contains("seat nobody knows"));
+    let late = Pass { expires: NOW - 1, ..stranger.clone() };
+    assert!(refused(pass::write(SECRET, &late).unwrap().as_bytes()).contains("no longer good"));
+    assert!(!dir.join("deal").exists(), "who is not let in leaves nothing behind");
+    // Good to its last second; and through a message, as a connection sends it.
+    let exact = pass::write(SECRET, &stranger).unwrap();
+    let mut seat = None;
+    let welcome = hub.handle(&mut seat, &hello_with("deal", 0, exact.as_bytes())).unwrap();
+    assert_eq!((words(&welcome)[0], seat_of(&welcome).as_str()), (1, "owner"));
+    hub.leave(seat.as_ref().unwrap());
+    let mut shut = None;
+    assert!(refusal(&hub.handle(&mut shut, &hello("deal", 0)).unwrap()).contains("cannot be read"));
+    assert!(shut.is_none());
+    // The owner writes the contract: words, and a field for the party the application calls 4.
+    let mut owner = come_in(&hub, "deal", 0, "u1", "owner").unwrap();
+    owner.session.dispatch(&typed("sold "));
+    let field = [("id", "sign"), ("name", "Signature"), ("type", "signature"), ("party", "4")];
+    owner.session.dispatch(&command(field::INSERT_FIELD, &field));
+    let mut reader = come_in(&hub, "deal", 0, "u2", "reader").unwrap();
+    let mut party = come_in(&hub, "deal", 0, "u3", "party:4").unwrap();
+    let mut other = come_in(&hub, "deal", 0, "u4", "party:44").unwrap();
+    let mut all = [owner, reader, party, other];
+    settle(&hub, &mut all);
+    let written = texts(&all[0].session);
+    assert!(all.iter().all(|member| texts(&member.session) == written));
+    // A reader's and a party's writing is refused: everyone, they too, still has what the owner wrote.
+    [owner, reader, party, other] = all;
+    reader.session.dispatch(&typed("mine"));
+    party.session.dispatch(&typed("mine too"));
+    // The other party fills a field that is not its own.
+    other.session.dispatch(&command(field::SET_FIELD, &[("id", "sign"), ("value", "/files/forged.png")]));
+    let mut all = [owner, reader, party, other];
+    settle(&hub, &mut all);
+    let waiting = |session: &Session| field::waiting(session.view().editor().view()).len();
+    for member in &all {
+        assert_eq!(
+            (texts(&member.session), waiting(&member.session)),
+            (written.clone(), 1),
+            "{}",
+            member.actor
+        );
+    }
+    // The party fills its own field, and everyone has it filled.
+    all[2].session.dispatch(&command(field::SET_FIELD, &[("id", "sign"), ("value", "/files/sign.png")]));
+    settle(&hub, &mut all);
+    assert!(all.iter().all(|member| waiting(&member.session) == 0));
+    // Coming back as an actor: only who was that actor, and in the seat the pass shows now.
+    let [owner, reader, party, other] = all;
+    let was = owner.actor;
+    for member in [&owner, &reader, &party, &other] {
+        hub.leave(&member.seat);
+    }
+    assert!(come_in(&hub, "deal", was, "u2", "owner").err().unwrap().contains("someone else"));
+    assert!(come_in(&hub, "deal", was + 50, "u1", "owner").err().unwrap().contains("someone else"));
+    assert_eq!(come_in(&hub, "deal", was, "u1", "owner").map(|member| member.actor), Ok(was));
+    // After the server starts again it still knows who each actor is.
+    drop(hub);
+    let hub = guarded(&dir);
+    assert!(come_in(&hub, "deal", was, "u2", "owner").err().unwrap().contains("someone else"));
+    assert!(come_in(&hub, "deal", party.actor, "u1", "owner").err().unwrap().contains("someone else"));
+    // The owner comes back as a reader, the application having said so: no longer writes.
+    let mut demoted = come_in(&hub, "deal", was, "u1", "reader").unwrap();
+    let before = texts(&demoted.session);
+    demoted.session.dispatch(&typed("still mine?"));
+    let mut all = [demoted];
+    settle(&hub, &mut all);
+    assert_eq!(texts(&all[0].session), before);
     let _ = std::fs::remove_dir_all(&dir);
 }

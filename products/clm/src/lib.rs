@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::collections::BTreeMap;
 
 use ed_api::base::{ActorId, ElemId};
-use ed_api::model::{Document, NodePos, Op, Policy, Rules, Shape};
+use ed_api::model::{Document, NodePos, Op, Policy, Role, Rules, Shape};
 use ed_api::{Name, Plugin, kind_id};
 
 pub use ed_plugin_clause as clause;
@@ -36,34 +36,70 @@ pub fn plugins() -> Vec<Arc<dyn Plugin>> {
     ]
 }
 
-/// Who may do what in a contract: the roles of those who write it, and the parties who only fill
-/// their own fields — as a party does when signing.
+/// A seat in a contract's room: what its holder may do.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Seat {
+    /// One of those who write the contract, with a role of the core.
+    Writer(Role),
+    /// A party, by the name the fields know it by: it fills its own fields and does nothing else, as
+    /// a party does when signing.
+    Party(Arc<str>),
+}
+
+impl Seat {
+    /// The seat of a name, as the application writes it into a pass: `owner`, `editor`, `suggester`,
+    /// `reader`, or `party:` and the party's name.
+    pub fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "owner" => Self::Writer(Role::Owner),
+            "editor" => Self::Writer(Role::Editor),
+            "suggester" => Self::Writer(Role::Suggester),
+            "reader" => Self::Writer(Role::Reader),
+            _ => Self::Party(Arc::from(name.strip_prefix("party:").filter(|party| !party.is_empty())?)),
+        })
+    }
+
+    pub fn allows(&self, actor: ActorId, op: &Op, state: &Document) -> bool {
+        match self {
+            Self::Writer(role) => Rules::new(*role, None).allows(actor, op, state),
+            Self::Party(party) => field::fills(op, state, party),
+        }
+    }
+}
+
+/// Whether there is a seat of this name.
+pub fn seat_known(name: &str) -> bool {
+    Seat::named(name).is_some()
+}
+
+/// Whether the holder of the seat of this name may apply an operation. A name that is no seat's
+/// allows nothing.
+pub fn seat_allows(name: &str, actor: ActorId, op: &Op, state: &Document) -> bool {
+    Seat::named(name).is_some_and(|seat| seat.allows(actor, op, state))
+}
+
+/// Who sits where in a contract: each actor's seat, and the seat of everyone else.
 #[derive(Clone, Debug)]
 pub struct Seats {
-    rules: Rules,
-    parties: BTreeMap<ActorId, Arc<str>>,
+    others: Seat,
+    seated: BTreeMap<ActorId, Seat>,
 }
 
 impl Seats {
-    pub fn new(rules: Rules) -> Self {
-        Self { rules, parties: BTreeMap::new() }
+    pub fn new(others: Seat) -> Self {
+        Self { others, seated: BTreeMap::new() }
     }
 
-    /// Seat an actor as a party, by the name the fields know the party by. Whatever role the rules
-    /// give that actor no longer counts.
     #[must_use]
-    pub fn with_party(mut self, actor: ActorId, party: &str) -> Self {
-        self.parties.insert(actor, Arc::from(party));
+    pub fn with(mut self, actor: ActorId, seat: Seat) -> Self {
+        self.seated.insert(actor, seat);
         self
     }
 }
 
 impl Policy for Seats {
     fn allows(&self, actor: ActorId, op: &Op, state: &Document) -> bool {
-        match self.parties.get(&actor) {
-            Some(party) => field::fills(op, state, party),
-            None => self.rules.allows(actor, op, state),
-        }
+        self.seated.get(&actor).unwrap_or(&self.others).allows(actor, op, state)
     }
 }
 

@@ -6103,8 +6103,8 @@ fn the_layout_says_where_each_object_of_the_text_stands() {
 
 #[test]
 fn a_party_seated_to_sign_fills_its_own_fields_and_nothing_else() {
-    use ed_model::{Policy as _, Role, Rules};
-    use ed_product_clm::Seats;
+    use ed_model::{Policy as _, Role};
+    use ed_product_clm::{Seat, Seats, seat_allows, seat_known};
     // The contract as its writer left it: two parties' fields, one of nobody's, and some words.
     let mut world = World::new(sheet(400, 2000));
     world.write(&["on    ", "words"]);
@@ -6116,7 +6116,10 @@ fn a_party_seated_to_sign_fills_its_own_fields_and_nothing_else() {
     world.run(field::SET_FIELD, &named("seller").with("party", word("44")));
     let doc = world.doc().clone();
     let (writer, buyer, stranger) = (ActorId::new(10), ActorId::new(20), ActorId::new(30));
-    let seats = Seats::new(Rules::new(Role::Reader, None).with(writer, Role::Editor)).with_party(buyer, "4");
+    let party = |name: &str| Seat::Party(Arc::from(name));
+    let seats = Seats::new(Seat::Writer(Role::Reader))
+        .with(writer, Seat::Writer(Role::Editor))
+        .with(buyer, party("4"));
     let key = |name: &str| ed_api::prop_key(&Name::new(name), false);
     let on = |id: &str, changes: Vec<(ed_model::PropKey, Option<AttrValue>)>| {
         let (node, from, to) = field::find(&doc, id).unwrap();
@@ -6177,9 +6180,27 @@ fn a_party_seated_to_sign_fills_its_own_fields_and_nothing_else() {
     assert!(seats.allows(writer, &on("seller", vec![(key(field::PARTY), Some(word("4")))]), &doc));
     assert!(!seats.allows(stranger, &on("buyer", value("x")), &doc));
     // A party seated counts as a party even where the rules would let the actor write.
-    let both_ways = Seats::new(Rules::new(Role::Owner, None)).with_party(buyer, "4");
+    let both_ways = Seats::new(Seat::Writer(Role::Owner)).with(buyer, party("4"));
     assert!(!both_ways.allows(buyer, &erase, &doc));
     assert!(both_ways.allows(stranger, &erase, &doc));
+    // Seats by the names the application writes into passes.
+    let seat = |name: &str| Seat::named(name);
+    assert_eq!(seat("owner"), Some(Seat::Writer(Role::Owner)));
+    assert_eq!(seat("editor"), Some(Seat::Writer(Role::Editor)));
+    assert_eq!(seat("suggester"), Some(Seat::Writer(Role::Suggester)));
+    assert_eq!(seat("reader"), Some(Seat::Writer(Role::Reader)));
+    assert_eq!(seat("party:4"), Some(party("4")));
+    assert_eq!(seat("party:a:b"), Some(party("a:b")));
+    for no_seat in ["", "Owner", "party", "party:", "writer", " editor"] {
+        assert_eq!(seat(no_seat), None, "{no_seat:?}");
+        assert!(!seat_known(no_seat));
+        assert!(!seat_allows(no_seat, writer, &erase, &doc), "{no_seat:?}");
+    }
+    assert!(seat_known("party:4") && seat_known("reader"));
+    assert!(seat_allows("party:4", buyer, &on("buyer", value("x")), &doc));
+    assert!(!seat_allows("party:44", buyer, &on("buyer", value("x")), &doc));
+    assert!(seat_allows("editor", buyer, &erase, &doc) && seat_allows("owner", buyer, &erase, &doc));
+    assert!(!seat_allows("reader", buyer, &erase, &doc) && !seat_allows("suggester", buyer, &erase, &doc));
     // At the party's own editor: the command to fill works on its field and is refused elsewhere.
     let replica = Replica::new(buyer, doc.clone(), 0, Arc::new(seats));
     let mut editor = Editor::new(Arc::clone(&world.registry), replica, 1);
