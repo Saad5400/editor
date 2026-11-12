@@ -110,6 +110,21 @@ pub enum Refusal {
     Room(String),
 }
 
+/// A saved version of a document: the commit it was cut after, its name if it has one, and when it
+/// was saved, in seconds of Unix time (nothing on a server without a door, which has no clock).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Saved {
+    pub seq: u64,
+    pub name: Option<String>,
+    pub time: u64,
+}
+
+/// One piece of work the application has done on a document.
+enum Work<'a> {
+    Command(&'a str, &'a Args),
+    Restore(&'a Document),
+}
+
 /// The door of every room: who is let in, and what each seat lets its holder do. A hub without a door
 /// lets everyone in to do everything, which is for trying things out only.
 #[derive(Clone, Debug)]
@@ -571,6 +586,11 @@ impl Hub {
     /// `Ok(None)` on a server that was given nothing to make such files with. Any seat may ask. The
     /// room is not held while the file is made: those writing go on writing.
     pub fn print(&self, doc: &str, pass: &[u8]) -> Result<Option<Vec<u8>>, Refusal> {
+        self.print_at(doc, pass, None)
+    }
+
+    /// As [`Hub::print`], of the document as it was at a saved version if one is said.
+    pub fn print_at(&self, doc: &str, pass: &[u8], version: Option<u64>) -> Result<Option<Vec<u8>>, Refusal> {
         if !named(doc) {
             return Err(Refusal::Room("a document's name is letters, digits, - and _".to_owned()));
         }
@@ -578,8 +598,12 @@ impl Hub {
         let Some(printer) = &self.printer else {
             return Ok(None);
         };
-        let room = self.room(doc).map_err(Refusal::Room)?;
-        let state = locked(&room).sequencer.state().clone();
+        let state = if let Some(seq) = version {
+            self.version(doc, seq)?
+        } else {
+            let room = self.room(doc).map_err(Refusal::Room)?;
+            locked(&room).sequencer.state().clone()
+        };
         printer(&state, &self.registry).map(Some).map_err(Refusal::Room)
     }
 
@@ -589,6 +613,11 @@ impl Hub {
     /// names, put in order and handed to everyone in the room like any other. `Ok(false)` when the
     /// command had nothing to do; `Err` with the reason when it was refused.
     pub fn run(&self, doc: &str, pass: &[u8], command: &str, args: &Args) -> Result<bool, Refusal> {
+        self.work(doc, pass, &Work::Command(command, args))
+    }
+
+    /// Do one piece of the application's work on a document, as an actor used this once.
+    fn work(&self, doc: &str, pass: &[u8], work: &Work<'_>) -> Result<bool, Refusal> {
         if !named(doc) {
             return Err(Refusal::Room("a document's name is letters, digits, - and _".to_owned()));
         }
@@ -599,24 +628,94 @@ impl Hub {
         if let Some((who, seat)) = &admitted {
             room.seat(actor, who, Some(seat)).map_err(Refusal::Room)?;
         }
-        let done = self.run_as(&mut room, actor, command, args);
+        let done = self.run_as(&mut room, actor, work);
         if let Some((who, _)) = &admitted {
             room.seat(actor, who, None).map_err(Refusal::Room)?;
         }
         done.map_err(Refusal::Room)
     }
 
-    fn run_as(&self, room: &mut Room, actor: u64, command: &str, args: &Args) -> Result<bool, String> {
+    /// The saved versions of a document, oldest first. Any seat may ask.
+    pub fn versions(&self, doc: &str, pass: &[u8]) -> Result<Vec<Saved>, Refusal> {
+        if !named(doc) {
+            return Err(Refusal::Room("a document's name is letters, digits, - and _".to_owned()));
+        }
+        self.admitted(doc, pass).map_err(Refusal::Door)?;
+        let room = self.room(doc).map_err(Refusal::Room)?;
+        let room = locked(&room);
+        let saved = |version: &ed_sync::Version| Saved {
+            seq: version.seq,
+            name: version.name.as_ref().map(ToString::to_string),
+            time: version.time,
+        };
+        Ok(room.sequencer.versions().iter().map(saved).collect())
+    }
+
+    /// Save a document as it stands as a version, under a name — kept until the application says
+    /// otherwise — or under none: then it is saved only if it reads otherwise than the last version,
+    /// and `Ok(None)` says it does not. Any seat may: saving changes nothing in the document.
+    pub fn save(&self, doc: &str, pass: &[u8], name: Option<&str>) -> Result<Option<Saved>, Refusal> {
+        if !named(doc) {
+            return Err(Refusal::Room("a document's name is letters, digits, - and _".to_owned()));
+        }
+        self.admitted(doc, pass).map_err(Refusal::Door)?;
+        if name.is_some_and(|name| name.is_empty() || name.len() > 256 || name.chars().any(char::is_control))
+        {
+            return Err(Refusal::Room("a version's name is a line of words".to_owned()));
+        }
+        let room = self.room(doc).map_err(Refusal::Room)?;
+        let mut room = locked(&room);
+        let time = self.door.as_ref().map_or(0, |door| (door.now)());
+        let saved =
+            room.sequencer.save_version(name, time).map_err(|error| Refusal::Room(error.to_string()))?;
+        Ok(saved.map(|version| Saved { seq: version.seq, name: name.map(str::to_owned), time: version.time }))
+    }
+
+    /// Make a document read again as it did at a saved version: one transaction in the seat the pass
+    /// names, checked as that seat's writing is, handed to everyone in the room, and undone by
+    /// restoring another version. `Ok(false)` when the document reads so already.
+    pub fn restore(&self, doc: &str, pass: &[u8], seq: u64) -> Result<bool, Refusal> {
+        if !named(doc) {
+            return Err(Refusal::Room("a document's name is letters, digits, - and _".to_owned()));
+        }
+        self.admitted(doc, pass).map_err(Refusal::Door)?;
+        let old = self.version(doc, seq)?;
+        self.work(doc, pass, &Work::Restore(&old))
+    }
+
+    /// A document as it was at a saved version.
+    fn version(&self, doc: &str, seq: u64) -> Result<Document, Refusal> {
+        let room = self.room(doc).map_err(Refusal::Room)?;
+        let mut room = locked(&room);
+        let found = room.sequencer.version(seq).map_err(|error| Refusal::Room(format!("{error:?}")))?;
+        found.ok_or_else(|| Refusal::Room("no such version".to_owned()))
+    }
+
+    fn run_as(&self, room: &mut Room, actor: u64, work: &Work<'_>) -> Result<bool, String> {
         let policy: Arc<dyn Policy> = match &self.door {
             Some(door) => Arc::new(Gate { allows: door.allows, seated: Arc::clone(&room.seated) }),
             None => Arc::new(AllowAll),
         };
         let state = room.sequencer.state().clone();
         let replica = Replica::new(ActorId::new(actor), state, room.sequencer.seq(), policy);
-        let mut editor = Editor::new(Arc::clone(&self.registry), replica, 1);
-        let txn = match editor.run(&Name::new(command), args).map_err(|error| format!("{error:?}"))? {
-            Ran::Sent(txn) => txn,
-            Ran::NotApplicable | Ran::Selected => return Ok(false),
+        let txn = match work {
+            Work::Command(command, args) => {
+                let mut editor = Editor::new(Arc::clone(&self.registry), replica, 1);
+                match editor.run(&Name::new(command), args).map_err(|error| format!("{error:?}"))? {
+                    Ran::Sent(txn) => txn,
+                    Ran::NotApplicable | Ran::Selected => return Ok(false),
+                }
+            }
+            Work::Restore(old) => {
+                let mut session = ed_engine::Session::new(replica, 1);
+                let now = room.sequencer.state();
+                let ops = now.restore_ops(old, &mut |ids| session.fresh(ids));
+                let ops = ops.ok_or("that version is not an earlier one of this document")?;
+                if ops.is_empty() {
+                    return Ok(false);
+                }
+                session.edit(ops).map_err(|(reason, _)| reason.to_string())?
+            }
         };
         let commit = room.sequencer.submit(&txn).map_err(|error| error.to_string())?;
         if let ed_model::CommitBody::Refused { reason, .. } = &commit.body {

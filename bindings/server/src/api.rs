@@ -8,7 +8,11 @@
 //! or nothing. `GET /v1/docs/<document>/pdf` answers the document as a PDF file, on a server that was
 //! given what makes one. `PUT /v1/docs/<document>` with `{"copy_of": "<another>"}` makes the document
 //! as a copy of another and answers `{"made": true}`; `DELETE /v1/docs/<document>` takes it away and
-//! answers `{"removed": true}`, or `false` if there was none. Where the server has a door the pass
+//! answers `{"removed": true}`, or `false` if there was none. `GET /v1/docs/<document>/versions` lists
+//! the saved versions, `{"versions": [{"seq": 7, "name": "...", "time": ...}]}`; `POST` there with
+//! `{"name": "..."}` saves one and answers it (`{"saved": null}` when no name is said and the document
+//! reads as its last version does); `POST /v1/docs/<document>/restore` with `{"seq": 7}` makes the
+//! document read as that version did, and `GET .../pdf?version=7` is that version's file. Where the server has a door the pass
 //! goes in `Authorization: Bearer <pass>`. What goes wrong is answered with `{"error": "..."}`: 400 for a request that cannot be read, 401 at the door,
 //! 404 for a question nobody answers or a path that leads nowhere, 422 for a command that is refused.
 
@@ -21,7 +25,7 @@ use ed_api::Args;
 use ed_model::AttrValue;
 use serde_json::{Map, Value, json};
 
-use crate::{Hub, Refusal};
+use crate::{Hub, Refusal, Saved};
 
 /// The longest head and the longest body a request may have, in bytes.
 const LONGEST_HEAD: usize = 16 << 10;
@@ -117,9 +121,15 @@ enum Answer {
 
 /// The status and the body that answer a request.
 fn answer(hub: &Hub, asked: &Asked) -> (u16, Answer) {
-    let parts: Vec<&str> = asked.path.split('/').collect();
+    let (path, query) = asked.path.split_once('?').unwrap_or((&asked.path, ""));
+    let parts: Vec<&str> = path.split('/').collect();
     if let (["", "v1", "docs", doc, "pdf"], "GET") = (parts.as_slice(), asked.method.as_str()) {
-        return match hub.print(doc, &asked.pass) {
+        let version = match query.strip_prefix("version=").map(str::parse::<u64>) {
+            None if query.is_empty() => None,
+            Some(Ok(seq)) => Some(seq),
+            _ => return (400, Answer::Said(json!({ "error": "a version is asked for by its number" }))),
+        };
+        return match hub.print_at(doc, &asked.pass, version) {
             Ok(Some(file)) => (200, Answer::File(file)),
             Ok(None) => (404, Answer::Said(json!({ "error": "this server makes no files to print" }))),
             Err(Refusal::Door(reason)) => (401, Answer::Said(json!({ "error": reason }))),
@@ -133,15 +143,46 @@ fn answer(hub: &Hub, asked: &Asked) -> (u16, Answer) {
         (["", "v1", "docs", doc], "DELETE") => {
             kept(hub.remove(doc, &asked.pass).map(|removed| json!({ "removed": removed })))
         }
+        (["", "v1", "docs", doc, "versions"], "GET") => kept(
+            hub.versions(doc, &asked.pass)
+                .map(|all| json!({ "versions": all.iter().map(version).collect::<Vec<_>>() })),
+        ),
+        (["", "v1", "docs", doc, "versions"], "POST") => {
+            let name = body_word(&asked.body, "name");
+            kept(
+                hub.save(doc, &asked.pass, name.as_deref())
+                    .map(|saved| json!({ "saved": saved.as_ref().map(version) })),
+            )
+        }
+        (["", "v1", "docs", doc, "restore"], "POST") => match body_number(&asked.body, "seq") {
+            Some(seq) => {
+                kept(hub.restore(doc, &asked.pass, seq).map(|changed| json!({ "changed": changed })))
+            }
+            None => (400, json!({ "error": "a version is restored by its number" })),
+        },
         _ => said(hub, asked, &parts),
     };
     (status, Answer::Said(said))
 }
 
+/// A word a request's body says under a name, if it says one.
+fn body_word(body: &[u8], name: &str) -> Option<String> {
+    let said = serde_json::from_slice::<Value>(body).ok()?;
+    said.get(name).and_then(Value::as_str).map(str::to_owned)
+}
+
+/// A whole number a request's body says under a name, if it says one.
+fn body_number(body: &[u8], name: &str) -> Option<u64> {
+    serde_json::from_slice::<Value>(body).ok()?.get(name).and_then(Value::as_u64)
+}
+
+fn version(saved: &Saved) -> Value {
+    json!({ "seq": saved.seq, "name": saved.name, "time": saved.time })
+}
+
 /// The document a request to make one says to copy; nothing if it says none.
 fn copied(body: &[u8]) -> String {
-    let said = serde_json::from_slice::<Value>(body).ok();
-    said.as_ref().and_then(|said| said.get("copy_of")).and_then(Value::as_str).unwrap_or("").to_owned()
+    body_word(body, "copy_of").unwrap_or_default()
 }
 
 /// The answer to making or taking away a document.

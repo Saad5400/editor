@@ -1042,3 +1042,139 @@ fn the_application_makes_a_document_out_of_another_and_takes_one_away() {
     assert_eq!(status("GET", "/v1/docs/deal-11", Some(&owner("deal-11")), ""), 404);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+#[allow(clippy::too_many_lines, reason = "one story, told in order")]
+fn the_application_saves_versions_of_a_document_and_goes_back_to_one() {
+    let dir = fresh("versions");
+    let counting: Arc<ed_bind_server::Printer> = Arc::new(|doc, _| {
+        Ok(text_blocks(doc)
+            .iter()
+            .map(|block| doc.text(*block).unwrap())
+            .collect::<Vec<_>>()
+            .join("|")
+            .into_bytes())
+    });
+    let hub = Arc::new(guarded(&dir).with_printer(counting));
+    let owner = pass_for("deal", "backend", "owner");
+    let reader = pass_for("deal", "backend", "reader");
+    let word = |text: &str| AttrValue::Str(Arc::from(text));
+    // The owner writes, in the room; the application saves what stands as the first draft.
+    let mut member = come_in(&hub, "deal", 0, "u1", "owner").unwrap();
+    member.session.dispatch(&typed("first draft"));
+    member.session.dispatch(&command("set-ref", &[("value", "body")]));
+    let mut room = [member];
+    settle(&hub, &mut room);
+    assert_eq!(hub.versions("deal", &reader), Ok(vec![]));
+    let first = hub.save("deal", &reader, Some("first draft")).unwrap().unwrap();
+    assert_eq!((first.name.as_deref(), first.time), (Some("first draft"), NOW));
+    // Saved under no name: only if the document reads otherwise than its last version.
+    assert_eq!(hub.save("deal", &owner, None), Ok(None));
+    let rewrite = Args::new().with("ref", word("body")).with("text", word("second draft"));
+    assert_eq!(hub.run("deal", &owner, "write-block", &rewrite), Ok(true));
+    let second = hub.save("deal", &owner, None).unwrap().unwrap();
+    assert!(second.seq > first.seq && second.name.is_none());
+    assert_eq!(hub.versions("deal", &reader), Ok(vec![first.clone(), second.clone()]));
+    // The file of a version is of the document as it was then; of none, as it is now.
+    let file = |version: Option<u64>| {
+        String::from_utf8(hub.print_at("deal", &reader, version).unwrap().unwrap()).unwrap()
+    };
+    assert_eq!(
+        (file(Some(first.seq)), file(Some(second.seq)), file(None)),
+        ("first draft".to_owned(), "second draft".to_owned(), "second draft".to_owned())
+    );
+    assert!(
+        matches!(hub.print_at("deal", &reader, Some(9_999)), Err(Refusal::Room(reason)) if reason.contains("no such version"))
+    );
+    // Back to the first: the one in the room sees the old words; it is writing like any other, so a
+    // reader cannot, and going back to where the document is changes nothing.
+    assert!(matches!(hub.restore("deal", &reader, first.seq), Err(Refusal::Room(_))));
+    assert!(matches!(hub.restore("deal", &[], first.seq), Err(Refusal::Door(_))));
+    assert!(
+        matches!(hub.restore("deal", &owner, 9_999), Err(Refusal::Room(reason)) if reason.contains("no such version"))
+    );
+    assert_eq!(hub.restore("deal", &owner, first.seq), Ok(true));
+    settle(&hub, &mut room);
+    assert_eq!(texts(&room[0].session), ["first draft"]);
+    assert_eq!(paragraph_named(&room[0].session), "first draft", "the block keeps its name");
+    assert_eq!(hub.restore("deal", &owner, first.seq), Ok(false));
+    assert_eq!(hub.restore("deal", &owner, second.seq), Ok(true));
+    settle(&hub, &mut room);
+    assert_eq!(texts(&room[0].session), ["second draft"]);
+    // Names that are no names; no pass; and the versions are kept when the server starts again.
+    for bad in ["", "two\nlines", &"x".repeat(257)] {
+        assert!(matches!(hub.save("deal", &owner, Some(bad)), Err(Refusal::Room(_))), "{bad:?}");
+    }
+    assert!(matches!(hub.save("deal", &[], Some("x")), Err(Refusal::Door(_))));
+    assert!(matches!(hub.versions("deal", &[]), Err(Refusal::Door(_))));
+    // Over HTTP.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let served = Arc::clone(&hub);
+    std::thread::spawn(move || serve_api(&listener, &served));
+    let versions = "/v1/docs/deal/versions";
+    let (status, listed) = http(address, "GET", versions, Some(&reader), "");
+    assert_eq!((status, listed["versions"].as_array().map(Vec::len)), (200, Some(2)));
+    assert_eq!(
+        listed["versions"][0],
+        serde_json::json!({ "seq": first.seq, "name": "first draft", "time": NOW })
+    );
+    assert_eq!(listed["versions"][1]["name"], serde_json::Value::Null);
+    let (status, saved) = http(address, "POST", versions, Some(&owner), r#"{"name":"sent out"}"#);
+    assert_eq!((status, &saved["saved"]["name"]), (200, &serde_json::json!("sent out")));
+    assert_eq!(
+        http(address, "POST", versions, Some(&owner), "{}"),
+        (200, serde_json::json!({ "saved": null }))
+    );
+    let back = format!(r#"{{"seq":{}}}"#, first.seq);
+    assert_eq!(
+        http(address, "POST", "/v1/docs/deal/restore", Some(&owner), &back),
+        (200, serde_json::json!({ "changed": true }))
+    );
+    assert_eq!(
+        http(
+            address,
+            "POST",
+            "/v1/docs/deal/restore",
+            Some(&reader),
+            &format!(r#"{{"seq":{}}}"#, second.seq)
+        )
+        .0,
+        422
+    );
+    assert_eq!(http(address, "POST", "/v1/docs/deal/restore", Some(&owner), "{}").0, 400);
+    assert_eq!(http(address, "POST", "/v1/docs/deal/restore", Some(&owner), r#"{"seq":"1"}"#).0, 400);
+    assert_eq!(http(address, "GET", versions, None, "").0, 401);
+    let get = |path: &str| {
+        use std::io::{Read as _, Write as _};
+        let mut stream = std::net::TcpStream::connect(address).unwrap();
+        let pass = String::from_utf8(reader.clone()).unwrap();
+        stream
+            .write_all(format!("GET {path} HTTP/1.1\r\nAuthorization: Bearer {pass}\r\n\r\n").as_bytes())
+            .unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        answer
+    };
+    assert!(get(&format!("/v1/docs/deal/pdf?version={}", second.seq)).ends_with("\r\n\r\nsecond draft"));
+    assert!(get("/v1/docs/deal/pdf").ends_with("\r\n\r\nfirst draft"));
+    assert!(get("/v1/docs/deal/pdf?version=x").starts_with("HTTP/1.1 400 "));
+    assert!(get("/v1/docs/deal/pdf?page=1").starts_with("HTTP/1.1 400 "));
+    assert!(get("/v1/docs/deal/pdf?version=9999").starts_with("HTTP/1.1 422 "));
+    drop(room);
+    drop(hub);
+    let again = guarded(&dir);
+    let kept = again.versions("deal", &reader).unwrap();
+    assert_eq!(
+        kept.iter().map(|saved| saved.name.clone()).collect::<Vec<_>>(),
+        [Some("first draft".to_owned()), None, Some("sent out".to_owned())]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The text of the block the application calls `body`, as an editor's document has it.
+fn paragraph_named(session: &Session) -> String {
+    let doc = session.view().editor().view();
+    let block = ed_product_clm::paragraph::find(doc, "body").unwrap();
+    doc.text(block).unwrap()
+}
