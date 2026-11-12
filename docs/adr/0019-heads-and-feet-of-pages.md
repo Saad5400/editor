@@ -82,4 +82,4 @@ three with `first: true`): they stand there in place of the others, a click on t
 them, and the Word file says them as its first page's. Every page keeps one room for its text —
 that of the larger of the two heads — because the pages are laid out on one sheet; enforced by
 `the_first_page_has_a_head_of_its_own_where_the_document_gives_it_one` in
-`products/clm/tests/pages.rs` and `what_stands_at_the_ends_of_pages…` in `crates/docx/tests/file.rs`.
+`products/clm/tests/pages.rs` and `what_stands_at_the_ends_of_pages_is_in_parts_of_its_own` in `crates/docx/tests/file.rs`.
