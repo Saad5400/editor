@@ -7,7 +7,7 @@ use std::sync::Arc;
 use ed_api::base::Au;
 use ed_api::display::Color;
 use ed_api::inline::{Object, Shown, TextStyle, picture_address};
-use ed_api::model::{AttrValue, Body, Document, PropKey, Props, TextProps};
+use ed_api::model::{AttrValue, Body, Document, NodeId, PropKey, Props, TextProps};
 use ed_api::{
     Applied, Args, CommandError, Name, Plugin, PropSpec, RegisterError, Registrar, Scope, Told, Tx,
     ValueType, prop_key,
@@ -38,7 +38,9 @@ pub const INSERT_IMAGE: &str = "insert-image";
 /// bytes; an empty one, or none, takes the words away.
 pub const SET_IMAGE_ALT: &str = "set-image-alt";
 const LONGEST_ALT: usize = 1000;
-/// Give the one picture that is picked another `width` and `height`.
+/// Give the one picture that is picked another `width` and `height` — or, with `index`, the picture
+/// of that number among the document's pictures, as `images` tells them: one that floats is not
+/// picked.
 pub const SET_IMAGE_SIZE: &str = "set-image-size";
 
 /// The character a picture is in the text.
@@ -232,7 +234,7 @@ fn words(said: Option<&AttrValue>) -> Result<Option<AttrValue>, CommandError> {
 }
 
 /// The one picture that is picked, with nothing else: its block and where it stands.
-fn picked(tx: &Tx<'_>) -> Option<(ed_api::model::NodeId, u64, u64)> {
+fn picked(tx: &Tx<'_>) -> Option<(NodeId, u64, u64)> {
     let (node, from, to) = tx.span().filter(|(_, from, to)| to.saturating_sub(*from) == 1)?;
     let ids = tx.doc().ids_between(node, from, to)?;
     let is_picture = ids
@@ -241,9 +243,24 @@ fn picked(tx: &Tx<'_>) -> Option<(ed_api::model::NodeId, u64, u64)> {
     is_picture.then_some((node, from, to))
 }
 
+/// The picture that is `index` among the document's pictures in reading order, counted from
+/// none, as `images` tells them: its block and where it stands.
+fn numbered(tx: &Tx<'_>, args: &Args) -> Result<(NodeId, u64, u64), CommandError> {
+    let bad = || CommandError::BadArg(Arc::from("index"));
+    let index = match args.get("index") {
+        Some(AttrValue::Int(index)) => usize::try_from(*index).map_err(|_| bad())?,
+        _ => return Err(bad()),
+    };
+    let found = told(tx.doc(), &Args::new());
+    let (node, at) = found.get(index).and_then(|picture| picture.at).ok_or_else(bad)?;
+    Ok((node, at, at.saturating_add(1)))
+}
+
 fn resize(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let (width, height) = sides(args)?;
-    let Some((node, from, to)) = picked(tx) else {
+    // The picture named by its number — one that floats cannot be picked — or the one picked.
+    let found = if args.get("index").is_some() { Some(numbered(tx, args)?) } else { picked(tx) };
+    let Some((node, from, to)) = found else {
         return Ok(Applied::NotApplicable);
     };
     tx.set_props(node, from, to, vec![(key(WIDTH), Some(width)), (key(HEIGHT), Some(height))])?;
@@ -252,10 +269,6 @@ fn resize(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
 
 fn stand(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let bad = |name: &str| CommandError::BadArg(Arc::from(name));
-    let index = match args.get("index") {
-        Some(AttrValue::Int(index)) => usize::try_from(*index).map_err(|_| bad("index"))?,
-        _ => return Err(bad("index")),
-    };
     let far = |name: &str| match args.get(name) {
         None | Some(AttrValue::Null) => Ok(None),
         Some(AttrValue::Int(units)) if (-FAR..=FAR).contains(units) => Ok(Some(AttrValue::Int(*units))),
@@ -266,11 +279,8 @@ fn stand(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     if x.is_some() != y.is_some() {
         return Err(bad("y"));
     }
-    let found = told(tx.doc(), &Args::new());
-    let Some((node, at)) = found.get(index).and_then(|picture| picture.at) else {
-        return Err(bad("index"));
-    };
-    tx.set_props(node, at, at.saturating_add(1), vec![(key(X), x), (key(Y), y)])?;
+    let (node, from, to) = numbered(tx, args)?;
+    tx.set_props(node, from, to, vec![(key(X), x), (key(Y), y)])?;
     Ok(Applied::Yes)
 }
 

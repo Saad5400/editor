@@ -918,6 +918,20 @@ def main():
         now = floating()
         per = page.evaluate('64 / window.editor.scale')
         check('a picture that floats is moved by the mouse', was['floats'] and abs(now['x'] - was['x'] + 50 * per) < 3 and abs(now['y'] - was['y'] - 30 * per) < 3 and now['width'] == was['width'] and now['floats'], (was, now))
+        # By its lower corner it is made larger, and stays where it stands.
+        corner = page.evaluate("""(image) => {
+            const k = window.editor.scale / 64;
+            const box = document.querySelector(`.ed-page[data-page="${image.page}"]`).getBoundingClientRect();
+            return [box.left + (image.x + image.width) * k - 3, box.top + (image.y + image.height) * k - 3];
+        }""", now)
+        page.mouse.move(corner[0], corner[1])
+        page.mouse.down()
+        page.mouse.move(corner[0] + 15, corner[1] + 10, steps=3)
+        page.mouse.move(corner[0] + 30, corner[1] + 20, steps=3)
+        page.mouse.up()
+        page.wait_for_timeout(100)
+        grown = floating()
+        check('and made larger by its lower corner', abs(grown['width'] - now['width'] - 30 * per) < 3 and abs(grown['height'] - now['height'] - 20 * per) < 3 and (grown['x'], grown['y']) == (now['x'], now['y']) and grown['floats'], (now, grown))
         # Keys for a title's level, a list and where the lines stand.
         page.keyboard.press('Control+End')
         page.keyboard.press('Enter')

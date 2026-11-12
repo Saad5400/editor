@@ -1136,7 +1136,9 @@ export class EditorView {
         const pictures = this.ask('images') ?? [];
         const floating = pictures.findIndex((image) => image.floats && inside(image));
         if (floating >= 0) {
-            this.grab = { field: pictures[floating], picture: true, index: floating, from: [event.clientX, event.clientY], moved: false, page };
+            // By its lower corner it is made larger or smaller; anywhere else it is moved.
+            const corner = atCorner(pictures[floating]);
+            this.grab = { field: pictures[floating], picture: true, corner, index: floating, from: [event.clientX, event.clientY], moved: false, page };
             this.pages.setPointerCapture(event.pointerId);
             return;
         }
@@ -1266,6 +1268,12 @@ export class EditorView {
         const box = this.grabbed(event);
         this.grab = null;
         this.ghost?.remove();
+        if (picture && index !== undefined && corner) {
+            if (moved) {
+                this.run('set-image-size', { index, width: Math.round(box.width), height: Math.round(box.height) });
+            }
+            return;
+        }
         if (picture && index !== undefined) {
             if (moved) {
                 const to = (side) => ({ index, x: Math.round(field.across + side * box.across), y: Math.round(field.down + box.down) });

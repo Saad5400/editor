@@ -6103,6 +6103,16 @@ fn a_picture_may_float_and_may_be_one_colour() {
     let pages = world.settle();
     assert_eq!(pieces(&pages[0], &geometry)[0].text.para.rows[0].line.width, plain.line.width.plus(pt(40)));
     world.run(image::SET_IMAGE_PLACE, &place(0).with("x", far(150)).with("y", far(-20)));
+    // Named by its number it is given another size too: one that floats cannot be picked.
+    let sized_as = place(0).with("width", far(50)).with("height", far(20));
+    world.run(image::SET_IMAGE_SIZE, &sized_as);
+    let larger = pictures(&paint(&world.settle()[0], &geometry));
+    assert_eq!((larger[0].1.width, larger[0].1.height), (pt(50), pt(20)));
+    assert_eq!(
+        world.try_run(image::SET_IMAGE_SIZE, &place(3).with("width", far(50)).with("height", far(20))),
+        Err(CommandError::BadArg(Arc::from("index")))
+    );
+    world.run(image::SET_IMAGE_SIZE, &place(0).with("width", far(40)).with("height", far(30)));
     // There must be such a picture, and a place is two lengths or none.
     let bad = |name: &str| Err(CommandError::BadArg(Arc::from(name)));
     assert_eq!(world.try_run(image::SET_IMAGE_PLACE, &place(1)), bad("index"));

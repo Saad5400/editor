@@ -20,7 +20,7 @@ version shown on the pages, the Word file, handles for a finger — are built (A
   and clauses put back as what they were; cells put into the cells under the caret; the widths
   of a pasted table's columns.
 - Tables: lines and padding of a single cell, a table wider than the page.
-- Pictures: text flowing round one, cropping, one that floats made larger by its corner; its
+- Pictures: text flowing round one, cropping; its
   words (`alt`) are kept in the Word file and not yet in the PDF, which has no tags.
 - Titles: numbers in other shapes than `1.1.` (titles that say so are numbered by their levels;
   `ask('titles')` tells the outline for a panel beside the pages).
