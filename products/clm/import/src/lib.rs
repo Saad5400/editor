@@ -1314,6 +1314,10 @@ impl Writer {
         let above = self.gap.take().unwrap_or(0.0);
         let old_rows = rows_of(node);
         let rows = placed(&old_rows);
+        // A cell another lay over held nothing in the old editor; one that does hold words is told.
+        for _ in 0..covered_words(&old_rows) {
+            self.left_out("the words of a cell another cell lay over");
+        }
         let cols = rows.iter().flatten().map(|cell| cell.col.saturating_add(cell.over)).max().unwrap_or(0);
         if rows.is_empty() || cols == 0 {
             self.left_out("node table (without cells)");
@@ -1414,6 +1418,26 @@ impl Writer {
         }
         Ok(Some(grid))
     }
+}
+
+/// How many cells of an old table lie under a cell merged over them the old editor's own way and
+/// still hold words: such cells are no cells here, and their words are not seen in either editor.
+fn covered_words(rows: &[Vec<Value>]) -> usize {
+    let said = |old: &Value, name: &str| {
+        let found = old.get("attrs").and_then(|attrs| attrs.get(name)).and_then(Value::as_str);
+        found.filter(|found| !found.is_empty()).map(str::to_owned)
+    };
+    let reaches = |old: &Value| {
+        old.get("attrs").and_then(|attrs| attrs.get("rmMergeOrigin")) == Some(&Value::Bool(true))
+    };
+    let over: BTreeSet<String> =
+        rows.iter().flatten().filter(|old| reaches(old)).filter_map(|old| said(old, "rmCellId")).collect();
+    let worded = |old: &&Value| {
+        let mut words = String::new();
+        gather(old, &mut words);
+        !words.trim().is_empty() && said(old, "rmMergedTo").is_some_and(|origin| over.contains(&origin))
+    };
+    rows.iter().flatten().filter(worded).count()
 }
 
 /// How wide each column of an old table is where the table says its columns' shares of its room

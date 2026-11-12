@@ -720,7 +720,7 @@ fn cells_merged_the_old_editor_s_own_way_and_columns_that_say_their_share_come_o
     let rows = [
         row(&[
             cell(r#""rmCellId":"A","rmMergeOrigin":true,"rmColspan":2,"rmRowspan":1"#, "wide"),
-            cell(r#""rmCellId":"B","rmMergedTo":"A","rmHideMode":"none""#, ""),
+            cell(r#""rmCellId":"B","rmMergedTo":"A","rmHideMode":"none""#, "hidden words"),
             cell(r#""rmCellId":"C","colwidth":[70]"#, "c"),
         ]),
         row(&[
@@ -742,7 +742,9 @@ fn cells_merged_the_old_editor_s_own_way_and_columns_that_say_their_share_come_o
     );
     let (doc, report) = made(&json);
     assert_eq!(texts(&doc), ["wide", "c", "tall", "e", "lone", "odd", "i", "x", "y", "z"]);
-    assert!(report.left_out.is_empty(), "{:?}", report.left_out);
+    // The old editor left a cell that another lay over empty; one that still held words is told.
+    assert_eq!(report.left_out.get("the words of a cell another cell lay over"), Some(&1));
+    assert_eq!(report.left_out.len(), 1, "{:?}", report.left_out);
     let blocks = text_blocks(&doc);
     let cell_of = |at: usize| doc.parent_of(blocks[at]).unwrap();
     let table = doc.node(doc.parent_of(cell_of(0)).unwrap()).unwrap();
