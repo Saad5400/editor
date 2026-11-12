@@ -17,6 +17,25 @@ use ed_layout::{Geometry, Paginator, Policy, Resources};
 use ed_text::Font;
 
 /// The sheet of a document that says nothing about its own: A4 with margins of an inch.
+/// The shortest secret passes may be signed with, in bytes.
+const SHORTEST_SECRET: usize = 32;
+
+/// The secrets a file holds, a line each, without the white space around them: the first is the
+/// one the server seals its own messages with, and a pass signed with any of them is good. So the
+/// application moves to a new secret without turning anyone away: the new one is written first,
+/// the old one under it, and taken out once no pass under it is good any more.
+pub fn secrets(stored: &[u8]) -> Result<(Vec<u8>, Vec<Vec<u8>>), String> {
+    let mut all = stored.split(|byte| *byte == b'\n').map(<[u8]>::trim_ascii).filter(|line| !line.is_empty());
+    let Some(first) = all.next() else {
+        return Err("there is none".to_owned());
+    };
+    let older: Vec<Vec<u8>> = all.map(<[u8]>::to_vec).collect();
+    if first.len() < SHORTEST_SECRET || older.iter().any(|secret| secret.len() < SHORTEST_SECRET) {
+        return Err(format!("a secret is at least {SHORTEST_SECRET} bytes"));
+    }
+    Ok((first.to_vec(), older))
+}
+
 fn a4() -> Geometry {
     let inch = Au::points(72);
     Geometry {

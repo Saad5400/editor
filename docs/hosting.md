@@ -12,7 +12,10 @@ ed-clm-server <address> <documents> <secret file> [application's address [fonts 
 - `<address>`: where browsers reach the rooms, over WebSocket. Behind the application's proxy,
   which brings TLS.
 - `<documents>`: a directory; one directory per document is kept under it. Back it up as files.
-- `<secret file>`: at least 32 bytes, shared with the application and nobody else [0023].
+- `<secret file>`: at least 32 bytes, shared with the application and nobody else [0023]. To
+  change it without turning anyone away, write the new secret on the first line and the old one
+  under it: passes signed with either are good, the server seals its own messages with the
+  first. Take the old line out, and start the server again, once no pass under it is good any more.
 - `[application's address]`: where the application's own side asks and writes over HTTP [0028].
   Only the application's machines should reach it.
 - `[fonts]`: a directory of font files (`amiri.ttf`, `amiri-bold.ttf`, …); with it the server makes

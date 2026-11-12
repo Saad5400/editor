@@ -428,6 +428,7 @@ const NOW: u64 = 1_000;
 fn guarded(dir: &Path) -> Hub {
     let door = Door {
         secret: SECRET.to_vec(),
+        older: vec![b"the secret the application had before, long".to_vec()],
         now: || NOW,
         known: seat_known,
         allows: seat_allows,
@@ -663,6 +664,14 @@ fn only_who_the_application_vouches_for_comes_in_to_do_what_their_seat_allows() 
     let late = Pass { expires: NOW - 1, ..stranger.clone() };
     assert!(refused(pass::write(SECRET, &late).unwrap().as_bytes()).contains("no longer good"));
     assert!(!dir.join("deal").exists(), "who is not let in leaves nothing behind");
+    // While the application moves to a new secret, a pass under the one it had before is good too:
+    // as good, and no better — its time runs out the same.
+    let under_old = |pass: &Pass| pass::write(b"the secret the application had before, long", pass).unwrap();
+    let (seat, welcome) = hub.join("deal", 0, under_old(&stranger).as_bytes()).unwrap();
+    assert_eq!(seat_of(&welcome), "owner");
+    hub.leave(&seat);
+    assert!(refused(under_old(&late).as_bytes()).contains("nobody signed"));
+    assert!(hub.remove("deal", under_old(&stranger).as_bytes()).unwrap());
     // Good to its last second; and through a message, as a connection sends it.
     let exact = pass::write(SECRET, &stranger).unwrap();
     let mut seat = None;

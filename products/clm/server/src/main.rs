@@ -24,28 +24,25 @@ use std::sync::Arc;
 
 use ed_bind_server::{Door, Hub, serve, serve_api};
 
-/// The shortest secret passes may be signed with, in bytes.
-const SHORTEST_SECRET: usize = 32;
-
 #[allow(clippy::disallowed_types, reason = "the door of the server reads the clock; the core never does")]
 fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs())
 }
 
 /// The door the third argument asks for: none for `--open`, else one that checks passes against the
-/// secret in the file, without the white space around it.
+/// secrets in the file: the first line's, and — while the application moves to a new secret — those
+/// of the lines after it.
 fn door(asked: &str) -> Result<Option<Door>, String> {
     if asked == "--open" {
         return Ok(None);
     }
     let stored =
         std::fs::read(asked).map_err(|error| format!("cannot read the secret in {asked}: {error}"))?;
-    let secret = stored.trim_ascii().to_vec();
-    if secret.len() < SHORTEST_SECRET {
-        return Err(format!("the secret in {asked} is shorter than {SHORTEST_SECRET} bytes"));
-    }
+    let (secret, older) =
+        ed_clm_server::secrets(&stored).map_err(|why| format!("the secret in {asked}: {why}"))?;
     Ok(Some(Door {
         secret,
+        older,
         now,
         known: ed_product_clm::seat_known,
         allows: ed_product_clm::seat_allows,

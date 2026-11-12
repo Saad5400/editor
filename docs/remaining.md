@@ -62,8 +62,8 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 - More than one server process for one document; a store on a database (one message is at most
   8 MB, one connection is read at five hundred messages a second after a first six hundred, a
   room nobody is in is closed within two minutes and opened again from what is stored).
-- Passes good once only; two secrets at a time (ADR 0045 gives and takes seats while their
-  holders are in the room).
+- Passes good once only (ADR 0045 gives and takes seats while their holders are in the room;
+  the secret file may hold the old secret under the new one while the application changes it).
 
 ## Not tried
 

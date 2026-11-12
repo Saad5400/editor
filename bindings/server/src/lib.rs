@@ -153,6 +153,9 @@ enum Work<'a> {
 pub struct Door {
     /// What the application signs passes with (see [`pass`]).
     pub secret: Vec<u8>,
+    /// Secrets passes may still be signed with, while the application moves from one to another:
+    /// a pass under any of them is as good as one under the first.
+    pub older: Vec<Vec<u8>>,
     /// The time now, in seconds of Unix time.
     pub now: fn() -> u64,
     /// Whether there is a seat of this name.
@@ -438,7 +441,14 @@ impl Hub {
         let Some(door) = &self.door else {
             return Ok(None);
         };
-        let pass = pass::read(&door.secret, pass, (door.now)())?;
+        let now = (door.now)();
+        // Why the first secret turned the pass away is what is said, if no other takes it.
+        let pass = match pass::read(&door.secret, pass, now) {
+            Ok(pass) => pass,
+            Err(reason) => {
+                door.older.iter().find_map(|secret| pass::read(secret, pass, now).ok()).ok_or(reason)?
+            }
+        };
         if pass.doc != doc {
             return Err("a pass for another document".to_owned());
         }

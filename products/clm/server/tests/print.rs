@@ -112,6 +112,23 @@ fn a_contract_is_made_into_a_pdf_file_in_the_fonts_of_a_directory() {
 }
 
 #[test]
+fn a_file_of_secrets_holds_the_one_in_use_and_those_still_good() {
+    use ed_clm_server::secrets;
+    let (new, old) = ("n".repeat(32), "o".repeat(40));
+    // One secret, with the line's end a file has.
+    assert_eq!(secrets(format!("{new}\n").as_bytes()), Ok((new.clone().into_bytes(), vec![])));
+    // The first line's is the one in use; those under it are still good. Empty lines and the room
+    // around a secret are nothing.
+    let both = format!("\n  {new} \r\n\n{old}\n");
+    assert_eq!(secrets(both.as_bytes()), Ok((new.clone().into_bytes(), vec![old.clone().into_bytes()])));
+    // None at all, or one too short to be a secret — whichever line it is on — is no file of secrets.
+    assert!(secrets(b"").is_err() && secrets(b" \n\n").is_err());
+    assert!(secrets("s".repeat(31).as_bytes()).is_err());
+    assert!(secrets(format!("{new}\nshort").as_bytes()).is_err());
+    assert!(secrets("s".repeat(32).as_bytes()).is_ok());
+}
+
+#[test]
 fn a_printer_needs_a_directory_with_fonts_in_it() {
     let reason = |dir: &std::path::Path| printer(dir).err().unwrap();
     let missing = std::env::temp_dir().join("ed-print-no-such-directory");
