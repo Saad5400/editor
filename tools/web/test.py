@@ -983,6 +983,25 @@ def main():
             }""")
             again = again[again.rfind('Lease</h1>'):]
             check('with its looks, its link, and what its lists count with', '<b>tenant</b>' in again and '<a href="https://example.com/rent">the rent</a>' in again and '<ol><li dir="ltr">first</li><li dir="ltr">second</li></ol><ul><li dir="ltr">dot</li></ul>' in again and '<i>100</i>' in again and 'dir="rtl" style="text-align:center">عقد إيجار' in again, again[:900])
+            # The Word file this editor writes (`cargo xtask docx-test` leaves one) is read too.
+            own = os.path.join(ROOT, 'target', 'contract.docx')
+            if os.path.exists(own):
+                with open(own, 'rb') as file:
+                    packed = base64.b64encode(file.read()).decode()
+                page.keyboard.press('Control+End')
+                page.keyboard.press('Enter')
+                count = len(texts())
+                titles_before = page.evaluate("window.editor.ask('titles').length")
+                done = page.evaluate("""async (packed) => {
+                    const bytes = Uint8Array.from(atob(packed), (letter) => letter.charCodeAt(0));
+                    return window.editor.bringWord(bytes);
+                }""", packed)
+                page.wait_for_timeout(200)
+                read = [text for text in texts()[count - 1:] if text]
+                gained = page.evaluate("window.editor.ask('titles').length") - titles_before
+                check('the Word file this editor writes is read back with its title and its text', done is True and read[0] == 'عقد تقديم خدمات' and len(read) > 8 and gained >= 1, (done, read[:4], gained))
+            else:
+                print('web-test: no Word file of this editor here (cargo xtask docx-test leaves one), none is read back')
             refused = page.evaluate("window.editor.bringWord(new Blob(['not a Word file']))")
             check('a file that is no Word file puts nothing in', refused is False, refused)
         # With the shift key the words alone go in.

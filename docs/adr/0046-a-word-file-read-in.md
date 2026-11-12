@@ -25,6 +25,7 @@ Status: accepted, 2026-11-12. Source: the product owner's measure for the editor
 | Decision | Enforcing artifact |
 | --- | --- |
 | 1–3 | three checks in `cargo xtask web-test`: a file LibreOffice makes out of HTML is read in a real Chromium — title, text, both lists, table, link, looks, a paragraph from the right in the middle — and a file that is no Word file puts nothing in |
+| 1–3 | a fourth check there: the Word file this editor writes (ADR 0035) is read back with its title and its text |
 | 2 | the tests of ADR 0044's command |
 
 ## Not built yet
