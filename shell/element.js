@@ -11,8 +11,11 @@
 // whenever the connection comes back). Without `server` the document is one of the page alone.
 //
 // Properties, set before the element is put on the page or at any time before `ready`: `upload`
-// (a function that keeps a picture's file and resolves with its address) and `names` (a function
-// from who someone is to the name shown over their caret).
+// (a function that keeps a picture's file and resolves with its address), `names` (a function
+// from who someone is to the name shown over their caret), `words` (the words on a finger's menu:
+// `{ copy, cut, paste, all }`) and `askLink` (a function that, given the address a link leads to
+// now, answers the one it should lead to, `''` for none, `null` for never mind — the
+// application's own box in place of the browser's).
 //
 // Once the editor stands: `element.view`, `element.link`, `element.seat`, and the events `ready`
 // (detail: `{ view, link, seat }`), `change` (what the view's `onChange` hands over), `field` (the
@@ -30,6 +33,8 @@ class EdEditor extends HTMLElement {
         this.seat = null;
         this.upload = null;
         this.names = null;
+        this.words = null;
+        this.askLink = null;
         this.opening = null;
     }
 
@@ -78,6 +83,7 @@ class EdEditor extends HTMLElement {
                 fonts: JSON.parse(said('fonts') ?? '[]'),
                 upload: this.upload ?? undefined,
                 names: this.names ?? undefined,
+                words: this.words ?? undefined,
             });
             // Taken off the page while it opened: nothing is left standing.
             if (!this.isConnected) {
@@ -86,6 +92,9 @@ class EdEditor extends HTMLElement {
                 return;
             }
             Object.assign(this, { view, link, seat });
+            if (this.askLink) {
+                view.askLink = this.askLink;
+            }
             view.onChange((change) => this.tell('change', change));
             view.onField = (field) => this.tell('field', field);
             view.onPeople = (people) => this.tell('people', people);

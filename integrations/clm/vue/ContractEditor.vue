@@ -23,6 +23,11 @@ const props = withDefaults(
         upload?: (file: File) => Promise<string>;
         // The name shown over another user's caret, from who the pass says they are.
         names?: (who: string) => string;
+        // The words on the menu a finger gets beside what it picked.
+        words?: { copy?: string; cut?: string; paste?: string; all?: string };
+        // The application's own box for a link's address: given the one there is, answers the new
+        // one, '' for none, null for never mind.
+        askLink?: (now: string) => string | null | Promise<string | null>;
     }>(),
     { fonts: () => [], reading: 'auto' },
 );
@@ -65,6 +70,8 @@ onMounted(async () => {
     }
     element.upload = props.upload ?? null;
     element.names = props.names ?? null;
+    element.words = props.words ?? null;
+    element.askLink = props.askLink ?? null;
     element.style.height = '100%';
     element.addEventListener('ready', (event: CustomEvent) => {
         view.value = event.detail.view;

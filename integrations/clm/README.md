@@ -39,7 +39,7 @@ outside the application.
    `EDITOR_APPLICATION_ADDRESS` and `EDITOR_SECRET` (the content of the secret file).
 
 4. **Give the page its passes**: a route to `EditorPassController`, with CLM's own check of who may
-   open the contract and the seat they get — `owner`, `editor`, `suggester`, `reader`, or
+   open the contract and the seat they get — `owner`, `editor`, `suggester`, `commenter`, `reader`, or
    `party:<name>` for someone who only fills their own fields.
 
 5. **Put the editor on the page**:
@@ -54,6 +54,8 @@ outside the application.
        :who="user.name"
        :fonts="fonts"
        :upload="uploadPicture"
+       :words="{ copy: 'نسخ', cut: 'قص', paste: 'لصق', all: 'تحديد الكل' }"
+       :ask-link="askForLink"
        @ready="({ seat }) => (canWrite = seat !== 'reader')"
        @field="openFieldDialog"
        @people="(people) => (present = people)"
@@ -78,7 +80,9 @@ outside the application.
    $open = $server->ask("contract-{$contract->id}", 'suggestions');         // suggestions nobody answered
    $server->fillAsParty("contract-{$contract->id}", 'buyer', 'buyer-signature', $signatureUrl);
    $server->settleParty("contract-{$contract->id}", 'buyer');               // the buyer signed: its fields stand
-   $pdf = $server->pdf("contract-{$contract->id}", pictures: [$signatureUrl => $bytes], clean: true);
+   $pdf = $server->pdf("contract-{$contract->id}", pictures: [$signatureUrl => $bytes], clean: true,
+       title: $contract->title, author: $workspace->name);
+   $outline = $server->ask("contract-{$contract->id}", 'titles');           // titles, for a list beside the pages
    ```
 
 ## Trying the PHP side
@@ -96,6 +100,8 @@ files, and takes what it made away again.
 
 - Who gets which seat, and when a contract becomes read-only (after signing: hand out `reader`).
 - Where pictures are kept (`upload`), and how their bytes reach `pdf()` when the file is made.
-- The panels beside the pages: fields, comments, suggestions, versions. The editor tells what they
-  show (`ask`) and does what their buttons ask (`run`); drawing them is CLM's.
+- The panels beside the pages: fields, comments, suggestions, versions, the outline of titles.
+  The editor tells what they show (`ask`) and does what their buttons ask (`run`); drawing them
+  is CLM's. So is the box that asks for a link's address (`askLink`), if the browser's own is
+  not wanted.
 - What replaces the old editor's Yjs documents and their server once the move is made.
