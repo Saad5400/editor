@@ -1110,6 +1110,20 @@ fn the_application_makes_a_document_out_of_another_and_takes_one_away() {
     assert_eq!(http(address, "GET", "/v1/docs/deal-11", Some(&reader("deal-11")), "").1["stored"], false);
     assert_eq!(status("GET", "/v1/docs/model", None, ""), 401);
     assert_eq!(status("PATCH", "/v1/docs/model", Some(&reader("model")), ""), 404);
+    // The documents stored, for a pass made out for all of them in a seat that keeps documents.
+    let all = pass_for("*", "backend", "owner");
+    assert_eq!(hub.list(&all), Ok(vec!["deal-9".to_owned(), "model".to_owned()]));
+    assert!(matches!(hub.list(&pass_for("*", "backend", "editor")), Err(Refusal::Door(_))));
+    assert!(matches!(hub.list(&owner("model")), Err(Refusal::Door(_))), "a pass for one document");
+    assert!(matches!(hub.list(&[]), Err(Refusal::Door(_))));
+    assert!(matches!(hub.info("model", &all), Err(Refusal::Door(_))), "a pass for all opens none");
+    assert!(come_in(&hub, "model", 0, "u1", "owner").is_ok() && hub.join("model", 0, &all).is_err());
+    std::fs::write(dir.join("a file"), "no document").unwrap();
+    assert_eq!(
+        http(address, "GET", "/v1/docs", Some(&all), ""),
+        (200, serde_json::json!({ "documents": ["deal-9", "model"] }))
+    );
+    assert_eq!(status("GET", "/v1/docs", Some(&owner("model")), ""), 401);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

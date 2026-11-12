@@ -663,6 +663,26 @@ impl Hub {
         done.map_err(Refusal::Room)
     }
 
+    /// The names of the documents stored, in order. Where there is a door: for a pass made out for
+    /// all documents (`*` in place of a name), in a seat that keeps documents.
+    pub fn list(&self, pass: &[u8]) -> Result<Vec<String>, Refusal> {
+        let admitted = self.admitted("*", pass).map_err(Refusal::Door)?;
+        if let (Some(door), Some((_, seat))) = (&self.door, admitted)
+            && !(door.keeps)(&seat)
+        {
+            return Err(Refusal::Door("a pass for a seat that keeps no documents".to_owned()));
+        }
+        let entries = std::fs::read_dir(&self.dir).map_err(|error| Refusal::Room(error.to_string()))?;
+        let mut names: Vec<String> = entries
+            .filter_map(Result::ok)
+            .filter(|entry| entry.path().is_dir())
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|name| named(name))
+            .collect();
+        names.sort();
+        Ok(names)
+    }
+
     /// How a document stands, for the application to know without opening it: whether anything is
     /// stored under the name, the number of its last commit — which grows with every change, so the
     /// application can tell whether it has changed since it last looked — and who is in its room now,

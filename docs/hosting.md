@@ -87,6 +87,7 @@ Over HTTP on the application's address, the pass in `Authorization: Bearer <pass
 | `POST /v1/docs/<doc>/pdf` `{"pictures": {"<address>": "<base64>"}}` | the same, with the pictures the application keeps — signatures, uploads — drawn where the document names those addresses (`ask` `images` and `fields` say which); with `"clean": true` without the colours that mark fields — the file to sign and keep |
 | `PUT /v1/docs/<doc>` `{"copy_of": "<other>"}` | a document made out of another (a contract from a template) |
 | `DELETE /v1/docs/<doc>` | the document taken away, once nobody is in it |
+| `GET /v1/docs` | the documents stored, `{"documents": ["…"]}`; the pass is made out for `*` in the owner's seat |
 | `GET /v1/docs/<doc>` | how it stands: `{"stored": true, "seq": 41, "people": [{"who": "…", "seat": "…"}]}`; `seq` grows with every change |
 | `GET /v1/docs/<doc>/versions`, `POST` there `{"name": "…"}` | saved versions listed, one saved |
 | `POST /v1/docs/<doc>/restore` `{"seq": 7}` | the document made to read as that version did |
@@ -100,5 +101,4 @@ else, and neither can a request made in its name [0022].
 
 ## 5. What is not there yet
 
-See "Not built yet" at the end of each ADR. Chief for an application: there is no list of stored
-documents, and the application is not told when a document changes — it asks (`seq`).
+See "Not built yet" at the end of each ADR. Chief for an application: the application is not told when a document changes — it asks (`seq`).

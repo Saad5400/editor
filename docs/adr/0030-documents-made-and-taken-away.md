@@ -21,16 +21,17 @@ Status: accepted, 2026-11-12. Source: the old application started every contract
    anyone: whether anything is stored under the name, the number of its last commit — which grows
    with every change, so the application can tell whether it changed since it last looked — and
    who is in its room, each as the application named them, with their seat. Any seat may ask.
+6. `Hub::list` (`GET /v1/docs`) names the documents stored, for a pass made out for all documents
+   (`*` in place of a name) in a seat that keeps documents. Such a pass opens no document.
 
 ## Enforced by
 
 | Decision | Enforcing artifact |
 | --- | --- |
-| 1–5 | `the_application_makes_a_document_out_of_another_and_takes_one_away` in `bindings/server/tests/rooms.rs`, also over a real socket; `a_party_seated_to_sign_fills_its_own_fields_and_nothing_else` for who keeps; `tools/mutants/keep.py` |
+| 1–6 | `the_application_makes_a_document_out_of_another_and_takes_one_away` in `bindings/server/tests/rooms.rs`, also over a real socket; `a_party_seated_to_sign_fills_its_own_fields_and_nothing_else` for who keeps; `tools/mutants/keep.py` |
 | 1, 3, 4 | two checks in `cargo xtask sync-test`: a copy made over HTTP, opened in a browser page and written in; taken away only once the page is closed |
 
 ## Not built yet
 
 A document made from the old editor's JSON through this way (the move is a program, ADR 0020), a
-copy of a saved version, a document taken away kept for a while before it is gone, a list of the
-documents stored, a copy whose fields are emptied.
+copy of a saved version, a document taken away kept for a while before it is gone, a copy whose fields are emptied.

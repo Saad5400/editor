@@ -11,7 +11,8 @@
 //! and with `"clean": true` the file is without the colours that mark fields. `PUT /v1/docs/<document>` with `{"copy_of": "<another>"}` makes the document
 //! as a copy of another and answers `{"made": true}`; `DELETE /v1/docs/<document>` takes it away and
 //! answers `{"removed": true}`, or `false` if there was none; `GET` there says how it stands:
-//! `{"stored": true, "seq": 41, "people": [{"who": "…", "seat": "…"}]}` — `seq` grows with every change. `GET /v1/docs/<document>/versions` lists
+//! `{"stored": true, "seq": 41, "people": [{"who": "…", "seat": "…"}]}` — `seq` grows with every change.
+//! `GET /v1/docs` lists the documents stored, `{"documents": ["…"]}`, for a pass made out for `*`. `GET /v1/docs/<document>/versions` lists
 //! the saved versions, `{"versions": [{"seq": 7, "name": "...", "time": ...}]}`; `POST` there with
 //! `{"name": "..."}` saves one and answers it (`{"saved": null}` when no name is said and the document
 //! reads as its last version does); `POST /v1/docs/<document>/restore` with `{"seq": 7}` makes the
@@ -150,6 +151,7 @@ fn answer(hub: &Hub, asked: &Asked) -> (u16, Answer) {
         (["", "v1", "docs", doc], "PUT") => {
             kept(hub.copy(&copied(&asked.body), doc, &asked.pass).map(|()| json!({ "made": true })))
         }
+        (["", "v1", "docs"], "GET") => kept(hub.list(&asked.pass).map(|names| json!({ "documents": names }))),
         (["", "v1", "docs", doc], "GET") => kept(hub.info(doc, &asked.pass).map(|info| {
             let people: Vec<Value> =
                 info.people.iter().map(|(who, seat)| json!({ "who": who, "seat": seat })).collect();
