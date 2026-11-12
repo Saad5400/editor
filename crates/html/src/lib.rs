@@ -66,7 +66,14 @@ fn stretch(out: &mut String, stretch: &Stretch, start: &TextStyle) {
                     }
                     out.push('>');
                 }
-                Shown::Boxed { text, .. } => out.push_str(&safe(text)),
+                // What the object's plugin wrote of it goes along, so that it is put in again as itself.
+                Shown::Boxed { text, .. } => match &object.carried {
+                    Some(carried) => {
+                        let _ =
+                            write!(out, r#"<span data-ed-object="{}">{}</span>"#, safe(carried), safe(text));
+                    }
+                    None => out.push_str(&safe(text)),
+                },
             }
         }
         return;

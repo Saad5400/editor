@@ -34,9 +34,22 @@ Status: accepted, 2026-11-12. Source: the old editor (Tiptap reads and writes HT
 | 1–4 | five checks in `cargo xtask web-test`: HTML pasted, a picture in it, copied, copied and pasted again, and the words alone |
 | 1, 3 | planted bugs: `tools/mutants/clip.py` |
 
+## A field goes as itself
+
+A field copied is a field where it is pasted. Its plugin writes it out for the clipboard as the
+command that puts one in and what that command is told (`insert-field?type=s:text&name=s:…`,
+each value saying its kind), without its name for the application; the HTML carries that on the
+element that holds the words the field shows (`data-ed-object`), so another program still gets
+the words. Pasting hands it to the paste command as `0.0.object`, and the paste plugin runs it —
+only a command it knows to bring an object, never one the clipboard names freely, and with a
+name of its own that the clipboard cannot say. What does not read so is refused with the rest.
+Enforced by `a_field_brought_as_itself_is_a_field_again_with_a_name_of_its_own` in
+`products/clm/tests/pages.rs`, the copy test in `bindings/wasm/tests/session.rs`, one check in
+`web-test`, and planted bugs in `tools/mutants/clip.py`.
+
 ## Not built yet
 
-- Fields and clauses copied from this editor and put back as what they were (a field is pasted
-  as the words it shows); a pasted picture kept by the application's `upload` (it keeps the address it came with).
+- Clauses copied from this editor and put back as what they were (their words are pasted as
+  paragraphs); a pasted picture kept by the application's `upload` (it keeps the address it came with).
 - The widths of a pasted table's columns (cells that lie over others are brought so).
 - What Word puts on the clipboard beyond HTML (its own lists say their numbers as text).

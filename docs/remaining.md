@@ -16,8 +16,8 @@ version shown on the pages, the Word file, handles for a finger — are built (A
   a level, a list, and say where lines stand): signs changed as they are typed.
 - Picking: from outside a table into it as whole cells (ADR 0043 picks cells from corner to
   corner, and `pick-column` a column).
-- Copying and pasting (ADR 0044 keeps looks, titles, lists, tables, links and pictures): fields
-  and clauses put back as what they were; the widths of a pasted table's columns.
+- Copying and pasting (ADR 0044 keeps looks, titles, lists, tables, links and pictures, and a
+  field as a field): clauses put back as clauses; the widths of a pasted table's columns.
 - Tables: lines and padding of a single cell, a table wider than the page, a column of titles
   (rows and columns are made once more and moved a place; rows at the head are titles).
 - Pictures: text flowing round one, cropping; its

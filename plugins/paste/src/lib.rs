@@ -7,6 +7,7 @@ use std::sync::Arc;
 use ed_api::model::{AttrValue, NodeId, PropKey, Props, TextProps};
 use ed_api::{Applied, Args, CommandError, Name, Plugin, RegisterError, Registrar, Tx, attr_key, kind_id};
 use ed_plugin_editing as editing;
+use ed_plugin_field as field;
 use ed_plugin_heading as heading;
 use ed_plugin_image as image;
 use ed_plugin_list as list;
@@ -21,7 +22,8 @@ pub const ID: &str = "paste";
 /// `0.list` (a kind of list) with `0.depth`, `0.align` (`center`, `end`, `justify`) and `0.dir`
 /// (`rtl`, `ltr`); its text is `0.n` stretches, each `0.0.text` with, where wanted, `0.0.bold`,
 /// `0.0.italic`, `0.0.underline`, `0.0.strike`, `0.0.color`, `0.0.highlight`, `0.0.size`,
-/// `0.0.font` and `0.0.link`. A stretch that says `0.0.image` in place of text is a picture had
+/// `0.0.font` and `0.0.link`. A stretch that says `0.0.object` is an object carried as itself —
+/// a field — written as its plugin wrote it out. A stretch that says `0.0.image` in place of text is a picture had
 /// from that address, `0.0.width` by `0.0.height` in 1/64 point, with `0.0.alt` for what it shows
 /// in words. A table says `0.rows` and `0.cols`, and each cell its own blocks
 /// the same way under `0.<row>.<col>.`; a cell that lies over more than its own place says
@@ -43,6 +45,39 @@ const DEEPEST: usize = 3;
 struct Run {
     text: Arc<str>,
     looks: Vec<(PropKey, Option<AttrValue>)>,
+    /// In place of text: an object put in by the command of the plugin whose it is, told this.
+    object: Option<(&'static str, Args)>,
+}
+
+/// The commands that put an object in again as itself, by the name it was carried under: only
+/// these are run for what a clipboard says, whatever it says.
+const BRINGERS: [&str; 1] = [field::INSERT_FIELD];
+
+/// What an object carried on a clipboard says: the command that puts it in, and what it is told —
+/// `name?key=k:value&…`, each value a word (`s:`), a whole number (`i:`) or yes (`b:`), with the
+/// signs `%`, `&` and `=` written as numbers. Nothing for what does not read so, or names a
+/// command that brings no object.
+fn carried(said: &str) -> Option<(&'static str, Args)> {
+    let (name, rest) = said.split_once('?').unwrap_or((said, ""));
+    let command = BRINGERS.iter().find(|known| **known == name).copied()?;
+    let mut args = Args::new();
+    for pair in rest.split('&').filter(|pair| !pair.is_empty()) {
+        let (key, value) = pair.split_once('=')?;
+        let (kind, value) = value.split_once(':')?;
+        let value = value.replace("%26", "&").replace("%3D", "=").replace("%25", "%");
+        let value = match kind {
+            "s" => AttrValue::Str(Arc::from(value)),
+            "i" => AttrValue::Int(value.parse().ok()?),
+            "b" => AttrValue::Bool(value == "1"),
+            _ => return None,
+        };
+        // Its name for the application is not the clipboard's to say.
+        if key == "id" {
+            return None;
+        }
+        args = args.with(key, value);
+    }
+    Some((command, args))
 }
 
 struct Words {
@@ -108,7 +143,16 @@ fn run(args: &Args, under: &str) -> Result<Run, CommandError> {
             return Err(bad(&pictured));
         };
         let looks = image::brought(src, width, height, said("alt")).ok_or_else(|| bad(&pictured))?;
-        return Ok(Run { text: Arc::from(image::OBJECT.to_string()), looks });
+        return Ok(Run { text: Arc::from(image::OBJECT.to_string()), looks, object: None });
+    }
+    // An object carried as itself: the command of its plugin puts it in.
+    let carries = format!("{under}object");
+    if let Some(said) = args.get(&carries) {
+        let object = match said {
+            AttrValue::Str(said) => carried(said).ok_or_else(|| bad(&carries))?,
+            _ => return Err(bad(&carries)),
+        };
+        return Ok(Run { text: Arc::from(""), looks: Vec::new(), object: Some(object) });
     }
     let name = format!("{under}text");
     let text = match args.get(&name) {
@@ -135,7 +179,7 @@ fn run(args: &Args, under: &str) -> Result<Run, CommandError> {
             Some(_) => return Err(bad(&name)),
         }
     }
-    Ok(Run { text, looks })
+    Ok(Run { text, looks, object: None })
 }
 
 fn blocks(args: &Args, under: &str, depth: usize) -> Result<Vec<Block>, CommandError> {
@@ -255,6 +299,16 @@ fn put(tx: &mut Tx<'_>, all: &[Block]) -> Result<(), CommandError> {
                     (new, 0)
                 };
                 for run in &words.runs {
+                    if let Some((command, told)) = &run.object {
+                        // A name of its own, which no other object of the document has: the next
+                        // number of the one who brings it.
+                        let fresh = tx.fresh(1)?;
+                        let name = format!("o{}-{}", fresh.actor().get(), fresh.counter());
+                        tx.place_caret(target, at)?;
+                        tx.run(command, &told.clone().with("id", AttrValue::Str(Arc::from(name))))?;
+                        at = at.saturating_add(1);
+                        continue;
+                    }
                     let looks = Props::default().with(&run.looks);
                     tx.insert_text(target, at, &run.text, TextProps::Set(looks))?;
                     at = at.saturating_add(units(&run.text));
@@ -388,7 +442,7 @@ impl Plugin for Paste {
     }
 
     fn requires(&self) -> Vec<Name> {
-        [editing::ID, heading::ID, image::ID, list::ID, marks::ID, paragraph::ID, table::ID]
+        [editing::ID, field::ID, heading::ID, image::ID, list::ID, marks::ID, paragraph::ID, table::ID]
             .map(Name::new)
             .to_vec()
     }

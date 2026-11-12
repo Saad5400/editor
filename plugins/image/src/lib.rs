@@ -157,6 +157,7 @@ fn look(props: &Props, style: &mut TextStyle) {
                 Some(AttrValue::Str(said)) if !said.is_empty() => Some(Arc::clone(said)),
                 _ => None,
             },
+            carried: None,
         });
     }
 }

@@ -38,6 +38,9 @@ pub struct Object {
     pub float: Option<(Au, Au)>,
     /// Words for whoever cannot see the object: what a file that keeps such words says of it.
     pub said: Option<Arc<str>>,
+    /// What the object is, written out by the plugin whose it is, for whoever copies it: what a
+    /// clipboard carries so that the object is put in again as itself.
+    pub carried: Option<Arc<str>>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]

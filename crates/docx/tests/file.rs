@@ -823,7 +823,8 @@ fn what_stands_at_the_ends_of_pages_is_in_parts_of_its_own() {
 }
 
 fn object(shown: Shown, float: Option<(Au, Au)>) -> TextStyle {
-    let object = Object { shown, width: Au::points(120), height: Au::points(60), float, said: None };
+    let object =
+        Object { shown, width: Au::points(120), height: Au::points(60), float, said: None, carried: None };
     TextStyle { object: Some(object), ..TextStyle::default() }
 }
 

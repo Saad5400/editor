@@ -207,6 +207,7 @@ fn tools() -> Arc<dyn Plugin> {
                     height: Au::ZERO,
                     float: None,
                     said: None,
+                    carried: None,
                 });
             }
         });
@@ -8550,6 +8551,86 @@ fn cells_brought_to_a_table_are_written_into_its_cells() {
 }
 
 #[test]
+fn a_field_brought_as_itself_is_a_field_again_with_a_name_of_its_own() {
+    let mut world = World::new(sheet(260, 4000));
+    world.write(&["Pay by ", "second"]);
+    world.field(0, 7, "how", "Payment", "single");
+    let set = Args::new()
+        .with("id", word("how"))
+        .with("choices", word("cash|card & more"))
+        .with("party", word("buyer"));
+    world.run(field::SET_FIELD, &set.with("value", word("cash")).with("required", AttrValue::Bool(true)));
+    // What the field's plugin writes of it for a clipboard: the command that puts one in, and
+    // what it is told — all but its name.
+    let node = world.doc().node(world.block(0)).unwrap();
+    let ed_api::model::Body::Inline(runs) = node.body() else { panic!("a block of text") };
+    let held = runs.iter().filter(|run| run.is_live()).nth(1).unwrap();
+    let look = world.registry.styles().text(held.props(), &ed_api::inline::TextStyle::default());
+    let carried = look.object.unwrap().carried.unwrap().to_string();
+    assert_eq!(
+        carried,
+        "insert-field?type=s:single&name=s:Payment&value=s:cash&party=s:buyer&choices=s:cash|card %26 more&width=i:3840&height=i:1280&required=b:1"
+    );
+    // Brought with words around it, it is a field again: the same in everything but its name.
+    world.caret(1, 6);
+    let content = brought(&[
+        ("n", int(1)),
+        ("0.n", int(3)),
+        ("0.0.text", word(" and ")),
+        ("0.1.object", word(&carried)),
+        ("0.2.text", word("!")),
+    ]);
+    world.run(paste::PASTE, &content);
+    assert_eq!(world.texts()[1], "second and \u{FFFC}!");
+    let fields = world.registry.ask(&Name::new(field::FIELDS), world.doc(), &Args::new()).unwrap();
+    assert_eq!(fields.len(), 2);
+    let said = |at: usize, key: &str| fields[at].said.get(key).cloned();
+    assert_ne!(said(0, "id"), said(1, "id"));
+    for key in ["name", "type", "value", "party", "required", "choices"] {
+        assert_eq!(said(0, key), said(1, key), "{key}");
+    }
+    assert_eq!(said(1, "choices"), Some(word("cash|card & more")));
+    world.doc().check().unwrap();
+    world.settle();
+    world.editor.undo().unwrap();
+    assert_eq!(world.texts()[1], "second", "one step back takes the words and the field");
+    // Brought twice at once, the two have names of their own.
+    let twice = brought(&[
+        ("n", int(1)),
+        ("0.n", int(2)),
+        ("0.0.object", word(&carried)),
+        ("0.1.object", word(&carried)),
+    ]);
+    world.run(paste::PASTE, &twice);
+    let fields = world.registry.ask(&Name::new(field::FIELDS), world.doc(), &Args::new()).unwrap();
+    let ids: std::collections::BTreeSet<_> =
+        fields.iter().map(|told| format!("{:?}", told.said.get("id"))).collect();
+    assert_eq!((fields.len(), ids.len()), (3, 3));
+    // Only what brings an object is run, and only as its plugin takes it: any other command, a
+    // name said for it, a value that makes no sense — nothing goes in.
+    let before = world.texts();
+    let refused = |world: &mut World, object: &str, name: &str| {
+        let content = brought(&[("n", int(1)), ("0.n", int(1)), ("0.0.object", word(object))]);
+        assert_eq!(
+            world.try_run(paste::PASTE, &content),
+            Err(CommandError::BadArg(Arc::from(name))),
+            "{object}"
+        );
+    };
+    refused(&mut world, "remove-clause?id=s:c1", "0.0.object");
+    refused(&mut world, "delete-table", "0.0.object");
+    refused(&mut world, "insert-field?id=s:how&type=s:text", "0.0.object");
+    refused(&mut world, "insert-field?type=text", "0.0.object");
+    refused(&mut world, "insert-field?width=i:many", "0.0.object");
+    refused(&mut world, "insert-field?type=x:text", "0.0.object");
+    refused(&mut world, "insert-field?type=s:picture", "type");
+    refused(&mut world, "insert-field?name=s:N", "type");
+    let content = brought(&[("n", int(1)), ("0.n", int(1)), ("0.0.object", int(1))]);
+    assert_eq!(world.try_run(paste::PASTE, &content), Err(CommandError::BadArg(Arc::from("0.0.object"))));
+    assert_eq!(world.texts(), before);
+}
+
+#[test]
 fn content_that_makes_no_sense_is_refused_and_nothing_goes_in() {
     let mut world = World::new(sheet(260, 4000));
     world.write(&["text"]);
@@ -8705,6 +8786,7 @@ fn a_row_and_a_column_are_made_once_more_and_moved_a_place() {
     world.run(table::SET_CELL_FILL, &Args::new().with("value", int(0x00FF_00FF)));
     world.run(table::DUPLICATE_ROW, &Args::new());
     assert_eq!(cells(&world), "c1 c2 c3 c4 c5 c6 c4 c5 c6 c7 c8 c9");
+    assert_eq!(world.head(), (5, 1), "the caret stays in its row, and the copy is under it");
     let filled = |world: &World, block: usize| {
         let cell = world.doc().parent_of(world.block(block)).unwrap();
         world.doc().node(cell).unwrap().attr(attr_key(&Name::new(table::FILL))).is_some()
@@ -8727,6 +8809,7 @@ fn a_row_and_a_column_are_made_once_more_and_moved_a_place() {
     assert_eq!((cells(&world), world.head()), ("c1 c2 c3 c7 c8 c9 c4 c5 c6".to_owned(), (8, 0)));
     assert_eq!(world.try_run(table::MOVE_ROW, &Args::new()), Ok(Ran::NotApplicable), "it is the last");
     world.run(table::MOVE_ROW, &back());
+    assert_eq!(cells(&world), "c1 c2 c3 c4 c5 c6 c7 c8 c9", "one place back, not two");
     world.run(table::MOVE_ROW, &back());
     assert_eq!((cells(&world), world.head()), ("c4 c5 c6 c1 c2 c3 c7 c8 c9".to_owned(), (2, 0)));
     assert_eq!(world.try_run(table::MOVE_ROW, &back()), Ok(Ran::NotApplicable), "it is the first");

@@ -164,7 +164,7 @@ class Reader {
         if (this.open) {
             // Room at the end of a block is no text of it.
             const last = this.open.runs[this.open.runs.length - 1];
-            if (last && !last.picture) {
+            if (last && !last.picture && !last.object) {
                 last.text = last.text.replace(/ +$/, '');
                 if (!last.text) {
                     this.open.runs.pop();
@@ -178,7 +178,7 @@ class Reader {
     write(text, looks, place) {
         const block = this.block(place);
         const last = block.runs[block.runs.length - 1];
-        const same = last && !last.picture && Object.keys({ ...last.looks, ...looks }).every((key) => last.looks[key] === looks[key]);
+        const same = last && !last.picture && !last.object && Object.keys({ ...last.looks, ...looks }).every((key) => last.looks[key] === looks[key]);
         if (same) {
             last.text += text;
         } else if (block.runs.length < MOST.runs) {
@@ -195,7 +195,7 @@ class Reader {
                 // Room between words is one space; room where a block starts is none.
                 let text = typable(pre ? child.data : child.data.replace(/\s+/g, ' '));
                 const at = this.open?.runs[this.open.runs.length - 1];
-                if (!pre && (!at || (!at.picture && (at.text.endsWith(' ') || at.text.endsWith('\n'))))) {
+                if (!pre && (!at || (!at.picture && !at.object && (at.text.endsWith(' ') || at.text.endsWith('\n'))))) {
                     text = text.replace(/^ /, '');
                 }
                 if (text) {
@@ -207,6 +207,15 @@ class Reader {
                 continue;
             }
             const name = child.tagName.toUpperCase();
+            // An object of this editor's, carried as its plugin wrote it out: put in again as itself.
+            const carried = child.getAttribute('data-ed-object');
+            if (carried && carried.length <= 100000) {
+                const block = this.block(place);
+                if (block.runs.length < MOST.runs) {
+                    block.runs.push({ object: carried, looks: {} });
+                }
+                continue;
+            }
             if (name === 'IMG') {
                 const picture = pictured(child);
                 if (picture) {
@@ -352,6 +361,10 @@ export function said(blocks, under, args) {
         }
         args[`${here}n`] = block.runs.length;
         block.runs.forEach((run, number) => {
+            if (run.object) {
+                args[`${here}${number}.object`] = run.object;
+                return;
+            }
             if (run.picture) {
                 args[`${here}${number}.image`] = run.picture.src;
                 args[`${here}${number}.width`] = run.picture.width;

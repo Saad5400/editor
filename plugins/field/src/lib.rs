@@ -199,7 +199,58 @@ fn look(props: &Props, style: &mut TextStyle) {
         height: side(props, HEIGHT, FALLBACK.1),
         float: far(props, X).zip(far(props, Y)),
         said: None,
+        carried: Some(Arc::from(carried(props))),
     });
+}
+
+/// What a field is, written out for a clipboard: the command that puts one in and what it is told,
+/// all but the field's name for the application — a field put in again is another field. Each
+/// value says its kind first: a word, a whole number, yes.
+fn carried(props: &Props) -> String {
+    let mut out = String::from(INSERT_FIELD);
+    let mut sign = '?';
+    let mut say = |name: &str, kind: char, value: &str| {
+        out.push(sign);
+        sign = '&';
+        out.push_str(name);
+        out.push('=');
+        out.push(kind);
+        out.push(':');
+        // The three signs that part one value from the next are written as numbers.
+        for c in value.chars() {
+            match c {
+                '%' => out.push_str("%25"),
+                '&' => out.push_str("%26"),
+                '=' => out.push_str("%3D"),
+                c => out.push(c),
+            }
+        }
+    };
+    let words = [
+        ("type", KIND),
+        ("name", NAME),
+        ("value", VALUE),
+        ("party", PARTY),
+        ("data", DATA),
+        ("shown", SHOWN),
+        ("choices", CHOICES),
+        ("format", FORMAT),
+        ("dir", DIRECTION),
+    ];
+    for (arg, prop) in words {
+        if let Some(value) = text(props, prop) {
+            say(arg, 's', value);
+        }
+    }
+    for (arg, prop) in [("width", WIDTH), ("height", HEIGHT), ("x", X), ("y", Y)] {
+        if let Some(AttrValue::Int(value)) = props.get(key(prop)) {
+            say(arg, 'i', &value.to_string());
+        }
+    }
+    if props.get(key(REQUIRED)) == Some(&AttrValue::Bool(true)) {
+        say("required", 'b', "1");
+    }
+    out
 }
 
 /// How far a field that floats stands from its block's corner one way, whatever is stored.

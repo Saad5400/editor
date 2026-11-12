@@ -633,6 +633,18 @@ fn what_is_picked_is_copied_as_html_with_its_looks_titles_lists_and_tables() {
         session.picked_html(),
         r#"<h1 dir="ltr"><img src="/files/seal.png" width="40" height="20" alt="The &quot;seal&quot;">T</h1>"#
     );
+    // A field is copied as itself: the words it shows, and what its plugin wrote of it.
+    let made = [("id", Arg::Str("who")), ("name", Arg::Str("Name <1>")), ("type", Arg::Str("text"))];
+    let with_field = Request::default().press(DOC_START, false).run(field::INSERT_FIELD, &made);
+    send(&mut session, with_field.press(DOC_START, false).press(RIGHT, true));
+    assert_eq!(
+        session.picked_html(),
+        concat!(
+            r#"<h1 dir="ltr"><span data-ed-object="insert-field?type=s:text&amp;name=s:Name &lt;1&gt;">"#,
+            "Name &lt;1&gt;</span></h1>"
+        )
+    );
+    send(&mut session, Request::default().press(DOC_START, false).run(editing::DELETE_FORWARD, &[]));
     // Cells picked from corner to corner are the table with those cells.
     send(&mut session, Request::default().press(DOC_END, false).press(LEFT, false).run(table::PICK_ROW, &[]));
     assert_eq!(

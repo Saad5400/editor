@@ -1189,6 +1189,21 @@ def main():
         after = texts()
         filled = [text for text in after[-6:] if text]
         check('cells copied are written into the cells they are pasted on', row.startswith('<table><tr><td>') and len(after) == count and page.evaluate("window.editor.ask('cells').length") == cells_before and filled[-4:] == ['p', 'q', 'p', 'q'], (row[:80], count, len(after), filled))
+        # A field copied is a field where it is pasted: the same in all but its name.
+        page.keyboard.press('Control+End')
+        page.keyboard.press('Enter')
+        page.evaluate("window.editor.run('insert-field', { id: 'carry', name: 'Carried & kept', type: 'text', party: 'buyer', required: true })")
+        page.keyboard.press('Shift+ArrowLeft')
+        one = page.evaluate("""() => {
+            const data = new DataTransfer();
+            document.querySelector('.ed-input').dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, cancelable: true }));
+            return data.getData('text/html');
+        }""")
+        page.keyboard.press('ArrowRight')
+        page.evaluate(paste, [one, 'Carried & kept'])
+        page.wait_for_timeout(100)
+        twins = page.evaluate("window.editor.ask('fields').filter((field) => field.name === 'Carried & kept')")
+        check('a field copied and pasted is a field again, with a name of its own', 'data-ed-object="insert-field?' in one and len(twins) == 2 and twins[0]['id'] != twins[1]['id'] and all(twin.get('party') == 'buyer' and twin.get('required') is True and twin.get('type') == 'text' for twin in twins), (one, twins))
         # A page of its own: words in grey say what to write while the document is empty; the page
         # lets its user write or only read; a toolbar asks whether a command would do anything; the
         # pages are shown as wide as the window.
