@@ -8,7 +8,7 @@
 // Attributes: `toolbar` (the ready bar of buttons over the pages: alone for the usual ones, or the
 // names of those wanted with spaces between, `|` for a gap), `lang` (`ar` or `en`: the bar's words),
 // `menus` (the ready menus on the pages: a bar over picked text, a list at a `/`, at a `+` beside
-// a block and at the other button of the mouse), `server`, `doc`, `who`, `zoom`, `placeholder` (words shown while the document is empty), `reading` (`auto`, or `true`: the document shown to
+// a block and at the other button of the mouse), `server`, `doc`, `who`, `zoom`, `placeholder` (words shown while the document is empty), `hint` (words shown in the empty paragraph the caret stands in), `reading` (`auto`, or `true`: the document shown to
 // be read on a small screen), `fonts` (JSON, as `mount` takes them), and one of
 // `pass` (the pass itself) or `pass-url` (an address that answers a fresh pass as text, asked again
 // whenever the connection comes back). Without `server` the document is one of the page alone.
@@ -27,7 +27,7 @@
 // `element.menus` is what `menus()` answered.
 //
 // Once the editor stands: `element.view`, `element.link`, `element.seat`, `element.bar` (the bar,
-// if one was asked for), and the events `ready`
+// if one was asked for), and the events `focused` (detail `{ focused }`: the pages took the keyboard, or gave it up), `ready`
 // (detail: `{ view, link, seat }`), `change` (what the view's `onChange` hands over), `field` (the
 // field that was clicked), `people` (who is in the document), `state` (`live`, `away`, `refused`)
 // and `failed` (the reason the editor could not be opened: a pass that was refused, a server that
@@ -113,6 +113,7 @@ class EdEditor extends HTMLElement {
                 words: this.words ?? undefined,
                 snapshot: this.snapshot ?? undefined,
                 placeholder: said('placeholder') ?? undefined,
+                hint: said('hint') ?? undefined,
                 seat: said('seat') ?? undefined,
                 onSeat: (seat) => {
                     this.seat = seat;
@@ -143,6 +144,7 @@ class EdEditor extends HTMLElement {
             }
             view.onChange((change) => this.tell('change', change));
             view.onField = (field) => this.tell('field', field);
+            view.onFocus = (focused) => this.tell('focused', { focused });
             view.onPeople = (people) => this.tell('people', people);
             if (link) {
                 link.onState = (state, reason) => this.tell('state', { state, reason });

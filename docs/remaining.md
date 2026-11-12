@@ -86,7 +86,8 @@ a reader who had not written it. What it found and the groups above did not say,
 - **Menus on the page** (`shell/menus.js` gives a bar over picked text, a list at a `/`, at a
   `+` beside a block and at the other mouse button): a menu on a picture, lists with pictures
   or groups' names in them, a list that opens to the side for a table's size.
-- **Fields**: none is dragged from a list onto the page; a filled field is one line in a box,
+- **Fields**: (one is dragged from the application's list onto the page and stands in the line
+  or floats where it fell: `DRAGGED`, `view.putAt`); a filled field is one line in a box,
   not text that wraps; no least and most size by kind; Hijri dates are digits only; no "other"
   among choices.
 - **Whole-document words and HTML** are built (`/v1/docs/<doc>/text`, `/html`; `view.text()`,
@@ -95,13 +96,13 @@ a reader who had not written it. What it found and the groups above did not say,
 - **Tables**: a colour for the lines, a lock.
 - **Pictures**: a lock, least size and kept shape while made larger, a dropped file standing
   where it was dropped, pictures of pasted HTML kept by the application.
-- **Typing**: a hint in an empty block; a picture typed as `![words](address)`; lines pasted with
+- **Typing**: a picture typed as `![words](address)`; lines pasted with
   their numbers made a numbered list. (`**bold**` and its like as they are typed, a key for
   struck text, the erase key in an empty clause title and at the start of a title, and the
   paragraph after a table that ends the document are built.)
 - **Smaller editors**: one set of plugins — none for a saved message, a clause's keeper, an
   explanation.
-- **For the application's code**: no event for the caret alone, for focus gained and lost; no
+- **For the application's code**: no
   place of an offset asked from outside; the whole text with a separator of choice; several
   commands as one step to undo; no way back to the old JSON.
 - **Notes of the old review**: cannot be put back where they were (no search for their words).

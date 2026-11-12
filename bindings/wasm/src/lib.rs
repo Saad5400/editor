@@ -1027,6 +1027,20 @@ impl Session {
         texts.len() == 1 && texts.first().is_some_and(|only| doc.text_len(*only) == Some(0))
     }
 
+    /// Whether the caret stands in a block of plain text with nothing in it and nothing is picked:
+    /// where a page shows words that say what can be written there.
+    pub fn at_empty(&self) -> bool {
+        let editor = self.view.editor();
+        let doc = editor.view();
+        let caret = editor.selection().filter(|picked| picked.anchor == picked.head);
+        let block = caret.and_then(|caret| doc.anchor_offset(&caret.head)).map(|at| at.container);
+        let plain = ed_api::kind_id(&ed_api::Name::new("paragraph"));
+        block.is_some_and(|block| {
+            doc.text_len(block) == Some(0)
+                && doc.node(block).is_some_and(|node| node.kind() == plain && node.attrs().all(|(_, value, _)| value.is_none()))
+        })
+    }
+
     /// Whether a command, asked for as a question is, would do something if it were run now: what
     /// a toolbar greys its button by. Nothing is changed.
     pub fn can(&self, request: &[u8]) -> bool {
@@ -1245,6 +1259,10 @@ macro_rules! export {
 
             pub fn is_empty(&self) -> bool {
                 self.0.is_empty()
+            }
+
+            pub fn at_empty(&self) -> bool {
+                self.0.at_empty()
             }
 
             pub fn ask(&self, request: &[u8]) -> Vec<u8> {

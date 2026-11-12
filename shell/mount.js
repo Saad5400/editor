@@ -41,6 +41,7 @@ const NARROW = 640;
  * and in the box that asks for a link's address — `{ link, ok, remove }`; English where not said.
  *
  * `placeholder`: words shown in grey on the first page while the document has nothing in it.
+ * `hint`: words shown in grey in the empty paragraph the caret stands in — what can be done there.
  *
  * `onSeat`: called with the seat the user holds from then on, when the application gives them
  * another while they are in the room.

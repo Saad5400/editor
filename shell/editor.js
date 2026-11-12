@@ -67,6 +67,13 @@ function styleOnce(doc) {
     }
 }
 
+/**
+ * The kind of thing an application lets its user drag onto the pages: on `dragstart` it says
+ * `event.dataTransfer.setData(DRAGGED, JSON.stringify({ name, args, float }))` — a command, what it
+ * is run with, and for a field whether it floats where it is dropped.
+ */
+export const DRAGGED = 'application/x-ed-command';
+
 export class EditorView {
     /**
      * @param host an element with a height of its own; it becomes the scrolling window onto the pages.
@@ -91,6 +98,8 @@ export class EditorView {
         this.editable = true;
         // Words shown in grey where a document has nothing in it yet.
         this.placeholder = options.placeholder ?? '';
+        // Words shown in the empty paragraph the caret stands in: what can be done there.
+        this.hint = options.hint ?? '';
         this.menu = null;
         this.scale = (96 / 72) * (options.zoom ?? 1);
         // The sheet the pages are printed on where the document asks for none, and whether the
@@ -259,13 +268,34 @@ export class EditorView {
         this.input.addEventListener('copy', (event) => this.copy(event, false));
         this.input.addEventListener('cut', (event) => this.copy(event, true));
         this.input.addEventListener('paste', (event) => this.paste(event));
-        // A picture's file dropped on a page is put in where it was dropped.
+        // A picture's file dropped on a page is put in where it was dropped; so is what the
+        // application lets its user drag from a list of its own (`DRAGGED`), and while that is
+        // drawn over the pages the caret shows where it would go.
         this.pages.addEventListener('dragover', (event) => {
-            if ([...(event.dataTransfer?.types ?? [])].includes('Files')) {
+            const kinds = [...(event.dataTransfer?.types ?? [])];
+            if (kinds.includes('Files')) {
                 event.preventDefault();
+            } else if (kinds.includes(DRAGGED) && this.editable) {
+                event.preventDefault();
+                const { page, x, y } = this.place(event);
+                this.send(new Request().click(page, x, y, false));
             }
         });
         this.pages.addEventListener('drop', (event) => {
+            const carried = event.dataTransfer?.getData(DRAGGED);
+            if (carried && this.editable) {
+                event.preventDefault();
+                const { page, x, y } = this.place(event);
+                try {
+                    // With the shift key held, a thing that would stand in the line floats, and the other way round.
+                    const asked = JSON.parse(carried);
+                    this.putAt(page, x, y, { ...asked, float: Boolean(asked.float) !== event.shiftKey });
+                    this.focus();
+                } catch {
+                    // What is no command of ours is not for these pages.
+                }
+                return;
+            }
             const files = [...(event.dataTransfer?.files ?? [])];
             const dropped = files.find((file) => PICTURES.test(file.type)) ?? files.find((file) => WORD.test(file.name));
             if (dropped) {
@@ -280,8 +310,14 @@ export class EditorView {
                 }
             }
         });
-        this.input.addEventListener('focus', () => this.draw());
-        this.input.addEventListener('blur', () => this.draw());
+        this.input.addEventListener('focus', () => {
+            this.draw();
+            this.onFocus?.(true);
+        });
+        this.input.addEventListener('blur', () => {
+            this.draw();
+            this.onFocus?.(false);
+        });
 
         const points = Object.fromEntries(
             Object.entries(this.sheet).map(([key, value]) => [key, key === 'rtl' ? value : Math.round(value * AU)]),
@@ -984,8 +1020,12 @@ export class EditorView {
         const under = this.under;
         const lined = under && caret && under.page === page && caret.page === page && under.y === caret.y && under.x !== caret.x;
         // Words that say what to write, in grey, while the document has nothing in it.
-        const hint = page === 0 && this.placeholder && caret?.page === 0 && this.engine.is_empty() ? this.placeholder : '';
-        const stamp = `${width}x${height} ${digest} ${signature(marks)} ${this.focused} ${this.othersStamp} ${this.backdrop} ${paper?.ready} ${lined ? `${under.x}-${caret.x}` : ''} ${hint}`;
+        const empty = page === 0 && this.placeholder && caret?.page === 0 && this.engine.is_empty() ? this.placeholder : '';
+        // Or, in any empty paragraph the caret stands in, what can be done there.
+        const here = !empty && this.hint && caret?.page === page && this.focused && this.editable && this.engine.at_empty() ? this.hint : '';
+        const hint = empty || here;
+        const hinted = hint ? `${hint}@${caret.x},${caret.y}` : '';
+        const stamp = `${width}x${height} ${digest} ${signature(marks)} ${this.focused} ${this.othersStamp} ${this.backdrop} ${paper?.ready} ${lined ? `${under.x}-${caret.x}` : ''} ${hinted}`;
         if (entry.drawn === stamp) {
             return;
         }
@@ -1134,6 +1174,35 @@ export class EditorView {
         this.input.style.left = `${caret.x * k}px`;
         this.input.style.top = `${this.top(caret.page) + caret.y * k}px`;
         this.input.style.fontSize = `${caret.height * k}px`;
+    }
+
+    /**
+     * Put something in at a place of a page: the caret goes there and the command `name` is run with
+     * `args`. A field (`insert-field`) is given a name of its own where it has none, and with
+     * `float` it floats with its corner at the place, where otherwise it stands in the line. What a
+     * drop of `DRAGGED` does; for an application that takes drags another way, the same by hand.
+     */
+    putAt(page, x, y, { name, args = {}, float = false }) {
+        this.send(new Request().click(page, x, y, false));
+        const field = name === 'insert-field';
+        const given = field && !args.id ? { ...args, id: crypto.randomUUID() } : args;
+        if (!field || !float) {
+            return this.run(name, given);
+        }
+        // It is put in at the corner of its block, seen there, and taken the rest of the way.
+        const done = this.run(name, { ...given, x: 0, y: 0 });
+        const where = () => (this.ask('fields') ?? []).find((other) => other.id === given.id);
+        const first = where();
+        if (first && first.page === page) {
+            const [across, down] = [Math.round(x - first.x), Math.round(y - first.y)];
+            this.run('set-field', { id: given.id, x: across, y: down });
+            // In a block that reads from the right, further across is further left.
+            const then = where();
+            if (then && (then.x - first.x) * across < 0) {
+                this.run('set-field', { id: given.id, x: -across, y: down });
+            }
+        }
+        return done;
     }
 
     /** The whole document as HTML — its looks, titles, lists, tables — as it reads now. */

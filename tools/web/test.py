@@ -277,6 +277,76 @@ def menu_checks(browser, url):
     check('read only, the mouse is offered nothing to change; taken away, the menus leave nothing behind', read == [] and after == [0] and not faults, (read, after, faults))
 
 
+def put_checks(browser, url):
+    """What an application's user drags onto the pages, the words in an empty paragraph, and the keyboard taken and given up."""
+    faults = []
+    element = "document.querySelector('ed-editor')"
+    view = f"{element}.view"
+    page = browser.new_page(viewport={'width': 1100, 'height': 700})
+    page.on('console', lambda m: faults.append(m.text) if m.type == 'error' else None)
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'element.html?hint=Write%20or%20press%20%2F'))
+    page.wait_for_function("window.heard.includes('ready')")
+    settle = "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))"
+    page.evaluate(f"{view}.focus()")
+    page.evaluate(settle)
+    hinted = page.evaluate(INK, 0)['count']
+    page.keyboard.type('a')
+    page.evaluate(settle)
+    written = page.evaluate(INK, 0)['count']
+    page.keyboard.press('Enter')
+    page.evaluate(settle)
+    again = page.evaluate(INK, 0)['count']
+    page.evaluate(f"(() => {{ {view}.hint = ''; {view}.draw(); }})()")
+    without = page.evaluate(INK, 0)['count']
+    heard = page.evaluate("window.heard.includes('focused')")
+    check('an empty paragraph the caret stands in shows words that say what can be done, and the page tells when it takes the keyboard',
+          hinted > 5 * written and again > hinted and without == written and heard, (hinted, written, again, without, heard))
+    # A field dragged from a list of the application's: dropped, it stands in the line where it fell;
+    # with the shift key it floats there. In a block that reads from the right as well.
+    page.keyboard.type('Line two is here')
+    page.keyboard.press('Enter')
+    page.keyboard.type('\u0633\u0637\u0631 \u0639\u0631\u0628\u064a \u0647\u0646\u0627')
+    page.evaluate(settle)
+    dropped = page.evaluate(f"""async () => {{
+        const {{ DRAGGED }} = await import('./editor.js');
+        const view = {view};
+        const blocks = view.ask('blocks');
+        const pages = view.pages.getBoundingClientRect();
+        const k = view.scale / 64;
+        const drop = (block, across, down, asked, shiftKey) => {{
+            const carried = new DataTransfer();
+            carried.setData(DRAGGED, JSON.stringify(asked));
+            const spot = view.spot({{ page: block.page, x: block.x + across, y: block.y + down }});
+            const at = {{ clientX: pages.left + spot.left, clientY: pages.top + spot.top, bubbles: true, cancelable: true, dataTransfer: carried, shiftKey }};
+            const over = new DragEvent('dragover', at);
+            view.pages.dispatchEvent(over);
+            view.pages.dispatchEvent(new DragEvent('drop', at));
+            return over.defaultPrevented;
+        }};
+        const field = (name) => ({{ name: 'insert-field', args: {{ name, type: 'text', width: 3200, height: 960 }} }});
+        const taken = drop(blocks[1], 20 * 64, 300, field('inline'), false);
+        drop(blocks[1], 100 * 64, 30 * 64, field('floats'), true);
+        const arabic = view.ask('blocks').find((block) => /[\u0600-\u06ff]/.test(block.text));
+        drop(arabic, -150 * 64, 40 * 64, {{ ...field('rtl'), float: true }}, false);
+        const stray = new DataTransfer();
+        stray.setData('text/plain', 'not for these pages');
+        const ignored = new DragEvent('dragover', {{ bubbles: true, cancelable: true, dataTransfer: stray }});
+        view.pages.dispatchEvent(ignored);
+        const fields = view.ask('fields');
+        const told = (name) => {{ const found = fields.find((one) => one.name === name); return found && [Math.round(found.x / 64), Math.round(found.y / 64), found.id.length]; }};
+        const second = view.ask('blocks')[1];
+        return {{ taken, ignored: ignored.defaultPrevented, count: fields.length, texts: view.ask('blocks').map((block) => block.text),
+            inline: told('inline'), floats: told('floats'), rtl: told('rtl'),
+            wanted: [Math.round((second.x + 100 * 64) / 64), Math.round((second.y + 30 * 64) / 64)],
+            wantedRtl: [Math.round((arabic.x - 150 * 64) / 64), Math.round((arabic.y + 40 * 64) / 64)], line: Math.round(second.y / 64) }};
+    }}""")
+    near = lambda got, want: got is not None and abs(got[0] - want[0]) <= 1 and abs(got[1] - want[1]) <= 1
+    check('a field dragged from the application\'s list stands in the line where it is dropped, or floats there with the shift key, from either side',
+          dropped['taken'] and not dropped['ignored'] and dropped['count'] == 3 and dropped['texts'][1].count('\ufffc') >= 1 and abs(dropped['inline'][1] - dropped['line']) <= 12 and abs(dropped['inline'][0] - 92) <= 6
+          and near(dropped['floats'], dropped['wanted']) and near(dropped['rtl'], dropped['wantedRtl']) and dropped['floats'][2] == 36 and not faults, (dropped, faults))
+
+
 def main():
     server = serve()
     url = f'http://127.0.0.1:{server.server_address[1]}/shell/index.html'
@@ -1660,6 +1730,7 @@ def main():
             check('and the printed pages are a call away', printed[0] > 700 and printed[1] is False and not faults, (printed, faults))
             bar_checks(browser, url)
             menu_checks(browser, url)
+            put_checks(browser, url)
             # Fingers that hold and draw are driven through Chromium's own tools: tried there only.
             browser.close()
             print(f"web-test: {checks} checks passed in {'Firefox' if asked == 'firefox' else 'WebKit'} {browser.version}")
@@ -1873,6 +1944,7 @@ def main():
         check('taken off the page it leaves nothing; put on again it opens, with what was set on it', gone == [None, 0] and again == [['ready'], 'function'] and not faults, (gone, again, faults))
         bar_checks(browser, url)
         menu_checks(browser, url)
+        put_checks(browser, url)
         browser.close()
     print(f'web-test: {checks} checks passed in a browser')
 

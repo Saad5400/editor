@@ -29,6 +29,9 @@
                     editor.setAttribute(name, query.get(name));
                 }
             }
+            if (query.has('hint')) {
+                editor.setAttribute('hint', query.get('hint'));
+            }
             if (query.has('menus')) {
                 editor.setAttribute('menus', '');
             }
@@ -43,7 +46,7 @@
                 ]),
             );
             window.heard = [];
-            for (const name of ['ready', 'change', 'field', 'people', 'state', 'failed']) {
+            for (const name of ['ready', 'change', 'field', 'people', 'state', 'failed', 'focused']) {
                 editor.addEventListener(name, (event) => window.heard.push(name));
             }
             document.body.append(editor);

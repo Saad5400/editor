@@ -191,6 +191,36 @@ To build your own instead: `view.picked()` (the two ends of what is picked), `vi
 caret), `view.onKey = (event) => handled` (a key your menu takes for itself) and
 `view.onPlus = (block) => …` (the sign beside a block) are what these are made of.
 
+## Things dragged onto the pages
+
+A list beside the pages — fields a contract may hold, say — lets its entries be dragged in:
+
+```js
+import { DRAGGED } from './shell/editor.js';
+
+chip.draggable = true;
+chip.addEventListener('dragstart', (event) => {
+    event.dataTransfer.setData(DRAGGED, JSON.stringify({
+        name: 'insert-field',
+        args: { name: 'توقيع الطرف الثاني', type: 'signature', width: 9600, height: 3840 },
+        float: true,
+    }));
+});
+```
+
+While it is drawn over the pages the caret shows where it would go. Dropped, the command is run
+there: a field stands in the line, or with `float` floats with its corner where it fell — the
+shift key turns the one into the other — and is given a name of its own where `args` has no
+`id`. `view.putAt(page, x, y, { name, args, float })` does the same by hand.
+
+## Hints, and the keyboard
+
+- `mount(host, { hint: 'اكتب، أو اضغط / لإدراج شيء' })` (or the element's `hint`) shows those words
+  in grey in the empty paragraph the caret stands in.
+- `view.onFocus = (focused) => …` tells when the pages take the keyboard and when they give it
+  up (the element's `focused` event). `onChange` says with `selectionChanged` that the caret
+  or what is picked moved.
+
 ## The whole document as words or HTML
 
 `view.text()` gives the document as words alone — a block a line, an item after its number, a
