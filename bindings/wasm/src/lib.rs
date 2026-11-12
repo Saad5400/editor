@@ -103,6 +103,8 @@ fn motion(code: u32) -> Option<Motion> {
         9 => Motion::DocEnd,
         10 => Motion::PageUp,
         11 => Motion::PageDown,
+        12 => Motion::BlockUp,
+        13 => Motion::BlockDown,
         _ => return None,
     })
 }
@@ -625,6 +627,7 @@ impl Session {
                 let what = match input.word()? {
                     0 => Pick::Word,
                     1 => Pick::Block,
+                    2 => Pick::More,
                     _ => return None,
                 };
                 moved(self.view.pick(usize::try_from(page).ok()?, x, y, what))

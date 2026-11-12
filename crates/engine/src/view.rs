@@ -25,6 +25,10 @@ pub enum Motion {
     /// To the same place on the page before or after.
     PageUp,
     PageDown,
+    /// To the start of the caret's block, or from there to the start of the one before; to the
+    /// start of the block after.
+    BlockUp,
+    BlockDown,
 }
 
 /// What a click picks besides a place.
@@ -34,6 +38,9 @@ pub enum Pick {
     Word,
     /// The whole block of text under the click.
     Block,
+    /// From the word picked last to the word under the pointer, both whole: what is picked
+    /// grows word by word while the mouse is held after a second click.
+    More,
 }
 
 /// How the caret's place or the picked text looks, for whatever shows it to the user.
@@ -106,6 +113,9 @@ pub struct View {
     at_page: usize,
     /// What the last search found, first to last: held by ids, so each stays on its words.
     found: Vec<(Anchor, Anchor)>,
+    /// The word a second click picked last, from its start to its end: what a mouse still held
+    /// picks more words from.
+    kept_word: Option<(Hit, Hit)>,
 }
 
 /// The place an anchor stands at. An anchor that holds on to the character before it is on that
@@ -135,6 +145,7 @@ impl View {
             marked: BTreeMap::new(),
             at_page: 0,
             found: Vec::new(),
+            kept_word: None,
         }
     }
 
@@ -283,12 +294,27 @@ impl View {
         let text = doc.text(at.node).unwrap_or_default();
         let len = doc.text_len(at.node).unwrap_or(0);
         let (mut from, mut to) = (0, len);
-        if what == Pick::Word {
+        if what != Pick::Block {
             // The word in the order the text is written in, whichever way its line runs.
             (from, to) = crate::find::word_at(&text, at.offset);
         }
         let start = Hit { node: at.node, offset: from, affinity: Affinity::After };
         let end = Hit { node: at.node, offset: to, affinity: Affinity::Before };
+        if what == Pick::More {
+            // From the word the second click picked to this one: the end of the one that comes
+            // later in the text, the start of the one that comes first.
+            let Some((first, last)) = self.kept_word else {
+                return false;
+            };
+            let before = self.editor.selection();
+            let picked = if self.order(start, first).is_lt() {
+                self.select(last, false) && self.select(start, true)
+            } else {
+                self.select(first, false) && self.select(end, true)
+            };
+            return picked && self.editor.selection() != before;
+        }
+        self.kept_word = (what == Pick::Word).then_some((start, end));
         self.select(start, false) && self.select(end, true)
     }
 
@@ -340,6 +366,23 @@ impl View {
             }
             Motion::DocStart => self.doc_edge(false),
             Motion::DocEnd => self.doc_edge(true),
+            Motion::BlockUp | Motion::BlockDown => {
+                let doc = self.editor.view();
+                let all = text_nodes_around(doc, head.node);
+                let here = all.iter().position(|node| *node == head.node);
+                let to = match (motion, here) {
+                    (Motion::BlockUp, Some(_)) if head.offset > 0 => Some(head.node),
+                    (Motion::BlockUp, Some(here)) => here.checked_sub(1).and_then(|at| all.get(at)).copied(),
+                    (_, Some(here)) => all.get(here.saturating_add(1)).copied(),
+                    _ => None,
+                };
+                match to {
+                    Some(node) => Some(Hit { node, offset: 0, affinity: Affinity::After }),
+                    // Past the last block the caret goes to the very end.
+                    None if motion == Motion::BlockDown => self.doc_edge(true),
+                    None => None,
+                }
+            }
             Motion::PageUp | Motion::PageDown => {
                 self.goal = goal;
                 let down = motion == Motion::PageDown;

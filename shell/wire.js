@@ -17,9 +17,11 @@ export const MOTION = {
     docEnd: 9,
     pageUp: 10,
     pageDown: 11,
+    blockUp: 12,
+    blockDown: 13,
 };
 
-export const PICK = { word: 0, block: 1 };
+export const PICK = { word: 0, block: 1, more: 2 };
 
 export const DOC_CHANGED = 1;
 export const SELECTION_CHANGED = 2;

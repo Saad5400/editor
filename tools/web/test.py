@@ -445,6 +445,38 @@ def look_checks(browser, url):
     check('lists and named colours copied from Word come over as lists and colours',
           came[0][:4] == ['First item', 'Nested item', 'A dot', 'red and marked and plain'] and lists and '<ul' in came[1]
           and 'color:#ff0000' in came[1] and 'background-color:#ffff00' in came[1] and came[1].count('color:#') == 2, came)
+    # A second click held and drawn on picks word by word; the word key with the arrows goes by blocks.
+    page.keyboard.press('ControlOrMeta+a')
+    page.keyboard.press('Backspace')
+    page.keyboard.type('alpha beta gamma delta')
+    page.keyboard.press('Enter')
+    page.keyboard.type('second block')
+    page.keyboard.press('Enter')
+    page.keyboard.type('third')
+    page.evaluate(settle)
+    word_at = lambda offset: page.evaluate(f"(() => {{ const view = {view}; view.send(new (view.request().constructor)().press(8, false)); for (let n = 0; n < {offset}; n += 1) view.send(new (view.request().constructor)().press(1, false)); const c = view.state.caret; const spot = view.spot(c); const pages = view.pages.getBoundingClientRect(); return [pages.left + spot.left, pages.top + spot.top + c.height * view.scale / 128]; }})()")
+    beta, delta = word_at(8), word_at(19)
+    page.mouse.move(beta[0], beta[1])
+    page.mouse.down()
+    page.mouse.up()
+    page.mouse.down()
+    page.mouse.move((beta[0] + delta[0]) / 2, delta[1], steps=3)
+    page.mouse.move(delta[0], delta[1], steps=3)
+    grown = page.evaluate(f"{view}.engine.picked_text()")
+    page.mouse.move(word_at(1)[0], beta[1], steps=3)
+    back_words = page.evaluate(f"{view}.engine.picked_text()")
+    page.mouse.up()
+    page.keyboard.press('ControlOrMeta+End')
+    blocks_at = []
+    for key in ['Control+ArrowUp', 'Control+ArrowUp', 'Control+ArrowUp', 'Control+ArrowDown', 'Control+ArrowDown', 'Control+ArrowDown']:
+        page.keyboard.press(key)
+        page.keyboard.type('|')
+        blocks_at.append(page.evaluate(f"{view}.ask('blocks').map((block) => block.text).join('/')"))
+        page.keyboard.press('Backspace')
+    check('a second click held and drawn on picks word by word, either way, and the word key with the arrows goes by blocks',
+          grown == 'beta gamma delta' and back_words == 'alpha beta'
+          and blocks_at == ['alpha beta gamma delta/second block/|third', 'alpha beta gamma delta/|second block/third', '|alpha beta gamma delta/second block/third',
+                            'alpha beta gamma delta/|second block/third', 'alpha beta gamma delta/second block/|third', 'alpha beta gamma delta/second block/third|'], (grown, back_words, blocks_at))
     # A reader counts too, and clears nothing.
     page.evaluate(f"{view}.setEditable(false)")
     page.evaluate(settle)

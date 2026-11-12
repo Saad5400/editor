@@ -1525,6 +1525,11 @@ export class EditorView {
         const clicks = this.clicks(event);
         if (clicks >= 2 && !event.shiftKey) {
             this.send(new Request().pick(page, x, y, clicks === 2 ? PICK.word : PICK.block));
+            // Held after a second click and drawn on, the mouse picks word by word.
+            if (clicks === 2 && event.pointerType !== 'touch') {
+                this.dragging = 'words';
+                this.pages.setPointerCapture(event.pointerId);
+            }
             return;
         }
         if (event.pointerType === 'touch') {
@@ -1816,7 +1821,7 @@ export class EditorView {
         this.lastClick = null;
         this.pointer = { clientX: event.clientX, clientY: event.clientY };
         const { page, x, y } = this.place(event);
-        this.send(new Request().click(page, x, y, true));
+        this.send(this.dragging === 'words' ? new Request().pick(page, x, y, PICK.more) : new Request().click(page, x, y, true));
         this.drift();
     }
 
@@ -1844,7 +1849,7 @@ export class EditorView {
             this.host.scrollTop = before + Math.sign(past) * Math.min(40, 6 + Math.abs(past) / 3);
             if (this.host.scrollTop !== before) {
                 const { page, x, y } = this.place(this.pointer);
-                this.send(new Request().click(page, x, y, true));
+                this.send(this.dragging === 'words' ? new Request().pick(page, x, y, PICK.more) : new Request().click(page, x, y, true));
             }
             this.drifting = requestAnimationFrame(step);
         };
@@ -2509,12 +2514,13 @@ export class EditorView {
                 if (event.altKey && event.shiftKey) {
                     return request.run('move-block-up');
                 }
-                return move(MAC && event.metaKey ? MOTION.docStart : MOTION.up);
+                // With the word key the caret goes by blocks, as in Word.
+                return move(MAC && event.metaKey ? MOTION.docStart : word ? MOTION.blockUp : MOTION.up);
             case 'ArrowDown':
                 if (event.altKey && event.shiftKey) {
                     return request.run('move-block-down');
                 }
-                return move(MAC && event.metaKey ? MOTION.docEnd : MOTION.down);
+                return move(MAC && event.metaKey ? MOTION.docEnd : word ? MOTION.blockDown : MOTION.down);
             case 'PageUp':
             case 'PageDown':
                 // A window's height up or down, as far as the pages go; the caret keeps its place
