@@ -1466,7 +1466,7 @@ fn column_shares(table: &Value, cols: usize, room: i64) -> Vec<i64> {
 }
 
 /// The grey the old editor showed behind a cell of titles that said no colour of its own.
-const TITLES_BEHIND: i64 = 0xF5F5_F5FF;
+const TITLES_BEHIND: i64 = table::TITLES_FILL;
 
 /// Whether an old cell is a cell of titles: the old editor showed those on grey, their words bold.
 fn titles(cell: &Value) -> bool {

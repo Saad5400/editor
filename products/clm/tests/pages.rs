@@ -5793,6 +5793,54 @@ fn shades(list: &List, color: Color) -> Vec<ed_display::Rect> {
 }
 
 #[test]
+fn the_first_row_and_the_first_column_of_a_table_are_made_cells_of_titles_and_plain_again() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["before"]);
+    world.table(0, 2, 3);
+    world.name_cells();
+    // Blocks 1 to 6 are the cells, row by row: c1 c2 c3 / c4 c5 c6.
+    let fills = |world: &World| -> Vec<bool> {
+        let cells = world.registry.ask(&Name::new(table::CELLS), world.doc(), &Args::new()).unwrap();
+        cells.iter().map(|cell| cell.said.get("fill") == Some(&int(table::TITLES_FILL))).collect()
+    };
+    let bolds =
+        |world: &World| -> Vec<bool> { (1..=6).map(|block| world.bold(block).contains('B')).collect() };
+    let yes = |name: &str, on: bool| Args::new().with(name, AttrValue::Bool(on));
+    world.caret(5, 0);
+    // A colour of its own behind the corner's neighbour stays whatever is said of titles.
+    world.caret(2, 0);
+    world.run(table::SET_CELL_FILL, &Args::new().with("value", int(0xE2EF_DAFF)));
+    world.run(table::SET_TABLE_TITLES, &yes("row", true));
+    assert_eq!(fills(&world), [true, false, true, false, false, false]);
+    assert_eq!(bolds(&world), [true, true, true, false, false, false]);
+    assert_eq!(world.bold(2), "BB", "all of a cell's words");
+    world.run(table::SET_TABLE_TITLES, &yes("column", true));
+    assert_eq!(fills(&world), [true, false, true, true, false, false]);
+    assert_eq!(bolds(&world), [true, true, true, true, false, false]);
+    assert_eq!(world.try_run(table::SET_TABLE_TITLES, &Args::new()), Ok(Ran::NotApplicable), "nothing said");
+    // The row plain again: the corner goes with the row, the rest of the column stays.
+    world.run(table::SET_TABLE_TITLES, &yes("row", false));
+    assert_eq!(fills(&world), [false, false, false, true, false, false]);
+    assert_eq!(bolds(&world), [false, false, false, true, false, false]);
+    let own = world.registry.ask(&Name::new(table::CELLS), world.doc(), &Args::new()).unwrap();
+    assert_eq!(own[1].said.get("fill"), Some(&int(0xE2EF_DAFF)), "its own colour is kept");
+    // Both at once; one step back takes both away again.
+    world.run(table::SET_TABLE_TITLES, &yes("row", true).with("column", AttrValue::Bool(false)));
+    assert_eq!(fills(&world), [true, false, true, false, false, false]);
+    world.editor.undo().unwrap();
+    assert_eq!(fills(&world), [false, false, false, true, false, false]);
+    let wrong = Args::new().with("row", int(1));
+    assert_eq!(world.try_run(table::SET_TABLE_TITLES, &wrong), Err(CommandError::BadArg(Arc::from("row"))));
+    // Outside a table there are no titles to make; a table that is kept as it is keeps its cells.
+    world.caret(0, 0);
+    assert_eq!(world.try_run(table::SET_TABLE_TITLES, &yes("row", true)), Ok(Ran::NotApplicable));
+    world.caret(5, 0);
+    world.run(table::SET_TABLE_LOCK, &Args::new().with("value", AttrValue::Bool(true)));
+    assert_eq!(world.try_run(table::SET_TABLE_TITLES, &yes("row", true)), Ok(Ran::NotApplicable));
+    world.doc().check().unwrap();
+}
+
+#[test]
 fn a_cell_has_a_colour_behind_it_and_its_content_stands_where_it_says() {
     let mut world = World::new(sheet(260, 2000));
     world.write(&["before"]);

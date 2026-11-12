@@ -62,6 +62,12 @@ pub const PICK_COLUMN: &str = "pick-column";
 pub const PICK_TABLE: &str = "pick-table";
 /// On a table: how many rows at its head are shown again at the top of every page it goes on to.
 pub const HEADER: &str = "table-header";
+/// The grey behind a cell of titles.
+pub const TITLES_FILL: i64 = 0xF5F5_F5FF;
+/// Make the first row of the caret's table (`row`), its first column (`column`), or both, cells
+/// of titles — grey behind them and their words bold — or, with `false`, plain cells again.
+/// A cell that has a colour of its own behind it keeps that colour.
+pub const SET_TABLE_TITLES: &str = "set-table-titles";
 /// Say how many rows at the head of the caret's table are shown again on each page: `rows`, or
 /// nothing for none.
 pub const SET_TABLE_HEADER: &str = "set-table-header";
@@ -1146,6 +1152,55 @@ fn set_lines(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     Ok(if changed { Applied::Yes } else { Applied::NotApplicable })
 }
 
+fn set_titles(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let said = |name: &str| match args.get(name) {
+        None | Some(AttrValue::Null) => Ok(None),
+        Some(AttrValue::Bool(on)) => Ok(Some(*on)),
+        Some(_) => Err(CommandError::BadArg(Arc::from(name))),
+    };
+    let (row, column) = (said("row")?, said("column")?);
+    let Some(at) = here(tx).filter(|at| !locked(&at.table)) else {
+        return Ok(Applied::NotApplicable);
+    };
+    // The cells of the first row and of the first column, each with whether it is of titles
+    // from now on; the corner follows the row where both are said.
+    let mut cells: Vec<(Arc<Node>, bool)> = Vec::new();
+    for (line, across) in [(column, false), (row, true)] {
+        let Some(on) = line else { continue };
+        let count = if across { at.cols.len() } else { at.rows.len() };
+        for index in 0..count {
+            let found = if across { at.cell(0, index) } else { at.cell(index, 0) };
+            if let Some(cell) = found.filter(|cell| cell.is_live() && !ed_api::is_hidden(cell)) {
+                cells.retain(|(known, _)| known.id() != cell.id());
+                cells.push((cell, on));
+            }
+        }
+    }
+    let grey = AttrValue::Int(TITLES_FILL);
+    let bold = ed_api::prop_key(&Name::new(ed_plugin_marks::BOLD), true);
+    let mut changed = false;
+    for (cell, on) in cells {
+        let now = cell.attr(key(FILL)).filter(|fill| **fill != AttrValue::Null);
+        let fill = match (on, now) {
+            (true, None) => Some(Some(grey.clone())),
+            (false, Some(fill)) if *fill == grey => Some(None),
+            _ => None,
+        };
+        if let Some(fill) = fill {
+            tx.set_attr(cell.id(), key(FILL), fill)?;
+            changed = true;
+        }
+        for block in ed_api::text_within(&cell) {
+            let end = tx.doc().text_len(block).unwrap_or(0);
+            if end > 0 {
+                tx.set_props(block, 0, end, vec![(bold, on.then_some(AttrValue::Bool(true)))])?;
+                changed = true;
+            }
+        }
+    }
+    Ok(if changed { Applied::Yes } else { Applied::NotApplicable })
+}
+
 fn set_header(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let value = match args.get("rows") {
         None | Some(AttrValue::Null | AttrValue::Int(0)) => None,
@@ -1454,6 +1509,7 @@ impl Plugin for Table {
             on: Scope::Only(vec![table.clone()]),
         })?;
         r.command(&Name::new(SET_TABLE_HEADER), set_header)?;
+        r.command(&Name::new(SET_TABLE_TITLES), set_titles)?;
         room(r, &table)?;
         r.command(&Name::new(PICK_ROW), |tx, _| Ok(pick(tx, Pick::Row)))?;
         r.command(&Name::new(PICK_COLUMN), |tx, _| Ok(pick(tx, Pick::Column)))?;

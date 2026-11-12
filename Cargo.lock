@@ -581,6 +581,7 @@ version = "0.0.0"
 dependencies = [
  "ed-api",
  "ed-plugin-editing",
+ "ed-plugin-marks",
  "ed-plugin-paragraph",
 ]
 
