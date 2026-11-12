@@ -326,6 +326,7 @@ name = "ed-clm-import"
 version = "0.0.0"
 dependencies = [
  "ed-api",
+ "ed-docx",
  "ed-pdf",
  "ed-product-clm",
  "ed-testkit",
@@ -349,6 +350,7 @@ dependencies = [
  "ed-base",
  "ed-bind-server",
  "ed-clm-import",
+ "ed-docx",
  "ed-layout",
  "ed-model",
  "ed-pdf",
@@ -371,6 +373,17 @@ version = "0.0.0"
 dependencies = [
  "ed-base",
  "proptest",
+]
+
+[[package]]
+name = "ed-docx"
+version = "0.0.0"
+dependencies = [
+ "ed-base",
+ "ed-display",
+ "ed-inline",
+ "ed-layout",
+ "flate2",
 ]
 
 [[package]]
@@ -517,6 +530,7 @@ dependencies = [
  "ed-api",
  "ed-base",
  "ed-display",
+ "ed-docx",
  "ed-engine",
  "ed-layout",
  "ed-model",

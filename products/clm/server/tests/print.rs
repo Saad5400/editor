@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use ed_api::{Args, Registry};
-use ed_bind_server::{Hub, Refusal};
+use ed_bind_server::{FileKind, Hub, Refusal};
 use ed_clm_server::{named, printer};
 use ed_model::{AttrValue, Document};
 use ed_product_clm::{blank, plugins};
@@ -81,6 +81,7 @@ fn a_contract_is_made_into_a_pdf_file_in_the_fonts_of_a_directory() {
     let with_file = |address: &str, file: &[u8]| ed_bind_server::Wanted {
         pictures: ed_bind_server::Pictures::from([(address.to_owned(), file.to_vec())]),
         clean: false,
+        ..ed_bind_server::Wanted::default()
     };
     let sent = with_file("/files/logo.png", &logo);
     let with = print(&with_picture, &registry, &sent).unwrap();
@@ -111,6 +112,40 @@ fn a_printer_needs_a_directory_with_fonts_in_it() {
     std::fs::write(empty.join("broken.ttf"), "not a font").unwrap();
     assert!(reason(&empty).contains("is no font"));
     let _ = std::fs::remove_dir_all(&empty);
+}
+
+#[test]
+fn a_contract_is_made_into_a_word_file() {
+    let print = printer(&fonts()).unwrap();
+    let registry = Registry::build(&plugins()).unwrap();
+    let word = ed_bind_server::Wanted { kind: FileKind::Word, ..ed_bind_server::Wanted::default() };
+    let short_doc = written(&["A contract.", "عقد قصير."]);
+    let short = print(&short_doc, &registry, &word).unwrap();
+    // A zip file that says the kinds of its parts first: what Word looks for.
+    assert!(short.starts_with(b"PK\x03\x04"), "{:?}", &short[..8]);
+    let named = |file: &[u8], name: &str| file.windows(name.len()).any(|window| window == name.as_bytes());
+    assert!(named(&short, "[Content_Types].xml") && named(&short, "word/document.xml"));
+    assert_eq!(print(&short_doc, &registry, &word).unwrap(), short, "the same document, the same file");
+    assert_ne!(print(&written(&["Another contract."]), &registry, &word).unwrap(), short);
+    assert!(print(&short_doc, &registry, &ed_bind_server::Wanted::default()).unwrap().starts_with(b"%PDF-"));
+    // A picture the application sends along is carried in the file; one it does not send is not.
+    let pictured = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"image","attrs":{"src":"/files/logo.png","width":120,"height":80}}]}]}"#;
+    let with_picture = ed_clm_import::import(pictured).unwrap().0;
+    let logo =
+        std::fs::read(format!("{}/../../../fixtures/images/red.png", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let sent = ed_bind_server::Wanted {
+        pictures: ed_bind_server::Pictures::from([("/files/logo.png".to_owned(), logo)]),
+        ..word.clone()
+    };
+    let (with, without) =
+        (print(&with_picture, &registry, &sent).unwrap(), print(&with_picture, &registry, &word).unwrap());
+    assert!(named(&with, "word/media/image1.png") && !named(&without, "word/media/"));
+    // A clean file is without the colours that mark fields.
+    let fielded = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Name: "},{"type":"variable","attrs":{"id":"who","type":"text","name":"Name","value":"Ali"}}]}]}"#;
+    let with_field = ed_clm_import::import(fielded).unwrap().0;
+    let clean = ed_bind_server::Wanted { clean: true, ..word.clone() };
+    assert_ne!(print(&with_field, &registry, &clean).unwrap(), print(&with_field, &registry, &word).unwrap());
+    assert_eq!(print(&short_doc, &registry, &clean).unwrap(), short);
 }
 
 #[test]

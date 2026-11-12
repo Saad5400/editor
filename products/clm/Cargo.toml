@@ -22,6 +22,7 @@ ed-plugin-table.workspace = true
 
 [dev-dependencies]
 ed-base.workspace = true
+ed-docx.workspace = true
 ed-pdf.workspace = true
 ed-display.workspace = true
 ed-engine.workspace = true

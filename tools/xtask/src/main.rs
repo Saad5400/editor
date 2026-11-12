@@ -11,6 +11,7 @@ const LAYERS: &[(&str, &[&str], &[&str])] = &[
     ("ed-sync", &["ed-base", "ed-model"], &[]),
     ("ed-display", &["ed-base"], &[]),
     ("ed-pdf", &["ed-base", "ed-display"], &["krilla"]),
+    ("ed-docx", &["ed-base", "ed-display", "ed-inline", "ed-layout"], &["flate2"]),
     ("ed-layout", &["ed-base", "ed-display", "ed-model"], &[]),
     ("ed-text", &["ed-base"], &["harfrust", "icu_segmenter", "unicode-bidi"]),
     ("ed-inline", &["ed-base", "ed-display", "ed-layout", "ed-model", "ed-text"], &[]),
@@ -61,6 +62,7 @@ const LAYERS: &[(&str, &[&str], &[&str])] = &[
             "ed-base",
             "ed-bind-server",
             "ed-clm-import",
+            "ed-docx",
             "ed-layout",
             "ed-pdf",
             "ed-product-clm",
@@ -115,7 +117,9 @@ fn main() -> ExitCode {
         "web-test" => web().and_then(|()| web_test()),
         "pdf-test" => pdf_test(),
         "sync-test" => web().and_then(|()| sync_test()),
-        _ => Err("usage: cargo xtask <arch-check|ci|wasm-test|web|web-test|pdf-test|sync-test>".to_owned()),
+        "docx-test" => docx_test(),
+        _ => Err("usage: cargo xtask <arch-check|ci|wasm-test|web|web-test|pdf-test|docx-test|sync-test>"
+            .to_owned()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -227,6 +231,16 @@ fn pdf_test() -> Result<(), String> {
     let out = format!("{dir}/contract.pdf");
     run(&cargo, &["run", "-q", "-p", "ed-product-clm", "--example", "pdf", "--", &out])?;
     run("uv", &["run", "--with", "pillow", "python3", "tools/pdf/test.py", &out])
+}
+
+/// Write the contract example as a Word file and check the file from outside: its parts read as zip
+/// and XML, and — where `LibreOffice` is at hand — opened and printed. Needs `python3`.
+fn docx_test() -> Result<(), String> {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
+    let dir = std::env::var("CARGO_TARGET_DIR").unwrap_or_else(|_| "target".to_owned());
+    let out = format!("{dir}/contract.docx");
+    run(&cargo, &["run", "-q", "-p", "ed-product-clm", "--example", "pdf", "--", &out])?;
+    run("python3", &["tools/docx/test.py", &out])
 }
 
 fn arch_check() -> Result<(), String> {

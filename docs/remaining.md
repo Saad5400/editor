@@ -6,8 +6,7 @@ Last gone through: 2026-11-12.
 
 ## Asked for by name, next in line
 
-1. Word export (`.docx`).
-2. Handles to pick more than a word by touch.
+1. Handles to pick more than a word by touch.
 
 ## Writing and looks (what a user of the old editor would miss)
 
@@ -42,6 +41,10 @@ Last gone through: 2026-11-12.
 - PDF: links that can be followed, an outline from the titles, tags for readers that read aloud
   (PDF/UA) and for keeping (PDF/A), the document's title and author, the cover and the picture behind
   the pages.
+- Word file: titles as Word's own heading styles and lists as its own numbering (they come over
+  in their look, their numbers written out), suggestions as tracked changes, comments, links that
+  can be followed, WebP pictures, a look in Word itself (checked with LibreOffice only), reading a
+  Word file in.
 
 ## Server and application
 

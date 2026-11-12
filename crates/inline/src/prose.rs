@@ -1,0 +1,120 @@
+//! A document as prose: its blocks of text and its tables in reading order, each with the look it has,
+//! and nothing about pages or lines. What a file that holds text and not pages is written from: a Word
+//! file sets its own lines.
+
+use std::sync::Arc;
+
+use ed_base::Au;
+use ed_display::Color;
+use ed_layout::Geometry;
+
+use crate::style::{BlockStyle, TextStyle};
+
+/// A whole document.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Prose {
+    pub sheet: Geometry,
+    pub body: Vec<Piece>,
+    /// What stands at the head of every page, and at its foot. In their text `{page}` stands for the
+    /// page's number and `{pages}` for how many there are.
+    pub head: Option<End>,
+    pub foot: Option<End>,
+}
+
+/// What stands at one end of every page.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct End {
+    /// How far it stands from the sheet's edge.
+    pub edge: Au,
+    pub pieces: Vec<Piece>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Piece {
+    Text(Passage),
+    Grid(Grid),
+}
+
+/// One block of text.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Passage {
+    pub block: BlockStyle,
+    /// Its lines start at the right.
+    pub rtl: bool,
+    /// How wide the room is that its lines have before its own indents.
+    pub room: Au,
+    /// The look its text starts from: that of its label, and of its line when it is empty.
+    pub look: TextStyle,
+    /// What it is labelled with — a number, a dot — in the room before its first line.
+    pub label: Option<Arc<str>>,
+    pub text: Vec<Stretch>,
+}
+
+/// A stretch of text in one look. Where the look is an object's, each character stands for one.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Stretch {
+    pub text: Arc<str>,
+    pub look: TextStyle,
+}
+
+/// Which lines a grid is drawn with.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum GridLines {
+    All,
+    /// Only those down between its columns.
+    Between,
+    None,
+}
+
+/// Where in its room a cell's content stands.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Stand {
+    Top,
+    Middle,
+    Bottom,
+}
+
+/// A table.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Grid {
+    /// How wide each column is.
+    pub columns: Vec<Au>,
+    pub rows: Vec<GridRow>,
+    pub lines: GridLines,
+    /// Its first column is at the right.
+    pub rtl: bool,
+    /// The room between a cell's sides and what is in it, and between its top and bottom and that.
+    pub pad: Au,
+    pub pad_down: Au,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct GridRow {
+    /// It is at least this tall.
+    pub height: Option<Au>,
+    /// The cells that start in this row, by column.
+    pub cells: Vec<GridCell>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct GridCell {
+    /// The column it starts in, counted from none, and how many columns and rows it lies over.
+    pub col: usize,
+    pub cols: usize,
+    pub rows: usize,
+    pub fill: Option<Color>,
+    pub stand: Stand,
+    pub pieces: Vec<Piece>,
+}
+
+/// Whether a character says which way text runs, and if so whether from the right. Digits say nothing.
+pub fn strong(c: char) -> Option<bool> {
+    if c.is_numeric() {
+        return None;
+    }
+    let from_right = matches!(
+        u32::from(c),
+        0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF | 0x1_0800..=0x1_0FFF | 0x1_E800..=0x1_EFFF
+    );
+    (from_right || c.is_alphabetic()).then_some(from_right)
+}

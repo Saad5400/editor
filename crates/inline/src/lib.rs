@@ -4,12 +4,14 @@
 mod block;
 mod fonts;
 mod para;
+mod prose;
 mod style;
 
 pub use block::{PageNumbers, TextBlock, one_line};
 pub use ed_text::{Affinity, Base, Font, graphemes};
 pub use fonts::Fonts;
 pub use para::{LABEL_GAP, Para, RULE, Row, TextPiece};
+pub use prose::{End, Grid, GridCell, GridLines, GridRow, Passage, Piece, Prose, Stand, Stretch, strong};
 pub use style::{
     Align, BlockFn, BlockStyle, Leading, NodeTextFn, Object, Shown, Styles, TextFn, TextStyle,
     picture_address,

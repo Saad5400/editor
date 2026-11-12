@@ -1,0 +1,563 @@
+//! The parts of a Word file that hold text — the document, what stands at the head of pages, what
+//! stands at their foot — and the writing of prose into them.
+
+use core::fmt::Write;
+use std::collections::BTreeMap;
+
+use ed_base::Au;
+use ed_display::Color;
+use ed_inline::{
+    Align, Grid, GridCell, GridLines, Leading, Object, Passage, Piece, Shown, Stand, Stretch, TextStyle,
+    strong,
+};
+
+use crate::Sources;
+
+/// A length in twentieths of a point, the unit of most of Word's lengths.
+pub(crate) fn twips(length: Au) -> i64 {
+    i64::from(length.0).saturating_mul(5).div_euclid(16)
+}
+
+/// A text size in half points.
+fn halves(size: Au) -> i64 {
+    i64::from(size.0).div_euclid(32).clamp(2, 3276)
+}
+
+/// A length in the unit of drawings: 12700 to a point.
+fn emu(length: Au) -> i64 {
+    i64::from(length.0).saturating_mul(3175).div_euclid(16)
+}
+
+fn hex(color: Color) -> String {
+    let [red, green, blue, _] = color.0.to_be_bytes();
+    format!("{red:02X}{green:02X}{blue:02X}")
+}
+
+/// Text as it may stand in the file: its signs that the file reads as its own written out, and
+/// nothing a file of this kind may not hold.
+pub(crate) fn safe(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\u{FFFE}' | '\u{FFFF}' => {}
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// The text cut where its direction turns: each piece, and whether it runs from the right. What has
+/// no direction of its own — spaces, signs, digits — goes with the letters around it where those
+/// agree, digits go on with letters from the right before them, and the rest runs as the block does.
+fn turned(text: &str, block_rtl: bool) -> Vec<(String, bool)> {
+    let chars: Vec<char> = text.chars().collect();
+    let ways: Vec<Option<bool>> = chars.iter().map(|c| strong(*c)).collect();
+    let mut resolved: Vec<bool> = Vec::with_capacity(chars.len());
+    let mut before: Option<bool> = None;
+    let mut at = 0_usize;
+    while let Some(way) = ways.get(at) {
+        if let Some(way) = way {
+            resolved.push(*way);
+            before = Some(*way);
+            at = at.saturating_add(1);
+            continue;
+        }
+        let weak = ways.iter().skip(at).take_while(|way| way.is_none()).count();
+        let after = ways.get(at.saturating_add(weak)).copied().flatten();
+        // How far digits reach into what has no direction: that far it goes on with Arabic before it.
+        let digits = chars
+            .iter()
+            .skip(at)
+            .take(weak)
+            .rposition(|c| c.is_numeric())
+            .map_or(0, |last| last.saturating_add(1));
+        match (before, after) {
+            (Some(before), Some(after)) if before == after => {
+                resolved.extend(core::iter::repeat_n(before, weak));
+            }
+            (Some(true), _) => {
+                resolved.extend(core::iter::repeat_n(true, digits));
+                resolved.extend(core::iter::repeat_n(block_rtl, weak.saturating_sub(digits)));
+            }
+            _ => resolved.extend(core::iter::repeat_n(block_rtl, weak)),
+        }
+        at = at.saturating_add(weak);
+    }
+    let mut found: Vec<(String, bool)> = Vec::new();
+    for (c, way) in chars.into_iter().zip(resolved) {
+        match found.last_mut() {
+            Some((piece, last)) if *last == way => piece.push(c),
+            _ => found.push((String::from(c), way)),
+        }
+    }
+    found
+}
+
+/// How a run of text looks, as Word says it: the same for letters of every script.
+fn look_of(look: &TextStyle, rtl: bool, fill: Option<Color>) -> String {
+    let mut out = String::from("<w:rPr>");
+    if let Some(family) = look.families.first() {
+        let family = safe(family);
+        let _ = write!(
+            out,
+            r#"<w:rFonts w:ascii="{family}" w:hAnsi="{family}" w:eastAsia="{family}" w:cs="{family}"/>"#
+        );
+    }
+    if look.bold {
+        out.push_str("<w:b/><w:bCs/>");
+    }
+    if look.italic {
+        out.push_str("<w:i/><w:iCs/>");
+    }
+    if look.strike {
+        out.push_str("<w:strike/>");
+    }
+    let size = halves(look.size);
+    let _ = write!(
+        out,
+        r#"<w:color w:val="{}"/><w:sz w:val="{size}"/><w:szCs w:val="{size}"/>"#,
+        hex(look.color)
+    );
+    if look.underline {
+        out.push_str(r#"<w:u w:val="single"/>"#);
+    }
+    if let Some(fill) = fill {
+        let _ = write!(out, r#"<w:shd w:val="clear" w:color="auto" w:fill="{}"/>"#, hex(fill));
+    }
+    if rtl {
+        out.push_str("<w:rtl/>");
+    }
+    out.push_str("</w:rPr>");
+    out
+}
+
+/// One run: text in one look. A line's end inside it is a break, not a new paragraph.
+fn run(out: &mut String, look: &str, text: &str) {
+    fn flush(out: &mut String, held: &mut String) {
+        if !held.is_empty() {
+            let _ = write!(out, r#"<w:t xml:space="preserve">{}</w:t>"#, safe(held));
+            held.clear();
+        }
+    }
+    out.push_str("<w:r>");
+    out.push_str(look);
+    let mut held = String::new();
+    for c in text.chars() {
+        match c {
+            '\n' | '\u{2028}' => {
+                flush(out, &mut held);
+                out.push_str("<w:br/>");
+            }
+            '\t' => {
+                flush(out, &mut held);
+                out.push_str("<w:tab/>");
+            }
+            c => held.push(c),
+        }
+    }
+    flush(out, &mut held);
+    out.push_str("</w:r>");
+}
+
+/// A number Word counts itself: the page's, or how many pages there are.
+fn counted(out: &mut String, look: &str, what: &str) {
+    let _ = write!(
+        out,
+        r#"<w:r>{look}<w:fldChar w:fldCharType="begin"/></w:r><w:r>{look}<w:instrText xml:space="preserve"> {what} </w:instrText></w:r><w:r>{look}<w:fldChar w:fldCharType="separate"/></w:r><w:r>{look}<w:t>1</w:t></w:r><w:r>{look}<w:fldChar w:fldCharType="end"/></w:r>"#
+    );
+}
+
+/// One part of the file that holds text.
+pub(crate) struct Part {
+    pub(crate) xml: String,
+    /// The pictures it shows: the name it knows each by, and the file.
+    pub(crate) links: Vec<(String, String)>,
+    /// It stands at an end of every page: `{page}` and `{pages}` in its text are numbers Word counts.
+    numbers: bool,
+}
+
+impl Part {
+    pub(crate) fn new(numbers: bool) -> Self {
+        Self { xml: String::new(), links: Vec::new(), numbers }
+    }
+
+    /// The name this part knows a picture's file by.
+    fn link(&mut self, file: &str) -> String {
+        if let Some((id, _)) = self.links.iter().find(|(_, known)| known == file) {
+            return id.clone();
+        }
+        let id = format!("rIdPicture{}", self.links.len().saturating_add(1));
+        self.links.push((id.clone(), file.to_owned()));
+        id
+    }
+
+    /// Text in one look, cut where its direction turns and where Word counts a number.
+    fn written(&mut self, text: &str, look: &TextStyle, block_rtl: bool, fill: Option<Color>) {
+        let mut rest = text;
+        while !rest.is_empty() {
+            let token = ["{pages}", "{page}"]
+                .into_iter()
+                .filter(|_| self.numbers)
+                .filter_map(|token| rest.find(token).map(|at| (at, token)))
+                .min_by_key(|(at, _)| *at);
+            let (plain, after) = match token {
+                Some((at, _)) => rest.split_at(at),
+                None => (rest, ""),
+            };
+            for (piece, rtl) in turned(plain, block_rtl) {
+                run(&mut self.xml, &look_of(look, rtl, fill), &piece);
+            }
+            let Some((_, token)) = token else { break };
+            let what = if token == "{page}" { "PAGE" } else { "NUMPAGES" };
+            counted(&mut self.xml, &look_of(look, block_rtl, fill), what);
+            rest = after.get(token.len()..).unwrap_or("");
+        }
+    }
+}
+
+/// The whole file while it is written: what all its parts share.
+pub(crate) struct Book<'a> {
+    sources: &'a Sources<'a>,
+    /// The pictures' files, each under its name in the file.
+    pub(crate) media: Vec<(String, Vec<u8>)>,
+    /// The file of each picture asked for so far, by its address; `None` for one there is no file of.
+    known: BTreeMap<String, Option<String>>,
+    /// How many shapes were drawn: each has a number of its own.
+    shapes: u32,
+}
+
+/// What kind of picture a file is, by how it starts, as the ending of its name.
+fn kind(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG") {
+        Some("png")
+    } else if bytes.starts_with(b"\xFF\xD8") {
+        Some("jpeg")
+    } else if bytes.starts_with(b"GIF8") {
+        Some("gif")
+    } else {
+        None
+    }
+}
+
+/// The room between the sides of a field's box and its text.
+const BOX_PAD: Au = Au(4 * 64);
+/// A paragraph that takes next to no room: what Word asks for after a table.
+const SLIVER: &str = r#"<w:p><w:pPr><w:spacing w:line="20" w:lineRule="exact"/></w:pPr></w:p>"#;
+const SHAPE: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
+const PICTURE: &str = "http://schemas.openxmlformats.org/drawingml/2006/picture";
+
+impl<'a> Book<'a> {
+    pub(crate) fn new(sources: &'a Sources<'a>) -> Self {
+        Self { sources, media: Vec::new(), known: BTreeMap::new(), shapes: 0 }
+    }
+
+    /// A colour to lay behind text, unless it is one left out or cannot be seen.
+    fn fill(&self, color: Option<Color>) -> Option<Color> {
+        let [.., alpha] = color?.0.to_be_bytes();
+        color.filter(|color| alpha != 0 && !self.sources.plain.contains(color))
+    }
+
+    /// The file of a picture inside the Word file, fetched the first time it is asked for.
+    fn file(&mut self, src: &str) -> Option<String> {
+        if let Some(known) = self.known.get(src) {
+            return known.clone();
+        }
+        let found = (self.sources.image)(src).and_then(|bytes| {
+            let name = format!("media/image{}.{}", self.media.len().saturating_add(1), kind(&bytes)?);
+            self.media.push((name.clone(), bytes));
+            Some(name)
+        });
+        self.known.insert(src.to_owned(), found.clone());
+        found
+    }
+
+    pub(crate) fn pieces(&mut self, part: &mut Part, pieces: &[Piece]) {
+        let mut after = pieces.iter().skip(1);
+        for piece in pieces {
+            let next = after.next();
+            match piece {
+                Piece::Text(passage) => self.passage(part, passage),
+                Piece::Grid(grid) => {
+                    self.grid(part, grid);
+                    // Two tables with nothing between would be read as one, and no part ends in one.
+                    if !matches!(next, Some(Piece::Text(_))) {
+                        part.xml.push_str(SLIVER);
+                    }
+                }
+            }
+        }
+    }
+
+    fn passage(&mut self, part: &mut Part, passage: &Passage) {
+        let block = &passage.block;
+        let out = &mut part.xml;
+        out.push_str("<w:p><w:pPr>");
+        if block.rules.keep.with_next {
+            out.push_str("<w:keepNext/>");
+        }
+        if block.rules.keep.together {
+            out.push_str("<w:keepLines/>");
+        }
+        if block.rules.keep.break_before {
+            out.push_str("<w:pageBreakBefore/>");
+        }
+        if let Some(color) = block.ruled {
+            let _ = write!(
+                out,
+                r#"<w:pBdr><w:top w:val="single" w:sz="6" w:space="1" w:color="{}"/></w:pBdr>"#,
+                hex(color)
+            );
+        }
+        if passage.rtl {
+            out.push_str("<w:bidi/>");
+        }
+        let _ = write!(
+            out,
+            r#"<w:spacing w:before="{}" w:after="{}""#,
+            twips(block.rules.space_before).max(0),
+            twips(block.rules.space_after).max(0)
+        );
+        match block.leading {
+            Leading::Font => {}
+            Leading::Percent(percent) => {
+                let line = i64::from(percent).saturating_mul(12).div_euclid(5).clamp(24, 31680);
+                let _ = write!(out, r#" w:line="{line}" w:lineRule="auto""#);
+            }
+            Leading::Exact(height) => {
+                let _ = write!(out, r#" w:line="{}" w:lineRule="exact""#, twips(height).clamp(20, 31680));
+            }
+        }
+        out.push_str("/>");
+        // Where the first line starts, and where the others do.
+        let first = twips(block.indent_start.plus(block.first_line));
+        let rest = twips(block.indent_start.plus(block.hanging));
+        let (left, shift) = if passage.label.is_some() {
+            // The label stands in the room before the first line, as much of it as a label takes.
+            (first, first.clamp(0, 720).saturating_neg())
+        } else {
+            (rest, first.saturating_sub(rest))
+        };
+        let _ = write!(out, r#"<w:ind w:left="{left}" w:right="{}""#, twips(block.indent_end));
+        match shift {
+            0 => {}
+            shift if shift > 0 => {
+                let _ = write!(out, r#" w:firstLine="{shift}""#);
+            }
+            shift => {
+                let _ = write!(out, r#" w:hanging="{}""#, shift.saturating_neg());
+            }
+        }
+        out.push_str("/>");
+        // Word counts left and right from where a paragraph's lines start: left is the start.
+        let align = match block.align {
+            Align::Start => "left",
+            Align::Center => "center",
+            Align::End => "right",
+            Align::Justify => "both",
+        };
+        let _ =
+            write!(out, r#"<w:jc w:val="{align}"/>{}</w:pPr>"#, look_of(&passage.look, passage.rtl, None));
+        if let Some(label) = &passage.label {
+            part.written(label, &passage.look, passage.rtl, None);
+            part.xml.push_str("<w:r><w:tab/></w:r>");
+        }
+        for stretch in &passage.text {
+            self.stretch(part, stretch, passage);
+        }
+        part.xml.push_str("</w:p>");
+    }
+
+    fn stretch(&mut self, part: &mut Part, stretch: &Stretch, passage: &Passage) {
+        let look = &stretch.look;
+        let Some(object) = &look.object else {
+            let fill = self.fill(look.highlight);
+            part.written(&stretch.text, look, passage.rtl, fill);
+            return;
+        };
+        for _ in stretch.text.chars() {
+            self.object(part, object, look, passage);
+        }
+    }
+
+    /// The opening of a shape: in its line, or over the page at a place counted from its paragraph.
+    fn shape(&mut self, object: &Object, width: Au, height: Au, passage: &Passage) -> (String, &'static str) {
+        self.shapes = self.shapes.saturating_add(1);
+        let number = self.shapes;
+        let size = format!(
+            r#"<wp:extent cx="{}" cy="{}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>"#,
+            emu(width),
+            emu(height)
+        );
+        let named = format!(r#"<wp:docPr id="{number}" name="Shape {number}"/><wp:cNvGraphicFramePr/>"#);
+        let Some((across, down)) = object.float else {
+            let open = format!(r#"<wp:inline distT="0" distB="0" distL="0" distR="0">{size}{named}"#);
+            return (open, "</wp:inline>");
+        };
+        // Counted from the left of the column, whichever side the block's lines start at.
+        let from_left = if passage.rtl { passage.room.minus(across).minus(width) } else { across };
+        let open = format!(
+            r#"<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="{number}" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>{}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>{}</wp:posOffset></wp:positionV>{size}<wp:wrapNone/>{named}"#,
+            emu(from_left),
+            emu(down)
+        );
+        (open, "</wp:anchor>")
+    }
+
+    fn object(&mut self, part: &mut Part, object: &Object, look: &TextStyle, passage: &Passage) {
+        let least = Au::points(1);
+        let block = &passage.block;
+        let lines = passage
+            .room
+            .minus(block.indent_start)
+            .minus(block.indent_end)
+            .minus(block.first_line.max(block.hanging));
+        let room = if object.float.is_some() { Au::MAX } else { lines.max(least) };
+        let (asked, tall) = (object.width.max(least), object.height.max(least));
+        match &object.shown {
+            Shown::Picture(src) => {
+                let Some(file) = self.file(src) else { return };
+                let id = part.link(&file);
+                // A picture keeps its shape in the room it has.
+                let width = asked.min(room);
+                let scaled =
+                    i64::from(tall.0).saturating_mul(i64::from(width.0)).div_euclid(i64::from(asked.0));
+                let height = Au(i32::try_from(scaled).unwrap_or(i32::MAX)).max(least);
+                let (open, close) = self.shape(object, width, height, passage);
+                let (cx, cy, number) = (emu(width), emu(height), self.shapes);
+                let _ = write!(
+                    part.xml,
+                    r#"<w:r><w:drawing>{open}<a:graphic><a:graphicData uri="{PICTURE}"><pic:pic><pic:nvPicPr><pic:cNvPr id="{number}" name="Picture {number}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="{id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>{close}</w:drawing></w:r>"#
+                );
+            }
+            Shown::Boxed { text, fill } => {
+                let inner = TextStyle { object: None, highlight: None, ..look.clone() };
+                let fill = self.fill(Some(*fill));
+                if object.float.is_none() {
+                    // A field in its line is its text on its colour; an empty one is room to write in.
+                    if text.is_empty() {
+                        let third = i64::from(inner.size.0).div_euclid(3).max(1);
+                        let blanks = i64::from(asked.min(room).0).div_euclid(third).clamp(3, 60);
+                        let blank = "\u{A0}".repeat(usize::try_from(blanks).unwrap_or(3));
+                        part.written(&blank, &inner, passage.rtl, fill);
+                    } else if fill.is_some() {
+                        // Its colour reaches a little past its text on both sides, as its box does.
+                        part.written(&format!("\u{A0}{text}\u{A0}"), &inner, passage.rtl, fill);
+                    } else {
+                        part.written(text, &inner, passage.rtl, fill);
+                    }
+                    return;
+                }
+                let (open, close) = self.shape(object, asked, tall, passage);
+                let (cx, cy, pad) = (emu(asked), emu(tall), emu(BOX_PAD));
+                let colour = fill.map_or_else(
+                    || String::from("<a:noFill/>"),
+                    |fill| format!(r#"<a:solidFill><a:srgbClr val="{}"/></a:solidFill>"#, hex(fill)),
+                );
+                let _ = write!(
+                    part.xml,
+                    r#"<w:r><w:drawing>{open}<a:graphic><a:graphicData uri="{SHAPE}"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>{colour}<a:ln><a:noFill/></a:ln></wps:spPr><wps:txbx><w:txbxContent><w:p><w:pPr>{}</w:pPr>"#,
+                    if passage.rtl { "<w:bidi/>" } else { "" }
+                );
+                part.written(text, &inner, passage.rtl, None);
+                let _ = write!(
+                    part.xml,
+                    r#"</w:p></w:txbxContent></wps:txbx><wps:bodyPr rot="0" vert="horz" wrap="square" lIns="{pad}" tIns="0" rIns="{pad}" bIns="0" anchor="ctr" anchorCtr="0"><a:noAutofit/></wps:bodyPr></wps:wsp></a:graphicData></a:graphic>{close}</w:drawing></w:r>"#
+                );
+            }
+        }
+    }
+
+    fn cell(&mut self, part: &mut Part, grid: &Grid, col: usize, cols: usize, cell: Option<&GridCell>) {
+        let wide: i64 = grid.columns.iter().skip(col).take(cols).map(|width| twips(*width)).sum();
+        let _ = write!(part.xml, r#"<w:tc><w:tcPr><w:tcW w:w="{wide}" w:type="dxa"/>"#);
+        if cols > 1 {
+            let _ = write!(part.xml, r#"<w:gridSpan w:val="{cols}"/>"#);
+        }
+        // A place a cell from a row above lies over goes on with that cell and holds nothing.
+        let Some(cell) = cell else {
+            part.xml.push_str("<w:vMerge/></w:tcPr><w:p/></w:tc>");
+            return;
+        };
+        if cell.rows > 1 {
+            part.xml.push_str(r#"<w:vMerge w:val="restart"/>"#);
+        }
+        if let Some(fill) = self.fill(cell.fill) {
+            let _ = write!(part.xml, r#"<w:shd w:val="clear" w:color="auto" w:fill="{}"/>"#, hex(fill));
+        }
+        match cell.stand {
+            Stand::Top => {}
+            Stand::Middle => part.xml.push_str(r#"<w:vAlign w:val="center"/>"#),
+            Stand::Bottom => part.xml.push_str(r#"<w:vAlign w:val="bottom"/>"#),
+        }
+        part.xml.push_str("</w:tcPr>");
+        self.pieces(part, &cell.pieces);
+        // A cell holds a paragraph at least.
+        if cell.pieces.is_empty() {
+            part.xml.push_str("<w:p/>");
+        }
+        part.xml.push_str("</w:tc>");
+    }
+
+    fn grid(&mut self, part: &mut Part, grid: &Grid) {
+        let whole: i64 = grid.columns.iter().map(|width| twips(*width)).sum();
+        part.xml.push_str("<w:tbl><w:tblPr>");
+        if grid.rtl {
+            part.xml.push_str("<w:bidiVisual/>");
+        }
+        let _ = write!(part.xml, r#"<w:tblW w:w="{whole}" w:type="dxa"/>"#);
+        let line = r#"w:val="single" w:sz="6" w:space="0" w:color="000000""#;
+        match grid.lines {
+            GridLines::All => {
+                let _ = write!(
+                    part.xml,
+                    "<w:tblBorders><w:top {line}/><w:left {line}/><w:bottom {line}/><w:right {line}/><w:insideH {line}/><w:insideV {line}/></w:tblBorders>"
+                );
+            }
+            GridLines::Between => {
+                let _ = write!(part.xml, "<w:tblBorders><w:insideV {line}/></w:tblBorders>");
+            }
+            GridLines::None => {}
+        }
+        let (side, down) = (twips(grid.pad).max(0), twips(grid.pad_down).max(0));
+        let _ = write!(
+            part.xml,
+            r#"<w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="{down}" w:type="dxa"/><w:left w:w="{side}" w:type="dxa"/><w:bottom w:w="{down}" w:type="dxa"/><w:right w:w="{side}" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>"#
+        );
+        for width in &grid.columns {
+            let _ = write!(part.xml, r#"<w:gridCol w:w="{}"/>"#, twips(*width));
+        }
+        part.xml.push_str("</w:tblGrid>");
+        // The cells from rows above that still lie over this one: column, columns, rows to go.
+        let mut over: Vec<(usize, usize, usize)> = Vec::new();
+        for row in &grid.rows {
+            part.xml.push_str("<w:tr>");
+            if let Some(height) = row.height {
+                let _ = write!(
+                    part.xml,
+                    r#"<w:trPr><w:trHeight w:val="{}" w:hRule="atLeast"/></w:trPr>"#,
+                    twips(height).max(0)
+                );
+            }
+            let mut places: Vec<(usize, usize, Option<&GridCell>)> =
+                over.iter().map(|(col, cols, _)| (*col, *cols, None)).collect();
+            places.extend(row.cells.iter().map(|cell| (cell.col, cell.cols.max(1), Some(cell))));
+            places.sort_by_key(|(col, ..)| *col);
+            for (col, cols, cell) in places {
+                self.cell(part, grid, col, cols, cell);
+            }
+            for (.., left) in &mut over {
+                *left = left.saturating_sub(1);
+            }
+            over.retain(|(.., left)| *left > 0);
+            let tall = row.cells.iter().filter(|cell| cell.rows > 1);
+            over.extend(tall.map(|cell| (cell.col, cell.cols.max(1), cell.rows.saturating_sub(1))));
+            part.xml.push_str("</w:tr>");
+        }
+        part.xml.push_str("</w:tbl>");
+    }
+}

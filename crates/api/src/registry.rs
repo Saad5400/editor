@@ -96,6 +96,7 @@ struct Build {
     rooms: Vec<Arc<ed_layout::RoomFn>>,
     stands: Vec<Arc<ed_layout::StandFn>>,
     styles: Styles,
+    said: crate::prose::Said,
 }
 
 /// How a kind of node is laid out, as its plugin said it.
@@ -280,6 +281,30 @@ impl Registrar<'_> {
         block: BlockStyle,
     ) -> Result<(), RegisterError> {
         self.laid(name, Laid::Text(text, block))
+    }
+
+    /// A kind of node is a table, for whoever reads the document as prose: the function says its
+    /// columns, rows and cells, and asks what it is handed for the prose inside each cell.
+    pub fn grid<F>(&mut self, name: &Name, grid: F)
+    where
+        F: Fn(
+                &ed_model::Node,
+                ed_base::Au,
+                &mut dyn FnMut(&Arc<ed_model::Node>, ed_base::Au) -> Vec<ed_inline::Piece>,
+            ) -> Option<ed_inline::Grid>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.build.said.grids.insert(kind_id(name), Arc::new(grid));
+    }
+
+    /// What stands at the head and the foot of every page, for whoever reads the document as prose.
+    pub fn page_ends<F>(&mut self, ends: F)
+    where
+        F: Fn(&ed_model::Document, &ed_layout::Geometry) -> Vec<crate::Ended> + Send + Sync + 'static,
+    {
+        self.build.said.ends.push(Arc::new(ends));
     }
 
     /// What the children of a node are labelled with, where that depends on the children before: the
@@ -517,6 +542,7 @@ pub struct Registry {
     states: Vec<(Name, Arc<StateInit>)>,
     layouts: Arc<Layouts>,
     styles: Arc<Styles>,
+    said: crate::prose::Said,
 }
 
 impl fmt::Debug for Registry {
@@ -550,6 +576,7 @@ impl Registry {
             let model = match laid {
                 Laid::Model(model) => model.clone(),
                 Laid::Text(text, block) => {
+                    build.said.texts.insert(*kind, (text.clone(), *block));
                     let styles = Arc::clone(&styles);
                     Model::Block(Arc::new(TextBlock { styles, text: text.clone(), block: *block }))
                 }
@@ -600,7 +627,12 @@ impl Registry {
             states: build.states,
             layouts: Arc::new(layouts),
             styles,
+            said: build.said,
         })
+    }
+
+    pub(crate) fn said(&self) -> &crate::prose::Said {
+        &self.said
     }
 
     /// The layout of every kind of node whose plugin brought one.

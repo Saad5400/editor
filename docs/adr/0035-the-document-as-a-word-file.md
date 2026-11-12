@@ -1,0 +1,45 @@
+# 0035 — The document as a Word file
+
+Status: accepted, 2026-11-12. Source: the old editor handed a contract over as a Word file (`.docx`) for whoever goes on writing it outside the application; study 06 §8 lists it beside PDF. ADR 0012 writes pages; a Word file holds no pages, only what the document says.
+
+## Decisions
+
+1. A document is read as prose (`Registry::prose`, the types in `ed-inline`): its blocks of text and
+   its tables in reading order, each with the look the plugins give it — the same functions that
+   set its lines decide its font, size, colours, alignment, indents, spacing and what keeps it on a
+   page — its labels (the numbers of lists and clauses) as the pages show them, the sheet, and what
+   stands at the head and the foot of pages. Nothing about lines or pages: Word sets its own.
+2. The walk names no node type. A kind laid out in lines of text is a block of text; a kind that
+   lays its children one under another is walked through; a plugin whose node is a table says its
+   columns, rows and cells (`Registrar::grid`), and one that puts something at the ends of pages says
+   what (`Registrar::page_ends`). What says it is not shown is left out.
+3. `ed-docx` writes prose as a `.docx` file and knows nothing of documents or plugins: paragraphs,
+   runs, tables with merged cells, pictures (PNG, JPEG, GIF — the kinds Word reads) in their line or
+   anchored where they float, a field as its value on its colour, a floating field as a box over
+   the page, `{page}` and `{pages}` at the ends of pages as numbers Word counts. The same document
+   gives the same bytes.
+4. Text is cut into runs where its direction turns, so that Word sets Arabic and Latin words each
+   in their own direction and with their own look: signs and spaces go with the letters around
+   them where those agree, digits go on with Arabic before them, the rest runs as its block does.
+5. The server hands the application the file where it hands it the PDF (ADR 0029):
+   `GET|POST /v1/docs/<doc>/docx`, with `?version=`, pictures sent along and `"clean": true` meaning
+   what they mean there. Text that names no font family is said to be in the server's first.
+
+## Enforced by
+
+| Decision | Enforcing artifact |
+| --- | --- |
+| 1, 2 | `the_document_is_read_as_prose_for_a_file_of_text` in `products/clm/tests/pages.rs` |
+| 3, 4 | `crates/docx/tests/file.rs` (11 tests: the zip read back, each part's words) |
+| 3, 4 | `cargo xtask docx-test`: the contract example's file read with Python's zip and XML readers, then opened and printed by LibreOffice |
+| 5 | `a_contract_is_made_into_a_word_file` in `products/clm/server/tests/print.rs`; two checks in `cargo xtask sync-test` |
+
+## Not built yet
+
+- Titles as Word's own heading styles (they come over in their look, not in Word's outline), lists
+  as Word's own numbering (their numbers are written out as text).
+- Suggestions as Word's tracked changes, comments, links as links (a link is its text, underlined
+  and coloured).
+- WebP pictures (left out), a rule's exact place in its line, the room above and below a table.
+- Opened in Word itself: checked here with LibreOffice only.
+- Reading a Word file in (import).

@@ -12,6 +12,7 @@ ed-product-clm.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+ed-docx.workspace = true
 ed-pdf.workspace = true
 ed-testkit.workspace = true
 ed-text.workspace = true

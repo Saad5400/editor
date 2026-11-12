@@ -1,5 +1,6 @@
 //! Make a small contract into a PDF file: `cargo run -p ed-product-clm --example pdf -- out.pdf`.
-//! What the file holds is checked by `cargo xtask pdf-test`.
+//! What the file holds is checked by `cargo xtask pdf-test`. With a name that ends in `.docx` the same
+//! contract is written as a Word file, checked by `cargo xtask docx-test`.
 #![allow(clippy::unwrap_used, clippy::print_stdout, reason = "a tool run by hand and by the PDF check")]
 
 use std::sync::Arc;
@@ -109,6 +110,13 @@ fn main() {
     let font =
         |digest: u128| by_digest.iter().find(|(found, _)| *found == digest).map(|(_, bytes)| bytes.clone());
     let picture = |src: &str| src.strip_prefix("/fixtures/").map(file);
+    if let Some(out) = out.as_ref().filter(|out| out.ends_with(".docx")) {
+        let prose = registry.prose(view.editor().view(), a4);
+        let word = ed_docx::export(&prose, &ed_docx::Sources { image: &picture, plain: &[], family: None });
+        std::fs::write(out, &word).unwrap();
+        println!("a Word file, {} bytes", word.len());
+        return;
+    }
     let sheet = view.pages().geometry();
     let bytes = export(&lists, sheet.width, sheet.height, &Sources { font: &font, image: &picture }).unwrap();
     if let Some(out) = &out {

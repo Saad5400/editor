@@ -1,0 +1,145 @@
+//! The document read as prose: what plugins say so that a file of text — a Word file — can be written
+//! from it, and the walk that gathers it.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use ed_base::Au;
+use ed_inline::{Base, BlockStyle, End, Grid, Passage, Piece, Prose, Stretch, TextStyle};
+use ed_layout::{Geometry, Labels, Model};
+use ed_model::{Body, Document, KindId, Node};
+
+use crate::Registry;
+
+/// Says what table a node is: handed the node, the room it has across, and what answers with the
+/// prose inside a cell that has so much room. Which side the table starts at is not its to say.
+pub type GridFn =
+    dyn Fn(&Node, Au, &mut dyn FnMut(&Arc<Node>, Au) -> Vec<Piece>) -> Option<Grid> + Send + Sync;
+
+/// Says what stands at the head and the foot of every page of a document on a sheet.
+pub type EndsFn = dyn Fn(&Document, &Geometry) -> Vec<Ended> + Send + Sync;
+
+/// Something that stands at one end of every page.
+#[derive(Clone, Debug)]
+pub struct Ended {
+    /// At the head; otherwise at the foot.
+    pub head: bool,
+    /// How far from the sheet's edge.
+    pub edge: Au,
+    pub what: Stands,
+}
+
+#[derive(Clone, Debug)]
+pub enum Stands {
+    /// The blocks inside a node of the document.
+    Blocks(Arc<Node>),
+    /// One block of text that is no node.
+    Line(Passage),
+}
+
+/// What the plugins said about prose.
+#[derive(Clone, Default)]
+pub(crate) struct Said {
+    /// The kinds laid out in lines of text, and the look each starts from.
+    pub(crate) texts: BTreeMap<KindId, (TextStyle, BlockStyle)>,
+    pub(crate) grids: BTreeMap<KindId, Arc<GridFn>>,
+    pub(crate) ends: Vec<Arc<EndsFn>>,
+}
+
+/// Whether text starts at the right, read from its first character that has a direction.
+pub fn starts_at_right(text: &str) -> bool {
+    text.chars().find_map(ed_inline::strong).unwrap_or(false)
+}
+
+struct Walk<'a> {
+    registry: &'a Registry,
+    labels: Labels,
+    rtl: bool,
+}
+
+impl Walk<'_> {
+    fn passage(&self, node: &Node, text: &TextStyle, block: &BlockStyle, room: Au) -> Passage {
+        let styles = self.registry.styles();
+        let block = styles.block(node, *block);
+        let start = styles.node_text(node, text);
+        let mut found: Vec<Stretch> = Vec::new();
+        let mut whole = String::new();
+        if let Body::Inline(runs) = node.body() {
+            for run in runs.iter().filter(|run| run.is_live() && !run.text().is_empty()) {
+                let look = styles.text(run.props(), &start);
+                whole.push_str(run.text());
+                match found.last_mut() {
+                    Some(last) if last.look == look => {
+                        last.text = Arc::from(format!("{}{}", last.text, run.text()));
+                    }
+                    _ => found.push(Stretch { text: Arc::from(run.text()), look }),
+                }
+            }
+        }
+        let rtl = match block.base {
+            Base::Rtl => true,
+            Base::Ltr => false,
+            Base::Auto => starts_at_right(&whole),
+        };
+        let label = self.labels.get(&node.id()).cloned();
+        Passage { block, rtl, room, look: start, label, text: found }
+    }
+
+    fn children(&self, node: &Node, room: Au) -> Vec<Piece> {
+        let mut found = Vec::new();
+        if let Body::Blocks(children) = node.body() {
+            for child in children {
+                self.node(child.node(), room, &mut found);
+            }
+        }
+        found
+    }
+
+    fn node(&self, node: &Arc<Node>, room: Au, found: &mut Vec<Piece>) {
+        let layouts = self.registry.layouts();
+        if !node.is_live() || layouts.hides(node) {
+            return;
+        }
+        if let Some((text, block)) = self.registry.said().texts.get(&node.kind()) {
+            found.push(Piece::Text(self.passage(node, text, block, room)));
+            return;
+        }
+        if let Some(grid) = self.registry.said().grids.get(&node.kind()) {
+            let mut inside = |cell: &Arc<Node>, room: Au| self.children(cell, room);
+            if let Some(grid) = grid(node, room, &mut inside) {
+                found.push(Piece::Grid(Grid { rtl: self.rtl, ..grid }));
+            }
+            return;
+        }
+        let room = match layouts.get(node.kind()) {
+            Some(Model::Flow(flow)) => room.minus(flow.start).minus(flow.end),
+            _ => room,
+        };
+        found.extend(self.children(node, room));
+    }
+}
+
+impl Registry {
+    /// The document as prose, on the sheet it asks for; what it does not say about its sheet is as on
+    /// `otherwise`.
+    pub fn prose(&self, doc: &Document, otherwise: Geometry) -> Prose {
+        let sheet = self.layouts().geometry(doc, otherwise);
+        let walk = Walk { registry: self, labels: self.layouts().labels(doc), rtl: sheet.rtl };
+        let room = sheet.body().inline;
+        let mut body = Vec::new();
+        walk.node(doc.root(), room, &mut body);
+        let (mut head, mut foot): (Option<End>, Option<End>) = (None, None);
+        for ended in self.said().ends.iter().flat_map(|ends| ends(doc, &sheet)) {
+            let pieces = match ended.what {
+                Stands::Blocks(node) => walk.children(&node, room),
+                Stands::Line(passage) => vec![Piece::Text(passage)],
+            };
+            let end = if ended.head { &mut head } else { &mut foot };
+            match end {
+                Some(end) => end.pieces.extend(pieces),
+                None => *end = Some(End { edge: ended.edge, pieces }),
+            }
+        }
+        Prose { sheet, body, head, foot }
+    }
+}

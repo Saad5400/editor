@@ -159,7 +159,7 @@ pub struct Door {
     pub keeps: fn(&str) -> bool,
 }
 
-/// What makes a document into a file to print — a PDF — for a server that was given one: it is
+/// What makes a document into a file — a PDF, a Word file — for a server that was given one: it is
 /// handed the document, the plugins' registry, and how the application wants the file — the pictures
 /// it sent along, each by the address the document names it with — and says why if it cannot.
 pub type Printer = dyn Fn(&Document, &Registry, &Wanted) -> Result<Vec<u8>, String> + Send + Sync;
@@ -171,9 +171,30 @@ pub type Heard = dyn Fn(&str, u64) + Send + Sync;
 /// Pictures by the addresses a document names them with: their files' bytes.
 pub type Pictures = BTreeMap<String, Vec<u8>>;
 
+/// What kind of file is made of a document.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum FileKind {
+    /// Its pages, as they are printed.
+    #[default]
+    Pdf,
+    /// Its text and tables, for Word to set and its reader to go on writing in.
+    Word,
+}
+
+impl FileKind {
+    /// What the file is called when it is sent.
+    pub fn media(self) -> &'static str {
+        match self {
+            Self::Pdf => "application/pdf",
+            Self::Word => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        }
+    }
+}
+
 /// How the application wants a file made.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Wanted {
+    pub kind: FileKind,
     /// The pictures the application keeps for the document, sent along.
     pub pictures: Pictures,
     /// Without what only helps whoever fills the document in — the colours that mark its fields:

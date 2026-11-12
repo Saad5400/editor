@@ -148,6 +148,47 @@ fn stood_story(sheet: &Sheet<'_>, head: bool) -> Option<ed_api::layout::Stood> {
     Some(ed_api::layout::Stood { fragment, x: left, y: top })
 }
 
+/// What stands at the head and the foot of every page, for whoever reads the document as prose: the
+/// blocks, and the line, each as far from the sheet's edge as it is drawn.
+fn ends(doc: &ed_api::model::Document, sheet: &Geometry) -> Vec<ed_api::Ended> {
+    use ed_api::inline::{Align, BlockStyle, Passage, Stretch};
+    let root = doc.root();
+    let mut found = Vec::new();
+    for head in [true, false] {
+        if let Some(node) = story(doc, head) {
+            let edge = length(&node, STORY_EDGE, 0, MARGIN).unwrap_or(EDGE);
+            found.push(ed_api::Ended { head, edge, what: ed_api::Stands::Blocks(node) });
+        }
+        let (name, align) = if head { (HEADER, HEADER_ALIGN) } else { (FOOTER, FOOTER_ALIGN) };
+        let Some(AttrValue::Str(template)) = root.attr(attr_key(&Name::new(name))) else {
+            continue;
+        };
+        let text: String = template.chars().filter(|c| !c.is_control()).take(LONGEST).collect();
+        if text.is_empty() {
+            continue;
+        }
+        let align = match root.attr(attr_key(&Name::new(align))) {
+            Some(AttrValue::Str(word)) if &**word == "start" => Align::Start,
+            Some(AttrValue::Str(word)) if &**word == "end" => Align::End,
+            _ => Align::Center,
+        };
+        let look = TextStyle { size: FURNITURE, ..TextStyle::default() };
+        // The line stands in the middle of its margin.
+        let margin = if head { sheet.top } else { sheet.bottom };
+        let edge = Au(margin.0.saturating_sub(FURNITURE.0).div_euclid(2).max(0));
+        let passage = Passage {
+            block: BlockStyle { align, ..BlockStyle::default() },
+            rtl: sheet.rtl,
+            room: sheet.body().inline,
+            look: look.clone(),
+            label: None,
+            text: vec![Stretch { text: Arc::from(text), look }],
+        };
+        found.push(ed_api::Ended { head, edge, what: ed_api::Stands::Line(passage) });
+    }
+    found
+}
+
 /// The room the blocks at the head and at the foot need: from the sheet's edge to their far side, and
 /// a little more before the text.
 fn story_room(sheet: &Sheet<'_>) -> (Au, Au) {
@@ -316,6 +357,7 @@ impl Plugin for Document {
             r.attr(AttrSpec { name: Name::new(name), value: ValueType::Str, on: on() })?;
         }
         r.room(story_room);
+        r.page_ends(ends);
         // The blocks at the head and the foot stand on every page as parts of the document: their text
         // is clicked and written in where it stands.
         r.stands(|sheet| [true, false].into_iter().filter_map(|head| stood_story(sheet, head)).collect());

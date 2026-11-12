@@ -1,0 +1,170 @@
+//! A document as a Word file (`.docx`): its prose written in the words Word reads — paragraphs, runs
+//! of text in a look, tables, pictures, what stands at the head and the foot of pages. Word sets its
+//! own lines and pages, in the fonts it has: the file says what the document says, not where each
+//! letter stands.
+
+mod part;
+mod zip;
+
+use core::fmt::Write;
+
+use ed_display::Color;
+use ed_inline::{End, Prose};
+
+use crate::part::{Book, Part, twips};
+
+/// Where the bytes of pictures come from, and what is left out.
+pub struct Sources<'a> {
+    /// A picture's file by the address the document names it with. PNG, JPEG and GIF are written;
+    /// any other kind is left out, for Word reads no other.
+    pub image: &'a dyn Fn(&str) -> Option<Vec<u8>>,
+    /// Colours not laid behind text: those that only mark the fields to fill.
+    pub plain: &'a [Color],
+    /// The font family of text that names none.
+    pub family: Option<&'a str>,
+}
+
+impl core::fmt::Debug for Sources<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Sources")
+    }
+}
+
+const XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#;
+const SPACES: &str = concat!(
+    r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" "#,
+    r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
+    r#"xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" "#,
+    r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+    r#"xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" "#,
+    r#"xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape""#,
+);
+const RELS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const KINDS: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml";
+
+/// What a document starts from where it says nothing: its font if one is given, twelve points, lines
+/// as tall as their font, no room between paragraphs.
+fn styles(family: Option<&str>) -> String {
+    let mut out = format!(
+        r#"{XML}<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr>"#
+    );
+    if let Some(family) = family {
+        let family = part::safe(family);
+        let _ = write!(
+            out,
+            r#"<w:rFonts w:ascii="{family}" w:hAnsi="{family}" w:eastAsia="{family}" w:cs="{family}"/>"#
+        );
+    }
+    out.push_str(concat!(
+        r#"<w:sz w:val="24"/><w:szCs w:val="24"/><w:lang w:val="en-US" w:bidi="ar-SA"/></w:rPr></w:rPrDefault>"#,
+        r#"<w:pPrDefault><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>"#,
+        r#"</w:pPr></w:pPrDefault></w:docDefaults>"#,
+        r#"<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>"#,
+        r#"</w:styles>"#,
+    ));
+    out
+}
+
+/// Word reads the file as one of its own day, not as an old one it must stay close to.
+const SETTINGS: &str = concat!(
+    r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+    r#"<w:compat><w:compatSetting w:name="compatibilityMode" "#,
+    r#"w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>"#,
+);
+
+/// The links of one part, as the file that lists them.
+fn links(part: &Part, more: &[(&str, &str, &str)]) -> String {
+    let mut out = format!(
+        r#"{XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#
+    );
+    for (id, kind, target) in more {
+        let _ = write!(out, r#"<Relationship Id="{id}" Type="{RELS}/{kind}" Target="{target}"/>"#);
+    }
+    for (id, target) in &part.links {
+        let _ = write!(out, r#"<Relationship Id="{id}" Type="{RELS}/image" Target="{target}"/>"#);
+    }
+    out.push_str("</Relationships>");
+    out
+}
+
+/// What stands at one end of every page, as a part of its own.
+fn end(book: &mut Book<'_>, end: &End, tag: &str) -> Part {
+    let mut part = Part::new(true);
+    let _ = write!(part.xml, "{XML}<w:{tag} {SPACES}>");
+    book.pieces(&mut part, &end.pieces);
+    // A part holds a paragraph at least.
+    if end.pieces.is_empty() {
+        part.xml.push_str("<w:p/>");
+    }
+    let _ = write!(part.xml, "</w:{tag}>");
+    part
+}
+
+/// The document as a Word file.
+pub fn export(prose: &Prose, sources: &Sources<'_>) -> Vec<u8> {
+    let mut book = Book::new(sources);
+    let mut body = Part::new(false);
+    let _ = write!(body.xml, "{XML}<w:document {SPACES}><w:body>");
+    book.pieces(&mut body, &prose.body);
+    let head = prose.head.as_ref().map(|head| end(&mut book, head, "hdr"));
+    let foot = prose.foot.as_ref().map(|foot| end(&mut book, foot, "ftr"));
+    let sheet = prose.sheet;
+    body.xml.push_str("<w:sectPr>");
+    if head.is_some() {
+        body.xml.push_str(r#"<w:headerReference w:type="default" r:id="rIdHead"/>"#);
+    }
+    if foot.is_some() {
+        body.xml.push_str(r#"<w:footerReference w:type="default" r:id="rIdFoot"/>"#);
+    }
+    let (left, right) = if sheet.rtl { (sheet.end, sheet.start) } else { (sheet.start, sheet.end) };
+    let edge = |end: Option<&End>, margin| twips(end.map_or(margin, |end| end.edge).min(margin));
+    let _ = write!(
+        body.xml,
+        r#"<w:pgSz w:w="{}" w:h="{}"/><w:pgMar w:top="{}" w:right="{}" w:bottom="{}" w:left="{}" w:header="{}" w:footer="{}" w:gutter="0"/>"#,
+        twips(sheet.width),
+        twips(sheet.height),
+        twips(sheet.top),
+        twips(right),
+        twips(sheet.bottom),
+        twips(left),
+        edge(prose.head.as_ref(), sheet.top),
+        edge(prose.foot.as_ref(), sheet.bottom),
+    );
+    if sheet.rtl {
+        body.xml.push_str("<w:bidi/>");
+    }
+    body.xml.push_str("</w:sectPr></w:body></w:document>");
+
+    let mut kinds = format!(
+        r#"{XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/><Override PartName="/word/document.xml" ContentType="{KINDS}.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="{KINDS}.styles+xml"/><Override PartName="/word/settings.xml" ContentType="{KINDS}.settings+xml"/>"#
+    );
+    let mut more = vec![("rIdStyles", "styles", "styles.xml"), ("rIdSettings", "settings", "settings.xml")];
+    let text = |text: String| text.into_bytes();
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    for (part, id, kind, name) in
+        [(&head, "rIdHead", "header", "header1.xml"), (&foot, "rIdFoot", "footer", "footer1.xml")]
+    {
+        let Some(part) = part else { continue };
+        let _ = write!(kinds, r#"<Override PartName="/word/{name}" ContentType="{KINDS}.{kind}+xml"/>"#);
+        more.push((id, kind, name));
+        files.push((format!("word/{name}"), text(part.xml.clone())));
+        if !part.links.is_empty() {
+            files.push((format!("word/_rels/{name}.rels"), text(links(part, &[]))));
+        }
+    }
+    kinds.push_str("</Types>");
+    let root = format!(
+        r#"{XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{RELS}/officeDocument" Target="word/document.xml"/></Relationships>"#
+    );
+    let mut all = vec![
+        ("[Content_Types].xml".to_owned(), text(kinds)),
+        ("_rels/.rels".to_owned(), text(root)),
+        ("word/document.xml".to_owned(), text(body.xml.clone())),
+        ("word/_rels/document.xml.rels".to_owned(), text(links(&body, &more))),
+        ("word/styles.xml".to_owned(), text(styles(sources.family))),
+        ("word/settings.xml".to_owned(), text(format!("{XML}{SETTINGS}"))),
+    ];
+    all.extend(files);
+    all.extend(book.media.into_iter().map(|(name, bytes)| (format!("word/{name}"), bytes)));
+    zip::pack(&all)
+}

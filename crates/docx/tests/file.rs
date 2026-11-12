@@ -1,0 +1,573 @@
+//! The Word file, read back: the zip it is, and what its parts say.
+#![allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::panic,
+    clippy::too_many_lines,
+    reason = "tests: each a story told in order, over files small enough to count in"
+)]
+
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::sync::Arc;
+
+use ed_base::Au;
+use ed_display::Color;
+use ed_docx::{Sources, export};
+use ed_inline::{
+    Align, BlockStyle, End, Grid, GridCell, GridLines, GridRow, Leading, Object, Passage, Piece, Prose,
+    Shown, Stand, Stretch, TextStyle,
+};
+use ed_layout::{Geometry, Keep, Rules};
+
+fn number(bytes: &[u8], at: usize, len: usize) -> usize {
+    bytes[at..at + len].iter().rev().fold(0, |sum, byte| sum * 256 + usize::from(*byte))
+}
+
+/// The files of a zip file by name, each checked against the sum the file keeps of it.
+fn unpack(zip: &[u8]) -> Vec<(String, Vec<u8>)> {
+    let end = zip.len() - 22;
+    assert_eq!(&zip[end..end + 4], b"PK\x05\x06", "the file ends with its index's end");
+    let (count, mut at) = (number(zip, end + 10, 2), number(zip, end + 16, 4));
+    assert_eq!(at + number(zip, end + 12, 4), end, "the index ends where its end says");
+    let mut found = Vec::new();
+    for _ in 0..count {
+        assert_eq!(&zip[at..at + 4], b"PK\x01\x02");
+        let (method, sum) = (number(zip, at + 10, 2), number(zip, at + 16, 4));
+        let (packed, whole) = (number(zip, at + 20, 4), number(zip, at + 24, 4));
+        let (name_len, local) = (number(zip, at + 28, 2), number(zip, at + 42, 4));
+        let name = String::from_utf8(zip[at + 46..at + 46 + name_len].to_vec()).unwrap();
+        assert_eq!(&zip[local..local + 4], b"PK\x03\x04");
+        assert_eq!(&zip[local + 30..local + 30 + name_len], name.as_bytes(), "named the same in both places");
+        let data = &zip[local + 30 + name_len..local + 30 + name_len + packed];
+        let bytes = match method {
+            0 => data.to_vec(),
+            8 => {
+                let mut out = Vec::new();
+                flate2::read::DeflateDecoder::new(data).read_to_end(&mut out).unwrap();
+                out
+            }
+            other => panic!("method {other}"),
+        };
+        assert_eq!(bytes.len(), whole, "{name}");
+        let mut check = flate2::Crc::new();
+        check.update(&bytes);
+        assert_eq!(usize::try_from(check.sum()).unwrap(), sum, "{name}");
+        found.push((name, bytes));
+        at += 46 + name_len;
+    }
+    found
+}
+
+fn a4(rtl: bool) -> Geometry {
+    let inch = Au::points(72);
+    Geometry {
+        width: Au::points(595),
+        height: Au::points(842),
+        top: inch,
+        bottom: Au::points(60),
+        start: inch,
+        end: Au::points(50),
+        rtl,
+    }
+}
+
+fn plain(text: &str) -> Passage {
+    Passage {
+        block: BlockStyle::default(),
+        rtl: false,
+        room: Au::points(400),
+        look: TextStyle::default(),
+        label: None,
+        text: vec![Stretch { text: Arc::from(text), look: TextStyle::default() }],
+    }
+}
+
+fn prose(body: Vec<Piece>) -> Prose {
+    Prose { sheet: a4(false), body, head: None, foot: None }
+}
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n and the rest of a picture";
+
+fn picture(src: &str) -> Option<Vec<u8>> {
+    match src {
+        "/logo.png" => Some(PNG.to_vec()),
+        "/photo.jpg" => Some(b"\xFF\xD8\xFF a photograph".to_vec()),
+        "/moving.gif" => Some(b"GIF89a moving".to_vec()),
+        "/new.webp" => Some(b"RIFF....WEBP".to_vec()),
+        _ => None,
+    }
+}
+
+/// The parts of the file as text, by name.
+fn parts_with(prose: &Prose, plain: &[Color], family: Option<&str>) -> BTreeMap<String, String> {
+    let file = export(prose, &Sources { image: &picture, plain, family });
+    unpack(&file)
+        .into_iter()
+        .map(|(name, bytes)| (name, String::from_utf8_lossy(&bytes).into_owned()))
+        .collect()
+}
+
+fn parts(prose: &Prose) -> BTreeMap<String, String> {
+    parts_with(prose, &[], None)
+}
+
+fn body(prose: &Prose) -> String {
+    let document = parts(prose).remove("word/document.xml").unwrap();
+    let (from, to) = (document.find("<w:body>").unwrap(), document.find("<w:sectPr>").unwrap());
+    document[from + 8..to].to_owned()
+}
+
+fn only(passage: Passage) -> String {
+    body(&prose(vec![Piece::Text(passage)]))
+}
+
+/// How often one text is in another.
+fn times(whole: &str, piece: &str) -> usize {
+    whole.matches(piece).count()
+}
+
+#[test]
+fn a_word_file_is_a_zip_file_of_its_parts() {
+    let prose = prose(vec![Piece::Text(plain("Hello."))]);
+    let file = export(&prose, &Sources { image: &picture, plain: &[], family: None });
+    let names: Vec<String> = unpack(&file).into_iter().map(|(name, _)| name).collect();
+    assert_eq!(
+        names,
+        [
+            "[Content_Types].xml",
+            "_rels/.rels",
+            "word/document.xml",
+            "word/_rels/document.xml.rels",
+            "word/styles.xml",
+            "word/settings.xml"
+        ]
+    );
+    // The same document is the same file, byte for byte: nothing of the day it was made is in it.
+    assert_eq!(export(&prose, &Sources { image: &picture, plain: &[], family: None }), file);
+    let parts = parts(&prose);
+    let kinds = &parts["[Content_Types].xml"];
+    for part in ["/word/document.xml", "/word/styles.xml", "/word/settings.xml"] {
+        assert!(kinds.contains(&format!(r#"PartName="{part}""#)), "{part}");
+    }
+    assert!(!kinds.contains("header") && !kinds.contains("footer"), "no ends, none named");
+    assert!(parts["_rels/.rels"].contains(r#"Target="word/document.xml""#));
+    let links = &parts["word/_rels/document.xml.rels"];
+    assert!(links.contains(r#"Target="styles.xml""#) && links.contains(r#"Target="settings.xml""#));
+    assert_eq!(times(links, "<Relationship "), 2);
+    // Long text is squeezed: the file is far smaller than what it holds.
+    let long = prose_of_many();
+    let packed = export(&long, &Sources { image: &picture, plain: &[], family: None });
+    let whole: usize = unpack(&packed).iter().map(|(_, bytes)| bytes.len()).sum();
+    assert!(packed.len() * 4 < whole, "{} {whole}", packed.len());
+    // A font for text that names none is said once, for the whole document, if one is given.
+    assert!(!parts["word/styles.xml"].contains("w:rFonts"));
+    let with_font = parts_with(&prose, &[], Some("Amiri & Co"));
+    assert!(with_font["word/styles.xml"].contains(r#"w:cs="Amiri &amp; Co""#));
+}
+
+fn prose_of_many() -> Prose {
+    prose((0..200).map(|_| Piece::Text(plain("The same words again and again."))).collect())
+}
+
+#[test]
+fn the_sheet_is_said_with_its_sides_where_they_are() {
+    let document = parts(&prose(vec![]))["word/document.xml"].clone();
+    // A4 is 595 by 842 points; Word counts in twentieths of a point.
+    assert!(document.contains(r#"<w:pgSz w:w="11900" w:h="16840"/>"#), "{document}");
+    assert!(document.contains(r#"w:top="1440" w:right="1000" w:bottom="1200" w:left="1440""#), "{document}");
+    assert!(!document.contains("<w:bidi/>"));
+    // On a sheet that starts at the right the margin where lines start is the right one.
+    let from_right = Prose { sheet: a4(true), ..prose(vec![]) };
+    let document = parts(&from_right)["word/document.xml"].clone();
+    assert!(document.contains(r#"w:right="1440" w:bottom="1200" w:left="1000""#), "{document}");
+    assert!(document.contains("<w:bidi/></w:sectPr>"), "{document}");
+}
+
+#[test]
+fn a_block_of_text_is_a_paragraph_set_as_it_says() {
+    let said = only(plain("Hello."));
+    assert!(said.starts_with("<w:p><w:pPr>") && said.ends_with("</w:p>"), "{said}");
+    assert!(said.contains(r#"<w:t xml:space="preserve">Hello.</w:t>"#));
+    assert!(said.contains(r#"<w:spacing w:before="0" w:after="0"/>"#), "{said}");
+    assert!(said.contains(r#"<w:ind w:left="0" w:right="0"/>"#), "{said}");
+    assert!(said.contains(r#"<w:jc w:val="left"/>"#));
+    for absent in ["keepNext", "keepLines", "pageBreakBefore", "w:bidi", "w:pBdr", "w:line="] {
+        assert!(!said.contains(absent), "{absent}");
+    }
+    let keep = Keep { with_next: true, together: true, break_before: true };
+    let rules = Rules { keep, space_before: Au::points(12), space_after: Au::points(6) };
+    let block = BlockStyle {
+        align: Align::Justify,
+        indent_start: Au::points(36),
+        indent_end: Au::points(18),
+        first_line: Au::points(9),
+        leading: Leading::Percent(150),
+        rules,
+        ruled: Some(Color(0x1122_33FF)),
+        ..BlockStyle::default()
+    };
+    let said = only(Passage { block, rtl: true, ..plain("x") });
+    assert!(said.contains("<w:keepNext/><w:keepLines/><w:pageBreakBefore/><w:pBdr>"), "{said}");
+    assert!(said.contains(r#"w:color="112233"/></w:pBdr><w:bidi/>"#), "{said}");
+    assert!(
+        said.contains(r#"<w:spacing w:before="240" w:after="120" w:line="360" w:lineRule="auto"/>"#),
+        "{said}"
+    );
+    assert!(said.contains(r#"<w:ind w:left="720" w:right="360" w:firstLine="180"/>"#), "{said}");
+    assert!(said.contains(r#"<w:jc w:val="both"/>"#));
+    // Lines after the first further in is a hanging indent; an exact line height is said in length.
+    let block = BlockStyle {
+        align: Align::End,
+        indent_start: Au::points(10),
+        hanging: Au::points(20),
+        leading: Leading::Exact(Au::points(14)),
+        ..BlockStyle::default()
+    };
+    let said = only(Passage { block, ..plain("x") });
+    assert!(said.contains(r#"<w:ind w:left="600" w:right="0" w:hanging="400"/>"#), "{said}");
+    assert!(said.contains(r#"w:line="280" w:lineRule="exact""#), "{said}");
+    assert!(said.contains(r#"<w:jc w:val="right"/>"#));
+    let middle = BlockStyle { align: Align::Center, ..BlockStyle::default() };
+    assert!(only(Passage { block: middle, ..plain("x") }).contains(r#"<w:jc w:val="center"/>"#));
+    // An empty block is a paragraph in its look: its line is as tall as its text would be.
+    let large = TextStyle { size: Au::points(20), ..TextStyle::default() };
+    let said = only(Passage { look: large, text: vec![], ..plain("") });
+    assert!(said.contains(r#"<w:sz w:val="40"/>"#) && !said.contains("<w:r>"), "{said}");
+}
+
+#[test]
+fn text_keeps_its_look() {
+    let look = TextStyle {
+        families: vec![Arc::from("Amiri"), Arc::from("Other")],
+        size: Au::points(14),
+        bold: true,
+        italic: true,
+        color: Color(0x00A0_30FF),
+        underline: true,
+        strike: true,
+        highlight: Some(Color(0xFFFF_00FF)),
+        object: None,
+    };
+    let said = only(Passage { text: vec![Stretch { text: Arc::from("x"), look }], ..plain("") });
+    let run = &said[said.find("<w:r>").unwrap()..];
+    assert!(
+        run.starts_with(concat!(
+            r#"<w:r><w:rPr><w:rFonts w:ascii="Amiri" w:hAnsi="Amiri" w:eastAsia="Amiri" w:cs="Amiri"/>"#,
+            r#"<w:b/><w:bCs/><w:i/><w:iCs/><w:strike/><w:color w:val="00A030"/>"#,
+            r#"<w:sz w:val="28"/><w:szCs w:val="28"/><w:u w:val="single"/>"#,
+            r#"<w:shd w:val="clear" w:color="auto" w:fill="FFFF00"/></w:rPr>"#
+        )),
+        "{run}"
+    );
+    // Plain text says only its colour and its size; a colour that cannot be seen is not laid.
+    let unseen = TextStyle { highlight: Some(Color(0xFFFF_0000)), ..TextStyle::default() };
+    let said = only(Passage { text: vec![Stretch { text: Arc::from("x"), look: unseen }], ..plain("") });
+    let run = &said[said.find("<w:r>").unwrap()..];
+    assert!(
+        run.starts_with(
+            r#"<w:r><w:rPr><w:color w:val="000000"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr>"#
+        ),
+        "{run}"
+    );
+    // Signs the file reads as its own are written out; what no such file may hold is left out; a
+    // line's end and a tab are a break and a tab.
+    let said = only(plain("a<b & \"c\">\u{1}d\ne\tf"));
+    assert!(said.contains(r#">a&lt;b &amp; &quot;c&quot;&gt;d</w:t><w:br/><w:t xml:space="preserve">e</w:t><w:tab/><w:t xml:space="preserve">f</w:t>"#), "{said}");
+}
+
+/// The runs of a paragraph: each one's text and whether it runs from the right.
+fn runs(said: &str) -> Vec<(String, bool)> {
+    let mut found = Vec::new();
+    for run in said.split("<w:r>").skip(1) {
+        let text: String = run
+            .split(r#"<w:t xml:space="preserve">"#)
+            .skip(1)
+            .map(|rest| rest.split("</w:t>").next().unwrap_or(""))
+            .collect();
+        let props = run.split("</w:rPr>").next().unwrap_or("");
+        found.push((text, props.contains("<w:rtl/>")));
+    }
+    found
+}
+
+#[test]
+fn text_is_cut_where_its_direction_turns() {
+    let arabic = Passage { rtl: true, ..plain("عقد (Second Party) بمبلغ 12,500 ريال.") };
+    let cut = runs(&only(arabic));
+    let said: Vec<(&str, bool)> = cut.iter().map(|(text, rtl)| (text.as_str(), *rtl)).collect();
+    // Signs between letters of two directions run as the block does; digits go on with the Arabic.
+    assert_eq!(said, [("عقد (", true), ("Second Party", false), (") بمبلغ 12,500 ريال.", true)]);
+    // In a block from the left the same signs run from the left, and digits after Arabic still go on
+    // with it.
+    let latin = plain("Sum: مبلغ 500 only, 30 days (net).");
+    let cut = runs(&only(latin));
+    let said: Vec<(&str, bool)> = cut.iter().map(|(text, rtl)| (text.as_str(), *rtl)).collect();
+    assert_eq!(said, [("Sum: ", false), ("مبلغ 500", true), (" only, 30 days (net).", false)]);
+    // Digits alone run as their block does.
+    assert_eq!(runs(&only(Passage { rtl: true, ..plain("2024") })), [("2024".to_owned(), true)]);
+    assert_eq!(runs(&only(plain("2024"))), [("2024".to_owned(), false)]);
+    // Signs between letters of one direction go with them, whatever the block.
+    assert_eq!(runs(&only(Passage { rtl: true, ..plain("one, two") })), [("one, two".to_owned(), false)]);
+    assert_eq!(runs(&only(plain("واحد، اثنان"))), [("واحد، اثنان".to_owned(), true)]);
+}
+
+#[test]
+fn a_label_stands_before_the_first_line() {
+    let block = BlockStyle { indent_start: Au::points(48), ..BlockStyle::default() };
+    let bold = TextStyle { bold: true, ..TextStyle::default() };
+    let item = Passage { block, look: bold, label: Some(Arc::from("1.2")), ..plain("An item.") };
+    let said = only(item);
+    // The lines start where the block says; the label hangs before the first, in at most half an inch.
+    assert!(said.contains(r#"<w:ind w:left="960" w:right="0" w:hanging="720"/>"#), "{said}");
+    let after = &said[said.find("</w:pPr>").unwrap()..];
+    assert!(after.contains(r"1.2</w:t></w:r><w:r><w:tab/></w:r><w:r>"), "{after}");
+    // The label is in the look the block's text starts from, not that of its first words.
+    let label = after.split("</w:r>").next().unwrap();
+    assert!(label.contains("<w:b/>"), "{label}");
+    let near = BlockStyle { indent_start: Au::points(24), ..BlockStyle::default() };
+    let said = only(Passage { block: near, label: Some(Arc::from("•")), ..plain("x") });
+    assert!(said.contains(r#"<w:ind w:left="480" w:right="0" w:hanging="480"/>"#), "{said}");
+}
+
+fn cell(col: usize, cols: usize, rows: usize, text: &str) -> GridCell {
+    GridCell { col, cols, rows, fill: None, stand: Stand::Top, pieces: vec![Piece::Text(plain(text))] }
+}
+
+fn grid(rows: Vec<GridRow>) -> Grid {
+    Grid {
+        columns: vec![Au::points(100), Au::points(150), Au::points(50)],
+        rows,
+        lines: GridLines::All,
+        rtl: false,
+        pad: Au::points(5),
+        pad_down: Au::points(3),
+    }
+}
+
+#[test]
+fn a_table_is_written_with_its_columns_and_its_merged_cells() {
+    let rows = vec![
+        GridRow { height: None, cells: vec![cell(0, 1, 2, "tall"), cell(1, 2, 1, "wide")] },
+        GridRow { height: Some(Au::points(40)), cells: vec![cell(1, 1, 1, "b"), cell(2, 1, 1, "c")] },
+        GridRow { height: None, cells: vec![cell(0, 1, 1, "d"), cell(1, 1, 1, "e"), cell(2, 1, 1, "f")] },
+    ];
+    let said = body(&prose(vec![Piece::Grid(grid(rows))]));
+    assert!(said.starts_with(r#"<w:tbl><w:tblPr><w:tblW w:w="6000" w:type="dxa"/><w:tblBorders>"#), "{said}");
+    assert!(said.contains(
+        r#"<w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="3000"/><w:gridCol w:w="1000"/></w:tblGrid>"#
+    ));
+    assert!(said.contains(r#"<w:tblCellMar><w:top w:w="60" w:type="dxa"/><w:left w:w="100" w:type="dxa"/>"#));
+    assert_eq!(times(&said, "<w:tr>"), 3);
+    let rows: Vec<&str> = said.split("<w:tr>").skip(1).collect();
+    // A cell over two rows starts in the first and goes on, holding nothing, in the second.
+    assert!(
+        rows[0].starts_with(
+            r#"<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/><w:vMerge w:val="restart"/></w:tcPr>"#
+        ),
+        "{}",
+        rows[0]
+    );
+    assert!(
+        rows[0].contains(r#"<w:tcW w:w="4000" w:type="dxa"/><w:gridSpan w:val="2"/></w:tcPr>"#),
+        "{}",
+        rows[0]
+    );
+    assert_eq!(times(rows[0], "<w:tc>"), 2);
+    assert!(
+        rows[1].starts_with(concat!(
+            r#"<w:trPr><w:trHeight w:val="800" w:hRule="atLeast"/></w:trPr>"#,
+            r#"<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/><w:vMerge/></w:tcPr><w:p/></w:tc><w:tc>"#
+        )),
+        "{}",
+        rows[1]
+    );
+    assert_eq!(times(rows[1], "<w:tc>"), 3);
+    // After that it lies over nothing more.
+    assert_eq!(times(rows[2], "<w:tc>"), 3);
+    assert!(!rows[2].contains("vMerge"), "{}", rows[2]);
+    // No part ends in a table, and two tables do not touch: a paragraph of no height follows each.
+    assert!(
+        said.ends_with(r#"</w:tbl><w:p><w:pPr><w:spacing w:line="20" w:lineRule="exact"/></w:pPr></w:p>"#),
+        "{said}"
+    );
+    let one = || Piece::Grid(grid(vec![GridRow { height: None, cells: vec![cell(0, 3, 1, "x")] }]));
+    assert_eq!(times(&body(&prose(vec![one(), one()])), "<w:spacing w:line=\"20\""), 2);
+    let then_text = body(&prose(vec![one(), Piece::Text(plain("after"))]));
+    assert_eq!(times(&then_text, "<w:spacing w:line=\"20\""), 0, "text after a table needs nothing between");
+}
+
+#[test]
+fn a_table_says_its_lines_its_side_and_its_cells_colours() {
+    let row = |cells| vec![GridRow { height: None, cells }];
+    let all = body(&prose(vec![Piece::Grid(grid(row(vec![cell(0, 3, 1, "x")])))]));
+    for side in ["top", "left", "bottom", "right", "insideH", "insideV"] {
+        assert!(all.contains(&format!(r#"<w:{side} w:val="single""#)), "{side}");
+    }
+    assert!(!all.contains("bidiVisual"));
+    let between = Grid { lines: GridLines::Between, rtl: true, ..grid(row(vec![cell(0, 3, 1, "x")])) };
+    let said = body(&prose(vec![Piece::Grid(between)]));
+    assert!(said.starts_with("<w:tbl><w:tblPr><w:bidiVisual/><w:tblW"), "{said}");
+    assert!(said.contains(r#"<w:tblBorders><w:insideV w:val="single" w:sz="6" w:space="0" w:color="000000"/></w:tblBorders>"#), "{said}");
+    let none = Grid { lines: GridLines::None, ..grid(row(vec![cell(0, 3, 1, "x")])) };
+    assert!(!body(&prose(vec![Piece::Grid(none)])).contains("tblBorders"));
+    // A cell's colour and where its content stands; an empty cell still holds a paragraph, and a
+    // table inside a cell is followed by one.
+    let filled = GridCell { fill: Some(Color(0xEEEE_EEFF)), stand: Stand::Middle, ..cell(0, 1, 1, "x") };
+    let low = GridCell { stand: Stand::Bottom, pieces: vec![], ..cell(1, 1, 1, "") };
+    let inner = Piece::Grid(grid(row(vec![cell(0, 3, 1, "inside")])));
+    let nested = GridCell { pieces: vec![inner], ..cell(2, 1, 1, "") };
+    let said = body(&prose(vec![Piece::Grid(grid(row(vec![filled, low, nested])))]));
+    assert!(
+        said.contains(
+            r#"<w:shd w:val="clear" w:color="auto" w:fill="EEEEEE"/><w:vAlign w:val="center"/></w:tcPr>"#
+        ),
+        "{said}"
+    );
+    assert!(said.contains(r#"<w:vAlign w:val="bottom"/></w:tcPr><w:p/></w:tc>"#), "{said}");
+    assert!(
+        said.contains(
+            r#"</w:tbl><w:p><w:pPr><w:spacing w:line="20" w:lineRule="exact"/></w:pPr></w:p></w:tc>"#
+        ),
+        "{said}"
+    );
+}
+
+#[test]
+fn what_stands_at_the_ends_of_pages_is_in_parts_of_its_own() {
+    let foot = End { edge: Au::points(30), pieces: vec![Piece::Text(plain("Page {page} of {pages}."))] };
+    let head = End { edge: Au::points(100), pieces: vec![] };
+    let prose = Prose { head: Some(head), foot: Some(foot), ..prose(vec![Piece::Text(plain("{page}"))]) };
+    let parts = parts(&prose);
+    let kinds = &parts["[Content_Types].xml"];
+    assert!(kinds.contains(r#"PartName="/word/header1.xml""#) && kinds.contains("header+xml"));
+    assert!(kinds.contains(r#"PartName="/word/footer1.xml""#) && kinds.contains("footer+xml"));
+    let links = &parts["word/_rels/document.xml.rels"];
+    assert!(links.contains(r#"Id="rIdHead" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml""#), "{links}");
+    assert!(links.contains(r#"Id="rIdFoot""#) && links.contains(r#"Target="footer1.xml""#));
+    let document = &parts["word/document.xml"];
+    assert!(document.contains(r#"<w:sectPr><w:headerReference w:type="default" r:id="rIdHead"/><w:footerReference w:type="default" r:id="rIdFoot"/><w:pgSz"#), "{document}");
+    // Each stands as far from the sheet's edge as it says, and no further than its margin.
+    assert!(document.contains(r#"w:header="1440" w:footer="600""#), "{document}");
+    // The numbers of pages are counted by Word, in order, between the words around them.
+    let foot = &parts["word/footer1.xml"];
+    assert!(
+        foot.starts_with(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr xmlns:w="#),
+        "{foot}"
+    );
+    let (page, pages) = (foot.find(" PAGE ").unwrap(), foot.find(" NUMPAGES ").unwrap());
+    let (before, between, after) =
+        (foot.find(">Page <").unwrap(), foot.find("> of <").unwrap(), foot.find(">.<").unwrap());
+    assert!(before < page && page < between && between < pages && pages < after, "{foot}");
+    assert_eq!(times(foot, r#"w:fldCharType="begin""#), 2);
+    assert_eq!(times(foot, r#"w:fldCharType="end""#), 2);
+    assert!(!foot.contains("{page"), "{foot}");
+    // An end with nothing in it is still a part with a paragraph.
+    assert!(parts["word/header1.xml"].ends_with("<w:p/></w:hdr>"));
+    // In the document's own text the same words are only words.
+    assert!(document.contains(">{page}</w:t>") && !document.contains("fldChar"), "{document}");
+}
+
+fn object(shown: Shown, float: Option<(Au, Au)>) -> TextStyle {
+    let object = Object { shown, width: Au::points(120), height: Au::points(60), float };
+    TextStyle { object: Some(object), ..TextStyle::default() }
+}
+
+fn with_objects(look: TextStyle, count: usize) -> Passage {
+    Passage { text: vec![Stretch { text: Arc::from("\u{FFFC}".repeat(count)), look }], ..plain("") }
+}
+
+#[test]
+fn pictures_are_carried_in_the_file() {
+    let logo = object(Shown::Picture(Arc::from("/logo.png")), None);
+    let prose = prose(vec![
+        Piece::Text(with_objects(logo.clone(), 2)),
+        Piece::Text(with_objects(object(Shown::Picture(Arc::from("/photo.jpg")), None), 1)),
+        Piece::Text(with_objects(object(Shown::Picture(Arc::from("/moving.gif")), None), 1)),
+        Piece::Text(with_objects(object(Shown::Picture(Arc::from("/new.webp")), None), 1)),
+        Piece::Text(with_objects(object(Shown::Picture(Arc::from("/nowhere.png")), None), 1)),
+    ]);
+    let file = export(&prose, &Sources { image: &picture, plain: &[], family: None });
+    let files = unpack(&file);
+    let media: Vec<&str> =
+        files.iter().map(|(name, _)| name.as_str()).filter(|name| name.starts_with("word/media/")).collect();
+    // One file for each picture there is a file of, of a kind Word reads; the same picture once.
+    assert_eq!(media, ["word/media/image1.png", "word/media/image2.jpeg", "word/media/image3.gif"]);
+    assert_eq!(files.iter().find(|(name, _)| name == "word/media/image1.png").unwrap().1, PNG);
+    let parts = parts(&prose);
+    let links = &parts["word/_rels/document.xml.rels"];
+    assert!(links.contains(r#"<Relationship Id="rIdPicture1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/>"#), "{links}");
+    assert_eq!(times(links, "/image\""), 3);
+    let said = body(&prose);
+    // Each one drawn has a number of its own; the two of the same picture share its file.
+    assert_eq!(times(&said, "<w:drawing>"), 4);
+    assert_eq!(times(&said, r#"r:embed="rIdPicture1""#), 2);
+    for number in 1..=4 {
+        assert_eq!(times(&said, &format!(r#"<wp:docPr id="{number}" "#)), 1, "{number}");
+    }
+    // In its line, as large as it says: 120 by 60 points.
+    assert!(
+        said.contains(
+            r#"<wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="1524000" cy="762000"/>"#
+        ),
+        "{said}"
+    );
+    // No wider than its lines have room, and still in its shape.
+    let narrow = Passage { room: Au::points(60), ..with_objects(logo.clone(), 1) };
+    assert!(only(narrow).contains(r#"<wp:extent cx="762000" cy="381000"/>"#));
+    // One that floats is anchored to its paragraph, counted from the left of the column whichever
+    // side the block starts at, and as large as it says whatever the room.
+    let floating = object(Shown::Picture(Arc::from("/logo.png")), Some((Au::points(30), Au::points(10))));
+    let said = only(Passage { room: Au::points(60), ..with_objects(floating.clone(), 1) });
+    assert!(
+        said.contains(r#"<wp:positionH relativeFrom="column"><wp:posOffset>381000</wp:posOffset>"#),
+        "{said}"
+    );
+    assert!(
+        said.contains(r#"<wp:positionV relativeFrom="paragraph"><wp:posOffset>127000</wp:posOffset>"#),
+        "{said}"
+    );
+    assert!(said.contains(r#"<wp:extent cx="1524000" cy="762000"/>"#) && said.contains("<wp:wrapNone/>"));
+    let from_right = only(Passage { rtl: true, room: Au::points(400), ..with_objects(floating, 1) });
+    // 400 - 30 - 120 points from the left.
+    assert!(from_right.contains("<wp:posOffset>3175000</wp:posOffset></wp:positionH>"), "{from_right}");
+    // A picture in what stands at the head of pages is linked from that part.
+    let head = End { edge: Au::points(30), pieces: vec![Piece::Text(with_objects(logo, 1))] };
+    let parts = self::parts(&Prose { head: Some(head), ..self::prose(vec![]) });
+    assert!(parts["word/_rels/header1.xml.rels"].contains(r#"Id="rIdPicture1""#));
+    assert!(parts["word/_rels/header1.xml.rels"].contains(r#"Target="media/image1.png""#));
+    assert!(!parts["word/_rels/document.xml.rels"].contains("image"));
+}
+
+#[test]
+fn a_field_is_its_text_on_its_colour() {
+    let (empty, filled) = (Color(0xFFF1_C2FF), Color(0xE4EC_F7FF));
+    let boxed = |text: &str, fill| object(Shown::Boxed { text: Arc::from(text), fill }, None);
+    let said = only(with_objects(boxed("Ali", filled), 1));
+    assert_eq!(runs(&said), [("\u{A0}Ali\u{A0}".to_owned(), false)], "{said}");
+    assert!(said.contains(r#"<w:shd w:val="clear" w:color="auto" w:fill="E4ECF7"/>"#), "{said}");
+    // An empty one is room to write in, as wide as its box at its text's size.
+    let said = only(with_objects(boxed("", empty), 1));
+    assert_eq!(runs(&said), [("\u{A0}".repeat(30), false)], "{said}");
+    assert!(said.contains(r#"w:fill="FFF1C2""#));
+    // The file that is kept leaves the colours that mark fields out, and the text reads as text.
+    let clean = |passage: Passage| {
+        let prose = prose(vec![Piece::Text(passage)]);
+        parts_with(&prose, &[empty, filled], None).remove("word/document.xml").unwrap()
+    };
+    let said = clean(with_objects(boxed("Ali", filled), 1));
+    assert!(said.contains(">Ali</w:t>") && !said.contains("w:shd"), "{said}");
+    // Another colour stays.
+    let other = Color(0x0000_FFFF);
+    assert!(clean(with_objects(boxed("x", other), 1)).contains(r#"w:fill="0000FF""#));
+    // A field that floats is a box over the page with its text in it.
+    let floating =
+        object(Shown::Boxed { text: Arc::from("توقيع"), fill: empty }, Some((Au::ZERO, Au::points(20))));
+    let said = only(Passage { rtl: true, ..with_objects(floating.clone(), 1) });
+    assert!(said.contains("<wp:anchor ") && said.contains(r#"<wps:cNvSpPr txBox="1"/>"#), "{said}");
+    assert!(said.contains(r#"<a:solidFill><a:srgbClr val="FFF1C2"/></a:solidFill>"#), "{said}");
+    assert!(said.contains("<w:txbxContent><w:p><w:pPr><w:bidi/></w:pPr><w:r>"), "{said}");
+    assert!(said.contains(">توقيع</w:t></w:r></w:p></w:txbxContent>"), "{said}");
+    assert!(clean(Passage { rtl: true, ..with_objects(floating, 1) }).contains("<a:noFill/><a:ln>"));
+}

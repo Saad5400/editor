@@ -231,6 +231,57 @@ pub(crate) fn widths(node: &Node, rows: &[LineId], cols: &[LineId], inline: Au) 
     asked.iter().map(|width| width.map_or(au(share), |width| au(scaled(width)))).collect()
 }
 
+/// The table as prose: its columns as wide as in a room of `room`, its rows, and each cell that is
+/// shown with what `inside` says is in it.
+fn prose(
+    node: &Node,
+    room: Au,
+    inside: &mut dyn FnMut(&Arc<Node>, Au) -> Vec<ed_api::inline::Piece>,
+) -> Option<ed_api::inline::Grid> {
+    use ed_api::inline::{Grid, GridCell, GridLines, GridRow, Stand};
+    let Body::Grid(grid) = node.body() else {
+        return None;
+    };
+    let (rows, cols) = lines(node);
+    let columns = widths(node, &rows, &cols, room);
+    let shape = shape(node, &rows, &cols);
+    let mut found = Vec::new();
+    for (row, row_id) in rows.iter().enumerate() {
+        let mut cells = Vec::new();
+        let mut height: Option<Au> = None;
+        for (col, col_id) in cols.iter().enumerate() {
+            let Some(cell) = grid.cell(*row_id, *col_id) else { continue };
+            let slot = shape.get(row).and_then(|line| line.get(col)).copied();
+            let slot = slot.unwrap_or(Slot { row, col, rows: 1, cols: 1 });
+            if (slot.row, slot.col) != (row, col) {
+                continue;
+            }
+            height = height.max(height_of(cell));
+            let wide: i32 = columns.iter().skip(col).take(slot.cols).map(|width| width.0).sum();
+            let stand = match align_of(cell) {
+                Upright::Top => Stand::Top,
+                Upright::Middle => Stand::Middle,
+                Upright::Bottom => Stand::Bottom,
+            };
+            cells.push(GridCell {
+                col,
+                cols: slot.cols,
+                rows: slot.rows,
+                fill: fill_of(cell),
+                stand,
+                pieces: inside(cell, Au(wide).minus(PAD).minus(PAD)),
+            });
+        }
+        found.push(GridRow { height, cells });
+    }
+    let lines = match lines_of(node) {
+        Lines::All => GridLines::All,
+        Lines::Between => GridLines::Between,
+        Lines::None => GridLines::None,
+    };
+    Some(Grid { columns, rows: found, lines, rtl: false, pad: PAD, pad_down: layout::PAD_V })
+}
+
 /// Where the caret is in a table: the table, and its row and column as places among the shown ones.
 struct Place {
     table: Arc<Node>,
@@ -789,6 +840,7 @@ impl Plugin for Table {
         }
         r.layout(&cell, Model::Flow(Flow { start: PAD, end: PAD }))?;
         r.layout(&table, Model::Block(Arc::new(TableLayout { space: Au::points(6) })))?;
+        r.grid(&table, prose);
         let (table_kind, plain_kind) = (kind_id(&table), kind_id(&plain));
         r.command(&Name::new(INSERT_TABLE), move |tx, args| {
             let (rows, cols) = (count(args, "rows", MOST.0)?, count(args, "cols", MOST.1)?);

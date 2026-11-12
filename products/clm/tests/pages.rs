@@ -6404,3 +6404,121 @@ fn the_application_rewrites_adds_and_removes_blocks_by_their_names() {
     world.doc().check().unwrap();
     world.settle();
 }
+
+/// The texts of prose's pieces, tables in brackets, to see its shape at a glance.
+fn shape_of(pieces: &[ed_api::inline::Piece]) -> String {
+    let mut out = Vec::new();
+    for piece in pieces {
+        match piece {
+            ed_api::inline::Piece::Text(passage) => {
+                let label = passage.label.as_deref().map_or(String::new(), |label| format!("{label} "));
+                let text: String = passage.text.iter().map(|stretch| &*stretch.text).collect();
+                out.push(format!("{label}{text}"));
+            }
+            ed_api::inline::Piece::Grid(grid) => {
+                let rows = grid.rows.iter().map(|row| {
+                    let cells = row.cells.iter().map(|cell| {
+                        format!("{}+{}x{}:{}", cell.col, cell.cols, cell.rows, shape_of(&cell.pieces))
+                    });
+                    cells.collect::<Vec<_>>().join(",")
+                });
+                out.push(format!("[{}]", rows.collect::<Vec<_>>().join(" / ")));
+            }
+        }
+    }
+    out.join("|")
+}
+
+#[test]
+fn the_document_is_read_as_prose_for_a_file_of_text() {
+    use ed_api::inline::{Align, GridLines, Piece as Part, Shown, Stand};
+    let geometry = sheet(260, 2000);
+    let mut world = World::new(geometry);
+    world.write(&["Title", "عقد قصير", "one", "two", "Name: ", "after"]);
+    world.caret(0, 0);
+    world.run(heading::SET_HEADING, &Args::new().with("level", int(1)));
+    world.pick(1, 0, 3);
+    world.run(marks::TOGGLE_BOLD, &Args::new());
+    world.list(2, list::DECIMAL);
+    world.list(3, list::DECIMAL);
+    world.caret(3, 0);
+    world.run(list::INDENT_LIST, &Args::new());
+    world.field(4, 6, "who", "Name", "text");
+    world.fill("who", "Ali");
+    world.table(4, 2, 3);
+    world.name_cells();
+    // The first two cells of the first row become one; the last cell gets a colour and stands low.
+    world.across((5, 0), (6, 0));
+    world.run(table::MERGE_CELLS, &Args::new());
+    let cells = world.texts().len();
+    world.caret(cells - 2, 0);
+    world.run(table::SET_CELL_FILL, &Args::new().with("value", int(0x00FF_00FF)));
+    world.run(table::SET_CELL_ALIGN, &Args::new().with("value", word(table::BOTTOM)));
+    world.run(table::SET_COLUMN_WIDTH, &Args::new().with("width", int(i64::from(pt(40).0))));
+    world.run(document::ADD_PAGE_HEAD, &Args::new().with("text", word("Head {page}")));
+    world.run(
+        document::SET_FOOTER,
+        &Args::new().with("text", word("p {page}/{pages}")).with("align", word("end")),
+    );
+    let prose = world.registry.prose(world.doc(), geometry);
+    assert_eq!(prose.sheet, geometry);
+    // Every block and the table, in reading order; the cell another lies over is not there, and what
+    // stands at the head of pages is no part of the text.
+    assert_eq!(
+        shape_of(&prose.body),
+        "Title|عقد قصير|1. one|1. two|Name: \u{FFFC}|[0+2x1:c5|c6,2+1x1:c7 / 0+1x1:c8,1+1x1:c9,2+1x1:c10]|after"
+    );
+    let Part::Text(title) = &prose.body[0] else { panic!() };
+    assert!(title.look.bold && title.look.size > pt(12), "{:?}", title.look);
+    assert!(title.block.rules.keep.with_next, "a heading stays with what follows");
+    assert_eq!((title.rtl, title.room), (false, pt(240)));
+    // Arabic starts at the right without saying so; its bold letters are a stretch of their own.
+    let Part::Text(arabic) = &prose.body[1] else { panic!() };
+    assert!(arabic.rtl);
+    let looks: Vec<(&str, bool)> = arabic.text.iter().map(|s| (&*s.text, s.look.bold)).collect();
+    assert_eq!(looks, [("عقد", true), (" قصير", false)]);
+    // List items are further in by a step for each level, and labelled as on the pages.
+    let (Part::Text(one), Part::Text(two)) = (&prose.body[2], &prose.body[3]) else { panic!() };
+    assert_eq!((one.block.indent_start, two.block.indent_start), (list::STEP, list::STEP.times(2)));
+    assert_eq!(one.label.as_deref().map(str::to_owned), Some(world.labels()[2].clone()));
+    // A field is an object in its line that shows its value.
+    let Part::Text(named) = &prose.body[4] else { panic!() };
+    let object = named.text[1].look.object.as_ref().unwrap();
+    assert!(
+        matches!(&object.shown, Shown::Boxed { text, fill } if &**text == "Ali" && *fill == field::FILLED)
+    );
+    // The table: its columns as wide as on the pages, its lines, its cells with what they say.
+    let Part::Grid(grid) = &prose.body[5] else { panic!() };
+    assert_eq!(grid.columns, [pt(100), pt(100), pt(40)]);
+    assert_eq!((grid.lines, grid.rtl, grid.pad), (GridLines::All, false, table::PAD));
+    let low = &grid.rows[1].cells[2];
+    assert_eq!((low.fill, low.stand), (Some(Color(0x00FF_00FF)), Stand::Bottom));
+    assert_eq!(grid.rows[0].cells[0].stand, Stand::Top);
+    let Part::Text(inside) = &low.pieces[0] else { panic!() };
+    assert_eq!(inside.room, pt(40).minus(table::PAD.times(2)), "a cell's text has the cell less its sides");
+    let Part::Text(wide) = &grid.rows[0].cells[0].pieces[0] else { panic!() };
+    assert_eq!(wide.room, pt(200).minus(table::PAD.times(2)));
+    // What stands at the head: the blocks, as far from the edge as they are drawn. At the foot: the
+    // line, at the end where it was put, in the middle of its margin.
+    let head = prose.head.as_ref().unwrap();
+    assert_eq!((head.edge, shape_of(&head.pieces)), (document::EDGE, "Head {page}".to_owned()));
+    let foot = prose.foot.as_ref().unwrap();
+    assert_eq!(shape_of(&foot.pieces), "p {page}/{pages}");
+    let Part::Text(line) = &foot.pieces[0] else { panic!() };
+    assert_eq!((line.block.align, line.look.size, foot.edge), (Align::End, pt(10), Au::ZERO));
+    // On a sheet that starts at the right so does the table; with other lines it says so; a block
+    // that says its side keeps it.
+    world.run(document::SET_PAGE, &Args::new().with(document::PAGE_DIRECTION, word("rtl")));
+    world.caret(5, 0);
+    world.run(table::SET_TABLE_LINES, &Args::new().with("value", word(table::LINES_BETWEEN)));
+    world.caret(0, 0);
+    world.run(paragraph::SET_DIRECTION, &Args::new().with("value", word("rtl")));
+    world.run(document::REMOVE_PAGE_HEAD, &Args::new());
+    let prose = world.registry.prose(world.doc(), geometry);
+    assert!(prose.sheet.rtl && prose.head.is_none() && prose.foot.is_some());
+    let (Part::Text(title), Part::Grid(grid)) = (&prose.body[0], &prose.body[5]) else { panic!() };
+    assert!(title.rtl && grid.rtl);
+    assert_eq!(grid.lines, GridLines::Between);
+    let Part::Text(line) = &prose.foot.as_ref().unwrap().pieces[0] else { panic!() };
+    assert!(line.rtl, "the line at the foot starts where the sheet does");
+}

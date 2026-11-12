@@ -1,4 +1,4 @@
-//! What the contracts' server adds to the rooms: how a contract is made into a PDF file, and how the
+//! What the contracts' server adds to the rooms: how a contract is made into a PDF file or a Word file, and how the
 //! application is told that a contract changed.
 
 use std::collections::BTreeMap;
@@ -12,7 +12,7 @@ use std::time::Duration;
 use ed_api::display::Item;
 use ed_api::inline::Fonts;
 use ed_base::Au;
-use ed_bind_server::{Heard, Printer};
+use ed_bind_server::{FileKind, Heard, Printer};
 use ed_layout::{Geometry, Paginator, Policy, Resources};
 use ed_text::Font;
 
@@ -52,7 +52,8 @@ pub fn named(file: &str) -> Option<(String, bool, bool)> {
     Some((family, bold, italic))
 }
 
-/// What makes a contract into a PDF file, set in the fonts of a directory: each file a font, named as
+/// What makes a contract into a file. A Word file is the contract's text and tables as Word reads
+/// them. A PDF file is its pages, set in the fonts of a directory: each file a font, named as
 /// [`named`] reads names. Text in a family the directory has not is set in the first family, by name,
 /// that has its letters. Pictures written into the document itself are drawn, and those the application
 /// sends along with its request; any other picture the document only names the address of is left
@@ -86,7 +87,19 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
         fonts.fall_back_to(family);
     }
     let fonts = Arc::new(fonts);
+    // Text that names no family is set in the first one here; a Word file names it for such text.
+    let family = families.first().cloned();
     Ok(Arc::new(move |doc, registry, wanted| {
+        // A picture the application sent along, or one written into the document itself.
+        let picture =
+            |src: &str| wanted.pictures.get(src).cloned().or_else(|| ed_clm_import::picture_bytes(src));
+        // The colours that mark the fields to fill: not in the file that is signed and kept.
+        let marks = [ed_product_clm::field::EMPTY, ed_product_clm::field::FILLED];
+        if wanted.kind == FileKind::Word {
+            let plain: &[ed_api::display::Color] = if wanted.clean { &marks } else { &[] };
+            let sources = ed_docx::Sources { image: &picture, plain, family: family.as_deref() };
+            return Ok(ed_docx::export(&registry.prose(doc, a4()), &sources));
+        }
         let mut pages = Paginator::new(Arc::clone(registry.layouts()), Policy::default(), a4());
         pages.set_resources(Resources::new().with(Arc::clone(&fonts)));
         pages.update(doc);
@@ -95,8 +108,6 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
         }
         let mut lists: Vec<_> = (0..pages.pages().len()).filter_map(|page| pages.show(page)).collect();
         if wanted.clean {
-            // The file that is signed and kept: without the colours that mark the fields to fill.
-            let marks = [ed_product_clm::field::EMPTY, ed_product_clm::field::FILLED];
             for list in &mut lists {
                 list.items.retain(|item| !matches!(item, Item::Fill { color, .. } if marks.contains(color)));
             }
@@ -104,9 +115,6 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
         let font = |digest: u128| {
             by_digest.iter().find(|(found, _)| *found == digest).map(|(_, bytes)| bytes.clone())
         };
-        // A picture the application sent along, or one written into the document itself.
-        let picture =
-            |src: &str| wanted.pictures.get(src).cloned().or_else(|| ed_clm_import::picture_bytes(src));
         let sheet = pages.geometry();
         let sources = ed_pdf::Sources { font: &font, image: &picture };
         ed_pdf::export(&lists, sheet.width, sheet.height, &sources).map_err(|error| format!("{error:?}"))

@@ -259,6 +259,25 @@ def main():
             words = subprocess.run(['pdftotext', pdf_file, '-'], capture_output=True, text=True).stdout
             info = subprocess.run(['pdfinfo', pdf_file], capture_output=True, text=True).stdout
             check('the server makes the document a PDF file for the application', kind == 'application/pdf' and 'Written by the application.' in words and 'Pages:           1' in info and 'A4' in info, (kind, words[:200], info))
+            # The same document as a Word file: a zip file whose document part is XML that says the
+            # same words.
+            asked = urllib.request.Request(f'http://127.0.0.1:{api_port}/v1/docs/shared/docx')
+            asked.add_header('Authorization', f"Bearer {pass_for('shared', 'backend', 'reader')}")
+            with urllib.request.urlopen(asked, timeout=20) as answer:
+                kind, made = answer.headers['content-type'], answer.read()
+            import io, zipfile
+            import xml.etree.ElementTree as ET
+            box = zipfile.ZipFile(io.BytesIO(made))
+            said = ET.fromstring(box.read('word/document.xml'))
+            in_word = ''.join(t.text or '' for t in said.iter('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t'))
+            check('the server makes the document a Word file for the application', kind.endswith('wordprocessingml.document') and box.testzip() is None and 'Written by the application.' in in_word, (kind, in_word[:200]))
+            unsigned = urllib.request.Request(f'http://127.0.0.1:{api_port}/v1/docs/shared/docx')
+            try:
+                urllib.request.urlopen(unsigned, timeout=20)
+                refused = None
+            except urllib.error.HTTPError as error:
+                refused = error.code
+            check('nobody is handed a Word file without a pass', refused == 401, refused)
             # A document of several pages is a file of as many, with its last words on its last page.
             line = 'A paragraph long enough to take a few lines of its page when it is set in type. ' * 4
             for number in range(30):

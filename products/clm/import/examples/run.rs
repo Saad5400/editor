@@ -4,7 +4,8 @@
 //! `cargo run --release -p ed-clm-import --example run -- contracts.jsonl`
 //!
 //! With a line number and a file name after that, the document on that line is also written as a PDF
-//! file, in the fonts of `fixtures/fonts`: to look at what came over.
+//! file, in the fonts of `fixtures/fonts`: to look at what came over. A file name that ends in `.docx`
+//! is written as a Word file instead.
 
 #![allow(clippy::print_stdout, reason = "a tool run by hand")]
 
@@ -125,9 +126,19 @@ fn main() {
         }
         let wanted = std::env::args().nth(2).and_then(|line| line.parse::<usize>().ok());
         if let (true, Some(out)) = (wanted == Some(number.saturating_add(1)), std::env::args().nth(3)) {
-            match write_pdf(&doc, &registry, sheet, &out) {
-                Some(pages) => println!("line {}: {pages} pages written to {out}", number.saturating_add(1)),
-                None => println!("line {}: could not be written to {out}", number.saturating_add(1)),
+            if out.ends_with(".docx") {
+                let picture = |src: &str| ed_clm_import::picture_bytes(src);
+                let sources = ed_docx::Sources { image: &picture, plain: &[], family: None };
+                let file = ed_docx::export(&registry.prose(&doc, sheet), &sources);
+                let written = std::fs::write(&out, file).is_ok();
+                println!("line {}: a Word file written to {out}: {written}", number.saturating_add(1));
+            } else {
+                match write_pdf(&doc, &registry, sheet, &out) {
+                    Some(pages) => {
+                        println!("line {}: {pages} pages written to {out}", number.saturating_add(1))
+                    }
+                    None => println!("line {}: could not be written to {out}", number.saturating_add(1)),
+                }
             }
         }
         let mut paginator = Paginator::new(Arc::clone(registry.layouts()), Policy::default(), sheet);

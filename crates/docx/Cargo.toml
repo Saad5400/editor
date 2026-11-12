@@ -1,0 +1,19 @@
+[package]
+name = "ed-docx"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+ed-base.workspace = true
+ed-display.workspace = true
+ed-inline.workspace = true
+flate2.workspace = true
+
+[dev-dependencies]
+ed-layout.workspace = true
+
+[lints]
+workspace = true

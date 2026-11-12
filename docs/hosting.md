@@ -90,6 +90,7 @@ Over HTTP on the application's address, the pass in `Authorization: Bearer <pass
 | `POST /v1/docs/<doc>/run` `{"command": "set-field", "args": {"id": "…", "value": "…"}}` | one transaction in the pass's seat, seen at once by everyone in the room; `{"changed": true}` |
 | `GET /v1/docs/<doc>/pdf` (`?version=<seq>`) | the document as a PDF file |
 | `POST /v1/docs/<doc>/pdf` `{"pictures": {"<address>": "<base64>"}}` | the same, with the pictures the application keeps — signatures, uploads — drawn where the document names those addresses (`ask` `images` and `fields` say which); with `"clean": true` without the colours that mark fields — the file to sign and keep |
+| `GET` or `POST /v1/docs/<doc>/docx` | the document as a Word file (`.docx`), asked for as the PDF is: `?version=`, pictures sent along, `"clean": true` |
 | `PUT /v1/docs/<doc>` `{"copy_of": "<other>"}` | a document made out of another (a contract from a template) |
 | `DELETE /v1/docs/<doc>` | the document taken away, once nobody is in it |
 | `GET /v1/docs` | the documents stored, `{"documents": ["…"]}`; the pass is made out for `*` in the owner's seat |
