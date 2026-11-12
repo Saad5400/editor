@@ -57,7 +57,7 @@ outside the application.
        toolbar
        menus
        hint="اكتب، أو اضغط / لإدراج شيء"
-       :words="{ copy: 'نسخ', cut: 'قص', paste: 'لصق', all: 'تحديد الكل' }"
+       ruler
        :ask-link="askForLink"
        @ready="({ seat }) => (canWrite = seat !== 'reader')"
        @field="openFieldDialog"
@@ -65,8 +65,9 @@ outside the application.
    />
    ```
 
-   `toolbar` and `menus` are the ready ones (`docs/usage.md`: their items, words and look are
-   CLM's to change); a contract that is the pages of a PDF takes `profile="pages"`, a saved
+   `toolbar`, `menus` and `ruler` are the ready ones (`docs/usage.md`: their items, words and
+   look are CLM's to change); finding and replacing (Ctrl+F, Ctrl+H) is there unless
+   `:find="false"`. The editor's own words are Arabic unless `lang="en"`. A contract that is the pages of a PDF takes `profile="pages"`, a saved
    message or what a clause is for `profile="text"`. Or drive it from CLM's own toolbar: `editor.value.run('toggle-bold')`,
    `editor.value.ask('fields', { waiting: true })`. Every command and question:
    [`docs/commands.md`](../../docs/commands.md).

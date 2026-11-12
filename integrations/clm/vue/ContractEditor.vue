@@ -42,6 +42,11 @@ const props = withDefaults(
         hint?: string;
         // The language of the bar's and the menus' words.
         lang?: 'ar' | 'en';
+        // A ruler over the pages: `true` (centimetres) or `'in'`.
+        ruler?: boolean | 'in';
+        // Finding and replacing words (Ctrl+F, Ctrl+H) is there unless this says `false`; an
+        // object is what `finder()` takes (its words, `replace: false`).
+        find?: boolean | Record<string, unknown>;
     }>(),
     { fonts: () => [], reading: 'auto', lang: 'ar' },
 );
@@ -73,6 +78,10 @@ defineExpose({
     // The whole document as words alone, and as HTML for a reader.
     text: () => view.value?.text() ?? '',
     html: () => view.value?.html() ?? '',
+    // Words looked for (how many places), the titles listed at the caret, and what the document holds.
+    find: (words: string, options: Record<string, unknown> = {}) => view.value?.find(words, options) ?? 0,
+    contents: () => view.value?.contents() ?? 0,
+    count: () => view.value?.count() ?? null,
 });
 
 onMounted(async () => {
@@ -96,6 +105,14 @@ onMounted(async () => {
     if (props.menus) {
         element.setAttribute('menus', '');
         element.menuOptions = props.menus === true ? null : props.menus;
+    }
+    if (props.ruler) {
+        element.setAttribute('ruler', props.ruler === 'in' ? 'in' : '');
+    }
+    if (props.find === false) {
+        element.setAttribute('find', 'off');
+    } else if (props.find && props.find !== true) {
+        element.findOptions = props.find;
     }
     element.tools = props.tools ?? null;
     element.toolWords = props.toolWords ?? null;
