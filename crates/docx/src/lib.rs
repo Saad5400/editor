@@ -66,8 +66,7 @@ fn styles(family: Option<&str>) -> String {
     for (deep, level) in (1..=9).enumerate() {
         let _ = write!(
             out,
-            r#"<w:style w:type="paragraph" w:styleId="Heading{level}"><w:name w:val="heading {level}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:outlineLvl w:val="{}"/></w:pPr></w:style>"#,
-            deep
+            r#"<w:style w:type="paragraph" w:styleId="Heading{level}"><w:name w:val="heading {level}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:outlineLvl w:val="{deep}"/></w:pPr></w:style>"#
         );
     }
     out.push_str("</w:styles>");
