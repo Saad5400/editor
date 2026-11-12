@@ -350,7 +350,7 @@ def main():
         page.evaluate("window.editor.run('insert-field', { id: 'float', name: 'توقيع', type: 'signature', width: 100 * 64, height: 40 * 64, x: 250 * 64, y: 0 })")
         after = state()['caret']
         check('a field that floats takes no room in its line', after['x'] == before['x'] and after['y'] == before['y'], (before, after))
-        floats = page.evaluate(COLOURED, [last, 0xFF, 0xF1, 0xC2])
+        floats = page.evaluate(COLOURED, [last, 0xFF, 0xD8, 0xA8])
         check('and is drawn over the page', abs(floats['width'] - 100 * pt) < 3 and abs(floats['height'] - 40 * pt) < 3, floats)
         told = page.evaluate("window.editor.ask('fields')")
         party = {'id': 'party', 'name': 'اسم الطرف', 'type': 'text', 'value': 'شركة المثال', 'required': False, 'filled': True, 'floats': False}
