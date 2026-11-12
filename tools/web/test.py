@@ -140,7 +140,7 @@ def bar_checks(browser, url):
     barred.evaluate(settle)
     after = barred.evaluate(state, ['undo', 'redo', 'bold', 'italic', 'block'])
     made = barred.evaluate(f"[{element}.view.ask('blocks').map((block) => block.text), {element}.view.look().props.bold, {element}.view.look().attrs.level]")
-    check('the ready bar stands over the pages, runs commands, keeps the keys and lights what is on', first == ['rtl', 'toolbar', 25, 5, 'خط عريض', True] and before == ['off', 'off', 'false', '0'] and after == ['plain', 'off', 'true', 'false', '1'] and made == [['Bar!'], True, 1], (first, before, after, made))
+    check('the ready bar stands over the pages, runs commands, keeps the keys and lights what is on', first == ['rtl', 'toolbar', 29, 6, 'خط عريض', True] and before == ['off', 'off', 'false', '0'] and after == ['plain', 'off', 'true', 'false', '1'] and made == [['Bar!'], True, 1], (first, before, after, made))
     barred.click('.ed-bar [data-item=undo]')
     barred.evaluate(settle)
     back = barred.evaluate(state, ['redo', 'block'])
@@ -203,6 +203,79 @@ def bar_checks(browser, url):
     whole = some.evaluate(f"[{element}.view.text(), {element}.view.html()]")
     check('the whole document is told as words and as HTML', whole[0] == 'bo x' and '<b>bo</b>' in whole[1] and '<s>x</s>' in whole[1], whole)
     check('signs typed around words make them bold, and a key strikes text through', plain_after is None and struck == [['bo x'], True] and bold is True, (plain_after, struck, bold))
+
+
+def look_checks(browser, url):
+    """Looks cleared, looks taken from one text to another, and the document counted, from the bar."""
+    faults = []
+    view = "document.querySelector('ed-editor').view"
+    page = browser.new_page(viewport={'width': 1200, 'height': 700})
+    page.on('console', lambda m: faults.append(m.text) if m.type == 'error' else None)
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'element.html?toolbar'))
+    page.wait_for_function("window.heard.includes('ready')")
+    settle = "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))"
+    looks = f"(() => {{ const {{ props, mixed }} = {view}.look(); return [props.bold ?? null, props.italic ?? null, props.color ?? null, mixed]; }})()"
+    page.evaluate(f"{view}.focus()")
+    page.keyboard.type('fancy plain words')
+    page.keyboard.press('Home')
+    for _ in range(5):
+        page.keyboard.press('Shift+ArrowRight')
+    page.click('.ed-bar [data-item=bold]')
+    page.click('.ed-bar [data-item=italic]')
+    page.evaluate(f"{view}.run('set-color', {{ value: 0xff0000ff }})")
+    # The brush takes the looks of the picked text; the pointer says so and the button is lit.
+    page.click('.ed-bar [data-item=painter]')
+    page.evaluate(settle)
+    held = page.evaluate(f"[{view}.brush, {view}.pages.style.cursor, document.querySelector('.ed-bar [data-item=painter]').getAttribute('aria-pressed')]")
+    # The next text picked with the mouse takes them, once.
+    # The last word is picked by a double click just inside the end of the line.
+    rtl = page.evaluate(f"{view}.picked()[0].x > {view}.ask('blocks')[0].x + 64 * 100")
+    page.keyboard.press('End')
+    page.evaluate(settle)
+    caret = page.evaluate(f"(() => {{ const c = {view}.state.caret; const spot = {view}.spot(c); const pages = {view}.pages.getBoundingClientRect(); return [pages.left + spot.left, pages.top + spot.top + c.height * {view}.scale / 128]; }})()")
+    page.click('.ed-bar [data-item=painter]')
+    page.evaluate(settle)
+    none = page.evaluate(f"{view}.brush")
+    page.keyboard.press('Home')
+    page.keyboard.press('Shift+ArrowRight')
+    page.click('.ed-bar [data-item=painter]')
+    page.mouse.dblclick(caret[0] + (6 if rtl else -6), caret[1])
+    page.evaluate(settle)
+    given = page.evaluate(f"[{view}.engine.picked_text(), {looks}, {view}.brush, {view}.pages.style.cursor]")
+    check('the looks of one text are taken and given to the text picked next, once',
+          held[0] == {'bold': True, 'italic': True, 'color': 0xff0000ff} and held[1] == 'copy' and held[2] == 'true' and none is None
+          and given == ['words', [True, True, 0xff0000ff, []], None, ''], (held, none, given))
+    # Escape gives the brush up; a caret takes the looks at it.
+    page.click('.ed-bar [data-item=painter]')
+    page.keyboard.press('Escape')
+    dropped = page.evaluate(f"[{view}.brush, {view}.ask('blocks')[0].text]")
+    check('Escape gives the looks up without touching the text', dropped == [None, 'fancy plain words'], dropped)
+    # Cleared: plain again, all of it.
+    page.keyboard.press('ControlOrMeta+a')
+    page.click('.ed-bar [data-item=clear]')
+    plain = page.evaluate(looks)
+    check('the looks of picked text are cleared from the bar', plain == [None, None, None, []], plain)
+    # Counted: the words, the characters, the pages; the picked words too.
+    page.keyboard.press('End')
+    page.keyboard.press('Enter')
+    page.keyboard.type('ثلاث كلمات عربية')
+    counted = page.evaluate(f"{view}.count()")
+    page.keyboard.press('Shift+Home')
+    page.click('.ed-bar [data-item=count]')
+    said = page.evaluate("[...document.querySelectorAll('.ed-bar-says div')].map((line) => [line.firstChild.textContent, line.lastChild.textContent])")
+    page.mouse.click(600, 500)
+    closed = page.evaluate("document.querySelectorAll('.ed-bar-says').length")
+    check('the document is counted: its words, its characters, its pages, and the picked words',
+          counted == {'words': 6, 'characters': 29, 'spaced': 33, 'pages': 1, 'picked': None}
+          and said == [['الكلمات', '6'], ['الأحرف بدون مسافات', '29'], ['الأحرف مع المسافات', '33'], ['الصفحات', '1'], ['كلمات النص المحدد', '3']] and closed == 0, (counted, said, closed))
+    # A reader counts too, and clears nothing.
+    page.evaluate(f"{view}.setEditable(false)")
+    page.evaluate(settle)
+    read = page.evaluate("['count', 'clear', 'painter'].map((name) => document.querySelector(`.ed-bar [data-item=${name}]`).disabled)")
+    check('a reader counts the document and changes no looks', read == [False, True, True], read)
+    check('looks and counting raise no fault', not faults, faults)
+    page.close()
 
 
 def menu_checks(browser, url):
@@ -2086,6 +2159,7 @@ def main():
             printed = small.evaluate("[document.querySelector('.ed-page').getBoundingClientRect().width, window.editor.reading]")
             check('and the printed pages are a call away', printed[0] > 700 and printed[1] is False and not faults, (printed, faults))
             bar_checks(browser, url)
+            look_checks(browser, url)
             menu_checks(browser, url)
             put_checks(browser, url)
             find_checks(browser, url)
@@ -2302,6 +2376,7 @@ def main():
         again = plain.evaluate(f"[window.heard, typeof {element}.view.upload]")
         check('taken off the page it leaves nothing; put on again it opens, with what was set on it', gone == [None, 0] and again == [['ready'], 'function'] and not faults, (gone, again, faults))
         bar_checks(browser, url)
+        look_checks(browser, url)
         menu_checks(browser, url)
         put_checks(browser, url)
         find_checks(browser, url)

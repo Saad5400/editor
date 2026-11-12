@@ -15,7 +15,7 @@ This page is written by `cargo run -q -p ed-product-clm --example commands`.
 | `heading` | `set-heading`, `set-heading-numbered` |  |
 | `image` | `insert-image`, `remove-image`, `set-image-alt`, `set-image-lock`, `set-image-place`, `set-image-size`, `set-image-source` | `images` |
 | `list` | `indent-list`, `outdent-list`, `set-list-start`, `toggle-list` |  |
-| `marks` | `set-color`, `set-font`, `set-highlight`, `set-link`, `set-raise`, `set-size`, `toggle-bold`, `toggle-code`, `toggle-italic`, `toggle-strike`, `toggle-underline` |  |
+| `marks` | `set-color`, `set-font`, `set-highlight`, `set-link`, `set-looks`, `set-raise`, `set-size`, `toggle-bold`, `toggle-code`, `toggle-italic`, `toggle-strike`, `toggle-underline` |  |
 | `note` | `insert-note`, `remove-note` | `notes` |
 | `paragraph` | `add-block`, `move-block`, `move-block-down`, `move-block-up`, `remove-block`, `set-align`, `set-block-edges`, `set-block-fill`, `set-direction`, `set-indent`, `set-keep`, `set-line-height`, `set-ref`, `set-spacing`, `set-tabs`, `set-text-size`, `write-block` | `blocks` |
 | `paste` | `paste`, `put-clause-wording` |  |

@@ -22,6 +22,9 @@ const KEPT_INSIDE = 2_900_000;
 const WIDEST = 420;
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
+/** The looks of text one command sets together (`set-looks`). */
+const LOOKS = ['bold', 'italic', 'underline', 'strike', 'code', 'raise', 'font', 'size', 'color', 'highlight'];
+
 /** The words the view shows itself; `words` in the options replace any. */
 export const WORDS = {
     ar: { copy: 'نسخ', cut: 'قص', paste: 'لصق', all: 'تحديد الكل', link: 'عنوان الرابط', ok: 'موافق', remove: 'إزالة', cancel: 'إلغاء', alt: 'وصف ما تعرضه الصورة بالكلمات' },
@@ -151,6 +154,8 @@ export class EditorView {
         this.ghost = null;
         // The picture last pressed on: its number among the document's and where it is had from.
         this.pictured = null;
+        // The looks taken from text to give to the text picked next.
+        this.brush = null;
         this.cells = null;
         this.holding = null;
         // The two handles at the ends of what a finger picked, and the one a finger holds.
@@ -271,6 +276,12 @@ export class EditorView {
             }
             if (this.grab) {
                 this.drop(event);
+            }
+            // The looks taken from other text go to the text the mouse just picked, once.
+            if (this.brush && this.picked()) {
+                const looks = this.brush;
+                this.dropLooks();
+                this.run('set-looks', looks);
             }
         });
         this.input.addEventListener('keydown', (event) => this.keyDown(event));
@@ -1788,6 +1799,11 @@ export class EditorView {
             this.setZoom(sized === 0 ? 1 : this.zoom * sized);
             return;
         }
+        if (event.key === 'Escape' && this.brush) {
+            event.preventDefault();
+            this.dropLooks();
+            return;
+        }
         // A key is about the text again, not about the picture last pressed on.
         if (!['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) {
             this.pictured = null;
@@ -1832,6 +1848,65 @@ export class EditorView {
         const [done] = this.send(this.request().run('set-link', address === '' ? {} : { value: address }), true).results;
         this.focus();
         return !done.refused;
+    }
+
+    /**
+     * Take the looks of the text at the caret, or of the picked text where all of it shares
+     * them, to give to the text the mouse picks next — once; `dropLooks()` or Escape gives it up.
+     * While they are held the pointer over the pages says so. Says the looks taken.
+     */
+    copyLooks() {
+        const { props, mixed } = this.look();
+        const looks = {};
+        for (const name of LOOKS) {
+            if (props[name] !== undefined && props[name] !== null && props[name] !== false && !mixed.includes(name)) {
+                looks[name] = props[name];
+            }
+        }
+        this.brush = looks;
+        this.pages.style.cursor = 'copy';
+        this.told();
+        return looks;
+    }
+
+    /** Give up the looks taken by `copyLooks`. */
+    dropLooks() {
+        if (this.brush) {
+            this.brush = null;
+            this.pages.style.cursor = '';
+            this.told();
+        }
+    }
+
+    /** Tell the listeners that what a toolbar shows changed, though the document did not. */
+    told() {
+        const told = { ...this.state, docChanged: false, selectionChanged: false, results: [] };
+        for (const listener of this.listeners) {
+            listener(told);
+        }
+    }
+
+    /**
+     * What the document holds, counted: `{ words, characters, spaced, pages, picked }` — its
+     * words, its characters without and with the spaces between them, its pages, and the same
+     * of the picked text (`null` where nothing is picked).
+     */
+    count() {
+        const tally = (text) => {
+            const plain = text.replaceAll('\uFFFC', '');
+            let words = 0;
+            if (typeof Intl !== 'undefined' && Intl.Segmenter) {
+                for (const part of new Intl.Segmenter(undefined, { granularity: 'word' }).segment(plain)) {
+                    words += part.isWordLike ? 1 : 0;
+                }
+            } else {
+                words = plain.split(/\s+/u).filter(Boolean).length;
+            }
+            const spaced = [...plain.replaceAll(/[\n\r\t]/gu, '')].length;
+            return { words, characters: [...plain.replaceAll(/\s/gu, '')].length, spaced };
+        };
+        const picked = this.picked() ? tally(this.engine.picked_text()) : null;
+        return { ...tally(this.text()), pages: this.state.pages, picked };
     }
 
     /**

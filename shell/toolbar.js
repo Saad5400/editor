@@ -30,6 +30,8 @@ const DRAWN = {
     quote: 'M3 4v8M6 5h7M6 8h7M6 11h4',
     rule: 'M2 8h12',
     find: 'M7 2.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 0 0 0-9M10.3 10.3L14 14',
+    clear: 'M4 3h8M8 3l-2 10M3 13h5M10.5 9.5l4 4M14.5 9.5l-4 4',
+    painter: 'M3 2.5h8v3H3zM11 4h2.5v4H8v2M7 10h2v4H7z',
     table: 'M2 3h12v10H2zM2 6.5h12M2 10h12M6 3v10M10 3v10',
     link: 'M7 9a3 3 0 0 0 4.2 0l2-2A3 3 0 0 0 9 2.8l-.8.8M9 7a3 3 0 0 0-4.2 0l-2 2A3 3 0 0 0 7 13.2l.8-.8',
     picture: 'M2 3h12v10H2zM2 11l3.5-3.5 3 3 2-2L14 12M10.5 6h.01',
@@ -112,15 +114,33 @@ export const ITEMS = {
     rule: { draw: 'rule', ...command('insert-rule') },
     note: { glyph: 'x¹', run: (view) => view.run('insert-note'), can: (view) => view.can('insert-note') },
     find: { draw: 'find', run: (view) => view.onFind?.(false), can: (view) => Boolean(view.onFind) },
+    clear: { draw: 'clear', run: (view) => view.run('set-looks', {}), can: (view) => view.can('set-looks', {}) },
+    painter: {
+        draw: 'painter',
+        on: (look, view) => Boolean(view.brush),
+        run: (view) => (view.brush ? view.dropLooks() : view.copyLooks()),
+        can: (view) => view.can('set-looks', {}),
+    },
+    // How much the document holds, in a small box under the button.
+    count: {
+        glyph: '123',
+        style: 'font-size:11px',
+        reads: true,
+        says: (view, say) => {
+            const { words, characters, spaced, pages, picked } = view.count();
+            const lines = [[say('count-words'), words], [say('count-characters'), characters], [say('count-spaced'), spaced], [say('count-pages'), pages]];
+            return picked ? [...lines, [say('count-picked'), picked.words]] : lines;
+        },
+    },
     table: { draw: 'table', ...command('insert-table', { rows: 3, cols: 3 }) },
     picture: { draw: 'picture', file: 'image/*', run: (view, file) => view.insertPicture(file) },
 };
 
 /** What a bar holds when nothing is said. */
 export const STANDARD = [
-    'undo', 'redo', '|', 'block', 'size', '|', 'bold', 'italic', 'underline', 'strike', 'color', 'highlight', 'link',
+    'undo', 'redo', 'painter', '|', 'block', 'size', '|', 'bold', 'italic', 'underline', 'strike', 'color', 'highlight', 'link', 'clear',
     '|', 'align-start', 'align-center', 'align-end', 'align-justify', 'rtl', 'ltr',
-    '|', 'bullets', 'numbers', 'outdent', 'indent', 'quote', '|', 'table', 'picture', 'rule',
+    '|', 'bullets', 'numbers', 'outdent', 'indent', 'quote', '|', 'table', 'picture', 'rule', '|', 'find', 'count',
 ];
 
 /** The words shown, in the two languages the editor speaks; `words` in the options replace any. */
@@ -163,6 +183,14 @@ export const WORDS = {
         rule: 'خط فاصل عبر الصفحة',
         note: 'حاشية في آخر المستند',
         find: 'بحث واستبدال في المستند',
+        clear: 'مسح تنسيق النص المحدد',
+        painter: 'نسخ التنسيق إلى نص آخر',
+        count: 'عدد الكلمات والأحرف والصفحات',
+        'count-words': 'الكلمات',
+        'count-characters': 'الأحرف بدون مسافات',
+        'count-spaced': 'الأحرف مع المسافات',
+        'count-pages': 'الصفحات',
+        'count-picked': 'كلمات النص المحدد',
         table: 'إدراج جدول',
         picture: 'إدراج صورة',
     },
@@ -204,6 +232,14 @@ export const WORDS = {
         rule: 'Line across the page',
         note: 'Note at the end of the document',
         find: 'Find and replace in the document',
+        clear: 'Clear the formatting of the picked text',
+        painter: 'Copy formatting to other text',
+        count: 'Words, characters and pages',
+        'count-words': 'Words',
+        'count-characters': 'Characters without spaces',
+        'count-spaced': 'Characters with spaces',
+        'count-pages': 'Pages',
+        'count-picked': 'Words in the picked text',
         table: 'Table',
         picture: 'Picture',
     },
@@ -225,6 +261,10 @@ border-radius:var(--ed-bar-round,6px);background:none;color:inherit;font:inherit
 .ed-bar svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
 .ed-bar[dir="rtl"] svg.ed-flips{transform:scaleX(-1)}
 .ed-bar .ed-gap{width:1px;align-self:stretch;margin:3px 4px;background:var(--ed-bar-line,#d0d4d9)}
+.ed-bar{position:relative}
+.ed-bar-says{position:absolute;z-index:6;display:grid;gap:4px;min-width:190px;padding:8px 10px;border:1px solid var(--ed-bar-line,#d0d4d9);
+border-radius:8px;background:var(--ed-bar-back,#fff);color:var(--ed-bar-ink,#212529);box-shadow:0 4px 14px rgb(0 0 0 / .16);font-size:13px}
+.ed-bar-says div{display:flex;justify-content:space-between;gap:16px}
 .ed-bar label{position:relative;flex-direction:column;gap:1px;line-height:1}
 .ed-bar label i{display:block;width:14px;height:3px;border-radius:1px;background:var(--ed-shown,transparent);
 outline:1px solid var(--ed-bar-line,#d0d4d9)}
@@ -262,8 +302,47 @@ export function toolbar(view, host, options = {}) {
     bar.setAttribute('role', 'toolbar');
     bar.setAttribute('aria-label', say('bar'));
     const shown = [];
-    const done = (item, value) => {
-        item.run(view, value);
+    // A small box under a button that only tells something: gone at the next press anywhere.
+    let telling = null;
+    const tell = (item, element) => {
+        const was = telling?.item;
+        telling?.box.remove();
+        telling = null;
+        if (was === item) {
+            return;
+        }
+        const box = page.createElement('div');
+        box.className = 'ed-bar-says';
+        box.setAttribute('role', 'status');
+        for (const [name, value] of item.says(view, say)) {
+            const line = page.createElement('div');
+            const [label, number] = [page.createElement('span'), page.createElement('b')];
+            label.textContent = name;
+            number.textContent = new Intl.NumberFormat(lang === 'ar' ? 'ar-SA-u-nu-latn' : 'en').format(value);
+            line.append(label, number);
+            box.append(line);
+        }
+        element.after(box);
+        box.style.top = `${element.offsetTop + element.offsetHeight + 4}px`;
+        box.style.insetInlineStart = `${bar.dir === 'rtl' ? bar.offsetWidth - element.offsetLeft - element.offsetWidth : element.offsetLeft}px`;
+        telling = { item, box };
+        const away = (event) => {
+            if (!box.contains(event.target) && event.target.closest?.('[data-item]') !== element) {
+                page.removeEventListener('pointerdown', away, true);
+                if (telling?.box === box) {
+                    box.remove();
+                    telling = null;
+                }
+            }
+        };
+        page.addEventListener('pointerdown', away, true);
+    };
+    const done = (item, value, element) => {
+        if (item.says) {
+            tell(item, element);
+        } else {
+            item.run(view, value);
+        }
         view.focus();
     };
     const face = (item, into) => {
@@ -300,7 +379,7 @@ export function toolbar(view, host, options = {}) {
             continue;
         }
         const item = typeof entry === 'string' ? { name: entry, ...ITEMS[entry] } : entry;
-        if (!item.run) {
+        if (!item.run && !item.says) {
             throw new Error(`the toolbar knows no item named ${item.name}`);
         }
         let element;
@@ -357,7 +436,7 @@ export function toolbar(view, host, options = {}) {
                 element.append(input);
                 element.addEventListener('click', (event) => event.target !== input && input.click());
             } else {
-                element.addEventListener('click', () => done(item));
+                element.addEventListener('click', () => done(item, undefined, element));
             }
             // A button must not take the keyboard away from the page.
             element.addEventListener('mousedown', (event) => event.preventDefault());
@@ -383,8 +462,9 @@ export function toolbar(view, host, options = {}) {
         const look = view.look();
         const writes = view.editable !== false;
         for (const { item, element } of shown) {
-            const may = writes && (item.can ? item.can(view, look) : item.command ? view.can(...item.command) : true);
-            const on = item.on ? item.on(look) : undefined;
+            // What only tells is there for a reader too.
+            const may = (writes || item.reads === true) && (item.can ? item.can(view, look) : item.command ? view.can(...item.command) : true);
+            const on = item.on ? item.on(look, view) : undefined;
             if (element.tagName === 'SELECT') {
                 element.disabled = !may;
                 element.value = on ?? '';

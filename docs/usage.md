@@ -232,6 +232,19 @@ four), `'page-column-gap'` says the room between them in 1/64 point; `'page-colu
 column again. The text reads down the first column, then the second, then the next page; the
 caret follows it.
 
+## Clearing looks, copying them, counting words
+
+The toolbar's `clear` makes the picked text plain again, `painter` takes the looks of the text
+at the caret and gives them to the text the mouse picks next (once; Escape gives them up), and
+`count` tells the words, characters and pages in a small box. By hand:
+
+```js
+view.run('set-looks', {});                           // plain again; where it leads stays
+view.run('set-looks', { bold: true, size: 14 * 64 }); // exactly these looks, no others
+view.copyLooks();  view.dropLooks();                  // the brush
+view.count();      // { words, characters, spaced, pages, picked: { words, … } | null }
+```
+
 ## Finding and replacing words
 
 The pages are drawn by the editor, so the browser's own search does not see their words. The
