@@ -840,6 +840,26 @@ impl Session {
         out.0
     }
 
+    /// Where the text at a place of a page leads, if it leads anywhere: the address, or nothing.
+    /// For a pointer that says so before the text is clicked.
+    pub fn link_at(&mut self, page: u32, x: i32, y: i32) -> String {
+        let found = usize::try_from(page).ok().and_then(|page| self.view.sign_at(page, Au(x), Au(y)));
+        let Some((node, offset)) = found else {
+            return String::new();
+        };
+        let doc = self.view.editor().view();
+        let link = ed_api::prop_key(&Name::new("link"), true);
+        let said = doc.ids_between(node, offset, offset.saturating_add(1)).and_then(|ids| {
+            ids.iter().find_map(|range| {
+                doc.char_props(range).iter().find_map(|(_, props)| match props.get(link) {
+                    Some(AttrValue::Str(address)) => Some(address.to_string()),
+                    _ => None,
+                })
+            })
+        });
+        said.unwrap_or_default()
+    }
+
     /// Look for words in all the text that is shown and lay a colour over every place they stand
     /// at. The request: the words, a word of flags (1: capitals are other letters than small
     /// ones; 2: whole words only) and the colour. The answer is how many places were found, at
@@ -1348,6 +1368,10 @@ macro_rules! export {
 
             pub fn aim(&mut self, page: u32, x: i32, y: i32) -> Vec<u8> {
                 self.0.aim(page, x, y)
+            }
+
+            pub fn link_at(&mut self, page: u32, x: i32, y: i32) -> String {
+                self.0.link_at(page, x, y)
             }
 
             pub fn picked_text(&self) -> String {

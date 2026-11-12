@@ -389,6 +389,24 @@ def look_checks(browser, url):
     page.keyboard.press('ControlOrMeta+k')
     page.mouse.click(700, 600)
     closed = page.evaluate("document.querySelectorAll('.ed-ask').length")
+    # Over text that leads somewhere the pointer is a hand; a click on it offers to go there or change it.
+    page.keyboard.press('Home')
+    for _ in range(8):
+        page.keyboard.press('ArrowRight')
+    page.evaluate(settle)
+    on = spot(f"{view}.state.caret")
+    page.mouse.move(on[0], on[1])
+    page.mouse.move(on[0] + 1, on[1])
+    hand = page.evaluate(f"[{view}.pages.style.cursor, {view}.pages.title]")
+    page.mouse.click(on[0], on[1])
+    offered = page.evaluate("[...document.querySelectorAll('.ed-linked a, .ed-linked button')].map((part) => part.dataset.does ?? part.textContent)")
+    page.click(".ed-linked button[data-does='remove']")
+    unlinked = page.evaluate(f"[{view}.look().props.link ?? null, document.querySelectorAll('.ed-linked').length, {view}.ask('blocks')[0].text]")
+    page.evaluate(f"{view}.undo()")
+    page.mouse.move(on[0] + 300, on[1] + 200)
+    plain = page.evaluate(f"[{view}.pages.style.cursor, {view}.pages.title]")
+    check('the pointer over a link is a hand that tells the address, and a click on it offers to follow, change or remove it',
+          hand == ['pointer', 'https://www.example.com'] and offered == ['https://www.example.com', 'change', 'remove'] and unlinked == [None, 0, 'see www.example.com now'] and plain == ['', ''], (hand, offered, unlinked, plain))
     check('an address without its start leads where it says, is written out where nothing is picked, and a press elsewhere closes the box',
           linked == ['see www.example.com now', 'https://www.example.com', 0] and after is None and closed == 0, (linked, after, closed))
     # What Word copies: its lists by the sign before each item, its colours by their names.

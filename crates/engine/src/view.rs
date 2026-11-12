@@ -493,6 +493,25 @@ impl View {
         Some((page, caret, inside))
     }
 
+    /// The sign of the text a place of a page is on — its block and where in it the sign starts —
+    /// if the place is on one: not beside the text, nor past a line's end.
+    pub fn sign_at(&mut self, page: usize, x: Au, y: Au) -> Option<(NodeId, u64)> {
+        let geometry = self.pages.geometry();
+        let at = self.pages.pages().get(page).and_then(|page| ed_layout::hit(page, &geometry, x, y))?;
+        let (on, caret) = self.caret(at)?;
+        // The caret nearest the place stands at an edge of the sign: no further than a sign is wide.
+        let near = Au::points(9).0;
+        let beside = (x.0.saturating_sub(caret.x.0)).abs() <= near;
+        let level = y.0 >= caret.y.0 && y.0 <= caret.y.0.saturating_add(caret.height.0);
+        if on != page || !beside || !level {
+            return None;
+        }
+        let len = self.editor.view().text_len(at.node)?;
+        // A caret that holds on to the sign before it stands after that sign; otherwise before one.
+        let offset = if at.affinity == Affinity::Before { at.offset.saturating_sub(1) } else { at.offset };
+        (offset < len).then_some((at.node, offset))
+    }
+
     /// Pick from one end to another, each held by its id — what `selection` told earlier. `false`
     /// where an end is no longer in the text.
     pub fn select_ends(&mut self, anchor: Anchor, head: Anchor) -> bool {

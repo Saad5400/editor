@@ -27,8 +27,8 @@ const LOOKS = ['bold', 'italic', 'underline', 'strike', 'code', 'raise', 'font',
 
 /** The words the view shows itself; `words` in the options replace any. */
 export const WORDS = {
-    ar: { copy: 'نسخ', cut: 'قص', paste: 'لصق', all: 'تحديد الكل', link: 'عنوان الرابط', ok: 'موافق', remove: 'إزالة', cancel: 'إلغاء', alt: 'وصف ما تعرضه الصورة بالكلمات', grip: 'اسحب لنقل الفقرة', plus: 'إدراج عنصر هنا' },
-    en: { copy: 'Copy', cut: 'Cut', paste: 'Paste', all: 'Select all', link: 'Link address', ok: 'OK', remove: 'Remove', cancel: 'Cancel', alt: 'What the picture shows, in words', grip: 'Drag to move the block', plus: 'Put something in here' },
+    ar: { copy: 'نسخ', cut: 'قص', paste: 'لصق', all: 'تحديد الكل', link: 'عنوان الرابط', ok: 'موافق', remove: 'إزالة', cancel: 'إلغاء', alt: 'وصف ما تعرضه الصورة بالكلمات', grip: 'اسحب لنقل الفقرة', plus: 'إدراج عنصر هنا', change: 'تغيير الرابط' },
+    en: { copy: 'Copy', cut: 'Cut', paste: 'Paste', all: 'Select all', link: 'Link address', ok: 'OK', remove: 'Remove', cancel: 'Cancel', alt: 'What the picture shows, in words', grip: 'Drag to move the block', plus: 'Put something in here', change: 'Change the link' },
 };
 
 const A4 = { width: 595, height: 842, top: 72, bottom: 72, start: 72, end: 72, rtl: false };
@@ -65,6 +65,9 @@ const STYLE = `
 .ed-ask input { width: 220px; padding: 5px 8px; border: 1px solid #ced4da; border-radius: 6px; font: inherit; }
 .ed-ask button { padding: 5px 10px; border: 0; border-radius: 6px; background: #212529; color: #fff; font: inherit; cursor: pointer; }
 .ed-ask button[data-does='remove'] { background: #f1f3f5; color: #c92a2a; }
+.ed-linked { align-items: center; }
+.ed-linked a { max-width: 260px; padding: 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #1155cc; }
+.ed-linked button[data-does='change'] { background: #f1f3f5; color: #212529; }
 .ed-ghost { position: absolute; border: 1px dashed #1c7ed6; background: rgb(28 126 214 / 0.08); pointer-events: none; box-sizing: border-box; }
 .ed-front.ed-blink { animation: ed-blink 1.06s steps(1) infinite; }
 @keyframes ed-blink { 50% { visibility: hidden; } }
@@ -314,6 +317,11 @@ export class EditorView {
                 } else {
                     this.click(page, x, y, false);
                 }
+            }
+            // A click that left the caret in text that leads somewhere offers to go there, or to
+            // change where it leads.
+            if (!event.target.closest?.('.ed-ask')) {
+                this.linkBox(event.pointerType === 'mouse' && !this.picked() && this.editable ? (this.look().props.link ?? null) : null);
             }
             // The looks taken from other text go to the text the mouse just picked, once.
             if (this.brush && this.picked()) {
@@ -1455,6 +1463,7 @@ export class EditorView {
     }
 
     pointerDown(event) {
+        this.linkBox(null);
         if (event.button !== 0) {
             return;
         }
@@ -1788,7 +1797,12 @@ export class EditorView {
                 // Over a table's edge the pointer says the edge can be moved; over a picture, that
                 // it is a thing to take hold of and no text.
                 const over = edge ? null : this.imagesOn(page).find((image) => image.page === page && x >= image.x && x <= image.x + image.width && y >= image.y && y <= image.y + image.height);
-                this.pages.style.cursor = edge ? (edge.row ? 'row-resize' : 'col-resize') : over ? (over.floats && !over.locked ? 'move' : 'default') : '';
+                // Over text that leads somewhere the pointer is a hand, and the address is told.
+                const leads = edge || over ? '' : this.engine.link_at(page, Math.round(x), Math.round(y));
+                this.pages.style.cursor = edge ? (edge.row ? 'row-resize' : 'col-resize') : over ? (over.floats && !over.locked ? 'move' : 'default') : leads ? 'pointer' : '';
+                if (this.pages.title !== leads) {
+                    this.pages.title = leads;
+                }
             }
             // Beside the block under a mouse stands a grip to take it by and move it — not while
             // the mouse is on a table's edge, which the grip would lie over.
@@ -1971,6 +1985,7 @@ export class EditorView {
             this.setZoom(sized === 0 ? 1 : this.zoom * sized);
             return;
         }
+        this.linkBox(null);
         if (event.key === 'Escape' && this.brush) {
             event.preventDefault();
             this.dropLooks();
@@ -2054,6 +2069,52 @@ export class EditorView {
         const [done] = this.send(this.request().run('set-link', address === '' ? {} : { value: address }), true).results;
         this.focus();
         return !done.refused;
+    }
+
+    /**
+     * A small box under the caret for the link it stands in: the address, to follow, and buttons
+     * to change it or take it away. Nothing for an address takes the box away.
+     */
+    linkBox(address) {
+        this.linked?.remove();
+        this.linked = null;
+        const { caret } = this.state;
+        if (!address || !caret || this.asking) {
+            return;
+        }
+        const doc = this.host.ownerDocument;
+        const box = doc.createElement('div');
+        box.className = 'ed-ask ed-linked';
+        const goes = doc.createElement('a');
+        goes.href = address;
+        goes.target = '_blank';
+        goes.rel = 'noopener';
+        goes.textContent = address.length > 48 ? `${address.slice(0, 45)}…` : address;
+        goes.dir = 'ltr';
+        goes.addEventListener('click', (event) => {
+            event.preventDefault();
+            this.onLink(address);
+        });
+        const button = (does, label, run) => {
+            const made = doc.createElement('button');
+            made.type = 'button';
+            made.dataset.does = does;
+            made.textContent = label;
+            made.addEventListener('click', () => {
+                this.linkBox(null);
+                run();
+                // The keyboard goes back to the text (or stays with the box that asks for an address).
+                this.focus();
+            });
+            return made;
+        };
+        box.append(goes, button('change', this.words.change, () => this.editLink()), button('remove', this.words.remove, () => this.run('set-link', {})));
+        box.addEventListener('pointerdown', (event) => event.stopPropagation());
+        const k = this.scale / AU;
+        box.style.left = `${Math.min(Math.max(caret.x * k - 20, 4), Math.max(this.pageWidth - 320, 4))}px`;
+        box.style.top = `${this.top(caret.page) + (caret.y + caret.height) * k + 6}px`;
+        this.linked = box;
+        this.pages.append(box);
     }
 
     /**
