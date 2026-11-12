@@ -262,7 +262,15 @@ export class EditorView {
             (event) => {
                 if (MAC ? event.metaKey : event.ctrlKey) {
                     event.preventDefault();
+                    // The place under the pointer stays under the pointer while the pages grow or shrink.
+                    const before = this.pages.getBoundingClientRect();
+                    const [across, down] = [(event.clientX - before.left) / before.width, event.clientY - before.top];
+                    const was = this.scale;
                     this.setZoom(this.zoom * (event.deltaY < 0 ? 1.1 : 1 / 1.1));
+                    const after = this.pages.getBoundingClientRect();
+                    this.host.scrollLeft += after.left + across * after.width - event.clientX;
+                    this.host.scrollTop += after.top + (down * this.scale) / was - event.clientY;
+                    this.draw();
                 }
             },
             { passive: false },

@@ -66,9 +66,9 @@ picked, the keyboard kept beside the pages, a table's edge under the grip, a for
 box, Word's lists and named colours pasted, a frame and handles on a picture, lists kept in
 the window, the page keys by a window's height, F3). Left, all of them polish:
 
-- Picking: a look taken back picks its text again. (A second click held and drawn on picks
-  word by word, the word key with the up and down arrows goes by blocks, and the tab key
-  picks what the cell it goes into holds.)
+- Picking: nothing of that reading is left. (A second click held and drawn on picks word by
+  word, the word key with the up and down arrows goes by blocks, the tab key picks what the
+  cell it goes into holds, and a look taken back picks its text again.)
 - Tables: nothing of that reading is left. (A new table's size is chosen from a grid under
   its button; a column's edge trades width with its neighbour alone; a sheet that is not told
   its side starts where the page around the editor does — at the right in an Arabic page —
@@ -80,8 +80,8 @@ the window, the page keys by a window's height, F3). Left, all of them polish:
 - Looks: a list's numbers are set in the Arabic font beside Latin text; `a)` becomes `a.`.
   (The line down a quote stands before an item's number, not over it.)
 - The find bar lies over the first lines of the page; the picture cut to size is shown in the
-  middle of the window, not where the picture is; the zoom keeps no point still (the bar's
-  `zoom` shows and sets how large the pages are).
+  middle of the window, not where the picture is. (The wheel keeps the place under the
+  pointer where it is while the pages grow; the bar's `zoom` shows and sets their size.)
 - For those who do not see the pages: what is on them is not told to a reader of screens
   beyond the field that takes the keys saying what it is (Escape, then Tab, leaves the pages).
 

@@ -306,8 +306,22 @@ impl Editor {
             };
             anchor.filter(shown)
         });
-        if let Some(at) = place {
-            self.selection = Some(Selection::caret(at));
+        // A step that only changed how text looks picks that text again, as it was picked when
+        // the look was given; any other leaves the caret where the text changed.
+        let looked = ops.iter().rev().find_map(|op| match op {
+            Op::SetProps { spans, .. } => {
+                spans.first().zip(spans.last()).map(|(first, last)| (first.0, last.1))
+            }
+            Op::SetPropsOn { elems, .. } => first(elems)
+                .zip(last(elems))
+                .map(|(from, to)| (Anchor::Elem(from, Side::Before), Anchor::Elem(to, Side::After))),
+            _ => None,
+        });
+        let only_looks = ops.iter().all(|op| matches!(op, Op::SetProps { .. } | Op::SetPropsOn { .. }));
+        match (looked.filter(|(from, to)| only_looks && shown(from) && shown(to)), place) {
+            (Some((anchor, head)), _) => self.selection = Some(Selection { anchor, head }),
+            (None, Some(at)) => self.selection = Some(Selection::caret(at)),
+            (None, None) => {}
         }
     }
 

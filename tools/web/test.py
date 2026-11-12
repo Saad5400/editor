@@ -593,6 +593,31 @@ def look_checks(browser, url):
           [box[0] for box in boxes] == [False, False] and latin == [True, False] and wrong_side == [True, False] and arabic == [True, True] and again == [True, False]
           and texts_now == ['buy paper', 'توقيع العقد'] and read_only == [True, False], (boxes, latin, wrong_side, arabic, again, texts_now, read_only))
     page.evaluate(f"{view}.focus()")
+    # A look taken back picks its text again; the wheel with the command key keeps what is under the pointer there.
+    page.keyboard.press('ControlOrMeta+a')
+    page.keyboard.press('Backspace')
+    page.evaluate(f"(() => {{ const view = {view}; const kind = view.look().attrs.list; if (kind) view.run('toggle-list', {{ kind }}); }})()")
+    page.keyboard.type('some words to make bold')
+    page.keyboard.press('Home')
+    for _ in range(4):
+        page.keyboard.press('Shift+ArrowRight')
+    page.click('.ed-bar [data-item=bold]')
+    page.keyboard.press('End')
+    page.keyboard.press('ControlOrMeta+z')
+    repicked = page.evaluate(f"[{view}.engine.picked_text(), {view}.look().props.bold ?? null]")
+    spot_at = page.evaluate(f"(() => {{ const r = {view}.pages.getBoundingClientRect(); return [r.left + r.width * 0.3, r.top + 140]; }})()")
+    page.mouse.move(spot_at[0], spot_at[1])
+    under = f"(() => {{ const at = {view}.place({{ clientX: {spot_at[0]}, clientY: {spot_at[1]} }}); return [at.page, at.x, at.y]; }})()"
+    was_under = page.evaluate(under)
+    page.keyboard.down('Control')
+    page.mouse.wheel(0, -100)
+    page.mouse.wheel(0, -100)
+    page.keyboard.up('Control')
+    page.evaluate(settle)
+    now_under = page.evaluate(f"[{under}, {view}.zoom]")
+    page.keyboard.press('ControlOrMeta+0')
+    check('a look taken back picks its text again, and the wheel shows the pages larger round the place under the pointer',
+          repicked == ['some', None] and now_under[1] > 1.15 and now_under[0][0] == was_under[0] and abs(now_under[0][2] - was_under[2]) < 600, (repicked, was_under, now_under))
     # A reader counts too, and clears nothing.
     page.evaluate(f"{view}.setEditable(false)")
     page.evaluate(settle)
