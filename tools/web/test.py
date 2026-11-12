@@ -1059,6 +1059,25 @@ def main():
                 copied = copied[copied.rfind('counted one') - 80:]
                 shape = re.sub(r' (dir|style)="[^"]*"', '', copied)
                 check('and its lists as lists, of the kinds and depths they had', '<ol><li>counted one</li><li>counted two</li><ol type="a" data-list="alpha"><li>lettered</li></ol></ol>' in shape, shape[:400])
+                # Opened as a new document, the file also gives its sheet and the foot of its pages,
+                # the numbers Word counts as numbers this editor counts.
+                opened = page.evaluate("""async (packed) => {
+                    const bytes = Uint8Array.from(atob(packed), (letter) => letter.charCodeAt(0));
+                    const { read } = await import('/shell/docx.js');
+                    const { mount } = await import('/shell/mount.js');
+                    const host = document.createElement('div');
+                    host.style.cssText = 'position:fixed;left:-3000px;top:0;width:900px;height:700px;overflow:auto';
+                    document.body.append(host);
+                    const fonts = [{ family: 'amiri', url: '/fixtures/fonts/Amiri-Regular.ttf' }, { family: 'crimson', url: '/fixtures/fonts/CrimsonText-Regular.ttf' }];
+                    const { view } = await mount(host, { fonts });
+                    const found = await read(bytes);
+                    const done = await view.bringWord(bytes, { sheet: true });
+                    view.send(new window.wire.Request().layout(3));
+                    const foot = window.wire.list(view.engine.page(0)).filter((item) => item.glyphs).length;
+                    return { sheet: found.sheet, head: found.head, foot: found.foot, done, pages: view.state.pages, blocks: view.ask('blocks').length, foot_drawn: foot };
+                }""", packed)
+                a4 = {'page-width': 38080, 'page-height': 53888, 'margin-top': 4608, 'margin-bottom': 4608, 'margin-start': 4608, 'margin-end': 4608, 'page-dir': 'rtl'}
+                check('opened as a new document, a Word file gives its sheet and the foot of its pages', opened['sheet'] == a4 and opened['head'] is None and opened['foot'] == {'text': 'صفحة {page} من {pages}', 'align': 'center'} and opened['done'] is True and opened['blocks'] > 8 and opened['pages'] >= 2, opened)
             else:
                 print('web-test: no Word file of this editor here (cargo xtask docx-test leaves one), none is read back')
             refused = page.evaluate("window.editor.bringWord(new Blob(['not a Word file']))")

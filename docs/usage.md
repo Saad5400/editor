@@ -152,7 +152,9 @@ as a picture, through your `upload` if you gave one.
 titles, lists, tables, links and pictures — and resolves `false` where the file is not one. A
 `.docx` dropped on a page does the same where it is dropped. The file is read in the browser;
 nothing is sent anywhere. For a button: `<input type="file" accept=".docx">` and
-`view.bringWord(input.files[0])`. What is not read is listed in
+`view.bringWord(input.files[0])`. To open a file as a new document, with its sheet and the words
+at the head and foot of its pages: `view.bringWord(file, { sheet: true })` on an empty document.
+What is not read is listed in
 [ADR 0046](adr/0046-a-word-file-read-in.md).
 
 ## Links

@@ -2,7 +2,7 @@
 // The engine decides everything; this file draws what it says and tells it what the user did.
 
 import { brought } from './clip.js';
-import { word } from './docx.js';
+import { read as readWord } from './docx.js';
 import { MOTION, PICK, Request, answers, ends, list, look, others, outlines, overlay, reply } from './wire.js';
 
 const AU = 64;
@@ -1725,21 +1725,29 @@ export class EditorView {
 
     /**
      * Put a Word file's content (.docx: a `File`, a `Blob` or its bytes) in at the caret, with its
-     * titles, lists, tables, looks, links and pictures. Resolves false where the file is not one,
-     * or nothing of it could go in.
+     * titles, lists, tables, looks, links and pictures. With `sheet` true the document also takes
+     * the file's sheet — its size, its margins, the side it starts at — and the words at the head
+     * and the foot of its pages: what opening a Word file as a new document does. Resolves false
+     * where the file is not one, or nothing of it could go in.
      */
-    async bringWord(file) {
-        let content = null;
+    async bringWord(file, { sheet = false } = {}) {
+        let found = null;
         try {
-            content = await word(file);
+            found = await readWord(file);
         } catch {
             // Not a file that can be read as one.
         }
-        if (!content) {
+        if (!found?.content) {
             return false;
         }
-        const [done] = this.send(this.request().run('paste', content), true).results.slice(-1);
-        return Boolean(done.changed);
+        const request = this.request().run('paste', found.content);
+        const more = sheet ? [['set-page', found.sheet], ['set-header', found.head], ['set-footer', found.foot]].filter(([, said]) => said) : [];
+        for (const [name, said] of more) {
+            request.run(name, said);
+        }
+        // What the content's own command answered: the answers of the others come after it.
+        const { results } = this.send(request, true);
+        return Boolean(results[results.length - 1 - more.length]?.changed);
     }
 
     /** Put what a clipboard holds as HTML in at the caret; false where nothing of it could go in. */

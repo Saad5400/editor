@@ -17,8 +17,12 @@ Status: accepted, 2026-11-12. Source: the product owner's measure for the editor
    others, tables inside them too; links that lead to an address; pictures drawn in a line, carried inside the document
    up to 3 MB each, with their size and what they show in words; text a tracked change
    inserted (what one deleted is left out).
-4. Not read: the sheet, heads and feet, notes, fields, column widths, styles
-   beyond what makes a title, what floats. They are listed below, not guessed at.
+4. Asked for (`bringWord(file, { sheet: true })` — opening a file as a new document), the
+   document also takes the file's sheet: its size, its margins, the side it starts at; and the
+   words at the head and the foot of its pages as one line each, the page's number and the
+   number of pages that Word counts as numbers this editor counts.
+5. Not read: notes, fields, column widths, styles beyond what makes a title, what floats, the
+   looks and pictures of heads and feet. They are listed below, not guessed at.
 
 ## Enforced by
 
@@ -26,12 +30,14 @@ Status: accepted, 2026-11-12. Source: the product owner's measure for the editor
 | --- | --- |
 | 1–3 | three checks in `cargo xtask web-test`: a file LibreOffice makes out of HTML is read in a real Chromium — title, text, both lists, table, link, looks, a paragraph from the right in the middle — and a file that is no Word file puts nothing in |
 | 1–3 | a fourth check there: the Word file this editor writes (ADR 0035) is read back with its title and its text |
+| 4 | a fifth check there: that file opened as a new document gives its sheet and its foot with the pages' numbers |
 | 2 | the tests of ADR 0044's command |
 
 ## Not built yet
 
-- The sheet's size and margins, heads and feet, footnotes, comments and tracked changes as
-  suggestions and comments here.
+- Heads and feet as written blocks with their looks and pictures (their words come over as a
+  line), a first page's own; footnotes, comments and tracked changes as suggestions and
+  comments here.
 - Column widths, the lines and shades of a table (cells that lie over others are read so).
 - Pictures that float, shapes, text boxes; a picture kept through the application's `upload`.
 - A file made by Word itself has not been read (LibreOffice's are); a file from the server's

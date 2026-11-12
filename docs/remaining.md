@@ -51,8 +51,9 @@ version shown on the pages, the Word file, handles for a finger — are built (A
   the other kinds are Word's own lists), a suggestion's changes of look as tracked changes,
   WebP pictures, a look in Word itself (checked with LibreOffice only).
 - Word file read (ADR 0046 reads text, looks, titles, lists, tables, links and pictures in the
-  page): its sheet, heads and feet, notes, tracked changes and comments, column widths, what
-  floats; a file made by Word itself; reading one on the server's side.
+  page, and its sheet and the words at the ends of its pages where it is opened as a new
+  document): heads and feet with looks or pictures, notes, tracked changes and comments, column
+  widths, what floats; a file made by Word itself; reading one on the server's side.
 
 ## Server and application
 

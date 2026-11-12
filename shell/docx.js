@@ -299,10 +299,50 @@ class Reader {
 }
 
 /**
- * The content of a Word file — a `Blob`, a `File` or its bytes — as the `paste` command is told
- * it, or null where the file is not one or holds nothing to put in.
+ * The words of a part that stands at an end of every page, as one line: the paragraphs' text one
+ * after another, the page's number and the number of pages — which Word counts — as `{page}` and
+ * `{pages}`. With where the line stands: `start`, `center` or `end`. Null for a part without words.
  */
-export async function word(file) {
+function line(part) {
+    const paragraphs = [...(part?.getElementsByTagNameNS(W, 'p') ?? [])];
+    const texts = [];
+    let align = null;
+    for (const paragraph of paragraphs) {
+        let text = '';
+        // Inside a number Word counts: its name is read, what it showed last is left out.
+        let counted = 0;
+        const count = (asked) => (/\bNUMPAGES\b/.test(asked) ? '{pages}' : /\bPAGE\b/.test(asked) ? '{page}' : '');
+        for (const piece of paragraph.getElementsByTagNameNS(W, '*')) {
+            if (piece.localName === 'fldSimple') {
+                text += count(value(piece, 'instr') ?? '');
+                counted = 3;
+            } else if (piece.localName === 'fldChar') {
+                counted = { begin: 1, separate: 2, end: 0 }[value(piece, 'fldCharType')] ?? 0;
+            } else if (piece.localName === 'instrText' && counted === 1) {
+                text += count(piece.textContent);
+            } else if (piece.localName === 't' && counted === 0 && !piece.closest('fldSimple')) {
+                text += piece.textContent;
+            } else if (piece.localName === 'r' && counted === 3 && !piece.closest('fldSimple')) {
+                counted = 0;
+            }
+        }
+        text = text.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim();
+        if (text) {
+            texts.push(text);
+            align ??= { center: 'center', right: 'end', end: 'end' }[value(child(child(paragraph, 'pPr'), 'jc'))] ?? 'start';
+        }
+    }
+    const text = texts.join(' ').slice(0, 500);
+    return text ? { text, align } : null;
+}
+
+/**
+ * What a Word file holds — a `Blob`, a `File` or its bytes: its `content` as the `paste` command is
+ * told it; its `sheet` as `set-page` is told it (lengths in 1/64 point, and the side it starts
+ * at); the words at the `head` and the `foot` of its pages as `set-header` and `set-footer` are
+ * told them. Null where the file is not one; each part null where the file says nothing of it.
+ */
+export async function read(file) {
     const bytes = new Uint8Array(file instanceof Blob ? await file.arrayBuffer() : file);
     const found = parts(bytes);
     const text = found && (await xml(found, 'word/document.xml'));
@@ -310,12 +350,53 @@ export async function word(file) {
     if (!body) {
         return null;
     }
-    const reader = new Reader(found, await setting(found), 0);
+    const about = await setting(found);
+    const reader = new Reader(found, about, 0);
     await reader.body(body);
     // The last paragraph of a file is the one its sheet's settings hang on: empty, it is no text.
     const last = reader.blocks[reader.blocks.length - 1];
     if (reader.blocks.length > 1 && last.kind === 'p' && !last.runs.length && !last.list) {
         reader.blocks.pop();
     }
-    return reader.blocks.length ? said(reader.blocks, '', {}) : null;
+    // The sheet of the file's last section, which is the whole file's where it has one section.
+    const section = child(body, 'sectPr');
+    const [size, margins] = [child(section, 'pgSz'), child(section, 'pgMar')];
+    // Lengths are said in twentieths of a point.
+    const length = (element, name, least, most) => {
+        const said = Number(value(element, name));
+        return said >= least * 20 && said <= most * 20 ? Math.round(said * 3.2) : null;
+    };
+    const fromRight = on(child(section, 'bidi'));
+    const sides = {
+        'page-width': length(size, 'w', 72, 5000),
+        'page-height': length(size, 'h', 72, 5000),
+        'margin-top': length(margins, 'top', 0, 2000),
+        'margin-bottom': length(margins, 'bottom', 0, 2000),
+        'margin-start': length(margins, fromRight ? 'right' : 'left', 0, 2000),
+        'margin-end': length(margins, fromRight ? 'left' : 'right', 0, 2000),
+    };
+    const sheet = Object.fromEntries(Object.entries(sides).filter(([, side]) => side !== null));
+    if (section) {
+        sheet['page-dir'] = fromRight ? 'rtl' : 'ltr';
+    }
+    const end = async (name) => {
+        const all = children(section, name);
+        const every = all.find((one) => (value(one, 'type') ?? 'default') === 'default') ?? all[0];
+        const target = about.targets.get(every?.getAttributeNS(R, 'id'));
+        return target ? line((await xml(found, `word/${target.to.replace(/^\//, '')}`))?.documentElement) : null;
+    };
+    return {
+        content: reader.blocks.length ? said(reader.blocks, '', {}) : null,
+        sheet: Object.keys(sheet).length ? sheet : null,
+        head: await end('headerReference'),
+        foot: await end('footerReference'),
+    };
+}
+
+/**
+ * The content of a Word file — a `Blob`, a `File` or its bytes — as the `paste` command is told
+ * it, or null where the file is not one or holds nothing to put in.
+ */
+export async function word(file) {
+    return (await read(file))?.content ?? null;
 }
