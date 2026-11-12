@@ -8631,6 +8631,165 @@ fn a_field_brought_as_itself_is_a_field_again_with_a_name_of_its_own() {
 }
 
 #[test]
+fn a_clause_brought_as_itself_is_a_clause_again_with_a_name_of_its_own() {
+    let mut world = World::new(sheet(260, 4000));
+    world.write(&["intro", "", "outro", ""]);
+    world.clause(1, 0, "pay");
+    world.type_text("Payment");
+    world.caret(2, 0);
+    world.type_text("Within thirty days.");
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    world.type_text("By transfer.");
+    let set =
+        Args::new().with("id", word("pay")).with("group", word("money & more")).with("variant", word("a"));
+    world.run(
+        clause::SET_CLAUSE,
+        &set.with("optional", AttrValue::Bool(true)).with("numbered", AttrValue::Bool(false)),
+    );
+    assert_eq!(world.texts(), ["intro", "Payment", "Within thirty days.", "By transfer.", "outro", ""]);
+    // What the clause's plugin writes of its blocks for a clipboard: the title says what the clause
+    // is, the others only whose they are.
+    let prose = world.registry.prose(world.doc(), world.pages.geometry());
+    let carried: Vec<Option<String>> = prose
+        .body
+        .iter()
+        .map(|piece| match piece {
+            ed_api::inline::Piece::Text(passage) => passage.carried.as_ref().map(ToString::to_string),
+            ed_api::inline::Piece::Grid(_) => None,
+        })
+        .collect();
+    let title = "clause?of=s:pay&title=b:1&numbered=b:0&optional=b:1&group=s:money %26 more&variant=s:a";
+    let body = "clause?of=s:pay";
+    assert_eq!(
+        carried,
+        [None, Some(title.to_owned()), Some(body.to_owned()), Some(body.to_owned()), None, None]
+    );
+    // Brought between plain blocks, the clause is a clause again: the same in all but its name.
+    let all =
+        |world: &World| world.registry.ask(&Name::new(clause::CLAUSES), world.doc(), &Args::new()).unwrap();
+    let whole = |title: &str, body: &str| {
+        brought(&[
+            ("n", int(5)),
+            ("0.n", int(1)),
+            ("0.0.text", word("x")),
+            ("1.kind", word("h")),
+            ("1.level", int(2)),
+            ("1.block", word(title)),
+            ("1.n", int(1)),
+            ("1.0.text", word("Payment")),
+            ("2.block", word(body)),
+            ("2.n", int(1)),
+            ("2.0.text", word("Within thirty days.")),
+            ("3.block", word(body)),
+            ("3.n", int(1)),
+            ("3.0.text", word("By transfer.")),
+            ("4.n", int(1)),
+            ("4.0.text", word("y")),
+        ])
+    };
+    world.caret(5, 0);
+    world.run(paste::PASTE, &whole(title, body));
+    assert_eq!(world.texts()[5..], ["x", "Payment", "Within thirty days.", "By transfer.", "y"]);
+    let found = all(&world);
+    assert_eq!(found.len(), 2);
+    let said = |at: usize, key: &str| found[at].said.get(key).cloned();
+    assert_ne!(said(0, "id"), said(1, "id"));
+    for key in ["title", "text", "group", "variant", "optional", "numbered"] {
+        assert_eq!(said(0, key), said(1, key), "{key}");
+    }
+    assert_eq!(said(1, "group"), Some(word("money & more")));
+    assert_eq!(said(1, "text"), Some(word("Within thirty days.\nBy transfer.")));
+    // The blocks around it are of no clause.
+    let of = |world: &World, block: usize| {
+        let node = world.doc().node(world.block(block)).unwrap();
+        clause::clause_of(&node).map(ToString::to_string)
+    };
+    assert_eq!((of(&world, 5), of(&world, 9)), (None, None));
+    assert_eq!(of(&world, 6), of(&world, 8));
+    world.doc().check().unwrap();
+    world.settle();
+    world.editor.undo().unwrap();
+    assert_eq!((world.texts().len(), all(&world).len()), (6, 1), "one step back takes the clause");
+    // Twice at once: two clauses, each with its own blocks.
+    let twice = brought(&[
+        ("n", int(4)),
+        ("0.block", word(title)),
+        ("0.n", int(1)),
+        ("0.0.text", word("One")),
+        ("1.block", word(body)),
+        ("2.block", word(title)),
+        ("2.n", int(1)),
+        ("2.0.text", word("Two")),
+        ("3.block", word(body)),
+    ]);
+    world.caret(5, 0);
+    world.run(paste::PASTE, &twice);
+    assert_eq!(all(&world).len(), 3);
+    assert_ne!(of(&world, 5), of(&world, 7));
+    assert_eq!((of(&world, 5), of(&world, 7)), (of(&world, 6), of(&world, 8)));
+    world.settle();
+    world.editor.undo().unwrap();
+    // Blocks whose title was not brought, or that say another clause than the title before them,
+    // are plain blocks.
+    let parts = brought(&[
+        ("n", int(3)),
+        ("0.block", word(body)),
+        ("0.n", int(1)),
+        ("0.0.text", word("alone")),
+        ("1.block", word(title)),
+        ("1.n", int(1)),
+        ("1.0.text", word("Title")),
+        ("2.block", word("clause?of=s:other")),
+        ("2.n", int(1)),
+        ("2.0.text", word("of another")),
+    ]);
+    world.caret(5, 0);
+    world.run(paste::PASTE, &parts);
+    assert_eq!((of(&world, 5), of(&world, 7)), (None, None));
+    assert!(of(&world, 6).is_some());
+    assert_eq!(all(&world).len(), 2);
+    world.settle();
+    world.editor.undo().unwrap();
+    // Brought into a clause, the blocks are that clause's: there is no clause inside a clause.
+    world.caret(3, 12);
+    world.run(paste::PASTE, &whole(title, body));
+    assert_eq!(all(&world).len(), 1);
+    assert!((3..8).all(|block| of(&world, block).as_deref() == Some("pay")), "{:?}", world.texts());
+    world.doc().check().unwrap();
+    world.settle();
+    world.editor.undo().unwrap();
+    // A title that lands in a block with words of its own starts no clause.
+    world.caret(4, 5);
+    world.run(
+        paste::PASTE,
+        &brought(&[
+            ("n", int(2)),
+            ("0.block", word(title)),
+            ("0.n", int(1)),
+            ("0.0.text", word("T")),
+            ("1.block", word(body)),
+        ]),
+    );
+    assert_eq!(all(&world).len(), 1);
+    world.settle();
+    world.editor.undo().unwrap();
+    // Only what is known to be carried so is read, and only as the clause's plugin takes it.
+    let before = world.texts();
+    world.caret(5, 0);
+    let refused = |world: &mut World, block: AttrValue, name: &str| {
+        let content = brought(&[("n", int(1)), ("0.block", block), ("0.n", int(1)), ("0.0.text", word("z"))]);
+        assert_eq!(world.try_run(paste::PASTE, &content), Err(CommandError::BadArg(Arc::from(name))));
+    };
+    refused(&mut world, word("table?of=s:pay"), "0.block");
+    refused(&mut world, word("clause?of=pay"), "0.block");
+    refused(&mut world, word("clause?id=s:pay&title=b:1"), "0.block");
+    refused(&mut world, int(1), "0.block");
+    refused(&mut world, word("clause?of=s:pay&title=b:1&optional=s:yes"), "optional");
+    refused(&mut world, word("clause?of=s:pay&title=b:1&group=s:a\tb"), "group");
+    assert_eq!(world.texts(), before);
+}
+
+#[test]
 fn content_that_makes_no_sense_is_refused_and_nothing_goes_in() {
     let mut world = World::new(sheet(260, 4000));
     world.write(&["text"]);

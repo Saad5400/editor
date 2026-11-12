@@ -82,6 +82,7 @@ fn plain(text: &str) -> Passage {
         label: None,
         list: None,
         title: None,
+        carried: None,
         marks: Vec::new(),
         text: vec![Stretch { text: Arc::from(text), look: TextStyle::default(), link: None, change: None }],
     }

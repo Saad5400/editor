@@ -308,6 +308,15 @@ impl Registrar<'_> {
         self.build.said.titles.push(Arc::new(title));
     }
 
+    /// What a block is, written out for a clipboard (`carried::write`), so that whoever puts
+    /// copied content in can make it what it was.
+    pub fn carries<F>(&mut self, carries: F)
+    where
+        F: Fn(&ed_model::Node) -> Option<String> + Send + Sync + 'static,
+    {
+        self.build.said.carries.push(Arc::new(carries));
+    }
+
     /// Which of the children of one node are items of a list, and how each counts, for whoever
     /// reads the document as prose into a file that has lists of its own.
     pub fn lists<F>(&mut self, lists: F)

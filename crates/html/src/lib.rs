@@ -141,6 +141,10 @@ fn said(passage: &Passage) -> String {
     if let Some(align) = align {
         let _ = write!(said, r#" style="text-align:{align}""#);
     }
+    // What the block's plugin wrote of it goes along, so that it is put in again as itself.
+    if let Some(carried) = &passage.carried {
+        let _ = write!(said, r#" data-ed-block="{}""#, safe(carried));
+    }
     said
 }
 

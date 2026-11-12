@@ -47,9 +47,24 @@ Enforced by `a_field_brought_as_itself_is_a_field_again_with_a_name_of_its_own` 
 `products/clm/tests/pages.rs`, the copy test in `bindings/wasm/tests/session.rs`, one check in
 `web-test`, and planted bugs in `tools/mutants/clip.py`.
 
+## A clause goes as itself
+
+A clause copied whole is a clause where it is pasted. A plugin may say what a block is for a
+clipboard (`Registrar::carries`, written with `ed_api::carried::write` like a field's); the HTML
+carries it on the block's element (`data-ed-block`). The clause's plugin says of its title what
+the clause is — numbered or not, whether it may be left, its group, wording, data and explanation
+— and of its other blocks only whose they are. Pasting hands each to the paste command as
+`0.block`; once the blocks are in, the clause's plugin makes clauses of them
+(`clause::bring`): a title starts one with a name of its own, the blocks after it that were of
+the same clause are its body. Blocks whose title was not copied stay plain, a title that lands
+in a block with words of its own starts nothing, and what is pasted into a clause is that
+clause's — there is no clause inside a clause. Whether the clause was left is not carried.
+Enforced by `a_clause_brought_as_itself_is_a_clause_again_with_a_name_of_its_own` in
+`products/clm/tests/pages.rs`, `a_clause_is_copied_with_what_makes_it_a_clause_again` in
+`bindings/wasm/tests/session.rs`, one check in `web-test`, planted bugs in `tools/mutants/clip.py`.
+
 ## Not built yet
 
-- Clauses copied from this editor and put back as what they were (their words are pasted as
-  paragraphs); a pasted picture kept by the application's `upload` (it keeps the address it came with).
+- A clause whose title is hidden copied as a clause (its blocks are pasted plain); a pasted picture kept by the application's `upload` (it keeps the address it came with).
 - The widths of a pasted table's columns (cells that lie over others are brought so).
 - What Word puts on the clipboard beyond HTML (its own lists say their numbers as text).

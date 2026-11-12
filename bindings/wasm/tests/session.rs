@@ -590,6 +590,23 @@ fn cells_picked_from_corner_to_corner_are_covered_whole_and_copied_cell_by_cell(
 }
 
 #[test]
+fn a_clause_is_copied_with_what_makes_it_a_clause_again() {
+    use ed_product_clm::clause;
+    let mut session = open(7);
+    let made = [("id", Arg::Str("pay")), ("optional", Arg::Yes(true))];
+    let clause = Request::default().run(clause::INSERT_CLAUSE, &made).typed("Pay").press(DOWN, false);
+    send(&mut session, clause.typed("now"));
+    send(&mut session, Request::default().press(DOC_START, false).press(DOC_END, true));
+    assert_eq!(
+        session.picked_html(),
+        concat!(
+            r#"<h2 dir="ltr" data-ed-block="clause?of=s:pay&amp;title=b:1&amp;optional=b:1">Pay</h2>"#,
+            r#"<p dir="ltr" data-ed-block="clause?of=s:pay">now</p>"#
+        )
+    );
+}
+
+#[test]
 fn what_is_picked_is_copied_as_html_with_its_looks_titles_lists_and_tables() {
     use ed_product_clm::list;
     let mut session = open(7);

@@ -62,6 +62,8 @@ pub type NotesFn =
 
 /// Says whether a node is a title, and of what level counted from one.
 pub type TitleFn = dyn Fn(&Node) -> Option<u8> + Send + Sync;
+/// What a block is, written out for a clipboard.
+pub type CarriesFn = dyn Fn(&Node) -> Option<String> + Send + Sync;
 
 /// Says where a stretch of text with these properties leads, if it leads somewhere.
 pub type LinkFn = dyn Fn(&ed_model::Props) -> Option<Arc<str>> + Send + Sync;
@@ -98,6 +100,7 @@ pub(crate) struct Said {
     pub(crate) texts: BTreeMap<KindId, (TextStyle, BlockStyle)>,
     pub(crate) grids: BTreeMap<KindId, Arc<GridFn>>,
     pub(crate) titles: Vec<Arc<TitleFn>>,
+    pub(crate) carries: Vec<Arc<CarriesFn>>,
     pub(crate) overs: Vec<Arc<OverFn>>,
     pub(crate) notes: Vec<Arc<NotesFn>>,
     pub(crate) links: Vec<Arc<LinkFn>>,
@@ -274,7 +277,8 @@ impl Walk<'_> {
         };
         let label = self.labels.get(&node.id()).cloned();
         let title = self.registry.said().titles.iter().find_map(|title| title(node));
-        Passage { block, rtl, room, look: start, label, list: None, title, marks, text: found }
+        let carried = self.registry.said().carries.iter().find_map(|carries| carries(node)).map(Arc::new);
+        Passage { block, rtl, room, look: start, label, list: None, title, carried, marks, text: found }
     }
 
     fn children(&self, node: &Node, room: Au) -> Vec<Piece> {

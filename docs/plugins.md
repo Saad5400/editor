@@ -87,6 +87,7 @@ refused as one if the user's seat may not make any part of it.
 | anchor something to text without changing it | `range` | `plugins/comment` |
 | lay a colour behind text on everyone's pages | `lays_over` | `plugins/comment` |
 | be read into Word and PDF files | `grid`, `page_ends`, `title`, `leads` | `plugins/table`, `plugins/document`, `plugins/heading`, `plugins/marks` |
+| be copied and pasted as what it is | `carries` for a block, `Object.carried` for an object in a line, both written with `ed_api::carried::write` | `plugins/clause`, `plugins/field` |
 | keep state of its own beside the document | `state` | `tools/testkit` |
 
 The doc comment on each of these in `crates/api/src/registry.rs` says exactly what it promises.

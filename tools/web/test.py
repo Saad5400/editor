@@ -1204,6 +1204,27 @@ def main():
         page.wait_for_timeout(100)
         twins = page.evaluate("window.editor.ask('fields').filter((field) => field.name === 'Carried & kept')")
         check('a field copied and pasted is a field again, with a name of its own', 'data-ed-object="insert-field?' in one and len(twins) == 2 and twins[0]['id'] != twins[1]['id'] and all(twin.get('party') == 'buyer' and twin.get('required') is True and twin.get('type') == 'text' for twin in twins), (one, twins))
+        # A clause copied is a clause where it is pasted, with a name of its own.
+        page.keyboard.press('Control+End')
+        page.keyboard.press('Enter')
+        page.keyboard.press('Enter')
+        page.keyboard.press('ArrowUp')
+        page.evaluate("window.editor.run('insert-clause', { id: 'carry-c', optional: true, group: 'carried' })")
+        page.keyboard.type('Carried clause')
+        page.keyboard.press('ArrowDown')
+        page.keyboard.type('its body')
+        page.keyboard.press('Shift+Home')
+        page.keyboard.press('Shift+ArrowUp')
+        clause_html = page.evaluate("""() => {
+            const data = new DataTransfer();
+            document.querySelector('.ed-input').dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, cancelable: true }));
+            return data.getData('text/html');
+        }""")
+        page.keyboard.press('Control+End')
+        page.evaluate(paste, [clause_html, 'Carried clause its body'])
+        page.wait_for_timeout(100)
+        pair = page.evaluate("window.editor.ask('clauses').filter((clause) => clause.title === 'Carried clause')")
+        check('a clause copied and pasted is a clause again, with a name of its own', clause_html.count('data-ed-block="clause?') == 2 and len(pair) == 2 and pair[0]['id'] != pair[1]['id'] and all(one.get('text') == 'its body' and one.get('optional') is True and one.get('group') == 'carried' for one in pair), (clause_html, pair))
         # A page of its own: words in grey say what to write while the document is empty; the page
         # lets its user write or only read; a toolbar asks whether a command would do anything; the
         # pages are shown as wide as the window.

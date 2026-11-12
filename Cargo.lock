@@ -529,6 +529,7 @@ name = "ed-plugin-paste"
 version = "0.0.0"
 dependencies = [
  "ed-api",
+ "ed-plugin-clause",
  "ed-plugin-editing",
  "ed-plugin-field",
  "ed-plugin-heading",

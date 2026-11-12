@@ -109,6 +109,8 @@ pub struct Passage {
     pub list: Option<Listed>,
     /// It is a title, of this level counted from one: what an outline of the document is made of.
     pub title: Option<u8>,
+    /// What its plugin wrote of it for a clipboard, so that it is put in again as what it is.
+    pub carried: Option<Arc<String>>,
     /// Where notes about its text start and end.
     pub marks: Vec<NoteMark>,
     pub text: Vec<Stretch>,

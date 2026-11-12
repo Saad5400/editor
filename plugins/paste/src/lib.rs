@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use ed_api::model::{AttrValue, NodeId, PropKey, Props, TextProps};
 use ed_api::{Applied, Args, CommandError, Name, Plugin, RegisterError, Registrar, Tx, attr_key, kind_id};
+use ed_plugin_clause as clause;
 use ed_plugin_editing as editing;
 use ed_plugin_field as field;
 use ed_plugin_heading as heading;
@@ -53,31 +54,16 @@ struct Run {
 /// these are run for what a clipboard says, whatever it says.
 const BRINGERS: [&str; 1] = [field::INSERT_FIELD];
 
-/// What an object carried on a clipboard says: the command that puts it in, and what it is told —
-/// `name?key=k:value&…`, each value a word (`s:`), a whole number (`i:`) or yes (`b:`), with the
-/// signs `%`, `&` and `=` written as numbers. Nothing for what does not read so, or names a
-/// command that brings no object.
-fn carried(said: &str) -> Option<(&'static str, Args)> {
-    let (name, rest) = said.split_once('?').unwrap_or((said, ""));
-    let command = BRINGERS.iter().find(|known| **known == name).copied()?;
-    let mut args = Args::new();
-    for pair in rest.split('&').filter(|pair| !pair.is_empty()) {
-        let (key, value) = pair.split_once('=')?;
-        let (kind, value) = value.split_once(':')?;
-        let value = value.replace("%26", "&").replace("%3D", "=").replace("%25", "%");
-        let value = match kind {
-            "s" => AttrValue::Str(Arc::from(value)),
-            "i" => AttrValue::Int(value.parse().ok()?),
-            "b" => AttrValue::Bool(value == "1"),
-            _ => return None,
-        };
-        // Its name for the application is not the clipboard's to say.
-        if key == "id" {
-            return None;
-        }
-        args = args.with(key, value);
-    }
-    Some((command, args))
+/// What blocks are carried as on a clipboard, by name: only these are read, whatever it says.
+const BLOCKS: [&str; 1] = [clause::CARRIED];
+
+/// What an object or a block carried on a clipboard says, read back (`ed_api::carried`): the one
+/// of the known names it was carried under, and what it is told. Nothing for what does not read
+/// so, or goes by a name that is not known here.
+fn carried(said: &str, known: &[&'static str]) -> Option<(&'static str, Args)> {
+    let (name, told) = ed_api::carried::read(said)?;
+    let known = known.iter().find(|known| **known == name).copied()?;
+    Some((known, told))
 }
 
 struct Words {
@@ -86,6 +72,8 @@ struct Words {
     list: Option<(Arc<str>, i64)>,
     align: Option<Arc<str>>,
     dir: Option<Arc<str>>,
+    /// What the block was carried as, for the plugin whose it is to make it that again.
+    carried: Option<Args>,
     runs: Vec<Run>,
 }
 
@@ -149,7 +137,7 @@ fn run(args: &Args, under: &str) -> Result<Run, CommandError> {
     let carries = format!("{under}object");
     if let Some(said) = args.get(&carries) {
         let object = match said {
-            AttrValue::Str(said) => carried(said).ok_or_else(|| bad(&carries))?,
+            AttrValue::Str(said) => carried(said, &BRINGERS).ok_or_else(|| bad(&carries))?,
             _ => return Err(bad(&carries)),
         };
         return Ok(Run { text: Arc::from(""), looks: Vec::new(), object: Some(object) });
@@ -218,6 +206,15 @@ fn blocks(args: &Args, under: &str, depth: usize) -> Result<Vec<Block>, CommandE
             Some("h") => Some(number(args, &format!("{under}level"), (1, heading::LEVELS), None)?),
             _ => None,
         };
+        let as_block = format!("{under}block");
+        let carried = match args.get(&as_block) {
+            None | Some(AttrValue::Null) => None,
+            Some(AttrValue::Str(said)) => Some(carried(said, &BLOCKS).ok_or_else(|| bad(&as_block))?.1),
+            Some(_) => return Err(bad(&as_block)),
+        };
+        // What starts a clause is a title by the clause's word, not a title of the document's levels.
+        let starts = carried.as_ref().is_some_and(|told| told.get("title") == Some(&AttrValue::Bool(true)));
+        let level = level.filter(|_| !starts);
         let kinds = list::KINDS;
         let listed = one_of(args, &format!("{under}list"), &kinds)?;
         let list = match listed {
@@ -231,7 +228,7 @@ fn blocks(args: &Args, under: &str, depth: usize) -> Result<Vec<Block>, CommandE
         for at in 0..count {
             runs.push(run(args, &format!("{under}{at}."))?);
         }
-        found.push(Block::Words(Words { level, list, align, dir, runs }));
+        found.push(Block::Words(Words { level, list, align, dir, carried, runs }));
     }
     Ok(found)
 }
@@ -269,8 +266,13 @@ fn dress(tx: &mut Tx<'_>, node: NodeId, words: &Words) -> Result<(), CommandErro
     Ok(())
 }
 
-/// Put blocks in at the caret, one after another; the caret is left after the last.
-fn put(tx: &mut Tx<'_>, all: &[Block]) -> Result<(), CommandError> {
+/// The blocks that took the kind of what was brought, in their order, each with what it was
+/// carried as.
+type Brought = Vec<(NodeId, Option<Args>)>;
+
+/// Put blocks in at the caret, one after another; the caret is left after the last. `brought`
+/// takes the blocks that became what was brought.
+fn put(tx: &mut Tx<'_>, all: &[Block], brought: &mut Brought) -> Result<(), CommandError> {
     // Whether the caret's block is the one to write into: at the start, and after a table.
     let mut here = true;
     // After a table that nothing of the caret's block stood after, the caret is at the start of a
@@ -290,12 +292,14 @@ fn put(tx: &mut Tx<'_>, all: &[Block]) -> Result<(), CommandError> {
                     // An empty block takes the kind of what is brought; one with text keeps its own.
                     if tx.doc().text_len(node) == Some(0) {
                         dress(tx, node, words)?;
+                        brought.push((node, words.carried.clone()));
                     }
                     (node, at)
                 } else {
                     // What stood after the caret goes on into the new block, after what is brought.
                     let new = tx.split(node, at)?;
                     dress(tx, new, words)?;
+                    brought.push((new, words.carried.clone()));
                     (new, 0)
                 };
                 for run in &words.runs {
@@ -362,7 +366,7 @@ fn put(tx: &mut Tx<'_>, all: &[Block]) -> Result<(), CommandError> {
                         continue;
                     }
                     tx.place_caret(*cell, 0)?;
-                    put(tx, &inside.blocks)?;
+                    put(tx, &inside.blocks, &mut Brought::new())?;
                 }
                 // The caret goes on after the table: into what stood after it, or the block that follows.
                 let Some(next) = tail.or(after) else {
@@ -401,7 +405,7 @@ fn into_cells(tx: &mut Tx<'_>, from: NodeId, rows: &[Vec<Cell>]) -> Result<Appli
                 tx.run(editing::DELETE_BACKWARD, &Args::new())?;
             }
             tx.place_caret(first, 0)?;
-            put(tx, &cell.blocks)?;
+            put(tx, &cell.blocks, &mut Brought::new())?;
             written = true;
         }
     }
@@ -425,7 +429,10 @@ fn paste(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     if picked {
         tx.run(editing::DELETE_BACKWARD, &Args::new())?;
     }
-    put(tx, &all)?;
+    let mut brought = Brought::new();
+    put(tx, &all, &mut brought)?;
+    // Blocks carried as a clause's are a clause again.
+    clause::bring(tx, &brought)?;
     Ok(Applied::Yes)
 }
 
@@ -442,9 +449,19 @@ impl Plugin for Paste {
     }
 
     fn requires(&self) -> Vec<Name> {
-        [editing::ID, field::ID, heading::ID, image::ID, list::ID, marks::ID, paragraph::ID, table::ID]
-            .map(Name::new)
-            .to_vec()
+        [
+            clause::ID,
+            editing::ID,
+            field::ID,
+            heading::ID,
+            image::ID,
+            list::ID,
+            marks::ID,
+            paragraph::ID,
+            table::ID,
+        ]
+        .map(Name::new)
+        .to_vec()
     }
 
     fn register(&self, r: &mut Registrar<'_>) -> Result<(), RegisterError> {

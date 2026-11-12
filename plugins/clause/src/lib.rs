@@ -190,6 +190,79 @@ fn said(args: &Args) -> Result<Vec<(AttrKey, Option<AttrValue>)>, CommandError> 
     Ok(changes)
 }
 
+/// The name a block of a clause is carried under on a clipboard.
+pub const CARRIED: &str = "clause";
+
+/// What a block of a clause is, written out for a clipboard: the clause it is of, and for the
+/// title what the clause says of itself. Whether it was left is not carried: a clause put in again
+/// is another clause.
+fn carried(node: &Node) -> Option<String> {
+    let of = clause_of(node)?;
+    let mut told = vec![("of", AttrValue::Str(Arc::clone(of)))];
+    if is_title(node) {
+        told.push(("title", AttrValue::Bool(true)));
+        if flag(node, NUMBERED) == Some(false) {
+            told.push(("numbered", AttrValue::Bool(false)));
+        }
+        if flag(node, OPTIONAL) == Some(true) {
+            told.push(("optional", AttrValue::Bool(true)));
+        }
+        for (arg, attr) in
+            [("group", GROUP), ("variant", VARIANT), ("data", DATA), ("explanation", EXPLANATION)]
+        {
+            if let Some(AttrValue::Str(word)) = node.attr(key(attr)) {
+                told.push((arg, AttrValue::Str(Arc::clone(word))));
+            }
+        }
+    }
+    Some(ed_api::carried::write(CARRIED, &told))
+}
+
+/// Make clauses of blocks that were brought, in their order, each with what it was carried as
+/// (`carried`, read back) or nothing. A paragraph carried as a title starts a clause with a name
+/// of its own; the blocks after it carried as of the same clause are its body. A block that is in
+/// a clause already — brought into one — stays that clause's, and one whose title was not brought
+/// stays plain.
+///
+/// # Errors
+/// Something a title says of its clause makes no sense.
+pub fn bring(tx: &mut Tx<'_>, brought: &[(NodeId, Option<Args>)]) -> Result<(), CommandError> {
+    let (title_kind, plain_kind) = (kind_id(&Name::new(TITLE)), kind_id(&Name::new(paragraph::NODE)));
+    // The clause being made: the name it was carried under, and its own.
+    let mut open: Option<(Arc<str>, Arc<str>)> = None;
+    for (node, told) in brought {
+        let free = tx.doc().node(*node).filter(|found| clause_of(found).is_none());
+        let of = told.as_ref().and_then(|told| match told.get("of") {
+            Some(AttrValue::Str(of)) => Some(Arc::clone(of)),
+            _ => None,
+        });
+        let (Some(found), Some(of), Some(told)) = (free, of, told) else {
+            open = None;
+            continue;
+        };
+        if told.get("title") == Some(&AttrValue::Bool(true)) {
+            if found.kind() != plain_kind {
+                open = None;
+                continue;
+            }
+            let changes = said(told)?;
+            let fresh = tx.fresh(1)?;
+            let name: Arc<str> = Arc::from(format!("c{}-{}", fresh.actor().get(), fresh.counter()));
+            tx.set_kind(*node, title_kind)?;
+            tx.set_attr(*node, key(CLAUSE), Some(AttrValue::Str(Arc::clone(&name))))?;
+            for (attr, value) in changes {
+                tx.set_attr(*node, attr, value)?;
+            }
+            open = Some((of, name));
+        } else if let Some((_, name)) = open.as_ref().filter(|(carried, _)| *carried == of) {
+            tx.set_attr(*node, key(CLAUSE), Some(AttrValue::Str(Arc::clone(name))))?;
+        } else {
+            open = None;
+        }
+    }
+    Ok(())
+}
+
 fn named(args: &Args) -> Result<&str, CommandError> {
     let id = args.str("id")?;
     if id.is_empty() || !plain(id, LONGEST_ID) {
@@ -500,6 +573,7 @@ impl Plugin for Clause {
             }
         });
         r.labels(labels);
+        r.carries(carried);
         // A clause's title is a title under the document's own: the second level of an outline.
         r.title(|node| is_title(node).then_some(2));
         r.followed_by(&title, &Name::new(paragraph::NODE));
