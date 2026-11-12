@@ -1792,7 +1792,10 @@ def main():
         page.keyboard.press('Control+Home')
         page.evaluate("(number) => window.editor.revealPage(number)", before['caret']['page'])
         page.wait_for_selector(f".ed-page[data-page=\"{before['caret']['page']}\"]", state='attached')
+        # Every page is made and drawn before the place is measured: none grows under the click.
+        page.wait_for_function('window.editor.state.complete')
         page.wait_for_timeout(300)
+        page.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
         spot = page.evaluate("""(caret) => {
             const k = window.editor.scale / 64;
             const box = document.querySelector(`.ed-page[data-page="${caret.page}"]`).getBoundingClientRect();
