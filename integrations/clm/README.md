@@ -77,6 +77,7 @@ outside the application.
    $waiting = $server->waitingFields("contract-{$contract->id}");           // what must be filled before signing
    $open = $server->ask("contract-{$contract->id}", 'suggestions');         // suggestions nobody answered
    $server->fillAsParty("contract-{$contract->id}", 'buyer', 'buyer-signature', $signatureUrl);
+   $server->settleParty("contract-{$contract->id}", 'buyer');               // the buyer signed: its fields stand
    $pdf = $server->pdf("contract-{$contract->id}", pictures: [$signatureUrl => $bytes], clean: true);
    ```
 

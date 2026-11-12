@@ -7365,3 +7365,80 @@ fn places_after_blocks(world: &mut World, number: usize) -> ((Au, Au), (Au, Au))
         pieces(&pages[0], &geometry).into_iter().find(|piece| piece.node == world.block(number)).unwrap();
     ((rect.x, rect.y), (block.x, block.y))
 }
+
+#[test]
+fn a_party_s_fields_are_settled_once_it_has_signed() {
+    use ed_model::{Policy as _, Role};
+    use ed_product_clm::{Seat, Seats};
+    let mut world = World::new(sheet(400, 2000));
+    world.write(&["on      "]);
+    world.field(0, 3, "sign", "Sign", "signature");
+    world.field(0, 5, "name", "Name", "text");
+    world.field(0, 7, "other", "Other", "text");
+    world.field(0, 9, "empty", "Empty", "text");
+    let named = |id: &str| Args::new().with("id", word(id));
+    for id in ["sign", "name", "empty"] {
+        world.run(field::SET_FIELD, &named(id).with("party", word("buyer")));
+    }
+    world.run(field::SET_FIELD, &named("other").with("party", word("seller")));
+    world.fill("sign", "/files/sign.png");
+    world.fill("name", "Ali");
+    world.fill("other", "Sara");
+    let told = |world: &World, id: &str, key: &str| {
+        let fields = world.registry.ask(&Name::new(field::FIELDS), world.doc(), &Args::new()).unwrap();
+        let found = fields.iter().find(|told| told.said.get("id") == Some(&word(id))).unwrap();
+        found.said.get(key).cloned()
+    };
+    assert_eq!(told(&world, "sign", "settled"), Some(AttrValue::Bool(false)));
+    // The buyer has signed: its filled fields are settled; the seller's, and one it left empty, not.
+    world.run(field::SETTLE_FIELDS, &Args::new().with("party", word("buyer")));
+    let settled = |world: &World| -> Vec<bool> {
+        ["sign", "name", "other", "empty"]
+            .iter()
+            .map(|id| told(world, id, "settled") == Some(AttrValue::Bool(true)))
+            .collect()
+    };
+    assert_eq!(settled(&world), [true, true, false, false]);
+    assert_eq!(
+        world.try_run(field::SETTLE_FIELDS, &Args::new().with("party", word("buyer"))),
+        Ok(Ran::NotApplicable)
+    );
+    // What a settled field was filled with stands: filling it again, or emptying it, is refused.
+    let bad = |name: &str| Err(CommandError::BadArg(Arc::from(name)));
+    assert_eq!(world.try_run(field::SET_FIELD, &named("name").with("value", word("Omar"))), bad("value"));
+    assert_eq!(world.try_run(field::SET_FIELD, &named("name").with("value", word(""))), bad("value"));
+    assert_eq!(told(&world, "name", "value"), Some(word("Ali")));
+    // Things about it that are not what it was filled with may still change; the seller's field fills.
+    assert!(world.try_run(field::SET_FIELD, &named("name").with("name", word("Full name"))).is_ok());
+    assert!(world.try_run(field::SET_FIELD, &named("other").with("value", word("Sarah"))).is_ok());
+    // The buyer's own seat can no longer touch its settled fields; its empty one it still fills.
+    let doc = world.doc().clone();
+    let buyer = ActorId::new(20);
+    let seats = Seats::new(Seat::Writer(Role::Reader)).with(buyer, Seat::Party(Arc::from("buyer")));
+    let value = |id: &str, text: &str| {
+        let (node, from, to) = field::find(&doc, id).unwrap();
+        let key = ed_api::prop_key(&Name::new(field::VALUE), false);
+        Op::SetPropsOn {
+            elems: doc.ids_between(node, from, to).unwrap(),
+            changes: vec![(key, Some(word(text)))],
+        }
+    };
+    assert!(!seats.allows(buyer, &value("sign", "/files/other.png"), &doc));
+    assert!(!seats.allows(buyer, &value("name", "Omar"), &doc));
+    assert!(seats.allows(buyer, &value("empty", "now"), &doc));
+    // And it cannot unsettle one: that is not something a party says.
+    let unsettle = {
+        let (node, from, to) = field::find(&doc, "name").unwrap();
+        let key = ed_api::prop_key(&Name::new(field::SETTLED), false);
+        Op::SetPropsOn { elems: doc.ids_between(node, from, to).unwrap(), changes: vec![(key, None)] }
+    };
+    assert!(!seats.allows(buyer, &unsettle, &doc));
+    // Whoever writes the contract unsettles a field and fills it anew in one command, or says so first.
+    let again = named("name").with("settled", AttrValue::Bool(false)).with("value", word("Omar"));
+    assert!(world.try_run(field::SET_FIELD, &again).is_ok());
+    assert_eq!((told(&world, "name", "value"), settled(&world)[1]), (Some(word("Omar")), false));
+    // With no party named, every filled field is settled.
+    world.run(field::SETTLE_FIELDS, &Args::new());
+    assert_eq!(settled(&world), [true, true, true, false]);
+    assert!(world.try_run(field::SETTLE_FIELDS, &Args::new().with("party", int(1))).is_err());
+}

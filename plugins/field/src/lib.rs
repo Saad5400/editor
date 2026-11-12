@@ -50,6 +50,14 @@ const CHOSEN: [&str; 3] = ["choice", "single", "multi"];
 /// No field has more choices than this.
 const MOST_CHOICES: usize = 100;
 
+/// True on a field that is settled: its party has signed, and what it was filled with stands. The
+/// party's own seat can no longer change it, and `set-field` changes its value only when it says in
+/// the same breath that the field is settled no longer.
+pub const SETTLED: &str = "field-settled";
+/// Settle every filled field of a `party` — or, with no party, every filled field: what the
+/// application does once that party has signed.
+pub const SETTLE_FIELDS: &str = "settle-fields";
+
 /// Words shown in a filled field in place of what it was filled with: the name of a file, where the
 /// field is filled with the file's address.
 pub const SHOWN: &str = "field-shown";
@@ -231,6 +239,42 @@ pub fn fields(doc: &Document) -> Vec<Arc<str>> {
     found
 }
 
+/// Whether a field says it is settled.
+fn settled(props: &Props) -> bool {
+    matches!(props.get(key(SETTLED)), Some(AttrValue::Bool(true)))
+}
+
+/// Settle the filled fields of a party, or of everyone.
+fn settle(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let party = match args.get("party") {
+        None | Some(AttrValue::Null) => None,
+        Some(AttrValue::Str(party)) if !party.is_empty() && plain(party, LONGEST_ID) => {
+            Some(Arc::clone(party))
+        }
+        Some(_) => return Err(CommandError::BadArg(Arc::from("party"))),
+    };
+    let mut found: Vec<(NodeId, u64, u64)> = Vec::new();
+    for node in text_nodes(tx.doc()) {
+        let Some(holder) = tx.doc().node(node) else { continue };
+        let Body::Inline(runs) = holder.body() else { continue };
+        let mut end = 0_u64;
+        for run in runs.iter().filter(|run| run.is_live()) {
+            let at = end;
+            end = at.saturating_add(u64::try_from(run.text().encode_utf16().count()).unwrap_or(u64::MAX));
+            let props = run.props();
+            let theirs = party.as_ref().is_none_or(|party| text(props, PARTY) == Some(party));
+            let filled = text(props, FIELD).is_some() && text(props, VALUE).is_some();
+            if theirs && filled && !settled(props) {
+                found.push((node, at, end));
+            }
+        }
+    }
+    for (node, from, to) in &found {
+        tx.set_props(*node, *from, *to, vec![(key(SETTLED), Some(AttrValue::Bool(true)))])?;
+    }
+    Ok(if found.is_empty() { Applied::NotApplicable } else { Applied::Yes })
+}
+
 /// The names of the fields the document waits for before it is signed, in reading order: those that
 /// must be filled and are not.
 pub fn waiting(doc: &Document) -> Vec<Arc<str>> {
@@ -259,6 +303,7 @@ fn told(doc: &Document, args: &Args) -> Vec<Told> {
             }
             let mut field = Args::new()
                 .with("id", AttrValue::Str(Arc::clone(id)))
+                .with("settled", AttrValue::Bool(settled(props)))
                 .with("required", AttrValue::Bool(must))
                 .with("filled", AttrValue::Bool(filled))
                 .with("floats", AttrValue::Bool(far(props, X).zip(far(props, Y)).is_some()));
@@ -315,8 +360,10 @@ pub fn fills(op: &Op, doc: &Document, party: &str) -> bool {
     let mut theirs = 0_u64;
     for range in elems.iter() {
         for (piece, props) in doc.char_props(range) {
-            let fills =
-                text(&props, FIELD).is_some() && text(&props, PARTY).is_some_and(|who| &**who == party);
+            // A field that is settled is no longer its party's to fill.
+            let fills = text(&props, FIELD).is_some()
+                && text(&props, PARTY).is_some_and(|who| &**who == party)
+                && !settled(&props);
             if fills {
                 theirs = theirs.saturating_add(piece.end.saturating_sub(piece.start));
             }
@@ -371,6 +418,12 @@ fn said(args: &Args) -> Result<Vec<(PropKey, Option<AttrValue>)>, CommandError> 
             changes.push((key(CHOICES), Some(AttrValue::Str(Arc::from(kept)))));
         }
         Some(_) => return Err(bad("choices")),
+    }
+    match args.get("settled") {
+        None => {}
+        Some(AttrValue::Bool(true)) => changes.push((key(SETTLED), Some(AttrValue::Bool(true)))),
+        Some(AttrValue::Bool(false) | AttrValue::Null) => changes.push((key(SETTLED), None)),
+        Some(_) => return Err(bad("settled")),
     }
     match args.get("required") {
         None => {}
@@ -508,7 +561,14 @@ fn set(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let now = tx.doc().ids_between(node, from, to).and_then(|ids| {
         ids.iter().find_map(|range| tx.doc().char_props(range).into_iter().next().map(|(_, props)| props))
     });
-    if !fits(&now.unwrap_or_default(), &changes) {
+    let now = now.unwrap_or_default();
+    if !fits(&now, &changes) {
+        return Err(CommandError::BadArg(Arc::from("value")));
+    }
+    // What a settled field was filled with stands, unless the command unsettles it.
+    let unsettles = changes.iter().any(|(prop, value)| *prop == key(SETTLED) && value.is_none());
+    let refills = changes.iter().any(|(prop, _)| *prop == key(VALUE) || *prop == key(SHOWN));
+    if settled(&now) && refills && !unsettles {
         return Err(CommandError::BadArg(Arc::from("value")));
     }
     tx.set_props(node, from, to, changes)?;
@@ -540,6 +600,8 @@ impl Plugin for Field {
             r.prop(spec(name, ValueType::Str))?;
         }
         r.prop(spec(REQUIRED, ValueType::Bool))?;
+        r.prop(spec(SETTLED, ValueType::Bool))?;
+        r.command(&Name::new(SETTLE_FIELDS), settle)?;
         for name in [WIDTH, HEIGHT, X, Y] {
             r.prop(spec(name, ValueType::Int))?;
         }

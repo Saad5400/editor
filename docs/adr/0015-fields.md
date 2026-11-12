@@ -81,10 +81,16 @@ Status: accepted, 2026-11-12. Source: `editor-study/study/07-current-editor-inve
     the document. (The old editor's floating inputs drifted on reload because their place was
     measured from the page.)
 
+18. A party's filled fields are settled once it has signed (`settle-fields`, the application's to
+    run then): what a settled field was filled with stands. The party's own seat can no longer fill,
+    empty or unsettle it; `set-field` changes its value only when the same command says it is
+    settled no longer, which is for whoever writes the contract. `ask('fields')` tells which are.
+
 ## Enforced by
 
 | Decision | Enforcing artifact |
 | --- | --- |
+| 18 | `a_party_s_fields_are_settled_once_it_has_signed` in `products/clm/tests/pages.rs` |
 | 17 | `a_field_that_floats_keeps_its_place_by_its_block_through_changes` in `products/clm/tests/pages.rs` |
 | 16 | `an_empty_field_the_document_waits_for_stands_out` in `products/clm/tests/pages.rs` |
 | 15 | `a_field_of_choices_is_filled_only_with_what_may_be_chosen` in `products/clm/tests/pages.rs` |

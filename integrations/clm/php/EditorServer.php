@@ -50,6 +50,12 @@ final class EditorServer
         return $this->run($document, 'set-field', ['id' => $field, 'value' => $value], EditorPass::party($party));
     }
 
+    /** Once a party has signed: what its fields were filled with stands, and it can change none of it. */
+    public function settleParty(string $document, string $party): bool
+    {
+        return $this->run($document, 'settle-fields', ['party' => $party]);
+    }
+
     /**
      * The document as a PDF file. `$pictures` are the files the application keeps for it, by the
      * address the document names each with; `$clean` leaves the colours of fields out: the file to

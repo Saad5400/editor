@@ -11,7 +11,7 @@ This page is written by `cargo run -q -p ed-product-clm --example commands`.
 | `comment` | `add-comment`, `edit-comment`, `remove-comment`, `reply-comment` | `comments` |
 | `document` | `add-page-foot`, `add-page-head`, `remove-page-foot`, `remove-page-head`, `set-footer`, `set-header`, `set-page`, `set-page-foot`, `set-page-head` |  |
 | `editing` | `back-tab`, `delete-backward`, `delete-forward`, `insert-line-break`, `insert-text`, `split-block`, `tab` |  |
-| `field` | `insert-field`, `remove-field`, `set-field` | `fields` |
+| `field` | `insert-field`, `remove-field`, `set-field`, `settle-fields` | `fields` |
 | `heading` | `set-heading` |  |
 | `image` | `insert-image`, `set-image-size` | `images` |
 | `list` | `indent-list`, `outdent-list`, `set-list-start`, `toggle-list` |  |
