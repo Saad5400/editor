@@ -7,7 +7,8 @@
 //! answers `{"changed": true}` or `{"changed": false}`. Arguments are words, whole numbers, yes or no,
 //! or nothing. `GET /v1/docs/<document>/pdf` answers the document as a PDF file, on a server that was
 //! given what makes one; asked with `POST` and `{"pictures": {"<address>": "<base64>"}}` the pictures
-//! the application keeps — signatures, uploads — are drawn where the document names those addresses. `PUT /v1/docs/<document>` with `{"copy_of": "<another>"}` makes the document
+//! the application keeps — signatures, uploads — are drawn where the document names those addresses,
+//! and with `"clean": true` the file is without the colours that mark fields. `PUT /v1/docs/<document>` with `{"copy_of": "<another>"}` makes the document
 //! as a copy of another and answers `{"made": true}`; `DELETE /v1/docs/<document>` takes it away and
 //! answers `{"removed": true}`, or `false` if there was none; `GET` there says how it stands:
 //! `{"stored": true, "seq": 41, "people": [{"who": "…", "seat": "…"}]}` — `seq` grows with every change. `GET /v1/docs/<document>/versions` lists
@@ -27,7 +28,7 @@ use ed_api::Args;
 use ed_model::AttrValue;
 use serde_json::{Map, Value, json};
 
-use crate::{Hub, Pictures, Refusal, Saved};
+use crate::{Hub, Pictures, Refusal, Saved, Wanted};
 
 /// The longest head and the longest body a request may have, in bytes.
 const LONGEST_HEAD: usize = 16 << 10;
@@ -127,7 +128,7 @@ fn answer(hub: &Hub, asked: &Asked) -> (u16, Answer) {
     let parts: Vec<&str> = path.split('/').collect();
     if let (["", "v1", "docs", doc, "pdf"], "GET" | "POST") = (parts.as_slice(), asked.method.as_str()) {
         // Asked with POST, the application sends along the pictures it keeps for the document.
-        let Some(pictures) = pictures(&asked.method, &asked.body) else {
+        let Some(wanted) = wanted(&asked.method, &asked.body) else {
             return (
                 400,
                 Answer::Said(json!({ "error": "pictures are sent as {\"pictures\": {address: base64}}" })),
@@ -138,7 +139,7 @@ fn answer(hub: &Hub, asked: &Asked) -> (u16, Answer) {
             Some(Ok(seq)) => Some(seq),
             _ => return (400, Answer::Said(json!({ "error": "a version is asked for by its number" }))),
         };
-        return match hub.print_at(doc, &asked.pass, version, &pictures) {
+        return match hub.print_at(doc, &asked.pass, version, &wanted) {
             Ok(Some(file)) => (200, Answer::File(file)),
             Ok(None) => (404, Answer::Said(json!({ "error": "this server makes no files to print" }))),
             Err(Refusal::Door(reason)) => (401, Answer::Said(json!({ "error": reason }))),
@@ -179,16 +180,22 @@ fn answer(hub: &Hub, asked: &Asked) -> (u16, Answer) {
     (status, Answer::Said(said))
 }
 
-/// The pictures a request for a file sends along: none with GET; with POST each under the address the
-/// document names it with, its file's bytes in base64. `None` if the body is not that.
-fn pictures(method: &str, body: &[u8]) -> Option<Pictures> {
+/// How a request for a file wants it: with GET, as it comes; with POST, with the pictures sent along
+/// — each under the address the document names it with, its file's bytes in base64 — and `clean` if
+/// said. `None` if the body is not that.
+fn wanted(method: &str, body: &[u8]) -> Option<Wanted> {
     if method == "GET" {
-        return Some(Pictures::new());
+        return Some(Wanted::default());
     }
     let said = serde_json::from_slice::<Value>(body).ok()?;
+    let clean = match said.get("clean") {
+        None => false,
+        Some(Value::Bool(clean)) => *clean,
+        Some(_) => return None,
+    };
     let mut found = Pictures::new();
     let sent = match said.get("pictures") {
-        None => return Some(found),
+        None => return Some(Wanted { pictures: found, clean }),
         Some(Value::Object(sent)) => sent,
         Some(_) => return None,
     };
@@ -197,7 +204,7 @@ fn pictures(method: &str, body: &[u8]) -> Option<Pictures> {
         let written: String = file.as_str()?.trim_end_matches('=').replace('+', "-").replace('/', "_");
         found.insert(address.clone(), crate::pass::unbase64(&written)?);
     }
-    Some(found)
+    Some(Wanted { pictures: found, clean })
 }
 
 /// A word a request's body says under a name, if it says one.

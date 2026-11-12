@@ -869,7 +869,8 @@ fn the_application_is_handed_a_document_as_a_file_over_http() {
     let dir = fresh("file");
     // A printer that says what it was handed: how many blocks of text the document has, and the
     // pictures sent along.
-    let counting: Arc<ed_bind_server::Printer> = Arc::new(|doc, _, pictures| {
+    let counting: Arc<ed_bind_server::Printer> = Arc::new(|doc, _, wanted| {
+        let pictures = &wanted.pictures;
         let blocks = text_blocks(doc).len();
         let sent: Vec<String> = pictures
             .iter()
@@ -878,7 +879,8 @@ fn the_application_is_handed_a_document_as_a_file_over_http() {
         if blocks > 2 {
             Err("too many blocks to print".to_owned())
         } else {
-            Ok(format!("%PDF {blocks}{}", sent.concat()).into_bytes())
+            Ok(format!("%PDF {blocks}{}{}", if wanted.clean { " clean" } else { "" }, sent.concat())
+                .into_bytes())
         }
     });
     let hub = Arc::new(guarded(&dir).with_printer(counting));
@@ -934,6 +936,9 @@ fn the_application_is_handed_a_document_as_a_file_over_http() {
     assert!(sent.starts_with("HTTP/1.1 200 ") && sent.contains("%PDF 2 /files/b.png="), "{sent}");
     assert!(sent.ends_with(" /files/sign.png=hi"), "{sent}");
     assert!(post("{}").ends_with("%PDF 2"));
+    assert!(post(r#"{"clean":true}"#).ends_with("%PDF 2 clean"));
+    assert!(post(r#"{"clean":false,"pictures":{"a":"aGk="}}"#).ends_with("%PDF 2 a=hi"));
+    assert!(post(r#"{"clean":"yes"}"#).starts_with("HTTP/1.1 400 "));
     assert!(post(r#"{"pictures":{}}"#).ends_with("%PDF 2"));
     for bad in [
         r#"{"pictures":{"a":"not base64!"}}"#,
@@ -1143,7 +1148,7 @@ fn the_application_saves_versions_of_a_document_and_goes_back_to_one() {
     // The file of a version is of the document as it was then; of none, as it is now.
     let file = |version: Option<u64>| {
         String::from_utf8(
-            hub.print_at("deal", &reader, version, &ed_bind_server::Pictures::new()).unwrap().unwrap(),
+            hub.print_at("deal", &reader, version, &ed_bind_server::Wanted::default()).unwrap().unwrap(),
         )
         .unwrap()
     };
@@ -1152,7 +1157,7 @@ fn the_application_saves_versions_of_a_document_and_goes_back_to_one() {
         ("first draft".to_owned(), "second draft".to_owned(), "second draft".to_owned())
     );
     assert!(
-        matches!(hub.print_at("deal", &reader, Some(9_999), &ed_bind_server::Pictures::new()), Err(Refusal::Room(reason)) if reason.contains("no such version"))
+        matches!(hub.print_at("deal", &reader, Some(9_999), &ed_bind_server::Wanted::default()), Err(Refusal::Room(reason)) if reason.contains("no such version"))
     );
     // Back to the first: the one in the room sees the old words; it is writing like any other, so a
     // reader cannot, and going back to where the document is changes nothing.

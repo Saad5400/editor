@@ -84,7 +84,7 @@ Over HTTP on the application's address, the pass in `Authorization: Bearer <pass
 | `POST /v1/docs/<doc>/ask` `{"question": "fields", "args": {"waiting": true}}` | answers `{"records": […]}`; also `blocks`, `cells` |
 | `POST /v1/docs/<doc>/run` `{"command": "set-field", "args": {"id": "…", "value": "…"}}` | one transaction in the pass's seat, seen at once by everyone in the room; `{"changed": true}` |
 | `GET /v1/docs/<doc>/pdf` (`?version=<seq>`) | the document as a PDF file |
-| `POST /v1/docs/<doc>/pdf` `{"pictures": {"<address>": "<base64>"}}` | the same, with the pictures the application keeps — signatures, uploads — drawn where the document names those addresses (`ask` `images` and `fields` say which) |
+| `POST /v1/docs/<doc>/pdf` `{"pictures": {"<address>": "<base64>"}}` | the same, with the pictures the application keeps — signatures, uploads — drawn where the document names those addresses (`ask` `images` and `fields` say which); with `"clean": true` without the colours that mark fields — the file to sign and keep |
 | `PUT /v1/docs/<doc>` `{"copy_of": "<other>"}` | a document made out of another (a contract from a template) |
 | `DELETE /v1/docs/<doc>` | the document taken away, once nobody is in it |
 | `GET /v1/docs/<doc>` | how it stands: `{"stored": true, "seq": 41, "people": [{"who": "…", "seat": "…"}]}`; `seq` grows with every change |

@@ -21,6 +21,8 @@ Status: accepted, 2026-11-12. Source: ADR 0012 wrote pages as a PDF but left "a 
    with `{"pictures": {"<address>": "<base64>"}}`): signatures, what was uploaded. The plugins say
    which addresses a document names (`images` with `src`, `fields` with `value`). The server fetches
    nothing from addresses a document names.
+6. Asked for a clean file (`"clean": true`), the contracts' printer leaves out the colours that
+   mark fields — what only helps whoever fills the document in: the file that is signed and kept.
 
 ## Enforced by
 
@@ -33,6 +35,6 @@ Status: accepted, 2026-11-12. Source: ADR 0012 wrote pages as a PDF but left "a 
 
 ## Not built yet
 
-A file without the colours behind fields, a file of a saved version, a file made once and kept
+A file made once and kept
 until the document changes, the application's own fonts handed over at run time, links, an outline
 and tags in the file (ADR 0012).

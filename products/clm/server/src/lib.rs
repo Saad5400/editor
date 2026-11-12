@@ -3,6 +3,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use ed_api::display::Item;
 use ed_api::inline::Fonts;
 use ed_base::Au;
 use ed_bind_server::Printer;
@@ -79,19 +80,27 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
         fonts.fall_back_to(family);
     }
     let fonts = Arc::new(fonts);
-    Ok(Arc::new(move |doc, registry, sent| {
+    Ok(Arc::new(move |doc, registry, wanted| {
         let mut pages = Paginator::new(Arc::clone(registry.layouts()), Policy::default(), a4());
         pages.set_resources(Resources::new().with(Arc::clone(&fonts)));
         pages.update(doc);
         if !pages.run(usize::MAX) || pages.gave_up() {
             return Err("the document could not be laid out on pages".to_owned());
         }
-        let lists: Vec<_> = (0..pages.pages().len()).filter_map(|page| pages.show(page)).collect();
+        let mut lists: Vec<_> = (0..pages.pages().len()).filter_map(|page| pages.show(page)).collect();
+        if wanted.clean {
+            // The file that is signed and kept: without the colours that mark the fields to fill.
+            let marks = [ed_product_clm::field::EMPTY, ed_product_clm::field::FILLED];
+            for list in &mut lists {
+                list.items.retain(|item| !matches!(item, Item::Fill { color, .. } if marks.contains(color)));
+            }
+        }
         let font = |digest: u128| {
             by_digest.iter().find(|(found, _)| *found == digest).map(|(_, bytes)| bytes.clone())
         };
         // A picture the application sent along, or one written into the document itself.
-        let picture = |src: &str| sent.get(src).cloned().or_else(|| ed_clm_import::picture_bytes(src));
+        let picture =
+            |src: &str| wanted.pictures.get(src).cloned().or_else(|| ed_clm_import::picture_bytes(src));
         let sheet = pages.geometry();
         let sources = ed_pdf::Sources { font: &font, image: &picture };
         ed_pdf::export(&lists, sheet.width, sheet.height, &sources).map_err(|error| format!("{error:?}"))

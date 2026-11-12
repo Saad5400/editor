@@ -56,7 +56,7 @@ fn a_font_file_s_name_says_its_family_and_its_weight() {
 fn a_contract_is_made_into_a_pdf_file_in_the_fonts_of_a_directory() {
     let print = printer(&fonts()).unwrap();
     let registry = Registry::build(&plugins()).unwrap();
-    let none = ed_bind_server::Pictures::new();
+    let none = ed_bind_server::Wanted::default();
     // A short contract.
     let short = print(&written(&["A contract.", "عقد قصير."]), &registry, &none).unwrap();
     assert!(short.starts_with(b"%PDF-"), "{:?}", &short[..8]);
@@ -78,11 +78,23 @@ fn a_contract_is_made_into_a_pdf_file_in_the_fonts_of_a_directory() {
     let without = print(&with_picture, &registry, &none).unwrap();
     let logo =
         std::fs::read(format!("{}/../../../fixtures/images/red.png", env!("CARGO_MANIFEST_DIR"))).unwrap();
-    let sent = ed_bind_server::Pictures::from([("/files/logo.png".to_owned(), logo.clone())]);
+    let with_file = |address: &str, file: &[u8]| ed_bind_server::Wanted {
+        pictures: ed_bind_server::Pictures::from([(address.to_owned(), file.to_vec())]),
+        clean: false,
+    };
+    let sent = with_file("/files/logo.png", &logo);
     let with = print(&with_picture, &registry, &sent).unwrap();
     assert!(with.len() > without.len() + 50, "{} {}", with.len(), without.len());
-    let other = ed_bind_server::Pictures::from([("/files/another.png".to_owned(), logo)]);
+    let other = with_file("/files/another.png", &logo);
     assert_eq!(print(&with_picture, &registry, &other).unwrap(), without, "a picture for another address");
+    // A clean file is without the colours that mark fields: of a document with a field, another
+    // file; of one without, the same.
+    let fielded = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Name: "},{"type":"variable","attrs":{"id":"who","type":"text","name":"Name","value":"Ali"}}]}]}"#;
+    let with_field = ed_clm_import::import(fielded).unwrap().0;
+    let clean = ed_bind_server::Wanted { clean: true, ..ed_bind_server::Wanted::default() };
+    assert_ne!(print(&with_field, &registry, &clean).unwrap(), print(&with_field, &registry, &none).unwrap());
+    let plain = written(&["No fields here."]);
+    assert_eq!(print(&plain, &registry, &clean).unwrap(), print(&plain, &registry, &none).unwrap());
 }
 
 #[test]
