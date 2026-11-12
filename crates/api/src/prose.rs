@@ -22,6 +22,19 @@ pub type GridFn =
 /// each from one place to another, in a colour. No part of the document.
 pub type OverFn = dyn Fn(&Document) -> Vec<Laid> + Send + Sync;
 
+/// Says what is picked between two blocks of text where that is not everything from the one to the
+/// other in reading order: handed the blocks the two ends of what is picked stand in, the first in
+/// reading order first, it answers with what is picked instead, or nothing.
+pub type PicksFn = dyn Fn(&Document, ed_model::NodeId, ed_model::NodeId) -> Option<Picked> + Send + Sync;
+
+/// What is picked where a plugin says: the blocks of text picked whole, in reading order, and the
+/// nodes whose boxes show it on the pages — the cells of a table from one corner to another.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Picked {
+    pub texts: Vec<ed_model::NodeId>,
+    pub boxes: Vec<ed_model::NodeId>,
+}
+
 /// A question the registry answers itself, from what the plugins call titles: an outline of the
 /// document — every title that has words, in reading order, with its `level` counted from one, its
 /// `text`, and its `number` where it has one. Each record is about the title's start, so whoever
@@ -83,6 +96,7 @@ pub(crate) struct Said {
     pub(crate) notes: Vec<Arc<NotesFn>>,
     pub(crate) links: Vec<Arc<LinkFn>>,
     pub(crate) ends: Vec<Arc<EndsFn>>,
+    pub(crate) picks: Vec<Arc<PicksFn>>,
 }
 
 /// Whether text starts at the right, read from its first character that has a direction.
@@ -328,6 +342,12 @@ impl Registry {
             found.push(crate::Told { said, at: Some((id, 0)), of: None });
         }
         found
+    }
+
+    /// What is picked between two blocks of text, the first in reading order first, where a plugin
+    /// says it is not everything between them.
+    pub fn picked(&self, doc: &Document, first: ed_model::NodeId, last: ed_model::NodeId) -> Option<Picked> {
+        self.said().picks.iter().find_map(|picks| picks(doc, first, last))
     }
 
     /// What the plugins want laid behind the document's text: each stretch and its colour.

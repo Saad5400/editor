@@ -390,6 +390,13 @@ impl View {
         };
         let doc = self.editor.view();
         let (first, last) = if self.order(head, kept).is_le() { (head, kept) } else { (kept, head) };
+        // Where a plugin says what is picked between the two — cells of a table — its text, a
+        // block a line.
+        if let Some(picked) = self.editor.registry().picked(doc, first.node, last.node) {
+            let texts: Vec<String> =
+                picked.texts.into_iter().map(|node| doc.text(node).unwrap_or_default()).collect();
+            return texts.join("\n");
+        }
         let mut out = String::new();
         let mut inside = false;
         for node in text_nodes_around(doc, first.node) {
@@ -561,6 +568,18 @@ impl View {
         };
         let doc = self.editor.view();
         let (first, last) = if self.order(head, kept).is_le() { (head, kept) } else { (kept, head) };
+        // Where a plugin says what is picked between the two, the boxes it names are covered whole.
+        if let Some(picked) = self.editor.registry().picked(doc, first.node, last.node) {
+            for node in picked.boxes {
+                if let Some(rect) = ed_layout::frame(shown, &geometry, node) {
+                    overlay.behind.push(Item::Fill { rect, color: behind });
+                }
+            }
+            if let Some(at) = ed_layout::caret(shown, &geometry, head) {
+                overlay.front.push(Item::Fill { rect: Rect { width: CARET, ..at }, color: caret });
+            }
+            return;
+        }
         // With nothing picked the two ends are one place, and nothing is covered.
         let start = |node: NodeId| doc.position(&Anchor::Start(node));
         let (low, high) = (start(first.node), start(last.node));

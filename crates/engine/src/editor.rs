@@ -128,7 +128,8 @@ impl Editor {
             self.selection,
             self.suggesting(),
         )
-        .carrying(&self.carried);
+        .carrying(&self.carried)
+        .within(&self.registry);
         if run(&mut tx, args)? == Applied::NotApplicable {
             return Ok(None);
         }

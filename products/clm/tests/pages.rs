@@ -3362,6 +3362,7 @@ fn with_the_caret_in_a_link_the_whole_link_is_changed_or_taken_away() {
     for at in [3, 16, 6, 14] {
         world.caret(0, at);
         world.run(marks::SET_LINK, &to("https://example.com/e"));
+        assert_eq!(links(&mut world), [(first[0].0, first[0].1, "https://example.com/d".to_owned())], "{at}");
         world.caret(0, at);
         world.run(marks::SET_LINK, &Args::new());
     }
@@ -3830,9 +3831,11 @@ fn what_is_picked_goes_wherever_it_reaches_and_whole_blocks_between_go_with_it()
     // Everything picked: one empty block is left.
     let mut world = start();
     assert_eq!(erase(&mut world, (0, 0), (5, 2)), (String::new(), (0, 0)));
-    // Inside one table: the cells are emptied as far as was picked, and stay.
+    // Inside one table what is picked is cells, from the one's to the other's as corners: each is
+    // emptied whole and stays, and a cell between them in reading order that is not among them
+    // keeps its text.
     let mut world = start();
-    assert_eq!(erase(&mut world, (2, 1), (4, 1)), ("before|c1|c||4|c5".to_owned(), (2, 1)));
+    assert_eq!(erase(&mut world, (2, 1), (4, 1)), ("before|c1||c3||c5".to_owned(), (2, 0)));
     // Into a table from before it, and out of one to after it: nothing is joined, no cell goes.
     let mut world = start();
     assert_eq!(erase(&mut world, (0, 2), (2, 1)), ("be||2|c3|c4|c5".to_owned(), (0, 2)));
@@ -3846,7 +3849,7 @@ fn what_is_picked_goes_wherever_it_reaches_and_whole_blocks_between_go_with_it()
     let mut world = start();
     world.across((1, 1), (3, 1));
     world.type_text("X");
-    assert_eq!(world.texts(), ["before", "cX", "", "3", "c4", "c5"]);
+    assert_eq!(world.texts(), ["before", "X", "c2", "", "c4", "c5"], "the two cells of the first column");
     world.settle();
     // A cell with three blocks: picked from the first to the third, the second goes and the two are
     // one, inside the cell. Picked from before the table into the cell's second block, nothing is
@@ -7406,6 +7409,81 @@ fn another_wording_takes_the_place_of_a_clause_s_and_the_clauses_are_told() {
     };
     assert_eq!((one("pay"), one("other")), (1, 0));
     world.doc().check().unwrap();
+    world.settle();
+}
+
+#[test]
+fn what_is_picked_across_cells_is_the_cells_from_corner_to_corner() {
+    let start = || {
+        let mut world = World::new(sheet(260, 2000));
+        world.write(&["before", "after"]);
+        world.table(0, 3, 3);
+        world.name_cells();
+        world
+    };
+    let mut world = start();
+    assert_eq!(world.texts(), ["before", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "after"]);
+    let filled = |world: &mut World| -> Vec<usize> {
+        world.run(table::SET_CELL_FILL, &Args::new().with("value", int(0x00FF_00FF)));
+        let has = |block: &usize| {
+            let cell = world.doc().parent_of(world.block(*block)).unwrap();
+            world.doc().node(cell).unwrap().attr(attr_key(&Name::new(table::FILL))).is_some()
+        };
+        (1..=9).filter(has).collect()
+    };
+    // The caret's column, from its first cell's start to its last cell's end: a command about cells
+    // is about those three, and not the cells between them in reading order.
+    world.caret(5, 1);
+    world.run(table::PICK_COLUMN, &Args::new());
+    let ends = |world: &World| {
+        let selection = world.editor.selection().unwrap();
+        let doc = world.doc();
+        let (from, to) =
+            (doc.anchor_offset(&selection.anchor).unwrap(), doc.anchor_offset(&selection.head).unwrap());
+        ((from.container, from.offset), (to.container, to.offset))
+    };
+    assert_eq!(ends(&world), ((world.block(2), 0), (world.block(8), 2)));
+    assert_eq!(filled(&mut world), [2, 5, 8]);
+    // From one cell to another, whichever was picked first: the cells between them as corners.
+    for (from, to) in [((1, 1), (5, 0)), ((5, 2), (1, 0)), ((2, 0), (4, 1)), ((4, 0), (2, 2))] {
+        let mut world = start();
+        world.across(from, to);
+        assert_eq!(filled(&mut world), [1, 2, 4, 5], "{from:?} {to:?}");
+    }
+    // The erase key empties them, each whole, and they stay; the others keep their text.
+    let mut world = start();
+    world.across((3, 1), (9, 1));
+    world.run(editing::DELETE_BACKWARD, &Args::new());
+    assert_eq!(world.texts(), ["before", "c1", "c2", "", "c4", "c5", "", "c7", "c8", "", "after"]);
+    world.doc().check().unwrap();
+    // A cell that lies over others is picked whole with whatever touches it.
+    let mut world = start();
+    world.across((1, 0), (2, 1));
+    world.run(table::MERGE_CELLS, &Args::new());
+    let after = world.texts();
+    let at = |text: &str| after.iter().position(|found| found == text).unwrap();
+    world.across((at("c4"), 0), (at("c5"), 1));
+    world.run(editing::DELETE_BACKWARD, &Args::new());
+    assert_eq!(world.texts().iter().filter(|text| text.is_empty()).count(), 2, "{:?}", world.texts());
+    let mut world = start();
+    world.across((1, 0), (2, 1));
+    world.run(table::MERGE_CELLS, &Args::new());
+    world.caret(at("c8"), 1);
+    world.run(table::PICK_COLUMN, &Args::new());
+    world.run(editing::DELETE_BACKWARD, &Args::new());
+    let left: Vec<String> = world.texts().into_iter().filter(|text| text.starts_with('c')).collect();
+    assert_eq!(left, ["c3", "c6", "c9"], "a column under a cell that lies over two is picked with both");
+    // Inside one cell, and from outside a table into it, what is picked is text from one end to the other.
+    let mut world = start();
+    world.across((5, 0), (5, 1));
+    world.run(editing::DELETE_BACKWARD, &Args::new());
+    assert_eq!(world.texts()[5], "5");
+    world.across((0, 3), (2, 1));
+    world.run(editing::DELETE_BACKWARD, &Args::new());
+    assert_eq!(world.texts()[..3], ["bef", "", "2"]);
+    // Outside a table there is no column to pick.
+    world.caret(0, 0);
+    assert_eq!(world.try_run(table::PICK_COLUMN, &Args::new()), Ok(Ran::NotApplicable));
     world.settle();
 }
 

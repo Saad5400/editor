@@ -548,6 +548,48 @@ fn the_two_ends_of_what_is_picked_are_told_and_taken_hold_of() {
 }
 
 #[test]
+fn cells_picked_from_corner_to_corner_are_covered_whole_and_copied_cell_by_cell() {
+    let mut session = open(7);
+    let table = Request::default()
+        .typed("before")
+        .run(table::INSERT_TABLE, &[("rows", Arg::Int(2)), ("cols", Arg::Int(2))]);
+    let next = |request: Request| request.run(editing::TAB, &[]);
+    let cells = next(next(next(table.typed("a")).typed("b")).typed("c")).typed("d");
+    send(&mut session, cells.layout(4));
+    let covered = |session: &Session| -> Vec<[i32; 4]> {
+        marks(session)
+            .0
+            .into_iter()
+            .filter(|(color, _)| color.0 == 0x3390_FF55)
+            .map(|(_, rect)| rect)
+            .collect()
+    };
+    // The caret's column: the second cell of each row, and not the first cell of the second row
+    // though it lies between them in reading order.
+    send(&mut session, Request::default().run(table::PICK_COLUMN, &[]));
+    assert_eq!(session.picked_text(), "b\nd");
+    let column = covered(&session);
+    assert_eq!(column.len(), 2, "{column:?}");
+    assert_eq!((column[0][0], column[0][2]), (column[1][0], column[1][2]), "one under the other, as wide");
+    assert!(column[1][1] >= column[0][1] + column[0][3], "{column:?}");
+    // Each cell is covered whole, far wider than its one letter.
+    assert!(column[0][2] > Au::points(100).0, "{column:?}");
+    // The caret's row: side by side.
+    send(&mut session, Request::default().run(table::PICK_ROW, &[]));
+    assert_eq!(session.picked_text(), "c\nd");
+    let row = covered(&session);
+    assert_eq!(row.len(), 2);
+    assert_eq!((row[0][1], row[0][3]), (row[1][1], row[1][3]), "side by side, as tall");
+    assert_ne!(row[0][0], row[1][0]);
+    // The whole table is its four cells; from outside it into it, text is covered line by line.
+    send(&mut session, Request::default().run(table::PICK_TABLE, &[]));
+    assert_eq!((session.picked_text(), covered(&session).len()), ("a\nb\nc\nd".to_owned(), 4));
+    send(&mut session, Request::default().press(DOC_START, false).press(DOWN, true));
+    let mixed = covered(&session);
+    assert!(mixed.iter().all(|rect| rect[2] < Au::points(100).0), "{mixed:?}");
+}
+
+#[test]
 fn picked_text_is_what_lies_between_the_two_ends_block_by_block() {
     let mut session = open(7);
     let split = |request: Request| request.run(editing::SPLIT_BLOCK, &[]);

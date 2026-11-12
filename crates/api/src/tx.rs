@@ -260,6 +260,7 @@ pub struct Tx<'a> {
     carried: Vec<PropChange>,
     carry: Option<Vec<PropChange>>,
     step: Option<(&'static str, bool)>,
+    registry: Option<&'a crate::Registry>,
 }
 
 /// What a finished transaction leaves for the engine.
@@ -396,7 +397,15 @@ impl<'a> Tx<'a> {
             carried: Vec::new(),
             carry: None,
             step: None,
+            registry: None,
         }
+    }
+
+    /// With the plugins' say in what is picked between two blocks.
+    #[must_use]
+    pub fn within(mut self, registry: &'a crate::Registry) -> Self {
+        self.registry = Some(registry);
+        self
     }
 
     /// For the server: a transaction that starts after `ops` took `before` to `after`, so that normalisers
@@ -546,6 +555,13 @@ impl<'a> Tx<'a> {
         }
         let forwards = self.doc.position(&selection.anchor) <= self.doc.position(&selection.head);
         let (first, last) = if forwards { (anchor, head) } else { (head, anchor) };
+        // Where a plugin says what is picked between the two — cells of a table — that is it, whole.
+        let said =
+            self.registry.and_then(|registry| registry.picked(&self.doc, first.container, last.container));
+        if let Some(picked) = said {
+            let whole = |node: NodeId| (node, 0, self.doc.text_len(node).unwrap_or(0));
+            return picked.texts.into_iter().map(whole).collect();
+        }
         let mut spans = Vec::new();
         for node in text_nodes_around(&self.doc, first.container)
             .into_iter()

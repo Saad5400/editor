@@ -308,6 +308,19 @@ impl Registrar<'_> {
         self.build.said.titles.push(Arc::new(title));
     }
 
+    /// What is picked between two blocks of text, where it is not everything from one to the other:
+    /// the cells of a table from one corner to another. Commands, the erase key, what is copied and
+    /// what the pages show as picked all follow it.
+    pub fn picks<F>(&mut self, picks: F)
+    where
+        F: Fn(&ed_model::Document, ed_model::NodeId, ed_model::NodeId) -> Option<crate::Picked>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.build.said.picks.push(Arc::new(picks));
+    }
+
     /// Stretches of text a plugin wants a colour laid behind on everyone's pages — what a comment is
     /// about, what a suggestion wrote and would take out — read from the document whenever it changes. No part of the document.
     pub fn lays_over<F>(&mut self, over: F)

@@ -47,6 +47,8 @@ pub const SET_TABLE_LINES: &str = "set-table-lines";
 /// Pick the whole row the caret is in, from the start of its first cell to the end of its last: what
 /// a command about cells, or the erase key, then acts on.
 pub const PICK_ROW: &str = "pick-row";
+/// Pick the whole column the caret is in, from its first cell to its last.
+pub const PICK_COLUMN: &str = "pick-column";
 /// Pick every cell of the caret's table.
 pub const PICK_TABLE: &str = "pick-table";
 /// On a table: how many rows at its head are shown again at the top of every page it goes on to.
@@ -573,6 +575,67 @@ fn pour(tx: &mut Tx<'_>, from: &Node, into: &Node) -> Result<(), CommandError> {
     Ok(())
 }
 
+/// The rows and columns from one place of a table to another, widened until no cell lies half
+/// inside: top, bottom, left, right, as places among the shown lines.
+fn corners(from: &Place, to: &Place) -> (usize, usize, usize, usize) {
+    let shape = from.shape();
+    let (mut top, mut bottom) = (from.row.min(to.row), from.row.max(to.row));
+    let (mut left, mut right) = (from.col.min(to.col), from.col.max(to.col));
+    loop {
+        let before = (top, bottom, left, right);
+        for slot in shape.iter().flatten() {
+            let (last_row, last_col) = (
+                slot.row.saturating_add(slot.rows).saturating_sub(1),
+                slot.col.saturating_add(slot.cols).saturating_sub(1),
+            );
+            if slot.row <= bottom && last_row >= top && slot.col <= right && last_col >= left {
+                (top, bottom) = (top.min(slot.row), bottom.max(last_row));
+                (left, right) = (left.min(slot.col), right.max(last_col));
+            }
+        }
+        if before == (top, bottom, left, right) {
+            return before;
+        }
+    }
+}
+
+/// The blocks of text under a cell, in reading order.
+fn texts_under(doc: &Document, cell: NodeId) -> Vec<NodeId> {
+    let under = |node: &NodeId| {
+        let mut above = Some(*node);
+        while let Some(id) = above {
+            if id == cell {
+                return true;
+            }
+            above = doc.parent_of(id);
+        }
+        false
+    };
+    ed_api::text_nodes(doc).into_iter().filter(under).collect()
+}
+
+/// What is picked between two blocks that stand in different cells of one table: the cells from
+/// the one's to the other's as corners, each whole, whatever lies between them in reading order.
+fn picks(doc: &Document, first: NodeId, last: NodeId) -> Option<ed_api::Picked> {
+    let (from, to) = (place(doc, first)?, place(doc, last)?);
+    if from.table.id() != to.table.id() || (from.row, from.col) == (to.row, to.col) {
+        return None;
+    }
+    let (top, bottom, left, right) = corners(&from, &to);
+    let mut picked = ed_api::Picked::default();
+    for row in top..=bottom {
+        for col in left..=right {
+            let starts = from.slot(row, col);
+            let Some(cell) = from.cell(row, col).filter(|_| (starts.row, starts.col) == (row, col)) else {
+                continue;
+            };
+            picked.texts.extend(texts_under(doc, cell.id()));
+            picked.boxes.push(cell.id());
+        }
+    }
+    Some(picked)
+}
+
 fn merge(tx: &mut Tx<'_>) -> Result<Applied, CommandError> {
     let spans = tx.spans();
     let (Some(first), Some(last)) = (spans.first(), spans.last()) else {
@@ -584,27 +647,7 @@ fn merge(tx: &mut Tx<'_>) -> Result<Applied, CommandError> {
     if from.table.id() != to.table.id() {
         return Ok(Applied::NotApplicable);
     }
-    let shape = from.shape();
-    let slots = || shape.iter().flatten();
-    // The rows and columns from one end to the other, widened until no cell lies half inside.
-    let (mut top, mut bottom) = (from.row.min(to.row), from.row.max(to.row));
-    let (mut left, mut right) = (from.col.min(to.col), from.col.max(to.col));
-    loop {
-        let before = (top, bottom, left, right);
-        for slot in slots() {
-            let (last_row, last_col) = (
-                slot.row.saturating_add(slot.rows).saturating_sub(1),
-                slot.col.saturating_add(slot.cols).saturating_sub(1),
-            );
-            if slot.row <= bottom && last_row >= top && slot.col <= right && last_col >= left {
-                (top, bottom) = (top.min(slot.row), bottom.max(last_row));
-                (left, right) = (left.min(slot.col), right.max(last_col));
-            }
-        }
-        if before == (top, bottom, left, right) {
-            break;
-        }
-    }
+    let (top, bottom, left, right) = corners(&from, &to);
     let whole = from.slot(top, left);
     let one = whole.row.saturating_add(whole.rows) > bottom && whole.col.saturating_add(whole.cols) > right;
     let (Some(into), false) = (from.cell(top, left), one) else {
@@ -720,12 +763,21 @@ fn set_header(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
 }
 
 /// Pick from the start of one cell to the end of another: the caret's row, or the whole table.
-fn pick(tx: &mut Tx<'_>, whole: bool) -> Applied {
+/// What a command picks of the caret's table.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pick {
+    Row,
+    Column,
+    Table,
+}
+
+fn pick(tx: &mut Tx<'_>, what: Pick) -> Applied {
     let Some(at) = here(tx) else {
         return Applied::NotApplicable;
     };
-    let last_col = at.cols.len().saturating_sub(1);
-    let (first_row, last_row) = if whole { (0, at.rows.len().saturating_sub(1)) } else { (at.row, at.row) };
+    let (rows, cols) = (at.rows.len().saturating_sub(1), at.cols.len().saturating_sub(1));
+    let (first_row, last_row) = if what == Pick::Row { (at.row, at.row) } else { (0, rows) };
+    let (first_col, last_col) = if what == Pick::Column { (at.col, at.col) } else { (0, cols) };
     // The last block of text under a cell, in reading order.
     let last_text = |cell: &Arc<Node>| -> Option<NodeId> {
         let inside = ed_api::text_nodes(tx.doc());
@@ -741,7 +793,7 @@ fn pick(tx: &mut Tx<'_>, whole: bool) -> Applied {
         };
         inside.into_iter().rfind(under)
     };
-    let from = at.text(first_row, at.slot(first_row, 0).col);
+    let from = at.text(first_row, at.slot(first_row, first_col).col);
     let to =
         at.cell(last_row, last_col).and_then(|cell| last_text(&cell)).or_else(|| at.text(last_row, last_col));
     let (Some(from), Some(to)) = (from, to) else {
@@ -988,8 +1040,10 @@ impl Plugin for Table {
             on: Scope::Only(vec![table.clone()]),
         })?;
         r.command(&Name::new(SET_TABLE_HEADER), set_header)?;
-        r.command(&Name::new(PICK_ROW), |tx, _| Ok(pick(tx, false)))?;
-        r.command(&Name::new(PICK_TABLE), |tx, _| Ok(pick(tx, true)))?;
+        r.command(&Name::new(PICK_ROW), |tx, _| Ok(pick(tx, Pick::Row)))?;
+        r.command(&Name::new(PICK_COLUMN), |tx, _| Ok(pick(tx, Pick::Column)))?;
+        r.command(&Name::new(PICK_TABLE), |tx, _| Ok(pick(tx, Pick::Table)))?;
+        r.picks(picks);
         r.command(&Name::new(SET_CELL_FILL), set_fill)?;
         r.command(&Name::new(SET_CELL_ALIGN), set_align)?;
         r.command(&Name::new(SET_ROW_HEIGHT), set_height)?;
