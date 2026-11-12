@@ -146,8 +146,27 @@ fn said(passage: &Passage) -> String {
         Align::End => Some("end"),
         Align::Justify => Some("justify"),
     };
+    // Where its lines stand, the colour behind it, the lines along its edges.
+    let mut styles = String::new();
     if let Some(align) = align {
-        let _ = write!(said, r#" style="text-align:{align}""#);
+        let _ = write!(styles, "text-align:{align};");
+    }
+    if let Some(fill) = passage.block.fill {
+        let _ = write!(styles, "background-color:{};", hex(fill));
+    }
+    if let Some((color, which)) = passage.block.edges {
+        use ed_inline::{EDGE_BOTTOM, EDGE_END, EDGE_START, EDGE_TOP};
+        // Left and right as they are seen: whoever reads this may know no other way to say a side.
+        let (start, end) = if passage.rtl { ("right", "left") } else { ("left", "right") };
+        let sides = [(EDGE_TOP, "top"), (EDGE_BOTTOM, "bottom"), (EDGE_START, start), (EDGE_END, end)];
+        for (edge, side) in sides {
+            if which & edge != 0 {
+                let _ = write!(styles, "border-{side}:1px solid {};", hex(color));
+            }
+        }
+    }
+    if !styles.is_empty() {
+        let _ = write!(said, r#" style="{}""#, styles.trim_end_matches(';'));
     }
     // What the block's plugin wrote of it goes along, so that it is put in again as itself.
     if let Some(carried) = &passage.carried {

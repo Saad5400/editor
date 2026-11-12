@@ -8659,6 +8659,74 @@ fn text_is_set_small_above_or_below_its_line() {
     world.doc().check().unwrap();
 }
 
+#[test]
+fn a_block_has_a_colour_behind_it_and_lines_along_its_edges() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["plain", "boxed", "after"]);
+    let geometry = world.pages.geometry();
+    let (grey, red) = (0xEEEE_EEFF_i64, 0xCC00_00FF_i64);
+    world.caret(1, 0);
+    world.run(paragraph::SET_BLOCK_FILL, &Args::new().with("value", int(grey)));
+    world.run(paragraph::SET_BLOCK_EDGES, &Args::new().with("value", word("tbs")).with("color", int(red)));
+    // The fills of a colour drawn on the first page.
+    let drawn = |world: &mut World, color: i64| -> Vec<ed_display::Rect> {
+        let pages = world.settle();
+        let fill = |item: &Item| match item {
+            Item::Fill { rect, color: found } if i64::from(found.0) == color => Some(*rect),
+            _ => None,
+        };
+        paint(&pages[0], &geometry).items.iter().filter_map(fill).collect()
+    };
+    let pages = world.settle();
+    let found = pieces(&pages[0], &geometry);
+    let (top, tall, left) = (found[1].y, found[1].text.para.height, found[0].x);
+    // The colour is behind the whole block, across the text area.
+    assert_eq!(drawn(&mut world, grey), [ed_display::Rect { x: left, y: top, width: pt(240), height: tall }]);
+    // A line above it, one below it, one at the side its lines start at: none where they end.
+    let thin = ed_api::inline::RULE;
+    let lines = drawn(&mut world, red);
+    assert_eq!(
+        lines,
+        [
+            ed_display::Rect { x: left, y: top, width: pt(240), height: thin },
+            ed_display::Rect { x: left, y: top.plus(tall).minus(thin), width: pt(240), height: thin },
+            ed_display::Rect { x: left, y: top, width: thin, height: tall },
+        ]
+    );
+    // Where lines start at the right, that side's line is at the right.
+    world.run(paragraph::SET_DIRECTION, &Args::new().with("value", word("rtl")));
+    let lines = drawn(&mut world, red);
+    assert_eq!(lines[2].x, left.plus(pt(240)).minus(thin));
+    world.run(paragraph::SET_DIRECTION, &Args::new());
+    // Read as prose the block says both, for the files.
+    let prose = world.registry.prose(world.doc(), geometry).body;
+    let Some(ed_api::inline::Piece::Text(passage)) = prose.get(1) else { panic!("a block of text") };
+    assert_eq!(passage.block.fill.map(|fill| i64::from(fill.0)), Some(grey));
+    assert_eq!(passage.block.edges.map(|(color, which)| (i64::from(color.0), which)), Some((red, 1 | 2 | 4)));
+    // No colour said, the lines are black; nothing said takes each away, and the colour with the lines.
+    world.run(paragraph::SET_BLOCK_EDGES, &Args::new().with("value", word("e")));
+    assert_eq!((drawn(&mut world, red).len(), world.attr(1, paragraph::EDGE_COLOR)), (0, None));
+    world.run(paragraph::SET_BLOCK_EDGES, &Args::new().with("color", int(red)));
+    assert_eq!((world.attr(1, paragraph::BLOCK_EDGES), world.attr(1, paragraph::EDGE_COLOR)), (None, None));
+    world.run(paragraph::SET_BLOCK_FILL, &Args::new());
+    assert_eq!(drawn(&mut world, grey), []);
+    // What names no edges, or one twice, and what is no colour, is refused.
+    let bad = |world: &mut World, name: &str, args: Args, arg: &str| {
+        assert_eq!(world.try_run(name, &args), Err(CommandError::BadArg(Arc::from(arg))));
+    };
+    for said in ["", "x", "tt", "tbsex"] {
+        bad(&mut world, paragraph::SET_BLOCK_EDGES, Args::new().with("value", word(said)), "value");
+    }
+    bad(
+        &mut world,
+        paragraph::SET_BLOCK_EDGES,
+        Args::new().with("value", word("t")).with("color", int(-1)),
+        "color",
+    );
+    bad(&mut world, paragraph::SET_BLOCK_FILL, Args::new().with("value", word("grey")), "value");
+    world.doc().check().unwrap();
+}
+
 /// Content to put in, said as the command is told it: named values.
 fn brought(pairs: &[(&str, AttrValue)]) -> Args {
     pairs.iter().fold(Args::new(), |args, (name, value)| args.with(name, value.clone()))

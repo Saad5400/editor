@@ -292,6 +292,27 @@ fn a_block_of_text_is_a_paragraph_set_as_it_says() {
         "{said}"
     );
     assert!(!only(plain("x")).contains("<w:tabs>"));
+    // A colour behind the block is its shading; lines along its edges are its borders, the side
+    // its lines start at on the left or on the right as the block reads.
+    let boxed = BlockStyle {
+        fill: Some(Color(0xEEEE_EEFF)),
+        edges: Some((Color(0xCC00_00FF), ed_inline::EDGE_TOP | ed_inline::EDGE_START)),
+        ..BlockStyle::default()
+    };
+    let said = only(Passage { block: boxed, ..plain("x") });
+    assert!(
+        said.contains(concat!(
+            r#"<w:pBdr><w:top w:val="single" w:sz="6" w:space="1" w:color="CC0000"/>"#,
+            r#"<w:left w:val="single" w:sz="6" w:space="1" w:color="CC0000"/></w:pBdr>"#,
+            r#"<w:shd w:val="clear" w:color="auto" w:fill="EEEEEE"/>"#
+        )),
+        "{said}"
+    );
+    let said = only(Passage { block: boxed, rtl: true, ..plain("x") });
+    assert!(
+        said.contains(r#"<w:right w:val="single" w:sz="6" w:space="1" w:color="CC0000"/></w:pBdr>"#),
+        "{said}"
+    );
     // A line down the block is a border at the side its lines start at.
     let quote = BlockStyle { barred: Some((Color(0xB4B4_B4FF), Au::points(4))), ..BlockStyle::default() };
     let said = only(Passage { block: quote, ..plain("x") });

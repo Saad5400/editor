@@ -21,3 +21,4 @@ pub use style::{
 };
 
 pub use ed_text::{Stop, TabKind, Tabs};
+pub use style::{EDGE_BOTTOM, EDGE_END, EDGE_START, EDGE_TOP};

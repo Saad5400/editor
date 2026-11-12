@@ -225,6 +225,28 @@ function settingsOf(sources, runs) {
     if (stops.size) {
         set.tabs = [...stops.keys()].sort((a, b) => a - b).slice(0, 8).map((at) => stops.get(at)).join(';');
     }
+    // The colour behind it, unless it is white or none, and the lines along its edges: Word's
+    // left and right are the start and the end of a line.
+    const shade = /^[0-9a-f]{6}$/i.exec(firstValue(sources, 'shd', 'fill') ?? '');
+    if (shade && shade[0].toLowerCase() !== 'ffffff') {
+        set['block-fill'] = ((parseInt(shade[0], 16) << 8) | 0xff) >>> 0;
+    }
+    const borders = first(sources, 'pBdr');
+    let edges = '';
+    let ink = null;
+    for (const [side, letter] of [['top', 't'], ['bottom', 'b'], ['left', 's'], ['start', 's'], ['right', 'e'], ['end', 'e']]) {
+        const line = child(borders, side);
+        if (line && !['none', 'nil'].includes(value(line) ?? 'none') && !edges.includes(letter)) {
+            edges += letter;
+            ink ??= /^[0-9a-f]{6}$/i.exec(value(line, 'color') ?? '');
+        }
+    }
+    if (edges) {
+        set['block-edges'] = edges;
+        if (ink) {
+            set['edge-color'] = ((parseInt(ink[0], 16) << 8) | 0xff) >>> 0;
+        }
+    }
     // The size of its text where the text says none: in half points.
     const size = Number(firstValue(runs, 'sz', 'val'));
     if (size >= 2 && size <= 800) {

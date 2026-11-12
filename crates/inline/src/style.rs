@@ -142,7 +142,18 @@ pub struct BlockStyle {
     pub ruled: Option<Color>,
     /// A line of this colour is drawn down the block, this far from the edge its lines start at.
     pub barred: Option<(Color, Au)>,
+    /// A colour laid behind the whole block.
+    pub fill: Option<Color>,
+    /// Lines of this colour along the block's edges: which of them, as `EDGE_*` added up.
+    pub edges: Option<(Color, u8)>,
 }
+
+/// The edges of a block a line may be drawn along: above it, below it, at the side its lines
+/// start at and at the side they end at.
+pub const EDGE_TOP: u8 = 1;
+pub const EDGE_BOTTOM: u8 = 2;
+pub const EDGE_START: u8 = 4;
+pub const EDGE_END: u8 = 8;
 
 impl Default for BlockStyle {
     fn default() -> Self {
@@ -159,6 +170,8 @@ impl Default for BlockStyle {
             rules: Rules::default(),
             ruled: None,
             barred: None,
+            fill: None,
+            edges: None,
         }
     }
 }

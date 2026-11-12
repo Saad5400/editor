@@ -78,6 +78,9 @@ pub struct Para {
     pub ruled: Option<Color>,
     /// A line of this colour is drawn down the block, this far from the edge its lines start at.
     pub barred: Option<(Color, Au)>,
+    /// A colour behind the whole block, and lines along its edges.
+    pub fill: Option<Color>,
+    pub edges: Option<(Color, u8)>,
 }
 
 /// How thick the line across a ruled block is.
@@ -213,6 +216,8 @@ impl Para {
             lead,
             ruled: style.ruled,
             barred: style.barred,
+            fill: style.fill,
+            edges: style.edges,
         }
     }
 
@@ -323,6 +328,28 @@ impl Para {
     /// Draw some of the rows into a box whose top is the top of the first of them.
     pub fn paint(&self, rows: &Range<usize>, at: Rect, list: &mut List) {
         let first_top = self.rows.get(rows.start).map_or(Au::ZERO, |row| row.top);
+        // What is behind the block is drawn first; then the lines along its edges: the one above
+        // it where the block starts, the one below it where it ends.
+        if let Some(color) = self.fill {
+            list.push(Item::Fill { rect: at, color });
+        }
+        if let Some((color, which)) = self.edges {
+            use crate::style::{EDGE_BOTTOM, EDGE_END, EDGE_START, EDGE_TOP};
+            let (left, right) = if self.rtl { (EDGE_END, EDGE_START) } else { (EDGE_START, EDGE_END) };
+            let far = at.x.plus(at.width).minus(RULE);
+            let low = at.y.plus(at.height).minus(RULE);
+            let lines = [
+                (EDGE_TOP, rows.start == 0, Rect { height: RULE, ..at }),
+                (EDGE_BOTTOM, rows.end >= self.rows.len(), Rect { y: low, height: RULE, ..at }),
+                (left, true, Rect { width: RULE, ..at }),
+                (right, true, Rect { x: far, width: RULE, ..at }),
+            ];
+            for (edge, here, rect) in lines {
+                if which & edge != 0 && here {
+                    list.push(Item::Fill { rect, color });
+                }
+            }
+        }
         if let (Some(color), Some(first)) = (self.ruled, self.rows.first().filter(|_| rows.start == 0)) {
             let rect = Rect {
                 x: at.x,

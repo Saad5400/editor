@@ -36,6 +36,74 @@ pub const LINE_LEAST: &str = "line-least";
 /// empty line is as large as, and what is typed into it.
 pub const TEXT_SIZE: &str = "text-size";
 
+/// A colour behind the whole block: red, green, blue and opacity, one byte each.
+pub const BLOCK_FILL: &str = "block-fill";
+/// Lines along the block's edges: the letters of those that have one — `t` above it, `b` below
+/// it, `s` at the side its lines start at, `e` at the side they end at — and their colour.
+pub const BLOCK_EDGES: &str = "block-edges";
+pub const EDGE_COLOR: &str = "edge-color";
+/// Say the colour behind the blocks picked: `value`, or nothing for none.
+pub const SET_BLOCK_FILL: &str = "set-block-fill";
+/// Say the lines along the edges of the blocks picked: `value` as `BLOCK_EDGES` is written, or
+/// nothing for none; `color` their colour, black where it is not said.
+pub const SET_BLOCK_EDGES: &str = "set-block-edges";
+
+/// The edges a word names, if it names edges and nothing else, each once.
+pub fn edges_of(said: &str) -> Option<u8> {
+    use ed_api::inline::{EDGE_BOTTOM, EDGE_END, EDGE_START, EDGE_TOP};
+    let mut which = 0_u8;
+    for letter in said.chars() {
+        let edge = match letter {
+            't' => EDGE_TOP,
+            'b' => EDGE_BOTTOM,
+            's' => EDGE_START,
+            'e' => EDGE_END,
+            _ => return None,
+        };
+        if which & edge != 0 {
+            return None;
+        }
+        which |= edge;
+    }
+    (which != 0).then_some(which)
+}
+
+fn is_color(value: &AttrValue) -> bool {
+    matches!(value, AttrValue::Int(color) if u32::try_from(*color).is_ok())
+}
+
+fn set_block_fill(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let value = match args.get("value") {
+        None | Some(AttrValue::Null) => None,
+        Some(value) if is_color(value) => Some(value.clone()),
+        Some(_) => return Err(CommandError::BadArg(Arc::from("value"))),
+    };
+    let blocks = tx.blocks();
+    for node in &blocks {
+        tx.set_attr(*node, key(BLOCK_FILL), value.clone())?;
+    }
+    Ok(if blocks.is_empty() { Applied::NotApplicable } else { Applied::Yes })
+}
+
+fn set_block_edges(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let value = match args.get("value") {
+        None | Some(AttrValue::Null) => None,
+        Some(AttrValue::Str(said)) if edges_of(said).is_some() => Some(AttrValue::Str(Arc::clone(said))),
+        Some(_) => return Err(CommandError::BadArg(Arc::from("value"))),
+    };
+    let color = match args.get("color") {
+        None | Some(AttrValue::Null) => None,
+        Some(color) if is_color(color) => Some(color.clone()),
+        Some(_) => return Err(CommandError::BadArg(Arc::from("color"))),
+    };
+    let blocks = tx.blocks();
+    for node in &blocks {
+        tx.set_attr(*node, key(BLOCK_EDGES), value.clone())?;
+        tx.set_attr(*node, key(EDGE_COLOR), color.clone().filter(|_| value.is_some()))?;
+    }
+    Ok(if blocks.is_empty() { Applied::NotApplicable } else { Applied::Yes })
+}
+
 /// The stops the block's tabs go to: up to eight, each `at:kind` or `at:kind:d` with `;` between —
 /// `at` how far from the edge the block's lines start at, in 1/64 point; `kind` what the text
 /// after the tab does there: `s` starts, `c` stands with its middle, `e` ends; `d`, dots lead up
@@ -486,6 +554,20 @@ fn set(node: &Node, style: &mut BlockStyle) {
     {
         style.tabs = tabs;
     }
+    if let Some(AttrValue::Int(color)) = node.attr(key(BLOCK_FILL))
+        && let Ok(color) = u32::try_from(*color)
+    {
+        style.fill = Some(ed_api::display::Color(color));
+    }
+    if let Some(AttrValue::Str(said)) = node.attr(key(BLOCK_EDGES))
+        && let Some(which) = edges_of(said)
+    {
+        let color = match node.attr(key(EDGE_COLOR)) {
+            Some(AttrValue::Int(color)) => u32::try_from(*color).unwrap_or(0xFF),
+            _ => 0xFF,
+        };
+        style.edges = Some((ed_api::display::Color(color), which));
+    }
     if let Some(least) = length(node, LINE_LEAST) {
         style.least = least;
     }
@@ -542,7 +624,7 @@ fn set_each(
 /// What a block of text may say of how it is set, beside where its lines stand and start: the
 /// names its settings are stored under, for whoever brings blocks with their settings from
 /// elsewhere.
-pub const SETTINGS: [&str; 15] = [
+pub const SETTINGS: [&str; 18] = [
     INDENT_START,
     INDENT_END,
     FIRST_LINE,
@@ -555,6 +637,9 @@ pub const SETTINGS: [&str; 15] = [
     LINE_LEAST,
     TEXT_SIZE,
     TABS,
+    BLOCK_FILL,
+    BLOCK_EDGES,
+    EDGE_COLOR,
     KEEP_NEXT,
     KEEP_LINES,
     PAGE_BREAK,
@@ -573,6 +658,8 @@ pub fn admits(name: &str, value: &AttrValue) -> bool {
         LINE_OF_SIZE => within(OF_SIZE.0, OF_SIZE.1),
         TEXT_SIZE => within(64, 400 * 64),
         TABS => matches!(value, AttrValue::Str(said) if tabs_of(said).is_some()),
+        BLOCK_FILL | EDGE_COLOR => is_color(value),
+        BLOCK_EDGES => matches!(value, AttrValue::Str(said) if edges_of(said).is_some()),
         KEEP_NEXT | KEEP_LINES | PAGE_BREAK => matches!(value, AttrValue::Bool(true)),
         _ => false,
     }
@@ -720,6 +807,12 @@ impl Plugin for Paragraph {
             on: Scope::Only(vec![Name::new(TEXT_BLOCK)]),
         })?;
         r.command(&Name::new(SET_TABS), set_tabs)?;
+        let blocks = || Scope::Only(vec![Name::new(TEXT_BLOCK)]);
+        r.attr(AttrSpec { name: Name::new(BLOCK_FILL), value: ValueType::Int, on: blocks() })?;
+        r.attr(AttrSpec { name: Name::new(BLOCK_EDGES), value: ValueType::Str, on: blocks() })?;
+        r.attr(AttrSpec { name: Name::new(EDGE_COLOR), value: ValueType::Int, on: blocks() })?;
+        r.command(&Name::new(SET_BLOCK_FILL), set_block_fill)?;
+        r.command(&Name::new(SET_BLOCK_EDGES), set_block_edges)?;
         Ok(())
     }
 }

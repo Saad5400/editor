@@ -152,6 +152,28 @@ function listKind(element, name) {
     return { a: 'alpha', 'lower-alpha': 'alpha', 'upper-alpha': 'alpha', 'lower-latin': 'alpha', 'upper-latin': 'alpha', i: 'roman', 'lower-roman': 'roman', 'upper-roman': 'roman', 'arabic-indic': 'arabic-indic' }[shape] ?? 'decimal';
 }
 
+/** What a block's element says of how the block is set: the colour behind it, the lines along its edges. */
+function setOf(element, fromRight) {
+    const set = {};
+    const style = element.style;
+    const fill = colour(style.backgroundColor);
+    if (fill !== null && fill !== 0xffffffff) {
+        set['block-fill'] = fill;
+    }
+    const lined = (side) => !['', 'none', 'hidden'].includes(style[`border${side}Style`]) && parseFloat(style[`border${side}Width`] || '1') > 0;
+    const sides = [['Top', 't'], ['Bottom', 'b'], [fromRight ? 'Right' : 'Left', 's'], [fromRight ? 'Left' : 'Right', 'e']];
+    const edges = sides.filter(([side]) => lined(side)).map(([, letter]) => letter).join('');
+    if (edges) {
+        set['block-edges'] = edges;
+        const side = sides.find(([name]) => lined(name))[0];
+        const ink = colour(style[`border${side}Color`]);
+        if (ink !== null) {
+            set['edge-color'] = ink;
+        }
+    }
+    return Object.keys(set).length ? set : null;
+}
+
 class Reader {
     constructor(tables) {
         this.blocks = [];
@@ -162,7 +184,7 @@ class Reader {
     /** The block text goes into: the open one, or a new one of the kind the place asks for. */
     block(place) {
         if (!this.open) {
-            this.open = { kind: place.level ? 'h' : 'p', level: place.level, list: place.list, depth: place.depth, align: place.align, dir: place.dir, carried: place.carried, quote: place.quote === true, runs: [] };
+            this.open = { kind: place.level ? 'h' : 'p', level: place.level, list: place.list, depth: place.depth, align: place.align, dir: place.dir, carried: place.carried, quote: place.quote === true, set: place.set ?? null, runs: [] };
         }
         return this.open;
     }
@@ -265,7 +287,7 @@ class Reader {
                 // A block of this editor's, carried as its plugin wrote it out: made that again.
                 const carried = child.getAttribute('data-ed-block');
                 if (name === 'P' || name === 'LI' || name in TITLES) {
-                    inside = { ...inside, carried: carried && carried.length <= 100000 ? carried : null };
+                    inside = { ...inside, carried: carried && carried.length <= 100000 ? carried : null, set: setOf(child, place.dir === 'rtl') };
                 }
                 const before = this.blocks.length;
                 this.walk(child, looksOf(child, looks), inside, pre || name === 'PRE');

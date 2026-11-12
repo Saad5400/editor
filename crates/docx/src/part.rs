@@ -180,6 +180,42 @@ fn look_of(look: &TextStyle, rtl: bool, fill: Option<Color>) -> String {
 }
 
 /// The notes of a document as the part that holds a Word file's comments.
+/// The lines along a block's edges and the colour behind it, as Word says them.
+fn borders(out: &mut String, block: &ed_inline::BlockStyle, rtl: bool) {
+    // A line across the block is a border above it; a line down it one at the side its lines
+    // start at.
+    if block.ruled.is_some() || block.barred.is_some() || block.edges.is_some() {
+        out.push_str("<w:pBdr>");
+        // Lines along its edges, in Word's order: above, at the left, below, at the right.
+        if let Some((color, which)) = block.edges {
+            use ed_inline::{EDGE_BOTTOM, EDGE_END, EDGE_START, EDGE_TOP};
+            let (left, right) = if rtl { (EDGE_END, EDGE_START) } else { (EDGE_START, EDGE_END) };
+            for (edge, side) in [(EDGE_TOP, "top"), (left, "left"), (EDGE_BOTTOM, "bottom"), (right, "right")]
+            {
+                if which & edge != 0 {
+                    let _ = write!(
+                        out,
+                        r#"<w:{side} w:val="single" w:sz="6" w:space="1" w:color="{}"/>"#,
+                        hex(color)
+                    );
+                }
+            }
+        }
+        if let Some(color) = block.ruled {
+            let _ = write!(out, r#"<w:top w:val="single" w:sz="6" w:space="1" w:color="{}"/>"#, hex(color));
+        }
+        if let Some((color, _)) = block.barred {
+            let side = if rtl { "right" } else { "left" };
+            let _ =
+                write!(out, r#"<w:{side} w:val="single" w:sz="12" w:space="8" w:color="{}"/>"#, hex(color));
+        }
+        out.push_str("</w:pBdr>");
+    }
+    if let Some(fill) = block.fill {
+        let _ = write!(out, r#"<w:shd w:val="clear" w:color="auto" w:fill="{}"/>"#, hex(fill));
+    }
+}
+
 /// The stops a block's tabs go to: Word's left and right are the start and the end of a line.
 fn tabs(out: &mut String, tabs: &ed_inline::Tabs) {
     if tabs.stops().next().is_none() {
@@ -519,24 +555,7 @@ impl<'a> Book<'a> {
         if let Some((depth, list)) = listed {
             let _ = write!(out, r#"<w:numPr><w:ilvl w:val="{depth}"/><w:numId w:val="{list}"/></w:numPr>"#);
         }
-        // A line across the block is a border above it; a line down it one at the side its lines
-        // start at.
-        if block.ruled.is_some() || block.barred.is_some() {
-            out.push_str("<w:pBdr>");
-            if let Some(color) = block.ruled {
-                let _ =
-                    write!(out, r#"<w:top w:val="single" w:sz="6" w:space="1" w:color="{}"/>"#, hex(color));
-            }
-            if let Some((color, _)) = block.barred {
-                let side = if passage.rtl { "right" } else { "left" };
-                let _ = write!(
-                    out,
-                    r#"<w:{side} w:val="single" w:sz="12" w:space="8" w:color="{}"/>"#,
-                    hex(color)
-                );
-            }
-            out.push_str("</w:pBdr>");
-        }
+        borders(out, block, passage.rtl);
         tabs(out, &block.tabs);
         // Where the first line starts, and where the others do.
         let first = twips(block.indent_start.plus(block.first_line));
