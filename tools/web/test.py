@@ -116,7 +116,10 @@ def main():
     with sync_playwright() as p:
         found = sorted(glob.glob(os.path.expanduser('~/.cache/ms-playwright/chromium-*/chrome-linux*/chrome')))
         chrome = os.environ.get('ED_CHROME') or (found[-1] if found else None)
-        browser = p.chromium.launch(executable_path=chrome)
+        # Asked for `webkit` — as the first word after the script, or in `ED_BROWSER` — what can be
+        # run there is run on the engine Safari is built on.
+        chromium = (os.environ.get('ED_BROWSER') or (sys.argv[1:] + ['chromium'])[0]) == 'chromium'
+        browser = p.chromium.launch(executable_path=chrome) if chromium else p.webkit.launch()
         page = browser.new_page(viewport={'width': 1100, 'height': 900}, device_scale_factor=2)
         errors = []
         page.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
@@ -745,7 +748,8 @@ def main():
         away = page.evaluate('window.editor.state.caret')
         page.keyboard.press('Control+End')
         page.keyboard.press('Control+Home')
-        page.evaluate("document.getElementById('host').scrollTop = 1e9")
+        page.evaluate("(number) => window.editor.revealPage(number)", before['caret']['page'])
+        page.wait_for_selector(f".ed-page[data-page=\"{before['caret']['page']}\"]", state='attached')
         page.wait_for_timeout(100)
         spot = page.evaluate("""(caret) => {
             const k = window.editor.scale / 64;
@@ -800,50 +804,52 @@ def main():
             window.editor.send(new Request().press(MOTION.right, false));
             return text;
         }""")
-        ime = page.context.new_cdp_session(page)
-        compose = lambda text: ime.send('Input.imeSetComposition', {'text': text, 'selectionStart': len(text), 'selectionEnd': len(text)})
-        compose('か')
-        first = last_line()
-        compose('かん')
-        compose('かんじ')
-        spelt = last_line()
-        check('text being composed is seen as it changes', (first, spelt) == ('xか', 'xかんじ'), (first, spelt))
-        # What is being composed has a line under it, from where composing began to the caret, and
-        # none once it is chosen.
-        dark = """() => {
-            const editor = window.editor;
-            const { caret } = editor.state;
-            const from = editor.under ?? window.underWas;
-            window.underWas = from;
-            const canvas = editor.shown.get(caret.page).main;
-            const k = canvas.width / editor.pageWidth * editor.scale / 64;
-            const [left, right] = [Math.min(from.x, caret.x) * k, Math.max(from.x, caret.x) * k];
-            const y = Math.round((caret.y + caret.height) * k) - 1;
-            const row = (x0, x1) => { const data = canvas.getContext('2d').getImageData(Math.round(x0), y, Math.max(1, Math.round(x1 - x0)), 1).data; let n = 0; for (let i = 0; i < data.length; i += 4) { if (data[i] < 80 && data[i + 1] < 80 && data[i + 2] < 80) n += 1; } return n / (data.length / 4); };
-            return [row(left + 1, right - 1), row(right + 4, right + 40), right - left];
-        }"""
-        lined = page.evaluate(dark)
-        ime.send('Input.insertText', {'text': '漢字'})
-        plain = page.evaluate(dark)
-        check('what is being composed has a line under it, and none once chosen', lined[0] > 0.95 and lined[1] == 0 and lined[2] > 20 and plain[0] < 0.5, (lined, plain))
-        page.wait_for_timeout(50)
-        chosen = last_line()
-        check('and the word chosen takes its place, once', chosen == 'x漢字', chosen)
-        page.keyboard.type('y')
-        check('typing goes on after it', last_line() == 'x漢字y', last_line())
-        compose('é')
-        compose('')
-        ime.send('Input.insertText', {'text': ''})
-        page.wait_for_timeout(50)
-        check('a composition given up leaves nothing', last_line() == 'x漢字y', last_line())
-        # Typed, composed and chosen without the caret being put anywhere between: one step to undo.
-        page.keyboard.type('q')
-        compose('か')
-        compose('かん')
-        ime.send('Input.insertText', {'text': '漢'})
-        page.wait_for_timeout(50)
-        page.keyboard.press('Control+z')
-        check('one step back takes the composed text with the typing', last_line() == 'x漢字y', last_line())
+        # What a keyboard composes is sent here the way Chromium's own tools send it: tried there only.
+        if chromium:
+            ime = page.context.new_cdp_session(page)
+            compose = lambda text: ime.send('Input.imeSetComposition', {'text': text, 'selectionStart': len(text), 'selectionEnd': len(text)})
+            compose('か')
+            first = last_line()
+            compose('かん')
+            compose('かんじ')
+            spelt = last_line()
+            check('text being composed is seen as it changes', (first, spelt) == ('xか', 'xかんじ'), (first, spelt))
+            # What is being composed has a line under it, from where composing began to the caret, and
+            # none once it is chosen.
+            dark = """() => {
+                const editor = window.editor;
+                const { caret } = editor.state;
+                const from = editor.under ?? window.underWas;
+                window.underWas = from;
+                const canvas = editor.shown.get(caret.page).main;
+                const k = canvas.width / editor.pageWidth * editor.scale / 64;
+                const [left, right] = [Math.min(from.x, caret.x) * k, Math.max(from.x, caret.x) * k];
+                const y = Math.round((caret.y + caret.height) * k) - 1;
+                const row = (x0, x1) => { const data = canvas.getContext('2d').getImageData(Math.round(x0), y, Math.max(1, Math.round(x1 - x0)), 1).data; let n = 0; for (let i = 0; i < data.length; i += 4) { if (data[i] < 80 && data[i + 1] < 80 && data[i + 2] < 80) n += 1; } return n / (data.length / 4); };
+                return [row(left + 1, right - 1), row(right + 4, right + 40), right - left];
+            }"""
+            lined = page.evaluate(dark)
+            ime.send('Input.insertText', {'text': '漢字'})
+            plain = page.evaluate(dark)
+            check('what is being composed has a line under it, and none once chosen', lined[0] > 0.95 and lined[1] == 0 and lined[2] > 20 and plain[0] < 0.5, (lined, plain))
+            page.wait_for_timeout(50)
+            chosen = last_line()
+            check('and the word chosen takes its place, once', chosen == 'x漢字', chosen)
+            page.keyboard.type('y')
+            check('typing goes on after it', last_line() == 'x漢字y', last_line())
+            compose('é')
+            compose('')
+            ime.send('Input.insertText', {'text': ''})
+            page.wait_for_timeout(50)
+            check('a composition given up leaves nothing', last_line() == 'x漢字y', last_line())
+            # Typed, composed and chosen without the caret being put anywhere between: one step to undo.
+            page.keyboard.type('q')
+            compose('か')
+            compose('かん')
+            ime.send('Input.insertText', {'text': '漢'})
+            page.wait_for_timeout(50)
+            page.keyboard.press('Control+z')
+            check('one step back takes the composed text with the typing', last_line() == 'x漢字y', last_line())
         # Suggesting: what is written is listed as a suggestion with where it stands, and is laid over
         # in green; accepted, it is plain text and nothing is listed.
         page.evaluate("() => { window.editor.suggest(true, 'Ann'); }")
@@ -1129,6 +1135,11 @@ def main():
         page.wait_for_timeout(100)
         check('with the shift key what is pasted is the words alone', texts()[-1].endswith('words only'), texts()[-3:])
         check('the browser reported no errors', not errors, errors)
+        if not chromium:
+            # Fingers are driven through Chromium's own tools: the rest is tried there only.
+            browser.close()
+            print(f'web-test: {checks} checks passed in WebKit {browser.version}')
+            return
         # On a telephone: the editor alone on its page, a finger's tap puts the caret and brings the
         # keyboard's field, and a finger's stroke scrolls without picking text.
         phone = browser.new_context(viewport={'width': 400, 'height': 700}, has_touch=True, is_mobile=True, device_scale_factor=2, permissions=['clipboard-read', 'clipboard-write'])

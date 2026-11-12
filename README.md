@@ -102,6 +102,7 @@ docs/       decisions, status, guides
 ```bash
 cargo xtask ci          # format, lints, every test, the wasm build, the dependency rules
 cargo xtask web-test    # the editor driven in a real Chromium
+cargo xtask webkit-test # the same, as far as it goes, in WebKit — Safari's engine
 cargo xtask sync-test   # the server and two browser pages writing one document
 cargo xtask pdf-test    # the PDF read back with qpdf and poppler
 cargo xtask docx-test   # the Word file read back, and opened with LibreOffice

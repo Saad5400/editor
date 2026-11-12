@@ -140,10 +140,11 @@ fn main() -> ExitCode {
         "wasm-test" => wasm_test(),
         "web" => web(),
         "web-test" => web().and_then(|()| web_test()),
+        "webkit-test" => web().and_then(|()| webkit_test()),
         "pdf-test" => pdf_test(),
         "sync-test" => web().and_then(|()| sync_test()),
         "docx-test" => docx_test(),
-        _ => Err("usage: cargo xtask <arch-check|ci|wasm-test|web|web-test|pdf-test|docx-test|sync-test>"
+        _ => Err("usage: cargo xtask <arch-check|ci|wasm-test|web|web-test|webkit-test|pdf-test|docx-test|sync-test>"
             .to_owned()),
     };
     match result {
@@ -237,6 +238,13 @@ fn web() -> Result<(), String> {
 /// it fetches Playwright, which needs its Chromium (`playwright install chromium`).
 fn web_test() -> Result<(), String> {
     run("uv", &["run", "--with", PLAYWRIGHT, "python3", "tools/web/test.py"])
+}
+
+/// The same checks in WebKit, the engine Safari is built on, as far as they can be driven there:
+/// composing and fingers are driven through Chromium's own tools and are left out. Needs
+/// Playwright's WebKit (`uv run --with playwright==… playwright install webkit`).
+fn webkit_test() -> Result<(), String> {
+    run("uv", &["run", "--with", PLAYWRIGHT, "python3", "tools/web/test.py", "webkit"])
 }
 
 /// Two browser pages writing one document through the server. Needs what `web-test` needs.

@@ -33,6 +33,7 @@ and chaining `&& git commit` commits on a red gate.
 | `cargo xtask ci` | the above | minutes |
 | `cargo xtask web` | builds `shell/pkg`; run it before looking at anything in a browser | under a minute |
 | `cargo xtask web-test` | the built editor driven in Chromium: typing, clicks, keys, touch, what is drawn | a minute |
+| `cargo xtask webkit-test` | the same checks in WebKit, Safari's engine, without composing and fingers (needs `playwright install webkit`) | a minute |
 | `cargo xtask sync-test` | the server, two pages, the application's HTTP side, files | two minutes |
 | `cargo xtask wasm-test` | every test again inside 32-bit wasm, the kind of machine a browser is | minutes |
 | `cargo xtask pdf-test`, `docx-test` | the files, read back with tools from outside | seconds |
