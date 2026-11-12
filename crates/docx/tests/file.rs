@@ -305,6 +305,11 @@ fn text_is_cut_where_its_direction_turns() {
     let cut = runs(&only(latin));
     let said: Vec<(&str, bool)> = cut.iter().map(|(text, rtl)| (text.as_str(), *rtl)).collect();
     assert_eq!(said, [("Sum: ", false), ("مبلغ 500", true), (" only, 30 days (net).", false)]);
+    // The two ends of a block count as the block: a sign between an end and a word of the other
+    // direction runs as the block does.
+    let cut = runs(&only(Passage { rtl: true, ..plain("(one)") }));
+    let said: Vec<(&str, bool)> = cut.iter().map(|(text, rtl)| (text.as_str(), *rtl)).collect();
+    assert_eq!(said, [("(", true), ("one", false), (")", true)]);
     // Digits alone run as their block does.
     assert_eq!(runs(&only(Passage { rtl: true, ..plain("2024") })), [("2024".to_owned(), true)]);
     assert_eq!(runs(&only(plain("2024"))), [("2024".to_owned(), false)]);
@@ -447,8 +452,8 @@ fn a_table_is_written_with_its_columns_and_its_merged_cells() {
     let said = body(&prose(vec![Piece::Grid(grid(rows))]));
     let rows: Vec<&str> = said.split("<w:tr>").skip(1).collect();
     let goes_on = r#"<w:tc><w:tcPr><w:tcW w:w="1000" w:type="dxa"/><w:vMerge/></w:tcPr><w:p/></w:tc></w:tr>"#;
-    for row in [rows[1], rows[2]] {
-        assert!(row.ends_with(goes_on) && times(row, "<w:tc>") == 3, "{row}");
+    for (row, first) in [(rows[1], ">b<"), (rows[2], ">d<")] {
+        assert!(row.ends_with(goes_on) && times(row, "<w:tc>") == 3 && row.contains(first), "{row}");
     }
     assert!(!rows[3].contains("vMerge") && times(rows[3], "<w:tc>") == 1, "{}", rows[3]);
     // A row has a cell for every column: a place no cell stands at is an empty one, and a cell that
