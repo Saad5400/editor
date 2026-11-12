@@ -9,7 +9,7 @@ ready to copy, and says which of them were tried and how. The general guides are
 | File | Goes to | Tried |
 | --- | --- | --- |
 | `php/EditorPass.php` | `app/Services/Editor/` | yes — `php/check.php`, run with CLM's own PHP against a running editor server |
-| `php/EditorServer.php`, `php/EditorServerException.php` | `app/Services/Editor/` | yes — the same check: 17 checks (ask, run, a refused seat, a wrong secret, versions, restore, copy, remove, Word and PDF files, a file's title, the outline, seats given at once) |
+| `php/EditorServer.php`, `php/EditorServerException.php` | `app/Services/Editor/` | yes — the same check: 19 checks (ask, run, a refused seat, a wrong secret, versions, restore, copy, remove, Word and PDF files, a file's title, the outline, seats given at once) |
 | `php/EditorServiceProvider.php` | `app/Services/Editor/`, and a line in `bootstrap/providers.php` | syntax only |
 | `php/config-editor.php` | `config/editor.php` | syntax only |
 | `php/EditorPassController.php` | `app/Http/Controllers/` | syntax only; a sketch — who may open a contract, and in which seat, is CLM's rule to write |
@@ -54,6 +54,9 @@ outside the application.
        :who="user.name"
        :fonts="fonts"
        :upload="uploadPicture"
+       toolbar
+       menus
+       hint="اكتب، أو اضغط / لإدراج شيء"
        :words="{ copy: 'نسخ', cut: 'قص', paste: 'لصق', all: 'تحديد الكل' }"
        :ask-link="askForLink"
        @ready="({ seat }) => (canWrite = seat !== 'reader')"
@@ -62,7 +65,9 @@ outside the application.
    />
    ```
 
-   and drive it from a toolbar: `editor.value.run('toggle-bold')`,
+   `toolbar` and `menus` are the ready ones (`docs/usage.md`: their items, words and look are
+   CLM's to change); a contract that is the pages of a PDF takes `profile="pages"`, a saved
+   message or what a clause is for `profile="text"`. Or drive it from CLM's own toolbar: `editor.value.run('toggle-bold')`,
    `editor.value.ask('fields', { waiting: true })`. Every command and question:
    [`docs/commands.md`](../../docs/commands.md).
 
@@ -82,6 +87,9 @@ outside the application.
    $server->settleParty("contract-{$contract->id}", 'buyer');               // the buyer signed: its fields stand
    $pdf = $server->pdf("contract-{$contract->id}", pictures: [$signatureUrl => $bytes], clean: true,
        title: $contract->title, author: $workspace->name);
+   $letter = $server->pdf("contract-{$contract->id}", pictures: ['/brand/paper.png' => $paper], backdrop: '/brand/paper.png');
+   $mail = $server->html("contract-{$contract->id}", clean: true);          // for an e-mail: put it into CLM's own page
+   $index = $server->text("contract-{$contract->id}");                      // for a search, a summary
    $outline = $server->ask("contract-{$contract->id}", 'titles');           // titles, for a list beside the pages
    $server->reseat("contract-{$contract->id}", 'reader');                   // signed: everyone reads, at once
    ```

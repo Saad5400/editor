@@ -28,12 +28,28 @@ const props = withDefaults(
         // The application's own box for a link's address: given the one there is, answers the new
         // one, '' for none, null for never mind.
         askLink?: (now: string) => string | null | Promise<string | null>;
+        // The ready bar of buttons over the pages: `true` for the usual ones, or their names.
+        toolbar?: boolean | string[];
+        // What the bar holds where names are not enough, and words of it said otherwise.
+        tools?: unknown[];
+        toolWords?: Record<string, string>;
+        // The ready menus on the pages: `true`, or what `menus()` takes (which parts, their entries).
+        menus?: boolean | Record<string, unknown>;
+        // An editor that offers less: `text`, `plain`, or `pages` for a contract that is a PDF.
+        profile?: 'text' | 'plain' | 'pages';
+        // Words shown while the document is empty, and in the empty paragraph the caret stands in.
+        placeholder?: string;
+        hint?: string;
+        // The language of the bar's and the menus' words.
+        lang?: 'ar' | 'en';
     }>(),
-    { fonts: () => [], reading: 'auto' },
+    { fonts: () => [], reading: 'auto', lang: 'ar' },
 );
 
 const emit = defineEmits<{
     ready: [editor: { view: any; link: any; seat: string | null }];
+    // The pages took the keyboard, or gave it up.
+    focused: [focused: boolean];
     change: [change: any];
     field: [field: any];
     people: [people: { name: string; color: string }[]];
@@ -52,6 +68,11 @@ defineExpose({
     view,
     run: (name: string, args: Record<string, unknown> = {}) => view.value?.run(name, args),
     ask: (name: string, args: Record<string, unknown> = {}) => view.value?.ask(name, args) ?? [],
+    // Several commands as one step to take back.
+    together: (work: () => unknown) => view.value?.together(work),
+    // The whole document as words alone, and as HTML for a reader.
+    text: () => view.value?.text() ?? '',
+    html: () => view.value?.html() ?? '',
 });
 
 onMounted(async () => {
@@ -64,7 +85,20 @@ onMounted(async () => {
         who: props.who,
         reading: props.reading === 'auto' ? 'auto' : props.reading ? 'true' : undefined,
         fonts: JSON.stringify(props.fonts),
+        profile: props.profile,
+        placeholder: props.placeholder,
+        hint: props.hint,
+        lang: props.lang,
     };
+    if (props.toolbar) {
+        element.setAttribute('toolbar', Array.isArray(props.toolbar) ? props.toolbar.join(' ') : '');
+    }
+    if (props.menus) {
+        element.setAttribute('menus', '');
+        element.menuOptions = props.menus === true ? null : props.menus;
+    }
+    element.tools = props.tools ?? null;
+    element.toolWords = props.toolWords ?? null;
     for (const [name, value] of Object.entries(said)) {
         if (value) {
             element.setAttribute(name, value);
@@ -81,6 +115,7 @@ onMounted(async () => {
     });
     element.addEventListener('change', (event: CustomEvent) => emit('change', event.detail));
     element.addEventListener('field', (event: CustomEvent) => emit('field', event.detail));
+    element.addEventListener('focused', (event: CustomEvent) => emit('focused', event.detail.focused));
     element.addEventListener('people', (event: CustomEvent) => emit('people', event.detail));
     element.addEventListener('state', (event: CustomEvent) => emit('state', event.detail));
     element.addEventListener('seat', (event: CustomEvent) => emit('seat', event.detail.seat));

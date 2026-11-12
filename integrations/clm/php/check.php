@@ -55,6 +55,10 @@ try {
 } catch (EditorServerException $none) {
     $check('a server without fonts says it makes no files', $none->getCode() === 404, $none->getCode());
 }
+$words = $server->text($doc);
+$check('as words alone', is_string($words) && ! str_contains($words, '<'), substr($words, 0, 40));
+$html = $server->html($doc);
+$check('and as HTML for a reader', str_contains($html, '<p') && ! str_contains($html, 'data-ed-'), substr($html, 0, 60));
 $named = $server->word($doc, title: 'عقد', author: 'Qanoniah');
 $check('a file is told what it is called and who wrote it', str_contains($named, 'docProps/core.xml') && ! str_contains($word, 'docProps/core.xml'));
 $check('the outline of titles is told', $server->ask($doc, 'titles') === []);
