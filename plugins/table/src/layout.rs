@@ -29,6 +29,8 @@ struct Rows {
     widths: Vec<Au>,
     /// What stands at each row and column: a cell, or the cell that lies over the place.
     shape: Vec<Vec<Slot>>,
+    /// The room above and below what a cell holds.
+    pad: Au,
 }
 
 impl Rows {
@@ -53,7 +55,11 @@ impl Rows {
 
     /// The height of `count` rows from row `r` on, with the room above and below each.
     fn down(&self, r: usize, count: usize) -> Au {
-        self.heights.iter().skip(r).take(count).fold(Au::ZERO, |all, height| all.plus(padded(*height)))
+        self.heights
+            .iter()
+            .skip(r)
+            .take(count)
+            .fold(Au::ZERO, |all, height| all.plus(padded(*height, self.pad)))
     }
 
     /// What becomes of row `r` where `room` is left of a page of `full`. Rows that a cell lies over stay
@@ -113,13 +119,13 @@ enum Fit {
     Split,
 }
 
-fn padded(height: Au) -> Au {
-    height.plus(PAD_V).plus(PAD_V)
+fn padded(height: Au, pad: Au) -> Au {
+    height.plus(pad).plus(pad)
 }
 
 impl Prepared for Rows {
     fn block_size(&self) -> Au {
-        self.heights.iter().fold(Au::ZERO, |all, height| all.plus(padded(*height)))
+        self.heights.iter().fold(Au::ZERO, |all, height| all.plus(padded(*height, self.pad)))
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -289,7 +295,7 @@ impl Piece<'_> {
             return;
         };
         let room = table.down(slot.row, slot.rows);
-        let free = room.minus(PAD_V.times(2)).minus(fragment.size.block);
+        let free = room.minus(table.pad.times(2)).minus(fragment.size.block);
         let drop = match align_of(cell) {
             Upright::Top => Au::ZERO,
             Upright::Middle => Au(free.0.div_euclid(2)),
@@ -297,7 +303,7 @@ impl Piece<'_> {
         };
         let x = table.offset(slot.col);
         self.shade(cell, x, space.inline, room);
-        self.placed.push(Placed { inline: x, block: self.block.plus(PAD_V).plus(drop), fragment });
+        self.placed.push(Placed { inline: x, block: self.block.plus(table.pad).plus(drop), fragment });
     }
 
     /// On a later page the rows at the table's head are shown again first: where the table says it
@@ -332,7 +338,8 @@ impl Piece<'_> {
             let shown = self.placed.split_off(before);
             self.echo.extend(shown);
             self.rule(table, r);
-            self.block = self.block.plus(padded(table.heights.get(r).copied().unwrap_or(Au::ZERO)));
+            self.block =
+                self.block.plus(padded(table.heights.get(r).copied().unwrap_or(Au::ZERO), table.pad));
         }
     }
 
@@ -375,8 +382,14 @@ impl Piece<'_> {
 }
 
 impl BlockLayout for TableLayout {
-    fn rules(&self, _: &Node) -> Rules {
-        Rules { space_before: self.space, space_after: self.space, ..Rules::default() }
+    fn rules(&self, node: &Node) -> Rules {
+        // A table that says the room above or below it has that; another has the usual.
+        let said = |name: &str| crate::length_of(node, name).unwrap_or(self.space);
+        Rules {
+            space_before: said(crate::SPACE_BEFORE),
+            space_after: said(crate::SPACE_AFTER),
+            ..Rules::default()
+        }
     }
 
     fn prepare(&self, node: &Arc<Node>, inline: Au, cx: &mut Cx<'_>) -> Arc<dyn Prepared> {
@@ -385,6 +398,7 @@ impl BlockLayout for TableLayout {
             heights: vec![Au::ZERO; rows.len()],
             widths: widths(node, &rows, &cols, inline),
             shape: shape(node, &rows, &cols),
+            pad: crate::pad_of(node),
         };
         let Body::Grid(grid) = node.body() else {
             return Arc::new(table);
@@ -410,11 +424,11 @@ impl BlockLayout for TableLayout {
             let said =
                 cols.iter().filter_map(|col| grid.cell(*row, *col).and_then(|cell| height_of(cell))).max();
             if let (Some(said), Some(height)) = (said, table.heights.get_mut(r)) {
-                *height = (*height).max(said.minus(PAD_V.times(2)));
+                *height = (*height).max(said.minus(table.pad.times(2)));
             }
         }
         for (r, over, height) in tall.iter().filter(|(_, rows, _)| *rows > 1) {
-            let short = padded(*height).minus(table.down(*r, *over));
+            let short = padded(*height, table.pad).minus(table.down(*r, *over));
             if let Some(last) = table.heights.get_mut(r.saturating_add(*over).saturating_sub(1)) {
                 *last = last.plus(short);
             }
@@ -456,7 +470,7 @@ impl BlockLayout for TableLayout {
             // set with the cell that lies over it.
             let own = (0..cols.len()).any(|c| table.starts(r, c).is_some());
             let most = space.page.filter(|_| !own).map_or(Au::MAX, |page| page.left.minus(piece.block));
-            let height = padded(table.heights.get(r).copied().unwrap_or(Au::ZERO)).min(most);
+            let height = padded(table.heights.get(r).copied().unwrap_or(Au::ZERO), table.pad).min(most);
             let parts = state.take();
             let fit = |page: &Paged| table.fit(r, page.left.minus(piece.block), page.full);
             let first_here = piece.placed.is_empty();
@@ -466,7 +480,7 @@ impl BlockLayout for TableLayout {
                 return piece.stop_before(r);
             }
             let page = space.page.filter(|page| parts.is_some() || fit(page) == Fit::Split);
-            let top = piece.block.plus(PAD_V);
+            let top = piece.block.plus(table.pad);
             let Some(page) = page else {
                 for (c, col) in cols.iter().enumerate() {
                     if let (Some(slot), Some(cell)) = (table.starts(r, c), grid.cell(*row, *col)) {
@@ -479,7 +493,7 @@ impl BlockLayout for TableLayout {
             };
             // The row does not fit, or part of it is on an earlier page: every cell goes on by itself.
             let at_start = page.at_start && piece.placed.is_empty();
-            let left = page.left.minus(piece.block).minus(PAD_V).minus(PAD_V);
+            let left = page.left.minus(piece.block).minus(table.pad).minus(table.pad);
             let paged = Paged { full: page.full, left, at_start };
             let (mut next, mut tallest, mut any, mut appeal) = (Vec::new(), Au::ZERO, false, Appeal::Perfect);
             let mut shaded: Vec<(&Arc<Node>, Au, Au)> = Vec::new();
@@ -520,9 +534,9 @@ impl BlockLayout for TableLayout {
             }
             piece.rule(table, r);
             for (cell, x, width) in shaded {
-                piece.shade(cell, x, width, padded(tallest));
+                piece.shade(cell, x, width, padded(tallest, table.pad));
             }
-            piece.block = piece.block.plus(padded(tallest));
+            piece.block = piece.block.plus(padded(tallest, table.pad));
             if next.iter().any(|part| *part != Part::Done) {
                 let token = Token::new(node.id(), None, row_number, next);
                 return Outcome::Placed {

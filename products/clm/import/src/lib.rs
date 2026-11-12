@@ -1224,8 +1224,8 @@ impl Writer {
     }
 
     fn table(&mut self, place: &mut Place, node: &Value) -> Result<Option<NodeId>, ImportError> {
-        // What stands in a cell starts at the cell's top.
-        self.gap = None;
+        // What stands in a cell starts at the cell's top; the table stands under what is before it.
+        let above = self.gap.take().unwrap_or(0.0);
         let old_rows = rows_of(node);
         let rows = placed(&old_rows);
         let cols = rows.iter().flatten().map(|cell| cell.col.saturating_add(cell.over)).max().unwrap_or(0);
@@ -1246,6 +1246,11 @@ impl Writer {
         };
         self.apply(&Op::InsertNode { id: grid, kind: kind_id(&Name::new(table::NODE)), shape, pos })?;
         place.after = Some(grid);
+        // The old style sheet left a table no room of its own, and eleven pixels above and below
+        // what a cell held.
+        self.set(grid, table::SPACE_BEFORE, AttrValue::Int(units(above)))?;
+        self.set(grid, table::SPACE_AFTER, AttrValue::Int(0))?;
+        self.set(grid, table::PAD_DOWN, AttrValue::Int(units(11.0)))?;
         let mut lines: [Vec<ElemId>; 2] = [Vec::new(), Vec::new()];
         for (axis, count, into) in [(Axis::Row, rows.len(), 0), (Axis::Col, cols, 1)] {
             let mut after = None;
@@ -1515,7 +1520,12 @@ pub fn import(json: &str) -> Result<(Document, Report), ImportError> {
         gap: None,
     };
     let mut place = Place { holder: root, after: None };
+    // The first block stood as far under the top of its page as its kind asks to stand under a
+    // block: the old page had something before it that was not seen.
+    let first = old.get("content").and_then(Value::as_array).and_then(|blocks| blocks.first());
+    writer.gap = first.map(|first| margins(first).top);
     writer.blocks(&mut place, old.get("content"), &Setting::of_page())?;
+    writer.gap = None;
     // A document always has a block to write in.
     if place.after.is_none() {
         writer.block(&mut place, paragraph::NODE, &Setting::default())?;

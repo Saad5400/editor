@@ -513,8 +513,9 @@ fn a_title_before_a_box_goes_with_the_box() {
 
 #[test]
 fn a_title_first_on_a_page_keeps_one_line_of_its_text_rather_than_none() {
-    // The page holds the title and one line. Leaving the title alone would be worse than one lone line.
-    let mut world = World::new(23, sheet(200, 65));
+    // The page holds the room above the title, the title and one line. Leaving the title alone would
+    // be worse than one lone line.
+    let mut world = World::new(23, sheet(200, 77));
     let long = text_of_lines(4, 168);
     world.write(&["title", &long]);
     world.caret(0, 0);

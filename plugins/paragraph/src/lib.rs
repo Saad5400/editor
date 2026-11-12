@@ -77,7 +77,14 @@ pub const SET_ALIGN: &str = "set-align";
 pub const SET_DIRECTION: &str = "set-direction";
 pub const SET_INDENT: &str = "set-indent";
 pub const SET_SPACING: &str = "set-spacing";
+/// Say how tall the lines of the blocks picked are, one of three ways: `percent` of what their
+/// font asks for, `exact` (a length), or `of-size` — thousandths of the size of their text, as a
+/// web page counts it; saying one takes the others away, saying none takes all three. `least`, a
+/// length no line is less tall than, stands beside any of them; nothing for it takes it away.
 pub const SET_LINE_HEIGHT: &str = "set-line-height";
+/// Say the size of the text of the blocks picked where the text says none of its own: `value` in
+/// 1/64 point, or nothing to take it away.
+pub const SET_TEXT_SIZE: &str = "set-text-size";
 pub const SET_KEEP: &str = "set-keep";
 
 /// No length in a paragraph's setting is read as more than this.
@@ -488,6 +495,61 @@ fn is_flag(value: &AttrValue) -> bool {
     matches!(value, AttrValue::Bool(_))
 }
 
+/// A line height is one of three things; setting one clears the others.
+fn set_line_height(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let lengths = (i64::from(SHORTEST_LINE.0), LONGEST);
+    let kinds = [
+        ("percent", LINE_PERCENT, PERCENT),
+        ("exact", LINE_EXACT, lengths),
+        ("of-size", LINE_OF_SIZE, OF_SIZE),
+    ];
+    let least = match args.get("least") {
+        None => None,
+        Some(AttrValue::Null) => Some(None),
+        Some(AttrValue::Int(least)) if (0..=LONGEST).contains(least) => Some(Some(AttrValue::Int(*least))),
+        Some(_) => return Err(CommandError::BadArg(Arc::from("least"))),
+    };
+    let said: Vec<_> = kinds.iter().filter(|(arg, ..)| args.get(arg).is_some()).collect();
+    let set = match said.as_slice() {
+        [] => None,
+        [(arg, attr, (least, most))] => match args.get(arg) {
+            Some(AttrValue::Int(value)) if (*least..=*most).contains(value) => {
+                Some((*attr, AttrValue::Int(*value)))
+            }
+            _ => return Err(CommandError::BadArg(Arc::from(*arg))),
+        },
+        [(arg, ..), ..] => return Err(CommandError::BadArg(Arc::from(*arg))),
+    };
+    let blocks = tx.blocks();
+    for node in &blocks {
+        // Only the least height said: how the lines are counted stays.
+        if least.is_none() || !said.is_empty() {
+            for (_, attr, _) in kinds {
+                let value = set.as_ref().filter(|(name, _)| *name == attr).map(|(_, value)| value.clone());
+                tx.set_attr(*node, key(attr), value)?;
+            }
+        }
+        if let Some(least) = &least {
+            tx.set_attr(*node, key(LINE_LEAST), least.clone())?;
+        }
+    }
+    Ok(if blocks.is_empty() { Applied::NotApplicable } else { Applied::Yes })
+}
+
+/// The size of the blocks' text where the text says none.
+fn set_text_size(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let size = match args.get("value") {
+        None | Some(AttrValue::Null) => None,
+        Some(AttrValue::Int(size)) if (64..=400 * 64).contains(size) => Some(AttrValue::Int(*size)),
+        Some(_) => return Err(CommandError::BadArg(Arc::from("value"))),
+    };
+    let blocks = tx.blocks();
+    for node in &blocks {
+        tx.set_attr(*node, key(TEXT_SIZE), size.clone())?;
+    }
+    Ok(if blocks.is_empty() { Applied::NotApplicable } else { Applied::Yes })
+}
+
 impl Plugin for Paragraph {
     fn id(&self) -> Name {
         Name::new(ID)
@@ -559,35 +621,8 @@ impl Plugin for Paragraph {
             set_each(tx, args, &[SPACE_BEFORE, SPACE_AFTER], is_length)
         })?;
         r.command(&Name::new(SET_KEEP), |tx, args| set_each(tx, args, &FLAGS, is_flag))?;
-        // A line height is one of three things; setting one clears the others.
-        r.command(&Name::new(SET_LINE_HEIGHT), |tx, args| {
-            let lengths = (i64::from(SHORTEST_LINE.0), LONGEST);
-            let kinds = [
-                ("percent", LINE_PERCENT, PERCENT),
-                ("exact", LINE_EXACT, lengths),
-                ("of-size", LINE_OF_SIZE, OF_SIZE),
-            ];
-            let said: Vec<_> = kinds.iter().filter(|(arg, ..)| args.get(arg).is_some()).collect();
-            let set = match said.as_slice() {
-                [] => None,
-                [(arg, attr, (least, most))] => match args.get(arg) {
-                    Some(AttrValue::Int(value)) if (*least..=*most).contains(value) => {
-                        Some((*attr, AttrValue::Int(*value)))
-                    }
-                    _ => return Err(CommandError::BadArg(Arc::from(*arg))),
-                },
-                [(arg, ..), ..] => return Err(CommandError::BadArg(Arc::from(*arg))),
-            };
-            let blocks = tx.blocks();
-            for node in &blocks {
-                for (_, attr, _) in kinds {
-                    let value =
-                        set.as_ref().filter(|(name, _)| *name == attr).map(|(_, value)| value.clone());
-                    tx.set_attr(*node, key(attr), value)?;
-                }
-            }
-            Ok(if blocks.is_empty() { Applied::NotApplicable } else { Applied::Yes })
-        })?;
+        r.command(&Name::new(SET_LINE_HEIGHT), set_line_height)?;
+        r.command(&Name::new(SET_TEXT_SIZE), set_text_size)?;
         Ok(())
     }
 }

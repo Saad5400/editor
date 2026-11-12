@@ -663,9 +663,45 @@ fn line_height_and_spacing_move_what_follows() {
     world.run(paragraph::SET_SPACING, &args.with(paragraph::SPACE_AFTER, int(i64::from(pt(7).0))));
     let pages = world.settle();
     let found = pieces(&pages[0], &geometry);
-    // Nothing above the first block of a page; the space after it pushes the next.
-    assert_eq!(found[0].y, pt(10));
-    assert_eq!(found[1].y, pt(10).plus(natural.times(lines)).plus(pt(7)));
+    // The first block of the document stands as far under the top as it asks; the space after it
+    // pushes the next.
+    assert_eq!(found[0].y, pt(60));
+    assert_eq!(found[1].y, pt(60).plus(natural.times(lines)).plus(pt(7)));
+    world.run(paragraph::SET_SPACING, &Args::new().with(paragraph::SPACE_BEFORE, AttrValue::Null));
+
+    // A share of the text's size, as a web page counts lines: twice twelve points, whatever the
+    // font asks for; saying it takes the other ways away.
+    world.run(paragraph::SET_LINE_HEIGHT, &Args::new().with("percent", int(150)));
+    world.run(paragraph::SET_LINE_HEIGHT, &Args::new().with("of-size", int(2000)));
+    let rows = |world: &mut World| {
+        let pages = world.settle();
+        let found = pieces(&pages[0], &geometry);
+        found[0].text.para.rows.iter().map(|row| row.height).collect::<Vec<_>>()
+    };
+    assert_eq!(rows(&mut world), vec![pt(24); lines as usize]);
+    assert_eq!(world.attr(0, paragraph::LINE_PERCENT), None);
+    // The block's own size is what its text is as large as where the text says none: the lines
+    // follow it.
+    world.run(paragraph::SET_TEXT_SIZE, &Args::new().with("value", int(i64::from(pt(8).0))));
+    let smaller = rows(&mut world);
+    assert!(smaller.iter().all(|row| *row == pt(16)), "{smaller:?}");
+    assert!((smaller.len() as u32) < lines, "smaller text takes fewer lines");
+    // No line is less tall than the least said, and the least stands beside the way lines are counted.
+    world.run(paragraph::SET_LINE_HEIGHT, &Args::new().with("least", int(i64::from(pt(30).0))));
+    assert!(rows(&mut world).iter().all(|row| *row == pt(30)));
+    assert_eq!(world.attr(0, paragraph::LINE_OF_SIZE), Some(int(2000)));
+    world.run(paragraph::SET_LINE_HEIGHT, &Args::new().with("least", AttrValue::Null));
+    assert!(rows(&mut world).iter().all(|row| *row == pt(16)));
+    let bad = |world: &mut World, name: &str, args: Args, arg: &str| {
+        assert_eq!(world.try_run(name, &args), Err(CommandError::BadArg(Arc::from(arg))));
+    };
+    bad(&mut world, paragraph::SET_LINE_HEIGHT, Args::new().with("of-size", int(5)), "of-size");
+    bad(&mut world, paragraph::SET_LINE_HEIGHT, Args::new().with("least", int(-1)), "least");
+    let two = Args::new().with("percent", int(150)).with("of-size", int(1500));
+    bad(&mut world, paragraph::SET_LINE_HEIGHT, two, "percent");
+    bad(&mut world, paragraph::SET_TEXT_SIZE, Args::new().with("value", int(1)), "value");
+    world.run(paragraph::SET_TEXT_SIZE, &Args::new());
+    assert_eq!(world.attr(0, paragraph::TEXT_SIZE), None);
 }
 
 #[test]

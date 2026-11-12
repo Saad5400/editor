@@ -65,6 +65,62 @@ pub const HEADER: &str = "table-header";
 /// Say how many rows at the head of the caret's table are shown again on each page: `rows`, or
 /// nothing for none.
 pub const SET_TABLE_HEADER: &str = "set-table-header";
+/// On a table: the room above and below what each of its cells holds, and the room above and
+/// below the table itself, in 1/64 point; a table that says none has the usual.
+pub const PAD_DOWN: &str = "table-pad-down";
+pub const SPACE_BEFORE: &str = "table-space-before";
+pub const SPACE_AFTER: &str = "table-space-after";
+/// Say any of the three for the caret's table: `pad-down`, `before`, `after`; nothing takes one away.
+pub const SET_TABLE_ROOM: &str = "set-table-room";
+/// None of them is more than this.
+const MOST_ROOM: i64 = 200 * 64;
+
+/// A length a table says under a name, within what such a length may be.
+pub(crate) fn length_of(node: &Node, name: &str) -> Option<Au> {
+    match node.attr(key(name)) {
+        Some(AttrValue::Int(length)) => i32::try_from((*length).clamp(0, MOST_ROOM)).ok().map(Au),
+        _ => None,
+    }
+}
+
+/// The room above and below what a cell of this table holds.
+pub(crate) fn pad_of(node: &Node) -> Au {
+    length_of(node, PAD_DOWN).unwrap_or(layout::PAD_V)
+}
+
+/// The room a table says, and the command that says it.
+fn room(r: &mut Registrar<'_>, table: &Name) -> Result<(), RegisterError> {
+    for name in [PAD_DOWN, SPACE_BEFORE, SPACE_AFTER] {
+        r.attr(AttrSpec {
+            name: Name::new(name),
+            value: ValueType::Int,
+            on: Scope::Only(vec![table.clone()]),
+        })?;
+    }
+    r.command(&Name::new(SET_TABLE_ROOM), set_room)
+}
+
+fn set_room(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let mut changes = Vec::new();
+    for (arg, attr) in [("pad-down", PAD_DOWN), ("before", SPACE_BEFORE), ("after", SPACE_AFTER)] {
+        match args.get(arg) {
+            None => {}
+            Some(AttrValue::Null) => changes.push((attr, None)),
+            Some(AttrValue::Int(length)) if (0..=MOST_ROOM).contains(length) => {
+                changes.push((attr, Some(AttrValue::Int(*length))));
+            }
+            Some(_) => return Err(CommandError::BadArg(Arc::from(arg))),
+        }
+    }
+    let Some(at) = here(tx).filter(|_| !changes.is_empty()) else {
+        return Ok(Applied::NotApplicable);
+    };
+    for (attr, value) in changes {
+        tx.set_attr(at.table.id(), key(attr), value)?;
+    }
+    Ok(Applied::Yes)
+}
+
 /// No table shows more rows again than this.
 const MOST_HEADER: i64 = 5;
 /// On a table: `none` or `between`; a table that says nothing is drawn with all its lines.
@@ -335,7 +391,7 @@ fn prose(
         rtl: false,
         header: header_of(node),
         pad: PAD,
-        pad_down: layout::PAD_V,
+        pad_down: pad_of(node),
     })
 }
 
@@ -1203,6 +1259,7 @@ impl Plugin for Table {
             on: Scope::Only(vec![table.clone()]),
         })?;
         r.command(&Name::new(SET_TABLE_HEADER), set_header)?;
+        room(r, &table)?;
         r.command(&Name::new(PICK_ROW), |tx, _| Ok(pick(tx, Pick::Row)))?;
         r.command(&Name::new(PICK_COLUMN), |tx, _| Ok(pick(tx, Pick::Column)))?;
         r.command(&Name::new(PICK_TABLE), |tx, _| Ok(pick(tx, Pick::Table)))?;

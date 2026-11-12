@@ -99,6 +99,7 @@ pub(crate) fn run(
     // Placing nothing here and ending the page before this node is possible unless the node is the first
     // thing on the page.
     let may_refuse = !page.at_start && resume.is_none();
+    let leads = resume.is_none() && node.id() == cx.doc.root().id();
     for child in children.iter_from(first) {
         let child = child.node();
         if !child.is_live() {
@@ -119,6 +120,10 @@ pub(crate) fn run(
         let rules = cx.layouts.rules(child);
         let child_resume = inner.take();
         let gap = match previous {
+            // The first block of the document stands as far under the top of its page as it asks
+            // to stand under a block before it; a block that starts a later page, or a holder
+            // inside the document, stands at the top.
+            None if leads => rules.space_before,
             None => Au::ZERO,
             Some((_, after, _)) if cx.policy.collapse_spacing => after.max(rules.space_before),
             Some((_, after, _)) => after.plus(rules.space_before),
