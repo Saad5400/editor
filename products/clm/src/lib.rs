@@ -23,6 +23,89 @@ pub use ed_plugin_rule as rule;
 pub use ed_plugin_suggest as suggest;
 pub use ed_plugin_table as table;
 
+/// The plugin of the keys that push a block in and out: the tab key at the start of a paragraph or
+/// a title, or with several blocks picked, moves them a step in from where their lines start, and
+/// with shift a step out. It has its say after lists and tables have had theirs: an item of a list
+/// goes a level deeper, a cell gives the caret to the next, and a tab inside a line is a tab.
+pub mod indent {
+    use std::sync::Arc;
+
+    use ed_api::base::Au;
+    use ed_api::model::AttrValue;
+    use ed_api::{Applied, CommandError, Name, Plugin, RegisterError, Registrar, Tx, attr_key, kind_id};
+
+    use super::{editing, heading, list, paragraph, table};
+
+    pub const ID: &str = "indent";
+    /// How far one press moves a block, and how many steps a block goes in at most.
+    pub const STEP: Au = Au::points(24);
+    pub const DEEPEST: i64 = 7;
+
+    fn shift(tx: &mut Tx<'_>, by: i64) -> Result<Applied, CommandError> {
+        let Some((node, at)) = tx.head() else {
+            return Ok(Applied::NotApplicable);
+        };
+        let spans = tx.spans();
+        // In from the start of a block only, or with more than one block picked; out from anywhere.
+        let several = spans.len() > 1;
+        if by > 0 && !several && (at != 0 || spans.iter().any(|(_, from, to)| to > from)) {
+            return Ok(Applied::NotApplicable);
+        }
+        let (plain, title) = (kind_id(&Name::new(paragraph::NODE)), kind_id(&Name::new(heading::NODE)));
+        let key = attr_key(&Name::new(paragraph::INDENT_START));
+        let step = i64::from(STEP.0);
+        let blocks = if several { tx.blocks() } else { vec![node] };
+        let mut moved = false;
+        for block in blocks {
+            let Some(found) = tx.doc().node(block).filter(|found| [plain, title].contains(&found.kind()))
+            else {
+                continue;
+            };
+            let now = match found.attr(key) {
+                Some(AttrValue::Int(now)) => (*now).max(0),
+                _ => 0,
+            };
+            // A block set in by hand between two steps goes to the next step, in or out.
+            let steps = if by > 0 {
+                now.div_euclid(step)
+            } else {
+                now.saturating_add(step).saturating_sub(1).div_euclid(step)
+            };
+            let next = steps.saturating_add(by).clamp(0, DEEPEST).saturating_mul(step);
+            if next != now {
+                tx.set_attr(block, key, Some(next).filter(|next| *next > 0).map(AttrValue::Int))?;
+                moved = true;
+            }
+        }
+        // At a block's start the key is this plugin's also where the block can go no further in:
+        // no tab is written there.
+        Ok(if moved || by > 0 { Applied::Yes } else { Applied::NotApplicable })
+    }
+
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct Indent;
+
+    pub fn plugin() -> Arc<dyn Plugin> {
+        Arc::new(Indent)
+    }
+
+    impl Plugin for Indent {
+        fn id(&self) -> Name {
+            Name::new(ID)
+        }
+
+        fn requires(&self) -> Vec<Name> {
+            [editing::ID, heading::ID, list::ID, paragraph::ID, table::ID].map(Name::new).to_vec()
+        }
+
+        fn register(&self, r: &mut Registrar<'_>) -> Result<(), RegisterError> {
+            r.before(&Name::new(editing::TAB), |tx, _| shift(tx, 1));
+            r.before(&Name::new(editing::BACK_TAB), |tx, _| shift(tx, -1));
+            Ok(())
+        }
+    }
+}
+
 pub fn plugins() -> Vec<Arc<dyn Plugin>> {
     vec![
         document::plugin(),
@@ -39,6 +122,7 @@ pub fn plugins() -> Vec<Arc<dyn Plugin>> {
         comment::plugin(),
         editing::plugin(),
         paste::plugin(),
+        indent::plugin(),
     ]
 }
 

@@ -132,16 +132,28 @@ over text (`view.mark(group, [{ ref, from, to, color }])`).
 
 ## Keys
 
+Tab at the start of a paragraph or a title pushes it a step in, and Shift+Tab a step out (in a
+list the item goes a level deeper, in a table the caret goes to the next cell, inside a line a tab
+is written). Ctrl/⌘ with +, − and 0 shows the pages larger, smaller, and as they are.
 Beside the usual ones (bold, italic, underline, undo, redo, pick everything): Ctrl/⌘+Alt+1…6
 makes the caret's block a title of that level and Ctrl/⌘+Alt+0 a paragraph; Ctrl/⌘+Shift+7 a
 numbered list, +8 a list of dots; Ctrl/⌘+Shift+L, E, R, J put the lines at the start, the middle,
 the end, or from edge to edge; Ctrl/⌘+K makes or changes a link; Alt+Shift+↑/↓ moves the block.
 
+## A menu of your own at the caret
+
+After a change, `view.before()` is the text of the caret's block up to the caret (empty where text
+is picked) and `view.state.caret` is where the caret stands on its page (`page`, `x`, `y`,
+`height`, in 1/64 point). So a menu that opens when `/` is typed at the start of a line is:
+`view.onChange(() => { if (view.before() === '/') openMenuAt(view.state.caret); })`, and its
+items run `delete-backward` and then their command.
+
 ## Copying and pasting
 
 Copying puts the words on the clipboard and, beside them, HTML with their looks, titles, lists,
 tables and links; pasting HTML — from this editor, from Word, from a web page — puts it in with
-those. Ctrl/⌘+Shift+V pastes the words alone. To put content in yourself, run `paste` with the
+those. Ctrl/⌘+Shift+V pastes the words alone. An address pasted over picked words makes them a
+link. To put content in yourself, run `paste` with the
 content as named values ([`commands.md`](commands.md) says how), or `view.bring(html)` with HTML.
 A picture in pasted HTML is put in by its address; a picture's file on the clipboard is put in
 as a picture, through your `upload` if you gave one.

@@ -1459,6 +1459,13 @@ export class EditorView {
         if (this.composing || event.isComposing) {
             return;
         }
+        // The command key with plus, minus and nought shows the pages larger, smaller, and as they are.
+        const sized = (MAC ? event.metaKey : event.ctrlKey) && !event.altKey ? { '=': 1.1, '+': 1.1, '-': 1 / 1.1, '0': 0 }[event.key] : undefined;
+        if (sized !== undefined) {
+            event.preventDefault();
+            this.setZoom(sized === 0 ? 1 : this.zoom * sized);
+            return;
+        }
         // The command key with shift and V puts in the words alone, without their looks.
         this.plainly = (MAC ? event.metaKey : event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'v';
         // The command key with K: a link made of what is picked, or the caret's link changed.
@@ -1717,10 +1724,28 @@ export class EditorView {
         // alone, with the shift key.
         const plain = this.plainly;
         this.plainly = false;
+        const words = event.clipboardData.getData('text/plain');
+        // An address pasted over picked text makes that text lead there.
+        const address = words.trim();
+        if (!plain && this.engine.picked_text() && /^(https?:\/\/|mailto:)\S+$/i.test(address) && address.length <= 2048) {
+            const [linked] = this.send(this.request().run('set-link', { value: address }), true).results.slice(-1);
+            if (linked.changed) {
+                return;
+            }
+        }
         const html = plain ? '' : event.clipboardData.getData('text/html');
         if (!(html && this.bring(html))) {
-            this.insert(event.clipboardData.getData('text/plain'));
+            this.insert(words);
         }
+    }
+
+    /**
+     * The text of the caret's block from its start to the caret, where nothing is picked: what a
+     * page reads after a change to know that a sign was typed at the start of a line — a `/` that
+     * opens its menu at `state.caret`. Empty where text is picked.
+     */
+    before() {
+        return this.engine.before_caret();
     }
 
     /**

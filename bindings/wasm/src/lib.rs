@@ -828,6 +828,28 @@ impl Session {
         self.view.picked_text()
     }
 
+    /// The text of the caret's block from the block's start to the caret, where nothing is picked:
+    /// what a page reads to know that a sign was typed at the start of a line — a `/` that opens a
+    /// menu. Nothing where text is picked or there is no caret.
+    pub fn before_caret(&self) -> String {
+        let editor = self.view.editor();
+        let Some(picked) = editor.selection().filter(|picked| picked.anchor == picked.head) else {
+            return String::new();
+        };
+        let doc = editor.view();
+        let Some(at) = doc.anchor_offset(&picked.head) else {
+            return String::new();
+        };
+        let text = doc.text(at.container).unwrap_or_default();
+        let mut units = 0_u64;
+        let before = text.chars().take_while(|c| {
+            let inside = units < at.offset;
+            units = units.saturating_add(u64::try_from(c.len_utf16()).unwrap_or(1));
+            inside
+        });
+        before.collect()
+    }
+
     /// What is picked as HTML, with its looks, titles, lists and tables: what a browser's
     /// clipboard carries beside the plain text, so that it is pasted as it was. Nothing where
     /// nothing is picked.
@@ -969,6 +991,10 @@ macro_rules! export {
 
             pub fn picked_html(&self) -> String {
                 self.0.picked_html()
+            }
+
+            pub fn before_caret(&self) -> String {
+                self.0.before_caret()
             }
 
             pub fn ask(&self, request: &[u8]) -> Vec<u8> {

@@ -475,6 +475,7 @@ fn the_set_of_plugins_builds() {
         editing::ID,
         clause::ID,
         paste::ID,
+        ed_product_clm::indent::ID,
     ];
     assert_eq!(names, expected);
 }
@@ -8615,4 +8616,61 @@ fn content_that_makes_no_sense_is_refused_and_nothing_goes_in() {
     assert_eq!(world.try_run(paste::PASTE, &brought(&[("n", int(0))])), Ok(Ran::NotApplicable));
     world.run(paste::PASTE, &text(&[("0.0.text", word("a\tb\nc"))]));
     assert_eq!(world.texts(), ["tea\tb\ncxt"]);
+}
+
+#[test]
+fn the_tab_key_pushes_a_block_in_at_its_start_and_is_a_tab_inside_a_line() {
+    use ed_product_clm::indent;
+    let mut world = World::new(sheet(400, 4000));
+    world.write(&["first block", "second", "third"]);
+    let step = i64::from(indent::STEP.0);
+    let pushed = |world: &World, block: usize| match world.attr(block, paragraph::INDENT_START) {
+        Some(AttrValue::Int(far)) => far,
+        _ => 0,
+    };
+    // At the start of a block the block goes a step in; with shift a step out, from anywhere in it.
+    world.caret(0, 0);
+    world.run(editing::TAB, &Args::new());
+    world.run(editing::TAB, &Args::new());
+    assert_eq!((pushed(&world, 0), world.texts()[0].as_str()), (2 * step, "first block"));
+    world.caret(0, 5);
+    world.run(editing::BACK_TAB, &Args::new());
+    assert_eq!(pushed(&world, 0), step);
+    // Inside a line the key writes a tab, and the block stays where it is.
+    world.run(editing::TAB, &Args::new());
+    assert_eq!((pushed(&world, 0), world.texts()[0].as_str()), (step, "first\t block"));
+    // No further in than seven steps, no further out than the edge; out at the edge does nothing.
+    world.caret(1, 0);
+    for _ in 0..10 {
+        world.run(editing::TAB, &Args::new());
+    }
+    assert_eq!(pushed(&world, 1), 7 * step);
+    for _ in 0..7 {
+        world.run(editing::BACK_TAB, &Args::new());
+    }
+    assert_eq!((pushed(&world, 1), world.attr(1, paragraph::INDENT_START)), (0, None));
+    assert_eq!(world.try_run(editing::BACK_TAB, &Args::new()), Ok(Ran::NotApplicable));
+    // Several blocks picked go together, titles too; a block set in by hand goes to the next step.
+    world.caret(2, 0);
+    world.run(heading::SET_HEADING, &Args::new().with("level", int(2)));
+    world.run(paragraph::SET_INDENT, &Args::new().with(paragraph::INDENT_START, int(step + 100)));
+    world.across((1, 2), (2, 3));
+    world.run(editing::TAB, &Args::new());
+    assert_eq!((pushed(&world, 1), pushed(&world, 2)), (step, 2 * step));
+    world.across((1, 2), (2, 3));
+    world.run(editing::BACK_TAB, &Args::new());
+    assert_eq!((pushed(&world, 1), pushed(&world, 2)), (0, step));
+    assert_eq!(world.texts()[1..], ["second", "third"], "what is picked is not written over");
+    // An item of a list goes a level deeper, as before; in a table the caret goes to the next cell.
+    world.caret(1, 0);
+    world.run(list::TOGGLE_LIST, &Args::new().with("kind", word("decimal")));
+    world.run(editing::TAB, &Args::new());
+    assert_eq!((world.attr(1, list::LEVEL), pushed(&world, 1)), (Some(int(1)), 0));
+    world.table(2, 1, 2);
+    let cell = world.texts().len() - 2;
+    world.caret(cell, 0);
+    world.run(editing::TAB, &Args::new());
+    assert_eq!((world.head(), pushed(&world, cell)), ((cell + 1, 0), 0));
+    world.doc().check().unwrap();
+    world.settle();
 }

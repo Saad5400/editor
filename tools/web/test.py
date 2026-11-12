@@ -273,9 +273,16 @@ def main():
         page.keyboard.press('Enter')
         check('a new block asked for in an empty item ends the list',
               'list' not in page.evaluate('window.editor.look()')['attrs'])
+        # Outside a list the key pushes the block in at its start, and writes a tab inside a line.
+        page.keyboard.press('Tab')
+        pushed = page.evaluate("window.editor.look().attrs['indent-start']")
+        page.keyboard.press('Shift+Tab')
+        back = page.evaluate("window.editor.look().attrs['indent-start'] ?? null")
+        check('outside a list the tab key pushes a block in at its start, and with shift out', pushed == 24 * 64 and back is None, (pushed, back))
+        page.keyboard.type('t')
         page.keyboard.press('Tab')
         page.keyboard.press('Shift+ArrowLeft')
-        check('outside a list the tab key writes a tab', picked() == '\t', picked())
+        check('inside a line the tab key writes a tab', picked() == '\t', picked())
         if SHOTS:
             page.screenshot(path=f'{SHOTS}/list.png')
         # A table: its lines are drawn and the tab key goes through its cells.
@@ -900,6 +907,41 @@ def main():
         page.wait_for_timeout(100)
         gone = page.evaluate("window.editor.look().props.link ?? null")
         check('the editor asks for a link in a box of its own: written, kept on Escape, taken away by its button', empty == [True, '', 1] and made == ['https://example.com/boxed', True, True] and shown == ['https://example.com/boxed', 2] and kept == ['https://example.com/boxed', True] and gone is None, (empty, made, shown, kept, gone))
+        # An address pasted over picked words makes them lead there; pasted at a caret it is words.
+        page.keyboard.press('Control+End')
+        page.keyboard.press('Enter')
+        page.keyboard.type('linked by pasting')
+        page.keyboard.press('Shift+Home')
+        only_text = """(text) => {
+            const data = new DataTransfer();
+            data.setData('text/plain', text);
+            document.querySelector('.ed-input').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, cancelable: true }));
+        }"""
+        page.evaluate(only_text, 'https://example.com/pasted')
+        page.keyboard.press('Home')
+        page.keyboard.press('ArrowRight')
+        over = page.evaluate("[window.editor.look().props.link, window.editor.ask('blocks').slice(-1)[0].text]")
+        page.keyboard.press('End')
+        page.evaluate(only_text, ' https://example.com/words')
+        at_caret = page.evaluate("window.editor.ask('blocks').slice(-1)[0].text")
+        check('an address pasted over picked words makes them a link; at a caret it is words', over == ['https://example.com/pasted', 'linked by pasting'] and at_caret == 'linked by pasting https://example.com/words', (over, at_caret))
+        # A page learns what stands before the caret in its block: a sign typed at the start of a
+        # line opens its menu. Keys show the pages larger, smaller, and as they are.
+        page.keyboard.press('Enter')
+        page.keyboard.type('/')
+        slash = page.evaluate("[window.editor.before(), window.editor.state.caret !== null]")
+        page.keyboard.type('ta')
+        more = page.evaluate("window.editor.before()")
+        page.keyboard.press('Shift+ArrowLeft')
+        picked_before = page.evaluate("window.editor.before()")
+        for _ in range(3):
+            page.keyboard.press('Backspace')
+        check('a page is told what stands before the caret in its block', slash == ['/', True] and more == '/ta' and picked_before == '' and page.evaluate("window.editor.before()") == '', (slash, more, picked_before))
+        zoomed = []
+        for key in ['Control+Equal', 'Control+Minus', 'Control+Minus', 'Control+Digit0']:
+            page.keyboard.press(key)
+            zoomed.append(round(page.evaluate('window.editor.zoom'), 3))
+        check('keys show the pages larger, smaller, and as they are', zoomed == [1.1, 1.0, 0.909, 1.0], zoomed)
         # A picture that floats is taken hold of anywhere and moved by the mouse.
         page.keyboard.press('Control+End')
         page.keyboard.press('Enter')
