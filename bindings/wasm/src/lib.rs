@@ -1037,7 +1037,9 @@ impl Session {
         let plain = ed_api::kind_id(&ed_api::Name::new("paragraph"));
         block.is_some_and(|block| {
             doc.text_len(block) == Some(0)
-                && doc.node(block).is_some_and(|node| node.kind() == plain && node.attrs().all(|(_, value, _)| value.is_none()))
+                && doc.node(block).is_some_and(|node| {
+                    node.kind() == plain && node.attrs().all(|(_, value, _)| value.is_none())
+                })
         })
     }
 

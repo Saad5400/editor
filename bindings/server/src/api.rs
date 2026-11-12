@@ -218,8 +218,8 @@ fn wanted(method: &str, body: &[u8]) -> Option<Wanted> {
         Some(_) => return None,
     };
     // What the file is called and who wrote it: a line of plain words each, if said.
-    let mut about = [None, None];
-    for (slot, name) in about.iter_mut().zip(["title", "author"]) {
+    let mut about = [None, None, None, None];
+    for (slot, name) in about.iter_mut().zip(["title", "author", "backdrop", "cover"]) {
         *slot = match said.get(name) {
             None | Some(Value::Null) => None,
             Some(Value::String(words))
@@ -230,10 +230,10 @@ fn wanted(method: &str, body: &[u8]) -> Option<Wanted> {
             Some(_) => return None,
         };
     }
-    let [title, author] = about;
+    let [title, author, backdrop, cover] = about;
     let mut found = Pictures::new();
     let sent = match said.get("pictures") {
-        None => return Some(Wanted { kind, pictures: found, clean, title, author }),
+        None => return Some(Wanted { kind, pictures: found, clean, title, author, backdrop, cover }),
         Some(Value::Object(sent)) => sent,
         Some(_) => return None,
     };
@@ -242,7 +242,7 @@ fn wanted(method: &str, body: &[u8]) -> Option<Wanted> {
         let written: String = file.as_str()?.trim_end_matches('=').replace('+', "-").replace('/', "_");
         found.insert(address.clone(), crate::pass::unbase64(&written)?);
     }
-    Some(Wanted { kind, pictures: found, clean, title, author })
+    Some(Wanted { kind, pictures: found, clean, title, author, backdrop, cover })
 }
 
 /// A word a request's body says under a name, if it says one.

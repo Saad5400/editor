@@ -157,25 +157,8 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
         // The colours that mark the fields to fill: not in the file that is signed and kept.
         let marks =
             [ed_product_clm::field::EMPTY, ed_product_clm::field::FILLED, ed_product_clm::field::WAITED_FOR];
-        // The words alone, or the words with their looks: read as the text reads now.
-        if wanted.kind == FileKind::Text {
-            return Ok(ed_html::plain(&registry.prose(doc, a4()).body).into_bytes());
-        }
-        if wanted.kind == FileKind::Html {
-            return Ok(ed_html::write(&registry.prose(doc, a4()).body).into_bytes());
-        }
-        if wanted.kind == FileKind::Word {
-            let plain: &[ed_api::display::Color] = if wanted.clean { &marks } else { &[] };
-            // The file to sign and keep reads as the text reads now; any other shows what is under review.
-            let sources = ed_docx::Sources {
-                image: &picture,
-                plain,
-                family: family.as_deref(),
-                review: !wanted.clean,
-                title: wanted.title.as_deref(),
-                author: wanted.author.as_deref(),
-            };
-            return Ok(ed_docx::export(&registry.prose(doc, a4()), &sources));
+        if let Some(read) = unpaged(doc, registry, wanted, &picture, family.as_deref(), &marks) {
+            return Ok(read);
         }
         let mut pages = Paginator::new(Arc::clone(registry.layouts()), Policy::default(), a4());
         pages.set_resources(Resources::new().with(Arc::clone(&fonts)));
@@ -193,12 +176,14 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
             by_digest.iter().find(|(found, _)| *found == digest).map(|(_, bytes)| bytes.clone())
         };
         let sheet = pages.geometry();
+        let has = |src: &str| picture(src).is_some();
+        let covered = papered(&mut lists, wanted, (sheet.width, sheet.height), &has)?;
         let sources = ed_pdf::Sources { font: &font, image: &picture };
         // Text that leads somewhere can be clicked in the file, and its titles are listed beside
         // its pages.
         let found = registry.landmarks(doc, &pages);
         let link = |(page, rect, address): (usize, ed_api::display::Rect, Arc<str>)| ed_pdf::Link {
-            page,
+            page: page.saturating_add(covered),
             rect,
             address: address.to_string(),
         };
@@ -210,12 +195,79 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
             titles: found
                 .titles
                 .into_iter()
-                .map(|(level, text, page, y)| ed_pdf::Title { level, text, page, y })
+                .map(|(level, text, page, y)| ed_pdf::Title {
+                    level,
+                    text,
+                    page: page.saturating_add(covered),
+                    y,
+                })
                 .collect(),
         };
         ed_pdf::export_with(&lists, sheet.width, sheet.height, &sources, &marks)
             .map_err(|error| format!("{error:?}"))
     }))
+}
+
+/// The files that are not made of pages: the document's words alone, its words with their looks as
+/// HTML, and a Word file. `None` for a file of pages.
+fn unpaged(
+    doc: &Document,
+    registry: &Registry,
+    wanted: &ed_bind_server::Wanted,
+    picture: &dyn Fn(&str) -> Option<Vec<u8>>,
+    family: Option<&str>,
+    marks: &[ed_api::display::Color],
+) -> Option<Vec<u8>> {
+    match wanted.kind {
+        FileKind::Pdf => None,
+        // Read as the text reads now.
+        FileKind::Text => Some(ed_html::plain(&registry.prose(doc, a4()).body).into_bytes()),
+        FileKind::Html => Some(ed_html::write(&registry.prose(doc, a4()).body).into_bytes()),
+        FileKind::Word => {
+            // The file to sign and keep reads as the text reads now; any other shows what is under review.
+            let sources = ed_docx::Sources {
+                image: picture,
+                plain: if wanted.clean { marks } else { &[] },
+                family,
+                review: !wanted.clean,
+                title: wanted.title.as_deref(),
+                author: wanted.author.as_deref(),
+            };
+            Some(ed_docx::export(&registry.prose(doc, a4()), &sources))
+        }
+    }
+}
+
+/// Set the picture the application asks for behind every page, and the one it asks for as a page
+/// of its own before the first: each as large as the sheet. Says how many pages came before the
+/// document's first. A picture that `has` does not know is refused, not left out.
+fn papered(
+    lists: &mut Vec<ed_api::display::List>,
+    wanted: &ed_bind_server::Wanted,
+    (width, height): (Au, Au),
+    has: &dyn Fn(&str) -> bool,
+) -> Result<usize, String> {
+    let whole = |src: &str| -> Result<Item, String> {
+        if !has(src) {
+            return Err(format!("the picture {src} was not sent along"));
+        }
+        let rect = ed_api::display::Rect { x: Au::ZERO, y: Au::ZERO, width, height };
+        Ok(Item::Image { src: Arc::from(src), rect })
+    };
+    if let Some(src) = &wanted.backdrop {
+        let behind = whole(src)?;
+        for list in lists.iter_mut() {
+            list.items.insert(0, behind.clone());
+            // The texts of a page say which item each belongs to: all have moved one on.
+            for text in &mut list.texts {
+                text.item = text.item.saturating_add(1);
+            }
+        }
+    }
+    if let Some(src) = &wanted.cover {
+        lists.insert(0, ed_api::display::List { items: vec![whole(src)?], texts: Vec::new() });
+    }
+    Ok(usize::from(wanted.cover.is_some()))
 }
 
 /// How often a message to the application is tried before it is given up.

@@ -216,6 +216,10 @@ pub struct Wanted {
     /// What the file is called and who wrote it, for a reader's window and a search of files.
     pub title: Option<String>,
     pub author: Option<String>,
+    /// The address of a picture set behind every page of the file — a letterhead — and of one
+    /// that is a page of its own before the first: a cover. Each as large as the sheet.
+    pub backdrop: Option<String>,
+    pub cover: Option<String>,
 }
 
 /// Who each actor of a document is and the seat they hold: what the door's rule is asked with.

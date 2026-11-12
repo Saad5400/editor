@@ -59,7 +59,7 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 ## The file
 
 - PDF (ADR 0040 gives it links that are followed and an outline of the titles): tags for readers
-  that read aloud (PDF/UA) and for keeping (PDF/A), the cover and the picture behind the pages.
+  that read aloud (PDF/UA) and for keeping (PDF/A).
 - Word file written: lists of levelled numbers (`2.1.3`) as Word's own (they are written out;
   the other kinds are Word's own lists), a suggestion's changes of look as tracked changes,
   WebP pictures, a look in Word itself (checked with LibreOffice only).
@@ -82,7 +82,9 @@ a reader who had not written it. What it found and the groups above did not say,
   `/media/<name>`, which the application answers —, cells merged the old editor's own way,
   columns that say their share, a field's choices and a clause's explanation in words all come
   over.)
-- **The PDF the server makes**: no cover, no picture behind the pages, no form fields.
+- **The PDF the server makes**: no form fields to fill in a reader of PDF files. (A picture
+  behind every page and a cover before the first are in it where the application asks:
+  `"backdrop"`, `"cover"`.)
 - **Menus on the page** (`shell/menus.js` gives a bar over picked text, a list at a `/`, at a
   `+` beside a block and at the other mouse button): a menu on a picture, lists with pictures
   or groups' names in them, a list that opens to the side for a table's size.

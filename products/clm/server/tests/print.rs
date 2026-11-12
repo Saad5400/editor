@@ -250,6 +250,40 @@ fn a_contract_is_handed_over_as_its_words_and_as_html() {
 }
 
 #[test]
+fn a_picture_behind_every_page_and_a_cover_before_the_first_are_in_the_file() {
+    let registry = Registry::build(&plugins()).unwrap();
+    let print = printer(&fonts()).unwrap();
+    let doc = written(&["A contract of one page."]);
+    let logo =
+        std::fs::read(format!("{}/../../../fixtures/images/red.png", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let sent = |backdrop: Option<&str>, cover: Option<&str>| ed_bind_server::Wanted {
+        pictures: ed_bind_server::Pictures::from([("/brand/paper.png".to_owned(), logo.clone())]),
+        backdrop: backdrop.map(str::to_owned),
+        cover: cover.map(str::to_owned),
+        ..ed_bind_server::Wanted::default()
+    };
+    let pages = |file: &[u8]| {
+        let text = String::from_utf8_lossy(file);
+        let at = text.find("/Count ").unwrap();
+        text[at + 7..].split(|c: char| !c.is_ascii_digit()).next().unwrap().parse::<usize>().unwrap()
+    };
+    let plain = print(&doc, &registry, &sent(None, None)).unwrap();
+    let behind = print(&doc, &registry, &sent(Some("/brand/paper.png"), None)).unwrap();
+    let covered = print(&doc, &registry, &sent(None, Some("/brand/paper.png"))).unwrap();
+    let both = print(&doc, &registry, &sent(Some("/brand/paper.png"), Some("/brand/paper.png"))).unwrap();
+    assert_eq!([pages(&plain), pages(&behind), pages(&covered), pages(&both)], [1, 1, 2, 2]);
+    assert!(behind.len() > plain.len() + 50 && covered.len() > plain.len() + 50);
+    assert!(both.len() > covered.len(), "the picture is behind the page after the cover too");
+    // A picture that was not sent along is said, not left out in silence.
+    let missing = print(&doc, &registry, &sent(Some("/brand/other.png"), None));
+    assert_eq!(missing, Err("the picture /brand/other.png was not sent along".to_owned()));
+    assert!(print(&doc, &registry, &sent(None, Some("/brand/other.png"))).is_err());
+    if let Ok(dir) = std::env::var("ED_KEEP_FILES") {
+        std::fs::write(format!("{dir}/both.pdf"), &both).unwrap();
+    }
+}
+
+#[test]
 fn a_printer_needs_a_directory_with_fonts_in_it() {
     let reason = |dir: &std::path::Path| printer(dir).err().unwrap();
     let missing = std::env::temp_dir().join("ed-print-no-such-directory");
