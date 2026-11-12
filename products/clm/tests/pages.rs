@@ -474,6 +474,7 @@ fn the_set_of_plugins_builds() {
         comment::ID,
         editing::ID,
         clause::ID,
+        paste::ID,
     ];
     assert_eq!(names, expected);
 }
