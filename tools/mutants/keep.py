@@ -6,7 +6,6 @@ S = 'products/clm/src/lib.rs'
 MUTANTS = [
  ('any seat keeps documents', H, '            (Some(door), Some((_, seat))) if !(door.keeps)(&seat) => {', '            (Some(_), Some((_, seat))) if seat.is_empty() => {'),
  ('no pass is needed to keep documents', H, '        let admitted = self.admitted(doc, pass).map_err(Refusal::Door)?;\n        match (&self.door, admitted) {', '        let admitted = self.admitted(doc, pass).ok().flatten();\n        match (&self.door, admitted) {'),
- ('a copy is made over a document that is stored', H, '''        if self.dir.join(doc).exists() {\n            return Err(Refusal::Room(format!("{doc} is stored already")));\n        }\n        let source''', '''        let source'''),
  ('a copy is made out of nothing', H, '''        if !named(from) || !self.dir.join(from).is_dir() {\n            return Err(Refusal::Room("no such document to copy".to_owned()));\n        }\n''', ''),
  ('the other is read under a name that is no document\'s', H, '        if !named(from) || !self.dir.join(from).is_dir() {', '        if !self.dir.join(from).is_dir() {'),
  ('the copy is an empty document', H, '            (source.sequencer.state().clone(), source.next_actor)', '            (self.blank.clone(), source.next_actor)'),

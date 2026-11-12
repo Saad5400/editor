@@ -428,6 +428,45 @@ def main():
         page.keyboard.up('Control')
         check('a click with the command key follows it', page.evaluate('window.followed') == ['https://example.com/terms'],
               page.evaluate('window.followed'))
+        # What the application shows with its documents and is no part of them: a picture behind every
+        # page, and a cover before the first.
+        corner = """() => {
+            const canvas = document.querySelector('.ed-page:not(.ed-cover) canvas');
+            return [...canvas.getContext('2d').getImageData(3, 3, 1, 1).data].slice(0, 3);
+        }"""
+        plain = page.evaluate(corner)
+        page.evaluate("window.editor.setBackdrop('/fixtures/images/red.png')")
+        page.wait_for_function("window.editor.picture('/fixtures/images/red.png').ready")
+        page.wait_for_timeout(100)
+        behind = page.evaluate(corner)
+        check('a picture the application gives is drawn behind every page', plain == [255, 255, 255] and behind[0] > 150 and behind[1] < 60, (plain, behind))
+        page.evaluate("window.editor.setBackdrop(null)")
+        check('and taken away again', page.evaluate(corner) == [255, 255, 255])
+        page.keyboard.press('Control+Home')
+        was = page.evaluate("[window.editor.top(0), window.editor.state.caret, window.editor.state.pages]")
+        page.evaluate("window.editor.setCover('/fixtures/images/red.png')")
+        cover = page.evaluate("""() => {
+            const sheet = document.querySelector('.ed-cover');
+            const top = Number.parseFloat(sheet.style.top);
+            return [window.editor.top(0), sheet.getBoundingClientRect().height, window.editor.top(0) - top, window.editor.state.pages];
+        }""")
+        check('a cover stands before the first page as a sheet of its own', cover[0] > was[0] + cover[1] - 1 and abs(cover[2] - (cover[1] + 16)) < 1 and cover[3] == was[2], (was, cover))
+        # A click on the first page's text still lands where it stood: the end of its first line.
+        page.keyboard.press('End')
+        there = page.evaluate('window.editor.state.caret')
+        page.keyboard.press('Control+End')
+        page.keyboard.press('Control+Home')
+        page.evaluate("document.getElementById('host').scrollTop = window.editor.top(0) - 20")
+        page.wait_for_timeout(100)
+        spot = page.evaluate("""(caret) => {
+            const k = window.editor.scale / 64;
+            const box = document.querySelector('.ed-page[data-page="0"]').getBoundingClientRect();
+            return [box.left + caret.x * k + 1, box.top + (caret.y + caret.height / 2) * k];
+        }""", there)
+        page.mouse.click(spot[0], spot[1])
+        check('a click below the cover lands on the text it shows', page.evaluate('window.editor.state.caret') == there, (page.evaluate('window.editor.state.caret'), there))
+        page.evaluate("window.editor.setCover(null)")
+        check('without it the first page is first again', page.evaluate("[window.editor.top(0), document.querySelector('.ed-cover')]") == [was[0], None])
         # What the application lays over text it knows by a block's name, and going to that block.
         page.keyboard.press('Control+End')
         page.keyboard.press('Enter')

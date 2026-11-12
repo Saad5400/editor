@@ -549,9 +549,6 @@ impl Hub {
         if !named(from) || !self.dir.join(from).is_dir() {
             return Err(Refusal::Room("no such document to copy".to_owned()));
         }
-        if self.dir.join(doc).exists() {
-            return Err(Refusal::Room(format!("{doc} is stored already")));
-        }
         let source = self.room(from).map_err(Refusal::Room)?;
         let (state, next_actor) = {
             let source = locked(&source);

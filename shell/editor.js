@@ -51,6 +51,11 @@ export class EditorView {
         // The others writing this document, by their number: the name and colour each is shown in.
         this.others = new Map();
         this.othersStamp = 0;
+        // What the application shows with its documents and is no part of them: a cover before the
+        // first page, a picture behind every page.
+        this.cover = options.cover || null;
+        this.backdrop = options.backdrop || null;
+        this.coverSheet = null;
         this.dragging = false;
         this.composing = false;
         // How many UTF-16 units of the text being composed stand in the document.
@@ -291,12 +296,62 @@ export class EditorView {
         }
         // The page at the top of the window and how far down it the window starts, in points.
         const step = this.pageHeight + GAP;
-        const page = Math.max(0, Math.floor((this.host.scrollTop - GAP) / step));
+        const page = Math.max(0, Math.floor((this.host.scrollTop - GAP - this.lead) / step));
         const down = (this.host.scrollTop - this.top(page)) / this.scale;
         this.scale = next;
         this.size();
         this.host.scrollTop = Math.max(0, this.top(page) + down * next);
         this.draw();
+    }
+
+    /** How far down the first page starts because a cover stands before it. */
+    get lead() {
+        return this.cover ? this.pageHeight + GAP : 0;
+    }
+
+    /**
+     * A picture shown as a sheet of its own before the first page — the cover the application keeps
+     * for its documents — or nothing for none. It is no part of the document.
+     */
+    setCover(src) {
+        this.cover = src || null;
+        this.draw();
+    }
+
+    /**
+     * A picture drawn behind every page, over the whole sheet — the paper the application's documents
+     * are written on — or nothing for none. It is no part of the document.
+     */
+    setBackdrop(src) {
+        this.backdrop = src || null;
+        for (const entry of this.shown.values()) {
+            entry.drawn = '';
+        }
+        this.draw();
+    }
+
+    /** Show the cover's sheet, or take it away. */
+    placeCover() {
+        if (!this.cover) {
+            this.coverSheet?.remove();
+            this.coverSheet = null;
+            return;
+        }
+        if (!this.coverSheet) {
+            this.coverSheet = this.host.ownerDocument.createElement('div');
+            this.coverSheet.className = 'ed-page ed-cover';
+            this.coverSheet.append(this.host.ownerDocument.createElement('img'));
+            this.pages.append(this.coverSheet);
+        }
+        const [picture] = this.coverSheet.children;
+        const address = this.resolve(this.cover);
+        if (picture.getAttribute('src') !== address) {
+            picture.setAttribute('src', address);
+        }
+        picture.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block';
+        this.coverSheet.style.top = `${GAP}px`;
+        this.coverSheet.style.width = `${this.pageWidth}px`;
+        this.coverSheet.style.height = `${this.pageHeight}px`;
     }
 
     get pageWidth() {
@@ -308,7 +363,7 @@ export class EditorView {
     }
 
     top(page) {
-        return GAP + page * (this.pageHeight + GAP);
+        return GAP + this.lead + page * (this.pageHeight + GAP);
     }
 
     /** Scroll so that the caret is in the window. */
@@ -335,8 +390,10 @@ export class EditorView {
         const { pages } = this.state;
         this.size();
         const step = this.pageHeight + GAP;
-        const first = Math.max(0, Math.floor((this.host.scrollTop - GAP) / step));
-        const last = Math.min(pages - 1, Math.floor((this.host.scrollTop + this.host.clientHeight) / step));
+        const from = this.host.scrollTop - this.lead;
+        const first = Math.max(0, Math.floor((from - GAP) / step));
+        const last = Math.min(pages - 1, Math.floor((from + this.host.clientHeight) / step));
+        this.placeCover();
         for (const [page, entry] of this.shown) {
             if (page < first || page > last) {
                 entry.element.remove();
@@ -378,7 +435,8 @@ export class EditorView {
         const digest = signature(this.engine.digests(page, 1));
         const marks = this.engine.overlay(page);
         // Drawn again only when what the page shows, its marks, the others' names or its size differ.
-        const stamp = `${width}x${height} ${digest} ${signature(marks)} ${this.focused} ${this.othersStamp}`;
+        const paper = this.backdrop ? this.picture(this.backdrop) : null;
+        const stamp = `${width}x${height} ${digest} ${signature(marks)} ${this.focused} ${this.othersStamp} ${this.backdrop} ${paper?.ready}`;
         if (entry.drawn === stamp) {
             return;
         }
@@ -400,6 +458,9 @@ export class EditorView {
         main.setTransform(1, 0, 0, 1, 0, 0);
         main.fillStyle = '#fff';
         main.fillRect(0, 0, width, height);
+        if (paper?.ready) {
+            main.drawImage(paper.element, 0, 0, width, height);
+        }
         this.paint(main, behind, k);
         this.paint(main, items, k);
         this.nameOthers(main, page, k, ratio);
@@ -512,14 +573,14 @@ export class EditorView {
     /** Where on which page a pointer is, in 1/64 point. */
     place(event) {
         const box = this.pages.getBoundingClientRect();
-        const y = event.clientY - box.top;
+        const y = event.clientY - box.top - this.lead;
         const step = this.pageHeight + GAP;
         const page = Math.min(Math.max(Math.floor(y / step), 0), Math.max(this.state.pages - 1, 0));
         const k = AU / this.scale;
         return {
             page,
             x: Math.round((event.clientX - box.left) * k),
-            y: Math.round((y - this.top(page)) * k),
+            y: Math.round((y + this.lead - this.top(page)) * k),
         };
     }
 

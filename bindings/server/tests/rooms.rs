@@ -1019,6 +1019,8 @@ fn the_application_makes_a_document_out_of_another_and_takes_one_away() {
         |method: &str, path: &str, pass: Option<&[u8]>, body: &str| http(address, method, path, pass, body).0;
     assert_eq!(status("PUT", "/v1/docs/deal-11", Some(&owner("deal-11")), r#"{"copy_of":"model"}"#), 422);
     assert_eq!(status("PUT", "/v1/docs/deal-12", Some(&owner("deal-12")), "{}"), 422, "a copy of nothing");
+    assert_eq!(status("PUT", "/v1/docs/deal-12", Some(&owner("deal-12")), r#"{"copy_of":"nothing"}"#), 422);
+    assert!(!dir.join("deal-12").exists());
     assert_eq!(status("PUT", "/v1/docs/deal-12", Some(&owner("deal-12")), "not json"), 422);
     assert_eq!(status("PUT", "/v1/docs/deal-12", None, r#"{"copy_of":"model"}"#), 401);
     assert_eq!(
