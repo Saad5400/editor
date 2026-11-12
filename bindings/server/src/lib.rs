@@ -38,7 +38,7 @@ use ed_model::{AllowAll, Document, Op, Policy, Txn};
 use ed_sync::{FileStore, Sequencer};
 
 pub use api::serve_api;
-pub use serve::serve;
+pub use serve::{LONGEST_MESSAGE, serve};
 
 /// The actor whose ids the server's own repairs are made of. No user is given this number.
 pub const REPAIRER: u64 = 2;
@@ -58,6 +58,8 @@ const VERSION: u32 = 8;
 const SAVE: u32 = 9;
 /// The longest a client's word about where it is may be, in bytes.
 const LONGEST_WHERE: usize = 64;
+/// A room found empty and unasked for by this many sweeps in a row is closed.
+const QUIET: u32 = 2;
 
 struct In<'a>(&'a [u8]);
 
@@ -315,8 +317,11 @@ pub struct Hub {
     door: Option<Door>,
     printer: Option<Arc<Printer>>,
     heard: Option<Arc<Heard>>,
-    rooms: Mutex<BTreeMap<String, Arc<Mutex<Room>>>>,
+    rooms: Mutex<BTreeMap<String, Open>>,
 }
+
+/// An open room, and how many sweeps in a row found it empty and unasked for.
+type Open = (Arc<Mutex<Room>>, u32);
 
 impl core::fmt::Debug for Hub {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -395,7 +400,8 @@ impl Hub {
     /// The room of a document, opened from what is stored if nobody is in it.
     fn room(&self, doc: &str) -> Result<Arc<Mutex<Room>>, String> {
         let mut rooms = locked(&self.rooms);
-        if let Some(room) = rooms.get(doc) {
+        if let Some((room, quiet)) = rooms.get_mut(doc) {
+            *quiet = 0;
             return Ok(Arc::clone(room));
         }
         let dir = self.dir.join(doc);
@@ -417,7 +423,7 @@ impl Hub {
         let room =
             Room { sequencer, peers: BTreeMap::new(), next_peer: 1, next_actor, actors, seated, seats };
         let room = Arc::new(Mutex::new(room));
-        rooms.insert(doc.to_owned(), Arc::clone(&room));
+        rooms.insert(doc.to_owned(), (Arc::clone(&room), 0));
         Ok(room)
     }
 
@@ -636,7 +642,7 @@ impl Hub {
         self.keeper(doc, pass)?;
         // Held to the end: nobody opens the room while its document is taken away.
         let mut rooms = locked(&self.rooms);
-        if let Some(room) = rooms.get(doc) {
+        if let Some((room, _)) = rooms.get(doc) {
             if !locked(room).peers.is_empty() {
                 return Err(Refusal::Room("people are in the document".to_owned()));
             }
@@ -867,8 +873,36 @@ impl Hub {
         Ok(true)
     }
 
+    /// Close the rooms nobody is in and nobody asked for since the sweep before: what they hold is
+    /// stored, and a room is opened again from it by whoever comes next. Called now and then, so
+    /// that a server does not keep in memory every document it was ever asked about. How many rooms
+    /// were closed.
+    pub fn sweep(&self) -> usize {
+        let mut rooms = locked(&self.rooms);
+        let before = rooms.len();
+        rooms.retain(|_, (room, quiet)| {
+            // Someone holds the room this moment, or sits in it: it is not quiet.
+            if Arc::strong_count(room) > 1 || !locked(room).peers.is_empty() {
+                *quiet = 0;
+                return true;
+            }
+            *quiet = quiet.saturating_add(1);
+            if *quiet < QUIET {
+                return true;
+            }
+            let _ = locked(room).sequencer.checkpoint();
+            false
+        });
+        before.saturating_sub(rooms.len())
+    }
+
+    /// How many rooms are open.
+    pub fn open(&self) -> usize {
+        locked(&self.rooms).len()
+    }
+
     /// Give a seat up. The last one out leaves the document stored as one checkpoint. The room itself
-    /// stays open for whoever comes next.
+    /// stays open for whoever comes next, until a sweep finds it quiet.
     pub fn leave(&self, seat: &Seat) {
         let Ok(room) = self.room(&seat.doc) else {
             return;

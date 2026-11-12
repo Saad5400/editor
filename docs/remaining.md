@@ -54,8 +54,9 @@ version shown on the pages, the Word file, handles for a finger — are built (A
   server), a Vue component over the editor's element (compiled, not run in a page), and the steps.
   Left for CLM: who gets which seat, the panels beside the pages, the move of production's
   contracts.
-- Rooms closed when nobody has been in them for long; limits on what one connection may send; more
-  than one server process for one document; a store on a database.
+- How often one connection may send (one message is at most 8 MB; a room nobody is in is closed
+  within two minutes and opened again from what is stored); more than one server process for one
+  document; a store on a database.
 - A seat taken away while its holder is in the room; passes good once only; two secrets at a time.
 
 ## Not tried

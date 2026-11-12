@@ -94,6 +94,74 @@ fn texts(session: &Session) -> Vec<String> {
     text_blocks(doc).into_iter().map(|block| doc.text(block).unwrap()).collect()
 }
 
+#[test]
+fn a_room_nobody_is_in_is_closed_and_opened_again_from_what_is_stored() {
+    let dir = fresh("quiet");
+    let hub = hub(&dir);
+    let mut ann = join(&hub, "kept");
+    let ben = join(&hub, "other");
+    ann.session.dispatch(&typed("kept words"));
+    settle(&hub, core::slice::from_mut(&mut ann));
+    assert_eq!(hub.open(), 2);
+    // A room someone sits in is never closed, however often it is looked at.
+    assert_eq!([hub.sweep(), hub.sweep(), hub.sweep()], [0, 0, 0]);
+    hub.leave(&ann.seat);
+    // Empty at one sweep it stays; empty at the next too, it is closed. The other is as it was.
+    assert_eq!((hub.sweep(), hub.open()), (0, 2));
+    assert_eq!((hub.sweep(), hub.open()), (1, 1));
+    assert_eq!((hub.sweep(), hub.open()), (0, 1));
+    // Whoever comes next finds what was written.
+    let back = join(&hub, "kept");
+    assert_eq!(texts(&back.session), ["kept words"]);
+    hub.leave(&back.seat);
+    // Asked about between two sweeps, an empty room is not quiet: it is closed two sweeps later.
+    assert_eq!(hub.sweep(), 0);
+    assert!(hub.ask("kept", &[], field::FIELDS, &Args::new()).unwrap().is_some());
+    assert_eq!(hub.sweep(), 0);
+    assert_eq!((hub.sweep(), hub.open()), (1, 1));
+    hub.leave(&ben.seat);
+    assert_eq!([hub.sweep(), hub.sweep(), hub.open()], [0, 1, 0]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_message_longer_than_any_change_ends_the_connection() {
+    let dir = fresh("long");
+    let hub = Arc::new(hub(&dir));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let serving = Arc::clone(&hub);
+    std::thread::spawn(move || serve(&listener, &serving));
+    let connect = || {
+        let (mut socket, _) = tungstenite::connect(format!("ws://{address}/")).unwrap();
+        socket.send(tungstenite::Message::Binary(hello("shared", 0).into())).unwrap();
+        socket.read().unwrap();
+        socket
+    };
+    // Just under the limit, nonsense is answered as nonsense and the connection stays.
+    let mut socket = connect();
+    let long = vec![77u8; ed_bind_server::LONGEST_MESSAGE - 64];
+    socket.send(tungstenite::Message::Binary(long.into())).unwrap();
+    assert!(refusal(&socket.read().unwrap().into_data()).contains("cannot be read"));
+    // Over it, the server reads no further: the connection is over, and others come in as before.
+    let longer = vec![77u8; ed_bind_server::LONGEST_MESSAGE + 1];
+    let _ = socket.send(tungstenite::Message::Binary(longer.into()));
+    let mut over = false;
+    for _ in 0..50 {
+        match socket.read() {
+            Ok(tungstenite::Message::Binary(_)) => panic!("an answer to a message that long"),
+            Ok(_) => {}
+            Err(_) => {
+                over = true;
+                break;
+            }
+        }
+    }
+    assert!(over);
+    let _ = connect();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn fresh(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("ed-rooms-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

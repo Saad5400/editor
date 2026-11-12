@@ -5,15 +5,24 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::time::Duration;
 
+use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Error, Message, WebSocket};
 
 use crate::Hub;
 
 /// How long a connection waits for its client before it looks for what the room has for it.
 const TURN: Duration = Duration::from_millis(20);
+/// How often the rooms nobody is in are looked for.
+const SWEEP: Duration = Duration::from_secs(60);
+/// No message from a connection is longer: a change with a picture in it is the longest there is,
+/// and the shell keeps pictures over about 3 MB out of the document.
+pub const LONGEST_MESSAGE: usize = 8 << 20;
 
 fn connection(hub: &Hub, stream: TcpStream) {
-    let Ok(mut socket) = tungstenite::accept(stream) else {
+    let limits = WebSocketConfig::default()
+        .max_message_size(Some(LONGEST_MESSAGE))
+        .max_frame_size(Some(LONGEST_MESSAGE));
+    let Ok(mut socket) = tungstenite::accept_with_config(stream, Some(limits)) else {
         return;
     };
     if socket.get_ref().set_read_timeout(Some(TURN)).is_err() {
@@ -52,7 +61,18 @@ fn turn(hub: &Hub, socket: &mut WebSocket<TcpStream>, seat: &mut Option<crate::S
 }
 
 /// Take connections until the listener fails. Each connection speaks the messages of [`Hub`].
+/// Meanwhile the rooms nobody is in are closed now and then.
 pub fn serve(listener: &TcpListener, hub: &Arc<Hub>) {
+    let rooms = Arc::downgrade(hub);
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(SWEEP);
+            let Some(hub) = rooms.upgrade() else {
+                return;
+            };
+            hub.sweep();
+        }
+    });
     for stream in listener.incoming() {
         let Ok(stream) = stream else {
             return;

@@ -26,6 +26,11 @@ ed-clm-server <address> <documents> <secret file> [application's address [fonts 
 
 Documents of the old editor are moved once with `ed-clm-migrate <file> <documents>` [0020].
 
+The server keeps a document in memory while someone is in its room or the application asks about
+it; a room nobody is in is closed within two minutes and opened again from what is stored when
+someone next comes. No message from a browser may be longer than 8 MB — a connection that sends
+one is ended.
+
 ## 2. Passes
 
 Nobody enters a document's room without a pass the application signed [0023]: five lines — `v1`,
