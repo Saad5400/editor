@@ -428,6 +428,23 @@ def main():
         page.keyboard.up('Control')
         check('a click with the command key follows it', page.evaluate('window.followed') == ['https://example.com/terms'],
               page.evaluate('window.followed'))
+        # What the application lays over text it knows by a block's name, and going to that block.
+        page.keyboard.press('Control+End')
+        page.keyboard.press('Enter')
+        page.keyboard.type('marked words here')
+        page.evaluate("window.editor.run('set-ref', { value: 'note-7' })")
+        last = state()['pages'] - 1
+        none = page.evaluate(COLOURED, [last, 0x12, 0xB8, 0x86])
+        shown = page.evaluate("window.editor.mark('notes', [{ ref: 'note-7', from: 7, to: 12, color: 0x12b886ff }, { ref: 'nobody' }])")
+        laid = page.evaluate(COLOURED, [last, 0x12, 0xB8, 0x86])
+        check('the application lays a colour over words of a block it names', shown == 1 and none['count'] == 0 and laid['count'] > 200 and laid['height'] > 10 * pt, (shown, none, laid))
+        told = page.evaluate("window.editor.ask('blocks', { ref: 'note-7' })")
+        check('and reads the block by its name', len(told) == 1 and told[0]['text'] == 'marked words here' and told[0]['kind'] == 'paragraph' and told[0]['page'] == last, told)
+        page.evaluate("document.getElementById('host').scrollTop = 0")
+        went = page.evaluate("[window.editor.revealBlock('note-7'), window.editor.revealBlock('nobody'), document.getElementById('host').scrollTop]")
+        check('and goes to it', went[0] is True and went[1] is False and went[2] > 500, went)
+        page.evaluate("window.editor.mark('notes')")
+        check('taken away, the colour is gone', page.evaluate(COLOURED, [last, 0x12, 0xB8, 0x86])['count'] == 0)
         # The pages shown larger and smaller: the same page, the same places, what was at the top of
         # the window still there.
         page.keyboard.press('Control+Home')

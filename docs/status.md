@@ -162,7 +162,9 @@ seats everyone it lets in — and stays as it is. Coming back after a cut connec
 through, answered by a word committed unheard before a long absence, by turning someone back
 before the room empties, and by an outbox that must be empty after sending again. Where the others write (ADR 0025): `tools/mutants/others.py` (26); two got
 through, answered by a caret that must stand at the end its owner moves. Text being composed (ADR 0026):
-`tools/mutants/compose.py` (13); one got through, a limit that could not matter, now gone.
+`tools/mutants/compose.py` (13); one got through, a limit that could not matter, now gone. Blocks by name and marks over text
+(ADR 0027): `tools/mutants/marks.py` (19, all caught) and `tools/mutants/rewrite.py` (19): two got
+through, both checks made twice, now made once.
 
 The random test of suggestions in the core (`a_suggest_only_user_cannot_change_the_original`) found,
 with a seed it had not met, a fault older than this stage: rejecting a suggestion that had split a
@@ -204,7 +206,7 @@ in it.
 | --- | --- | --- |
 | The bridge (study 06 §3.7; ADR 0006) | built: `ed-bind-wasm::Session` (requests as bytes: clicks, key moves, commands by name, undo, redo, more pages, a new sheet, commits from the server; replies with what changed, the page count and the caret; pages, marks and glyph shapes as bytes; an outbox for the server) and `products/clm/wasm-editor`, the one crate with `wasm-bindgen`. Missing: a new instance after a panic, generated TypeScript, permissions at open | `bindings/wasm/tests/session.rs` (23 tests), also inside 32-bit wasm |
 | Glyph shapes (study 03 §3.2) | built: `Font::outline`, in font units, through the font reader the shaper uses. Fonts with PostScript outlines are read by the same call but no test font has them | `a_glyph_has_a_shape_to_draw_and_a_space_has_none`, `glyph_shapes_are_the_same_everywhere` |
-| The shell (study 06 §3.7) | built: `shell/wire.js` and `shell/editor.js`: only the pages in the window are kept, each drawn on a canvas from glyph shapes, with a second canvas for the caret; keys, mouse with dragging, typed text through an unseen field at the caret, copy, cut, paste, undo and redo; pages not made yet are made a few at a time between the user's doings. text being composed is seen as it changes (ADR 0026); the pages shown larger or smaller, from a quarter to four times, by `setZoom` or the wheel with the command key, what was at the top of the window staying there. Missing: touch handles | `cargo xtask web-test`: 84 checks in a real Chromium |
+| The shell (study 06 §3.7) | built: `shell/wire.js` and `shell/editor.js`: only the pages in the window are kept, each drawn on a canvas from glyph shapes, with a second canvas for the caret; keys, mouse with dragging, typed text through an unseen field at the caret, copy, cut, paste, undo and redo; pages not made yet are made a few at a time between the user's doings. text being composed is seen as it changes (ADR 0026); the pages shown larger or smaller, from a quarter to four times, by `setZoom` or the wheel with the command key, what was at the top of the window staying there. Missing: touch handles | `cargo xtask web-test`: 88 checks in a real Chromium |
 
 Planted bugs in the bridge (`tools/mutants/bridge.py`, 56): 54 caught. The first round caught 36; the
 twenty that got through led to four new tests and sharper checks in five more (which of an overlay's two

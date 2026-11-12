@@ -146,6 +146,34 @@ export class EditorView {
         return answers(this.engine.ask(new Request().named(name, args).encode()));
     }
 
+    /**
+     * Lay colours over stretches of text for the application — what a note is about, what a search
+     * found — as one group under a name, in place of what the group showed before; no stretches show
+     * the group no longer. Each stretch: `{ ref, from, to, color }` — the name the application knows
+     * the block by, where the stretch starts and ends in it in UTF-16 units (the whole block when left
+     * out), and a colour of four bytes (red, green, blue, how solid). Says how many are shown. Nothing
+     * of it is stored or seen by anyone else.
+     */
+    mark(group, stretches = []) {
+        const request = new Request().str(group).word(stretches.length);
+        for (const { ref, from = 0, to = 0xffffffff, color = 0xffe06699 } of stretches) {
+            request.str(ref).word(from).word(to).word(color);
+        }
+        const shown = this.engine.mark(request.encode());
+        this.draw();
+        return shown;
+    }
+
+    /** Scroll to the block the application knows by a name. `false` if there is none on the pages made. */
+    revealBlock(ref) {
+        const [found] = this.ask('blocks', { ref }) ?? [];
+        if (!found || found.page === undefined) {
+            return false;
+        }
+        this.reveal(found);
+        return true;
+    }
+
     /** What a toolbar shows: `{canUndo, canRedo, props, mixed, attrs}` at the caret or of the picked text. */
     look() {
         return look(this.engine.look());

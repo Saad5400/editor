@@ -6293,3 +6293,98 @@ fn text_being_composed_is_replaced_as_it_changes_and_undone_with_the_typing() {
     world.run(editing::INSERT_TEXT, &put("عقد", 2));
     assert_eq!(state(&world), ("ab عقد".to_owned(), 6));
 }
+
+#[test]
+fn the_application_rewrites_adds_and_removes_blocks_by_their_names() {
+    let mut world = World::new(sheet(400, 2000));
+    world.write(&["The buyer pays  within ten days.", "second"]);
+    // The first block: a bold word, a field in the middle, and the application's name for it.
+    world.pick(0, 4, 9);
+    world.run(marks::TOGGLE_BOLD, &Args::new());
+    world.field(0, 15, "sum", "Sum", "text");
+    world.caret(0, 0);
+    world.run(paragraph::SET_REF, &Args::new().with("value", word("pay")));
+    let text = |world: &World, block: usize| world.texts()[block].clone();
+    assert_eq!(text(&world, 0), "The buyer pays \u{FFFC} within ten days.");
+    let write = |name: &str, text: &str| Args::new().with("ref", word(name)).with("text", word(text));
+    let bold = |world: &World, at: u64| {
+        let ids = world.doc().ids_between(world.block(0), at, at + 1).unwrap();
+        let props = world.doc().char_props(ids.iter().next().unwrap());
+        props[0].1.get(ed_api::prop_key(&Name::new(marks::BOLD), true)).is_some()
+    };
+    // Only what differs is written anew: the field stays the field it was, the bold word stays bold,
+    // and a caret after the changed words stays after them.
+    world.caret(0, 16);
+    let field_before = field::find(world.doc(), "sum").unwrap();
+    world.run(paragraph::WRITE_BLOCK, &write("pay", "The buyer pays \u{FFFC} within thirty days."));
+    assert_eq!(text(&world, 0), "The buyer pays \u{FFFC} within thirty days.");
+    assert_eq!(field::find(world.doc(), "sum"), Some(field_before));
+    assert_eq!((bold(&world, 4), bold(&world, 8), bold(&world, 10)), (true, true, false));
+    assert_eq!(world.head(), (0, 16));
+    // One step back gives the old words.
+    assert!(world.editor.undo().is_some());
+    assert_eq!(text(&world, 0), "The buyer pays \u{FFFC} within ten days.");
+    // What takes the place of bold words is bold; what is put where nothing went is as its place.
+    world.run(paragraph::WRITE_BLOCK, &write("pay", "The seller pays \u{FFFC} within ten days."));
+    assert_eq!(text(&world, 0), "The seller pays \u{FFFC} within ten days.");
+    assert!((4..10).all(|at| bold(&world, at)) && !bold(&world, 3) && !bold(&world, 11));
+    world.run(paragraph::WRITE_BLOCK, &write("pay", "The seller pays \u{FFFC} within ten working days."));
+    assert_eq!(text(&world, 0), "The seller pays \u{FFFC} within ten working days.");
+    // The same words again change nothing.
+    let same = write("pay", "The seller pays \u{FFFC} within ten working days.");
+    assert_eq!(world.try_run(paragraph::WRITE_BLOCK, &same), Ok(Ran::NotApplicable));
+    // Words that leave the field out take it away; a field cannot be written in where none was.
+    let bad = |name: &str| Err(CommandError::BadArg(Arc::from(name)));
+    let ran = |world: &mut World, name: &str, args: &Args| world.try_run(name, args).map(|_| ());
+    assert_eq!(
+        ran(&mut world, paragraph::WRITE_BLOCK, &write("pay", "A \u{FFFC} and \u{FFFC}.")),
+        bad("text")
+    );
+    assert_eq!(ran(&mut world, paragraph::WRITE_BLOCK, &write("pay", "bell\u{7}")), bad("text"));
+    assert_eq!(ran(&mut world, paragraph::WRITE_BLOCK, &write("nobody", "x")), bad("ref"));
+    assert_eq!(ran(&mut world, paragraph::WRITE_BLOCK, &Args::new().with("ref", word("pay"))), bad("text"));
+    world.run(paragraph::WRITE_BLOCK, &write("pay", "No field.\ttab\nline"));
+    assert_eq!((text(&world, 0), field::find(world.doc(), "sum")), ("No field.\ttab\nline".to_owned(), None));
+    world.run(paragraph::WRITE_BLOCK, &write("pay", ""));
+    assert_eq!(text(&world, 0), "");
+    world.run(paragraph::WRITE_BLOCK, &write("pay", "عقد 𝒳 جديد"));
+    world.run(paragraph::WRITE_BLOCK, &write("pay", "عقد 𝒴 جديد"));
+    assert_eq!(text(&world, 0), "عقد 𝒴 جديد");
+    world.doc().check().unwrap();
+    // A paragraph after a block, with words and a name of its own.
+    let add = |after: &str| Args::new().with("after", word(after));
+    world.run(paragraph::ADD_BLOCK, &add("pay").with("text", word("added")).with("ref", word("extra")));
+    assert_eq!(world.texts(), ["عقد 𝒴 جديد", "added", "second"]);
+    assert_eq!(paragraph::find(world.doc(), "extra"), Some(world.block(1)));
+    world.run(paragraph::ADD_BLOCK, &add("extra"));
+    assert_eq!(world.texts(), ["عقد 𝒴 جديد", "added", "", "second"]);
+    // After a block nobody knows; under a name that is taken, or is no name; with words that steer.
+    assert_eq!(ran(&mut world, paragraph::ADD_BLOCK, &add("nobody")), bad("after"));
+    assert_eq!(ran(&mut world, paragraph::ADD_BLOCK, &add("pay").with("ref", word("extra"))), bad("ref"));
+    assert_eq!(ran(&mut world, paragraph::ADD_BLOCK, &add("pay").with("ref", word(""))), bad("ref"));
+    assert_eq!(
+        ran(&mut world, paragraph::ADD_BLOCK, &add("pay").with("text", word("\u{FFFC}"))),
+        bad("text")
+    );
+    assert_eq!(ran(&mut world, paragraph::ADD_BLOCK, &add("pay").with("text", int(1))), bad("text"));
+    assert_eq!(world.texts().len(), 4);
+    // A block taken away by its name; then nobody answers to the name.
+    let named = |name: &str| Args::new().with("ref", word(name));
+    world.run(paragraph::REMOVE_BLOCK, &named("extra"));
+    assert_eq!(world.texts(), ["عقد 𝒴 جديد", "", "second"]);
+    assert_eq!(ran(&mut world, paragraph::REMOVE_BLOCK, &named("extra")), bad("ref"));
+    assert!(world.editor.undo().is_some());
+    assert_eq!(world.texts(), ["عقد 𝒴 جديد", "added", "", "second"]);
+    // In a cell of a table: the paragraph is added in the cell, after the block named.
+    world.caret(3, 0);
+    world.run(table::INSERT_TABLE, &Args::new().with("rows", int(1)).with("cols", int(2)));
+    let cell = world.texts().len() - 2;
+    world.caret(cell, 0);
+    world.run(paragraph::SET_REF, &Args::new().with("value", word("cell")));
+    world.run(paragraph::ADD_BLOCK, &add("cell").with("text", word("in the cell")));
+    let (first, added) = (world.block(cell), world.block(cell + 1));
+    assert_eq!(world.doc().text(added).as_deref(), Some("in the cell"));
+    assert_eq!(world.doc().parent_of(added), world.doc().parent_of(first));
+    world.doc().check().unwrap();
+    world.settle();
+}

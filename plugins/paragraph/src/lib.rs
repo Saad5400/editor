@@ -5,10 +5,10 @@ use std::sync::Arc;
 
 use ed_api::inline::{Align, Base, BlockStyle, Leading, TextStyle};
 use ed_api::layout::Au;
-use ed_api::model::{AttrKey, AttrValue, Document, Node, NodeId};
+use ed_api::model::{AttrKey, AttrValue, Document, Node, NodeId, NodePos, TextProps};
 use ed_api::{
     Applied, Args, AttrSpec, CommandError, Content, Name, NodeSpec, Plugin, RegisterError, Registrar, Scope,
-    Tx, ValueType,
+    Told, Tx, ValueType,
 };
 
 pub const ID: &str = "paragraph";
@@ -39,6 +39,14 @@ pub const REF: &str = "ref";
 /// Give the caret's block the name `value`, or with nothing take its name away. A name another block
 /// has is refused.
 pub const SET_REF: &str = "set-ref";
+/// Make the text of the block named `ref` be `text`, writing anew only what differs.
+pub const WRITE_BLOCK: &str = "write-block";
+/// Put a paragraph after the block named `after`: with `text`, and known by the name `ref`, if said.
+pub const ADD_BLOCK: &str = "add-block";
+/// Take the block named `ref` out of the document.
+pub const REMOVE_BLOCK: &str = "remove-block";
+/// The character that stands in the text for an object: a field, a picture.
+const OBJECT: char = '\u{FFFC}';
 pub const SET_ALIGN: &str = "set-align";
 pub const SET_DIRECTION: &str = "set-direction";
 pub const SET_INDENT: &str = "set-indent";
@@ -63,6 +71,130 @@ pub fn find(doc: &Document, name: &str) -> Option<NodeId> {
             .is_some_and(|node| matches!(node.attr(key(REF)), Some(AttrValue::Str(said)) if &**said == name))
     };
     ed_api::text_nodes(doc).into_iter().find(named)
+}
+
+/// A question: every block of text in reading order, each with its `text` and, if it has one, the
+/// name the application knows it by (`ref`). Asked with `ref`: only the block of that name. Each
+/// record is about the start of its block, so whoever lays the document out adds where it stands.
+pub const BLOCKS: &str = "blocks";
+
+/// The answer to `BLOCKS`.
+fn told(doc: &Document, args: &Args) -> Vec<Told> {
+    let only = match args.get("ref") {
+        Some(AttrValue::Str(name)) => Some(name),
+        _ => None,
+    };
+    let mut found = Vec::new();
+    for node in ed_api::text_nodes(doc) {
+        let name = match doc.node(node).and_then(|block| block.attr(key(REF)).cloned()) {
+            Some(AttrValue::Str(name)) => Some(name),
+            _ => None,
+        };
+        if only.is_some_and(|only| name.as_ref() != Some(only)) {
+            continue;
+        }
+        let mut said =
+            Args::new().with("text", AttrValue::Str(Arc::from(doc.text(node).unwrap_or_default())));
+        if let Some(name) = name {
+            said = said.with("ref", AttrValue::Str(name));
+        }
+        found.push(Told { said, at: Some((node, 0)) });
+    }
+    found
+}
+
+/// Whether a block may be known by this name.
+fn nameable(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 128 && !name.chars().any(char::is_control)
+}
+
+/// The block a command names in one of its arguments.
+fn named(tx: &Tx<'_>, args: &Args, arg: &str) -> Result<NodeId, CommandError> {
+    find(tx.doc(), args.str(arg)?).ok_or_else(|| CommandError::BadArg(Arc::from(arg)))
+}
+
+/// Text a command may write: no signs that steer but tabs and line breaks, and no character that
+/// stands for an object — a field, a picture — which only their own commands make.
+fn writable(text: &str) -> bool {
+    text.chars().all(|c| (!c.is_control() || c == '\t' || c == '\n') && c != OBJECT)
+}
+
+fn units(text: &str) -> u64 {
+    u64::try_from(text.encode_utf16().count()).unwrap_or(u64::MAX)
+}
+
+/// Make the text of the block named `ref` be `text`, changing no more than differs: what the two
+/// have in common at the start and at the end stays as it is — its look, its fields and pictures, the
+/// carets of those writing there — and only the middle is written anew, in the look of what it
+/// replaces. The new text may hold an object only where the old one keeps it.
+fn write_block(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let bad = || CommandError::BadArg(Arc::from("text"));
+    let node = named(tx, args, "ref")?;
+    let new = args.str("text")?;
+    let old = tx.doc().text(node).ok_or_else(bad)?;
+    let same_start: usize =
+        old.chars().zip(new.chars()).take_while(|(a, b)| a == b).map(|(a, _)| a.len_utf8()).sum();
+    let (old_rest, new_rest) = (old.get(same_start..).unwrap_or(""), new.get(same_start..).unwrap_or(""));
+    let same_end: usize = old_rest
+        .chars()
+        .rev()
+        .zip(new_rest.chars().rev())
+        .take_while(|(a, b)| a == b)
+        .map(|(a, _)| a.len_utf8())
+        .sum();
+    let middle = |rest: &str| rest.get(..rest.len().saturating_sub(same_end)).map(str::to_owned);
+    let (Some(gone), Some(written)) = (middle(old_rest), middle(new_rest)) else {
+        return Err(bad());
+    };
+    if !writable(&written) {
+        return Err(bad());
+    }
+    let from = units(old.get(..same_start).unwrap_or(""));
+    let to = from.saturating_add(units(&gone));
+    // The look of the first letter that goes; where none goes, of the letter before.
+    let first = gone.chars().next().map_or(0, char::len_utf16);
+    let look = tx.doc().inherited_at(node, from.saturating_add(u64::try_from(first).unwrap_or(0)));
+    tx.delete_text(node, from, to)?;
+    if !written.is_empty() {
+        let props = match look {
+            Some(look) => TextProps::Set(look),
+            None => TextProps::Inherit,
+        };
+        tx.insert_text(node, from, &written, props)?;
+    }
+    Ok(Applied::Yes)
+}
+
+/// Put a new paragraph after the block named `after`, holding `text` if any is said, and known by the
+/// name `ref` if one is said — a name no block has.
+fn add_block(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let bad = |name: &str| CommandError::BadArg(Arc::from(name));
+    let after = named(tx, args, "after")?;
+    let text = match args.get("text") {
+        None | Some(AttrValue::Null) => "",
+        Some(AttrValue::Str(text)) if writable(text) => text,
+        Some(_) => return Err(bad("text")),
+    };
+    let name = match args.get("ref") {
+        None | Some(AttrValue::Null) => None,
+        Some(AttrValue::Str(name)) if nameable(name) && find(tx.doc(), name).is_none() => Some(name),
+        Some(_) => return Err(bad("ref")),
+    };
+    let block = tx.insert_node(ed_api::kind_id(&Name::new(NODE)), NodePos::After(after))?;
+    if !text.is_empty() {
+        tx.insert_text(block, 0, text, TextProps::Inherit)?;
+    }
+    if let Some(name) = name {
+        tx.set_attr(block, key(REF), Some(AttrValue::Str(Arc::clone(name))))?;
+    }
+    Ok(Applied::Yes)
+}
+
+/// Take the block named `ref` out of the document.
+fn remove_block(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let node = named(tx, args, "ref")?;
+    tx.delete_node(node)?;
+    Ok(Applied::Yes)
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -210,11 +342,7 @@ impl Plugin for Paragraph {
         r.command(&Name::new(SET_REF), |tx, args| {
             let value = match args.get("value") {
                 None | Some(AttrValue::Null) => None,
-                Some(AttrValue::Str(name))
-                    if !name.is_empty() && name.len() <= 128 && !name.chars().any(char::is_control) =>
-                {
-                    Some(AttrValue::Str(Arc::clone(name)))
-                }
+                Some(AttrValue::Str(name)) if nameable(name) => Some(AttrValue::Str(Arc::clone(name))),
                 Some(_) => return Err(CommandError::BadArg(Arc::from("value"))),
             };
             let Some((block, _)) = tx.head() else {
@@ -232,6 +360,10 @@ impl Plugin for Paragraph {
             tx.set_attr(block, key(REF), value)?;
             Ok(Applied::Yes)
         })?;
+        r.answer(&Name::new(BLOCKS), told)?;
+        r.command(&Name::new(WRITE_BLOCK), write_block)?;
+        r.command(&Name::new(ADD_BLOCK), add_block)?;
+        r.command(&Name::new(REMOVE_BLOCK), remove_block)?;
         r.block_style(set);
         r.command(&Name::new(SET_ALIGN), |tx, args| {
             set_word(tx, args, ALIGN, &["start", "center", "end", "justify"])

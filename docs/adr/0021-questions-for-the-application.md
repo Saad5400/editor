@@ -32,6 +32,6 @@ Status: accepted, 2026-11-12. Source: the old application's rule for what holds 
 
 ## Not built yet
 
-Where what is no object stands (a clause's title, a block by its name), answers that follow the
+Answers that follow the
 document as it changes without being asked again, questions answered by the server for a document
 nobody has open, the clauses and the names of blocks as answers.

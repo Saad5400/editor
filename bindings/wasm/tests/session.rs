@@ -1056,6 +1056,7 @@ fn the_application_asks_a_plugin_about_the_document_and_is_told() {
         ("filled", "true"),
         ("floats", "false"),
         ("id", "who"),
+        ("kind", "paragraph"),
         ("name", "Buyer"),
         ("required", "false"),
         ("type", "text"),
@@ -1065,6 +1066,7 @@ fn the_application_asks_a_plugin_about_the_document_and_is_told() {
         ("filled", "false"),
         ("floats", "false"),
         ("id", "sign"),
+        ("kind", "paragraph"),
         ("name", "Signature"),
         ("party", "4"),
         ("required", "true"),
@@ -1210,4 +1212,131 @@ fn the_others_carets_and_what_they_picked_show_on_the_pages() {
     assert_eq!((marks(&ben).0, words(&ben.others(0))), (vec![], vec![0]));
     // With no caret there is nothing to tell.
     assert_eq!(ann.selection().len(), 40);
+}
+
+#[test]
+fn the_application_reads_the_blocks_by_their_names_and_where_they_stand() {
+    let mut session = open(7);
+    let name = |value| Request::default().run(paragraph::SET_REF, &[("value", Arg::Str(value))]);
+    let made = send(
+        &mut session,
+        Request::default()
+            .typed("Title")
+            .run(heading::SET_HEADING, &[("level", Arg::Int(1))])
+            .run(paragraph::SET_REF, &[("value", Arg::Str("head"))])
+            .run(editing::SPLIT_BLOCK, &[])
+            .typed("first words")
+            .run(editing::SPLIT_BLOCK, &[])
+            .typed("second words")
+            .layout(4),
+    );
+    assert!(made.results.iter().all(Result::is_ok), "{:?}", made.results);
+    send(&mut session, name("tail"));
+    let record =
+        |pairs: &[(&str, &str)]| pairs.iter().map(|(name, value)| pair(name, value)).collect::<Vec<_>>();
+    let all = ask(&session, paragraph::BLOCKS, &[]).unwrap();
+    let head = record(&[("kind", "heading"), ("ref", "head"), ("text", "Title")]);
+    let middle = record(&[("kind", "paragraph"), ("text", "first words")]);
+    let tail = record(&[("kind", "paragraph"), ("ref", "tail"), ("text", "second words")]);
+    assert_eq!(all, [head, middle, tail.clone()]);
+    // By name: that block alone; a name no block has, none.
+    assert_eq!(ask(&session, paragraph::BLOCKS, &[("ref", Arg::Str("tail"))]), Some(vec![tail]));
+    assert_eq!(ask(&session, paragraph::BLOCKS, &[("ref", Arg::Str("nobody"))]), Some(vec![]));
+    // Each is told with where it starts: the box of a caret before its first letter.
+    let places: Vec<Vec<(String, String)>> = ask_all(&session, paragraph::BLOCKS, &[])
+        .unwrap()
+        .into_iter()
+        .map(|mut record| {
+            record.retain(|(name, _)| PLACE.contains(&name.as_str()));
+            record
+        })
+        .collect();
+    let mut carets = Vec::new();
+    for block in 0..3 {
+        // The start of each block: from the start of the document, down a block at a time.
+        let mut request = Request::default().press(DOC_START, false);
+        for _ in 0..block {
+            request = request.press(7, false);
+        }
+        let caret = send(&mut session, request.press(LINE_START, false)).caret;
+        carets.push(record(&[
+            ("height", &caret.1[3].to_string()),
+            ("page", &caret.0.to_string()),
+            ("width", "0"),
+            ("x", &caret.1[0].to_string()),
+            ("y", &caret.1[1].to_string()),
+        ]));
+    }
+    assert_eq!(places, carets);
+}
+
+/// A request to lay colours over stretches of text: the group, then each stretch's block, ends and
+/// colour.
+fn mark_request(group: &str, stretches: &[(&str, u32, u32, u32)]) -> Vec<u8> {
+    let mut request = Request::default().bytes(group.as_bytes()).word(stretches.len() as u32);
+    for (name, from, to, color) in stretches {
+        request = request.bytes(name.as_bytes()).word(*from).word(*to).word(*color);
+    }
+    request.0
+}
+
+#[test]
+fn the_application_lays_colours_over_text_that_are_no_part_of_the_document() {
+    let mut session = open(7);
+    send(
+        &mut session,
+        Request::default()
+            .typed("one two three")
+            .run(paragraph::SET_REF, &[("value", Arg::Str("a"))])
+            .run(editing::SPLIT_BLOCK, &[])
+            .typed("four")
+            .layout(4),
+    );
+    let before = session.snapshot();
+    let _ = session.take_outbox();
+    let (yellow, green) = (0xFFE0_66FF, 0x69DB_7CFF);
+    let laid = |session: &Session, color: u32| -> Fills {
+        marks(session).0.into_iter().filter(|(found, _)| *found == Color(color)).collect()
+    };
+    // The word "two" of the block the application calls `a`: as wide as the user's own picking of it.
+    assert_eq!(session.mark(&mark_request("notes", &[("a", 4, 7, yellow)])), 1);
+    let two = laid(&session, yellow);
+    assert_eq!(two.len(), 1);
+    let picked = Request::default().press(DOC_START, false).press(3, false).press(3, true);
+    send(&mut session, picked);
+    assert_eq!(session.picked_text(), "two ");
+    send(&mut session, Request::default().press(LEFT, true));
+    assert_eq!(session.picked_text(), "two");
+    let own: Fills = marks(&session).0.into_iter().filter(|(found, _)| *found != Color(yellow)).collect();
+    assert_eq!((own.len(), own[0].1), (1, two[0].1));
+    // It is no part of the document: nothing is written, nothing is sent.
+    assert_eq!((session.snapshot(), session.take_outbox()), (before, vec![]));
+    // It stays on its text: a letter typed before the block's first moves it along; one typed at its
+    // edge is not taken into it.
+    send(&mut session, Request::default().press(DOC_START, false).typed("W"));
+    let moved = laid(&session, yellow);
+    assert!(moved[0].1[0] > two[0].1[0], "{moved:?} {two:?}");
+    assert_eq!(moved[0].1[2], two[0].1[2], "as wide as it was");
+    send(&mut session, Request::default().press(DOC_START, false).press(3, false).typed("x"));
+    assert_eq!(laid(&session, yellow)[0].1[2], two[0].1[2], "what is typed before it is not in it");
+    // A group is shown in place of what it showed; another group beside it; no stretches, no group.
+    let two_groups = [("a", 0, 3, green), ("a", 9, 99, green)];
+    assert_eq!(session.mark(&mark_request("search", &two_groups)), 2);
+    assert_eq!((laid(&session, green).len(), laid(&session, yellow).len()), (2, 1));
+    assert_eq!(session.mark(&mark_request("notes", &[("a", 0, 1, green)])), 1);
+    assert_eq!((laid(&session, green).len(), laid(&session, yellow).len()), (3, 0));
+    assert_eq!(session.mark(&mark_request("search", &[])), 0);
+    assert_eq!(laid(&session, green).len(), 1);
+    // A block that is not there, and a stretch that holds nothing, are not shown; the rest is.
+    let some = [("nobody", 0, 3, yellow), ("a", 5, 5, yellow), ("a", 7, 4, yellow), ("a", 2, 4, yellow)];
+    assert_eq!(session.mark(&mark_request("notes", &some)), 1);
+    assert_eq!((laid(&session, yellow).len(), laid(&session, green).len()), (1, 0));
+    // A request that cannot be read changes nothing.
+    let good = mark_request("notes", &[("a", 0, 1, green)]);
+    assert_eq!(session.mark(&good[..good.len() - 4]), 0);
+    assert_eq!(session.mark(&[]), 0);
+    assert_eq!(laid(&session, yellow).len(), 1);
+    // When its text is erased it is seen no longer, and is no fault.
+    send(&mut session, Request::default().press(DOC_START, false).press(DOC_END, true).typed("gone"));
+    assert_eq!(laid(&session, yellow).len(), 0);
 }

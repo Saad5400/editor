@@ -29,10 +29,9 @@ use std::sync::Arc;
 use ed_api::display::{Color, List, encode};
 use ed_api::inline::Fonts;
 use ed_api::{Args, Name, Plugin, Registry, Selection};
-use ed_base::Au;
-use ed_base::{ActorId, ElemId};
-use ed_engine::{Editor, Motion, Other, Pick, Ran, Received, Replica, View};
-use ed_layout::{Geometry, Paginator, Policy, Resources, Step};
+use ed_base::{ActorId, Affinity, Au, ElemId};
+use ed_engine::{Editor, Marked, Motion, Other, Pick, Ran, Received, Replica, View};
+use ed_layout::{Geometry, Hit, Paginator, Policy, Resources, Step};
 use ed_model::{AllowAll, Anchor, AttrValue, Commit, Document, Side, Txn};
 use ed_text::{Font, Seg};
 
@@ -433,6 +432,43 @@ impl Session {
         other.is_some()
     }
 
+    /// Lay colours over stretches of text for the application — what a note is about, what a search
+    /// found — as one group, in place of what the group showed before. The request: the group's name,
+    /// a count, and for each stretch the name of its block (as the product's `blocks` question knows
+    /// it), where it starts and ends in the block in UTF-16 units (past the end is the end), and its
+    /// colour. The answer is how many are shown: a stretch whose block is not there, or that holds
+    /// nothing, is not. Nothing of it is the document's: it is not stored and nobody else sees it.
+    pub fn mark(&mut self, request: &[u8]) -> u32 {
+        let mut input = In(request);
+        let Some((group, count)) = input.str().zip(input.word()) else {
+            return 0;
+        };
+        let editor = self.view.editor();
+        let doc = editor.view();
+        let mut marked = Vec::new();
+        for _ in 0..count {
+            let Some(((name, from), (to, color))) =
+                input.str().zip(input.word()).zip(input.word().zip(input.word()))
+            else {
+                return 0;
+            };
+            let asked = Args::new().with("ref", AttrValue::Str(Arc::from(name)));
+            let found = editor.registry().ask(&Name::new("blocks"), doc, &asked).unwrap_or_default();
+            let Some((node, _)) = found.first().and_then(|block| block.at) else {
+                continue;
+            };
+            let end = doc.text_len(node).unwrap_or(0);
+            let (from, to) = (u64::from(from).min(end), u64::from(to).min(end));
+            let ends = doc.anchor_at(node, from, Side::Before).zip(doc.anchor_at(node, to, Side::After));
+            if let Some((from, to)) = ends.filter(|_| from < to) {
+                marked.push(Marked { from, to, color: Color(color) });
+            }
+        }
+        let shown = u32::try_from(marked.len()).unwrap_or(u32::MAX);
+        self.view.set_marked(group, marked);
+        shown
+    }
+
     /// Where the others' carets stand on a page, for writing their names beside them: a count, then
     /// for each their number (two words) and the caret's place and size, in 1/64 point.
     pub fn others(&self, page: u32) -> Vec<u8> {
@@ -528,8 +564,9 @@ impl Session {
     /// a command's are written. The reply: a word that is 1, the count of records, and each record a
     /// count of names with their values; or a single word 0 for a question nobody answers, or one that
     /// cannot be read.
-    /// A record about an object in the text whose page is made also says where the object stands:
-    /// `page`, `x`, `y`, `width`, `height`.
+    /// A record about a place in the text also says the `kind` of the block it is in, and, if its page
+    /// is made, where it stands: `page`, `x`, `y`, `width`, `height` — the box of the object there, or
+    /// of a caret at that place.
     pub fn ask(&self, request: &[u8]) -> Vec<u8> {
         let mut input = In(request);
         let asked = input.str().map(Name::new).zip(args(&mut input));
@@ -545,8 +582,18 @@ impl Session {
         for record in records {
             // Where the record's object stands, if its page is made: in 1/64 point from the sheet's
             // top left corner, as a caret's place is.
-            let stands = record.at.and_then(|(node, offset)| self.view.pages().object(node, offset));
+            // An object's box; for what is no object, the caret's box at that place.
+            let pages = self.view.pages();
+            let stands = record.at.and_then(|(node, offset)| {
+                let caret = || pages.caret(Hit { node, offset, affinity: Affinity::After });
+                pages.object(node, offset).or_else(caret)
+            });
+            let kind = record.at.and_then(|(node, _)| editor.view().node(node)).map(|node| node.kind());
+            let kind = kind.and_then(|kind| editor.registry().schema().name_of(kind));
             let mut said = record.said;
+            if let Some(kind) = kind {
+                said = said.with("kind", AttrValue::Str(Arc::from(kind.as_str())));
+            }
             if let Some((page, rect)) = stands {
                 let sides = [("x", rect.x), ("y", rect.y), ("width", rect.width), ("height", rect.height)];
                 said = said.with("page", AttrValue::Int(i64::try_from(page).unwrap_or(i64::MAX)));
@@ -669,6 +716,10 @@ macro_rules! export {
 
             pub fn others(&self, page: u32) -> Vec<u8> {
                 self.0.others(page)
+            }
+
+            pub fn mark(&mut self, request: &[u8]) -> u32 {
+                self.0.mark(request)
             }
 
             pub fn picked_text(&self) -> String {

@@ -2,6 +2,7 @@
 //! and the marks of caret and selection to draw over a page.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use ed_api::display::{Color, Item, List, Rect};
 use ed_api::{Args, CommandError, Name, Selection, text_nodes};
@@ -71,6 +72,16 @@ pub struct Other {
     pub color: Color,
 }
 
+/// A stretch of text the application wants seen — what a note is about, what a search found — laid
+/// over in a colour. Held by ids, so it stays on its text while everyone edits; it is no part of the
+/// document.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Marked {
+    pub from: Anchor,
+    pub to: Anchor,
+    pub color: Color,
+}
+
 #[derive(Debug)]
 pub struct View {
     editor: Editor,
@@ -79,6 +90,8 @@ pub struct View {
     goal: Option<Au>,
     /// The others, each under a number of the caller's choosing.
     others: BTreeMap<u64, Other>,
+    /// What the application wants seen, in groups it names.
+    marked: BTreeMap<Arc<str>, Vec<Marked>>,
 }
 
 /// The place an anchor stands at. An anchor that holds on to the character before it is on that
@@ -100,7 +113,7 @@ fn anchor(doc: &Document, at: Hit) -> Option<Anchor> {
 impl View {
     pub fn new(editor: Editor, mut pages: Paginator) -> Self {
         pages.update(editor.view());
-        Self { editor, pages, goal: None, others: BTreeMap::new() }
+        Self { editor, pages, goal: None, others: BTreeMap::new(), marked: BTreeMap::new() }
     }
 
     pub fn editor(&self) -> &Editor {
@@ -408,6 +421,16 @@ impl View {
         look
     }
 
+    /// Lay colours over stretches of text, as one group under a name: in place of what the group
+    /// showed before. No stretches show the group no longer.
+    pub fn set_marked(&mut self, group: &str, marked: Vec<Marked>) {
+        if marked.is_empty() {
+            self.marked.remove(group);
+        } else {
+            self.marked.insert(Arc::from(group), marked);
+        }
+    }
+
     /// Show where someone else is, or with `None` show them no longer.
     pub fn set_other(&mut self, who: u64, other: Option<Other>) {
         match other {
@@ -434,6 +457,14 @@ impl View {
     pub fn overlay(&self, page: usize) -> Overlay {
         let mut overlay = Overlay::default();
         let doc = self.editor.view();
+        // What the application marked lies lowest: under the others' marks and the user's own.
+        for marked in self.marked.values().flatten() {
+            if let Some((from, to)) = place(doc, &marked.from).zip(place(doc, &marked.to)) {
+                let mut stretch = Overlay::default();
+                self.mark(page, to, from, (marked.color, marked.color), &mut stretch);
+                overlay.behind.items.extend(stretch.behind.items);
+            }
+        }
         for other in self.others.values() {
             let ends = place(doc, &other.selection.head).zip(place(doc, &other.selection.anchor));
             if let Some((head, kept)) = ends {
