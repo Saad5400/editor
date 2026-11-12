@@ -94,6 +94,8 @@ const SIDES: (i64, i64) = (64, 4000 * 64);
 const FALLBACK: (i64, i64) = (150 * 64, 18 * 64);
 /// The colour of a box that waits to be filled, and of one that was.
 pub const EMPTY: Color = Color(0xFFF1_C2FF);
+/// The colour of an empty field that must be filled before the document is signed.
+pub const WAITED_FOR: Color = Color(0xFFD8_A8FF);
 pub const FILLED: Color = Color(0xE4EC_F7FF);
 /// A field floats no further than this from its block's corner, either way.
 const FAR: i64 = 4000 * 64;
@@ -177,7 +179,9 @@ fn look(props: &Props, style: &mut TextStyle) {
         Some(value) => Shown::Boxed { text: Arc::clone(text(props, SHOWN).unwrap_or(value)), fill: FILLED },
         None => {
             let name = text(props, NAME).map_or_else(|| Arc::from(""), Arc::clone);
-            Shown::Boxed { text: name, fill: EMPTY }
+            // A field the document waits for stands out among the empty ones.
+            let must = drawn || matches!(props.get(key(REQUIRED)), Some(AttrValue::Bool(true)));
+            Shown::Boxed { text: name, fill: if must { WAITED_FOR } else { EMPTY } }
         }
     };
     style.object = Some(Object {

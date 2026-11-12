@@ -1153,13 +1153,17 @@ fn the_application_asks_a_plugin_about_the_document_and_is_told() {
         .items
         .iter()
         .filter_map(|item| match item {
-            Item::Fill { rect, color } if [field::EMPTY, field::FILLED].contains(color) => Some(record(&[
-                ("height", &rect.height.0.to_string()),
-                ("page", "0"),
-                ("width", &rect.width.0.to_string()),
-                ("x", &rect.x.0.to_string()),
-                ("y", &rect.y.0.to_string()),
-            ])),
+            Item::Fill { rect, color }
+                if [field::EMPTY, field::FILLED, field::WAITED_FOR].contains(color) =>
+            {
+                Some(record(&[
+                    ("height", &rect.height.0.to_string()),
+                    ("page", "0"),
+                    ("width", &rect.width.0.to_string()),
+                    ("x", &rect.x.0.to_string()),
+                    ("y", &rect.y.0.to_string()),
+                ]))
+            }
             _ => None,
         })
         .collect();

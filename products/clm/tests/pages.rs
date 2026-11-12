@@ -3805,7 +3805,9 @@ impl World {
 /// The boxes of fields on a page: each one's colour and box.
 fn boxes(list: &List) -> Vec<(Color, ed_display::Rect)> {
     let filled = |item: &Item| match item {
-        Item::Fill { rect, color } if [field::EMPTY, field::FILLED].contains(color) => Some((*color, *rect)),
+        Item::Fill { rect, color } if [field::EMPTY, field::FILLED, field::WAITED_FOR].contains(color) => {
+            Some((*color, *rect))
+        }
         _ => None,
     };
     list.items.iter().filter_map(filled).collect()
@@ -3926,7 +3928,7 @@ fn a_field_too_long_for_its_line_is_cut_short_and_a_signature_is_a_picture() {
     assert_eq!(boxes(&paint(&world.settle()[0], &geometry))[0].1.width, pt(240));
     world.fill("long", &LATIN.repeat(2));
     // A signature waits as a box with its name; signed, it is the picture it was signed with.
-    assert_eq!((shown.len(), shown[1].0), (2, field::EMPTY));
+    assert_eq!((shown.len(), shown[1].0), (2, field::WAITED_FOR), "a signature is waited for");
     assert_eq!(pictures(&list).len(), 0);
     world.fill("sign", "/signatures/1.png");
     let list = paint(&world.settle()[0], &geometry);
@@ -5327,7 +5329,9 @@ fn a_field_that_floats_takes_no_room_and_is_drawn_over_the_page_from_its_block_s
     // It is drawn after the text of every block, with its name in it: it lies over the third block.
     let at = |wanted: &dyn Fn(&Item) -> bool| list.items.iter().rposition(wanted).unwrap();
     let last_plain = at(&|item| matches!(item, Item::Glyphs { glyphs, .. } if glyphs.len() > 10));
-    let its_box = at(&|item| matches!(item, Item::Fill { color, .. } if *color == field::EMPTY));
+    let its_box = at(
+        &|item| matches!(item, Item::Fill { color, .. } if [field::EMPTY, field::WAITED_FOR].contains(color)),
+    );
     assert!(rect.y.plus(rect.height) > found[2].y && its_box > last_plain);
     assert_eq!(lettered(&list).last().unwrap().3, "Sign");
     // A caret stands at one place before and after it.
@@ -7079,4 +7083,32 @@ fn the_head_of_pages_is_left_off_the_first_page_where_it_says_so() {
     assert_eq!(world.try_run(document::SET_PAGE_HEAD, &skip(true)), Ok(Ran::NotApplicable));
     let odd = Args::new().with(document::STORY_SKIP_FIRST, word("yes"));
     assert!(world.try_run(document::SET_PAGE_FOOT, &odd).is_err());
+}
+
+#[test]
+fn an_empty_field_the_document_waits_for_stands_out() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["a ", "b ", "c "]);
+    world.field(0, 2, "plain", "Plain", "text");
+    world.field(1, 2, "must", "Must", "text");
+    world.field(2, 2, "sign", "Sign", "signature");
+    world
+        .run(field::SET_FIELD, &Args::new().with("id", word("must")).with("required", AttrValue::Bool(true)));
+    let colours = |world: &mut World| -> Vec<Color> {
+        let geometry = world.pages.geometry();
+        boxes(&paint(&world.settle()[0], &geometry)).into_iter().map(|(color, _)| color).collect()
+    };
+    // One that may stay empty, one that must be filled, a signature: which always must.
+    assert_eq!(colours(&mut world), [field::EMPTY, field::WAITED_FOR, field::WAITED_FOR]);
+    // Filled, it is a filled field like any other; no longer required, an empty one like any other.
+    world.fill("must", "done");
+    assert_eq!(colours(&mut world), [field::EMPTY, field::FILLED, field::WAITED_FOR]);
+    world.run(
+        field::SET_FIELD,
+        &Args::new()
+            .with("id", word("must"))
+            .with("value", word(""))
+            .with("required", AttrValue::Bool(false)),
+    );
+    assert_eq!(colours(&mut world), [field::EMPTY, field::EMPTY, field::WAITED_FOR]);
 }

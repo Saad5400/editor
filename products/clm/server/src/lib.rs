@@ -94,7 +94,8 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
         let picture =
             |src: &str| wanted.pictures.get(src).cloned().or_else(|| ed_clm_import::picture_bytes(src));
         // The colours that mark the fields to fill: not in the file that is signed and kept.
-        let marks = [ed_product_clm::field::EMPTY, ed_product_clm::field::FILLED];
+        let marks =
+            [ed_product_clm::field::EMPTY, ed_product_clm::field::FILLED, ed_product_clm::field::WAITED_FOR];
         if wanted.kind == FileKind::Word {
             let plain: &[ed_api::display::Color] = if wanted.clean { &marks } else { &[] };
             // The file to sign and keep reads as the text reads now; any other shows what is under review.
