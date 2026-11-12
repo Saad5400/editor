@@ -172,13 +172,22 @@ fn ends(doc: &ed_api::model::Document, sheet: &Geometry) -> Vec<ed_api::Ended> {
             Some(AttrValue::Str(word)) if &**word == "end" => Align::End,
             _ => Align::Center,
         };
+        // The line reads as its own words do — Arabic from the right on any sheet — and stands at
+        // the side of the sheet it was put at.
+        let words = text.replace("{pages}", "").replace("{page}", "");
+        let rtl = words.chars().find_map(ed_api::inline::strong).unwrap_or(sheet.rtl);
+        let align = match align {
+            Align::Start if rtl != sheet.rtl => Align::End,
+            Align::End if rtl != sheet.rtl => Align::Start,
+            align => align,
+        };
         let look = TextStyle { size: FURNITURE, ..TextStyle::default() };
         // The line stands in the middle of its margin.
         let margin = if head { sheet.top } else { sheet.bottom };
         let edge = Au(margin.0.saturating_sub(FURNITURE.0).div_euclid(2).max(0));
         let passage = Passage {
             block: BlockStyle { align, ..BlockStyle::default() },
-            rtl: sheet.rtl,
+            rtl,
             room: sheet.body().inline,
             look: look.clone(),
             label: None,

@@ -51,49 +51,85 @@ pub(crate) fn safe(text: &str) -> String {
     out
 }
 
-/// The text cut where its direction turns: each piece, and whether it runs from the right. What has
-/// no direction of its own — spaces, signs, digits — goes with the letters around it where those
-/// agree, digits go on with letters from the right before them, and the rest runs as the block does.
-fn turned(text: &str, block_rtl: bool) -> Vec<(String, bool)> {
+/// What a character says about the way text runs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Way {
+    /// A letter that runs from the right, or from the left.
+    Letter(bool),
+    /// A digit, or a number Word counts: it goes on as the letters before it run.
+    Digit,
+    /// A space, a sign, an object: it runs as what stands on both its sides does.
+    Other,
+}
+
+/// One of the two words that stand for a number Word counts, if the text starts with one: how many
+/// characters it takes and what Word is asked for.
+fn token(chars: &[char]) -> Option<(usize, &'static str)> {
+    let starts =
+        |word: &str| chars.len() >= word.len() && chars.iter().zip(word.chars()).all(|(a, b)| *a == b);
+    if starts("{pages}") {
+        Some((7, "NUMPAGES"))
+    } else if starts("{page}") {
+        Some((6, "PAGE"))
+    } else {
+        None
+    }
+}
+
+/// What each character of a text says about its direction. With `numbers`, the words that stand for
+/// the numbers of pages count as the digits they will be.
+fn said(text: &str, numbers: bool) -> Vec<Way> {
     let chars: Vec<char> = text.chars().collect();
-    let ways: Vec<Option<bool>> = chars.iter().map(|c| strong(*c)).collect();
-    let mut resolved: Vec<bool> = Vec::with_capacity(chars.len());
-    let mut before: Option<bool> = None;
+    let mut found = Vec::with_capacity(chars.len());
     let mut at = 0_usize;
-    while let Some(way) = ways.get(at) {
+    while let Some(c) = chars.get(at) {
+        let counted = chars.get(at..).and_then(token).filter(|_| numbers);
+        if let Some((taken, _)) = counted {
+            found.extend(core::iter::repeat_n(Way::Digit, taken));
+            at = at.saturating_add(taken);
+            continue;
+        }
+        found.push(match strong(*c) {
+            Some(rtl) => Way::Letter(rtl),
+            None if c.is_numeric() => Way::Digit,
+            None => Way::Other,
+        });
+        at = at.saturating_add(1);
+    }
+    found
+}
+
+/// Which way each character of a block's text runs, read over the whole block: letters as they are;
+/// digits as the letters before them, or as the block where none are; what has no direction of its
+/// own as what stands on both its sides where the two agree, and as the block where they do not —
+/// the block's two ends counting as the block.
+fn resolved(said: &[Way], block_rtl: bool) -> Vec<bool> {
+    let mut before = block_rtl;
+    let known: Vec<Option<bool>> = said
+        .iter()
+        .map(|way| match way {
+            Way::Letter(rtl) => {
+                before = *rtl;
+                Some(*rtl)
+            }
+            Way::Digit => Some(before),
+            Way::Other => None,
+        })
+        .collect();
+    let mut found = Vec::with_capacity(known.len());
+    let mut last = block_rtl;
+    let mut at = 0_usize;
+    while let Some(way) = known.get(at) {
         if let Some(way) = way {
-            resolved.push(*way);
-            before = Some(*way);
+            found.push(*way);
+            last = *way;
             at = at.saturating_add(1);
             continue;
         }
-        let weak = ways.iter().skip(at).take_while(|way| way.is_none()).count();
-        let after = ways.get(at.saturating_add(weak)).copied().flatten();
-        // How far digits reach into what has no direction: that far it goes on with Arabic before it.
-        let digits = chars
-            .iter()
-            .skip(at)
-            .take(weak)
-            .rposition(|c| c.is_numeric())
-            .map_or(0, |last| last.saturating_add(1));
-        match (before, after) {
-            (Some(before), Some(after)) if before == after => {
-                resolved.extend(core::iter::repeat_n(before, weak));
-            }
-            (Some(true), _) => {
-                resolved.extend(core::iter::repeat_n(true, digits));
-                resolved.extend(core::iter::repeat_n(block_rtl, weak.saturating_sub(digits)));
-            }
-            _ => resolved.extend(core::iter::repeat_n(block_rtl, weak)),
-        }
-        at = at.saturating_add(weak);
-    }
-    let mut found: Vec<(String, bool)> = Vec::new();
-    for (c, way) in chars.into_iter().zip(resolved) {
-        match found.last_mut() {
-            Some((piece, last)) if *last == way => piece.push(c),
-            _ => found.push((String::from(c), way)),
-        }
+        let open = known.iter().skip(at).take_while(|way| way.is_none()).count();
+        let next = known.get(at.saturating_add(open)).copied().flatten().unwrap_or(block_rtl);
+        found.extend(core::iter::repeat_n(if last == next { last } else { block_rtl }, open));
+        at = at.saturating_add(open);
     }
     found
 }
@@ -165,7 +201,7 @@ fn run(out: &mut String, look: &str, text: &str) {
 }
 
 /// A number Word counts itself: the page's, or how many pages there are.
-fn counted(out: &mut String, look: &str, what: &str) {
+fn counted_by_word(out: &mut String, look: &str, what: &str) {
     let _ = write!(
         out,
         r#"<w:r>{look}<w:fldChar w:fldCharType="begin"/></w:r><w:r>{look}<w:instrText xml:space="preserve"> {what} </w:instrText></w:r><w:r>{look}<w:fldChar w:fldCharType="separate"/></w:r><w:r>{look}<w:t>1</w:t></w:r><w:r>{look}<w:fldChar w:fldCharType="end"/></w:r>"#
@@ -196,27 +232,31 @@ impl Part {
         id
     }
 
-    /// Text in one look, cut where its direction turns and where Word counts a number.
-    fn written(&mut self, text: &str, look: &TextStyle, block_rtl: bool, fill: Option<Color>) {
-        let mut rest = text;
-        while !rest.is_empty() {
-            let token = ["{pages}", "{page}"]
-                .into_iter()
-                .filter(|_| self.numbers)
-                .filter_map(|token| rest.find(token).map(|at| (at, token)))
-                .min_by_key(|(at, _)| *at);
-            let (plain, after) = match token {
-                Some((at, _)) => rest.split_at(at),
-                None => (rest, ""),
-            };
-            for (piece, rtl) in turned(plain, block_rtl) {
-                run(&mut self.xml, &look_of(look, rtl, fill), &piece);
+    /// Text in one look, cut where its direction turns and where Word counts a number. `ways` says
+    /// which way each of its characters runs.
+    fn written(&mut self, text: &str, ways: &[bool], look: &TextStyle, fill: Option<Color>) {
+        let chars: Vec<char> = text.chars().collect();
+        let way = |at: usize| ways.get(at).copied().unwrap_or(false);
+        let counted = |at: usize| chars.get(at..).and_then(token).filter(|_| self.numbers);
+        let mut at = 0_usize;
+        while at < chars.len() {
+            if let Some((taken, what)) = counted(at) {
+                counted_by_word(&mut self.xml, &look_of(look, way(at), fill), what);
+                at = at.saturating_add(taken);
+                continue;
             }
-            let Some((_, token)) = token else { break };
-            let what = if token == "{page}" { "PAGE" } else { "NUMPAGES" };
-            counted(&mut self.xml, &look_of(look, block_rtl, fill), what);
-            rest = after.get(token.len()..).unwrap_or("");
+            let same = (at..chars.len()).take_while(|next| way(*next) == way(at) && counted(*next).is_none());
+            let end = at.saturating_add(same.count());
+            let piece: String = chars.iter().skip(at).take(end.saturating_sub(at)).collect();
+            run(&mut self.xml, &look_of(look, way(at), fill), &piece);
+            at = end;
         }
+    }
+
+    /// A text that stands by itself — a label, what a field says — in a block that runs one way.
+    fn alone(&mut self, text: &str, block_rtl: bool, look: &TextStyle, fill: Option<Color>) {
+        let ways = resolved(&said(text, self.numbers), block_rtl);
+        self.written(text, &ways, look, fill);
     }
 }
 
@@ -282,6 +322,8 @@ impl<'a> Book<'a> {
             let next = after.next();
             match piece {
                 Piece::Text(passage) => self.passage(part, passage),
+                // A table left with no rows or no columns is nothing: Word reads no such table.
+                Piece::Grid(grid) if grid.rows.is_empty() || grid.columns.is_empty() => {}
                 Piece::Grid(grid) => {
                     self.grid(part, grid);
                     // Two tables with nothing between would be read as one, and no part ends in one.
@@ -313,6 +355,17 @@ impl<'a> Book<'a> {
                 hex(color)
             );
         }
+        // Where the first line starts, and where the others do.
+        let first = twips(block.indent_start.plus(block.first_line));
+        let rest = twips(block.indent_start.plus(block.hanging));
+        // A label stands in the room before the first line, as much of it as a label takes, and the
+        // text of that line starts after it at a tab's stop.
+        let labelled = passage.label.is_some();
+        let lead = if labelled { first.saturating_sub(first.clamp(0, 720)) } else { first };
+        let (left, shift) = (rest, lead.saturating_sub(rest));
+        if labelled && first != rest {
+            let _ = write!(out, r#"<w:tabs><w:tab w:val="left" w:pos="{}"/></w:tabs>"#, first.max(0));
+        }
         if passage.rtl {
             out.push_str("<w:bidi/>");
         }
@@ -333,15 +386,6 @@ impl<'a> Book<'a> {
             }
         }
         out.push_str("/>");
-        // Where the first line starts, and where the others do.
-        let first = twips(block.indent_start.plus(block.first_line));
-        let rest = twips(block.indent_start.plus(block.hanging));
-        let (left, shift) = if passage.label.is_some() {
-            // The label stands in the room before the first line, as much of it as a label takes.
-            (first, first.clamp(0, 720).saturating_neg())
-        } else {
-            (rest, first.saturating_sub(rest))
-        };
         let _ = write!(out, r#"<w:ind w:left="{left}" w:right="{}""#, twips(block.indent_end));
         match shift {
             0 => {}
@@ -363,24 +407,48 @@ impl<'a> Book<'a> {
         let _ =
             write!(out, r#"<w:jc w:val="{align}"/>{}</w:pPr>"#, look_of(&passage.look, passage.rtl, None));
         if let Some(label) = &passage.label {
-            part.written(label, &passage.look, passage.rtl, None);
+            part.alone(label, passage.rtl, &passage.look, None);
             part.xml.push_str("<w:r><w:tab/></w:r>");
         }
+        // Which way each character runs is read over the whole block, then the block is cut by look:
+        // a space between two words of one direction runs as they do, whatever the look of each.
+        let mut ways = Vec::new();
         for stretch in &passage.text {
-            self.stretch(part, stretch, passage);
+            if let Some(object) = &stretch.look.object {
+                // A field in its line counts as the first letter of what it says; a picture as a sign.
+                let way = match &object.shown {
+                    Shown::Boxed { text, .. } if object.float.is_none() => {
+                        text.chars().find_map(strong).map_or(Way::Other, Way::Letter)
+                    }
+                    _ => Way::Other,
+                };
+                ways.extend(stretch.text.chars().map(|_| way));
+            } else {
+                ways.extend(said(&stretch.text, part.numbers));
+            }
+        }
+        let ways = resolved(&ways, passage.rtl);
+        let mut at = 0_usize;
+        for stretch in &passage.text {
+            let count = stretch.text.chars().count();
+            let own = ways.get(at..at.saturating_add(count)).unwrap_or(&[]);
+            self.stretch(part, stretch, own, passage);
+            at = at.saturating_add(count);
         }
         part.xml.push_str("</w:p>");
     }
 
-    fn stretch(&mut self, part: &mut Part, stretch: &Stretch, passage: &Passage) {
+    fn stretch(&mut self, part: &mut Part, stretch: &Stretch, ways: &[bool], passage: &Passage) {
         let look = &stretch.look;
         let Some(object) = &look.object else {
             let fill = self.fill(look.highlight);
-            part.written(&stretch.text, look, passage.rtl, fill);
+            part.written(&stretch.text, ways, look, fill);
             return;
         };
-        for _ in stretch.text.chars() {
-            self.object(part, object, look, passage);
+        // What an object says runs, where it says nothing of its own, as the text around it does.
+        for at in 0..stretch.text.chars().count() {
+            let around = ways.get(at).copied().unwrap_or(passage.rtl);
+            self.object(part, object, look, around, passage);
         }
     }
 
@@ -408,7 +476,14 @@ impl<'a> Book<'a> {
         (open, "</wp:anchor>")
     }
 
-    fn object(&mut self, part: &mut Part, object: &Object, look: &TextStyle, passage: &Passage) {
+    fn object(
+        &mut self,
+        part: &mut Part,
+        object: &Object,
+        look: &TextStyle,
+        around: bool,
+        passage: &Passage,
+    ) {
         let least = Au::points(1);
         let block = &passage.block;
         let lines = passage
@@ -443,12 +518,12 @@ impl<'a> Book<'a> {
                         let third = i64::from(inner.size.0).div_euclid(3).max(1);
                         let blanks = i64::from(asked.min(room).0).div_euclid(third).clamp(3, 60);
                         let blank = "\u{A0}".repeat(usize::try_from(blanks).unwrap_or(3));
-                        part.written(&blank, &inner, passage.rtl, fill);
+                        part.alone(&blank, around, &inner, fill);
                     } else if fill.is_some() {
                         // Its colour reaches a little past its text on both sides, as its box does.
-                        part.written(&format!("\u{A0}{text}\u{A0}"), &inner, passage.rtl, fill);
+                        part.alone(&format!("\u{A0}{text}\u{A0}"), around, &inner, fill);
                     } else {
-                        part.written(text, &inner, passage.rtl, fill);
+                        part.alone(text, around, &inner, fill);
                     }
                     return;
                 }
@@ -463,7 +538,7 @@ impl<'a> Book<'a> {
                     r#"<w:r><w:drawing>{open}<a:graphic><a:graphicData uri="{SHAPE}"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>{colour}<a:ln><a:noFill/></a:ln></wps:spPr><wps:txbx><w:txbxContent><w:p><w:pPr>{}</w:pPr>"#,
                     if passage.rtl { "<w:bidi/>" } else { "" }
                 );
-                part.written(text, &inner, passage.rtl, None);
+                part.alone(text, passage.rtl, &inner, None);
                 let _ = write!(
                     part.xml,
                     r#"</w:p></w:txbxContent></wps:txbx><wps:bodyPr rot="0" vert="horz" wrap="square" lIns="{pad}" tIns="0" rIns="{pad}" bIns="0" anchor="ctr" anchorCtr="0"><a:noAutofit/></wps:bodyPr></wps:wsp></a:graphicData></a:graphic>{close}</w:drawing></w:r>"#
@@ -547,8 +622,22 @@ impl<'a> Book<'a> {
                 over.iter().map(|(col, cols, _)| (*col, *cols, None)).collect();
             places.extend(row.cells.iter().map(|cell| (cell.col, cell.cols.max(1), Some(cell))));
             places.sort_by_key(|(col, ..)| *col);
+            // Every column of a row is some cell's: a place no cell stands at is an empty one, and
+            // a cell that would lie over one already written, or past the last column, is cut to fit.
+            let mut next = 0_usize;
             for (col, cols, cell) in places {
+                if col < next || col >= grid.columns.len() {
+                    continue;
+                }
+                for hole in next..col {
+                    self.cell(part, grid, hole, 1, Some(&GridCell::EMPTY));
+                }
+                let cols = cols.min(grid.columns.len().saturating_sub(col));
                 self.cell(part, grid, col, cols, cell);
+                next = col.saturating_add(cols);
+            }
+            for hole in next..grid.columns.len() {
+                self.cell(part, grid, hole, 1, Some(&GridCell::EMPTY));
             }
             for (.., left) in &mut over {
                 *left = left.saturating_sub(1);

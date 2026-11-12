@@ -96,6 +96,12 @@ pub struct GridRow {
     pub cells: Vec<GridCell>,
 }
 
+impl GridCell {
+    /// A cell of one column and one row with nothing in it.
+    pub const EMPTY: Self =
+        Self { col: 0, cols: 1, rows: 1, fill: None, stand: Stand::Top, pieces: Vec::new() };
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct GridCell {
     /// The column it starts in, counted from none, and how many columns and rows it lies over.

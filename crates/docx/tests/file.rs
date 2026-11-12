@@ -311,6 +311,37 @@ fn text_is_cut_where_its_direction_turns() {
     // Signs between letters of one direction go with them, whatever the block.
     assert_eq!(runs(&only(Passage { rtl: true, ..plain("one, two") })), [("one, two".to_owned(), false)]);
     assert_eq!(runs(&only(plain("واحد، اثنان"))), [("واحد، اثنان".to_owned(), true)]);
+    // Digits go on as the letters before them run, in either kind of block, with the space between.
+    let cut = runs(&only(Passage { rtl: true, ..plain("راجع Windows 11 الآن") }));
+    let said: Vec<(&str, bool)> = cut.iter().map(|(text, rtl)| (text.as_str(), *rtl)).collect();
+    assert_eq!(said, [("راجع ", true), ("Windows 11", false), (" الآن", true)]);
+    let cut = runs(&only(Passage { rtl: true, ..plain("الإصدار iPhone 15") }));
+    assert_eq!(cut.last().unwrap(), &("iPhone 15".to_owned(), false));
+    // The direction is read over the whole block, not stretch by stretch: a space between two
+    // Latin words runs from the left though one of them is bold, and the same for Arabic words.
+    let bold = TextStyle { bold: true, ..TextStyle::default() };
+    let stretch = |text: &str, look: &TextStyle| Stretch { text: Arc::from(text), look: look.clone() };
+    let (normal, mixed) =
+        (TextStyle::default(), |text: Vec<Stretch>, rtl| Passage { text, rtl, ..plain("") });
+    let cut = runs(&only(mixed(
+        vec![stretch("قال the ", &normal), stretch("quick", &bold), stretch(" fox هنا", &normal)],
+        true,
+    )));
+    let said: Vec<(&str, bool)> = cut.iter().map(|(text, rtl)| (text.as_str(), *rtl)).collect();
+    assert_eq!(said, [("قال ", true), ("the ", false), ("quick", false), (" fox", false), (" هنا", true)]);
+    let cut = runs(&only(mixed(
+        vec![stretch("see عقد ", &normal), stretch("البيع", &bold), stretch(" الجديد here", &normal)],
+        false,
+    )));
+    let said: Vec<(&str, bool)> = cut.iter().map(|(text, rtl)| (text.as_str(), *rtl)).collect();
+    assert_eq!(said, [("see ", false), ("عقد ", true), ("البيع", true), (" الجديد", true), (" here", false)]);
+    // A field between two Arabic words: the spaces at its sides run as the words do.
+    let field = object(Shown::Boxed { text: Arc::from("علي"), fill: Color(0xE4EC_F7FF) }, None);
+    let cut = runs(&only(mixed(
+        vec![stretch("السيد ", &normal), stretch("\u{FFFC}", &field), stretch(" المحترم", &normal)],
+        false,
+    )));
+    assert!(cut.iter().all(|(_, rtl)| *rtl), "{cut:?}");
 }
 
 #[test]
@@ -326,6 +357,14 @@ fn a_label_stands_before_the_first_line() {
     // The label is in the look the block's text starts from, not that of its first words.
     let label = after.split("</w:r>").next().unwrap();
     assert!(label.contains("<w:b/>"), "{label}");
+    // A first line that starts further in than the others: the others start where they say, the
+    // label hangs before the first line's text, and that text starts at a stop of its own.
+    let deep =
+        BlockStyle { indent_start: Au::points(48), first_line: Au::points(20), ..BlockStyle::default() };
+    let said = only(Passage { block: deep, label: Some(Arc::from("1.")), ..plain("x") });
+    assert!(said.contains(r#"<w:tabs><w:tab w:val="left" w:pos="1360"/></w:tabs>"#), "{said}");
+    assert!(said.contains(r#"<w:ind w:left="960" w:right="0" w:hanging="320"/>"#), "{said}");
+    assert!(said.find("<w:tabs>").unwrap() < said.find("<w:spacing").unwrap());
     let near = BlockStyle { indent_start: Au::points(24), ..BlockStyle::default() };
     let said = only(Passage { block: near, label: Some(Arc::from("•")), ..plain("x") });
     assert!(said.contains(r#"<w:ind w:left="480" w:right="0" w:hanging="480"/>"#), "{said}");
@@ -402,6 +441,31 @@ fn a_table_is_written_with_its_columns_and_its_merged_cells() {
         assert!(row.ends_with(goes_on) && times(row, "<w:tc>") == 3, "{row}");
     }
     assert!(!rows[3].contains("vMerge") && times(rows[3], "<w:tc>") == 1, "{}", rows[3]);
+    // A row has a cell for every column: a place no cell stands at is an empty one, and a cell that
+    // would lie over one before it, or past the last column, is not written twice.
+    let rows = vec![
+        GridRow { height: None, cells: vec![cell(0, 1, 1, "a"), cell(2, 1, 1, "c")] },
+        GridRow { height: None, cells: vec![] },
+        GridRow {
+            height: None,
+            cells: vec![cell(0, 2, 1, "wide"), cell(1, 2, 1, "over"), cell(2, 4, 1, "long")],
+        },
+    ];
+    let holed = body(&prose(vec![Piece::Grid(grid(rows))]));
+    let rows: Vec<&str> = holed.split("<w:tr>").skip(1).collect();
+    let empty =
+        |wide: u32| format!(r#"<w:tc><w:tcPr><w:tcW w:w="{wide}" w:type="dxa"/></w:tcPr><w:p/></w:tc>"#);
+    assert_eq!(times(rows[0], "<w:tc>"), 3);
+    assert!(rows[0].contains(&format!("a</w:t></w:r></w:p></w:tc>{}<w:tc>", empty(3000))), "{}", rows[0]);
+    assert_eq!(rows[1], format!("{}{}{}</w:tr>", empty(2000), empty(3000), empty(1000)));
+    assert_eq!(times(rows[2], "<w:tc>"), 2);
+    assert!(!rows[2].contains("over") && rows[2].contains("long"), "{}", rows[2]);
+    assert!(rows[2].contains(r#"<w:tcW w:w="1000" w:type="dxa"/></w:tcPr><w:p>"#), "{}", rows[2]);
+    // A table left with no rows, or no columns, is not written at all.
+    let none = body(&prose(vec![Piece::Grid(grid(vec![])), Piece::Text(plain("after"))]));
+    assert!(!none.contains("<w:tbl>") && none.contains("after"), "{none}");
+    let no_columns = Grid { columns: vec![], ..grid(vec![GridRow { height: None, cells: vec![] }]) };
+    assert_eq!(body(&prose(vec![Piece::Grid(no_columns)])), "");
     // No part ends in a table, and two tables do not touch: a paragraph of no height follows each.
     assert!(
         said.ends_with(r#"</w:tbl><w:p><w:pPr><w:spacing w:line="20" w:lineRule="exact"/></w:pPr></w:p>"#),
@@ -465,6 +529,15 @@ fn what_stands_at_the_ends_of_pages_is_in_parts_of_its_own() {
     assert!(document.contains(r#"<w:sectPr><w:headerReference w:type="default" r:id="rIdHead"/><w:footerReference w:type="default" r:id="rIdFoot"/><w:pgSz"#), "{document}");
     // Each stands as far from the sheet's edge as it says, and no further than its margin.
     assert!(document.contains(r#"w:header="1440" w:footer="600""#), "{document}");
+    // In Arabic words the numbers run as the words do, and the spaces around them too.
+    let arabic =
+        End { edge: Au::points(30), pieces: vec![Piece::Text(plain("صفحة {page} من {pages}"))] };
+    let said = self::parts(&Prose { foot: Some(arabic), ..self::prose(vec![]) })["word/footer1.xml"].clone();
+    assert_eq!(
+        times(&said, "<w:rtl/>"),
+        times(&said, "<w:rPr>") - 1,
+        "every run but the paragraph's own mark: {said}"
+    );
     // The numbers of pages are counted by Word, in order, between the words around them.
     let foot = &parts["word/footer1.xml"];
     assert!(

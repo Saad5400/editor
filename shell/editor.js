@@ -75,6 +75,8 @@ export class EditorView {
         this.touching = false;
         this.handles = [];
         this.handle = null;
+        // Where a finger came down, until it moves, is held, or lifts: lifted there, it was a tap.
+        this.tap = null;
         this.dragging = false;
         this.composing = false;
         // How many UTF-16 units of the text being composed stand in the document.
@@ -152,13 +154,23 @@ export class EditorView {
         for (const over of ['pointerup', 'pointercancel', 'pointerleave']) {
             this.pages.addEventListener(over, () => clearTimeout(this.holding));
         }
+        // A touch the browser takes over to scroll is no tap.
+        this.pages.addEventListener('pointercancel', () => {
+            this.tap = null;
+        });
         this.pages.addEventListener('pointermove', (event) => {
             if (event.pointerType === 'touch' && Math.hypot(event.movementX, event.movementY) > 2) {
                 clearTimeout(this.holding);
+                this.tap = null;
             }
         });
         this.pages.addEventListener('pointerup', (event) => {
             this.dragging = false;
+            if (this.tap) {
+                const { page, x, y, extend } = this.tap;
+                this.tap = null;
+                this.click(page, x, y, extend);
+            }
             if (this.grab) {
                 this.drop(event);
             }
@@ -562,6 +574,11 @@ export class EditorView {
     placeHandles() {
         const found = this.touching ? ends(this.engine.ends()) : null;
         if (!found) {
+            // A handle drawn across the other end leaves nothing picked for a moment: the finger
+            // still holds it, and it stays until the finger lets go.
+            if (this.handle) {
+                return;
+            }
             for (const handle of this.handles) {
                 handle.remove();
             }
@@ -585,6 +602,7 @@ export class EditorView {
                 for (const over of ['pointerup', 'pointercancel']) {
                     handle.addEventListener(over, () => {
                         this.handle = null;
+                        this.placeHandles();
                     });
                 }
                 this.handles[which] = handle;
@@ -861,10 +879,14 @@ export class EditorView {
             return;
         }
         if (event.pointerType === 'touch') {
-            // A finger held where it came down picks the word under it; a finger that moves scrolls.
+            // A finger held where it came down picks the word under it; one lifted where it came
+            // down puts the caret there; one that moves scrolls, and what is picked stays picked.
             clearTimeout(this.holding);
-            this.holding = setTimeout(() => this.send(new Request().pick(page, x, y, PICK.word)), HOLD);
-            this.click(page, x, y, event.shiftKey);
+            this.tap = { page, x, y, extend: event.shiftKey };
+            this.holding = setTimeout(() => {
+                this.tap = null;
+                this.send(new Request().pick(page, x, y, PICK.word));
+            }, HOLD);
             return;
         }
         this.dragging = true;

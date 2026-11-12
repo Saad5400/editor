@@ -6540,6 +6540,35 @@ fn the_document_is_read_as_prose_for_a_file_of_text() {
     let Part::Text(arabic) = &prose.body[1] else { panic!() };
     assert!(!arabic.rtl, "Arabic in a block that says the left starts at the left");
     assert_eq!(grid.lines, GridLines::Between);
+    // The line at the foot reads as its words do and stands where it was put on the sheet: Latin
+    // words at the end of a sheet from the right are at their own start.
     let Part::Text(line) = &prose.foot.as_ref().unwrap().pieces[0] else { panic!() };
-    assert!(line.rtl, "the line at the foot starts where the sheet does");
+    assert_eq!((line.rtl, line.block.align), (false, Align::Start));
+    // Arabic words read from the right on that sheet and keep the side they were given; a line of
+    // numbers alone reads as the sheet does.
+    let foot = |world: &World| {
+        let prose = world.registry.prose(world.doc(), geometry);
+        let Part::Text(line) = &prose.foot.unwrap().pieces[0] else { panic!() };
+        (line.rtl, line.block.align)
+    };
+    world.run(
+        document::SET_FOOTER,
+        &Args::new().with("text", word("صفحة {page} من {pages}")).with("align", word("end")),
+    );
+    assert_eq!(foot(&world), (true, Align::End));
+    world.run(
+        document::SET_FOOTER,
+        &Args::new().with("text", word("{page} / {pages}")).with("align", word("start")),
+    );
+    assert_eq!(foot(&world), (true, Align::Start));
+    world.run(document::SET_PAGE, &Args::new().with(document::PAGE_DIRECTION, word("ltr")));
+    world.run(
+        document::SET_FOOTER,
+        &Args::new().with("text", word("صفحة {page}")).with("align", word("start")),
+    );
+    assert_eq!(
+        foot(&world),
+        (true, Align::End),
+        "Arabic at the left of a sheet from the left is at its own end"
+    );
 }

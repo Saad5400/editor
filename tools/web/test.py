@@ -779,6 +779,29 @@ def main():
         shorter = draw(by(after, 'kept'), 30, 0)
         turned = small.evaluate(knobs)
         check('a finger draws the near end too, and what was picked stays picked from the other', shorter != longer and longer.endswith(shorter) and len(shorter) > 20 and len(turned) == 2, (shorter, longer, turned))
+        # A handle drawn across the other end and on: nothing is picked for a moment, the finger keeps
+        # its hold, and what lies on the other side is picked.
+        crossing = by(turned, 'moving')
+        across = [by(turned, 'kept')['tip'] - crossing['tip'], by(turned, 'kept')['top'] - crossing['top']]
+        further = 40 if across[0] > 0 else -40
+        finger.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': crossing['x'], 'y': crossing['y']}]})
+        finger.send('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': [{'x': crossing['x'] + across[0], 'y': crossing['y'] + across[1]}]})
+        met = small.evaluate("[window.editor.engine.picked_text(), document.querySelectorAll('.ed-handle').length]")
+        finger.send('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': [{'x': crossing['x'] + across[0] + further, 'y': crossing['y'] + across[1]}]})
+        finger.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
+        small.wait_for_timeout(100)
+        crossed = small.evaluate('window.editor.engine.picked_text()')
+        check('a handle drawn across the other end picks what lies on the other side', met == ['', 2] and crossed != '' and crossed != shorter and len(small.evaluate(knobs)) == 2, (met, crossed, shorter))
+        # A stroke that scrolls leaves what is picked as it is, with its handles.
+        finger.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': 200, 'y': 600}]})
+        for y in range(580, 300, -20):
+            finger.send('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': [{'x': 200, 'y': y}]})
+        finger.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
+        small.wait_for_timeout(500)
+        kept = small.evaluate("[document.getElementById('host').scrollTop, window.editor.engine.picked_text(), document.querySelectorAll('.ed-handle').length]")
+        check('a stroke that scrolls leaves what is picked as it is', kept[0] > 100 and kept[1] == crossed and kept[2] == 2, kept)
+        small.evaluate("document.getElementById('host').scrollTop = 0")
+        small.wait_for_timeout(100)
         small.touchscreen.tap(sheet[0] + 120, sheet[1] + 300)
         small.wait_for_timeout(100)
         gone = small.evaluate("[document.querySelectorAll('.ed-handle').length, window.editor.engine.picked_text()]")
