@@ -46,7 +46,7 @@ curl -o trial.docx http://127.0.0.1:8091/v1/docs/trial/docx
 
 ## What is in it
 
-- **Writing**: text with looks (bold, italic, underline, colour, highlight, font, size, links),
+- **Writing**: text with looks (bold, italic, underline, colour, highlight, font, size, code, links),
   titles numbered by their levels, lists of seven kinds, tables with merged cells whose cells are
   picked from corner to corner, pictures with words that say what they show, rules, quotes, page breaks,
   undo and redo, text composed by an input method, typing shortcuts (`1.`, `-`, `#`, `>` and a

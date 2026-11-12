@@ -203,6 +203,7 @@ impl Writer {
                 "italic" => put(marks::ITALIC, AttrValue::Bool(true)),
                 "underline" => put(marks::UNDERLINE, AttrValue::Bool(true)),
                 "strike" => put(marks::STRIKE, AttrValue::Bool(true)),
+                "code" => put(marks::CODE, AttrValue::Bool(true)),
                 "link" => match text("href") {
                     Some(href)
                         if href.starts_with("http://")
@@ -785,8 +786,14 @@ impl Writer {
                     inner.attrs.push((quote::QUOTE, AttrValue::Bool(true)));
                     self.blocks(place, node.get("content"), &inner)?;
                 }
-                // Code, and a clause's title that stands outside any clause, are plain text.
-                "codeBlock" | "clauseTitle" => {
+                // A block of code is a paragraph whose text is code.
+                "codeBlock" => {
+                    let id = self.block(place, paragraph::NODE, base)?;
+                    let code = (prop_key(&Name::new(marks::CODE), true), Some(AttrValue::Bool(true)));
+                    self.inline(id, node.get("content"), &base.text.clone().with(&[code]))?;
+                }
+                // A clause's title that stands outside any clause is plain text.
+                "clauseTitle" => {
                     let id = self.block(place, paragraph::NODE, base)?;
                     self.inline(id, node.get("content"), &base.text)?;
                 }

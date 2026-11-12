@@ -1970,9 +1970,9 @@ fn step() -> impl Strategy<Value = Step> {
         1 => (index(), index(), index()).prop_map(|(block, from, to)| Step::Erase { block, from, to }),
         2 => (index(), index(), index(), index(), 0u8..6)
             .prop_map(|(block, at, to_block, to, which)| Step::Key { block, at, to_block, to, which }),
-        2 => (index(), index(), index(), 0u8..10, any::<u8>())
+        2 => (index(), index(), index(), 0u8..11, any::<u8>())
             .prop_map(|(block, from, to, what, value)| Step::Look { block, from, to, what, value }),
-        3 => (index(), 0u8..12, any::<u8>()).prop_map(|(block, what, value)| Step::Setting { block, what, value }),
+        3 => (index(), 0u8..13, any::<u8>()).prop_map(|(block, what, value)| Step::Setting { block, what, value }),
         1 => (0u8..4).prop_map(Step::Pages),
         1 => (index(), 0u8..13, any::<u8>()).prop_map(|(block, what, value)| Step::Table { block, what, value }),
         1 => (index(), index(), index(), index(), any::<u8>())
@@ -2167,6 +2167,7 @@ impl World {
                             .with("width", int(64 * (5 + value % 300)))
                             .with("height", int(64 * (5 + value / 4))),
                     ),
+                    10 => (marks::TOGGLE_CODE, Args::new()),
                     8 if value % 2 == 0 => (marks::SET_LINK, Args::new()),
                     8 => (marks::SET_LINK, Args::new().with("value", word("https://example.com/a"))),
                     _ => (marks::SET_COLOR, Args::new().with("value", int(value << 8 | 0xFF))),
@@ -2224,6 +2225,7 @@ impl World {
                         (document::SET_PAGE, Args::new().with(name, length))
                     }
                     11 => (heading::SET_NUMBERED, Args::new().with("value", flag)),
+                    12 => (quote::TOGGLE_QUOTE, Args::new()),
                     8 if value % 3 == 0 => (list::SET_LIST_START, Args::new()),
                     8 => (list::SET_LIST_START, Args::new().with("value", int(1 + value % 40))),
                     _ => {
@@ -8262,6 +8264,22 @@ fn a_quote_is_set_in_with_a_line_down_the_side_its_lines_start_at() {
     let right = found[0].x.plus(pt(240));
     assert_eq!(lines[0].x.plus(lines[0].width), right.minus(quote::LINE_AT));
     world.run(paragraph::SET_DIRECTION, &Args::new());
+    // Inside a quote the keys do what they do anywhere: one takes a letter back, the other
+    // starts a new block — also at the start of a quote with words in it.
+    world.caret(1, 3);
+    world.run(editing::DELETE_BACKWARD, &Args::new());
+    assert_eq!((world.texts()[1].as_str(), quoted(&world, 1)), ("quted", true));
+    world.type_text("o");
+    world.caret(1, 0);
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    assert_eq!(world.texts(), ["plain", "", "quoted", "after"]);
+    assert!(quoted(&world, 1) && quoted(&world, 2));
+    world.run(editing::DELETE_BACKWARD, &Args::new());
+    world.run(editing::DELETE_BACKWARD, &Args::new());
+    assert_eq!(
+        (world.texts(), quoted(&world, 1)),
+        (vec!["plain".to_owned(), "quoted".into(), "after".into()], true)
+    );
     // The key that starts a new block goes on quoting; in a quote with nothing in it, it ends the
     // quote; the key that takes back, at a quote's start, makes the block plain with its words.
     world.caret(1, 6);
@@ -8312,6 +8330,60 @@ fn a_quote_is_set_in_with_a_line_down_the_side_its_lines_start_at() {
     world.run(editing::SPLIT_BLOCK, &Args::new());
     world.run(paste::PASTE, &content(AttrValue::Bool(false)));
     assert_eq!((world.texts()[5].as_str(), quoted(&world, 5)), ("q", false));
+    world.doc().check().unwrap();
+    world.settle();
+}
+
+#[test]
+fn text_made_code_is_set_in_a_family_of_one_width_on_grey() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["run cargo test now", "after"]);
+    world.pick(0, 4, 14);
+    world.run(marks::TOGGLE_CODE, &Args::new());
+    // The stretches of the first block as prose reads them: text, first family, what is behind.
+    let looks = |world: &World| -> Vec<(String, Option<String>, Option<u32>)> {
+        let prose = world.registry.prose(world.doc(), world.pages.geometry()).body;
+        let Some(ed_api::inline::Piece::Text(passage)) = prose.first() else { panic!("a block of text") };
+        passage
+            .text
+            .iter()
+            .map(|stretch| {
+                let family = stretch.look.families.first().map(ToString::to_string);
+                (stretch.text.to_string(), family, stretch.look.highlight.map(|behind| behind.0))
+            })
+            .collect()
+    };
+    let plain = |text: &str| {
+        (
+            text.to_owned(),
+            ed_api::inline::TextStyle::default().families.first().map(ToString::to_string),
+            None,
+        )
+    };
+    let code = |text: &str, behind: u32| (text.to_owned(), Some(marks::CODE_FAMILY.to_owned()), Some(behind));
+    assert_eq!(looks(&world), [plain("run "), code("cargo test", marks::CODE_BEHIND), plain(" now")]);
+    // A colour behind that the text says for itself has the last word; the family stays.
+    world.pick(0, 4, 9);
+    world.run(marks::SET_HIGHLIGHT, &Args::new().with("value", int(0xFFFF_00FF)));
+    assert_eq!(
+        looks(&world),
+        [plain("run "), code("cargo", 0xFFFF_00FF), code(" test", marks::CODE_BEHIND), plain(" now")]
+    );
+    world.run(marks::SET_HIGHLIGHT, &Args::new());
+    // Made code again, it is plain; brought from elsewhere as code, it is code.
+    world.pick(0, 4, 14);
+    world.run(marks::TOGGLE_CODE, &Args::new());
+    assert_eq!(looks(&world), [plain("run cargo test now")]);
+    world.caret(0, 18);
+    let content = |code: AttrValue| {
+        brought(&[("n", int(1)), ("0.n", int(1)), ("0.0.text", word("!x")), ("0.0.code", code)])
+    };
+    assert_eq!(
+        world.try_run(paste::PASTE, &content(int(1))),
+        Err(CommandError::BadArg(Arc::from("0.0.code")))
+    );
+    world.run(paste::PASTE, &content(AttrValue::Bool(true)));
+    assert_eq!(looks(&world), [plain("run cargo test now"), code("!x", marks::CODE_BEHIND)]);
     world.doc().check().unwrap();
     world.settle();
 }

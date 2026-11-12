@@ -243,17 +243,17 @@ fn what_has_no_like_here_is_left_out_and_counted_and_its_text_is_kept() {
         report.left_out.iter().map(|(what, count)| (what.as_str(), *count)).collect();
     assert_eq!(
         counted,
-        [
-            ("mark code", 1),
-            ("mark link (an address that leads nowhere)", 1),
-            ("node details", 1),
-            ("node unknownInline", 1),
-        ]
+        [("mark link (an address that leads nowhere)", 1), ("node details", 1), ("node unknownInline", 1),]
     );
     assert_eq!(attr(&doc, doc.root().id(), document::MARGIN_TOP), Some(AttrValue::Int(480)));
     let blocks = text_blocks(&doc);
     assert_eq!(prop(&doc, blocks[0], 10, marks::LINK, true), None);
     assert_eq!(attr(&doc, blocks[2], quote::QUOTE), Some(AttrValue::Bool(true)), "a quote is a quote");
+    // Text that was code is code, in a line and as a block of its own.
+    let code = Some(AttrValue::Bool(true));
+    assert_eq!(prop(&doc, blocks[0], 10, marks::CODE, true), code);
+    assert_eq!(prop(&doc, blocks[0], 3, marks::CODE, true), None);
+    assert_eq!(prop(&doc, blocks[3], 4, marks::CODE, true), code);
 }
 
 #[test]

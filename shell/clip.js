@@ -65,6 +65,9 @@ function looksOf(element, looks) {
     if (name === 'S' || name === 'STRIKE' || name === 'DEL' || lines.includes('line-through')) {
         next.strike = true;
     }
+    if (name === 'CODE' || name === 'KBD' || name === 'SAMP' || name === 'TT' || name === 'PRE') {
+        next.code = true;
+    }
     if (name === 'A') {
         const address = element.getAttribute('href') ?? '';
         if (/^(https?:\/\/|mailto:)\S+$/i.test(address) && address.length <= 2048) {

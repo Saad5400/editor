@@ -1692,6 +1692,8 @@ export class EditorView {
                 return request.run('toggle-italic');
             case 'u':
                 return request.run('toggle-underline');
+            case 'e':
+                return event.shiftKey || event.altKey ? null : request.run('toggle-code');
             case 'z':
                 return event.shiftKey ? request.redo() : request.undo();
             case 'y':

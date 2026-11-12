@@ -16,6 +16,8 @@ pub const BOLD: &str = "bold";
 pub const ITALIC: &str = "italic";
 pub const UNDERLINE: &str = "underline";
 pub const STRIKE: &str = "strike";
+/// Text set as what a machine reads: in a family whose letters are all one width, on grey.
+pub const CODE: &str = "code";
 pub const FONT: &str = "font";
 /// In 1/64 point.
 pub const SIZE: &str = "size";
@@ -31,12 +33,17 @@ pub const TOGGLE_BOLD: &str = "toggle-bold";
 pub const TOGGLE_ITALIC: &str = "toggle-italic";
 pub const TOGGLE_UNDERLINE: &str = "toggle-underline";
 pub const TOGGLE_STRIKE: &str = "toggle-strike";
+pub const TOGGLE_CODE: &str = "toggle-code";
 pub const SET_FONT: &str = "set-font";
 pub const SET_SIZE: &str = "set-size";
 pub const SET_COLOR: &str = "set-color";
 pub const SET_HIGHLIGHT: &str = "set-highlight";
 pub const SET_LINK: &str = "set-link";
 
+/// The family code is set in where the page has it, and the colour behind it; a font or a colour
+/// behind that the text says for itself has the last word.
+pub const CODE_FAMILY: &str = "Courier New";
+pub const CODE_BEHIND: u32 = 0xEEEE_EEFF;
 /// The colour of text that leads somewhere, unless it is given another.
 pub const LINK_COLOR: u32 = 0x1155_CCFF;
 /// No address is longer than this.
@@ -78,7 +85,7 @@ pub fn key(name: &str) -> PropKey {
 /// whoever brings text with its looks from elsewhere.
 pub fn admits(name: &str, value: &AttrValue) -> bool {
     match name {
-        BOLD | ITALIC | UNDERLINE | STRIKE => matches!(value, AttrValue::Bool(true)),
+        BOLD | ITALIC | UNDERLINE | STRIKE | CODE => matches!(value, AttrValue::Bool(true)),
         COLOR | HIGHLIGHT => is_color(value),
         SIZE => matches!(value, AttrValue::Int(size) if (SIZES.0..=SIZES.1).contains(size)),
         FONT => {
@@ -102,6 +109,10 @@ fn look(props: &Props, style: &mut TextStyle) {
     if props.get(key(LINK)).is_some_and(is_address) {
         style.color = ed_api::display::Color(LINK_COLOR);
         style.underline = true;
+    }
+    if on(props, CODE) {
+        style.families.insert(0, Arc::from(CODE_FAMILY));
+        style.highlight = Some(ed_api::display::Color(CODE_BEHIND));
     }
     if let Some(AttrValue::Int(color)) = props.get(key(HIGHLIGHT))
         && let Ok(color) = u32::try_from(*color)
@@ -225,7 +236,7 @@ impl Plugin for Marks {
             inherits: true,
             on: Scope::Everywhere,
         };
-        for name in [BOLD, ITALIC, UNDERLINE, STRIKE] {
+        for name in [BOLD, ITALIC, UNDERLINE, STRIKE, CODE] {
             r.prop(spec(name, ValueType::Bool))?;
         }
         r.prop(spec(FONT, ValueType::Str))?;
@@ -282,6 +293,7 @@ impl Plugin for Marks {
             (TOGGLE_ITALIC, ITALIC),
             (TOGGLE_UNDERLINE, UNDERLINE),
             (TOGGLE_STRIKE, STRIKE),
+            (TOGGLE_CODE, CODE),
         ];
         for (command, name) in toggles {
             r.command(&Name::new(command), move |tx, _| toggle(tx, name))?;

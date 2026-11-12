@@ -323,7 +323,7 @@ impl Para {
         }
         if let Some((color, far)) = self.barred {
             let x = if self.rtl { at.x.plus(at.width).minus(far).minus(BAR) } else { at.x.plus(far) };
-            list.push(Item::Fill { rect: Rect { x, y: at.y, width: BAR, height: self.span(rows) }, color });
+            list.push(Item::Fill { rect: Rect { x, y: at.y, width: BAR, height: at.height }, color });
         }
         for row in self.rows.get(rows.clone()).unwrap_or(&[]) {
             let x = Au(at.x.0.saturating_add(row.x.0));
