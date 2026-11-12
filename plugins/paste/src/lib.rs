@@ -24,7 +24,8 @@ pub const ID: &str = "paste";
 /// `0.0.font` and `0.0.link`. A stretch that says `0.0.image` in place of text is a picture had
 /// from that address, `0.0.width` by `0.0.height` in 1/64 point, with `0.0.alt` for what it shows
 /// in words. A table says `0.rows` and `0.cols`, and each cell its own blocks
-/// the same way under `0.<row>.<col>.`.
+/// the same way under `0.<row>.<col>.`; a cell that lies over more than its own place says
+/// `0.<row>.<col>.cols` and `.rows`, and the places it lies over hold nothing.
 ///
 /// The first block of text goes into the caret's block, and gives it its kind if that block was
 /// empty; every block after it is a block of its own, and what stood after the caret ends the
@@ -51,10 +52,17 @@ struct Words {
     runs: Vec<Run>,
 }
 
+/// A cell of a table brought: how many columns and rows it lies over, and its blocks.
+struct Cell {
+    cols: usize,
+    rows: usize,
+    blocks: Vec<Block>,
+}
+
 enum Block {
     Words(Words),
-    /// Rows of cells, each cell its blocks.
-    Table(Vec<Vec<Vec<Block>>>),
+    /// Rows of cells.
+    Table(Vec<Vec<Cell>>),
 }
 
 fn bad(name: &str) -> CommandError {
@@ -144,7 +152,16 @@ fn blocks(args: &Args, under: &str, depth: usize) -> Result<Vec<Block>, CommandE
             for row in 0..rows {
                 let mut cells = Vec::new();
                 for col in 0..cols {
-                    cells.push(blocks(args, &format!("{under}{row}.{col}."), depth.saturating_add(1))?);
+                    let under = format!("{under}{row}.{col}.");
+                    // A cell lies over its own place, or over more of them, never past the table's edge.
+                    let over = |name: &str, most: i64, at: i64| -> Result<usize, CommandError> {
+                        let said =
+                            number(args, &format!("{under}{name}"), (1, most.saturating_sub(at)), Some(1))?;
+                        Ok(usize::try_from(said).unwrap_or(1))
+                    };
+                    let (wide, tall) = (over("cols", cols, col)?, over("rows", rows, row)?);
+                    let blocks = blocks(args, &under, depth.saturating_add(1))?;
+                    cells.push(Cell { cols: wide, rows: tall, blocks });
                 }
                 all.push(cells);
             }
@@ -261,9 +278,35 @@ fn put(tx: &mut Tx<'_>, all: &[Block]) -> Result<(), CommandError> {
                 let count = rows.len().saturating_mul(width);
                 let cells: Vec<NodeId> = order.iter().skip(from).take(count).copied().collect();
                 let after = order.get(from.saturating_add(count)).copied();
+                // Cells that lie over more than their own place are made so first, while all are
+                // empty: from the cell's own place to the last it lies over.
+                for (at, cell) in rows.iter().flatten().enumerate() {
+                    if cell.cols == 1 && cell.rows == 1 {
+                        continue;
+                    }
+                    let down = cell.rows.saturating_sub(1).saturating_mul(width);
+                    let last = at.saturating_add(down).saturating_add(cell.cols.saturating_sub(1));
+                    let (Some(first), Some(last)) = (cells.get(at), cells.get(last)) else { continue };
+                    let doc = tx.doc();
+                    let ends = doc.anchor_at(*first, 0, ed_api::model::Side::Before).zip(doc.anchor_at(
+                        *last,
+                        0,
+                        ed_api::model::Side::Before,
+                    ));
+                    if let Some((anchor, head)) = ends {
+                        tx.select(Some(ed_api::Selection { anchor, head }));
+                        // Two that would lie over one place: the second stays a cell of its own.
+                        let _ = tx.run(table::MERGE_CELLS, &Args::new());
+                    }
+                }
+                let shown = ed_api::text_nodes(tx.doc());
                 for (cell, inside) in cells.iter().zip(rows.iter().flatten()) {
+                    // A place another cell lies over holds nothing, and nothing is written there.
+                    if !shown.contains(cell) {
+                        continue;
+                    }
                     tx.place_caret(*cell, 0)?;
-                    put(tx, inside)?;
+                    put(tx, &inside.blocks)?;
                 }
                 // The caret goes on after the table: into what stood after it, or the block that follows.
                 let Some(next) = tail.or(after) else {

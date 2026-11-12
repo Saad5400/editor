@@ -2,7 +2,7 @@
 // looks, titles, items of lists, tables, links and pictures. The file is a zip of XML parts; the
 // browser unpacks and reads them. Nothing in it is run.
 
-import { said } from './clip.js';
+import { said, squared } from './clip.js';
 
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -250,29 +250,36 @@ class Reader {
             return;
         }
         const rows = [];
+        // The cell that goes on down each column, where one does: Word writes a cell in every row
+        // it lies over, and says of each but the first that it goes on.
+        const above = [];
         for (const line of children(element, 'tr').slice(0, MOST.rows)) {
             const cells = [];
-            for (const cell of children(line, 'tc').slice(0, MOST.cols)) {
-                const inside = new Reader(this.found, this.about, this.depth + 1);
-                await inside.body(cell);
-                // A cell with one empty paragraph has nothing in it.
-                const empty = inside.blocks.length === 1 && inside.blocks[0].kind === 'p' && !inside.blocks[0].runs.length && !inside.blocks[0].list;
-                cells.push(empty ? [] : inside.blocks);
+            let col = 0;
+            for (const cell of children(line, 'tc')) {
+                if (col >= MOST.cols) {
+                    break;
+                }
+                const settings = child(cell, 'tcPr');
+                const wide = Math.min(Math.max(Number(value(child(settings, 'gridSpan'))) || 1, 1), MOST.cols - col);
+                const down = child(settings, 'vMerge');
+                if (down && value(down) !== 'restart' && above[col]) {
+                    above[col].rows += 1;
+                } else {
+                    const inside = new Reader(this.found, this.about, this.depth + 1);
+                    await inside.body(cell);
+                    // A cell with one empty paragraph has nothing in it.
+                    const empty = inside.blocks.length === 1 && inside.blocks[0].kind === 'p' && !inside.blocks[0].runs.length && !inside.blocks[0].list;
+                    cells[col] = { blocks: empty ? [] : inside.blocks, cols: wide, rows: 1 };
+                    for (let across = 0; across < wide; across += 1) {
+                        above[col + across] = down ? cells[col] : null;
+                    }
+                }
+                col += wide;
             }
-            if (cells.length) {
-                rows.push(cells);
-            }
+            rows.push(cells);
         }
-        if (!rows.length) {
-            return;
-        }
-        const cols = Math.max(...rows.map((cells) => cells.length));
-        for (const cells of rows) {
-            while (cells.length < cols) {
-                cells.push([]);
-            }
-        }
-        this.blocks.push({ kind: 'table', rows });
+        this.blocks.push(...squared(rows));
     }
 
     async body(element) {

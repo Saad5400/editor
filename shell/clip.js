@@ -264,36 +264,55 @@ class Reader {
         if (this.tables >= MOST.tables) {
             return;
         }
+        // Each row's cells stand in the places no cell above lies over.
         const rows = [];
-        for (const line of element.rows ?? []) {
-            if (rows.length >= MOST.rows) {
-                break;
-            }
+        const taken = new Set();
+        for (const line of [...(element.rows ?? [])].slice(0, MOST.rows)) {
+            const row = rows.length;
             const cells = [];
+            let col = 0;
             for (const cell of line.cells ?? []) {
-                if (cells.length >= MOST.cols) {
+                while (taken.has(`${row},${col}`)) {
+                    col += 1;
+                }
+                if (col >= MOST.cols) {
                     break;
                 }
                 const inside = new Reader(this.tables + 1);
                 inside.walk(cell, {}, standing(cell, { dir: place.dir }), false);
                 inside.close();
-                cells.push(inside.blocks);
+                const over = { cols: Math.min(Math.max(cell.colSpan || 1, 1), MOST.cols - col), rows: Math.max(cell.rowSpan || 1, 1) };
+                for (let down = 0; down < over.rows; down += 1) {
+                    for (let across = 0; across < over.cols; across += 1) {
+                        taken.add(`${row + down},${col + across}`);
+                    }
+                }
+                cells[col] = { blocks: inside.blocks, ...over };
+                col += over.cols;
             }
-            if (cells.length) {
-                rows.push(cells);
-            }
+            rows.push(cells);
         }
-        if (!rows.length) {
-            return;
-        }
-        const cols = Math.max(...rows.map((cells) => cells.length));
-        for (const cells of rows) {
-            while (cells.length < cols) {
-                cells.push([]);
-            }
-        }
-        this.blocks.push({ kind: 'table', rows });
+        this.blocks.push(...squared(rows));
     }
+}
+
+/**
+ * Rows of cells — each `{ blocks, cols, rows }` at the place it starts, places a cell lies over left
+ * out — as a table of whole rows: no cell past the table's edges, nothing where a cell lies over.
+ * Nothing where there is no cell at all.
+ */
+export function squared(rows) {
+    const cols = Math.max(0, ...rows.map((cells) => cells.reduce((most, cell, at) => Math.max(most, at + (cell?.cols ?? 1)), 0)));
+    if (!rows.length || !cols) {
+        return [];
+    }
+    const whole = rows.map((cells) => Array.from({ length: cols }, (_, at) => cells[at] ?? { blocks: [], cols: 1, rows: 1 }));
+    for (const [row, cells] of whole.entries()) {
+        for (const cell of cells) {
+            cell.rows = Math.min(cell.rows, rows.length - row);
+        }
+    }
+    return [{ kind: 'table', rows: whole }];
 }
 
 /** Blocks as the named values the `paste` command reads, each name under `under`. */
@@ -305,7 +324,17 @@ export function said(blocks, under, args) {
             args[`${here}kind`] = 'table';
             args[`${here}rows`] = block.rows.length;
             args[`${here}cols`] = block.rows[0].length;
-            block.rows.forEach((cells, row) => cells.forEach((inside, col) => said(inside, `${here}${row}.${col}.`, args)));
+            block.rows.forEach((cells, row) =>
+                cells.forEach((cell, col) => {
+                    said(cell.blocks, `${here}${row}.${col}.`, args);
+                    if (cell.cols > 1) {
+                        args[`${here}${row}.${col}.cols`] = cell.cols;
+                    }
+                    if (cell.rows > 1) {
+                        args[`${here}${row}.${col}.rows`] = cell.rows;
+                    }
+                }),
+            );
             return;
         }
         if (block.kind === 'h') {

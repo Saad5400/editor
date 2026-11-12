@@ -8338,6 +8338,58 @@ fn a_table_brought_from_elsewhere_goes_in_after_the_carets_block() {
 }
 
 #[test]
+fn a_table_brought_with_cells_that_lie_over_others_has_them_so() {
+    let mut world = World::new(sheet(260, 4000));
+    world.write(&["before"]);
+    world.caret(0, 6);
+    // Two rows of three: the first cell lies over two columns, the last of the first row over two rows.
+    let cell = |row: i64, col: i64, text: &str| {
+        vec![
+            (format!("0.{row}.{col}.n"), int(1)),
+            (format!("0.{row}.{col}.0.n"), int(1)),
+            (format!("0.{row}.{col}.0.0.text"), word(text)),
+        ]
+    };
+    let mut pairs = vec![
+        ("n".to_owned(), int(1)),
+        ("0.kind".to_owned(), word("table")),
+        ("0.rows".to_owned(), int(2)),
+        ("0.cols".to_owned(), int(3)),
+        ("0.0.0.cols".to_owned(), int(2)),
+        ("0.0.1.n".to_owned(), int(0)),
+        ("0.0.2.rows".to_owned(), int(2)),
+        ("0.1.2.n".to_owned(), int(0)),
+    ];
+    for (row, col, text) in [(0, 0, "wide"), (0, 2, "tall"), (1, 0, "a"), (1, 1, "b")] {
+        pairs.extend(cell(row, col, text));
+    }
+    let content = pairs.iter().fold(Args::new(), |args, (name, value)| args.with(name, value.clone()));
+    world.run(paste::PASTE, &content);
+    assert_eq!(world.texts(), ["before", "wide", "tall", "a", "b", ""]);
+    // Four cells are shown; read as prose, the table says which lie over what.
+    let shown = world.registry.ask(&Name::new(table::CELLS), world.doc(), &Args::new()).unwrap();
+    assert_eq!(shown.len(), 4);
+    let prose = world.registry.prose(world.doc(), world.pages.geometry()).body;
+    let Some(ed_api::inline::Piece::Grid(grid)) = prose.get(1) else { panic!("a table: {prose:?}") };
+    let spans: Vec<Vec<(usize, usize, usize)>> = grid
+        .rows
+        .iter()
+        .map(|row| row.cells.iter().map(|cell| (cell.col, cell.cols, cell.rows)).collect())
+        .collect();
+    assert_eq!(spans, [vec![(0, 2, 1), (2, 1, 2)], vec![(0, 1, 1), (1, 1, 1)]]);
+    world.doc().check().unwrap();
+    world.settle();
+    world.editor.undo().unwrap();
+    assert_eq!(world.texts(), ["before"]);
+    // A cell does not lie past the table's edge.
+    let past = content.clone().with("0.0.2.cols", int(2));
+    assert_eq!(world.try_run(paste::PASTE, &past), Err(CommandError::BadArg(Arc::from("0.0.2.cols"))));
+    let below = content.with("0.1.0.rows", int(2));
+    assert_eq!(world.try_run(paste::PASTE, &below), Err(CommandError::BadArg(Arc::from("0.1.0.rows"))));
+    assert_eq!(world.texts(), ["before"]);
+}
+
+#[test]
 fn content_that_makes_no_sense_is_refused_and_nothing_goes_in() {
     let mut world = World::new(sheet(260, 4000));
     world.write(&["text"]);

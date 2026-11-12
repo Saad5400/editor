@@ -36,4 +36,8 @@ MUTANTS = [
  ('a block is copied whole though part is picked', A, "                    found.push(Piece::Text(cut(self.passage(node, text, block, room), *from, *to)));", "                    found.push(Piece::Text(self.passage(node, text, block, room)));"),
  ('blocks that are not picked are copied', A, "                Some(None) => {}\n", "                Some(None) => found.push(Piece::Text(self.passage(node, text, block, room))),\n"),
  ('a block only touched at its start is copied', W, "        if spans.len() > 1 && spans.last().is_some_and(|(_, _, to)| *to == 0) {\n            spans.pop();\n        }\n", ''),
+ ('a cell brought lies over its own place only', P, "                    if cell.cols == 1 && cell.rows == 1 {\n                        continue;\n                    }\n", "                    if true {\n                        continue;\n                    }\n"),
+ ('a cell lies over columns only', P, "let down = cell.rows.saturating_sub(1).saturating_mul(width);", "let down = 0_usize;"),
+ ('a cell lies over rows only', P, "let last = at.saturating_add(down).saturating_add(cell.cols.saturating_sub(1));", "let last = at.saturating_add(down);"),
+ ('a cell may lie past the edge of its table', P, "(1, most.saturating_sub(at)), Some(1))?;", "(1, most), Some(1))?;"),
 ]
