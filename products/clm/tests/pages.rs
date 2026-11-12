@@ -6242,6 +6242,22 @@ fn a_party_seated_to_sign_fills_its_own_fields_and_nothing_else() {
     assert_eq!(seat("suggester"), Some(Seat::Writer(Role::Suggester)));
     assert_eq!(seat("reader"), Some(Seat::Writer(Role::Reader)));
     assert_eq!(seat("commenter"), Some(Seat::Commenter));
+    // One seated to comment makes ranges that are comments, under their own name, and no other.
+    {
+        let doc = blank();
+        let (me, other) = (ActorId::new(40), ActorId::new(41));
+        let at = ed_model::Anchor::Start(id(1, 2));
+        let range = |by: ActorId, kind: &str| Op::PutRange {
+            id: ElemId::new(by, 5).unwrap(),
+            kind: ed_api::range_kind(&Name::new(kind)),
+            start: at,
+            end: at,
+            data: None,
+        };
+        assert!(Seat::Commenter.allows(me, &range(me, comment::RANGE), &doc));
+        assert!(!Seat::Commenter.allows(me, &range(me, "lock"), &doc), "a range of another kind");
+        assert!(!Seat::Commenter.allows(me, &range(other, comment::RANGE), &doc), "under another's name");
+    }
     assert_eq!(seat("party:4"), Some(party("4")));
     assert_eq!(seat("party:a:b"), Some(party("a:b")));
     for no_seat in ["", "Owner", "party", "party:", "writer", " editor"] {

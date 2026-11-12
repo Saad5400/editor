@@ -1905,6 +1905,9 @@ fn comments_are_written_about_text_answered_changed_and_taken_away() {
     assert!(denied(&send(&mut commenter, edit(&first, "not mine")).results));
     assert!(denied(&send(&mut commenter, remove(&first)).results));
     assert!(denied(&send(&mut commenter, Request::default().typed("x")).results));
+    // Nor with nothing picked: a letter put in is no comment.
+    let plain = send(&mut commenter, Request::default().press(DOC_END, false).typed("x"));
+    assert!(denied(&plain.results[1..]), "{:?}", plain.results);
     assert_eq!(send(&mut commenter, remove(&theirs)).results, [Ok(2)]);
     let mut suggester = open_as("suggester", 21);
     send(&mut suggester, Request::default().press(DOC_START, false).press(RIGHT, true).press(RIGHT, true));
