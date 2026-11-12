@@ -148,10 +148,11 @@ fn main() -> ExitCode {
         "web-test" => web().and_then(|()| web_test()),
         "webkit-test" => web().and_then(|()| webkit_test()),
         "firefox-test" => web().and_then(|()| firefox_test()),
+        "monkey-test" => web().and_then(|()| monkey_test()),
         "pdf-test" => pdf_test(),
         "sync-test" => web().and_then(|()| sync_test()),
         "docx-test" => docx_test(),
-        _ => Err("usage: cargo xtask <arch-check|ci|wasm-test|web|web-test|webkit-test|firefox-test|pdf-test|docx-test|sync-test>"
+        _ => Err("usage: cargo xtask <arch-check|ci|wasm-test|web|web-test|webkit-test|firefox-test|monkey-test|pdf-test|docx-test|sync-test>"
             .to_owned()),
     };
     match result {
@@ -250,6 +251,20 @@ fn web_test() -> Result<(), String> {
 /// The same checks in Firefox, where Playwright brings it (`… playwright install firefox`).
 fn firefox_test() -> Result<(), String> {
     run("uv", &["run", "--with", PLAYWRIGHT, "python3", "tools/web/test.py", "firefox"])
+}
+
+/// A user who does anything at random in each browser, from a few seeds: nothing may be thrown,
+/// what was made must open again the same, and undone step by step must be the empty document.
+fn monkey_test() -> Result<(), String> {
+    for browser in ["chromium", "firefox", "webkit"] {
+        for seed in ["1", "2", "3"] {
+            run(
+                "uv",
+                &["run", "--with", PLAYWRIGHT, "python3", "tools/web/monkey.py", browser, seed, "400"],
+            )?;
+        }
+    }
+    Ok(())
 }
 
 /// The same checks in the engine Safari is built on, as far as they can be driven there: composing

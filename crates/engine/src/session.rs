@@ -68,6 +68,9 @@ fn record(view: &Document, ops: &[Op]) -> Result<Vec<Entry>, (Fail, usize)> {
     Ok(entries)
 }
 
+/// The user may not do this now.
+struct Refused;
+
 #[derive(Debug)]
 pub struct Session {
     replica: Replica,
@@ -197,20 +200,31 @@ impl Session {
     /// Undo the latest step that still applies. `None` when there was nothing to send.
     pub fn undo(&mut self) -> Option<Txn> {
         let entry = self.undo.pop()?;
-        let (txn, inverse) = self.revert(&entry)?;
+        // Not allowed now: the step waits for when it is.
+        let Ok(done) = self.revert(&entry) else {
+            self.undo.push(entry);
+            return None;
+        };
+        let (txn, inverse) = done?;
         self.redo.push(inverse);
         Some(txn)
     }
 
     pub fn redo(&mut self) -> Option<Txn> {
         let entry = self.redo.pop()?;
-        let (txn, inverse) = self.revert(&entry)?;
+        // Not allowed now: the step waits for when it is.
+        let Ok(done) = self.revert(&entry) else {
+            self.redo.push(entry);
+            return None;
+        };
+        let (txn, inverse) = done?;
         self.undo.push(inverse);
         Some(txn)
     }
 
-    /// Build and apply the operations that take back `entry`; returns the entry that takes *those* back.
-    fn revert(&mut self, entry: &[Entry]) -> Option<(Txn, Vec<Entry>)> {
+    /// Build and apply the operations that take back `entry`; returns the entry that takes *those* back,
+    /// `None` when nothing of it applies any more, and `Refused` when the user may not do it now.
+    fn revert(&mut self, entry: &[Entry]) -> Result<Option<(Txn, Vec<Entry>)>, Refused> {
         let mut state = self.replica.view().clone();
         let mut ops = Vec::new();
         let mut inverse = Vec::new();
@@ -222,10 +236,10 @@ impl Session {
             }
         }
         if ops.is_empty() {
-            return None;
+            return Ok(None);
         }
-        let txn = self.replica.local(ops).ok()?;
-        Some((txn, inverse))
+        let txn = self.replica.local(ops).map_err(|_| Refused)?;
+        Ok(Some((txn, inverse)))
     }
 
     /// The operations that take `entry` back in `state`, the state after them, and the record of what they

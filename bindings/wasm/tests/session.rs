@@ -1961,6 +1961,89 @@ fn how_the_document_differs_from_an_earlier_version_is_shown_and_told_and_it_goe
 }
 
 #[test]
+fn a_step_that_may_not_be_undone_now_waits_until_it_may() {
+    let may = ed_product_clm::seated("owner");
+    let mut session = Session::open_as(&plugins(), may, 7, 1, 0, &blank().unwrap().snapshot()).unwrap();
+    send(&mut session, Request::default().typed("one").run(editing::SPLIT_BLOCK, &[]).typed("two"));
+    let undo = |session: &mut Session| send(session, Request::default().word(4));
+    let redo = |session: &mut Session| send(session, Request::default().word(5));
+    undo(&mut session);
+    assert_eq!(texts(&session), ["one", ""]);
+    // Shown to be read only: neither key does anything, and neither loses its step.
+    session.seat_as(ed_product_clm::seated("reader"));
+    undo(&mut session);
+    redo(&mut session);
+    undo(&mut session);
+    assert_eq!(texts(&session), ["one", ""]);
+    session.seat_as(ed_product_clm::seated("owner"));
+    redo(&mut session);
+    assert_eq!(texts(&session), ["one", "two"], "what was undone before is done again");
+    for _ in 0..3 {
+        undo(&mut session);
+    }
+    assert_eq!(texts(&session), [""], "and every step is still there to take back");
+}
+
+#[test]
+fn a_step_that_no_longer_applies_does_not_stand_in_the_way_of_those_before_it() {
+    let mut server = Sequencer::new(blank().unwrap(), Arc::new(AllowAll));
+    let (mut ann, mut ben) = (open(7), open(8));
+    send(&mut ann, Request::default().typed("one").run(editing::SPLIT_BLOCK, &[]).typed("two"));
+    let all = commit(&mut server, &mut ann);
+    deliver(&mut ann, &all);
+    deliver(&mut ben, &all);
+    // Ben takes her second block away, with what she typed in it.
+    let mut back = Request::default().layout(2).press(DOC_END, false);
+    for _ in 0..3 {
+        back = back.press(LEFT, true);
+    }
+    send(&mut ben, back.run(editing::DELETE_BACKWARD, &[]).run(editing::DELETE_BACKWARD, &[]));
+    assert_eq!(texts(&ben), ["one"]);
+    let gone = commit(&mut server, &mut ben);
+    deliver(&mut ann, &gone);
+    assert_eq!(texts(&ann), ["one"]);
+    for _ in 0..4 {
+        send(&mut ann, Request::default().word(4));
+    }
+    assert_eq!(texts(&ann), [""], "her first word is still hers to take back");
+}
+
+#[test]
+fn a_caret_whose_block_is_taken_away_goes_to_the_text_nearest_it() {
+    use ed_product_clm::clause;
+    let mut server = Sequencer::new(blank().unwrap(), Arc::new(AllowAll));
+    let (mut ann, mut ben) = (open(7), open(8));
+    let made = [("id", Arg::Str("c1"))];
+    send(&mut ann, Request::default().typed("before").run(editing::SPLIT_BLOCK, &[]));
+    send(&mut ann, Request::default().run(clause::INSERT_CLAUSE, &made).typed("Pay"));
+    let all = commit(&mut server, &mut ann);
+    deliver(&mut ann, &all);
+    deliver(&mut ben, &all);
+    // Ben's caret is in the clause's title when Ann takes the clause away.
+    send(&mut ben, Request::default().layout(2).press(DOC_END, false));
+    let last = texts(&ben).len();
+    send(&mut ann, Request::default().run(clause::REMOVE_CLAUSE, &[]));
+    let rest = texts(&ann);
+    assert!(rest.len() < last && !rest.contains(&"Pay".to_owned()), "{rest:?}");
+    // Her own caret was in it too: what she types next is in the text that is left, and seen.
+    send(&mut ann, Request::default().typed("A"));
+    assert_eq!(texts(&ann).concat(), "beforeA");
+    let gone = commit(&mut server, &mut ann);
+    deliver(&mut ann, &gone);
+    deliver(&mut ben, &gone);
+    send(&mut ben, Request::default().typed("B"));
+    let seen = texts(&ben).concat();
+    assert!(
+        seen.contains('B') && seen.contains("beforeA"),
+        "his letter is in the text that is shown: {seen}"
+    );
+    // Taking the clause away and her letter are hers to take back, the clause with its title.
+    send(&mut ann, Request::default().word(4));
+    send(&mut ann, Request::default().word(4));
+    assert!(texts(&ann).contains(&"Pay".to_owned()));
+}
+
+#[test]
 fn where_a_suggestion_would_join_two_blocks_a_stroke_stands() {
     use ed_product_clm::suggest;
     let may = ed_product_clm::seated("owner");

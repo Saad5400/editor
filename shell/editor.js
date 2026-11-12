@@ -369,6 +369,11 @@ export class EditorView {
     setEditable(on) {
         this.engine.reseat(on ? this.seat : 'reader');
         this.editable = on;
+        // Nothing of the document changed, but what a toolbar shows did.
+        const told = { ...this.state, docChanged: false, selectionChanged: false, results: [] };
+        for (const listener of this.listeners) {
+            listener(told);
+        }
     }
 
     /** Show the pages as wide as the window is, less a little room at their sides. */

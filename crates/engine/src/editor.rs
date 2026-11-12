@@ -6,7 +6,9 @@ use ed_api::{
     Applied, Args, Built, Change, CommandError, Name, Origin, PluginState, Problem, Registry, Selection,
     Touched, Tx,
 };
-use ed_model::{AttrValue, Commit, Document, Op, PropChange, Status, SuggestionId, Txn};
+use ed_model::{
+    Anchor, AttrValue, Commit, Document, NodeId, Op, PropChange, Side, Status, SuggestionId, Txn,
+};
 
 use crate::replica::{Received, Replica, ReplicaError};
 use crate::session::Session;
@@ -269,5 +271,29 @@ impl Editor {
         if self.selection.as_ref().is_some_and(gone) {
             self.selection = None;
         }
+        // One whose block was taken away — by this user or another — goes to the text nearest it.
+        let lost =
+            |anchor: &Anchor| after.anchor_offset(anchor).is_none_or(|at| !after.is_shown(at.container));
+        if let Some(selection) = self.selection.filter(|found| lost(&found.anchor) || lost(&found.head)) {
+            self.selection = nearest(&after, &selection);
+        }
     }
+}
+
+/// A caret in the shown text nearest a selection whose own block is not shown any more: at the start
+/// of the first block after it, or at the end of the last one where none comes after.
+fn nearest(doc: &Document, selection: &Selection) -> Option<Selection> {
+    let was = doc.position(&selection.head)?;
+    let start = |node: &NodeId| doc.anchor_at(*node, 0, Side::After);
+    let nodes = ed_api::text_nodes(doc);
+    let before = nodes.partition_point(|node| {
+        start(node).and_then(|anchor| doc.position(&anchor)).is_some_and(|place| place < was)
+    });
+    let found = if let Some(node) = nodes.get(before) {
+        start(node)
+    } else {
+        let last = nodes.last()?;
+        doc.anchor_at(*last, doc.text_len(*last)?, Side::After)
+    };
+    found.map(Selection::caret)
 }

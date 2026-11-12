@@ -68,6 +68,42 @@ version shown on the pages, the Word file, handles for a finger — are built (A
   document): heads and feet with looks or pictures, notes, tracked changes and comments, column
   widths, what floats; a file made by Word itself; reading one on the server's side.
 
+## Found by going through the old editor's whole list (2026-11-12)
+
+Every line of the list at the end of the study's inventory (file 07) was held against the code by
+a reader who had not written it. What it found and the groups above did not say, most seen first:
+
+- **What comes over, silently lost**: the document's `floatingImages` (not read, not counted);
+  pictures in the text whose address is a `data:` one or a kept file's name (left out and
+  counted); cells merged the old editor's own way (`rmRowId`, `rmLinkedTo` and the other `rm*`
+  settings: they come over unmerged); a table's `columnSize` widths in hundredths; `anchorId`
+  (where a Word file's contents pointed); a link's `target`, `rel`, `title`; `lineHeight` said on
+  text; a block picture's `floating/x/y/align`; a field's old list of choices (kept in
+  `field-data`, not made `field-choices`); a clause's explanation (kept in `clause-data`).
+- **The PDF the server makes**: no cover, no picture behind the pages, no form fields.
+- **Menus on the page**: none but the finger's — no menu over what is picked, none at a `/`,
+  none at the other mouse button, none beside a block. (`view.before()` and `state.caret` are
+  what an application would build one on.)
+- **Fields**: none is dragged from a list onto the page; a filled field is one line in a box,
+  not text that wraps; no least and most size by kind; Hijri dates are digits only; no "other"
+  among choices.
+- **Whole-document words and HTML**: the server gives PDF and Word only — nothing for e-mail,
+  search or a reader that wants text.
+- **Tables**: a colour for the lines, a lock.
+- **Pictures**: a lock, least size and kept shape while made larger, a dropped file standing
+  where it was dropped, pictures of pasted HTML kept by the application.
+- **Typing**: `**bold**`, `*italic*`, `~~struck~~` and `` `code` `` as they are typed; a key for
+  struck text; the erase key in an empty clause title (takes the clause away) and at the start
+  of a title (makes it a paragraph); an empty paragraph kept after a table that ends the
+  document; a hint in an empty block.
+- **Smaller editors**: one set of plugins — none for a saved message, a clause's keeper, an
+  explanation.
+- **For the application's code**: no event for the caret alone, for focus gained and lost; no
+  place of an offset asked from outside; the whole text with a separator of choice; several
+  commands as one step to undo; no way back to the old JSON.
+- **Notes of the old review**: cannot be put back where they were (no search for their words).
+- **Not carried at all**: the old stored versions, the old Yjs state.
+
 ## Server and application
 
 - Inside CLM itself nothing is changed yet. `integrations/clm/` holds what goes there, ready to

@@ -35,6 +35,7 @@ and chaining `&& git commit` commits on a red gate.
 | `cargo xtask web-test` | the built editor driven in Chromium: typing, clicks, keys, touch, what is drawn | a minute |
 | `cargo xtask firefox-test` | the same checks in Firefox, without composing and fingers (needs `playwright install firefox`) | a minute |
 | `cargo xtask webkit-test` | the same checks in WebKit, Safari's engine, without composing and fingers (needs `playwright install webkit`) | a minute |
+| `cargo xtask monkey-test` | a user who does anything at random — keys, clicks, drags, the bar's buttons, commands, pasted HTML — in the three browsers from three seeds each: nothing thrown, what was made opens again the same, and undone step by step is the empty document (`tools/web/monkey.py <browser> <seed> <steps>` for one run; a failure prints the seed and its last steps) | minutes |
 | `cargo xtask sync-test` | the server, two pages, the application's HTTP side, files | two minutes |
 | `cargo xtask wasm-test` | every test again inside 32-bit wasm, the kind of machine a browser is | minutes |
 | `cargo xtask pdf-test`, `docx-test` | the files, read back with tools from outside | seconds |
