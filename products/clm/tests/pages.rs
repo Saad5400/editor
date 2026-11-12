@@ -2288,13 +2288,13 @@ fn titles_that_say_so_are_numbered_by_their_levels() {
     let outline = |world: &World| -> Vec<(i64, String, String)> {
         let told = world.registry.ask(&Name::new(ed_api::TITLES), world.doc(), &Args::new()).unwrap();
         let line = |told: &ed_api::Told| {
-            let word = |key: &str| match told.said.get(key) {
+            let said = |key: &str| match told.said.get(key) {
                 Some(AttrValue::Str(said)) => said.to_string(),
                 _ => String::new(),
             };
             let Some(AttrValue::Int(level)) = told.said.get("level") else { panic!("no level") };
             assert_eq!(told.at.map(|at| at.1), Some(0));
-            (*level, word("text"), word("number"))
+            (*level, said("text"), said("number"))
         };
         told.iter().map(line).collect()
     };

@@ -22,6 +22,12 @@ pub type GridFn =
 /// each from one place to another, in a colour. No part of the document.
 pub type OverFn = dyn Fn(&Document) -> Vec<Laid> + Send + Sync;
 
+/// A question the registry answers itself, from what the plugins call titles: an outline of the
+/// document — every title that has words, in reading order, with its `level` counted from one, its
+/// `text`, and its `number` where it has one. Each record is about the title's start, so whoever
+/// lays the document out adds the page it stands on and where.
+pub const TITLES: &str = "titles";
+
 /// A stretch of text a plugin wants a colour laid behind; `struck` draws a line through it too, as
 /// through text that would be taken out. A stretch that starts where it ends is a mark at a place.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -297,6 +303,29 @@ impl Registry {
                     }
                 }
             }
+        }
+        found
+    }
+
+    /// The answer to [`TITLES`]: every title with words in it, in reading order.
+    pub(crate) fn titles(&self, doc: &Document) -> Vec<crate::Told> {
+        let labels = self.layouts().labels(doc);
+        let mut found = Vec::new();
+        for id in crate::text_nodes(doc) {
+            let Some(node) = doc.node(id) else { continue };
+            let Some(level) = self.said().titles.iter().find_map(|title| title(&node)) else { continue };
+            let text = doc.text(id).unwrap_or_default();
+            if text.trim().is_empty() {
+                continue;
+            }
+            let word = |text: &str| ed_model::AttrValue::Str(Arc::from(text));
+            let mut said = crate::Args::new()
+                .with("level", ed_model::AttrValue::Int(i64::from(level)))
+                .with("text", word(&text));
+            if let Some(number) = labels.get(&id) {
+                said = said.with("number", word(number));
+            }
+            found.push(crate::Told { said, at: Some((id, 0)), of: None });
         }
         found
     }

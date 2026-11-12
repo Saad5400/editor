@@ -703,7 +703,11 @@ impl Registry {
     /// What the plugin that answers this question says about the document; `None` for a question
     /// nobody answers.
     pub fn ask(&self, name: &Name, doc: &Document, args: &crate::Args) -> Option<Vec<crate::Told>> {
-        self.answers.get(name).map(|(_, answer)| answer(doc, args))
+        if let Some((_, answer)) = self.answers.get(name) {
+            return Some(answer(doc, args));
+        }
+        // The outline is nobody's and everybody's: whatever any plugin calls a title is in it.
+        (*name == Name::new(crate::TITLES)).then(|| self.titles(doc))
     }
 
     /// Every question, with the plugin that answers it.
