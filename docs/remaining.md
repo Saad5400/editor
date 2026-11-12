@@ -6,10 +6,8 @@ Last gone through: 2026-11-12.
 
 ## Asked for by name, next in line
 
-1. What differs between two versions shown on the pages (the core has the redline; nothing draws it),
-   and versions listed and restored from the editor's own page.
-2. Word export (`.docx`).
-3. Handles to pick more than a word by touch.
+1. Word export (`.docx`).
+2. Handles to pick more than a word by touch.
 
 ## Writing and looks (what a user of the old editor would miss)
 
@@ -24,6 +22,7 @@ Last gone through: 2026-11-12.
 - Lists: Arabic-Indic digits and other digit policies, numbered titles, an outline of titles.
 - Text: lengthened joins (kashida) in justified Arabic, tab stops, hyphenation.
 - Links: a way to make and change one from the editor's page (the command exists).
+- Versions: what was taken out drawn struck through where it was; two earlier versions compared.
 - Heads and feet: another one on the first page or on even pages; sections with their own sheets.
 - Footnotes; columns.
 - A line under text being composed.

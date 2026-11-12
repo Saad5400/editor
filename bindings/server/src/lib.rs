@@ -15,6 +15,12 @@
 //! `5, where` (bytes the server does not read) and the others are told `5, actor (two words), who,
 //! where` — also those who come in later, told where everyone last was; when someone leaves the others
 //! are told `6, actor (two words)`.
+//!
+//! Saved versions, for whoever is in the room: `7` asks for their list and is answered `7, count`,
+//! then for each its sequence number and its time (two words each) and its name (empty for none); `9,
+//! name` saves the document as it stands under a name and is answered the same list; `8, sequence
+//! number` asks for one and is answered `8, sequence number, snapshot` — what an editor compares its
+//! document with, or goes back to.
 
 mod api;
 pub mod pass;
@@ -47,6 +53,9 @@ const REFUSED: u32 = 3;
 const BACK: u32 = 4;
 const WHERE: u32 = 5;
 const GONE: u32 = 6;
+const VERSIONS: u32 = 7;
+const VERSION: u32 = 8;
+const SAVE: u32 = 9;
 /// The longest a client's word about where it is may be, in bytes.
 const LONGEST_WHERE: usize = 64;
 
@@ -768,6 +777,24 @@ impl Hub {
         self.work(doc, pass, &Work::Restore(&old))
     }
 
+    /// The saved versions of a seat's document, as a message for its connection.
+    fn listed(&self, seat: &Seat) -> Vec<u8> {
+        let Ok(room) = self.room(&seat.doc) else {
+            return refused("no such room");
+        };
+        let room = locked(&room);
+        let versions = room.sequencer.versions();
+        let mut out = Out::default();
+        out.word(VERSIONS);
+        out.word(u32::try_from(versions.len()).unwrap_or(u32::MAX));
+        for version in versions {
+            out.long(version.seq);
+            out.long(version.time);
+            out.bytes(version.name.as_deref().unwrap_or("").as_bytes());
+        }
+        out.0
+    }
+
     /// A document as it was at a saved version.
     fn version(&self, doc: &str, seq: u64) -> Result<Document, Refusal> {
         let room = self.room(doc).map_err(Refusal::Room)?;
@@ -885,7 +912,40 @@ impl Hub {
                 Some(at) => self.tell(seat, at).err(),
                 None => Some(refused("a message that cannot be read")),
             },
-            (Some(TXN | WHERE), None) => Some(refused("not in a room")),
+            (Some(VERSIONS), Some(seat)) => Some(self.listed(seat)),
+            (Some(SAVE), Some(seat)) => {
+                let name = input.bytes().and_then(|name| core::str::from_utf8(name).ok());
+                let Some(name) = name.filter(|name| !name.is_empty() && name.len() <= 256) else {
+                    return Some(refused("a version's name is a line of words"));
+                };
+                if name.chars().any(char::is_control) {
+                    return Some(refused("a version's name is a line of words"));
+                }
+                let Ok(room) = self.room(&seat.doc) else {
+                    return Some(refused("no such room"));
+                };
+                let time = self.door.as_ref().map_or(0, |door| (door.now)());
+                if let Err(error) = locked(&room).sequencer.save_version(Some(name), time) {
+                    return Some(refused(&error.to_string()));
+                }
+                Some(self.listed(seat))
+            }
+            (Some(VERSION), Some(seat)) => {
+                let Some(seq) = input.long() else {
+                    return Some(refused("a message that cannot be read"));
+                };
+                match self.version(&seat.doc, seq) {
+                    Ok(old) => {
+                        let mut out = Out::default();
+                        out.word(VERSION);
+                        out.long(seq);
+                        out.bytes(&old.snapshot());
+                        Some(out.0)
+                    }
+                    Err(Refusal::Door(reason) | Refusal::Room(reason)) => Some(refused(&reason)),
+                }
+            }
+            (Some(TXN | WHERE | VERSIONS | VERSION | SAVE), None) => Some(refused("not in a room")),
             _ => Some(refused("a message that cannot be read")),
         }
     }

@@ -247,7 +247,7 @@ fn two_people_write_one_document_over_real_connections() {
     apply(&mut ben, &ben_socket.read().unwrap().into_data());
     assert_eq!((texts(&ann), texts(&ben)), (vec!["from Ann".to_owned()], vec!["from Ann".to_owned()]));
     // A message that makes no sense is answered and the connection stays.
-    ben_socket.send(tungstenite::Message::Binary(vec![7u8, 0, 0, 0].into())).unwrap();
+    ben_socket.send(tungstenite::Message::Binary(vec![77u8, 0, 0, 0].into())).unwrap();
     assert!(refusal(&ben_socket.read().unwrap().into_data()).contains("cannot be read"));
     ben.dispatch(&typed(" and Ben"));
     for message in outbox(&mut ben) {
@@ -1249,13 +1249,42 @@ fn the_application_saves_versions_of_a_document_and_goes_back_to_one() {
     assert!(get("/v1/docs/deal/pdf?version=x").starts_with("HTTP/1.1 400 "));
     assert!(get("/v1/docs/deal/pdf?page=1").starts_with("HTTP/1.1 400 "));
     assert!(get("/v1/docs/deal/pdf?version=9999").starts_with("HTTP/1.1 422 "));
+    // Whoever is in the room lists the versions, saves one by a name and is handed one: what an
+    // editor compares its document with or goes back to.
+    let long = |all: &[u32], at: usize| u64::from(all[at]) | u64::from(all[at + 1]) << 32;
+    let mut seat = None;
+    assert!(refusal(&hub.handle(&mut seat, &7u32.to_le_bytes()).unwrap()).contains("not in a room"));
+    hub.handle(&mut seat, &hello_with("deal", 0, &pass_for("deal", "u7", "reader"))).unwrap();
+    let listed = words(&hub.handle(&mut seat, &7u32.to_le_bytes()).unwrap());
+    assert_eq!((listed[0], listed[1], long(&listed, 2), long(&listed, 4)), (7, 3, first.seq, NOW));
+    let mut save = 9u32.to_le_bytes().to_vec();
+    save.extend(padded("by a reader".as_bytes()));
+    assert_eq!(words(&hub.handle(&mut seat, &save).unwrap())[..2], [7, 4]);
+    let mut nameless = 9u32.to_le_bytes().to_vec();
+    nameless.extend(padded(b""));
+    assert!(refusal(&hub.handle(&mut seat, &nameless).unwrap()).contains("name"));
+    let mut ask = 8u32.to_le_bytes().to_vec();
+    ask.extend(second.seq.to_le_bytes());
+    let handed = hub.handle(&mut seat, &ask).unwrap();
+    let all = words(&handed);
+    assert_eq!((all[0], long(&all, 1)), (8, second.seq));
+    let old = ed_model::Document::from_snapshot(&handed[16..16 + all[3] as usize]).unwrap();
+    assert_eq!(
+        text_blocks(&old).iter().map(|block| old.text(*block).unwrap()).collect::<Vec<_>>(),
+        ["second draft"]
+    );
+    let mut none = 8u32.to_le_bytes().to_vec();
+    none.extend(9_999u64.to_le_bytes());
+    assert!(refusal(&hub.handle(&mut seat, &none).unwrap()).contains("no such version"));
+    assert!(refusal(&hub.handle(&mut seat, &8u32.to_le_bytes()).unwrap()).contains("cannot be read"));
+    hub.leave(seat.as_ref().unwrap());
     drop(room);
     drop(hub);
     let again = guarded(&dir);
     let kept = again.versions("deal", &reader).unwrap();
     assert_eq!(
         kept.iter().map(|saved| saved.name.clone()).collect::<Vec<_>>(),
-        [Some("first draft".to_owned()), None, Some("sent out".to_owned())]
+        [Some("first draft".to_owned()), None, Some("sent out".to_owned()), Some("by a reader".to_owned())]
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -79,6 +79,31 @@ export function join(url, doc, pass = '') {
             closed: false,
             wait: FIRST_WAIT,
             waiting: [],
+            /** Those waiting for the server to answer about saved versions, oldest first. */
+            asked: [],
+            /** Ask the server something about saved versions; the answer comes as a promise. */
+            ask(kind, ...parts) {
+                return new Promise((answered, failed) => {
+                    if (!this.open) {
+                        failed(new Error('the server is not heard now'));
+                        return;
+                    }
+                    this.asked.push({ kind, answered, failed });
+                    this.socket.send(joined(word(kind), ...parts));
+                });
+            },
+            /** The saved versions of the document, oldest first: `[{ seq, time, name }]`. */
+            versions() {
+                return this.ask(7);
+            },
+            /** Save the document as it stands as a version under a name; gives the list again. */
+            saveVersion(name) {
+                return this.ask(9, padded(encoder.encode(name))).then((all) => all);
+            },
+            /** A saved version's snapshot: what `view.compare` and `view.restoreTo` take. */
+            version(seq) {
+                return this.ask(8, long(seq));
+            },
             /** What was said about the others before the editor was attached. */
             early: [],
             telling: null,
@@ -158,6 +183,9 @@ export function join(url, doc, pass = '') {
         const refuse = (reason) => {
             if (!welcomed) {
                 reject(new Error(reason));
+            } else if (link.live && link.asked.length > 0) {
+                // What was asked about versions could not be done: whoever asked first is told.
+                link.asked.shift().failed(new Error(reason));
             } else if (link.live) {
                 console.error(`the server refused: ${reason}`);
             } else {
@@ -251,6 +279,27 @@ export function join(url, doc, pass = '') {
                     const at = 16 + Math.ceil(name / 4) * 4;
                     const where = bytes.slice(at + 4, at + 4 + data.getUint32(at, true));
                     link.other(data.getBigUint64(4, true), decoder.decode(bytes.subarray(16, 16 + name)), where);
+                } else if (kind === 7 || kind === 8) {
+                    // An answer about saved versions, for whoever asked first. Saving answers a list.
+                    const at = link.asked.findIndex((waiting) => (waiting.kind === 9 ? 7 : waiting.kind) === kind);
+                    const [waiting] = at < 0 ? [] : link.asked.splice(at, 1);
+                    if (kind === 8) {
+                        waiting?.answered(bytes.slice(16, 16 + data.getUint32(12, true)));
+                    } else {
+                        const all = [];
+                        let from = 8;
+                        for (let n = data.getUint32(4, true); n > 0; n -= 1) {
+                            const length = data.getUint32(from + 16, true);
+                            const name = decoder.decode(bytes.subarray(from + 20, from + 20 + length));
+                            all.push({
+                                seq: data.getBigUint64(from, true),
+                                time: Number(data.getBigUint64(from + 8, true)),
+                                name: name || null,
+                            });
+                            from += 20 + Math.ceil(length / 4) * 4;
+                        }
+                        waiting?.answered(all);
+                    }
                 } else if (kind === 6) {
                     link.other(data.getBigUint64(4, true), '', new Uint8Array());
                 } else {

@@ -987,8 +987,12 @@ fn ask(session: &Session, name: &str, args: &[(&str, Arg<'_>)]) -> Option<Vec<Ve
 
 fn ask_all(session: &Session, name: &str, args: &[(&str, Arg<'_>)]) -> Option<Vec<Vec<(String, String)>>> {
     let request = Request::default().run(name, args).0;
-    let bytes = session.ask(&request[4..]);
-    let all = words(&bytes);
+    told(&session.ask(&request[4..]))
+}
+
+/// Records as the binding writes an answer.
+fn told(bytes: &[u8]) -> Option<Vec<Vec<(String, String)>>> {
+    let all = words(bytes);
     if all[0] == 0 {
         assert_eq!(all.len(), 1);
         return None;
@@ -1462,4 +1466,81 @@ fn the_head_of_the_pages_is_written_in_where_it_stands() {
     assert!(below.caret.1[1] > at(72));
     send(&mut session, Request::default().typed("x"));
     assert_ne!(texts(&session), body);
+}
+
+#[test]
+fn how_the_document_differs_from_an_earlier_version_is_shown_and_told_and_it_goes_back() {
+    let mut session = open(7);
+    send(&mut session, Request::default().typed("one two three").layout(4));
+    let then = session.snapshot();
+    // Since then: a word written at the end, one taken out, one made bold, the block made a title.
+    let changes = Request::default()
+        .typed(" four")
+        .press(DOC_START, false)
+        .press(3, false)
+        .press(3, true)
+        .run(editing::DELETE_BACKWARD, &[])
+        .press(DOC_START, false)
+        .press(3, true)
+        .run(marks::TOGGLE_BOLD, &[])
+        .run(heading::SET_HEADING, &[("level", Arg::Int(2))])
+        .layout(4);
+    assert!(send(&mut session, changes).results.iter().all(Result::is_ok));
+    assert_eq!(texts(&session), ["one three four"]);
+    let before = (session.snapshot(), marks(&session).0.len());
+    let differs = told(&session.compare(&then)).unwrap();
+    let of = |what: &str| -> Vec<String> {
+        let is = |record: &&Vec<(String, String)>| record.contains(&pair("what", what));
+        let text =
+            |record: &Vec<(String, String)>| record.iter().find(|(key, _)| key == "text").unwrap().1.clone();
+        differs.iter().filter(is).map(text).collect()
+    };
+    assert_eq!(of("inserted"), [" four"]);
+    assert_eq!(of("deleted"), ["two "]);
+    assert_eq!(of("restyled"), ["one "]);
+    assert_eq!(of("changed"), ["one three four"]);
+    assert_eq!(of("moved"), Vec::<String>::new());
+    // Each is told with where it stands, the deleted one where it was: between the words left.
+    let x = |what: &str| -> i64 {
+        let record = differs.iter().find(|record| record.contains(&pair("what", what))).unwrap();
+        record.iter().find(|(key, _)| key == "x").unwrap().1.parse().unwrap()
+    };
+    assert!(x("restyled") < x("deleted") && x("deleted") < x("inserted"), "{differs:?}");
+    // On the page: green behind what was written, yellow behind what was restyled, blue behind the
+    // block that changed, a red stroke where something was taken out.
+    let laid = |session: &Session, color: u32| -> Fills {
+        marks(session).0.into_iter().filter(|(found, _)| *found == Color(color)).collect()
+    };
+    let (green, yellow, blue, red) = (0x2F9E_4455, 0xF59F_0055, 0x1C7E_D633, 0xE031_31FF);
+    assert_eq!([green, yellow, blue, red].map(|color| laid(&session, color).len()), [1, 1, 1, 1]);
+    let stroke = laid(&session, red)[0].1;
+    assert_eq!(i64::from(stroke[0]), x("deleted"));
+    assert_eq!(stroke[2], 128, "two points wide");
+    // Showing it changed nothing of the document; shown no longer, the page is as it was.
+    assert_eq!(session.snapshot(), before.0);
+    assert_eq!(told(&session.compare(&[])), Some(vec![]));
+    assert_eq!(marks(&session).0.len(), before.1);
+    // Against itself there is nothing to tell; what is no document is refused and shows nothing.
+    assert_eq!(told(&session.compare(&before.0)), Some(vec![]));
+    assert_eq!(words(&session.compare(&[1, 2, 3])), [0]);
+    assert_eq!(marks(&session).0.len(), before.1);
+    // It goes back to the version: one change, sent to the others, undone by one step.
+    let mut back = 12u32.to_le_bytes().to_vec();
+    back.extend((then.len() as u32).to_le_bytes());
+    back.extend_from_slice(&then);
+    while !back.len().is_multiple_of(4) {
+        back.push(0);
+    }
+    let _ = session.take_outbox();
+    let restored = reply(&session.dispatch(&back));
+    assert_eq!(restored.results, [Ok(2)]);
+    assert_eq!(texts(&session), ["one two three"]);
+    assert_eq!(told(&session.compare(&then)), Some(vec![]));
+    assert_ne!(session.take_outbox(), [] as [u8; 0]);
+    send(&mut session, Request::default().word(4));
+    assert_eq!(texts(&session), ["one three four"]);
+    let mut junk = 12u32.to_le_bytes().to_vec();
+    junk.extend(4u32.to_le_bytes());
+    junk.extend([9, 9, 9, 9]);
+    assert!(matches!(reply(&session.dispatch(&junk)).results.as_slice(), [Err(_)]));
 }

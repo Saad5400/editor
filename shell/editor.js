@@ -356,6 +356,28 @@ export class EditorView {
         }
     }
 
+    /**
+     * Show how the document differs from an earlier version of itself — its snapshot, as
+     * `link.version(seq)` gives it — and tell it: what was written since is laid over in green, what
+     * only changed its look in yellow, a block that changed or moved in blue, and a red stroke stands
+     * where something was taken out. Gives a record for each: `{ what, text, page, x, y, … }` with
+     * `what` one of `inserted`, `deleted`, `restyled`, `changed`, `moved`. Nothing for a snapshot
+     * shows the differences no longer. Null for a snapshot that cannot be read.
+     */
+    compare(snapshot = null) {
+        const differs = answers(this.engine.compare(snapshot ?? new Uint8Array()));
+        for (const entry of this.shown.values()) {
+            entry.drawn = '';
+        }
+        this.draw();
+        return differs;
+    }
+
+    /** Make the document read again as an earlier version did: one change, undone by one step. */
+    restoreTo(snapshot) {
+        return this.send(new Request().restoreTo(snapshot), true).results[0];
+    }
+
     /** The server's whole document, after too long away to be told what was missed. */
     startAgain(snapshot, seq, acked) {
         return this.send(new Request().startAgain(snapshot, seq, acked));

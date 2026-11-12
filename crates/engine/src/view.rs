@@ -60,6 +60,8 @@ pub struct Overlay {
 pub const PICKED: Color = Color(0x3390_FF55);
 /// How wide a caret is drawn.
 pub const CARET: Au = Au::points(1);
+/// How wide the stroke of a mark that is only a place is drawn.
+const STROKE: Au = Au::points(2);
 
 /// How much of an other's colour shows behind the text they picked: an alpha of 255.
 const OTHERS_PICK: u32 = 0x40;
@@ -478,6 +480,16 @@ impl View {
                 let mut stretch = Overlay::default();
                 self.mark(page, to, from, (marked.color, marked.color), &mut stretch);
                 overlay.behind.items.extend(stretch.behind.items);
+                // A mark that holds nothing is a place: where something was. It is drawn as a stroke.
+                if marked.from == marked.to {
+                    let stroke = |item: Item| match item {
+                        Item::Fill { rect, color } => {
+                            Item::Fill { rect: Rect { width: STROKE, ..rect }, color }
+                        }
+                        other => other,
+                    };
+                    overlay.behind.items.extend(stretch.front.items.into_iter().map(stroke));
+                }
             }
         }
         for other in self.others.values() {

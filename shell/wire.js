@@ -137,6 +137,11 @@ export class Request {
         return this.bytes(snapshot);
     }
 
+    /** Make the document read again as an earlier version of itself did: that version's snapshot. */
+    restoreTo(snapshot) {
+        return this.word(12).bytes(snapshot);
+    }
+
     encode() {
         return new Uint8Array(new Uint32Array(this.words).buffer);
     }

@@ -295,6 +295,25 @@ def main():
             gone = application('copy-of-shared', '', {}, method='DELETE')
             by_reader = application('shared', '', {}, seat='reader', method='DELETE')
             check('and takes one away, once nobody is in it', in_use[0] == 422 and gone == (200, {'removed': True}) and by_reader[0] == 401 and not os.path.exists(os.path.join(store, 'copy-of-shared')), (in_use, gone, by_reader))
+            # Versions, from the page itself: one is saved, more is written, the differences are shown
+            # and told, and the document goes back to the version — for everyone.
+            saved = ann.evaluate("window.link.saveVersion('before the change').then((all) => all.map((one) => [Number(one.seq), one.name]))")
+            ann.keyboard.press('Control+End')
+            ann.keyboard.type(' Added after the version.')
+            ann.wait_for_timeout(300)
+            differs = ann.evaluate("""async () => {
+                const all = await window.link.versions();
+                window.old = await window.link.version(all[all.length - 1].seq);
+                return window.editor.compare(window.old).map((one) => [one.what, one.text]);
+            }""")
+            check('the page saves a version and is shown what differs from it', saved[-1][1] == 'before the change' and ['inserted', ' Added after the version.'] in differs, (saved, differs))
+            if os.environ.get('ED_SHOTS'):
+                ann.screenshot(path=os.path.join(os.environ['ED_SHOTS'], 'compare.png'))
+            refused = ann.evaluate("window.link.version(999999n).then(() => 'handed', (why) => why.message)")
+            ann.evaluate("window.editor.compare(null)")
+            ann.evaluate("window.editor.restoreTo(window.old)")
+            ben.wait_for_timeout(400)
+            check('and goes back to it, for everyone', 'no such version' in refused and 'Added after the version.' not in whole(ben) and whole(ann) == whole(ben), (refused, whole(ben)[-80:]))
             # A page whose connection is cut goes on writing, comes back by itself, and nothing is lost.
             ben.evaluate('window.link.socket.close()')
             ben.wait_for_function("window.linkState === 'away'")

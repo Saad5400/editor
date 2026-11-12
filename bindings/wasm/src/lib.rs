@@ -99,6 +99,13 @@ fn motion(code: u32) -> Option<Motion> {
     })
 }
 
+/// The group the differences from an earlier version are shown as, and their colours.
+const COMPARED: &str = "compared";
+const INSERTED: u32 = 0x2F9E_4455;
+const RESTYLED: u32 = 0xF59F_0055;
+const CHANGED: u32 = 0x1C7E_D633;
+const DELETED: u32 = 0xE031_31FF;
+
 /// A value as it is written out: its type, then itself.
 fn value(out: &mut Out, value: &AttrValue) {
     match value {
@@ -281,6 +288,14 @@ impl Session {
             10 => {
                 self.view.edit(Editor::break_step);
                 Done::Nothing
+            }
+            12 => {
+                // Make the document read again as an earlier version of itself did: its snapshot.
+                let Ok(old) = Document::from_snapshot(input.bytes()?) else {
+                    return Some(Done::Refused("a version that cannot be read".to_owned()));
+                };
+                let txn = self.view.edit(|editor| editor.restore(&old));
+                self.sent(txn)
             }
             11 => {
                 // Start again from the server's document, after too long away to be told what was
@@ -577,6 +592,14 @@ impl Session {
             out.word(0);
             return out.0;
         };
+        self.told(records, &mut out);
+        out.0
+    }
+
+    /// Write records as an answer: a word that is 1, their count, and each with the kind of its block
+    /// and where it stands added.
+    fn told(&self, records: Vec<ed_api::Told>, out: &mut Out) {
+        let editor = self.view.editor();
         out.word(1);
         out.count(records.len());
         for record in records {
@@ -607,9 +630,86 @@ impl Session {
             out.count(said.iter().count());
             for (name, found) in said.iter() {
                 out.bytes(name.as_bytes());
-                value(&mut out, found);
+                value(out, found);
             }
         }
+    }
+
+    /// Show how the document differs from an earlier version of itself — its snapshot, as the server
+    /// keeps saved versions — and tell it. On the pages: what was written since is laid over in green,
+    /// what only changed its look in yellow, a block whose kind or setting changed or that was moved
+    /// in blue, and where something was taken out stands a red stroke. The answer is as a question's:
+    /// a record each, `what` (`inserted`, `deleted`, `restyled`, `changed`, `moved`), the `text` it
+    /// is about, and where it stands. No snapshot shows the differences no longer. A single word 0
+    /// for a snapshot that cannot be read. Nothing of it is the document's.
+    pub fn compare(&mut self, snapshot: &[u8]) -> Vec<u8> {
+        let mut out = Out::default();
+        if snapshot.is_empty() {
+            self.view.set_marked(COMPARED, Vec::new());
+            self.told(Vec::new(), &mut out);
+            return out.0;
+        }
+        let Ok(old) = Document::from_snapshot(snapshot) else {
+            out.word(0);
+            return out.0;
+        };
+        let now = self.view.editor().view().clone();
+        let differs = now.redline(&old);
+        let mut marked = Vec::new();
+        let mut records = Vec::new();
+        let word = |text: &str| AttrValue::Str(Arc::from(text));
+        let first_of = |range: ed_base::IdRange| ElemId::new(range.actor, range.start).ok();
+        let last_of = |range: ed_base::IdRange| ElemId::new(range.actor, range.end.saturating_sub(1)).ok();
+        // The text of a run of characters of a document, and the block and the place it starts at.
+        let run = |doc: &Document, piece: ed_base::IdRange| {
+            let at = doc.anchor_offset(&Anchor::Elem(first_of(piece)?, Side::Before))?;
+            let text: Vec<u16> = doc.text(at.container)?.encode_utf16().collect();
+            let from = usize::try_from(at.offset).ok()?;
+            let units = text.get(from..from.checked_add(usize::try_from(piece.len()).ok()?)?)?;
+            Some((String::from_utf16_lossy(units), at.container, at.offset))
+        };
+        let stretches =
+            [(&differs.inserted, "inserted", INSERTED), (&differs.restyled, "restyled", RESTYLED)];
+        for (ranges, what, color) in stretches {
+            for range in ranges.iter() {
+                for (piece, _) in now.char_props(range) {
+                    let (Some(first), Some(last)) = (first_of(piece), last_of(piece)) else { continue };
+                    let Some((text, node, offset)) = run(&now, piece) else { continue };
+                    let ends = (Anchor::Elem(first, Side::Before), Anchor::Elem(last, Side::After));
+                    marked.push(Marked { from: ends.0, to: ends.1, color: Color(color) });
+                    let said = Args::new().with("what", word(what)).with("text", word(&text));
+                    records.push(ed_api::Told { said, at: Some((node, offset)), of: None });
+                }
+            }
+        }
+        for range in differs.deleted.iter() {
+            for (piece, _) in old.char_props(range) {
+                let Some((text, _, _)) = run(&old, piece) else { continue };
+                let said = Args::new().with("what", word("deleted")).with("text", word(&text));
+                // Where it was, if the document still knows: a stroke there.
+                let place = first_of(piece).map(|first| Anchor::Elem(first, Side::Before));
+                let was = place.and_then(|place| Some((place, now.anchor_offset(&place)?)));
+                if let Some((place, _)) = was {
+                    marked.push(Marked { from: place, to: place, color: Color(DELETED) });
+                }
+                let at = was.map(|(_, at)| (at.container, at.offset));
+                records.push(ed_api::Told { said, at, of: None });
+            }
+        }
+        for (nodes, what) in [(&differs.changed, "changed"), (&differs.moved, "moved")] {
+            for node in nodes.iter().filter(|node| now.text_len(**node).is_some()) {
+                let text = now.text(*node).unwrap_or_default();
+                let end = now.text_len(*node).unwrap_or(0);
+                let ends = now.anchor_at(*node, 0, Side::Before).zip(now.anchor_at(*node, end, Side::After));
+                if let Some((from, to)) = ends {
+                    marked.push(Marked { from, to, color: Color(CHANGED) });
+                }
+                let said = Args::new().with("what", word(what)).with("text", word(&text));
+                records.push(ed_api::Told { said, at: Some((*node, 0)), of: None });
+            }
+        }
+        self.view.set_marked(COMPARED, marked);
+        self.told(records, &mut out);
         out.0
     }
 
@@ -731,6 +831,10 @@ macro_rules! export {
 
             pub fn ask(&self, request: &[u8]) -> Vec<u8> {
                 self.0.ask(request)
+            }
+
+            pub fn compare(&mut self, snapshot: &[u8]) -> Vec<u8> {
+                self.0.compare(snapshot)
             }
 
             pub fn look(&self) -> Vec<u8> {
