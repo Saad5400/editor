@@ -633,14 +633,22 @@ impl<'a> Book<'a> {
         part.xml.push_str("</w:tblGrid>");
         // The cells from rows above that still lie over this one: column, columns, rows to go.
         let mut over: Vec<(usize, usize, usize)> = Vec::new();
-        for row in &grid.rows {
+        for (number, row) in grid.rows.iter().enumerate() {
             part.xml.push_str("<w:tr>");
-            if let Some(height) = row.height {
-                let _ = write!(
-                    part.xml,
-                    r#"<w:trPr><w:trHeight w:val="{}" w:hRule="atLeast"/></w:trPr>"#,
-                    twips(height).max(0)
-                );
+            // A row at the table's head is one Word shows again on every page.
+            let again = if number < grid.header { "<w:tblHeader/>" } else { "" };
+            match row.height {
+                Some(height) => {
+                    let _ = write!(
+                        part.xml,
+                        r#"<w:trPr><w:trHeight w:val="{}" w:hRule="atLeast"/>{again}</w:trPr>"#,
+                        twips(height).max(0)
+                    );
+                }
+                None if !again.is_empty() => {
+                    let _ = write!(part.xml, "<w:trPr>{again}</w:trPr>");
+                }
+                None => {}
             }
             let mut places: Vec<(usize, usize, Option<&GridCell>)> =
                 over.iter().map(|(col, cols, _)| (*col, *cols, None)).collect();

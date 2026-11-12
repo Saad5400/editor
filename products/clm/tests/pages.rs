@@ -6828,3 +6828,68 @@ fn a_field_of_choices_is_filled_only_with_what_may_be_chosen() {
     assert_eq!(told(&world, "new", "value"), "b");
     world.doc().check().unwrap();
 }
+
+#[test]
+fn the_rows_at_a_table_s_head_are_shown_again_on_every_page_it_goes_on_to() {
+    let mut world = World::new(sheet(260, 200));
+    world.write(&["before"]);
+    world.table(0, 30, 2);
+    world.name_cells();
+    let plain = world.settle();
+    assert!(plain.len() >= 3, "a table over several pages: {}", plain.len());
+    let geometry = world.pages.geometry();
+    // The text each page shows, in the order it is drawn.
+    let shown = |world: &World, page: usize| -> Vec<String> {
+        lettered(&world.pages.show(page).unwrap()).into_iter().map(|run| run.3).collect()
+    };
+    assert!(!shown(&world, 1).contains(&"c1".to_owned()));
+    let first_row_before = pieces(&plain[1], &geometry)[0].y;
+    // One row at the head: every later page shows it first, the page it stands on shows it once.
+    world.caret(1, 0);
+    world.run(table::SET_TABLE_HEADER, &Args::new().with("rows", int(1)));
+    let pages = world.settle();
+    assert!(pages.len() >= plain.len(), "the rows shown again take room");
+    assert_eq!(shown(&world, 0).iter().filter(|text| *text == "c1").count(), 1);
+    for (page, made) in pages.iter().enumerate().skip(1) {
+        let texts = shown(&world, page);
+        assert!(
+            texts.contains(&"c1".to_owned()) && texts.contains(&"c2".to_owned()),
+            "page {page}: {texts:?}"
+        );
+        // The rows of the page's own start under the row that is shown again.
+        let own = pieces(made, &geometry);
+        assert!(own[0].y > first_row_before, "page {page}");
+        assert!(
+            !own.iter().any(|piece| piece.node == world.block(1)),
+            "what is shown again is no text of the page"
+        );
+    }
+    // A click on the row shown again goes to the text of the page, not into the head's cell.
+    let below = pieces(&pages[1], &geometry)[0].node;
+    let at = ed_layout::hit(&pages[1], &geometry, pt(40), first_row_before.plus(pt(2))).unwrap();
+    assert_eq!(at.node, below);
+    // What is written in the head's cell shows on every page.
+    world.caret(1, 2);
+    world.type_text("!");
+    world.settle();
+    assert!(shown(&world, 2).contains(&"c1!".to_owned()));
+    // Two rows; then none again. More than a table may show again is refused.
+    world.run(table::SET_TABLE_HEADER, &Args::new().with("rows", int(2)));
+    world.settle();
+    // Read as prose — for a Word file — the table says how many rows it shows again.
+    let prose = world.registry.prose(world.doc(), sheet(260, 200));
+    let ed_api::inline::Piece::Grid(read) = &prose.body[1] else { panic!() };
+    assert_eq!(read.header, 2);
+    assert!(shown(&world, 1).contains(&"c3".to_owned()));
+    assert!(world.try_run(table::SET_TABLE_HEADER, &Args::new().with("rows", int(6))).is_err());
+    world.run(table::SET_TABLE_HEADER, &Args::new());
+    let again = world.settle();
+    assert_eq!(again.len(), plain.len());
+    assert!(!shown(&world, 1).contains(&"c1!".to_owned()));
+    // Outside a table there is nothing to set.
+    world.caret(0, 0);
+    assert_eq!(
+        world.try_run(table::SET_TABLE_HEADER, &Args::new().with("rows", int(1))),
+        Ok(Ran::NotApplicable)
+    );
+}

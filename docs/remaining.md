@@ -16,7 +16,7 @@ version shown on the pages, the Word file, handles for a finger — are built (A
   a rule, signs changed as they are typed.
 - Picking across blocks that are not side by side: from outside a table into it; a whole row or
   column of a table.
-- Tables: header rows repeated on each page, the height of a row dragged, lines and padding of a
+- Tables: the height of a row dragged, lines and padding of a
   single cell, a table wider than the page.
 - Pictures: text flowing round one, a picture picked by a click, moved by the mouse when it floats,
   uploaded from the editor, a text read out in its place, cropping.

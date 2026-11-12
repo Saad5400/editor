@@ -440,6 +440,7 @@ fn grid(rows: Vec<GridRow>) -> Grid {
         rows,
         lines: GridLines::All,
         rtl: false,
+        header: 0,
         pad: Au::points(5),
         pad_down: Au::points(3),
     }
@@ -501,6 +502,19 @@ fn a_table_is_written_with_its_columns_and_its_merged_cells() {
         assert!(row.ends_with(goes_on) && times(row, "<w:tc>") == 3 && row.contains(first), "{row}");
     }
     assert!(!rows[3].contains("vMerge") && times(rows[3], "<w:tc>") == 1, "{}", rows[3]);
+    // The rows at a table's head are rows Word shows again on every page; the others are not.
+    let rows = (0..3)
+        .map(|n| GridRow { height: (n == 1).then_some(Au::points(20)), cells: vec![cell(0, 3, 1, "x")] });
+    let headed = Grid { header: 2, ..grid(rows.collect()) };
+    let said = body(&prose(vec![Piece::Grid(headed)]));
+    let rows: Vec<&str> = said.split("<w:tr>").skip(1).collect();
+    assert!(rows[0].starts_with("<w:trPr><w:tblHeader/></w:trPr><w:tc>"), "{}", rows[0]);
+    assert!(
+        rows[1].starts_with(r#"<w:trPr><w:trHeight w:val="400" w:hRule="atLeast"/><w:tblHeader/></w:trPr>"#),
+        "{}",
+        rows[1]
+    );
+    assert!(rows[2].starts_with("<w:tc>"), "{}", rows[2]);
     // A row has a cell for every column: a place no cell stands at is an empty one, and a cell that
     // would lie over one before it, or past the last column, is not written twice.
     let rows = vec![

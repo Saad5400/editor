@@ -44,6 +44,13 @@ pub const SET_COLUMN_WIDTH: &str = "set-column-width";
 /// Say which lines the caret's table is drawn with: `value` is `none`, `between` (only the lines down
 /// between its columns) or nothing for all of them.
 pub const SET_TABLE_LINES: &str = "set-table-lines";
+/// On a table: how many rows at its head are shown again at the top of every page it goes on to.
+pub const HEADER: &str = "table-header";
+/// Say how many rows at the head of the caret's table are shown again on each page: `rows`, or
+/// nothing for none.
+pub const SET_TABLE_HEADER: &str = "set-table-header";
+/// No table shows more rows again than this.
+const MOST_HEADER: i64 = 5;
 /// On a table: `none` or `between`; a table that says nothing is drawn with all its lines.
 pub const LINES: &str = "table-lines";
 pub const NO_LINES: &str = "none";
@@ -79,6 +86,14 @@ pub struct Table;
 
 pub fn plugin() -> Arc<dyn Plugin> {
     Arc::new(Table)
+}
+
+/// How many rows at its head a table says are shown again at the top of every page it goes on to.
+pub(crate) fn header_of(node: &Node) -> usize {
+    match node.attr(key(HEADER)) {
+        Some(AttrValue::Int(rows)) => usize::try_from((*rows).clamp(0, MOST_HEADER)).unwrap_or(0),
+        _ => 0,
+    }
 }
 
 /// Which lines a table says it is drawn with; whatever else is stored counts as all of them.
@@ -279,7 +294,15 @@ fn prose(
         Lines::Between => GridLines::Between,
         Lines::None => GridLines::None,
     };
-    Some(Grid { columns, rows: found, lines, rtl: false, pad: PAD, pad_down: layout::PAD_V })
+    Some(Grid {
+        columns,
+        rows: found,
+        lines,
+        rtl: false,
+        header: header_of(node),
+        pad: PAD,
+        pad_down: layout::PAD_V,
+    })
 }
 
 /// Where the caret is in a table: the table, and its row and column as places among the shown ones.
@@ -678,6 +701,19 @@ fn set_lines(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     Ok(Applied::Yes)
 }
 
+fn set_header(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let value = match args.get("rows") {
+        None | Some(AttrValue::Null | AttrValue::Int(0)) => None,
+        Some(AttrValue::Int(rows)) if (1..=MOST_HEADER).contains(rows) => Some(AttrValue::Int(*rows)),
+        Some(_) => return Err(CommandError::BadArg(Arc::from("rows"))),
+    };
+    let Some(at) = here(tx).filter(|at| at.table.attr(key(HEADER)) != value.as_ref()) else {
+        return Ok(Applied::NotApplicable);
+    };
+    tx.set_attr(at.table.id(), key(HEADER), value)?;
+    Ok(Applied::Yes)
+}
+
 /// The cells that what is picked reaches into, each once: for a merged cell, the cell it starts at.
 fn picked_cells(tx: &Tx<'_>) -> Vec<Arc<Node>> {
     let mut found: Vec<Arc<Node>> = Vec::new();
@@ -903,6 +939,12 @@ impl Plugin for Table {
             on: Scope::Only(vec![table.clone()]),
         })?;
         r.command(&Name::new(SET_TABLE_LINES), set_lines)?;
+        r.attr(AttrSpec {
+            name: Name::new(HEADER),
+            value: ValueType::Int,
+            on: Scope::Only(vec![table.clone()]),
+        })?;
+        r.command(&Name::new(SET_TABLE_HEADER), set_header)?;
         r.command(&Name::new(SET_CELL_FILL), set_fill)?;
         r.command(&Name::new(SET_CELL_ALIGN), set_align)?;
         r.command(&Name::new(SET_ROW_HEIGHT), set_height)?;

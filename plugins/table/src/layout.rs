@@ -127,8 +127,27 @@ impl Prepared for Rows {
     }
 }
 
+/// Two parts are drawn alike when their lines and colours are, and they show the same cells again at
+/// the same places.
+impl PartialEq for Ruled {
+    fn eq(&self, other: &Self) -> bool {
+        let shown = |ruled: &Self| -> Vec<_> {
+            ruled
+                .echo
+                .iter()
+                .map(|echo| (echo.inline, echo.block, echo.fragment.node, echo.fragment.size))
+                .collect()
+        };
+        (&self.tops, &self.across, &self.edges, self.lines, &self.shades)
+            == (&other.tops, &other.across, &other.edges, other.lines, &other.shades)
+            && shown(self) == shown(other)
+    }
+}
+
+impl Eq for Ruled {}
+
 /// The lines of the part of a table on one page.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, Debug)]
 pub struct Ruled {
     /// From the top of the part to the top of each row in it, and last to the bottom of the part.
     pub tops: Vec<Au>,
@@ -140,6 +159,8 @@ pub struct Ruled {
     pub lines: Lines,
     /// The cells that have a colour behind them.
     pub shades: Vec<Shade>,
+    /// The cells of the rows at the table's head, shown again at the top of a part on a later page.
+    pub echo: Vec<Placed>,
 }
 
 /// A colour behind a cell, or behind the part of it on one page: from the part's corner.
@@ -169,6 +190,10 @@ impl Payload for Ruled {
 
     fn laid_from_start(&self) -> bool {
         true
+    }
+
+    fn echoes(&self) -> &[Placed] {
+        &self.echo
     }
 
     fn paint(&self, at: Rect, list: &mut List) {
@@ -244,6 +269,7 @@ struct Piece<'a> {
     width: Au,
     lines: Lines,
     shades: Vec<Shade>,
+    echo: Vec<Placed>,
 }
 
 impl Piece<'_> {
@@ -274,6 +300,42 @@ impl Piece<'_> {
         self.placed.push(Placed { inline: x, block: self.block.plus(PAD_V).plus(drop), fragment });
     }
 
+    /// On a later page the rows at the table's head are shown again first: where the table says it
+    /// has such rows, the part starts after them, they hold no cell that reaches past them, and they
+    /// leave most of the page to the rows that follow. They are seen, not clicked: their text is on
+    /// the page the table starts on.
+    fn again(
+        &mut self,
+        table: &Rows,
+        grid: &ed_api::model::GridBody,
+        (rows, cols): (&[ed_api::model::LineId], &[ed_api::model::LineId]),
+        first: usize,
+        full: Option<Au>,
+        cx: &mut Cx<'_>,
+    ) {
+        let head = crate::header_of(self.node).min(rows.len());
+        let within = (0..head).all(|r| {
+            (0..cols.len())
+                .all(|c| table.slot(r, c).is_none_or(|slot| slot.row.saturating_add(slot.rows) <= head))
+        });
+        let short = full.is_none_or(|full| table.down(0, head).0 <= full.0.div_euclid(3));
+        if !self.continues || head == 0 || first < head || !within || !short {
+            return;
+        }
+        for (r, row) in rows.iter().enumerate().take(head) {
+            let before = self.placed.len();
+            for (c, col) in cols.iter().enumerate() {
+                if let (Some(slot), Some(cell)) = (table.starts(r, c), grid.cell(*row, *col)) {
+                    self.whole(table, cell, slot, cx);
+                }
+            }
+            let shown = self.placed.split_off(before);
+            self.echo.extend(shown);
+            self.rule(table, r);
+            self.block = self.block.plus(padded(table.heights.get(r).copied().unwrap_or(Au::ZERO)));
+        }
+    }
+
     /// The colour a cell says, behind it: from where the part ends now, `height` down.
     fn shade(&mut self, cell: &Node, x: Au, width: Au, height: Au) {
         if let Some(color) = fill_of(cell) {
@@ -299,6 +361,7 @@ impl Piece<'_> {
             edges: self.edges,
             lines: self.lines,
             shades: self.shades,
+            echo: self.echo,
         };
         Arc::new(Fragment {
             node: self.node.id(),
@@ -385,7 +448,9 @@ impl BlockLayout for TableLayout {
             width: table.offset(cols.len()),
             lines: crate::lines_of(node),
             shades: Vec::new(),
+            echo: Vec::new(),
         };
+        piece.again(table, grid, (&rows, &cols), first, space.page.map(|page| page.full), cx);
         for (r, row) in rows.iter().enumerate().skip(first) {
             // A row in which no cell starts takes no more room than there is: what it stands for was
             // set with the cell that lies over it.

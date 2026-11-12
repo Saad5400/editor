@@ -18,6 +18,13 @@ pub trait Payload: Any + Send + Sync + fmt::Debug {
         let _ = (at, list);
     }
 
+    /// Fragments drawn with this one that are no part of the page's text: seen where they are placed
+    /// in the fragment's box, as its children are, and never clicked, found or counted. What a table
+    /// shows again at the top of a page: the rows at its head.
+    fn echoes(&self) -> &[Placed] {
+        &[]
+    }
+
     /// Whether what `paint` draws is laid out from the edge where lines start, as the fragment's children
     /// are: on a sheet that starts at the right it is then drawn the other way round in the fragment's
     /// box. The lines of a table are; text, which knows its own direction, is not.

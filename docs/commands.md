@@ -19,4 +19,4 @@ This page is written by `cargo run -q -p ed-product-clm --example commands`.
 | `paragraph` | `add-block`, `remove-block`, `set-align`, `set-direction`, `set-indent`, `set-keep`, `set-line-height`, `set-ref`, `set-spacing`, `write-block` | `blocks` |
 | `rule` | `insert-rule` |  |
 | `suggest` | `accept-suggestion`, `reject-suggestion` | `suggestions` |
-| `table` | `add-column`, `add-row`, `delete-column`, `delete-row`, `delete-table`, `insert-table`, `merge-cells`, `set-cell-align`, `set-cell-fill`, `set-column-width`, `set-row-height`, `set-table-lines`, `split-cell` | `cells` |
+| `table` | `add-column`, `add-row`, `delete-column`, `delete-row`, `delete-table`, `insert-table`, `merge-cells`, `set-cell-align`, `set-cell-fill`, `set-column-width`, `set-row-height`, `set-table-header`, `set-table-lines`, `split-cell` | `cells` |

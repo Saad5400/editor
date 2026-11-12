@@ -75,6 +75,12 @@ pub fn paint_fragment(fragment: &Fragment, x: Au, y: Au, rtl: bool, list: &mut L
 fn draw(found: &[(&Fragment, Rect)], rtl: bool, list: &mut List) {
     for (fragment, at) in found {
         let Some(payload) = &fragment.payload else { continue };
+        // What is only shown again is drawn where it is placed, with everything under it.
+        for echo in payload.echoes() {
+            let from_start =
+                if rtl { at.width.minus(echo.inline).minus(echo.fragment.size.inline) } else { echo.inline };
+            draw(&boxes_of(&echo.fragment, at.x.plus(from_start), at.y.plus(echo.block), rtl), rtl, list);
+        }
         if !(rtl && payload.laid_from_start()) {
             payload.paint(*at, list);
             continue;

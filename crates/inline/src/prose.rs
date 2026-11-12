@@ -87,6 +87,8 @@ pub struct Grid {
     pub lines: GridLines,
     /// Its first column is at the right.
     pub rtl: bool,
+    /// How many rows at its head are shown again on every page it goes on to.
+    pub header: usize,
     /// The room between a cell's sides and what is in it, and between its top and bottom and that.
     pub pad: Au,
     pub pad_down: Au,
