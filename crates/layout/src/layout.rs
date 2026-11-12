@@ -215,6 +215,19 @@ impl Sheet<'_> {
 /// Draws what stands on a page besides the document's content: the lines at its head and foot.
 pub type FurnishFn = dyn Fn(&Sheet<'_>, &mut ed_display::List) + Send + Sync;
 
+/// A part of the document that stands on a page outside its flow — the blocks at the head and the foot
+/// of every page — laid out, with its corner's place on the sheet. Unlike what is only drawn there,
+/// its text can be clicked, written in and picked.
+#[derive(Clone, Debug)]
+pub struct Stood {
+    pub fragment: Arc<Fragment>,
+    pub x: Au,
+    pub y: Au,
+}
+
+/// What stands on a sheet outside the flow.
+pub type StandFn = dyn Fn(&Sheet<'_>) -> Vec<Stood> + Send + Sync;
+
 /// The label of every node that has one.
 pub type Labels = BTreeMap<NodeId, Arc<str>>;
 
@@ -225,6 +238,7 @@ pub struct Layouts {
     labellers: Vec<Arc<LabelFn>>,
     sheets: Vec<Arc<SheetFn>>,
     furniture: Vec<Arc<FurnishFn>>,
+    stands: Vec<Arc<StandFn>>,
     rooms: Vec<Arc<RoomFn>>,
     /// The attribute by which a node says that it is not shown.
     hidden: Option<ed_model::AttrKey>,
@@ -237,6 +251,7 @@ impl fmt::Debug for Layouts {
             .field("labellers", &self.labellers.len())
             .field("sheets", &self.sheets.len())
             .field("furniture", &self.furniture.len())
+            .field("stands", &self.stands.len())
             .field("rooms", &self.rooms.len())
             .field("hidden", &self.hidden)
             .finish()
@@ -275,6 +290,15 @@ impl Layouts {
     /// Add something drawn on every page besides its content.
     pub fn furnish(&mut self, furnish: Arc<FurnishFn>) {
         self.furniture.push(furnish);
+    }
+
+    pub fn stand(&mut self, stand: Arc<StandFn>) {
+        self.stands.push(stand);
+    }
+
+    /// The parts of the document that stand on a sheet outside the flow.
+    pub fn stood(&self, sheet: &Sheet<'_>) -> Vec<Stood> {
+        self.stands.iter().flat_map(|stand| stand(sheet)).collect()
     }
 
     /// Draw what stands on a page besides its content, after it.

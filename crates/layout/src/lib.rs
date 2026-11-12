@@ -13,11 +13,12 @@ pub use ed_base::{Au, Size};
 pub use fragment::{Fragment, Payload, Placed, Step, Stepped};
 pub use layout::{
     Appeal, BlockLayout, Cx, Flow, FurnishFn, Keep, LabelFn, Labels, Layouts, Model, Outcome, Paged, Policy,
-    Prepared, Rest, RoomFn, Rules, Sheet, SheetFn, Space, Stats,
+    Prepared, Rest, RoomFn, Rules, Sheet, SheetFn, Space, StandFn, Stats, Stood,
 };
 pub use pages::{Geometry, Page, Paginator};
 pub use paint::{
     Hit, caret, cover, frame, hit, line_edge, line_step, object, paint, paint_fragment, step, text_nodes,
+    text_nodes_all,
 };
 pub use resources::Resources;
 pub use token::{Part, Token};

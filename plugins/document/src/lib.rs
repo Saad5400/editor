@@ -138,15 +138,14 @@ fn laid_story(sheet: &Sheet<'_>, head: bool) -> Option<(Arc<ed_api::layout::Frag
     Some((fragment, length(&node, STORY_EDGE, 0, MARGIN).unwrap_or(EDGE)))
 }
 
-fn furnish_story(sheet: &Sheet<'_>, head: bool, list: &mut List) {
+/// The blocks at the head or the foot of a page where they stand on the sheet.
+fn stood_story(sheet: &Sheet<'_>, head: bool) -> Option<ed_api::layout::Stood> {
     let geometry = sheet.geometry;
-    let Some((fragment, edge)) = laid_story(sheet, head) else {
-        return;
-    };
+    let (fragment, edge) = laid_story(sheet, head)?;
     let left = if geometry.rtl { geometry.end } else { geometry.start };
     let from_bottom = geometry.height.0.saturating_sub(edge.0).saturating_sub(fragment.size.block.0);
     let top = if head { edge } else { Au(from_bottom) };
-    ed_api::layout::paint_fragment(&fragment, left, top, geometry.rtl, list);
+    Some(ed_api::layout::Stood { fragment, x: left, y: top })
 }
 
 /// The room the blocks at the head and at the foot need: from the sheet's edge to their far side, and
@@ -317,9 +316,10 @@ impl Plugin for Document {
             r.attr(AttrSpec { name: Name::new(name), value: ValueType::Str, on: on() })?;
         }
         r.room(story_room);
+        // The blocks at the head and the foot stand on every page as parts of the document: their text
+        // is clicked and written in where it stands.
+        r.stands(|sheet| [true, false].into_iter().filter_map(|head| stood_story(sheet, head)).collect());
         r.furniture(|sheet, list| {
-            furnish_story(sheet, true, list);
-            furnish_story(sheet, false, list);
             furnish(sheet, true, list);
             furnish(sheet, false, list);
         });

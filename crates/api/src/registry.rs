@@ -94,6 +94,7 @@ struct Build {
     sheets: Vec<Arc<ed_layout::SheetFn>>,
     furniture: Vec<Arc<ed_layout::FurnishFn>>,
     rooms: Vec<Arc<ed_layout::RoomFn>>,
+    stands: Vec<Arc<ed_layout::StandFn>>,
     styles: Styles,
 }
 
@@ -307,6 +308,15 @@ impl Registrar<'_> {
         F: Fn(&ed_layout::Sheet<'_>) -> (ed_base::Au, ed_base::Au) + Send + Sync + 'static,
     {
         self.build.rooms.push(Arc::new(room));
+    }
+
+    /// Parts of the document that stand on every sheet outside the flow, laid out and placed: unlike
+    /// furniture, which is only drawn, their text is clicked, written in and picked.
+    pub fn stands<F>(&mut self, stand: F)
+    where
+        F: Fn(&ed_layout::Sheet<'_>) -> Vec<ed_layout::Stood> + Send + Sync + 'static,
+    {
+        self.build.stands.push(Arc::new(stand));
     }
 
     /// What sheet a document asks for. The function is handed the document and the sheet it would be
@@ -554,6 +564,9 @@ impl Registry {
         }
         for furnish in build.furniture.drain(..) {
             layouts.furnish(furnish);
+        }
+        for stand in build.stands.drain(..) {
+            layouts.stand(stand);
         }
         for room in build.rooms.drain(..) {
             layouts.room(room);

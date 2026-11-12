@@ -37,6 +37,18 @@ without lines, a logo and coloured bars. ADR 0011 (lines on every page) drew one
    from the paragraph Word tied it to. A drawing of one box of one colour, as Word's lines and bars
    arrive, becomes that colour; any other drawing is left out and counted.
 
+Added 2026-11-12 — written in where they stand. The blocks at the head and the foot are no longer
+only drawn on every page: they stand there as parts of the document (`Registrar::stands`,
+`Page::stood`), so their text is clicked, written in, picked and undone like any other.
+
+- A click inside the head or the foot puts the caret there; a click anywhere else is in the page's
+  text, however near the head it falls. A caret going up and down, to the start and to the end,
+  stays within the part it is in, and so does what is picked.
+- The caret is shown on the page the user clicked, not on the first: what stands on every page has
+  a place on each. That page is made before the caret is looked for.
+- When the head or the foot changes and the flow does not, they are laid again on the pages that are
+  kept; a head that grew takes more room and the text gives way.
+
 ## Enforced by
 
 | Decision | Enforcing artifact |
@@ -49,10 +61,10 @@ without lines, a logo and coloured bars. ADR 0011 (lines on every page) drew one
 | 8 | `what_word_set_at_the_head_and_foot_of_pages_comes_over_outside_the_text` in `products/clm/import/tests/import.rs`; a stored contract written as a PDF and looked at (`--example run -- <file> <line> <out.pdf>`) |
 
 All in `products/clm/tests/pages.rs` unless said.
+| written in place | `the_head_of_the_pages_is_written_in_where_it_stands` in `bindings/wasm/tests/session.rs`; one check in `cargo xtask web-test` |
 
 ## Not built yet
 
-Writing in the head and the foot with the caret (they are made by the import and by `add-page-head`,
-`add-page-foot`), a first page with another head, other heads on even pages, sections with heads of
+A first page with another head, other heads on even pages, sections with heads of
 their own (Word's `wordSections`; the stored contracts have one section each), the room a head needs
 worked out once and kept rather than on every change, pictures that float moved by the mouse.

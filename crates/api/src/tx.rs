@@ -288,8 +288,41 @@ pub fn is_hidden(node: &Node) -> bool {
 
 /// Every node that holds text and is shown, in reading order.
 pub fn text_nodes(doc: &Document) -> Vec<NodeId> {
+    text_under(Arc::clone(doc.root()))
+}
+
+/// The text nodes a place in the text is among, in reading order: the document's own, or — for a
+/// place in a part that is not shown in the flow, such as the blocks at the head of every page — that
+/// part's. What is picked, and a caret going from block to block, stay within them.
+pub fn text_nodes_around(doc: &Document, node: NodeId) -> Vec<NodeId> {
+    // The part is the nearest thing above the node that says it is not shown; a node under none —
+    // also one that was erased — is among the document's own text.
+    let mut top = Some(node);
+    while let Some(id) = top.filter(|id| !doc.node(*id).is_some_and(|found| is_hidden(&found))) {
+        top = doc.parent_of(id);
+    }
+    let Some(top) = top else {
+        return text_nodes(doc);
+    };
+    doc.node(top).map_or_else(Vec::new, |part| {
+        let mut found = Vec::new();
+        match part.body() {
+            Body::Inline(_) => found.push(part.id()),
+            Body::Blocks(children) => {
+                for child in children.iter().map(ed_model::Child::node) {
+                    found.extend(text_under(Arc::clone(child)));
+                }
+            }
+            Body::Leaf | Body::Grid(_) => {}
+        }
+        found
+    })
+}
+
+/// The text nodes under a node that are shown, in reading order.
+fn text_under(top: Arc<Node>) -> Vec<NodeId> {
     let mut found = Vec::new();
-    let mut waiting: Vec<Arc<Node>> = vec![Arc::clone(doc.root())];
+    let mut waiting: Vec<Arc<Node>> = vec![top];
     while let Some(node) = waiting.pop() {
         if !node.is_live() || is_hidden(&node) {
             continue;
@@ -508,7 +541,10 @@ impl<'a> Tx<'a> {
         let forwards = self.doc.position(&selection.anchor) <= self.doc.position(&selection.head);
         let (first, last) = if forwards { (anchor, head) } else { (head, anchor) };
         let mut spans = Vec::new();
-        for node in text_nodes(&self.doc).into_iter().skip_while(|node| *node != first.container) {
+        for node in text_nodes_around(&self.doc, first.container)
+            .into_iter()
+            .skip_while(|node| *node != first.container)
+        {
             let from = if node == first.container { first.offset } else { 0 };
             let to = if node == last.container { last.offset } else { self.doc.text_len(node).unwrap_or(0) };
             spans.push((node, from, to));

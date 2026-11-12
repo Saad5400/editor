@@ -638,6 +638,31 @@ def main():
         page.evaluate('window.editor.setZoom(1)')
         again = page.evaluate(measure)
         check('back at their true size the pages are as they were', abs(again['width'] - before['width']) < 1 and again['caret'] == before['caret'], (before, again))
+        # The head of the pages is written in where it stands: a click on it, and what is typed is the
+        # head's, not the text's.
+        page.evaluate("window.editor.run('add-page-head', { text: 'Head' })")
+        page.evaluate("window.editor.revealPage(1)")
+        page.wait_for_timeout(150)
+        body_before = page.evaluate("""() => {
+            const { Request, MOTION } = window.wire;
+            window.editor.send(new Request().press(MOTION.docStart, false).press(MOTION.docEnd, true));
+            return window.editor.engine.picked_text().length;
+        }""")
+        sheet2 = page.evaluate("(() => { const box = document.querySelector('.ed-page[data-page=\"1\"]').getBoundingClientRect(); return [box.left, box.top]; })()")
+        page.mouse.click(sheet2[0] + 82 * pt, sheet2[1] + 42 * pt)
+        page.keyboard.type('!')
+        page.keyboard.press('Control+a')
+        head_text = page.evaluate('window.editor.engine.picked_text()')
+        where = page.evaluate('window.editor.state.caret')
+        page.keyboard.press('ArrowRight')
+        page.mouse.click(sheet2[0] + 82 * pt, sheet2[1] + 300 * pt)
+        body_after = page.evaluate("""() => {
+            const { Request, MOTION } = window.wire;
+            window.editor.send(new Request().press(MOTION.docStart, false).press(MOTION.docEnd, true));
+            return window.editor.engine.picked_text().length;
+        }""")
+        check('the head of the pages is written in where it stands', sorted(head_text) == sorted('Head!') and where['page'] == 1 and where['y'] < 72 * 64 and body_after == body_before, (head_text, where, body_before, body_after))
+        page.evaluate("window.editor.run('remove-page-head')")
         # Text composed by the keyboard — a word spelt out before it is chosen — stands in the document
         # while it changes, through the browser's own way of composing.
         page.keyboard.press('Control+End')

@@ -5483,7 +5483,14 @@ fn blocks_at_the_head_and_the_foot_of_every_page_are_no_part_of_the_text() {
     let line = pieces(&pages[0], &geometry)[0].text.para.rows[0].height;
     for (number, page) in pages.iter().enumerate() {
         // The page's own content first, as without them; then the head, then the foot.
-        let content = paint(page, &geometry);
+        let mut bare = page.clone();
+        bare.stood.clear();
+        let content = paint(&bare, &geometry);
+        assert_eq!(
+            paint(page, &geometry).items,
+            world.pages.show(number).unwrap().items,
+            "they are of the page"
+        );
         let shown = world.pages.show(number).unwrap();
         assert_eq!(shown.items[..content.items.len()], content.items[..], "page {number}");
         let extra = List { items: shown.items[content.items.len()..].to_vec(), texts: shown.texts.clone() };
@@ -5528,7 +5535,9 @@ fn the_blocks_at_the_head_of_pages_are_taken_away_and_say_they_are_not_shown() {
     world.write(&["text"]);
     let geometry = world.pages.geometry();
     world.settle();
-    let content = lettered(&paint(&world.pages.pages()[0], &geometry)).len();
+    let mut bare = world.pages.pages()[0].clone();
+    bare.stood.clear();
+    let content = lettered(&paint(&bare, &geometry)).len();
     assert_eq!(lettered(&world.pages.show(0).unwrap()).len(), content + 3);
     assert!(document::story(world.doc(), true).is_some() && document::story(world.doc(), false).is_some());
     // Taken away one at a time; twice is nothing to do.

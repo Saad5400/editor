@@ -1403,3 +1403,63 @@ fn the_cells_of_a_table_are_told_with_the_boxes_they_take() {
     // A document without tables has no cells.
     assert_eq!(ask(&open(8), table::CELLS, &[]), Some(vec![]));
 }
+
+/// The texts the runs of a page were set from: for a paragraph, its whole text.
+fn words_on(session: &Session, page: u32) -> Vec<String> {
+    let list = session.view().pages().show(page as usize).unwrap();
+    list.texts.iter().map(|run| run.text.to_string()).collect()
+}
+
+#[test]
+fn the_head_of_the_pages_is_written_in_where_it_stands() {
+    let mut session = open(7);
+    let mut made = Request::default().run(document::ADD_PAGE_HEAD, &[("text", Arg::Str("Head"))]);
+    for _ in 0..70 {
+        made = made.typed("a line of the contract's own text").run(editing::SPLIT_BLOCK, &[]);
+    }
+    let laid = send(&mut session, made.layout(8));
+    assert!(laid.results.iter().all(Result::is_ok) && laid.pages >= 2, "{:?}", laid.pages);
+    let body = texts(&session);
+    let at = |points: i32| Au::points(points).0;
+    // A click on the head's words on the second page: the caret is there, on that page.
+    let clicked = send(&mut session, Request::default().pick(1, at(80), at(42), 0));
+    assert_eq!(session.picked_text(), "Head");
+    assert_eq!(clicked.caret.0, 1, "on the page that was clicked");
+    assert!(clicked.caret.1[1] < at(72), "above the text of the page: {:?}", clicked.caret);
+    // What is typed there is the head's, on every page, and none of it the document's own text.
+    let typed = send(&mut session, Request::default().press(RIGHT, false).typed("ing").layout(8));
+    assert_eq!(typed.results.get(1), Some(&Ok(2)), "{:?}", typed.results);
+    assert_eq!(typed.caret.0, 1, "the caret stays on the page being written on");
+    for page in 0..2 {
+        let mut seen = words_on(&session, page);
+        seen.dedup();
+        assert!(seen.contains(&"Heading".to_owned()), "page {page}: {seen:?}");
+    }
+    assert_eq!(texts(&session), body);
+    // Also when the pages after the first are only made later: the caret is not sent back to the
+    // first page while they are remade.
+    let alone = send(&mut session, Request::default().typed("s"));
+    assert_eq!(alone.caret.0, 1, "{:?}", alone.caret);
+    send(&mut session, Request::default().word(4).layout(8));
+    // A new line in the head makes it taller, and the page's text gives way.
+    let first_line = |session: &mut Session| {
+        send(session, Request::default().click(0, 80, 200, false).press(DOC_START, false)).caret.1[1]
+    };
+    let before = first_line(&mut session);
+    send(&mut session, Request::default().click(1, 80, 42, false));
+    let split =
+        send(&mut session, Request::default().run(editing::SPLIT_BLOCK, &[]).typed("second").layout(8));
+    assert!(split.results.iter().all(Result::is_ok));
+    let mut seen = words_on(&session, 0);
+    seen.dedup();
+    assert!(seen.iter().any(|run| run.starts_with("second")), "{seen:?} {:?}", split.results);
+    assert!(first_line(&mut session) > before, "the text starts lower under a taller head");
+    assert_eq!(texts(&session), body);
+    // Undone, the head is as it was; a click on the page's text is in the text.
+    send(&mut session, Request::default().word(4).word(4).word(4).layout(8));
+    assert!(words_on(&session, 1).contains(&"Head".to_owned()), "{:?}", &words_on(&session, 1)[..3]);
+    let below = send(&mut session, Request::default().click(1, 80, 300, false));
+    assert!(below.caret.1[1] > at(72));
+    send(&mut session, Request::default().typed("x"));
+    assert_ne!(texts(&session), body);
+}

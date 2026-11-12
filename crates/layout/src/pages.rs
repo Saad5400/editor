@@ -40,6 +40,8 @@ impl Geometry {
 #[derive(Clone, Debug)]
 pub struct Page {
     pub body: Arc<Fragment>,
+    /// What stands on the page outside the flow: the blocks at its head and its foot.
+    pub stood: Vec<crate::layout::Stood>,
     /// Where the page starts; `None` at the start of the document.
     pub token_in: Option<Arc<Token>>,
     /// Where the next page starts; `None` on the last page.
@@ -191,6 +193,21 @@ impl Paginator {
         self.on_sheet();
     }
 
+    /// Whether a node stands on every page outside the flow: under something that is not shown in it.
+    pub fn everywhere(&self, node: NodeId) -> bool {
+        let Some(doc) = &self.doc else {
+            return false;
+        };
+        let mut above = Some(node);
+        while let Some(id) = above {
+            if doc.node(id).is_some_and(|found| self.layouts.hides(&found)) {
+                return true;
+            }
+            above = doc.parent_of(id);
+        }
+        false
+    }
+
     /// The pages, among those made, that may hold part of a node: found from how far each page looked,
     /// without going through them all.
     pub fn pages_of(&self, node: NodeId) -> core::ops::Range<usize> {
@@ -198,14 +215,19 @@ impl Paginator {
             return 0..0;
         };
         // A node inside something that is not a list of blocks is looked for where that thing is.
+        // What is under something not shown in the flow — the head, the foot — is on every page.
+        if self.everywhere(node) {
+            return 0..self.pages.len();
+        }
         let mut holder = Some(node);
         let mut ordinal = None;
         while let (None, Some(id)) = (ordinal, holder) {
             ordinal = ordinal_of(doc, id);
             holder = doc.parent_of(id);
         }
+        // What the document has and the flow has not stands on every page: the head, the foot.
         let Some(ordinal) = ordinal else {
-            return 0..0;
+            return if doc.node(node).is_some() { 0..self.pages.len() } else { 0..0 };
         };
         let from = self.pages.partition_point(|page| page.examined < ordinal);
         let more = self.pages.iter().skip(from).take_while(|page| page.first <= ordinal).count();
@@ -236,7 +258,16 @@ impl Paginator {
     /// The page a caret in a node's text is on, and where it stands there. `None` while that page is not
     /// made.
     pub fn caret(&self, at: crate::paint::Hit) -> Option<(usize, ed_display::Rect)> {
-        self.pages_of(at.node).find_map(|number| {
+        self.caret_from(at, 0)
+    }
+
+    /// As [`Paginator::caret`], looking first at a page and those after it: for a place that stands on
+    /// every page, the page the user is at.
+    pub fn caret_from(&self, at: crate::paint::Hit, first: usize) -> Option<(usize, ed_display::Rect)> {
+        let on = self.pages_of(at.node);
+        let later = on.clone().filter(|number| *number >= first);
+        let earlier = on.filter(|number| *number < first);
+        later.chain(earlier).find_map(|number| {
             let found = crate::paint::caret(self.pages.get(number)?, &self.geometry, at)?;
             Some((number, found))
         })
@@ -294,6 +325,24 @@ impl Paginator {
             return;
         };
         self.changed(doc, &old);
+        // What stands on every page outside the flow changed without the flow changing: it is laid
+        // again on the pages that are kept.
+        let outside = |doc: &Document| -> Vec<*const ed_model::Node> {
+            let Body::Blocks(children) = doc.root().body() else {
+                return Vec::new();
+            };
+            let parts = children.iter().map(ed_model::Child::node).filter(|part| self.layouts.hides(part));
+            parts.map(Arc::as_ptr).collect()
+        };
+        if outside(doc) != outside(&old) {
+            let pages = self.pages.len();
+            for number in 0..pages {
+                let stood = self.stood_on(doc, number.saturating_add(1), pages);
+                if let Some(page) = self.pages.get_mut(number) {
+                    page.stood = stood;
+                }
+            }
+        }
         // From there on every page is made again; what the nodes are inside has not changed and is kept.
         if let Some(first) = relabelled {
             self.pages.truncate(first);
@@ -349,7 +398,9 @@ impl Paginator {
                 self.finish(&doc);
                 break;
             }
-            let page = self.page(&doc, token_in);
+            let mut page = self.page(&doc, token_in);
+            let number = self.pages.len().saturating_add(1);
+            page.stood = self.stood_on(&doc, number, number);
             // Every page takes at least one node or one character with it, so a document cannot fill more
             // pages than it has of those. A layout that goes on regardless is cut off.
             let content = doc.root().summary();
@@ -371,9 +422,32 @@ impl Paginator {
         self.done
     }
 
+    /// What stands outside the flow on the page of a number, when there are `pages` of them.
+    fn stood_on(&self, doc: &Document, number: usize, pages: usize) -> Vec<crate::layout::Stood> {
+        let sheet = crate::layout::Sheet {
+            doc,
+            resources: &self.resources,
+            geometry: self.geometry,
+            number,
+            pages,
+            layouts: &self.layouts,
+            policy: &self.policy,
+            labels: &self.labels,
+        };
+        self.layouts.stood(&sheet)
+    }
+
     fn finish(&mut self, doc: &Document) {
         self.done = true;
         self.tail = None;
+        // What stands on every page may name the number of pages: now it is known.
+        let pages = self.pages.len();
+        for number in 0..pages {
+            let stood = self.stood_on(doc, number.saturating_add(1), pages);
+            if let Some(page) = self.pages.get_mut(number) {
+                page.stood = stood;
+            }
+        }
         let shown = usize::try_from(doc.root().summary().visible_nodes).unwrap_or(usize::MAX);
         if self.cache.len() > shown.saturating_mul(2).saturating_add(64) {
             self.cache.sweep(doc);
@@ -451,7 +525,7 @@ impl Paginator {
             Outcome::BreakBefore => (empty(root.id(), body), None),
         };
         let examined = if token_out.is_none() { u64::MAX } else { examined };
-        Page { body, token_in, token_out, first: first.unwrap_or(0), examined }
+        Page { body, stood: Vec::new(), token_in, token_out, first: first.unwrap_or(0), examined }
     }
 }
 

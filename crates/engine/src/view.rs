@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use ed_api::display::{Color, Item, List, Rect};
-use ed_api::{Args, CommandError, Name, Selection, text_nodes};
+use ed_api::{Args, CommandError, Name, Selection, text_nodes, text_nodes_around};
 use ed_base::{Affinity, Au};
 use ed_layout::{Hit, Paginator, Step, Stepped};
 use ed_model::{Anchor, AttrKey, AttrValue, Document, KindId, NodeId, PropKey, Props, Side};
@@ -92,6 +92,9 @@ pub struct View {
     others: BTreeMap<u64, Other>,
     /// What the application wants seen, in groups it names.
     marked: BTreeMap<Arc<str>, Vec<Marked>>,
+    /// The page the user last clicked on: where a caret in what stands on every page — the head, the
+    /// foot — is shown.
+    at_page: usize,
 }
 
 /// The place an anchor stands at. An anchor that holds on to the character before it is on that
@@ -113,7 +116,7 @@ fn anchor(doc: &Document, at: Hit) -> Option<Anchor> {
 impl View {
     pub fn new(editor: Editor, mut pages: Paginator) -> Self {
         pages.update(editor.view());
-        Self { editor, pages, goal: None, others: BTreeMap::new(), marked: BTreeMap::new() }
+        Self { editor, pages, goal: None, others: BTreeMap::new(), marked: BTreeMap::new(), at_page: 0 }
     }
 
     pub fn editor(&self) -> &Editor {
@@ -170,16 +173,24 @@ impl View {
         let geometry = self.pages.geometry();
         let found = self.pages.pages().get(page).and_then(|page| ed_layout::hit(page, &geometry, x, y));
         self.goal = None;
+        self.at_page = page;
         found.is_some_and(|at| self.select(at, extend))
     }
 
     /// The page a place is on and its box there, making pages until it is found.
     fn caret(&mut self, at: Hit) -> Option<(usize, Rect)> {
+        // A place that stands on every page — in the head, the foot — is shown on the page the user is
+        // at: that page is made first, or the caret would be found on an earlier one.
+        while self.pages.pages().len() <= self.at_page && self.pages.everywhere(at.node) {
+            if self.pages.run(1) {
+                break;
+            }
+        }
         loop {
-            if let Some(found) = self.pages.caret(at) {
+            if let Some(found) = self.pages.caret_from(at, self.at_page) {
                 return Some(found);
             }
-            if self.pages.run(1) && self.pages.caret(at).is_none() {
+            if self.pages.run(1) && self.pages.caret_from(at, self.at_page).is_none() {
                 return None;
             }
         }
@@ -197,7 +208,7 @@ impl View {
         let stepped = ed_layout::step(self.pages.pages().get(page)?, &geometry, head, step)?;
         let doc = self.editor.view();
         let beside = |forward: bool| {
-            let all = text_nodes(doc);
+            let all = text_nodes_around(doc, head.node);
             let here = all.iter().position(|node| *node == head.node)?;
             let index = if forward { here.checked_add(1)? } else { here.checked_sub(1)? };
             let node = *all.get(index)?;
@@ -242,6 +253,7 @@ impl View {
 
     /// A click that picks the word or the block under it.
     pub fn pick(&mut self, page: usize, x: Au, y: Au, what: Pick) -> bool {
+        self.at_page = page;
         let geometry = self.pages.geometry();
         let Some(at) = self.pages.pages().get(page).and_then(|page| ed_layout::hit(page, &geometry, x, y))
         else {
@@ -277,7 +289,8 @@ impl View {
 
     fn doc_edge(&self, end: bool) -> Option<Hit> {
         let doc = self.editor.view();
-        let all = text_nodes(doc);
+        // The ends of the part the caret is in: the document's text, or the head or foot of the pages.
+        let all = self.head().map_or_else(|| text_nodes(doc), |head| text_nodes_around(doc, head.node));
         let node = *(if end { all.last() } else { all.first() })?;
         Some(if end {
             Hit { node, offset: doc.text_len(node)?, affinity: Affinity::Before }
@@ -309,6 +322,8 @@ impl View {
                         let head_last = self.order(head, kept).is_gt();
                         Some(if onwards == head_last { head } else { kept })
                     }
+                    // At the very end of the text there is no step to take: the picked text is let go of.
+                    None if sideways && !extend && self.order(head, kept).is_ne() => Some(head),
                     other => other,
                 }
             }
@@ -349,7 +364,7 @@ impl View {
         let (first, last) = if self.order(head, kept).is_le() { (head, kept) } else { (kept, head) };
         let mut out = String::new();
         let mut inside = false;
-        for node in text_nodes(doc) {
+        for node in text_nodes_around(doc, first.node) {
             inside |= node == first.node;
             if !inside {
                 continue;
@@ -500,7 +515,7 @@ impl View {
         // With nothing picked the two ends are one place, and nothing is covered.
         let start = |node: NodeId| doc.position(&Anchor::Start(node));
         let (low, high) = (start(first.node), start(last.node));
-        for node in ed_layout::text_nodes(shown, &geometry) {
+        for node in ed_layout::text_nodes_all(shown, &geometry) {
             let at = start(node);
             if at < low || at > high {
                 continue;
