@@ -20,8 +20,8 @@ def serve():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
 
-WORDS = ['العقد', 'الطرف الأول', 'بند', 'agreement', 'Party', '2026', '١٢٣', ' ', ' ', '.', '،', 'ﷺ', 'é', '👍', '> ', '- ', '1. ', '# ', '---', 'https://example.com ']
-KEYS = ['Enter', 'Enter', 'Backspace', 'Backspace', 'Delete', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'Tab', 'Shift+Tab',
+WORDS = ['/', '/', '/ti', '/جد', 'العقد', 'الطرف الأول', 'بند', 'agreement', 'Party', '2026', '١٢٣', ' ', ' ', '.', '،', 'ﷺ', 'é', '👍', '> ', '- ', '1. ', '# ', '---', 'https://example.com ']
+KEYS = ['Escape', 'Enter', 'Enter', 'Backspace', 'Backspace', 'Delete', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'Tab', 'Shift+Tab',
         'Shift+ArrowLeft', 'Shift+ArrowRight', 'Shift+ArrowUp', 'Shift+ArrowDown', 'Shift+Home', 'Shift+End', 'Shift+Enter',
         'ControlOrMeta+a', 'ControlOrMeta+z', 'ControlOrMeta+z', 'ControlOrMeta+y', 'ControlOrMeta+b', 'ControlOrMeta+i', 'ControlOrMeta+u', 'ControlOrMeta+e',
         'ControlOrMeta+ArrowLeft', 'ControlOrMeta+ArrowRight', 'ControlOrMeta+Shift+ArrowRight', 'ControlOrMeta+Home', 'ControlOrMeta+End',
@@ -74,7 +74,7 @@ def main():
     steps = int((sys.argv[3:] + ['600'])[0])
     rand = random.Random(seed)
     server = serve()
-    url = f'http://127.0.0.1:{server.server_address[1]}/shell/element.html?toolbar'
+    url = f'http://127.0.0.1:{server.server_address[1]}/shell/element.html?toolbar&menus'
     with sync_playwright() as p:
         import glob, os
         found = sorted(glob.glob(os.path.expanduser('~/.cache/ms-playwright/chromium-*/chrome-linux*/chrome')))
@@ -124,7 +124,7 @@ def main():
                 return f'drag {x:.0f},{y:.0f} to {to_x:.0f},{to_y:.0f}'
             if kind < 0.76:
                 items = page.evaluate("[...document.querySelectorAll('.ed-bar button:not(:disabled), .ed-bar select:not(:disabled)')].map((item) => [item.dataset.item, item.tagName, [...(item.options ?? [])].map((option) => option.value)])")
-                items = [item for item in items if item[0] not in ('picture', 'link')]
+                items = [item for item in items if item[0] not in ('picture', 'link', 'color', 'highlight')]
                 if not items:
                     return 'no button'
                 name, tag, options = rand.choice(items)
@@ -135,6 +135,16 @@ def main():
                 # The bar may have greyed the button since it was listed.
                 pressed = page.evaluate("(name) => { const item = document.querySelector(`.ed-bar [data-item=\"${name}\"]`); if (item.disabled) return false; item.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); item.click(); return true; }", name)
                 return f'press {name}' if pressed else f'press {name} (grey by then)'
+            if kind < 0.78:
+                # A list that is open is chosen from, or the other button of the mouse asks for one.
+                offered = page.evaluate("[...document.querySelectorAll('.ed-list button:not(:disabled)')].map((button) => button.dataset.entry).filter((entry) => entry !== 'picture' && entry !== 'paste' && entry !== 'copy' && entry !== 'cut')")
+                if offered:
+                    entry = rand.choice(offered)
+                    page.evaluate("(entry) => document.querySelector(`.ed-list [data-entry=\"${entry}\"]`)?.click()", entry)
+                    return f'choose from the list {entry}'
+                x, y = point()
+                page.mouse.click(x, y, button='right')
+                return f'other button {x:.0f},{y:.0f}'
             if kind < 0.8:
                 html = rand.choice(HTML)
                 page.evaluate(f"(html) => {VIEW}.bring(html)", html)
