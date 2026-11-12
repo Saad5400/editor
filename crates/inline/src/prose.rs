@@ -47,6 +47,8 @@ pub struct Passage {
     pub look: TextStyle,
     /// What it is labelled with — a number, a dot — in the room before its first line.
     pub label: Option<Arc<str>>,
+    /// It is a title, of this level counted from one: what an outline of the document is made of.
+    pub title: Option<u8>,
     pub text: Vec<Stretch>,
 }
 
@@ -55,6 +57,8 @@ pub struct Passage {
 pub struct Stretch {
     pub text: Arc<str>,
     pub look: TextStyle,
+    /// The address the stretch leads to, if it leads somewhere.
+    pub link: Option<Arc<str>>,
 }
 
 /// Which lines a grid is drawn with.

@@ -16,6 +16,12 @@ use crate::Registry;
 pub type GridFn =
     dyn Fn(&Node, Au, &mut dyn FnMut(&Arc<Node>, Au) -> Vec<Piece>) -> Option<Grid> + Send + Sync;
 
+/// Says whether a node is a title, and of what level counted from one.
+pub type TitleFn = dyn Fn(&Node) -> Option<u8> + Send + Sync;
+
+/// Says where a stretch of text with these properties leads, if it leads somewhere.
+pub type LinkFn = dyn Fn(&ed_model::Props) -> Option<Arc<str>> + Send + Sync;
+
 /// Says what stands at the head and the foot of every page of a document on a sheet.
 pub type EndsFn = dyn Fn(&Document, &Geometry) -> Vec<Ended> + Send + Sync;
 
@@ -43,6 +49,8 @@ pub(crate) struct Said {
     /// The kinds laid out in lines of text, and the look each starts from.
     pub(crate) texts: BTreeMap<KindId, (TextStyle, BlockStyle)>,
     pub(crate) grids: BTreeMap<KindId, Arc<GridFn>>,
+    pub(crate) titles: Vec<Arc<TitleFn>>,
+    pub(crate) links: Vec<Arc<LinkFn>>,
     pub(crate) ends: Vec<Arc<EndsFn>>,
 }
 
@@ -67,12 +75,13 @@ impl Walk<'_> {
         if let Body::Inline(runs) = node.body() {
             for run in runs.iter().filter(|run| run.is_live() && !run.text().is_empty()) {
                 let look = styles.text(run.props(), &start);
+                let link = self.registry.said().links.iter().find_map(|link| link(run.props()));
                 whole.push_str(run.text());
                 match found.last_mut() {
-                    Some(last) if last.look == look => {
+                    Some(last) if last.look == look && last.link == link => {
                         last.text = Arc::from(format!("{}{}", last.text, run.text()));
                     }
-                    _ => found.push(Stretch { text: Arc::from(run.text()), look }),
+                    _ => found.push(Stretch { text: Arc::from(run.text()), look, link }),
                 }
             }
         }
@@ -82,7 +91,8 @@ impl Walk<'_> {
             Base::Auto => starts_at_right(&whole),
         };
         let label = self.labels.get(&node.id()).cloned();
-        Passage { block, rtl, room, look: start, label, text: found }
+        let title = self.registry.said().titles.iter().find_map(|title| title(node));
+        Passage { block, rtl, room, look: start, label, title, text: found }
     }
 
     fn children(&self, node: &Node, room: Au) -> Vec<Piece> {

@@ -299,6 +299,23 @@ impl Registrar<'_> {
         self.build.said.grids.insert(kind_id(name), Arc::new(grid));
     }
 
+    /// A node is a title of some level, counted from one, for whoever reads the document as prose
+    /// or makes an outline of it.
+    pub fn title<F>(&mut self, title: F)
+    where
+        F: Fn(&ed_model::Node) -> Option<u8> + Send + Sync + 'static,
+    {
+        self.build.said.titles.push(Arc::new(title));
+    }
+
+    /// Where text with some properties leads, for whoever reads the document as prose.
+    pub fn leads<F>(&mut self, link: F)
+    where
+        F: Fn(&ed_model::Props) -> Option<Arc<str>> + Send + Sync + 'static,
+    {
+        self.build.said.links.push(Arc::new(link));
+    }
+
     /// What stands at the head and the foot of every page, for whoever reads the document as prose.
     pub fn page_ends<F>(&mut self, ends: F)
     where

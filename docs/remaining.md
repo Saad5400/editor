@@ -46,10 +46,9 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 - PDF: links that can be followed, an outline from the titles, tags for readers that read aloud
   (PDF/UA) and for keeping (PDF/A), the document's title and author, the cover and the picture behind
   the pages.
-- Word file: titles as Word's own heading styles and lists as its own numbering (they come over
-  in their look, their numbers written out), suggestions as tracked changes, comments, links that
-  can be followed, WebP pictures, a look in Word itself (checked with LibreOffice only), reading a
-  Word file in.
+- Word file: lists as Word's own numbering (their numbers are written out), suggestions as
+  tracked changes, comments, WebP pictures, a look in Word itself (checked with LibreOffice only),
+  reading a Word file in.
 
 ## Server and application
 

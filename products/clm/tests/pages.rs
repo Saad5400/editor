@@ -6482,6 +6482,8 @@ fn the_document_is_read_as_prose_for_a_file_of_text() {
     let last = world.texts().len() - 1;
     world.pick(last, 0, 2);
     world.run(marks::SET_COLOR, &Args::new().with("value", int(0x0000_00FF)));
+    world.pick(last, 3, 5);
+    world.run(marks::SET_LINK, &Args::new().with("value", word("https://example.com/terms")));
     world.table(4, 2, 3);
     world.name_cells();
     // The first two cells of the first row become one; the last cell gets a colour and stands low.
@@ -6508,6 +6510,8 @@ fn the_document_is_read_as_prose_for_a_file_of_text() {
     let Part::Text(title) = &prose.body[0] else { panic!() };
     assert!(title.look.bold && title.look.size > pt(12), "{:?}", title.look);
     assert!(title.block.rules.keep.with_next, "a heading stays with what follows");
+    // It is a title of its level; plain blocks are none.
+    assert_eq!(title.title, Some(1));
     assert_eq!((title.rtl, title.room), (false, pt(240)));
     // Arabic starts at the right without saying so; its bold letters are a stretch of their own.
     let Part::Text(arabic) = &prose.body[1] else { panic!() };
@@ -6517,7 +6521,11 @@ fn the_document_is_read_as_prose_for_a_file_of_text() {
     // Text that says something about its look which changes nothing — black, on black — is one
     // stretch with what stands beside it.
     let Part::Text(last) = prose.body.last().unwrap() else { panic!() };
-    assert_eq!(last.text.len(), 1, "{:?}", last.text);
+    assert_eq!(last.text.len(), 2, "{:?}", last.text);
+    // Text that leads somewhere says where; the rest leads nowhere.
+    let leads: Vec<(&str, Option<&str>)> = last.text.iter().map(|s| (&*s.text, s.link.as_deref())).collect();
+    assert_eq!(leads, [("aft", None), ("er", Some("https://example.com/terms"))]);
+    assert_eq!(arabic.title, None);
     // List items are further in by a step for each level, and labelled as on the pages.
     let (Part::Text(one), Part::Text(two)) = (&prose.body[2], &prose.body[3]) else { panic!() };
     assert_eq!((one.block.indent_start, two.block.indent_start), (list::STEP, list::STEP.times(2)));

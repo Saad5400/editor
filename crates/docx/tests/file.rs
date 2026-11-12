@@ -80,7 +80,8 @@ fn plain(text: &str) -> Passage {
         room: Au::points(400),
         look: TextStyle::default(),
         label: None,
-        text: vec![Stretch { text: Arc::from(text), look: TextStyle::default() }],
+        title: None,
+        text: vec![Stretch { text: Arc::from(text), look: TextStyle::default(), link: None }],
     }
 }
 
@@ -231,6 +232,15 @@ fn a_block_of_text_is_a_paragraph_set_as_it_says() {
     assert!(said.contains(r#"<w:jc w:val="right"/>"#));
     let middle = BlockStyle { align: Align::Center, ..BlockStyle::default() };
     assert!(only(Passage { block: middle, ..plain("x") }).contains(r#"<w:jc w:val="center"/>"#));
+    // A title is one of Word's own titles of its level, said first; its look is still its own.
+    let said = only(Passage { title: Some(2), ..plain("Terms") });
+    assert!(said.starts_with(r#"<w:p><w:pPr><w:pStyle w:val="Heading2"/><w:spacing"#), "{said}");
+    assert!(!only(Passage { title: Some(0), ..plain("x") }).contains("pStyle"));
+    assert!(!only(plain("x")).contains("pStyle"));
+    let styles = parts(&prose(vec![]))["word/styles.xml"].clone();
+    assert_eq!(times(&styles, "<w:style "), 10);
+    assert!(styles.contains(r#"w:styleId="Heading2"><w:name w:val="heading 2"/>"#), "{styles}");
+    assert!(styles.contains(r#"<w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:outlineLvl w:val="1"/>"#), "{styles}");
     // An empty block is a paragraph in its look: its line is as tall as its text would be.
     let large = TextStyle { size: Au::points(20), ..TextStyle::default() };
     let said = only(Passage { look: large, text: vec![], ..plain("") });
@@ -250,7 +260,7 @@ fn text_keeps_its_look() {
         highlight: Some(Color(0xFFFF_00FF)),
         object: None,
     };
-    let said = only(Passage { text: vec![Stretch { text: Arc::from("x"), look }], ..plain("") });
+    let said = only(Passage { text: vec![Stretch { text: Arc::from("x"), look, link: None }], ..plain("") });
     let run = &said[said.find("<w:r>").unwrap()..];
     assert!(
         run.starts_with(concat!(
@@ -261,9 +271,43 @@ fn text_keeps_its_look() {
         )),
         "{run}"
     );
+    // Text that leads somewhere is a link, to an address the part names once however often it leads
+    // there; the address is written with its signs made safe.
+    let to = |text: &str, address: &str| Stretch {
+        text: Arc::from(text),
+        look: TextStyle::default(),
+        link: Some(Arc::from(address)),
+    };
+    let linked = Passage {
+        text: vec![
+            to("terms", "https://example.com/?a=1&b=2"),
+            to(" عربي", "https://example.com/?a=1&b=2"),
+            to("mail", "mailto:a@b.c"),
+        ],
+        ..plain("")
+    };
+    let prose = prose(vec![Piece::Text(linked)]);
+    let said = body(&prose);
+    assert_eq!(times(&said, r#"<w:hyperlink r:id="rIdLink1" w:history="1"><w:r>"#), 2, "{said}");
+    assert!(said.contains(r#"terms</w:t></w:r></w:hyperlink><w:hyperlink r:id="rIdLink1""#), "{said}");
+    assert!(said.contains(r#"<w:hyperlink r:id="rIdLink2" w:history="1">"#), "{said}");
+    let links = parts(&prose)["word/_rels/document.xml.rels"].clone();
+    assert!(links.contains(r#"<Relationship Id="rIdLink1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/?a=1&amp;b=2" TargetMode="External"/>"#), "{links}");
+    assert_eq!(times(&links, "/hyperlink\""), 2);
+    // A link at the head of pages is named by that part.
+    let head = End {
+        edge: Au::points(30),
+        pieces: vec![Piece::Text(Passage { text: vec![to("x", "https://h.example")], ..plain("") })],
+    };
+    let parts = parts(&Prose { head: Some(head), ..self::prose(vec![]) });
+    assert!(
+        parts["word/_rels/header1.xml.rels"].contains(r#"Target="https://h.example" TargetMode="External""#)
+    );
+    assert!(!parts["word/_rels/document.xml.rels"].contains("hyperlink"));
     // Plain text says only its colour and its size; a colour that cannot be seen is not laid.
     let unseen = TextStyle { highlight: Some(Color(0xFFFF_0000)), ..TextStyle::default() };
-    let said = only(Passage { text: vec![Stretch { text: Arc::from("x"), look: unseen }], ..plain("") });
+    let said =
+        only(Passage { text: vec![Stretch { text: Arc::from("x"), look: unseen, link: None }], ..plain("") });
     let run = &said[said.find("<w:r>").unwrap()..];
     assert!(
         run.starts_with(
@@ -325,7 +369,8 @@ fn text_is_cut_where_its_direction_turns() {
     // The direction is read over the whole block, not stretch by stretch: a space between two
     // Latin words runs from the left though one of them is bold, and the same for Arabic words.
     let bold = TextStyle { bold: true, ..TextStyle::default() };
-    let stretch = |text: &str, look: &TextStyle| Stretch { text: Arc::from(text), look: look.clone() };
+    let stretch =
+        |text: &str, look: &TextStyle| Stretch { text: Arc::from(text), look: look.clone(), link: None };
     let (normal, mixed) =
         (TextStyle::default(), |text: Vec<Stretch>, rtl| Passage { text, rtl, ..plain("") });
     let cut = runs(&only(mixed(
@@ -578,7 +623,10 @@ fn object(shown: Shown, float: Option<(Au, Au)>) -> TextStyle {
 }
 
 fn with_objects(look: TextStyle, count: usize) -> Passage {
-    Passage { text: vec![Stretch { text: Arc::from("\u{FFFC}".repeat(count)), look }], ..plain("") }
+    Passage {
+        text: vec![Stretch { text: Arc::from("\u{FFFC}".repeat(count)), look, link: None }],
+        ..plain("")
+    }
 }
 
 #[test]

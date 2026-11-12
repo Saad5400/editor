@@ -213,13 +213,15 @@ pub(crate) struct Part {
     pub(crate) xml: String,
     /// The pictures it shows: the name it knows each by, and the file.
     pub(crate) links: Vec<(String, String)>,
+    /// The addresses its text leads to: the name it knows each by, and the address.
+    pub(crate) leads: Vec<(String, String)>,
     /// It stands at an end of every page: `{page}` and `{pages}` in its text are numbers Word counts.
     numbers: bool,
 }
 
 impl Part {
     pub(crate) fn new(numbers: bool) -> Self {
-        Self { xml: String::new(), links: Vec::new(), numbers }
+        Self { xml: String::new(), links: Vec::new(), leads: Vec::new(), numbers }
     }
 
     /// The name this part knows a picture's file by.
@@ -229,6 +231,16 @@ impl Part {
         }
         let id = format!("rIdPicture{}", self.links.len().saturating_add(1));
         self.links.push((id.clone(), file.to_owned()));
+        id
+    }
+
+    /// The name this part knows an address by that its text leads to.
+    fn lead(&mut self, address: &str) -> String {
+        if let Some((id, _)) = self.leads.iter().find(|(_, known)| known == address) {
+            return id.clone();
+        }
+        let id = format!("rIdLink{}", self.leads.len().saturating_add(1));
+        self.leads.push((id.clone(), address.to_owned()));
         id
     }
 
@@ -339,6 +351,10 @@ impl<'a> Book<'a> {
         let block = &passage.block;
         let out = &mut part.xml;
         out.push_str("<w:p><w:pPr>");
+        // A title is one of Word's own titles of its level: its outline and its navigation list it.
+        if let Some(level) = passage.title.filter(|level| (1..=9).contains(level)) {
+            let _ = write!(out, r#"<w:pStyle w:val="Heading{level}"/>"#);
+        }
         if block.rules.keep.with_next {
             out.push_str("<w:keepNext/>");
         }
@@ -442,7 +458,15 @@ impl<'a> Book<'a> {
         let look = &stretch.look;
         let Some(object) = &look.object else {
             let fill = self.fill(look.highlight);
+            // Text that leads somewhere is a link Word follows.
+            let link = stretch.link.as_deref().map(|address| part.lead(address));
+            if let Some(id) = &link {
+                let _ = write!(part.xml, r#"<w:hyperlink r:id="{id}" w:history="1">"#);
+            }
             part.written(&stretch.text, ways, look, fill);
+            if link.is_some() {
+                part.xml.push_str("</w:hyperlink>");
+            }
             return;
         };
         // What an object says runs, where it says nothing of its own, as the text around it does.

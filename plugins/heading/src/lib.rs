@@ -71,6 +71,12 @@ impl Plugin for Heading {
                 style.size = Au::points(*points);
             }
         });
+        // A title is a title of its level for whoever makes an outline.
+        let titled = kind_id(&node);
+        r.title(move |node| {
+            let level = level(node).filter(|_| node.kind() == titled)?;
+            u8::try_from(level).ok()
+        });
         r.followed_by(&node, &Name::new(paragraph::NODE));
         let (heading, plain) = (kind_id(&node), kind_id(&Name::new(paragraph::NODE)));
         // One to six `#` and a space typed at the start of a paragraph make it a title of that level.

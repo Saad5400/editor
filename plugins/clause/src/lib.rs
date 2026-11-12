@@ -312,6 +312,8 @@ impl Plugin for Clause {
             }
         });
         r.labels(labels);
+        // A clause's title is a title under the document's own: the second level of an outline.
+        r.title(|node| is_title(node).then_some(2));
         r.followed_by(&title, &Name::new(paragraph::NODE));
         r.command(&Name::new(INSERT_CLAUSE), insert)?;
         r.command(&Name::new(SET_CLAUSE), set)?;

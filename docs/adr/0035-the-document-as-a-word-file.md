@@ -24,6 +24,10 @@ Status: accepted, 2026-11-12. Source: the old editor handed a contract over as a
    as what stands on both their sides where the two agree, and as the block where they do not. A
    field in its line counts as the first letter of what it says. The line at the head or the foot
    of pages reads as its own words do and stands at the side of the sheet it was put at.
+7. A plugin says which of its nodes are titles and of what level (`Registrar::title`), and where
+   text with its properties leads (`Registrar::leads`). A title is written as one of Word's own
+   titles of that level — in Word's outline and navigation — still in its own look; text that leads
+   somewhere is a link Word follows.
 6. A row has a cell for every column — a place no cell stands at is an empty one — and a table
    left with no rows or no columns is not written: Word refuses a file that says otherwise.
 5. The server hands the application the file where it hands it the PDF (ADR 0029):
@@ -34,17 +38,15 @@ Status: accepted, 2026-11-12. Source: the old editor handed a contract over as a
 
 | Decision | Enforcing artifact |
 | --- | --- |
-| 1, 2 | `the_document_is_read_as_prose_for_a_file_of_text` in `products/clm/tests/pages.rs` |
-| 3, 4, 6 | `crates/docx/tests/file.rs` (11 tests: the zip read back, each part's words) |
+| 1, 2, 7 | `the_document_is_read_as_prose_for_a_file_of_text` in `products/clm/tests/pages.rs` |
+| 3, 4, 6, 7 | `crates/docx/tests/file.rs` (11 tests: the zip read back, each part's words) |
 | 3, 4 | `cargo xtask docx-test`: the contract example's file read with Python's zip and XML readers, then opened and printed by LibreOffice |
 | 5 | `a_contract_is_made_into_a_word_file` in `products/clm/server/tests/print.rs`; two checks in `cargo xtask sync-test` |
 
 ## Not built yet
 
-- Titles as Word's own heading styles (they come over in their look, not in Word's outline), lists
-  as Word's own numbering (their numbers are written out as text).
-- Suggestions as Word's tracked changes, comments, links as links (a link is its text, underlined
-  and coloured).
+- Lists as Word's own numbering (their numbers are written out as text).
+- Suggestions as Word's tracked changes, comments.
 - WebP pictures (left out), a rule's exact place in its line, the room above and below a table.
 - Opened in Word itself: checked here with LibreOffice only.
 - Reading a Word file in (import).

@@ -18,7 +18,7 @@ pub use ed_layout as layout;
 /// The document a plugin reads and changes.
 pub use ed_model as model;
 pub use name::{Name, attr_key, kind_id, prop_key, range_kind};
-pub use prose::{Ended, EndsFn, GridFn, Stands, starts_at_right};
+pub use prose::{Ended, EndsFn, GridFn, LinkFn, Stands, TitleFn, starts_at_right};
 pub use registry::{CORE, CommitRepair, Plugin, ROUNDS, RegisterError, Registrar, Registry};
 pub use schema::{AttrSpec, Content, NodeSpec, Problem, PropSpec, Schema, Scope, ValueType};
 pub use tx::{

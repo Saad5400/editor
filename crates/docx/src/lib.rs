@@ -60,8 +60,17 @@ fn styles(family: Option<&str>) -> String {
         r#"<w:pPrDefault><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>"#,
         r#"</w:pPr></w:pPrDefault></w:docDefaults>"#,
         r#"<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>"#,
-        r#"</w:styles>"#,
     ));
+    // Word's own titles, one style a level: they say only that they are titles — how each looks is
+    // said by the title itself.
+    for (deep, level) in (1..=9).enumerate() {
+        let _ = write!(
+            out,
+            r#"<w:style w:type="paragraph" w:styleId="Heading{level}"><w:name w:val="heading {level}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:outlineLvl w:val="{}"/></w:pPr></w:style>"#,
+            deep
+        );
+    }
+    out.push_str("</w:styles>");
     out
 }
 
@@ -82,6 +91,13 @@ fn links(part: &Part, more: &[(&str, &str, &str)]) -> String {
     }
     for (id, target) in &part.links {
         let _ = write!(out, r#"<Relationship Id="{id}" Type="{RELS}/image" Target="{target}"/>"#);
+    }
+    for (id, address) in &part.leads {
+        let _ = write!(
+            out,
+            r#"<Relationship Id="{id}" Type="{RELS}/hyperlink" Target="{}" TargetMode="External"/>"#,
+            part::safe(address)
+        );
     }
     out.push_str("</Relationships>");
     out
@@ -148,7 +164,7 @@ pub fn export(prose: &Prose, sources: &Sources<'_>) -> Vec<u8> {
         let _ = write!(kinds, r#"<Override PartName="/word/{name}" ContentType="{KINDS}.{kind}+xml"/>"#);
         more.push((id, kind, name));
         files.push((format!("word/{name}"), text(part.xml.clone())));
-        if !part.links.is_empty() {
+        if !part.links.is_empty() || !part.leads.is_empty() {
             files.push((format!("word/_rels/{name}.rels"), text(links(part, &[]))));
         }
     }

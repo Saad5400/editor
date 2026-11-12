@@ -191,6 +191,11 @@ impl Plugin for Marks {
         r.prop(spec(LINK, ValueType::Str))?;
         r.command(&Name::new(SET_HIGHLIGHT), |tx, args| give(tx, args, HIGHLIGHT, is_color))?;
         r.command(&Name::new(SET_LINK), |tx, args| give(tx, args, LINK, is_address))?;
+        // Where text leads, for a file that keeps its links.
+        r.leads(|props| match props.get(key(LINK)).filter(|address| is_address(address)) {
+            Some(AttrValue::Str(address)) => Some(Arc::clone(address)),
+            _ => None,
+        });
         r.text_style(look);
         let toggles = [
             (TOGGLE_BOLD, BOLD),

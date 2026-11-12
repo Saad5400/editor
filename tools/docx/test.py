@@ -30,7 +30,7 @@ kinds = box.read('[Content_Types].xml').decode()
 for part in ['/word/document.xml', '/word/styles.xml', '/word/settings.xml', '/word/footer1.xml']:
     check(f'the kind of {part} is said', f'PartName="{part}"' in kinds, kinds)
 links = {link.get('Id'): link.get('Target') for link in parts['word/_rels/document.xml.rels']}
-check('every part the document links to is in the file', all(f'word/{target}' in names for target in links.values()), links)
+check('every part the document links to is in the file', all(f'word/{target}' in names for target in links.values() if '://' not in target), links)
 
 body = parts['word/document.xml'].find(f'{W}body')
 paragraphs = body.findall(f'{W}p')
@@ -50,6 +50,9 @@ check('it runs from the right', has(paragraphs[0], f'{W}pPr/{W}bidi') and all(ha
 title_size = int(paragraphs[0].find(f'{W}r/{W}rPr/{W}sz').get(f'{W}val'))
 clause_size = int(paragraphs[1].find(f'{W}r/{W}rPr/{W}sz').get(f'{W}val'))
 check('a heading is larger than the text and bold', title_size > clause_size and has(paragraphs[0], f'{W}r/{W}rPr/{W}b'), (title_size, clause_size))
+check("the title is one of Word's own titles of the first level", paragraphs[0].find(f'{W}pPr/{W}pStyle').get(f'{W}val') == 'Heading1' and not has(paragraphs[1], f'{W}pPr/{W}pStyle'))
+levels = {style.get(f'{W}styleId'): style.find(f'{W}pPr/{W}outlineLvl').get(f'{W}val') for style in parts['word/styles.xml'].findall(f'{W}style') if style.get(f'{W}styleId', '').startswith('Heading')}
+check('each of those titles says its level in the outline', levels.get('Heading1') == '0' and levels.get('Heading6') == '5' and len(levels) == 9, levels)
 clause = paragraphs[1]
 check('a clause is whole and justified', texts[1].startswith('يلتزم الطرف الثاني (Second Party) بسداد مبلغ 12,500 ريال') and clause.find(f'{W}pPr/{W}jc').get(f'{W}val') == 'both', texts[1])
 ways = [(text_of(r), has(r, f'{W}rPr/{W}rtl')) for r in clause.findall(f'{W}r')]
@@ -62,8 +65,11 @@ indent = lambda p: int(p.find(f'{W}pPr/{W}ind').get(f'{W}left'))
 check('an item one level down is numbered under the first and further in', text_of(sub).startswith('1.1') and indent(sub) > indent(item), (text_of(sub), indent(sub), indent(item)))
 signed = next(p for p in paragraphs if 'Signed in Riyadh' in text_of(p))
 check('a paragraph said to run from the left does', not has(signed, f'{W}pPr/{W}bidi'))
-link = next(r for r in signed.findall(f'{W}r') if 'Signed' in text_of(r))
+followed = signed.find(f'{W}hyperlink')
+link = next(r for r in followed.findall(f'{W}r') if 'Signed' in text_of(r))
 check('a link is underlined and in its colour', has(link, f'{W}rPr/{W}u') and link.find(f'{W}rPr/{W}color').get(f'{W}val') != '000000')
+check('a link leads where it says, outside the file', links.get(followed.get(f'{R}id')) == 'https://example.com/terms' and 'TargetMode="External"' in box.read('word/_rels/document.xml.rels').decode(), links)
+check('the text after a link leads nowhere', 'approved' not in text_of(followed))
 coloured = next(r for r in signed.findall(f'{W}r') if 'approved' in text_of(r))
 check('a word keeps its colour', coloured.find(f'{W}rPr/{W}color').get(f'{W}val') == '00A030')
 blip = signed.find(f'.//{A}blip')
