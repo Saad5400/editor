@@ -1,5 +1,5 @@
 """Bugs planted in text that goes round a floating picture: which side it takes, the room beside it, lines under it, blocks after it."""
-CMD = 'cargo test -q -p ed-product-clm --test pages -- the_text_of_a_block_goes_round the_text_of_the_blocks_after'
+CMD = 'cargo test -q -p ed-product-clm --test pages -- the_text_of_a_block_goes_round the_text_of_the_blocks_after text_beside_a_floating'
 P = 'crates/inline/src/para.rs'
 F = 'crates/layout/src/flow.rs'
 L = 'crates/layout/src/layout.rs'
@@ -14,4 +14,5 @@ MUTANTS = [
  ('a block is told the picture stands at its own top', F, "        below.map(|kept| Kept { top: kept.top.minus(top), bottom: kept.bottom.minus(top), ..*kept }).collect()", "        below.copied().collect()"),
  ('what is kept of a block forgets the room it kept out of', L, "        let hash = self.intruding.iter().fold(node.content_hash(), |hash, kept| {", "        let hash = self.intruding.iter().take(0).fold(node.content_hash(), |hash, kept| {"),
  ('a block from the right counts the room from the wrong edge', P, "            let (from, to) = if setting.rtl {", "            let (from, to) = if false {"),
+ ('a block that carries on forgets the room it kept out of', L, "            self.intruding = kept;", ""),
 ]
