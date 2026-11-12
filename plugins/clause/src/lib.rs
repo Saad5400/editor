@@ -44,6 +44,20 @@ pub const UNWRAP_CLAUSE: &str = "unwrap-clause";
 /// Take the clause named by `id`, or the caret's, out of the document with everything in it.
 pub const REMOVE_CLAUSE: &str = "remove-clause";
 
+/// Put another wording in the place of a clause's: the clause named by `id`, or the caret's. `text`
+/// is the new body, a paragraph a line; `title`, if said, the new words of the title; `variant`, if
+/// said, which wording of the library's clause this is. The title's settings — its number, whether
+/// it may be left — stay. Blocks the new wording has no use for go; one step back brings the old
+/// wording.
+pub const SET_CLAUSE_WORDING: &str = "set-clause-wording";
+/// A question: every clause in the order of their titles — its `id`, its `title`, its body as
+/// `text` (a paragraph a line), `group` and `variant` where it says them, and whether it is
+/// `numbered`, `optional` and `accepted`. Asked with `id`: only that one. Each record is about the
+/// clause's title, so whoever lays the document out adds where it stands.
+pub const CLAUSES: &str = "clauses";
+/// The longest wording a command puts in, in bytes.
+const LONGEST_WORDING: usize = 200_000;
+
 /// The room a title's number stands in.
 pub const NUMBER_ROOM: Au = Au::points(24);
 /// The colour of the title of a clause that was left.
@@ -220,6 +234,120 @@ fn set(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     Ok(Applied::Yes)
 }
 
+/// The answer to `CLAUSES`.
+fn told(doc: &Document, args: &Args) -> Vec<ed_api::Told> {
+    let only = match args.get("id") {
+        Some(AttrValue::Str(id)) => Some(id),
+        _ => None,
+    };
+    let word = |text: &str| AttrValue::Str(Arc::from(text));
+    let mut found = Vec::new();
+    for id in clauses(doc).into_iter().filter(|id| only.is_none_or(|only| only == id)) {
+        let blocks = members(doc, &id);
+        let Some(title) = blocks.iter().find(|node| is_title(node)) else { continue };
+        let body: Vec<String> = blocks
+            .iter()
+            .filter(|node| !is_title(node))
+            .map(|node| doc.text(node.id()).unwrap_or_default())
+            .collect();
+        let mut said = Args::new()
+            .with("id", AttrValue::Str(Arc::clone(&id)))
+            .with("title", word(&doc.text(title.id()).unwrap_or_default()))
+            .with("text", word(&body.join("\n")))
+            .with("numbered", AttrValue::Bool(flag(title, NUMBERED) != Some(false)))
+            .with("optional", AttrValue::Bool(flag(title, OPTIONAL) == Some(true)));
+        if let Some(accepted) = flag(title, ACCEPTED) {
+            said = said.with("accepted", AttrValue::Bool(accepted));
+        }
+        for (name, attr) in [("group", GROUP), ("variant", VARIANT)] {
+            if let Some(AttrValue::Str(value)) = title.attr(key(attr)) {
+                said = said.with(name, AttrValue::Str(Arc::clone(value)));
+            }
+        }
+        found.push(ed_api::Told { said, at: Some((title.id(), 0)), of: None });
+    }
+    found
+}
+
+/// Make a block's text be `text`, in the look the block's text starts in. Nothing where it is so.
+fn rewrite(tx: &mut Tx<'_>, block: NodeId, text: &str) -> Result<(), CommandError> {
+    let old = tx.doc().text(block).unwrap_or_default();
+    if old == text {
+        return Ok(());
+    }
+    if let Some(length) = tx.doc().text_len(block).filter(|length| *length > 0) {
+        tx.delete_text(block, 0, length)?;
+    }
+    if !text.is_empty() {
+        tx.insert_text(block, 0, text, ed_api::model::TextProps::Inherit)?;
+    }
+    Ok(())
+}
+
+fn set_wording(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let bad = |name: &str| CommandError::BadArg(Arc::from(name));
+    let lines_only = |text: &str| text.chars().all(|c| !c.is_control() || c == '\n');
+    let body = args.str("text")?;
+    if body.len() > LONGEST_WORDING || !lines_only(body) || body.contains('\u{FFFC}') {
+        return Err(bad("text"));
+    }
+    let heading = match args.get("title") {
+        None | Some(AttrValue::Null) => None,
+        Some(AttrValue::Str(title)) if plain(title, LONGEST_DATA) && !title.contains('\u{FFFC}') => {
+            Some(title)
+        }
+        Some(_) => return Err(bad("title")),
+    };
+    let variant = match args.get("variant") {
+        None => None,
+        Some(AttrValue::Null) => Some(None),
+        Some(AttrValue::Str(name)) if name.is_empty() => Some(None),
+        Some(AttrValue::Str(name)) if plain(name, LONGEST_ID) => Some(Some(AttrValue::Str(Arc::clone(name)))),
+        Some(_) => return Err(bad("variant")),
+    };
+    let Some(id) = target(tx, args)? else {
+        return Ok(Applied::NotApplicable);
+    };
+    let blocks = members(tx.doc(), &id);
+    let Some(title) = blocks.iter().find(|node| is_title(node)).map(|node| node.id()) else {
+        return Ok(Applied::NotApplicable);
+    };
+    if let Some(words) = heading {
+        rewrite(tx, title, words)?;
+    }
+    if let Some(variant) = variant {
+        tx.set_attr(title, key(VARIANT), variant)?;
+    }
+    // Each line of the new wording takes the place of a block of the old; blocks that are left
+    // over go, lines that are left over are new blocks after the last.
+    let old: Vec<NodeId> = blocks.iter().filter(|node| !is_title(node)).map(|node| node.id()).collect();
+    let plain_kind = kind_id(&Name::new(paragraph::NODE));
+    let name = Some(AttrValue::Str(Arc::clone(&id)));
+    let mut last = title;
+    let mut lines = body.split('\n');
+    let mut kept = old.iter();
+    loop {
+        match (lines.next(), kept.next()) {
+            (Some(line), Some(block)) => {
+                rewrite(tx, *block, line)?;
+                last = *block;
+            }
+            (Some(line), None) => {
+                let made = tx.insert_node(plain_kind, NodePos::After(last))?;
+                tx.set_attr(made, key(CLAUSE), name.clone())?;
+                rewrite(tx, made, line)?;
+                last = made;
+            }
+            (None, Some(block)) => {
+                tx.delete_node(*block)?;
+            }
+            (None, None) => break,
+        }
+    }
+    tx.place_caret(title, 0)?;
+    Ok(Applied::Yes)
+}
+
 const OF_TITLE: [&str; 6] = [NUMBERED, OPTIONAL, ACCEPTED, GROUP, VARIANT, DATA];
 
 fn unwrap(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
@@ -319,6 +447,8 @@ impl Plugin for Clause {
         r.command(&Name::new(SET_CLAUSE), set)?;
         r.command(&Name::new(UNWRAP_CLAUSE), unwrap)?;
         r.command(&Name::new(REMOVE_CLAUSE), remove)?;
+        r.command(&Name::new(SET_CLAUSE_WORDING), set_wording)?;
+        r.answer(&Name::new(CLAUSES), told)?;
         r.before(&Name::new(editing::SPLIT_BLOCK), |tx, _| leave_title(tx));
         Ok(())
     }

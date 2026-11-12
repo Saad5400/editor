@@ -31,6 +31,14 @@ Status: accepted, 2026-11-12. Source: `editor-study/study/07-current-editor-inve
    outside any clause — the stored contracts have such — becomes plain blocks. The stored `order` is
    not kept: it is counted.
 
+- Added 2026-11-12. Another wording takes the place of a clause's (`set-clause-wording`): its
+  lines take the place of the old blocks one for one, blocks left over go, lines left over are new
+  blocks of the clause; the title's settings and its number stay, its words and the wording's name
+  change where said. One step. The application keeps the library of wordings and hands the words
+  over; `ask('clauses')` tells every clause with its title, its body, its group and its wording.
+  Enforced by `another_wording_takes_the_place_of_a_clause_s_and_the_clauses_are_told` in
+  `products/clm/tests/pages.rs`.
+
 ## Enforced by
 
 | Decision | Enforcing artifact |

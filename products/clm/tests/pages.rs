@@ -6893,3 +6893,100 @@ fn the_rows_at_a_table_s_head_are_shown_again_on_every_page_it_goes_on_to() {
         Ok(Ran::NotApplicable)
     );
 }
+
+#[test]
+fn another_wording_takes_the_place_of_a_clause_s_and_the_clauses_are_told() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["intro", "", "outro"]);
+    world.clause(1, 0, "pay");
+    world.type_text("Payment");
+    world.caret(2, 0);
+    world.type_text("Within thirty days.");
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    world.type_text("By transfer.");
+    world.run(
+        clause::SET_CLAUSE,
+        &Args::new().with("id", word("pay")).with("group", word("payment")).with("variant", word("a")),
+    );
+    assert_eq!(world.texts(), ["intro", "Payment", "Within thirty days.", "By transfer.", "outro"]);
+    let told = |world: &World, key: &str| {
+        let all = world.registry.ask(&Name::new(clause::CLAUSES), world.doc(), &Args::new()).unwrap();
+        assert_eq!(all.len(), 1);
+        match all[0].said.get(key) {
+            Some(AttrValue::Str(said)) => said.to_string(),
+            Some(AttrValue::Bool(said)) => said.to_string(),
+            _ => String::new(),
+        }
+    };
+    assert_eq!(
+        (
+            told(&world, "id"),
+            told(&world, "title"),
+            told(&world, "text"),
+            told(&world, "variant"),
+            told(&world, "numbered")
+        ),
+        (
+            "pay".to_owned(),
+            "Payment".to_owned(),
+            "Within thirty days.\nBy transfer.".to_owned(),
+            "a".to_owned(),
+            "true".to_owned()
+        )
+    );
+    assert_eq!(
+        (told(&world, "group"), told(&world, "optional"), told(&world, "accepted")),
+        ("payment".to_owned(), "false".to_owned(), String::new())
+    );
+    // A shorter wording: its one line takes the first block's place, the second block goes; the
+    // title and the text around the clause stay, and the clause says which wording it has now.
+    let swap = |text: &str| Args::new().with("id", word("pay")).with("text", word(text));
+    world.run(clause::SET_CLAUSE_WORDING, &swap("On delivery.").with("variant", word("b")));
+    assert_eq!(world.texts(), ["intro", "Payment", "On delivery.", "outro"]);
+    assert_eq!((told(&world, "variant"), told(&world, "text")), ("b".to_owned(), "On delivery.".to_owned()));
+    assert_eq!(world.clause_of(), ["", "pay", "pay", ""]);
+    assert_eq!(world.labels()[1], "1.", "its number stays");
+    // One step back brings the old wording, whole.
+    world.editor.undo();
+    assert_eq!(world.texts(), ["intro", "Payment", "Within thirty days.", "By transfer.", "outro"]);
+    assert_eq!(told(&world, "variant"), "a");
+    // A longer wording adds blocks to the clause, after its last; a new title's words replace the old.
+    world.run(clause::SET_CLAUSE_WORDING, &swap("One.\nTwo.\n\nFour.").with("title", word("Paying")));
+    assert_eq!(world.texts(), ["intro", "Paying", "One.", "Two.", "", "Four.", "outro"]);
+    assert_eq!(world.clause_of(), ["", "pay", "pay", "pay", "pay", "pay", ""]);
+    assert_eq!(told(&world, "variant"), "a", "not said, the wording's name stays");
+    // With the caret in the clause no name is needed; outside any clause there is nothing to do.
+    world.caret(3, 0);
+    world.run(clause::SET_CLAUSE_WORDING, &Args::new().with("text", word("Only.")).with("variant", word("")));
+    assert_eq!(world.texts(), ["intro", "Paying", "Only.", "outro"]);
+    assert_eq!(told(&world, "variant"), "");
+    world.caret(0, 0);
+    assert_eq!(
+        world.try_run(clause::SET_CLAUSE_WORDING, &Args::new().with("text", word("x"))),
+        Ok(Ran::NotApplicable)
+    );
+    assert_eq!(
+        world.try_run(clause::SET_CLAUSE_WORDING, &swap("x").with("id", word("none"))),
+        Ok(Ran::NotApplicable)
+    );
+    // Words are needed, and no signs that steer but line ends.
+    let bad = |name: &str| Err(CommandError::BadArg(Arc::from(name)));
+    assert_eq!(world.try_run(clause::SET_CLAUSE_WORDING, &Args::new().with("id", word("pay"))), bad("text"));
+    assert_eq!(world.try_run(clause::SET_CLAUSE_WORDING, &swap("a\tb")), bad("text"));
+    assert_eq!(
+        world.try_run(clause::SET_CLAUSE_WORDING, &swap("x").with("title", word("a\nb"))),
+        bad("title")
+    );
+    assert_eq!(world.texts(), ["intro", "Paying", "Only.", "outro"]);
+    // Asked for by name: that clause, or none.
+    let one = |id: &str| {
+        world
+            .registry
+            .ask(&Name::new(clause::CLAUSES), world.doc(), &Args::new().with("id", word(id)))
+            .unwrap()
+            .len()
+    };
+    assert_eq!((one("pay"), one("other")), (1, 0));
+    world.doc().check().unwrap();
+    world.settle();
+}

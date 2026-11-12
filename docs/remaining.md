@@ -33,7 +33,7 @@ version shown on the pages, the Word file, handles for a finger — are built (A
 
 ## Contracts
 
-- Clauses: other wordings swapped in, the explanation, a hidden title, the body of a clause that was
+- Clauses: a swapped-in wording that keeps looks and fields (it is plain paragraphs now), the explanation, a hidden title, the body of a clause that was
   left, numbers in levels and in Arabic letters, the library's panel.
 - Fields: a mark drawn on fields that must be filled, a field that may
   no longer be changed once its party signed, what a field may be filled with by its kind, fields on

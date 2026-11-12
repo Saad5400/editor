@@ -7,7 +7,7 @@ This page is written by `cargo run -q -p ed-product-clm --example commands`.
 
 | Plugin | Commands | Questions |
 | --- | --- | --- |
-| `clause` | `insert-clause`, `remove-clause`, `set-clause`, `unwrap-clause` |  |
+| `clause` | `insert-clause`, `remove-clause`, `set-clause`, `set-clause-wording`, `unwrap-clause` | `clauses` |
 | `comment` | `add-comment`, `edit-comment`, `remove-comment`, `reply-comment` | `comments` |
 | `document` | `add-page-foot`, `add-page-head`, `remove-page-foot`, `remove-page-head`, `set-footer`, `set-header`, `set-page` |  |
 | `editing` | `back-tab`, `delete-backward`, `delete-forward`, `insert-line-break`, `insert-text`, `split-block`, `tab` |  |
