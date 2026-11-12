@@ -132,7 +132,7 @@ held at the window's upper or lower edge scrolls it. Beside what is picked stand
 cut, paste, pick everything. Its words are English unless `mount` is given others:
 `words: { copy: 'نسخ', cut: 'قص', paste: 'لصق', all: 'تحديد الكل' }`. Paste reads the clipboard, which a
 browser allows only on a secure page and may ask the user about. `reading: 'auto'` shows the document
-in a narrow window as text to read rather than as sheets ([ADR 0042](adr/0042-reading-layout.md)).
+in a narrow window as text to read rather than as sheets ([ADR 0042](adr/0042-a-layout-for-reading-on-a-small-screen.md)).
 
 ## Pictures
 
