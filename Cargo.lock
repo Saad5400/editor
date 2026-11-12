@@ -447,6 +447,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ed-plugin-comment"
+version = "0.0.0"
+dependencies = [
+ "ed-api",
+]
+
+[[package]]
 name = "ed-plugin-document"
 version = "0.0.0"
 dependencies = [
@@ -544,6 +551,7 @@ dependencies = [
  "ed-model",
  "ed-pdf",
  "ed-plugin-clause",
+ "ed-plugin-comment",
  "ed-plugin-document",
  "ed-plugin-editing",
  "ed-plugin-field",

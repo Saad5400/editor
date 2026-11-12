@@ -1743,3 +1743,128 @@ fn what_is_suggested_is_seen_told_and_accepted_or_rejected() {
     assert_eq!((theirs.len(), said(&theirs[0], "inserted")), (1, "?!".to_owned()), "the full stop is none");
     assert_eq!(texts(&editor), ["The price is today and tomorrow?!."]);
 }
+
+#[test]
+#[allow(clippy::too_many_lines, reason = "one story, told in order")]
+fn comments_are_written_about_text_answered_changed_and_taken_away() {
+    use ed_product_clm::comment;
+    let mut session = open(7);
+    send(
+        &mut session,
+        Request::default().typed("The price is high").run(editing::SPLIT_BLOCK, &[]).typed("Second block"),
+    );
+    let said = |record: &[(String, String)], key: &str| {
+        record.iter().find(|(name, _)| name == key).map(|(_, value)| value.clone()).unwrap_or_default()
+    };
+    let add = |text: &str, who: &str| {
+        Request::default().run(comment::ADD_COMMENT, &[("text", Arg::Str(text)), ("who", Arg::Str(who))])
+    };
+    // With nothing picked there is nothing to write about; words are needed, and no signs that steer.
+    assert_eq!(send(&mut session, add("why?", "Ann")).results, [Ok(0)]);
+    let mut pick = Request::default().press(DOC_START, false);
+    for step in 0..9 {
+        pick = pick.press(RIGHT, step >= 4);
+    }
+    send(&mut session, pick);
+    assert_eq!(session.picked_text(), "price");
+    assert!(send(&mut session, add("  ", "Ann")).results[0].is_err());
+    assert!(send(&mut session, add("x", "A\nnn")).results[0].is_err());
+    assert!(send(&mut session, Request::default().run(comment::ADD_COMMENT, &[])).results[0].is_err());
+    // A comment about the picked word: told with who wrote it, its words, what it is about and where.
+    assert_eq!(send(&mut session, add("Too high?\nSay why.", "Ann")).results, [Ok(2)]);
+    assert_eq!(texts(&session), ["The price is high", "Second block"], "the text is as it was");
+    send(&mut session, Request::default().layout(2));
+    let told = ask_all(&session, comment::COMMENTS, &[]).unwrap();
+    assert_eq!(told.len(), 1);
+    let first = said(&told[0], "id");
+    assert_eq!(
+        (said(&told[0], "who"), said(&told[0], "text"), said(&told[0], "about"), said(&told[0], "re")),
+        ("Ann".to_owned(), "Too high?\nSay why.".to_owned(), "price".to_owned(), String::new())
+    );
+    assert_eq!(said(&told[0], "page"), "0");
+    assert!(
+        said(&told[0], "x").parse::<i32>().unwrap() > Au::points(72).0,
+        "at the word, not at the line's start"
+    );
+    // The word it is about has the comment's colour behind it.
+    let about =
+        |session: &Session| marks(session).0.iter().filter(|(color, _)| *color == comment::ABOUT).count();
+    assert_eq!(about(&session), 1);
+    // An answer, and an answer to the answer: both answer the first, about the same word.
+    let reply = |to: &str, text: &str, who: &str| {
+        let args = [("id", Arg::Str(to)), ("text", Arg::Str(text)), ("who", Arg::Str(who))];
+        Request::default().run(comment::REPLY_COMMENT, &args)
+    };
+    assert_eq!(send(&mut session, reply(&first, "Market rate.", "Ben")).results, [Ok(2)]);
+    let told = ask(&session, comment::COMMENTS, &[]).unwrap();
+    let second = said(&told[1], "id");
+    assert_eq!(send(&mut session, reply(&second, "Fine.", "Ann")).results, [Ok(2)]);
+    let told = ask(&session, comment::COMMENTS, &[]).unwrap();
+    let thread: Vec<(String, String, String)> =
+        told.iter().map(|record| (said(record, "who"), said(record, "text"), said(record, "re"))).collect();
+    assert_eq!(
+        thread,
+        [
+            ("Ann".to_owned(), "Too high?\nSay why.".to_owned(), String::new()),
+            ("Ben".to_owned(), "Market rate.".to_owned(), first.clone()),
+            ("Ann".to_owned(), "Fine.".to_owned(), first.clone())
+        ]
+    );
+    assert!(told.iter().all(|record| said(record, "about") == "price"));
+    assert_eq!(about(&session), 1, "answers lay no colour of their own");
+    // A second comment, in the other block; asked for one, that one and its answers are told.
+    send(&mut session, Request::default().press(DOC_END, false).press(LINE_START, true));
+    assert_eq!(send(&mut session, add("Rename.", "")).results, [Ok(2)]);
+    assert_eq!(ask(&session, comment::COMMENTS, &[]).unwrap().len(), 4);
+    let one = ask(&session, comment::COMMENTS, &[("id", Arg::Str(&first))]).unwrap();
+    assert_eq!(one.len(), 3);
+    let other = ask(&session, comment::COMMENTS, &[]).unwrap();
+    let other = other.iter().find(|record| said(record, "text") == "Rename.").unwrap().clone();
+    assert_eq!((said(&other, "about"), said(&other, "who")), ("Second block".to_owned(), String::new()));
+    // The comment stays on its words while the text before them changes.
+    send(&mut session, Request::default().press(DOC_START, false).typed("Now: "));
+    let told = ask(&session, comment::COMMENTS, &[("id", Arg::Str(&first))]).unwrap();
+    assert_eq!(said(&told[0], "about"), "price");
+    // Its words are changed; the same words again change nothing.
+    let edit = |id: &str, text: &str| {
+        Request::default().run(comment::EDIT_COMMENT, &[("id", Arg::Str(id)), ("text", Arg::Str(text))])
+    };
+    assert_eq!(send(&mut session, edit(&first, "Too high.")).results, [Ok(2)]);
+    assert_eq!(send(&mut session, edit(&first, "Too high.")).results, [Ok(0)]);
+    let told = ask(&session, comment::COMMENTS, &[("id", Arg::Str(&first))]).unwrap();
+    assert_eq!((said(&told[0], "text"), said(&told[0], "who")), ("Too high.".to_owned(), "Ann".to_owned()));
+    // Taken away, a comment goes with its answers and its colour; the other stands. One step back
+    // brings the thread back.
+    let remove = |id: &str| Request::default().run(comment::REMOVE_COMMENT, &[("id", Arg::Str(id))]);
+    assert_eq!(send(&mut session, remove(&first)).results, [Ok(2)]);
+    let left = ask(&session, comment::COMMENTS, &[]).unwrap();
+    assert_eq!((left.len(), said(&left[0], "text")), (1, "Rename.".to_owned()));
+    assert_eq!(about(&session), 1);
+    assert!(send(&mut session, remove(&first)).results[0].is_err(), "it is gone");
+    assert!(send(&mut session, remove("nonsense")).results[0].is_err());
+    assert!(send(&mut session, reply(&first, "late", "Ben")).results[0].is_err());
+    send(&mut session, Request::default().word(4));
+    assert_eq!(ask(&session, comment::COMMENTS, &[]).unwrap().len(), 4);
+    assert_eq!(about(&session), 2);
+    // A document opened with comments in it shows them from the start; a reader writes none, one
+    // who may only suggest does.
+    let snapshot = session.snapshot();
+    let open_as = |seat: &str, actor: u64| {
+        let may = ed_product_clm::seated(seat);
+        let mut session = Session::open_as(&plugins(), may, actor, 1, 0, &snapshot).unwrap();
+        assert!(session.add_font("crimson", false, false, font("CrimsonText-Regular.ttf")));
+        session.fall_back_to("crimson");
+        session
+    };
+    let mut reader = open_as("reader", 20);
+    send(&mut reader, Request::default().layout(2));
+    assert_eq!(about(&reader), 2);
+    send(&mut reader, Request::default().press(DOC_START, false).press(RIGHT, true).press(RIGHT, true));
+    assert!(
+        matches!(send(&mut reader, add("mine", "R")).results.as_slice(), [Err(reason)] if reason.contains("Denied"))
+    );
+    let mut suggester = open_as("suggester", 21);
+    send(&mut suggester, Request::default().press(DOC_START, false).press(RIGHT, true).press(RIGHT, true));
+    assert_eq!(send(&mut suggester, add("mine", "S")).results, [Ok(2)]);
+    assert_eq!(ask(&suggester, comment::COMMENTS, &[]).unwrap().len(), 5);
+}

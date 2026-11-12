@@ -308,6 +308,18 @@ impl Registrar<'_> {
         self.build.said.titles.push(Arc::new(title));
     }
 
+    /// Stretches of text a plugin wants a colour laid behind on everyone's pages — what a comment is
+    /// about — read from the document whenever it changes. No part of the document.
+    pub fn lays_over<F>(&mut self, over: F)
+    where
+        F: Fn(&ed_model::Document) -> Vec<(ed_model::Anchor, ed_model::Anchor, ed_display::Color)>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.build.said.overs.push(Arc::new(over));
+    }
+
     /// Where text with some properties leads, for whoever reads the document as prose.
     pub fn leads<F>(&mut self, link: F)
     where

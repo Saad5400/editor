@@ -16,6 +16,11 @@ use crate::Registry;
 pub type GridFn =
     dyn Fn(&Node, Au, &mut dyn FnMut(&Arc<Node>, Au) -> Vec<Piece>) -> Option<Grid> + Send + Sync;
 
+/// Says what stretches of a document's text a plugin wants a colour laid behind, on everyone's pages:
+/// each from one place to another, in a colour. No part of the document.
+pub type OverFn =
+    dyn Fn(&Document) -> Vec<(ed_model::Anchor, ed_model::Anchor, ed_display::Color)> + Send + Sync;
+
 /// Says whether a node is a title, and of what level counted from one.
 pub type TitleFn = dyn Fn(&Node) -> Option<u8> + Send + Sync;
 
@@ -50,6 +55,7 @@ pub(crate) struct Said {
     pub(crate) texts: BTreeMap<KindId, (TextStyle, BlockStyle)>,
     pub(crate) grids: BTreeMap<KindId, Arc<GridFn>>,
     pub(crate) titles: Vec<Arc<TitleFn>>,
+    pub(crate) overs: Vec<Arc<OverFn>>,
     pub(crate) links: Vec<Arc<LinkFn>>,
     pub(crate) ends: Vec<Arc<EndsFn>>,
 }
@@ -130,6 +136,11 @@ impl Walk<'_> {
 }
 
 impl Registry {
+    /// What the plugins want laid behind the document's text: each stretch and its colour.
+    pub fn laid_over(&self, doc: &Document) -> Vec<(ed_model::Anchor, ed_model::Anchor, ed_display::Color)> {
+        self.said().overs.iter().flat_map(|over| over(doc)).collect()
+    }
+
     /// The document as prose, on the sheet it asks for; what it does not say about its sheet is as on
     /// `otherwise`.
     pub fn prose(&self, doc: &Document, otherwise: Geometry) -> Prose {

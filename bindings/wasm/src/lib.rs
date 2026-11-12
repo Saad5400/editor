@@ -109,6 +109,8 @@ fn motion(code: u32) -> Option<Motion> {
 const COMPARED: &str = "compared";
 /// The group of marks that shows what open suggestions wrote and would take out.
 const SUGGESTED: &str = "suggested";
+/// The group of marks the plugins ask for.
+const LAID_OVER: &str = "laid-over";
 /// The colour behind text a suggestion would take out.
 const TAKEN_OUT: u32 = 0xE031_3144;
 const INSERTED: u32 = 0x2F9E_4455;
@@ -184,7 +186,7 @@ impl Session {
         let pages = Paginator::new(Arc::clone(registry.layouts()), Policy::default(), a4());
         let mut view = View::new(editor, pages);
         view.press(Motion::DocStart, false);
-        Ok(Self {
+        let mut session = Self {
             view,
             fonts: Fonts::new(),
             by_digest: BTreeMap::new(),
@@ -192,7 +194,10 @@ impl Session {
             suggests: false,
             suggests_as: None,
             elsewhere: false,
-        })
+        };
+        // What the document came with — open suggestions, comments — shows from the start.
+        session.mark_suggested();
+        Ok(session)
     }
 
     pub fn view(&self) -> &View {
@@ -295,6 +300,10 @@ impl Session {
         }
         marked.extend(joined.into_iter().map(|at| Marked { from: at, to: at, color: Color(DELETED) }));
         self.view.set_marked(SUGGESTED, marked);
+        // What the plugins want laid behind the text: what comments are about.
+        let over = self.view.editor().registry().laid_over(&doc);
+        let over = over.into_iter().map(|(from, to, color)| Marked { from, to, color });
+        self.view.set_marked(LAID_OVER, over.collect());
     }
 
     /// One record. `None` if it cannot be read.

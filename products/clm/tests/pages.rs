@@ -24,7 +24,8 @@ use ed_engine::{Editor, Motion, Ran, Replica, View};
 use ed_layout::{Fragment, Geometry, Hit, Page, Paginator, Policy, Resources, Step as Go, paint};
 use ed_model::{AllowAll, AttrValue, Document, Fail, NodeId, NodePos, Op, Shape, Side};
 use ed_product_clm::{
-    clause, document, editing, field, heading, image, list, marks, paragraph, plugins, rule, suggest, table,
+    clause, comment, document, editing, field, heading, image, list, marks, paragraph, plugins, rule,
+    suggest, table,
 };
 use ed_testkit::{Toy, text_blocks};
 use ed_text::{Base, Break, Font, Span, Style, next_line, shape};
@@ -468,6 +469,7 @@ fn the_set_of_plugins_builds() {
         field::ID,
         rule::ID,
         suggest::ID,
+        comment::ID,
         editing::ID,
         clause::ID,
     ];

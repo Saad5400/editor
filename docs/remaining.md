@@ -39,8 +39,9 @@ version shown on the pages, the Word file, handles for a finger — are built (A
   no longer be changed once its party signed, what a field may be filled with by its kind, fields on
   the cover.
 - Suggestions (ADR 0038 shows and answers them): what would be taken out struck through, a colour
-  for each maker, one answered in part. Comments shown and answered on the pages (the core keeps
-  their ranges).
+  for each maker, one answered in part.
+- Comments (ADR 0039 writes, answers and shows them): a seat that only comments, a thread kept
+  once settled, comments in the Word file.
 - PDF pages of another size than A4 in contracts that are a PDF.
 
 ## The file

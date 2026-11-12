@@ -9,6 +9,7 @@ use ed_api::model::{AllowAll, Document, NodePos, Op, Policy, Role, Rules, Shape}
 use ed_api::{Name, Plugin, kind_id};
 
 pub use ed_plugin_clause as clause;
+pub use ed_plugin_comment as comment;
 pub use ed_plugin_document as document;
 pub use ed_plugin_editing as editing;
 pub use ed_plugin_field as field;
@@ -34,6 +35,7 @@ pub fn plugins() -> Vec<Arc<dyn Plugin>> {
         clause::plugin(),
         rule::plugin(),
         suggest::plugin(),
+        comment::plugin(),
         editing::plugin(),
     ]
 }

@@ -300,6 +300,21 @@ def main():
             sam.wait_for_timeout(600)
             after = sam.evaluate("window.editor.ask('suggestions')")
             check('a suggester cannot accept it; rejected by the owner, it is gone from every page', still == 1 and after == [] and 'Maybe' not in whole(sam) and whole(sam) == whole(olga) == 'The price is fixed.', (still, after, whole(sam), whole(olga)))
+            # A comment one writes about a word is on the other's page at once, with its colour's place,
+            # and the application reads it; taken away by the one, it is gone for the other.
+            olga.keyboard.press('Control+Home')
+            olga.keyboard.press('Control+Shift+ArrowRight')
+            olga.evaluate("window.editor.run('add-comment', { text: 'Which price?', who: 'Olga' })")
+            sam.wait_for_timeout(600)
+            seen = sam.evaluate("window.editor.ask('comments')")
+            status, heard = application('review', 'ask', {'question': 'comments'}, seat='reader')
+            check('a comment is seen by everyone in the room and read by the application', len(seen) == 1 and (seen[0]['who'], seen[0]['text'], seen[0]['about'].strip()) == ('Olga', 'Which price?', 'The') and 'x' in seen[0] and status == 200 and heard['records'][0]['text'] == 'Which price?', (seen, status, heard))
+            sam.evaluate(f"window.editor.run('reply-comment', {{ id: '{seen[0]['id']}', text: 'The fixed one.', who: 'Sam' }})")
+            olga.wait_for_timeout(600)
+            thread = olga.evaluate("window.editor.ask('comments').map((c) => [c.who, c.text])")
+            olga.evaluate(f"window.editor.run('remove-comment', {{ id: '{seen[0]['id']}' }})")
+            sam.wait_for_timeout(600)
+            check('a suggester answers it; taken away, the thread is gone from every page', thread == [['Olga', 'Which price?'], ['Sam', 'The fixed one.']] and sam.evaluate("window.editor.ask('comments')") == [] and whole(sam) == 'The price is fixed.', (thread, whole(sam)))
             sam.close()
             olga.close()
             # A document of several pages is a file of as many, with its last words on its last page.

@@ -92,6 +92,7 @@ Over HTTP on the application's address, the pass in `Authorization: Bearer <pass
 | `POST /v1/docs/<doc>/pdf` `{"pictures": {"<address>": "<base64>"}}` | the same, with the pictures the application keeps — signatures, uploads — drawn where the document names those addresses (`ask` `images` and `fields` say which); with `"clean": true` without the colours that mark fields — the file to sign and keep |
 | `GET` or `POST /v1/docs/<doc>/docx` | the document as a Word file (`.docx`), asked for as the PDF is: `?version=`, pictures sent along, `"clean": true` |
 | `POST /v1/docs/<doc>/ask` `{"question": "suggestions"}` | the open suggestions: `id`, `who`, `inserted`, `deleted`; `run` `accept-suggestion` / `reject-suggestion` with `{"id": "…"}` (or none, for all) answers them |
+| `POST /v1/docs/<doc>/ask` `{"question": "comments"}` | the comments: `id`, `who`, `text`, `about`, `re` for an answer; `run` `add-comment` needs a caret, so the application's side uses `reply-comment`, `edit-comment`, `remove-comment` with `{"id": "…"}` |
 | `PUT /v1/docs/<doc>` `{"copy_of": "<other>"}` | a document made out of another (a contract from a template) |
 | `DELETE /v1/docs/<doc>` | the document taken away, once nobody is in it |
 | `GET /v1/docs` | the documents stored, `{"documents": ["…"]}`; the pass is made out for `*` in the owner's seat |
