@@ -1,10 +1,12 @@
 //! The server of contracts written by several people at once.
-//! `ed-clm-server <address> <directory> <secret file> [application's address [fonts]]`: listens for
+//! `ed-clm-server <address> <directory> <secret file> [application's address [fonts [address to tell]]]`: listens for
 //! WebSocket connections on the address and keeps one directory per document under the directory.
 //! With a second address it also takes the application's own questions and commands there over HTTP
 //! (see `ed_bind_server::serve_api`): an address only the application's own machines should reach.
 //! With a directory of fonts after it, it also answers there with a contract as a PDF file, set in
-//! those fonts (see `ed_clm_server::printer`).
+//! those fonts (see `ed_clm_server::printer`); and with an address of the application's after that
+//! (`http://host:port/path`) it tells the application there when contracts change
+//! (`ed_clm_server::notifier`).
 //! Only who shows a pass the application
 //! signed with the secret in the file comes in, to do what the pass's seat allows: `owner`, `editor`,
 //! `suggester`, `reader`, or `party:` and a party's name. With `--open` in place of the file everyone
@@ -55,7 +57,7 @@ fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let (Some(address), Some(dir), Some(secret)) = (args.next(), args.next(), args.next()) else {
         eprintln!(
-            "usage: ed-clm-server <address> <directory> <secret file | --open> [application's address [fonts]]"
+            "usage: ed-clm-server <address> <directory> <secret file | --open> [application's address [fonts [address to tell]]]"
         );
         return ExitCode::FAILURE;
     };
@@ -70,7 +72,15 @@ fn main() -> ExitCode {
         eprintln!("no empty document can be made");
         return ExitCode::FAILURE;
     };
-    let (api_address, fonts) = (args.next(), args.next());
+    let (api_address, fonts, tell) = (args.next(), args.next(), args.next());
+    let heard =
+        match tell.map(|address| ed_clm_server::notifier(&address, ed_clm_server::GATHERED)).transpose() {
+            Ok(heard) => heard,
+            Err(reason) => {
+                eprintln!("{reason}");
+                return ExitCode::FAILURE;
+            }
+        };
     let printer = match fonts.map(|fonts| ed_clm_server::printer(&PathBuf::from(fonts))).transpose() {
         Ok(printer) => printer,
         Err(reason) => {
@@ -82,6 +92,10 @@ fn main() -> ExitCode {
         Ok(hub) => {
             let hub = match printer {
                 Some(printer) => hub.with_printer(printer),
+                None => hub,
+            };
+            let hub = match heard {
+                Some(heard) => hub.with_heard(heard),
                 None => hub,
             };
             Arc::new(if let Some(door) = door {

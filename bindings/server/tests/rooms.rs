@@ -1266,3 +1266,42 @@ fn paragraph_named(session: &Session) -> String {
     let block = ed_product_clm::paragraph::find(doc, "body").unwrap();
     doc.text(block).unwrap()
 }
+
+#[test]
+fn whoever_listens_is_told_when_a_document_changes() {
+    let dir = fresh("heard");
+    let news: Arc<std::sync::Mutex<Vec<(String, u64)>>> = Arc::default();
+    let kept = Arc::clone(&news);
+    let hub =
+        guarded(&dir).with_heard(Arc::new(move |doc, seq| kept.lock().unwrap().push((doc.to_owned(), seq))));
+    let told = || std::mem::take(&mut *news.lock().unwrap());
+    // Coming in changes nothing; what is written is told, with the number of its commit.
+    let mut owner = come_in(&hub, "deal", 0, "u1", "owner").unwrap();
+    let mut reader = come_in(&hub, "deal", 0, "u2", "reader").unwrap();
+    assert_eq!(told(), []);
+    owner.session.dispatch(&typed("a"));
+    owner.session.dispatch(&command("set-ref", &[("value", "body")]));
+    let mut room = [owner, reader];
+    settle(&hub, &mut room);
+    assert_eq!(told(), [("deal".to_owned(), 1), ("deal".to_owned(), 2)]);
+    // What is refused changed nothing, and is not told; nor is where someone's caret is.
+    [owner, reader] = room;
+    reader.session.dispatch(&typed("no"));
+    let mut room = [owner, reader];
+    settle(&hub, &mut room);
+    assert_eq!(hub.tell(&room[0].seat, b"here"), Ok(()));
+    assert_eq!(told(), []);
+    // What the application's own side writes is told too; what it only asks, saves or does not
+    // change is not.
+    let pass = pass_for("deal", "backend", "owner");
+    let word = |text: &str| AttrValue::Str(Arc::from(text));
+    let rewrite = Args::new().with("ref", word("body")).with("text", word("b"));
+    assert_eq!(hub.run("deal", &pass, "write-block", &rewrite), Ok(true));
+    assert_eq!(told(), [("deal".to_owned(), 4)]);
+    assert_eq!(hub.run("deal", &pass, "write-block", &rewrite), Ok(false));
+    assert!(
+        hub.ask("deal", &pass, "blocks", &Args::new()).is_ok() && hub.save("deal", &pass, Some("v")).is_ok()
+    );
+    assert_eq!(told(), []);
+    let _ = std::fs::remove_dir_all(&dir);
+}

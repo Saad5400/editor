@@ -155,6 +155,10 @@ pub struct Door {
 /// it sent along, each by the address the document names it with — and says why if it cannot.
 pub type Printer = dyn Fn(&Document, &Registry, &Wanted) -> Result<Vec<u8>, String> + Send + Sync;
 
+/// What is told when a document changes: its name and the number of its new last commit. Called
+/// with the room held: it must hand the news on and return at once.
+pub type Heard = dyn Fn(&str, u64) + Send + Sync;
+
 /// Pictures by the addresses a document names them with: their files' bytes.
 pub type Pictures = BTreeMap<String, Vec<u8>>;
 
@@ -280,6 +284,7 @@ pub struct Hub {
     blank: Document,
     door: Option<Door>,
     printer: Option<Arc<Printer>>,
+    heard: Option<Arc<Heard>>,
     rooms: Mutex<BTreeMap<String, Arc<Mutex<Room>>>>,
 }
 
@@ -330,8 +335,17 @@ impl Hub {
             blank,
             door: None,
             printer: None,
+            heard: None,
             rooms: Mutex::new(BTreeMap::new()),
         })
+    }
+
+    /// Tell this whenever a document changes: for the application to be told, so that it need not
+    /// ask.
+    #[must_use]
+    pub fn with_heard(mut self, heard: Arc<Heard>) -> Self {
+        self.heard = Some(heard);
+        self
     }
 
     /// Make documents into files to print with this, when the application asks for one.
@@ -508,6 +522,9 @@ impl Hub {
         for peer in room.peers.values() {
             let _ = peer.sender.send(out.0.clone());
         }
+        if let (Some(heard), ed_model::CommitBody::Ops(_)) = (&self.heard, &commit.body) {
+            heard(&seat.doc, commit.seq);
+        }
         Ok(())
     }
 
@@ -656,7 +673,7 @@ impl Hub {
         if let Some((who, seat)) = &admitted {
             room.seat(actor, who, Some(seat)).map_err(Refusal::Room)?;
         }
-        let done = self.run_as(&mut room, actor, work);
+        let done = self.run_as(doc, &mut room, actor, work);
         if let Some((who, _)) = &admitted {
             room.seat(actor, who, None).map_err(Refusal::Room)?;
         }
@@ -759,7 +776,7 @@ impl Hub {
         found.ok_or_else(|| Refusal::Room("no such version".to_owned()))
     }
 
-    fn run_as(&self, room: &mut Room, actor: u64, work: &Work<'_>) -> Result<bool, String> {
+    fn run_as(&self, doc: &str, room: &mut Room, actor: u64, work: &Work<'_>) -> Result<bool, String> {
         let policy: Arc<dyn Policy> = match &self.door {
             Some(door) => Arc::new(Gate { allows: door.allows, seated: Arc::clone(&room.seated) }),
             None => Arc::new(AllowAll),
@@ -795,6 +812,9 @@ impl Hub {
         out.bytes(&commit.encode());
         for peer in room.peers.values() {
             let _ = peer.sender.send(out.0.clone());
+        }
+        if let Some(heard) = &self.heard {
+            heard(doc, commit.seq);
         }
         Ok(true)
     }

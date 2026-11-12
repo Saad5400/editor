@@ -130,3 +130,49 @@ fn the_server_hands_the_application_a_document_as_a_file() {
     assert!(matches!(hub.print("../x", &[]), Err(Refusal::Room(_))));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_application_is_told_that_documents_changed_once_for_what_a_moment_gathers() {
+    use std::io::{Read as _, Write as _};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}/editor/changed", listener.local_addr().unwrap());
+    let heard = ed_clm_server::notifier(&address, std::time::Duration::from_millis(150)).unwrap();
+    // Three changes in a moment, of two documents: one message, each document's last commit.
+    heard("deal", 3);
+    heard("other", 9);
+    heard("deal", 4);
+    let (mut stream, _) = listener.accept().unwrap();
+    let mut seen = Vec::new();
+    let mut chunk = [0_u8; 1024];
+    while !String::from_utf8_lossy(&seen).contains("]}") {
+        let got = stream.read(&mut chunk).unwrap();
+        assert!(got > 0, "{}", String::from_utf8_lossy(&seen));
+        seen.extend_from_slice(&chunk[..got]);
+    }
+    stream.write_all(b"HTTP/1.1 204 No Content\r\ncontent-length: 0\r\n\r\n").unwrap();
+    drop(stream);
+    let message = String::from_utf8(seen).unwrap();
+    assert!(message.starts_with("POST /editor/changed HTTP/1.1\r\n"), "{message}");
+    assert!(message.contains("content-type: application/json\r\n"), "{message}");
+    assert!(
+        message.ends_with(r#"{"documents":[{"doc":"deal","seq":4},{"doc":"other","seq":9}]}"#),
+        "{message}"
+    );
+    // A later change is a later message.
+    heard("deal", 5);
+    let (mut stream, _) = listener.accept().unwrap();
+    let mut later = [0_u8; 1024];
+    let got = stream.read(&mut later).unwrap();
+    assert!(String::from_utf8_lossy(&later[..got]).contains(r#"{"doc":"deal","seq":5}"#));
+    // An address that is none is refused when the server starts; one nobody listens at loses the
+    // message and nothing else.
+    for bad in ["https://x/y", "x:1/y", "http://", "http://:80/x", ""] {
+        assert!(ed_clm_server::notifier(bad, std::time::Duration::ZERO).is_err(), "{bad}");
+    }
+    let nobody = ed_clm_server::notifier("http://127.0.0.1:9/x", std::time::Duration::ZERO).unwrap();
+    nobody("deal", 1);
+    assert!(
+        ed_clm_server::notifier("http://localhost/x", std::time::Duration::ZERO).is_ok(),
+        "port 80 when none is said"
+    );
+}

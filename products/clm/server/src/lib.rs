@@ -1,12 +1,18 @@
-//! What the contracts' server adds to the rooms: how a contract is made into a PDF file.
+//! What the contracts' server adds to the rooms: how a contract is made into a PDF file, and how the
+//! application is told that a contract changed.
 
+use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::mpsc::channel;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use ed_api::display::Item;
 use ed_api::inline::Fonts;
 use ed_base::Au;
-use ed_bind_server::Printer;
+use ed_bind_server::{Heard, Printer};
 use ed_layout::{Geometry, Paginator, Policy, Resources};
 use ed_text::Font;
 
@@ -104,5 +110,55 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
         let sheet = pages.geometry();
         let sources = ed_pdf::Sources { font: &font, image: &picture };
         ed_pdf::export(&lists, sheet.width, sheet.height, &sources).map_err(|error| format!("{error:?}"))
+    }))
+}
+
+/// How long changes are gathered before the application is told: a document being written in is told
+/// once in this time, with its last commit, not once a letter.
+pub const GATHERED: Duration = Duration::from_millis(1000);
+
+/// The host with its port, and the path, of an address `http://host:port/path`. `None` for any other.
+fn parts(address: &str) -> Option<(String, String)> {
+    let rest = address.strip_prefix("http://")?;
+    let (host, path) = rest.split_once('/').map_or((rest, ""), |(host, path)| (host, path));
+    let host = if host.contains(':') { host.to_owned() } else { format!("{host}:80") };
+    (!host.starts_with(':')).then(|| (host, format!("/{path}")))
+}
+
+/// What tells the application that documents changed: it sends `{"documents": [{"doc": "…", "seq": 7}]}`
+/// to an address of the application's (`http://host:port/path`, inside its own network) by POST, the
+/// changes of a second gathered into one message with each document's last commit. A message that
+/// does not arrive is not sent again: the application that must not miss one also asks (`seq`).
+pub fn notifier(address: &str, gathered: Duration) -> Result<Arc<Heard>, String> {
+    let (host, path) =
+        parts(address).ok_or_else(|| format!("{address} is no address of the form http://host:port/path"))?;
+    let (news, heard) = channel::<(String, u64)>();
+    std::thread::spawn(move || {
+        // Until whoever tells is gone: wait for a change, gather what follows it, send.
+        while let Ok(first) = heard.recv() {
+            let mut last: BTreeMap<String, u64> = BTreeMap::from([first]);
+            std::thread::sleep(gathered);
+            last.extend(heard.try_iter());
+            let documents: Vec<String> =
+                last.iter().map(|(doc, seq)| format!(r#"{{"doc":"{doc}","seq":{seq}}}"#)).collect();
+            let body = format!(r#"{{"documents":[{}]}}"#, documents.join(","));
+            let message = format!(
+                "POST {path} HTTP/1.1\r\nhost: {host}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            if let Ok(mut stream) = TcpStream::connect(&host) {
+                let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                let _ = stream.write_all(message.as_bytes());
+                // The answer is read to its end so that the application sees the whole message.
+                let _ = stream.read_to_end(&mut Vec::new());
+            }
+        }
+    });
+    let news = Mutex::new(news);
+    Ok(Arc::new(move |doc, seq| {
+        if let Ok(news) = news.lock() {
+            let _ = news.send((doc.to_owned(), seq));
+        }
     }))
 }

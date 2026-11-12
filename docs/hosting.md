@@ -6,7 +6,7 @@ part are in `docs/adr/` (numbers in brackets); this page only says how.
 ## 1. The server
 
 ```
-ed-clm-server <address> <documents> <secret file> [application's address [fonts]]
+ed-clm-server <address> <documents> <secret file> [application's address [fonts [address to tell]]]
 ```
 
 - `<address>`: where browsers reach the rooms, over WebSocket. Behind the application's proxy,
@@ -17,6 +17,10 @@ ed-clm-server <address> <documents> <secret file> [application's address [fonts]
   Only the application's machines should reach it.
 - `[fonts]`: a directory of font files (`amiri.ttf`, `amiri-bold.ttf`, …); with it the server makes
   PDF files [0029].
+
+- `[address to tell]`: `http://host:port/path` of the application's; the server POSTs there
+  `{"documents": [{"doc": "…", "seq": 7}]}` when documents change, a second's changes in one
+  message [0033].
 
 Documents of the old editor are moved once with `ed-clm-migrate <file> <documents>` [0020].
 
@@ -101,4 +105,5 @@ else, and neither can a request made in its name [0022].
 
 ## 5. What is not there yet
 
-See "Not built yet" at the end of each ADR. Chief for an application: the application is not told when a document changes — it asks (`seq`).
+See "Not built yet" at the end of each ADR. Chief for an application: the message that documents changed is not signed and not sent again if it
+does not arrive.
