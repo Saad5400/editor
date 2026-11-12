@@ -145,6 +145,40 @@ export class EditorView {
         return (this.ask('fields') ?? []).filter(inside).pop() ?? null;
     }
 
+    /**
+     * Draw a small picture of a page into a canvas of the caller's — for a strip of pages beside the
+     * document — `width` CSS pixels wide, without the caret or anyone's marks. `false` for a page
+     * that is not made yet. Draw it again when the page's digest (`engine.digests`) changes.
+     */
+    thumbnail(page, canvas, width = 120) {
+        if (page < 0 || page >= this.state.pages) {
+            return false;
+        }
+        const ratio = window.devicePixelRatio || 1;
+        const height = (width * this.sheet.height) / this.sheet.width;
+        canvas.width = Math.round(width * ratio);
+        canvas.height = Math.round(height * ratio);
+        canvas.style.width = `${width}px`;
+        canvas.style.height = `${height}px`;
+        const context = canvas.getContext('2d');
+        context.setTransform(1, 0, 0, 1, 0, 0);
+        context.fillStyle = '#fff';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        const paper = this.backdrop ? this.picture(this.backdrop) : null;
+        if (paper?.ready) {
+            context.drawImage(paper.element, 0, 0, canvas.width, canvas.height);
+        }
+        this.paint(context, list(this.engine.page(page)), canvas.width / (this.sheet.width * AU));
+        return true;
+    }
+
+    /** Go to a page: its top at the top of the window. */
+    revealPage(page) {
+        const to = Math.min(Math.max(0, page), Math.max(0, this.state.pages - 1));
+        this.host.scrollTop = this.top(to) - GAP;
+        this.draw();
+    }
+
     /** What happens when the user follows a link; replace it to do something else. */
     onLink(address) {
         window.open(address, '_blank', 'noopener');

@@ -442,6 +442,24 @@ def main():
         page.keyboard.up('Control')
         check('a click with the command key follows it', page.evaluate('window.followed') == ['https://example.com/terms'],
               page.evaluate('window.followed'))
+        # A small picture of a page, for a strip of pages beside the document, and going to a page.
+        small = page.evaluate("""() => {
+            const canvas = document.createElement('canvas');
+            document.body.append(canvas);
+            const made = window.editor.thumbnail(0, canvas, 120);
+            const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+            let ink = 0;
+            for (let at = 0; at < data.length; at += 4) if (data[at] < 128) ink += 1;
+            const none = window.editor.thumbnail(window.editor.state.pages, canvas, 120);
+            const size = [canvas.clientWidth, Math.round(canvas.clientHeight)];
+            canvas.remove();
+            return { made, none, ink, size };
+        }""")
+        check('a page is drawn small for a strip of pages', small['made'] is True and small['none'] is False and small['ink'] > 50 and small['size'] == [120, 170], small)
+        page.evaluate('window.editor.revealPage(2)')
+        shown = page.evaluate("document.querySelector('.ed-page[data-page=\"2\"]').getBoundingClientRect().top - document.getElementById('host').getBoundingClientRect().top")
+        check('and the window goes to a page asked for', abs(shown - 16) < 2, shown)
+        page.evaluate('window.editor.revealPage(0)')
         # What the application shows with its documents and is no part of them: a picture behind every
         # page, and a cover before the first.
         corner = """() => {
