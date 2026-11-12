@@ -1006,10 +1006,20 @@ impl Session {
         }
         let attrs: Vec<_> =
             look.attrs.iter().filter_map(|(key, value)| Some((schema.attr(*key)?.0, value))).collect();
-        out.count(attrs.len());
+        // The size the caret's block gives its text where the text says none of its own, told
+        // among what the block says (`size-shown`): what a list of sizes shows there.
+        let shown = self.view.head().and_then(|at| {
+            let block = editor.view().node(at.node)?;
+            Some(AttrValue::Int(i64::from(editor.registry().starts_as(&block)?.size.0)))
+        });
+        out.count(attrs.len().saturating_add(usize::from(shown.is_some())));
         for (name, found) in attrs {
             out.bytes(name.as_str().as_bytes());
             value(&mut out, found);
+        }
+        if let Some(size) = &shown {
+            out.bytes(b"size-shown");
+            value(&mut out, size);
         }
         out.0
     }

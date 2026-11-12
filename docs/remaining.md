@@ -68,10 +68,10 @@ the window, the page keys by a window's height, F3). Left, all of them polish:
 - Tables: a list to choose a new table's size from. (A column's edge now trades width with its
   neighbour alone, and a sheet that is not told its side starts where the page around the
   editor does — at the right in an Arabic page — so a new table does too.)
-- Toolbar: the size and line lists show their name, not a number, where the block's own holds;
-  colours are the browser's own picker, without ready ones or "automatic"; every control is a
-  stop of the Tab key; at four hundred pixels the bar is four rows; hints are the browser's.
-- Links: no hand over one, no small box at a click that offers to open or change it.
+- Toolbar: the line list shows its name where the block's own height holds; every control is
+  a stop of the Tab key; at four hundred pixels the bar is four rows; hints are the browser's.
+  (Colours are chosen from ready ones, with none at their head; the size list shows the size
+  the block gives its text; a link has a hand over it and a small box at a click.)
 - Looks: a quote on a numbered item hides its number; a list's numbers are set in the Arabic
   font beside Latin text; `a)` becomes `a.`.
 - The find bar lies over the first lines of the page; the picture cut to size is shown in the

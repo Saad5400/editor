@@ -720,6 +720,13 @@ impl Registry {
         })
     }
 
+    /// The look the text of a block starts from, before what its stretches say: what its kind and
+    /// its own settings give it. Nothing for a node that is no block of text.
+    pub fn starts_as(&self, node: &ed_model::Node) -> Option<ed_inline::TextStyle> {
+        let (text, _) = self.said().texts.get(&node.kind())?;
+        Some(self.styles().node_text(node, text))
+    }
+
     pub(crate) fn said(&self) -> &crate::prose::Said {
         &self.said
     }

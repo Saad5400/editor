@@ -65,6 +65,10 @@ const inward = (view, by) => {
     return view.run('set-indent', { 'indent-start': steps > 0 ? steps * STEP : null });
 };
 
+/** The ready colours of text, and of what lies behind it. */
+const INKS = ['#000000', '#434343', '#666666', '#999999', '#b7b7b7', '#ffffff', '#980000', '#ff0000', '#ff9900', '#bf9000', '#38761d', '#00a36c', '#0b5394', '#1155cc', '#4a86e8', '#351c75', '#9900ff', '#c2185b'];
+const MARKERS = ['#ffff00', '#fff2cc', '#ffe599', '#f9cb9c', '#f4cccc', '#ea9999', '#d9ead3', '#b6d7a8', '#d0e0e3', '#a2c4c9', '#cfe2f3', '#9fc5e8', '#d9d2e9', '#b4a7d6', '#ead1dc', '#d5a6bd', '#efefef', '#cccccc'];
+
 /** The ready items by name. */
 export const ITEMS = {
     undo: { draw: 'undo', run: (view) => view.undo(), can: (view, look) => look.canUndo },
@@ -81,7 +85,8 @@ export const ITEMS = {
     },
     size: {
         options: [['', 'size'], ...SIZES.map((size) => [String(size * 64), String(size)])],
-        on: (look) => (look.mixed.includes('size') ? null : String(look.props.size ?? '')),
+        // The size the text says, or the one its block gives it where that is one of the list's.
+        on: (look) => (look.mixed.includes('size') ? null : String(look.props.size ?? (SIZES.includes((look.size ?? 0) / 64) ? look.size : ''))),
         run: (view, value) => view.run('set-size', value ? { value: Number(value) } : {}),
     },
     bold: { glyph: 'B', style: 'font-weight:700', on: mark('bold'), ...command('toggle-bold') },
@@ -211,6 +216,9 @@ export const WORDS = {
         note: 'حاشية في آخر المستند',
         find: 'بحث واستبدال في المستند',
         clear: 'مسح تنسيق النص المحدد',
+        'color-auto': 'اللون التلقائي',
+        'color-none': 'بدون تظليل',
+        'color-more': 'ألوان أخرى…',
         line: 'تباعد الأسطر',
         'page-break': 'بدء الفقرة في صفحة جديدة',
         painter: 'نسخ التنسيق إلى نص آخر',
@@ -262,6 +270,9 @@ export const WORDS = {
         note: 'Note at the end of the document',
         find: 'Find and replace in the document',
         clear: 'Clear the formatting of the picked text',
+        'color-auto': 'Automatic',
+        'color-none': 'No highlight',
+        'color-more': 'More colours…',
         line: 'Line spacing',
         'page-break': 'Start the paragraph on a new page',
         painter: 'Copy formatting to other text',
@@ -296,10 +307,16 @@ border-radius:var(--ed-bar-round,6px);background:none;color:inherit;font:inherit
 .ed-bar-says{position:absolute;z-index:6;display:grid;gap:4px;min-width:190px;padding:8px 10px;border:1px solid var(--ed-bar-line,#d0d4d9);
 border-radius:8px;background:var(--ed-bar-back,#fff);color:var(--ed-bar-ink,#212529);box-shadow:0 4px 14px rgb(0 0 0 / .16);font-size:13px}
 .ed-bar-says div{display:flex;justify-content:space-between;gap:16px}
+.ed-bar-colors{min-width:0;width:172px}
+.ed-bar-colors>button{width:100%;height:28px;border:1px solid var(--ed-bar-line,#d0d4d9);border-radius:6px;background:transparent;color:inherit;font:inherit;cursor:pointer}
+.ed-bar-colors .ed-bar-grid{display:grid;grid-template-columns:repeat(6,1fr);gap:4px}
+.ed-bar-colors .ed-bar-grid button{width:100%;min-width:0;height:22px;padding:0;border:1px solid rgb(0 0 0 / .18);border-radius:4px;cursor:pointer}
+.ed-bar-colors .ed-bar-grid button:hover{outline:2px solid var(--ed-bar-on-line,#7da2e8)}
 .ed-bar label{position:relative;flex-direction:column;gap:1px;line-height:1}
 .ed-bar label i{display:block;width:14px;height:3px;border-radius:1px;background:var(--ed-shown,transparent);
 outline:1px solid var(--ed-bar-line,#d0d4d9)}
-.ed-bar label input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;padding:0;border:0}
+.ed-bar label{cursor:pointer}
+.ed-bar label input{position:absolute;inset:0;width:100%;height:100%;opacity:0;pointer-events:none;padding:0;border:0}
 `;
 
 function styled(root) {
@@ -364,6 +381,67 @@ export function toolbar(view, host, options = {}) {
                     box.remove();
                     telling = null;
                 }
+            }
+        };
+        page.addEventListener('pointerdown', away, true);
+    };
+    // The ready colours under a colour's button: none, the ready ones, and any other.
+    const swatches = (item, element, input) => {
+        const was = telling?.item;
+        telling?.box.remove();
+        telling = null;
+        if (was === item) {
+            return;
+        }
+        const box = page.createElement('div');
+        box.className = 'ed-bar-says ed-bar-colors';
+        const plain = page.createElement('button');
+        plain.type = 'button';
+        plain.dataset.color = 'none';
+        plain.textContent = say(item.name === 'highlight' ? 'color-none' : 'color-auto');
+        const more = page.createElement('button');
+        more.type = 'button';
+        more.dataset.color = 'more';
+        more.textContent = say('color-more');
+        const grid = page.createElement('div');
+        grid.className = 'ed-bar-grid';
+        for (const color of item.name === 'highlight' ? MARKERS : INKS) {
+            const one = page.createElement('button');
+            one.type = 'button';
+            one.dataset.color = color;
+            one.title = color;
+            one.setAttribute('aria-label', color);
+            one.style.background = color;
+            grid.append(one);
+        }
+        box.append(plain, grid, more);
+        const shut = () => {
+            if (telling?.box === box) {
+                box.remove();
+                telling = null;
+            }
+        };
+        box.addEventListener('mousedown', (event) => event.preventDefault());
+        box.addEventListener('click', (event) => {
+            const chosen = event.target.closest('button')?.dataset.color;
+            if (!chosen) {
+                return;
+            }
+            shut();
+            if (chosen === 'more') {
+                input.click();
+            } else {
+                done(item, chosen === 'none' ? null : solid(chosen));
+            }
+        });
+        element.after(box);
+        box.style.top = `${element.offsetTop + element.offsetHeight + 4}px`;
+        box.style.insetInlineStart = `${bar.dir === 'rtl' ? bar.offsetWidth - element.offsetLeft - element.offsetWidth : element.offsetLeft}px`;
+        telling = { item, box };
+        const away = (event) => {
+            if (!box.contains(event.target) && event.target.closest?.('[data-item]') !== element) {
+                page.removeEventListener('pointerdown', away, true);
+                shut();
             }
         };
         page.addEventListener('pointerdown', away, true);
@@ -440,10 +518,22 @@ export function toolbar(view, host, options = {}) {
             });
             element.append(strip, input);
             element.tabIndex = 0;
+            // A press shows ready colours to choose from, none at their head and any other at their foot.
+            const choose = () => {
+                if (element.getAttribute('aria-disabled') === 'true') {
+                    return;
+                }
+                swatches(item, element, input);
+            };
+            element.addEventListener('click', (event) => {
+                event.preventDefault();
+                choose();
+            });
+            element.addEventListener('mousedown', (event) => event.preventDefault());
             element.addEventListener('keydown', (event) => {
                 if (event.key === 'Enter' || event.key === ' ') {
                     event.preventDefault();
-                    input.click();
+                    choose();
                 } else if (event.key === 'Delete' || event.key === 'Backspace') {
                     done(item, null);
                 }

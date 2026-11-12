@@ -946,8 +946,16 @@ fn look(session: &Session) -> Shown {
     let count = all[at];
     at += 1;
     let mixed = (0..count).map(|_| text(&mut at)).collect();
-    let attrs = pairs(&mut at);
+    let mut attrs = pairs(&mut at);
     assert_eq!(at, all.len());
+    // The size the block gives its text is told beside what the block says: 12 points in a
+    // paragraph, more in a title. The tests that list what a block says do not list it.
+    let shown = attrs.iter().position(|(name, _)| name == "size-shown").map(|at| attrs.remove(at));
+    let size = shown.and_then(|(_, size)| size.parse::<i64>().ok()).unwrap_or(0);
+    assert!(
+        kind.is_empty() || (kind == "paragraph" && size == 768) || (kind != "paragraph" && size >= 640),
+        "{kind} {size}"
+    );
     Shown { flags: all[0], kind, props, mixed, attrs }
 }
 

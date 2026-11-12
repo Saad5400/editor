@@ -256,6 +256,27 @@ def look_checks(browser, url):
     page.click('.ed-bar [data-item=clear]')
     plain = page.evaluate(looks)
     check('the looks of picked text are cleared from the bar', plain == [None, None, None, []], plain)
+    # A colour is chosen from ready ones under its button; the first of them takes it off again.
+    page.keyboard.press('ControlOrMeta+a')
+    page.click('.ed-bar [data-item=color]')
+    ready = page.evaluate("[document.querySelectorAll('.ed-bar-colors .ed-bar-grid button').length, document.querySelector('.ed-bar-colors [data-color=none]').textContent]")
+    page.click(".ed-bar-colors [data-color='#ff0000']")
+    red = page.evaluate(f"[{view}.look().props.color ?? null, document.querySelectorAll('.ed-bar-colors').length]")
+    page.click('.ed-bar [data-item=highlight]')
+    page.click(".ed-bar-colors [data-color='#ffff00']")
+    page.click('.ed-bar [data-item=color]')
+    if SHOTS:
+        page.screenshot(path=f'{SHOTS}/colors.png')
+    page.click(".ed-bar-colors [data-color=none]")
+    auto = page.evaluate(f"[{view}.look().props.color ?? null, {view}.look().props.highlight ?? null]")
+    page.click('.ed-bar [data-item=highlight]')
+    page.click(".ed-bar-colors [data-color=none]")
+    check('a colour is chosen from ready ones under its button, and taken off by the first of them',
+          ready == [18, 'اللون التلقائي'] and red == [0xff0000ff, 0] and auto == [None, 0xffff00ff] and page.evaluate(f"{view}.look().props.highlight ?? null") is None, (ready, red, auto))
+    # The list of sizes shows the size the text has, said by the text or given by its block.
+    page.keyboard.press('End')
+    shown_size = page.evaluate(f"(async () => {{ await {settle}; return document.querySelector('.ed-bar [data-item=size]').value; }})()")
+    check('the list of sizes shows the size a block gives its text', shown_size == str(12 * 64), shown_size)
     # Counted: the words, the characters, the pages; the picked words too.
     page.keyboard.press('End')
     page.keyboard.press('Enter')

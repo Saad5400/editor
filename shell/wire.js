@@ -225,7 +225,7 @@ export function reply(bytes) {
     };
 }
 
-/** What a toolbar shows (`Session::look`): `{canUndo, canRedo, kind, props, mixed, attrs}`. */
+/** What a toolbar shows (`Session::look`): `{canUndo, canRedo, kind, props, mixed, attrs, size}`. */
 export function look(bytes) {
     const all = words(bytes);
     let at = 1;
@@ -265,7 +265,12 @@ export function look(bytes) {
     for (let n = all[at++]; n > 0; n -= 1) {
         mixed.push(text());
     }
-    return { canUndo: (all[0] & 1) !== 0, canRedo: (all[0] & 2) !== 0, kind, props, mixed, attrs: pairs() };
+    // The size the block gives its text is told among what the block says, and is none of it:
+    // it is handed on beside (`size`), for a list of sizes to show where the text says none.
+    const attrs = pairs();
+    const size = attrs['size-shown'] ?? null;
+    delete attrs['size-shown'];
+    return { canUndo: (all[0] & 1) !== 0, canRedo: (all[0] & 2) !== 0, kind, props, mixed, attrs, size };
 }
 
 /**
