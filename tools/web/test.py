@@ -551,7 +551,7 @@ def look_checks(browser, url):
     page.keyboard.press('ControlOrMeta+0')
     as_is = page.evaluate(f"(async () => {{ await {settle}; return [{view}.zoom, document.querySelector('.ed-bar [data-item=zoom]').value]; }})()")
     check('a table is as large as the cell pressed in the grid, and the pages are shown as large as the list says',
-          lit == [6, '2 × 3'] and made_cells == [cells_before + 6, 0] and larger_pages == [1.5, '1.5'] and as_is == [1, '1'], (lit, made_cells, larger_pages, as_is))
+          lit == [6, '\u20662 × 3\u2069'] and made_cells == [cells_before + 6, 0] and larger_pages == [1.5, '1.5'] and as_is == [1, '1'], (lit, made_cells, larger_pages, as_is))
     # A reader counts too, and clears nothing.
     page.evaluate(f"{view}.setEditable(false)")
     page.evaluate(settle)

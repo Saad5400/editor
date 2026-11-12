@@ -510,7 +510,8 @@ export function toolbar(view, host, options = {}) {
             for (const cell of cells.children) {
                 cell.classList.toggle('ed-lit', Number(cell.dataset.row) <= row && Number(cell.dataset.col) <= col);
             }
-            said.textContent = row ? `${row} × ${col}` : say('table-size');
+            // Rows, then columns, in that order whichever way the page reads.
+            said.textContent = row ? `\u2066${row} × ${col}\u2069` : say('table-size');
         };
         for (let row = 1; row <= rows; row += 1) {
             for (let col = 1; col <= cols; col += 1) {
