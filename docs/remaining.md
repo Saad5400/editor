@@ -61,7 +61,6 @@ version shown on the pages, the Word file, handles for a finger — are built (A
   than one server process for one document; a store on a database.
 - A seat taken away while its holder is in the room; passes good once only; two secrets at a time.
 - The message that documents changed signed and sent again when it did not arrive.
-- A list of who is in the document beside the page.
 
 ## Not tried
 

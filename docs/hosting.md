@@ -70,6 +70,9 @@ const { view, link, seat } = await mount(hostElement, {
 | For | Call |
 | --- | --- |
 | a toolbar | `view.run(name, args)`, `view.look()`, `view.onChange(listener)`, `view.undo()`, `view.redo()` |
+| suggestions [0038] | `view.suggest(true, who)` / `view.suggest(false)`; `view.ask('suggestions')`; `view.run('accept-suggestion', { id })`, `view.run('reject-suggestion', { id })` (no id: all). In a suggester's seat `mount` turns suggesting on, under `who` |
+| comments [0039] | `view.run('add-comment', { text, who })` about what is picked, `reply-comment`, `edit-comment`, `remove-comment` with `{ id }`; `view.ask('comments')` (each with its page and box) |
+| who is here [0025] | `view.people()` — `[{ name, color }]` — and `view.onPeople = (people) => …` when someone comes or goes |
 | fields [0015, 0021] | `view.ask('fields')` (each with its page and box), `view.ask('fields', { waiting: true })`, `view.onField = (field) => …`, `view.run('set-field', { id, value })` |
 | blocks the application knows by name [0027] | `view.ask('blocks', { ref })`, `view.revealBlock(ref)`, `view.run('write-block' \| 'add-block' \| 'remove-block', …)` |
 | notes, search results, an assistant's findings [0027] | `view.mark(group, [{ ref, from, to, color }])` |

@@ -208,6 +208,9 @@ def main():
             ben.keyboard.press('Control+End')
             ann.wait_for_timeout(400)
             check('each sees the others by name', shown(ann) == ['ben', 'rima'] and shown(ben) == ['ann', 'rima'] and shown(late) == ['ann', 'ben'], (shown(ann), shown(ben), shown(late)))
+            # The same as a list for beside the pages: names in order, each with their caret's colour.
+            people = ann.evaluate('window.editor.people()')
+            check('who is in the document is listed with the colour each is shown in', [one['name'] for one in people] == ['ben', 'rima'] and all(len(one['color']) == 7 and one['color'].startswith('#') for one in people) and people[0]['color'] != people[1]['color'], people)
             first = caret_of(ben, 'ann')
             own = ann.evaluate('[window.editor.state.caret.page, window.editor.state.caret.x, window.editor.state.caret.y]')
             check("another's caret stands where it stands in their own page", first == own, (first, own))

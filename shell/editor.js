@@ -349,7 +349,27 @@ export class EditorView {
         }
         this.othersStamp += 1;
         this.draw();
+        // Whoever keeps a list of who is here is told when someone comes, goes or is named anew.
+        const here = JSON.stringify(this.people());
+        if (here !== this.peopleTold) {
+            this.peopleTold = here;
+            this.onPeople(this.people());
+        }
     }
+
+    /**
+     * The others who are in the document now, as far as they have shown where they are: `[{ name,
+     * color }]`, the colour as their caret's (`#rrggbb`), in the order of their names. The user
+     * themself is not among them.
+     */
+    people() {
+        const hex = (color) => `#${(color >>> 8).toString(16).padStart(6, '0')}`;
+        const found = [...this.others.values()].map((other) => ({ name: other.name, color: hex(other.color) }));
+        return found.sort((a, b) => a.name.localeCompare(b.name));
+    }
+
+    /** Called with `people()` whenever who is in the document changes. */
+    onPeople() {}
 
     /** Write each other's name over their caret on a page. */
     nameOthers(context, page, k, ratio) {
