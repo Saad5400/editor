@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>تجربة المحرر</title>
+        <link rel="icon" href="data:," />
+        <style>
+            html,
+            body {
+                margin: 0;
+                height: 100%;
+                font: 14px system-ui, sans-serif;
+            }
+            body {
+                display: grid;
+                grid-template-rows: auto minmax(0, 1fr);
+                grid-template-columns: minmax(0, 1fr);
+            }
+            #strip {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 8px 16px;
+                align-items: center;
+                padding: 8px 12px;
+                background: #f1f3f5;
+                border-bottom: 1px solid #dee2e6;
+            }
+            #strip select,
+            #strip button {
+                font: inherit;
+                padding: 4px 8px;
+            }
+            #strip span {
+                opacity: 0.7;
+            }
+            ed-editor {
+                min-width: 0;
+                min-height: 0;
+                height: 100%;
+            }
+        </style>
+    </head>
+    <body>
+        <!-- A page to try the editor by hand: the bar, the menus, the ruler, looking for words and
+             spelling, on an empty document or on one of the documents in `target/demo/` (made by
+             `cargo run --release -p ed-clm-import --example run -- contracts.jsonl N
+             target/demo/contract-N.snapshot`; none are kept in the repository). -->
+        <div id="strip">
+            <label>
+                المستند:
+                <select id="doc">
+                    <option value="">مستند جديد فيه مثال قصير</option>
+                </select>
+            </label>
+            <label><input id="suggest" type="checkbox" /> وضع الاقتراح (تتبع التغييرات)</label>
+            <button id="word">تنزيل النص كصفحة ويب</button>
+            <span id="told"></span>
+        </div>
+        <script type="module">
+            import './element.js';
+
+            const query = new URLSearchParams(location.search);
+            const picked = query.get('doc') ?? '';
+            const select = document.getElementById('doc');
+            // The documents made for trying, if there are any beside the page.
+            const names = await fetch('../target/demo/list.json').then((got) => (got.ok ? got.json() : [])).catch(() => []);
+            for (const name of names) {
+                select.append(Object.assign(document.createElement('option'), { value: name, textContent: `عقد حقيقي: ${name}` }));
+            }
+            select.value = picked;
+            select.addEventListener('change', () => {
+                location.search = select.value ? `?doc=${encodeURIComponent(select.value)}` : '';
+            });
+
+            const editor = document.createElement('ed-editor');
+            for (const name of ['toolbar', 'menus', 'spelling']) {
+                editor.setAttribute(name, '');
+            }
+            // On a telephone the pages are one column to read and write in, and no ruler is shown.
+            editor.setAttribute('reading', 'auto');
+            if (window.innerWidth >= 640) {
+                editor.setAttribute('ruler', 'cm');
+            }
+            editor.setAttribute('lang', 'ar');
+            const fonts = '../fixtures/fonts';
+            editor.setAttribute(
+                'fonts',
+                JSON.stringify([
+                    { family: 'Amiri', url: `${fonts}/Amiri-Regular.ttf` },
+                    { family: 'Crimson Text', url: `${fonts}/CrimsonText-Regular.ttf` },
+                    { family: 'Readex Pro', url: `${fonts}/ReadexPro-Variable.ttf`, weight: 300, boldWeight: 600 },
+                    // The families the contracts name that are not free to give out: set in ones that are.
+                    { family: 'Sakkal Majalla', url: `${fonts}/Amiri-Regular.ttf` },
+                    { family: 'Arial', url: `${fonts}/Amiri-Regular.ttf` },
+                    { family: 'Times New Roman', url: `${fonts}/CrimsonText-Regular.ttf` },
+                ]),
+            );
+            if (picked && names.includes(picked)) {
+                const bytes = await fetch(`../target/demo/${picked}.snapshot`).then((got) => got.arrayBuffer());
+                editor.snapshot = new Uint8Array(bytes);
+            }
+            const told = document.getElementById('told');
+            editor.addEventListener('ready', () => {
+                const view = editor.view;
+                window.view = view;
+                if (!picked) {
+                    view.bring(
+                        '<h1>عقد تقديم خدمات</h1>' +
+                            '<p>أُبرم هذا العقد بين <b>الطرف الأول</b> و<b>الطرف الثاني</b>، ويقرّ الطرفان بأهليتهما للتعاقد.</p>' +
+                            '<h2>البند الأول: الالتزامات</h2>' +
+                            '<ol><li>يلتزم الطرف الأول بتقديم الخدمة خلال ثلاثين يومًا.</li><li>يلتزم الطرف الثاني بسداد المقابل عند التسليم.</li></ol>' +
+                            '<table><tr><td><b>الخدمة</b></td><td><b>المقابل</b></td></tr><tr><td>استشارة قانونية</td><td>5,000 ريال</td></tr></table>' +
+                            '<p>The parties may sign this agreement in English as well.</p>',
+                    );
+                }
+                const show = () => {
+                    told.textContent = `عدد الصفحات: ${view.state.pages}`;
+                };
+                view.onChange(show);
+                show();
+                document.getElementById('suggest').addEventListener('change', (event) => {
+                    view.suggest(event.target.checked, 'المراجِع');
+                    view.focus();
+                });
+                document.getElementById('word').addEventListener('click', () => {
+                    const file = new Blob([view.html()], { type: 'text/html' });
+                    const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: 'document.html' });
+                    link.click();
+                    URL.revokeObjectURL(link.href);
+                });
+                view.focus();
+            });
+            document.body.append(editor);
+        </script>
+    </body>
+</html>

@@ -69,6 +69,14 @@ fn write_out(
     out: &str,
     line: usize,
 ) {
+    // A name that ends in `.snapshot` is the document itself, as an editor opens it.
+    if std::path::Path::new(out).extension().is_some_and(|kind| kind.eq_ignore_ascii_case("snapshot")) {
+        match std::fs::write(out, doc.snapshot()) {
+            Ok(()) => println!("wrote {out}"),
+            Err(error) => println!("cannot write {out}: {error}"),
+        }
+        return;
+    }
     if std::path::Path::new(out).extension().is_some_and(|kind| kind.eq_ignore_ascii_case("docx")) {
         let picture = |src: &str| ed_clm_import::picture_bytes(src);
         let sources = ed_docx::Sources {
