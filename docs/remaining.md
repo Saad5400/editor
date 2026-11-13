@@ -113,9 +113,12 @@ the window, the page keys by a window's height, F3). Left, all of them polish:
   stood), 656 with Tajawal, Almarai or Cairo, 465 with Amiri (112 before the old style sheet's
   sizes, lines and rooms were carried over; 767 was read on 2026-11-12 with another stand-in).
   With the families the contracts name set as the measuring machine's browser set them —
-  Readex Pro at the weights 300 and 700 the old page used, Liberation Sans for Arial, DejaVu
+  Readex Pro at the weights 300 and 600 the old page used, Liberation Sans for Arial, DejaVu
   Sans for a family the machine has not — 1,043 stand on their old page, and the longest
-  contract has its 33 pages. Of the rest, three contracts hold a table Word had fixed to a
+  contract has its 33 pages. Where a paragraph still takes a line more here, the measuring
+  browser (Chromium on Linux) had set each letter a whole number of pixels wide — a line of
+  105 letters came out 591 pixels there and is 605 by the font's own widths, which is what
+  this editor sets on every machine, and what a browser on Windows or a Mac comes near to. Of the rest, three contracts hold a table Word had fixed to a
   place on the page: the old editor drew it over the text and cut its end off at the page's
   foot; here it stands in the text and goes on to a second page. Left: a page that may end between a clause's title and its body, the step
   of a list's level, the room at a cell's sides — and the contracts' own fonts, which decide

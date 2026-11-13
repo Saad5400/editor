@@ -25,7 +25,7 @@ ed-clm-server <address> <documents> <secret file> [application's address [fonts 
     `Readex Pro` in a document is the file `readexpro.ttf`.
   - **A file for each weight.** A font that holds many weights in one file is read at the
     weight the file starts from — the server says so when it starts. Where the old editor showed
-    such a family at another weight (CLM's Readex Pro: 300, and 700 for bold), give a file made
+    such a family at another weight (CLM's Readex Pro: 300, and 600 for bold), give a file made
     for that weight as the family's file and one as its `-bold`. Lines break by the widths of
     letters: at the wrong weight a paragraph takes a line more, and pages end elsewhere.
   - **Families that stand in.** A file `stand-ins.txt` in the directory says which family sets
