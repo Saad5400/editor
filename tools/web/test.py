@@ -2586,6 +2586,17 @@ def main():
         mixed = page.evaluate("[window.editor.ask('blocks').slice(-2).map((block) => block.text), window.editor.look().attrs.list ?? null]")
         page.evaluate("window.editor.undo()")
         page.evaluate("window.editor.undo()")
+        # Signs around pasted words are looks, and addresses among them lead there; signs that hug no words stay.
+        page.evaluate(only_text, 'Pay **now** or _later_, see https://example.com/terms. And 2 * 3 * 4 with a_b_c.')
+        signed = page.evaluate("""(() => {
+            const view = window.editor;
+            const text = view.ask('blocks').slice(-1)[0].text;
+            const html = view.html();
+            return [text, html.includes('<b>now</b>'), html.includes('<i>later</i>'), html.includes('href="https://example.com/terms"'), /<i>[^<]*3/.test(html)];
+        })()""")
+        page.evaluate("window.editor.undo()")
+        check('signs around pasted words are looks and addresses among them are links; signs that hug no words stay signs',
+              signed == ['Pay now or later, see https://example.com/terms. And 2 * 3 * 4 with a_b_c.', True, True, True, False], signed)
         check('lines pasted as words that each start as an item does are a list, numbered or of points; other lines stay words',
               numbered == [['first', 'second', 'third <b>'], 'decimal'] and pointed == [['a point', 'another'], 'bullet']
               and one == ['1. only one line', None] and mixed == [['Dear all', '2. is not a list'], None]

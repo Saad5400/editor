@@ -477,6 +477,10 @@ impl Plugin for List {
         }
         // A marker and a space typed at the start of a paragraph start a list.
         r.before(&Name::new(editing::INSERT_TEXT), start_by_typing);
+        // The key that ends a paragraph, pressed after a marker, does as the space does.
+        r.before(&Name::new(editing::SPLIT_BLOCK), |tx, _| {
+            start_by_typing(tx, &Args::new().with("text", AttrValue::Str(Arc::from(" "))))
+        });
         // In an item the tab key moves it a level.
         r.before(&Name::new(editing::TAB), |tx, _| shift(tx, 1));
         r.before(&Name::new(editing::BACK_TAB), |tx, _| shift(tx, -1));

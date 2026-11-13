@@ -7,8 +7,8 @@ use ed_api::inline::{BlockStyle, TextStyle};
 use ed_api::layout::{Keep, Rules};
 use ed_api::model::{AttrKey, AttrValue, Node, NodeId};
 use ed_api::{
-    Applied, AttrSpec, CommandError, Content, Name, NodeSpec, Plugin, RegisterError, Registrar, Scope,
-    ValueType, attr_key, kind_id,
+    Applied, Args, AttrSpec, CommandError, Content, Name, NodeSpec, Plugin, RegisterError, Registrar, Scope,
+    Tx, ValueType, attr_key, kind_id,
 };
 use ed_plugin_editing as editing;
 use ed_plugin_paragraph as paragraph;
@@ -96,6 +96,34 @@ fn erase(
     Ok(Applied::Yes)
 }
 
+/// The marks of a title typed at the start of a plain paragraph, with a space after them: the
+/// marks go and the paragraph is a title of as many levels as there were marks.
+fn by_marker(
+    tx: &mut Tx<'_>,
+    args: &Args,
+    heading: ed_api::model::KindId,
+    plain: ed_api::model::KindId,
+) -> Result<Applied, CommandError> {
+    let spaced = matches!(args.get("text"), Some(AttrValue::Str(text)) if &**text == " ");
+    let Some((block, from, to)) = tx.span().filter(|_| spaced && args.get("replace").is_none()) else {
+        return Ok(Applied::NotApplicable);
+    };
+    let is_plain = tx.doc().node(block).is_some_and(|found| found.kind() == plain);
+    let text = tx.doc().text(block).unwrap_or_default();
+    let marks = text.chars().take_while(|c| *c == '#').count();
+    let asked = i64::try_from(marks).ok().filter(|level| (1..=LEVELS).contains(level));
+    let Some(asked) =
+        asked.filter(|level| is_plain && from == to && u64::try_from(*level).ok() == Some(from))
+    else {
+        return Ok(Applied::NotApplicable);
+    };
+    tx.delete_text(block, 0, from)?;
+    tx.set_kind(block, heading)?;
+    tx.set_attr(block, level_key(), Some(AttrValue::Int(asked)))?;
+    tx.place_caret(block, 0)?;
+    Ok(Applied::Yes)
+}
+
 impl Plugin for Heading {
     fn id(&self) -> Name {
         Name::new(ID)
@@ -147,27 +175,11 @@ impl Plugin for Heading {
         });
         r.followed_by(&node, &Name::new(paragraph::NODE));
         let (heading, plain) = (kind_id(&node), kind_id(&Name::new(paragraph::NODE)));
-        // One to six `#` and a space typed at the start of a paragraph make it a title of that level.
-        r.before(&Name::new(editing::INSERT_TEXT), move |tx, args| {
-            let spaced = matches!(args.get("text"), Some(AttrValue::Str(text)) if &**text == " ");
-            let Some((block, from, to)) = tx.span().filter(|_| spaced && args.get("replace").is_none())
-            else {
-                return Ok(Applied::NotApplicable);
-            };
-            let is_plain = tx.doc().node(block).is_some_and(|found| found.kind() == plain);
-            let text = tx.doc().text(block).unwrap_or_default();
-            let marks = text.chars().take_while(|c| *c == '#').count();
-            let asked = i64::try_from(marks).ok().filter(|level| (1..=LEVELS).contains(level));
-            let Some(asked) =
-                asked.filter(|level| is_plain && from == to && u64::try_from(*level).ok() == Some(from))
-            else {
-                return Ok(Applied::NotApplicable);
-            };
-            tx.delete_text(block, 0, from)?;
-            tx.set_kind(block, heading)?;
-            tx.set_attr(block, level_key(), Some(AttrValue::Int(asked)))?;
-            tx.place_caret(block, 0)?;
-            Ok(Applied::Yes)
+        // One to six `#` and a space typed at the start of a paragraph make it a title of that
+        // level; the key that ends a paragraph, pressed after them, does as the space does.
+        r.before(&Name::new(editing::INSERT_TEXT), move |tx, args| by_marker(tx, args, heading, plain));
+        r.before(&Name::new(editing::SPLIT_BLOCK), move |tx, _| {
+            by_marker(tx, &Args::new().with("text", AttrValue::Str(Arc::from(" "))), heading, plain)
         });
         r.before(&Name::new(editing::DELETE_BACKWARD), move |tx, _| erase(tx, heading, plain));
         r.command(&Name::new(SET_HEADING), move |tx, args| {

@@ -101,6 +101,10 @@ impl Plugin for Quote {
         });
         r.command(&Name::new(TOGGLE_QUOTE), |tx, _| toggle(tx))?;
         r.before(&Name::new("insert-text"), start_by_typing);
+        // The key that ends a paragraph, pressed after the sign, does as the space does.
+        r.before(&Name::new("split-block"), |tx, _| {
+            start_by_typing(tx, &Args::new().with("text", AttrValue::Str(Arc::from(" "))))
+        });
         // The key that starts a new block, in a quote with nothing in it, and the key that takes
         // back, at a quote's start, make the block plain again.
         for (name, empty) in [("split-block", true), ("delete-backward", false)] {

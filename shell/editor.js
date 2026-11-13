@@ -97,14 +97,41 @@ function styleOnce(doc) {
 
 /** A name nobody has: a field put in without one is given it. */
 /**
- * Lines of plain words that each start as an item of a list does — `1.`, `2)`, or `-`, `*`, `•` —
- * as the HTML of that list; null for any other words, and for a single line.
+ * A line of plain words as HTML: its signs made looks — `**bold**`, `__bold__`, `*italic*`,
+ * `_italic_`, `~~struck~~`, `` `code` `` where the signs hug words and start one — and the
+ * addresses in it made links. Says with it whether anything was made of the words.
+ */
+function looked(line) {
+    const safe = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    let made = false;
+    // Addresses first, kept aside so that signs inside them stay signs.
+    const kept = [];
+    let html = safe(line).replace(/\bhttps?:\/\/[^\s<>"']*[^\s<>"'.,;:!?)\]]/g, (address) => {
+        kept.push(`<a href="${address}">${address}</a>`);
+        made = true;
+        return `\u0000${kept.length - 1}\u0000`;
+    });
+    for (const [sign, tag] of [['\\*\\*', 'b'], ['__', 'b'], ['~~', 's'], ['`', 'code'], ['\\*', 'i'], ['_', 'i']]) {
+        const pair = new RegExp(`(^|[\\s(\\[])${sign}(?=\\S)([^\\n]*?\\S)${sign}(?=$|[\\s.,;:!?)\\]])`, 'g');
+        html = html.replace(pair, (all, before, words) => {
+            // Words that hold the sign themselves are left as they were written.
+            if (new RegExp(sign).test(words)) {
+                return all;
+            }
+            made = true;
+            return `${before}<${tag}>${words}</${tag}>`;
+        });
+    }
+    return [html.replace(/\u0000(\d+)\u0000/g, (_, at) => kept[Number(at)]), made];
+}
+
+/**
+ * Plain words that came without looks, as the HTML of what they say they are: lines that each
+ * start as an item of a list does — `1.`, `2)`, or `-`, `*`, `•` — are that list; signs around
+ * words are looks and addresses are links. Null for words that say none of that.
  */
 export function listed(words) {
     const lines = String(words).replace(/\r/g, '').split('\n').filter((line) => line.trim() !== '');
-    if (lines.length < 2) {
-        return null;
-    }
     const each = (sign) => lines.map((line) => sign.exec(line)?.[1]);
     // Numbers that count from one, each one more than the last: any others — a year, a list
     // that starts at five — are words, kept as they were written.
@@ -112,12 +139,13 @@ export function listed(words) {
     const counted = counts.every((count, at) => count === at + 1);
     const numbered = counted ? each(/^\s*\d{1,4}[.)]\s+(.*)$/) : [undefined];
     const pointed = each(/^\s*[-*•–]\s+(.*)$/);
-    const [tag, items] = numbered.every((item) => item !== undefined) ? ['ol', numbered] : pointed.every((item) => item !== undefined) ? ['ul', pointed] : [null, []];
-    if (!tag) {
-        return null;
+    const items = lines.length < 2 ? null : numbered.every((item) => item !== undefined) ? ['ol', numbered] : pointed.every((item) => item !== undefined) ? ['ul', pointed] : null;
+    if (items) {
+        return `<${items[0]}>${items[1].map((item) => `<li>${looked(item)[0]}</li>`).join('')}</${items[0]}>`;
     }
-    const safe = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    return `<${tag}>${items.map((item) => `<li>${safe(item)}</li>`).join('')}</${tag}>`;
+    // Every line a paragraph, where signs or addresses in them made something.
+    const every = String(words).replace(/\r/g, '').split('\n').map((line) => looked(line));
+    return every.some(([, made]) => made) ? every.map(([html]) => `<p>${html}</p>`).join('') : null;
 }
 
 function fresh() {

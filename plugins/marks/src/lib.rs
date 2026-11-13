@@ -325,9 +325,10 @@ fn set_looks(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     Ok(Applied::Yes)
 }
 
-/// The signs that, typed around words, say a look: `**bold**`, `~~struck~~`, `` `code` ``,
-/// `*italic*`.
-const SIGNS: [(&str, &str); 4] = [("**", BOLD), ("~~", STRIKE), ("`", CODE), ("*", ITALIC)];
+/// The signs that, typed around words, say a look: `**bold**` and `__bold__`, `~~struck~~`,
+/// `` `code` ``, `*italic*` and `_italic_`. The longer signs are looked for first.
+const SIGNS: [(&str, &str); 6] =
+    [("**", BOLD), ("__", BOLD), ("~~", STRIKE), ("`", CODE), ("*", ITALIC), ("_", ITALIC)];
 
 /// The last sign of a pair typed after words that started with the same: the words take the look
 /// and the signs go. The signs must hug the words, the first must start a word, and the words hold

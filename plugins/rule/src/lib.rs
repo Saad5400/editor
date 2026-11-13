@@ -84,15 +84,19 @@ impl Plugin for Rule {
             }
         });
         r.command(&Name::new(INSERT_RULE), |tx, _| insert(tx))?;
-        // A third dash typed in a paragraph that holds two dashes and nothing else makes it a rule.
+        // A third dash typed in a paragraph that holds two dashes and nothing else makes it a
+        // rule; three stars, or three low lines, do as three dashes do.
         r.before(&Name::new("insert-text"), |tx, args| {
-            let dash = matches!(args.get("text"), Some(AttrValue::Str(text)) if &**text == "-");
-            let Some((node, from, to)) = tx.span().filter(|_| dash && args.get("replace").is_none()) else {
+            let sign = match args.get("text") {
+                Some(AttrValue::Str(text)) if matches!(&**text, "-" | "*" | "_") => Arc::clone(text),
+                _ => return Ok(Applied::NotApplicable),
+            };
+            let Some((node, from, to)) = tx.span().filter(|_| args.get("replace").is_none()) else {
                 return Ok(Applied::NotApplicable);
             };
             let plain = kind_id(&Name::new(paragraph::NODE));
             let fits = tx.doc().node(node).is_some_and(|found| found.kind() == plain && !is_rule(&found));
-            if !fits || (from, to) != (2, 2) || tx.doc().text(node).as_deref() != Some("--") {
+            if !fits || (from, to) != (2, 2) || tx.doc().text(node) != Some(sign.repeat(2)) {
                 return Ok(Applied::NotApplicable);
             }
             tx.delete_text(node, 0, 2)?;

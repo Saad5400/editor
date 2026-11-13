@@ -8005,6 +8005,18 @@ fn signs_typed_around_words_give_them_a_look() {
     world.caret(5, 0);
     world.type_text("**whole**");
     assert_eq!(world.texts()[5], "**whole**");
+    // Low lines say the same looks as stars; a name written with them between its parts is a name.
+    let mut world = World::new(sheet(400, 2000));
+    world.write(&["", ""]);
+    world.caret(0, 0);
+    world.keys("__bold__ and _it_");
+    assert_eq!(world.texts()[0], "bold and it");
+    assert_eq!(world.marked(0, marks::BOLD), "xxxx-------");
+    assert_eq!(world.marked(0, marks::ITALIC), "---------xx");
+    world.caret(1, 0);
+    world.keys("the_name_of_it and a_b_");
+    assert_eq!(world.texts()[1], "the_name_of_it and a_b_");
+    assert!(!world.marked(1, marks::ITALIC).contains('x'));
 }
 
 #[test]
@@ -8145,6 +8157,35 @@ fn a_marker_and_a_space_typed_at_the_start_of_a_paragraph_start_a_list_or_a_titl
     assert_eq!((world.texts()[8].as_str(), list(&world, 8)), ("-", String::new()));
     world.doc().check().unwrap();
     world.settle();
+    // The key that ends a paragraph, pressed after a marker, does as the space does: the marker
+    // goes, the paragraph is what it asked for, and no new paragraph is made.
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["", "", "", "", ""]);
+    let entered = |world: &mut World, block: usize, marker: &str| {
+        world.caret(block, 0);
+        world.type_text(marker);
+        world.run(editing::SPLIT_BLOCK, &Args::new());
+        world.type_text("x");
+    };
+    entered(&mut world, 0, "-");
+    entered(&mut world, 1, "2.");
+    entered(&mut world, 2, "##");
+    entered(&mut world, 3, ">");
+    entered(&mut world, 4, "[ ]");
+    assert_eq!(world.texts(), ["x", "x", "x", "x", "x"]);
+    assert_eq!(world.attr(0, list::LIST), Some(word(list::BULLET)));
+    assert_eq!(
+        (world.attr(1, list::LIST), world.attr(1, list::START)),
+        (Some(word(list::DECIMAL)), Some(int(2)))
+    );
+    assert_eq!(world.attr(2, heading::LEVEL), Some(int(2)));
+    assert_eq!(world.attr(3, ed_product_clm::quote::QUOTE), Some(AttrValue::Bool(true)));
+    assert_eq!(world.attr(4, list::LIST), Some(word(list::CHECK)));
+    // After words that are no marker the key ends the paragraph as ever.
+    world.caret(0, 1);
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    assert_eq!(world.texts().len(), 6);
+    world.doc().check().unwrap();
 }
 
 #[test]
@@ -9834,6 +9875,17 @@ fn three_dashes_at_the_start_of_a_paragraph_are_a_rule() {
     world.caret(1, 1);
     world.type_text("-");
     assert_eq!((world.texts()[1].as_str(), ruled(&world, 1)), ("---", false));
+    // Three stars, or three low lines, do as three dashes do; two of one and one of another do not.
+    for (signs, makes) in [("***", true), ("___", true), ("**_", false), ("--*", false)] {
+        let mut other = World::new(sheet(260, 2000));
+        other.write(&["before", "", "after"]);
+        other.caret(1, 0);
+        other.type_text(&signs[..2]);
+        other.type_text(&signs[2..]);
+        let ruled = other.attr(1, rule::RULE) == Some(AttrValue::Bool(true));
+        assert_eq!((ruled, other.texts().len()), (makes, if makes { 4 } else { 3 }), "{signs}");
+        other.doc().check().unwrap();
+    }
     world.doc().check().unwrap();
     world.settle();
 }
