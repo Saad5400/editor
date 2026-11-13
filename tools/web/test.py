@@ -939,11 +939,21 @@ def said_checks(browser, url):
     blank = page.evaluate(said)
     page.keyboard.press('ArrowLeft')
     block = page.evaluate(said)
+    # What an erasing key takes out is said: the letter before the caret, the word after it.
+    page.keyboard.press('End')
+    page.keyboard.press('Backspace')
+    back = page.evaluate(said)
+    page.keyboard.press('Home')
+    page.keyboard.press('Control+Delete')
+    onward = page.evaluate(said)
+    page.evaluate(f"{view}.undo()")
+    page.evaluate(f"{view}.undo()")
     page.evaluate(f"{view}.say('Clause added')")
     told = page.evaluate(said)
     check('a reader of screens is told the letter, the word, the picked text, the line and the block the caret comes to',
           live == ['assertive', True, ''] and letter == 'd' and word == 'en' and picked == 'word ' and 0 < len(line) < len(whole) and line in whole and line.startswith('word')
-          and blank == 'فارغ' and block == 'First line here' and told == 'Clause added', (live, letter, word, picked, line[:30], len(line), blank, block, told))
+          and blank == 'فارغ' and block == 'First line here' and told == 'Clause added' and back == 'e' and onward.strip() == 'First',
+          (live, letter, word, picked, line[:30], len(line), blank, block, told, back, onward))
     check('telling a reader of screens raises no fault', not faults, faults)
     page.close()
 

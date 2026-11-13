@@ -2328,10 +2328,20 @@ export class EditorView {
         if (request) {
             event.preventDefault();
             const from = WALKS.includes(event.key) ? this.where() : null;
+            // What an erasing key takes out is said too: the words of its block before it.
+            const erased = ['Backspace', 'Delete'].includes(event.key) ? this.where() : null;
+            const stood = erased ? (this.ask('blocks', { ref: erased.id })?.[0]?.text ?? '') : '';
             // A window's height is scrolled by the key itself; the caret is not run after.
             this.send(request, !['PageUp', 'PageDown'].includes(event.key));
             if (from) {
                 this.tell(from, event);
+            }
+            const now = erased ? this.where() : null;
+            if (now && now.id === erased.id) {
+                const left = this.ask('blocks', { ref: now.id })?.[0]?.text ?? '';
+                // Before the caret for the key that erases backwards, after it for the other.
+                const at = Math.min(now.offset, erased.offset);
+                this.say(stood.length > left.length ? stood.slice(at, at + stood.length - left.length) : '');
             }
             // At the document's start the first page is seen from its top edge.
             if (event.key === 'Home' && (MAC ? event.metaKey : event.ctrlKey)) {

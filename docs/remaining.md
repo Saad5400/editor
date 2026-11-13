@@ -88,10 +88,10 @@ the window, the page keys by a window's height, F3). Left, all of them polish:
 - The picture cut to size is shown in the middle of the window, not where the picture is.
   (A place found is shown below the find bar, not under it. The wheel keeps the place under the
   pointer where it is while the pages grow; the bar's `zoom` shows and sets their size.)
-- For those who do not see the pages: what is typed or taken out is not said, nor a block's
-  kind (a title, an item, a cell), and it was not tried with a reader of screens itself. (The
-  letter, the word, the line and the block the caret comes to and what is picked are said in a
-  live region; an application says what it did with `view.say`; Escape, then Tab, leaves the pages.)
+- For those who do not see the pages: a block's kind (a title, an item, a cell) is not said,
+  and it was not tried with a reader of screens itself; what is typed is left to the reader's
+  own echo of keys. (The letter, the word, the line and the block the caret comes to, what is
+  picked and what an erasing key takes out are said in a live region; an application says what it did with `view.say`; Escape, then Tab, leaves the pages.)
 
 ## Contracts
 
