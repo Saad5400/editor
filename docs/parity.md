@@ -221,7 +221,7 @@ Visible to a user, or blocking the move of CLM, most important first:
    old page used; the application must give those fonts at the weights it showed them in.
 10. **AI**: `add-block` makes a paragraph; a title or a list item takes a second command.
 11. Smaller things a user would meet: input rules not on Enter, what was taken out since a version names
-    nobody, lost `anchorId` and link `title`, e-mail HTML without its styles.
+    nobody, lost `anchorId` and link `title`.
 
 Not visible to a user and not blocking:
 
