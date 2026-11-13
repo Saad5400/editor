@@ -3147,6 +3147,13 @@ fn the_old_editor_s_review_cases_hold_for_suggestions_and_comments() {
     assert_eq!(stands("moved"), (ids[2].clone(), "14".to_owned(), ids[2].clone(), "25".to_owned()));
     assert_eq!(stands("unhoused"), (ids[0].clone(), "0".to_owned(), ids[0].clone(), "7".to_owned()));
     assert_eq!(stands("three"), (ids[0].clone(), "8".to_owned(), ids[2].clone(), "7".to_owned()));
+    // Of several blocks that hold the words, the one where the words said to stand around them
+    // stand too is taken, not the first.
+    let beside = [("quote", Arg::Str("the")), ("after", Arg::Str("company"))];
+    assert_eq!(quote(&mut session, "beside", "a block that is gone", &beside), [Ok(2)]);
+    let told = ask(&session, comment::COMMENTS, &[]).unwrap();
+    let note = told.iter().find(|note| said(note, "text") == "beside").unwrap();
+    assert_eq!((said(note, "block"), said(note, "from")), (ids[2].clone(), "14".to_owned()));
 }
 
 /// More of the old editor's review cases, for what a reviewer does to a field, to lines and to

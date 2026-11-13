@@ -103,6 +103,12 @@ impl Plugin for Quote {
         r.before(&Name::new("insert-text"), start_by_typing);
         // The key that ends a paragraph, pressed after the sign, does as the space does.
         r.before(&Name::new("split-block"), |tx, _| {
+            // Only where the marker is all the paragraph holds: with words after it the key
+            // cuts the paragraph, as ever.
+            let alone = tx.span().is_some_and(|(block, _, to)| tx.doc().text_len(block) == Some(to));
+            if !alone {
+                return Ok(Applied::NotApplicable);
+            }
             start_by_typing(tx, &Args::new().with("text", AttrValue::Str(Arc::from(" "))))
         });
         // The key that starts a new block, in a quote with nothing in it, and the key that takes

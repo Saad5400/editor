@@ -253,8 +253,25 @@ fn quoted(tx: &Tx<'_>, args: &Args, name: &str) -> Result<Option<(NodeId, u64, N
     };
     let here = paragraph::find(doc, name);
     let holds = |block: NodeId| said.is_some_and(|quote| doc.text(block).unwrap_or_default().contains(quote));
-    let elsewhere =
-        || ed_api::text_blocks(doc).into_iter().map(|block| block.id()).find(|block| holds(*block));
+    // Of the blocks that hold the words, the first where the words said to stand around them
+    // stand in it too; where none is such, the first that holds them.
+    let around = |key: &str| match args.get(key) {
+        Some(AttrValue::Str(words)) => words.trim().to_owned(),
+        _ => String::new(),
+    };
+    let (before, after) = (around("before"), around("after"));
+    let beside = |block: &NodeId| {
+        let text = doc.text(*block).unwrap_or_default();
+        text.contains(&before) && text.contains(&after)
+    };
+    let elsewhere = || {
+        let held: Vec<NodeId> = ed_api::text_blocks(doc)
+            .into_iter()
+            .map(|block| block.id())
+            .filter(|block| holds(*block))
+            .collect();
+        held.iter().copied().find(beside).or_else(|| held.first().copied())
+    };
     let block = match (here, said) {
         (Some(block), Some(_)) if !holds(block) => elsewhere().unwrap_or(block),
         (Some(block), _) => block,

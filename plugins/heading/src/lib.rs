@@ -179,6 +179,12 @@ impl Plugin for Heading {
         // level; the key that ends a paragraph, pressed after them, does as the space does.
         r.before(&Name::new(editing::INSERT_TEXT), move |tx, args| by_marker(tx, args, heading, plain));
         r.before(&Name::new(editing::SPLIT_BLOCK), move |tx, _| {
+            // Only where the marks are all the paragraph holds: with words after them the key
+            // cuts the paragraph, as ever.
+            let alone = tx.span().is_some_and(|(block, _, to)| tx.doc().text_len(block) == Some(to));
+            if !alone {
+                return Ok(Applied::NotApplicable);
+            }
             by_marker(tx, &Args::new().with("text", AttrValue::Str(Arc::from(" "))), heading, plain)
         });
         r.before(&Name::new(editing::DELETE_BACKWARD), move |tx, _| erase(tx, heading, plain));

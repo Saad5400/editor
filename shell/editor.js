@@ -104,14 +104,20 @@ function styleOnce(doc) {
 function looked(line) {
     const safe = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     let made = false;
-    // Addresses first, kept aside so that signs inside them stay signs.
+    // Addresses and words written as code are taken out of the line first, as they were
+    // written: signs inside them stay signs, and what stands round an address — a pointed
+    // bracket, a quote — is no part of it.
     const kept = [];
-    let html = safe(line).replace(/\bhttps?:\/\/[^\s<>"']*[^\s<>"'.,;:!?)\]]/g, (address) => {
-        kept.push(`<a href="${address}">${address}</a>`);
+    const aside = (html) => {
+        kept.push(html);
         made = true;
         return `\u0000${kept.length - 1}\u0000`;
-    });
-    for (const [sign, tag] of [['\\*\\*', 'b'], ['__', 'b'], ['~~', 's'], ['`', 'code'], ['\\*', 'i'], ['_', 'i']]) {
+    };
+    let rest = String(line).replace(/\u0000/g, '');
+    rest = rest.replace(/(^|[\s(\[])`(?=\S)([^`\n]*?\S)`(?=$|[\s.,;:!?)\]])/g, (all, before, words) => `${before}${aside(`<code>${safe(words)}</code>`)}`);
+    rest = rest.replace(/\bhttps?:\/\/[^\s<>"']*[^\s<>"'.,;:!?)\]]/g, (address) => aside(`<a href="${safe(address)}">${safe(address)}</a>`));
+    let html = safe(rest);
+    for (const [sign, tag] of [['\\*\\*', 'b'], ['__', 'b'], ['~~', 's'], ['\\*', 'i'], ['_', 'i']]) {
         const pair = new RegExp(`(^|[\\s(\\[])${sign}(?=\\S)([^\\n]*?\\S)${sign}(?=$|[\\s.,;:!?)\\]])`, 'g');
         html = html.replace(pair, (all, before, words) => {
             // Words that hold the sign themselves are left as they were written.
@@ -127,8 +133,10 @@ function looked(line) {
 
 /**
  * Plain words that came without looks, as the HTML of what they say they are: lines that each
- * start as an item of a list does — `1.`, `2)`, or `-`, `*`, `•` — are that list; signs around
- * words are looks and addresses are links. Null for words that say none of that.
+ * start as an item of a list does — `1.`, `2)`, or `-`, `*`, `•` — are that list; in one line,
+ * signs around words are looks and addresses are links. Null for words that say none of that,
+ * and for what HTML would not keep as it was written: several lines that are no list, a line
+ * with a tab or two spaces together in it.
  */
 export function listed(words) {
     const lines = String(words).replace(/\r/g, '').split('\n').filter((line) => line.trim() !== '');
@@ -143,9 +151,11 @@ export function listed(words) {
     if (items) {
         return `<${items[0]}>${items[1].map((item) => `<li>${looked(item)[0]}</li>`).join('')}</${items[0]}>`;
     }
-    // Every line a paragraph, where signs or addresses in them made something.
-    const every = String(words).replace(/\r/g, '').split('\n').map((line) => looked(line));
-    return every.some(([, made]) => made) ? every.map(([html]) => `<p>${html}</p>`).join('') : null;
+    if (/\n|\t| {2}/.test(String(words))) {
+        return null;
+    }
+    const [html, made] = looked(String(words));
+    return made ? `<p>${html}</p>` : null;
 }
 
 function fresh() {
@@ -3268,11 +3278,13 @@ export class EditorView {
             if (line && lead) {
                 this.insert(lead);
             }
-            const put = this.bring(made);
-            if (put && line && trail) {
+            // Where nothing of it could go in after all, the words go in as they came — once.
+            if (!this.bring(made)) {
+                this.insert(line ? core + trail : words);
+            } else if (line && trail) {
                 this.insert(trail);
             }
-            return put;
+            return true;
         });
         if (!done) {
             this.insert(words);
@@ -3349,8 +3361,18 @@ export class EditorView {
         const kept = this.engine.selection();
         const picked = this.send(this.request().run('pick-block', through ? { ref, from: 0, through } : { ref })).results.at(-1);
         const html = picked?.refused ? null : this.engine.picked_html();
-        this.send(new Request().select(kept));
+        this.unpick(kept);
         return html;
+    }
+
+    /** Put the caret back where it stood, as `engine.selection()` told it — or nowhere, if it stood nowhere. */
+    unpick(kept) {
+        if (kept.length > 0) {
+            this.send(new Request().select(kept));
+        } else {
+            this.engine.deselect();
+            this.send(new Request());
+        }
     }
 
     /** The body of a clause as HTML, with its looks, lists and fields; null where there is none. */
@@ -3371,7 +3393,7 @@ export class EditorView {
             const picked = this.send(this.request().run('pick-block', through ? { ref, from: 0, through } : { ref })).results.at(-1);
             return !picked?.refused && this.bring(html);
         });
-        this.send(new Request().select(kept));
+        this.unpick(kept);
         return Boolean(done);
     }
 

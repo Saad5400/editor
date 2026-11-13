@@ -8181,10 +8181,19 @@ fn a_marker_and_a_space_typed_at_the_start_of_a_paragraph_start_a_list_or_a_titl
     assert_eq!(world.attr(2, heading::LEVEL), Some(int(2)));
     assert_eq!(world.attr(3, ed_product_clm::quote::QUOTE), Some(AttrValue::Bool(true)));
     assert_eq!(world.attr(4, list::LIST), Some(word(list::CHECK)));
-    // After words that are no marker the key ends the paragraph as ever.
+    // After words that are no marker the key ends the paragraph as ever; and after a marker
+    // that words follow — `#hashtag` with the caret after its sign — it cuts the paragraph.
     world.caret(0, 1);
     world.run(editing::SPLIT_BLOCK, &Args::new());
     assert_eq!(world.texts().len(), 6);
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["#hashtag", "-5 degrees"]);
+    world.caret(0, 1);
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    world.caret(2, 1);
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    assert_eq!(world.texts(), ["#", "hashtag", "-", "5 degrees"]);
+    assert_eq!((world.attr(1, heading::LEVEL), world.attr(3, list::LIST)), (None, None));
     world.doc().check().unwrap();
 }
 
@@ -9875,13 +9884,15 @@ fn three_dashes_at_the_start_of_a_paragraph_are_a_rule() {
     world.caret(1, 1);
     world.type_text("-");
     assert_eq!((world.texts()[1].as_str(), ruled(&world, 1)), ("---", false));
-    // Three stars, or three low lines, do as three dashes do; two of one and one of another do not.
-    for (signs, makes) in [("***", true), ("___", true), ("**_", false), ("--*", false)] {
+    // Three stars, or three low lines, make a rule when a space follows them; without it they
+    // are signs — a line of low lines to sign on starts with three.
+    for (signs, makes) in [("*** ", true), ("___ ", true), ("***", false), ("____", false), ("**_ ", false)] {
         let mut other = World::new(sheet(260, 2000));
         other.write(&["before", "", "after"]);
         other.caret(1, 0);
-        other.type_text(&signs[..2]);
-        other.type_text(&signs[2..]);
+        for sign in signs.chars() {
+            other.type_text(&sign.to_string());
+        }
         let ruled = other.attr(1, rule::RULE) == Some(AttrValue::Bool(true));
         assert_eq!((ruled, other.texts().len()), (makes, if makes { 4 } else { 3 }), "{signs}");
         other.doc().check().unwrap();

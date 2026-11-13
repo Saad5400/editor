@@ -1070,6 +1070,41 @@ fn fields_that_floated_over_the_page_float_from_the_first_block() {
         .find(|block| prop(&doc, *block, 0, field::FIELD, false).is_some())
         .unwrap();
     assert_eq!(landed(&doc, block, 0, place, false, 100 * 48), (1, 50 * 48, 76 * 48));
+    // A place in the gap under a page is that page's foot; a page the document said the height
+    // of was as tall as it said, and the pages after it start where they did.
+    let one = |fields: &str, layout: &str, body: &str| {
+        let json =
+            format!(r#"{{"type":"doc","attrs":{{"blockVariables":{fields}{layout}}},"content":[{body}]}}"#);
+        let (doc, report) = made(&json);
+        let block = text_blocks(&doc)
+            .into_iter()
+            .find(|block| prop(&doc, *block, 0, field::FIELD, false).is_some())
+            .unwrap();
+        (landed(&doc, block, 0, place, false, 100 * 48), report, doc, block)
+    };
+    let field =
+        |y: i64| format!(r#"[{{"id":"f","name":"F","type":"text","x":50,"y":{y},"width":100,"height":20}}]"#);
+    assert_eq!(one(&field(1140), "", &lines.join(",")).0, (0, 50 * 48, 1122 * 48));
+    let short = r#","pageLayout":{"height":1056}"#;
+    let many: Vec<String> = (0..300).map(|line| para(&format!("line {line}"))).collect();
+    assert_eq!(one(&field(3300), short, &many.join(",")).0, (3, 50 * 48, 42 * 48));
+    // A page one long paragraph fills has no block to float from: the thing is set on the page
+    // before, and that is counted.
+    let breaks: Vec<String> =
+        (0..150).map(|_| r#"{"type":"text","text":"x"},{"type":"hardBreak"}"#.to_owned()).collect();
+    let long = format!(r#"{{"type":"paragraph","content":[{}]}},{}"#, breaks.join(","), para("end"));
+    let (stood, report, ..) = one(&field(1400), "", &long);
+    assert_eq!(stood.0, 0, "{stood:?}");
+    assert_eq!(
+        report.left_out.get("a thing that floated on a page where no block starts (set on the page before)"),
+        Some(&1)
+    );
+    // A block of a clause that may be left is passed over for the block before it.
+    let clause = r#"{"type":"clause","attrs":{"id":"c-1","optional":true},"content":[
+        {"type":"clauseTitle","content":[{"type":"text","text":"May go"}]},
+        {"type":"clauseBody","content":[{"type":"paragraph","content":[{"type":"text","text":"its words"}]}]}]}"#;
+    let (_, _, doc, block) = one(&field(600), "", &format!("{},{clause}", para("stays")));
+    assert_eq!(doc.text(block).unwrap(), "\u{FFFC}stays");
 }
 
 #[test]

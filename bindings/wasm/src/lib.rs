@@ -358,7 +358,13 @@ fn put_back(
     let mut made: BTreeMap<NodeId, NodeId> = BTreeMap::new();
     let mut under: BTreeMap<NodeId, NodeId> = BTreeMap::new();
     // What holds a block that is shown now: a cell of a row that was taken out holds none.
-    let holders: BTreeSet<NodeId> = live.iter().filter_map(|block| now.parent_of(*block)).collect();
+    let mut holders: BTreeSet<NodeId> = BTreeSet::new();
+    for block in &live {
+        let mut up = now.parent_of(*block);
+        while let Some(holder) = up.filter(|holder| holders.insert(*holder)) {
+            up = now.parent_of(holder);
+        }
+    }
     for (at, block) in then.iter().enumerate() {
         let mut parts: Vec<&Gone> = gone.iter().filter(|gone| gone.block == *block).collect();
         let (Some(was), true) = (old.node(*block), whole(*block) && !parts.is_empty()) else {
@@ -1086,6 +1092,12 @@ impl Session {
         shown
     }
 
+    /// Pick nothing and stand nowhere: what an application's own side puts back after it
+    /// picked a block to read it, where no caret stood before.
+    pub fn deselect(&mut self) {
+        self.view.edit(|editor| editor.select(None));
+    }
+
     /// Which stretches of a group the caret stands in or at an end of, each by its place among
     /// those the application asked for: wherever the text they were laid over is now.
     pub fn marked_at(&self, group: &str) -> Vec<u32> {
@@ -1606,6 +1618,10 @@ macro_rules! export {
 
             pub fn marked_at(&self, group: &str) -> Vec<u32> {
                 self.0.marked_at(group)
+            }
+
+            pub fn deselect(&mut self) {
+                self.0.deselect();
             }
 
             pub fn find(&mut self, request: &[u8]) -> u32 {

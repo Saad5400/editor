@@ -231,7 +231,10 @@ def narrow_bar_checks(browser, url):
     page.keyboard.press('Escape')
     # Wide again, it is rows as before.
     page.set_viewport_size({'width': 1100, 'height': 760})
-    page.wait_for_timeout(200)
+    try:
+        page.wait_for_function("!document.querySelector('.ed-bar').classList.contains('ed-bar-row')", timeout=3000)
+    except Exception:
+        pass
     wide = page.evaluate("document.querySelector('.ed-bar').classList.contains('ed-bar-row')")
     check('on a narrow screen the bar is one row drawn through sideways, its boxes whole in the window; wide, it is rows',
           row == [True, True, True, True] and box == [True, True, True, True, True] and wide is False, (row, box, wide))
@@ -2690,8 +2693,20 @@ def main():
         })()""")
         page.evaluate("window.editor.undo()")
         page.evaluate("window.editor.undo()")
+        # An address between pointed brackets is itself, and the brackets stay; lines with two
+        # spaces together or a tab, and several lines that are no list, go in as they were written.
+        page.keyboard.press('Enter')
+        page.evaluate(only_text, 'see <https://example.com/a?b=1&c=2> now')
+        bracketed = page.evaluate("""[window.editor.ask('blocks').slice(-1)[0].text, window.editor.html().includes('href="https://example.com/a?b=1&amp;c=2"')]""")
+        page.evaluate("window.editor.undo()")
+        page.evaluate(only_text, 'keep  two **x**\n\tand a tab')
+        as_written = page.evaluate("window.editor.ask('blocks').slice(-2).map((block) => block.text)")
+        page.evaluate("window.editor.undo()")
+        page.evaluate("window.editor.undo()")
+        page.evaluate("window.editor.undo()")
         check('signs around pasted words are looks and addresses among them are links; signs that hug no words stay signs',
-              signed == ['Pay now or later, see https://example.com/terms. And 2 * 3 * 4 with a_b_c.', True, True, True, False], signed)
+              signed == ['Pay now or later, see https://example.com/terms. And 2 * 3 * 4 with a_b_c.', True, True, True, False]
+              and bracketed == ['see <https://example.com/a?b=1&c=2> now', True] and as_written == ['keep  two **x**', '\tand a tab'], (signed, bracketed, as_written))
         check('lines pasted as words that each start as an item does are a list, numbered or of points; other lines stay words',
               numbered == [['first', 'second', 'third <b>'], 'decimal'] and pointed == [['a point', 'another'], 'bullet']
               and one == ['1. only one line', None] and mixed == [['Dear all', '2. is not a list'], None]

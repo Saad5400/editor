@@ -822,21 +822,36 @@ export function toolbar(view, host, options = {}) {
     // On a narrow screen — a telephone — the bar is one row, drawn through sideways, and not a
     // third of the screen in rows: `rows: 'wrap'` keeps it in rows, `rows: 'one'` in one always.
     const narrow = () => {
-        const one = options.rows === 'one' || (options.rows !== 'wrap' && bar.clientWidth > 0 && bar.clientWidth < 640);
+        // Once it is one row it stays so until there is clearly room for rows: a host that is
+        // as wide as what it holds would else turn it back and forth.
+        const was = bar.classList.contains('ed-bar-row');
+        const room = bar.parentElement?.clientWidth || bar.clientWidth;
+        const one = options.rows === 'one' || (options.rows !== 'wrap' && room > 0 && room < (was ? 700 : 640));
         bar.classList.toggle('ed-bar-row', one);
     };
+    // A box under a button stands by the window in a bar of one row: drawn through sideways,
+    // the bar leaves it behind, so it goes.
+    bar.addEventListener('scroll', () => {
+        for (const box of bar.querySelectorAll('.ed-bar-says')) {
+            box.remove();
+        }
+    });
     // Only another width is looked at, a frame later: the bar's own height changes with its rows.
-    let wide = -1;
+    let wide = '';
     const watched =
         typeof ResizeObserver === 'function'
             ? new ResizeObserver(() => {
-                  if (bar.clientWidth !== wide) {
-                      wide = bar.clientWidth;
+                  const now = `${bar.parentElement?.clientWidth ?? 0} ${bar.clientWidth}`;
+                  if (now !== wide) {
+                      wide = now;
                       requestAnimationFrame(narrow);
                   }
               })
             : null;
     watched?.observe(bar);
+    if (bar.parentElement) {
+        watched?.observe(bar.parentElement);
+    }
     narrow();
     return {
         element: bar,

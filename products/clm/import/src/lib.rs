@@ -116,8 +116,18 @@ fn old_page(old: &Value) -> (f64, f64) {
     let layout = old.get("attrs").and_then(|attrs| attrs.get("pageLayout"));
     let lying =
         layout.and_then(|layout| layout.get("orientation")).and_then(Value::as_str) == Some("landscape");
-    if lying { (1123.0, 794.0) } else { (794.0, 1123.0) }
+    let usual = if lying { (1123.0, 794.0) } else { (794.0, 1123.0) };
+    // A page the document said the size of was drawn as large as it said.
+    let side = |name: &str, usual: f64| {
+        let said = layout.and_then(|layout| layout.get(name)).and_then(Value::as_f64);
+        said.filter(|pixels| (100.0..=5000.0).contains(pixels)).unwrap_or(usual)
+    };
+    (side("width", usual.0), side("height", usual.1))
 }
+
+/// What is counted for a thing that floated on a page where no block starts — one long
+/// paragraph fills it —: nothing can float there, and it is set on the page before, as far down.
+const OFF_ITS_PAGE: &str = "a thing that floated on a page where no block starts (set on the page before)";
 
 /// Between two pages of the old editor, in its pixels.
 const OLD_GAP: f64 = 30.0;
@@ -149,7 +159,8 @@ fn stood_on(item: &Value, page: (f64, f64)) -> Option<(usize, i64, i64)> {
     )]
     let number = (y / step).floor().min(5000.0) as usize;
     #[allow(clippy::cast_precision_loss, reason = "a count of pages, held to 5000")]
-    let down = y - step * number as f64;
+    // What stood in the gap under a page stands at that page's foot.
+    let down = (y - step * number as f64).min(page.1 - 1.0);
     Some((number, units(x), units(down)))
 }
 
@@ -199,6 +210,8 @@ struct Writer {
     fields: BTreeSet<String>,
     /// The names of the clauses made so far.
     clauses: BTreeSet<String>,
+    /// The clauses that may be left, by their names.
+    optional: BTreeSet<String>,
     /// The names of blocks given so far.
     names: BTreeSet<String>,
     /// The pages start at the right: what the old document said, or what its tables and its words
@@ -747,7 +760,10 @@ impl Writer {
             let wide = pixels(old_field.get("width"))
                 .map_or(i64::from(Au::points(150).0), |width| i64::from(width.0));
             let place = stood_on(old_field, page).filter(|_| at < older);
-            let (block, across, down) = self.float_from(&stands, first, place, old_field, wide);
+            let (block, across, down, off) = self.float_from(&stands, first, place, old_field, wide);
+            if off {
+                self.left_out(OFF_ITS_PAGE);
+            }
             let key = |name: &str| prop_key(&Name::new(name), false);
             let props = self.field(&node).with(&[
                 (key(field::X), Some(AttrValue::Int(across))),
@@ -775,7 +791,7 @@ impl Writer {
         place: Option<(usize, i64, i64)>,
         item: &Value,
         wide: i64,
-    ) -> (NodeId, i64, i64) {
+    ) -> (NodeId, i64, i64, bool) {
         let held = |units: i64| units.clamp(-256_000, 256_000);
         let rtl_of = |block: NodeId| {
             let node = self.doc.node(block);
@@ -786,20 +802,27 @@ impl Writer {
                 });
             stated.or_else(|| reads_rtl(&self.doc.text(block).unwrap_or_default())).unwrap_or(self.rtl)
         };
+        // A block of a clause that may be left is no block to float from where another will do:
+        // what floats from it goes with it out of the file that is signed.
+        let may_go = |block: &NodeId| {
+            let node = self.doc.node(*block);
+            node.as_deref().and_then(clause::clause_of).is_some_and(|id| self.optional.contains(&**id))
+        };
         let found = place.and_then(|(page, x, y)| {
             let last = stands.iter().map(|(_, on, _)| *on).max()?;
             let page = page.min(last);
             let on_page = || stands.iter().filter(move |(_, on, _)| *on == page);
-            let above = on_page().rfind(|(.., frame)| i64::from(frame.y.0) <= y);
+            let above = on_page().rfind(|(block, _, frame)| i64::from(frame.y.0) <= y && !may_go(block));
+            let above = above.or_else(|| on_page().rfind(|(.., frame)| i64::from(frame.y.0) <= y));
             let before = || stands.iter().rfind(move |(_, on, _)| *on < page);
-            let (block, _, frame) = above.or_else(|| on_page().next()).or_else(before)?;
+            let (block, on, frame) = above.or_else(|| on_page().next()).or_else(before)?;
             let (left, top) = (i64::from(frame.x.0), i64::from(frame.y.0));
             let across = if rtl_of(*block) {
                 left.saturating_add(i64::from(frame.width.0)).saturating_sub(x).saturating_sub(wide)
             } else {
                 x.saturating_sub(left)
             };
-            Some((*block, held(across), held(y.saturating_sub(top))))
+            Some((*block, held(across), held(y.saturating_sub(top)), *on != page))
         });
         found.unwrap_or_else(|| {
             let far = |name: &str| {
@@ -815,7 +838,7 @@ impl Writer {
             } else {
                 far("x")
             };
-            (first, held(across), far("y"))
+            (first, held(across), far("y"), false)
         })
     }
 
@@ -847,7 +870,10 @@ impl Writer {
             };
             let wide = pixels(attrs.get("width")).map_or(0, |width| i64::from(width.0));
             let place = stood_on(picture, page).filter(|_| at < pictures.len());
-            let (block, across, down) = self.float_from(stands, first, place, picture, wide);
+            let (block, across, down, off) = self.float_from(stands, first, place, picture, wide);
+            if off {
+                self.left_out(OFF_ITS_PAGE);
+            }
             let key = |name: &str| prop_key(&Name::new(name), false);
             let props = props.with(&[
                 (key(image::X), Some(AttrValue::Int(across))),
@@ -1370,6 +1396,7 @@ impl Writer {
         }
         if attrs.get("optional").and_then(Value::as_bool) == Some(true) {
             title.attrs.push((clause::OPTIONAL, AttrValue::Bool(true)));
+            self.optional.insert(id.clone());
         }
         if let Some(taken) = attrs.get("optionalValue").and_then(Value::as_bool) {
             title.attrs.push((clause::ACCEPTED, AttrValue::Bool(taken)));
@@ -2094,6 +2121,7 @@ pub fn import_in(
         report: Report::default(),
         fields: BTreeSet::new(),
         clauses: BTreeSet::new(),
+        optional: BTreeSet::new(),
         names: BTreeSet::new(),
         story: None,
         pdf_pages: BTreeMap::new(),
