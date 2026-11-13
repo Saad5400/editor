@@ -2681,6 +2681,10 @@ def main():
         page.evaluate(only_text, '- a point\n• another')
         pointed = page.evaluate("[window.editor.ask('blocks').slice(-2).map((block) => block.text), window.editor.look().attrs.list]")
         page.evaluate("window.editor.undo()")
+        # Lines that end as another system ends them are a list all the same, and the end after the last starts no item.
+        page.evaluate(only_text, '1. alpha\r\n2. beta\r\n')
+        ended = page.evaluate("[window.editor.ask('blocks').slice(-2).map((block) => block.text), window.editor.look().attrs.list]")
+        page.evaluate("window.editor.undo()")
         page.evaluate(only_text, '5. Payment\n6. Term')
         from_five = page.evaluate("[window.editor.ask('blocks').slice(-2).map((block) => block.text), window.editor.look().attrs.list ?? null]")
         page.evaluate("window.editor.undo()")
@@ -2722,8 +2726,9 @@ def main():
               and two_lines == [['see https://example.com/x', 'and this too'], True, True], (signed, bracketed, as_written, two_lines))
         check('lines pasted as words that each start as an item does are a list, numbered or of points; other lines stay words',
               numbered == [['first', 'second', 'third <b>'], 'decimal'] and pointed == [['a point', 'another'], 'bullet']
+              and ended == [['alpha', 'beta'], 'decimal']
               and one == ['1. only one line', None] and mixed == [['Dear all', '2. is not a list'], None]
-              and from_five == [['5. Payment', '6. Term'], None], (numbered, pointed, one, mixed, from_five))
+              and from_five == [['5. Payment', '6. Term'], None], (numbered, pointed, ended, one, mixed, from_five))
         # A page learns what stands before the caret in its block: a sign typed at the start of a
         # line opens its menu. Keys show the pages larger, smaller, and as they are.
         page.keyboard.press('Enter')

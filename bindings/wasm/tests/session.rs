@@ -3164,6 +3164,20 @@ fn the_old_editor_s_review_cases_hold_for_suggestions_and_comments() {
         (said(note, "from"), said(note, "to-block"), said(note, "to")),
         ("26".to_owned(), ids[2].clone(), "17".to_owned())
     );
+    // Lines that start at a block's end, or end at the start of the next, are found so.
+    let from_end = [("quote", Arg::Str("\nx the fee 1"))];
+    assert_eq!(quote(&mut session, "from the end", &ids[0], &from_end), [Ok(2)]);
+    assert_eq!(quote(&mut session, "to the start", &ids[1], &[("quote", Arg::Str("fee 3\n"))]), [Ok(2)]);
+    let told = ask(&session, comment::COMMENTS, &[]).unwrap();
+    let ends = |text: &str| {
+        let note = told.iter().find(|note| said(note, "text") == text).unwrap();
+        (said(note, "block"), said(note, "from"), said(note, "to-block"), said(note, "to"))
+    };
+    let four = |block: &str, from: &str, to_block: &str, to: &str| {
+        (block.to_owned(), from.to_owned(), to_block.to_owned(), to.to_owned())
+    };
+    assert_eq!(ends("from the end"), four(&ids[0], "13", &ids[1], "11"));
+    assert_eq!(ends("to the start"), four(&ids[1], "26", &ids[2], "0"));
     // Words that are nothing but a field make no note; a quote that was kept cut short says
     // how long its words were, and the note is about as many.
     assert_eq!(quote(&mut session, "bare", &ids[0], &[("quote", Arg::Str("\u{FFFC}"))]), [Ok(0)]);
@@ -3436,10 +3450,18 @@ fn two_documents_that_share_no_history_are_read_against_each_other_by_their_word
         send(session, Request::default().run(marks::TOGGLE_BOLD, &[]));
         pick(session, &ids[4], 0, 0);
         send(session, Request::default().run(heading::SET_HEADING, &[("level", Arg::Int(3))]));
+        send(session, Request::default().run(paragraph::SET_REF, &[("value", Arg::Str("named"))]));
     });
     let now = dressed(9, &lines[..4], &|session, ids| {
         pick(session, &ids[1], 13, 17);
         send(session, Request::default().run(marks::TOGGLE_BOLD, &[]));
+        // What a block is called, and the room it keeps from the one before it, are of where it
+        // stands: no change to the block.
+        pick(session, &ids[2], 0, 0);
+        let called = send(session, Request::default().run(paragraph::SET_REF, &[("value", Arg::Str("named"))]));
+        let spaced =
+            send(session, Request::default().run(paragraph::SET_SPACING, &[("space-before", Arg::Int(640))]));
+        assert!(called.results[0].is_ok() && spaced.results[0].is_ok());
         pick(session, &ids[3], 0, 0);
         let made = send(
             session,
@@ -3472,6 +3494,9 @@ fn two_documents_that_share_no_history_are_read_against_each_other_by_their_word
     assert_eq!(all[gone + 1], "In a cell", "{all:?}");
     let ids: Vec<Vec<(String, String)>> = ask_all(&against, paragraph::BLOCKS, &[]).unwrap();
     let id_of = |at: usize| ids[at].iter().find(|(name, _)| name == "id").unwrap().1.clone();
+    // It comes back without its name: a block of the document shown is called so now.
+    let named = ids.iter().filter(|block| block.contains(&pair("ref", "named")));
+    assert_eq!(named.map(|block| block.contains(&pair("text", "Plain words"))).collect::<Vec<_>>(), [true]);
     // It is a title of its level again, its bold word bold, and it is no part of the table.
     pick(&mut against, &id_of(gone), 6, 6);
     let shown = look(&against);
@@ -3493,6 +3518,27 @@ fn two_documents_that_share_no_history_are_read_against_each_other_by_their_word
     assert_eq!(what("Words with a bold one"), ["restyled"]);
     assert_eq!(what("Plain words"), Vec::<String>::new());
     assert_eq!(what("Gone after it"), ["deleted"]);
+
+    // A block that went after a table's last words comes back after the table, not in its cell.
+    let then = dressed(7, &["Before it", "In a cell", "Gone at the end"], &|_, _| {});
+    let now = dressed(9, &["Before it"], &|session, ids| {
+        pick(session, &ids[0], 0, 0);
+        let size = [("rows", Arg::Int(1)), ("cols", Arg::Int(2))];
+        assert!(send(session, Request::default().run(table::INSERT_TABLE, &size)).results[0].is_ok());
+        let blocks = ask_all(session, paragraph::BLOCKS, &[]).unwrap();
+        let of = |block: &Vec<(String, String)>, key: &str| {
+            block.iter().find(|(name, _)| name == key).map(|(_, value)| value.clone()).unwrap_or_default()
+        };
+        let cell =
+            blocks.iter().find(|block| of(block, "text").is_empty()).map(|block| of(block, "id")).unwrap();
+        pick(session, &cell, 0, 0);
+        send(session, Request::default().typed("In a cell"));
+    });
+    let against = Session::open_against(&plugins(), Arc::new(AllowAll), &now, &then).unwrap();
+    let all = texts(&against);
+    let cell = all.iter().position(|text| text == "In a cell").unwrap();
+    assert_eq!((all[cell + 1].as_str(), all[cell + 2].as_str()), ("", "Gone at the end"), "{all:?}");
+    assert_eq!(ask_all(&against, table::CELLS, &[]).unwrap().len(), 2);
 
     // A field put in the place of another, with the words around it as they were, is told: the
     // one that went and the one that came, though both stand as one sign among the words.

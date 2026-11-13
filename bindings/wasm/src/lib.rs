@@ -518,8 +518,11 @@ fn by_words(
     // What a block is and says of itself, to tell two blocks that read the same apart.
     let settings = |doc: &Document, block: NodeId| {
         doc.node(block).map(|node| {
-            let said: Vec<_> =
-                node.attrs().filter_map(|(key, value, _)| Some((key, value?.clone()))).collect();
+            let said: Vec<_> = node
+                .attrs()
+                .filter(|(key, ..)| registry.schema().tells_apart(*key))
+                .filter_map(|(key, value, _)| Some((key, value?.clone())))
+                .collect();
             (node.kind(), said)
         })
     };
@@ -589,8 +592,9 @@ fn by_words(
                         let was = old.node(old_block);
                         let made = was.as_ref().and_then(|was| tx.insert_node(was.kind(), pos).ok());
                         if let Some((new, was)) = made.zip(was) {
+                            // Not its name: the block shown in its place may be called so.
                             for (attr, value, _) in was.attrs() {
-                                if let Some(value) = value {
+                                if let Some(value) = value.filter(|_| registry.schema().tells_apart(attr)) {
                                     let _ = tx.set_attr(new, attr, Some(value.clone()));
                                 }
                             }

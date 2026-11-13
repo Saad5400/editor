@@ -2682,6 +2682,39 @@ fn a_document_whose_pages_end_loosely_lets_a_line_stand_alone_at_a_page_s_end() 
     for short in differs {
         assert_eq!((starts_on(short, true), starts_on(short, false)), (0, 1), "{short} before it");
     }
+    // Its last line may stand alone at the head of the next page too: where a document that
+    // says nothing carries two lines over, more of the paragraph stays on the first page.
+    let stays = |short: usize, loose: bool| {
+        let mut world = World::new(sheet(260, 400));
+        let mut lines: Vec<&str> = vec!["short"; short];
+        lines.push(LATIN);
+        world.write(&lines);
+        if loose {
+            world.run(document::SET_PAGE, &Args::new().with(document::PAGE_ENDS, word("loose")));
+        }
+        world.settle();
+        world.pages.frame(world.block(short)).unwrap()
+    };
+    let taller = (1..40).filter(|short| {
+        let (tight, loose) = (stays(*short, false), stays(*short, true));
+        tight.0 == loose.0 && loose.1.height > tight.1.height
+    });
+    assert!(taller.count() > 0, "some number of short paragraphs leaves one line over");
+    // Pages laid out loosely are laid out again when the document no longer says so, and the
+    // other way about.
+    let short = (1..40).find(|short| starts_on(*short, false) != starts_on(*short, true)).unwrap();
+    let mut world = World::new(sheet(260, 400));
+    let mut lines: Vec<&str> = vec!["short"; short];
+    lines.push(LATIN);
+    world.write(&lines);
+    world.settle();
+    let mut stands = Vec::new();
+    for ends in [word("loose"), AttrValue::Null, word("loose")] {
+        world.run(document::SET_PAGE, &Args::new().with(document::PAGE_ENDS, ends));
+        world.settle();
+        stands.push(world.pages.frame(world.block(short)).unwrap().0);
+    }
+    assert_eq!(stands, [0, 1, 0]);
     // What it says is kept, taken away again, and nothing else is a way for pages to end.
     let mut world = World::new(sheet(260, 400));
     world.write(&["x"]);
@@ -8217,6 +8250,27 @@ fn a_marker_and_a_space_typed_at_the_start_of_a_paragraph_start_a_list_or_a_titl
     world.caret(2, 0);
     world.run(list::TOGGLE_LIST, &Args::new().with("kind", word(list::DECIMAL)));
     assert_eq!(world.labels(), ["1)", "2)", "1)"], "it counts from where it did, closed as they are");
+    // A letter typed after a list of letters joins it, closed as the list is.
+    let mut joined = World::new(sheet(260, 2000));
+    joined.write(&["", ""]);
+    joined.caret(0, 0);
+    joined.type_text("a)");
+    joined.type_text(" ");
+    joined.type_text("one");
+    joined.caret(1, 0);
+    joined.type_text("a.");
+    joined.type_text(" ");
+    assert_eq!(joined.labels(), ["a)", "b)"]);
+    // Blocks picked together with items closed by a bracket are closed as those are, and a
+    // list made of other numbers keeps how its numbers are closed.
+    world.caret(2, 0);
+    world.run(list::TOGGLE_LIST, &Args::new().with("kind", word(list::DECIMAL)));
+    world.across((0, 0), (2, 3));
+    world.run(list::TOGGLE_LIST, &Args::new().with("kind", word(list::DECIMAL)));
+    assert_eq!(world.labels(), ["1)", "2)", "3)"]);
+    world.run(list::TOGGLE_LIST, &Args::new().with("kind", word(list::ALPHA)));
+    assert_eq!(world.labels(), ["a)", "b)", "c)"]);
+    world.run(list::TOGGLE_LIST, &Args::new().with("kind", word(list::DECIMAL)));
     world.caret(0, 0);
     world.run(list::TOGGLE_LIST, &Args::new().with("kind", word(list::DECIMAL)));
     world.run(list::TOGGLE_LIST, &Args::new().with("kind", word(list::DECIMAL)));

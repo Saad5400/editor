@@ -822,6 +822,11 @@ impl Plugin for Paragraph {
         r.stays_at_split(&Name::new(PAGE_BREAK));
         r.attr(AttrSpec { name: Name::new(REF), value: ValueType::Str, on: on() })?;
         r.stays_at_split(&Name::new(REF));
+        // Two versions read in by themselves name their blocks and space them by what stands
+        // around each: neither says the block itself was changed.
+        for name in [REF, SPACE_BEFORE, SPACE_AFTER] {
+            r.no_difference(&Name::new(name));
+        }
         r.command(&Name::new(SET_REF), |tx, args| {
             let value = match args.get("value") {
                 None | Some(AttrValue::Null) => None,

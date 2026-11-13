@@ -83,6 +83,7 @@ struct Build {
     root: Option<(Name, Name)>,
     followers: Vec<(Name, Name, Name)>,
     unsplit: Vec<Name>,
+    untold: Vec<Name>,
     /// Each with the plugin that brought it and the command it is tried before.
     firsts: Vec<(Name, Name, Arc<CommandFn>)>,
     commands: BTreeMap<Name, (Name, Arc<CommandFn>)>,
@@ -168,6 +169,13 @@ impl Registrar<'_> {
     /// An attribute that belongs to the first half only when a block is split in two.
     pub fn stays_at_split(&mut self, attr: &Name) {
         self.build.unsplit.push(attr.clone());
+    }
+
+    /// An attribute that is no difference between two blocks that read the same, when two
+    /// documents with no shared history are read against each other: the name a block is
+    /// called by, the room a block keeps from the one before it.
+    pub fn no_difference(&mut self, attr: &Name) {
+        self.build.untold.push(attr.clone());
     }
 
     /// A first chance at another plugin's command, by its name: `run` is tried before the command and
@@ -610,6 +618,7 @@ impl Build {
             schema.root = Some(kind);
         }
         schema.unsplit = self.unsplit.iter().map(crate::name::attr_key).collect();
+        schema.untold = self.untold.iter().map(crate::name::attr_key).collect();
         for (owner, name, next) in &self.followers {
             for name in [name, next] {
                 if !self.nodes.contains_key(&kind_id(name)) {

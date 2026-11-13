@@ -159,6 +159,7 @@ pub struct Schema {
     pub(crate) ranges: BTreeMap<RangeKind, (Name, Name)>,
     pub(crate) followers: BTreeMap<KindId, KindId>,
     pub(crate) unsplit: BTreeSet<AttrKey>,
+    pub(crate) untold: BTreeSet<AttrKey>,
 }
 
 fn same_shape(shape: Shape, body: &Body) -> bool {
@@ -187,6 +188,12 @@ impl Schema {
     /// before the block, the number a list starts again from.
     pub fn stays_at_split(&self, key: AttrKey) -> bool {
         self.unsplit.contains(&key)
+    }
+
+    /// Whether an attribute tells two blocks that read the same apart: see
+    /// [`crate::Registrar::no_difference`].
+    pub fn tells_apart(&self, key: AttrKey) -> bool {
+        !self.untold.contains(&key)
     }
 
     /// Whether a node of `kind` may carry this value of an attribute. One nobody registered may be

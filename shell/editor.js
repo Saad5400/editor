@@ -3278,7 +3278,7 @@ export class EditorView {
         const line = !core.includes('\n');
         // Several lines with spaces before them, or more than a line's end after them, go in as
         // they were written: what is made of words keeps none of that.
-        const kept = line || (lead === '' && (trail === '' || trail === '\n'));
+        const kept = line || (lead === '' && /^(\r?\n)?$/.test(trail));
         const made = plain || !kept ? null : listed(core);
         const done = made && this.together(() => {
             if (line && lead) {
@@ -3287,7 +3287,8 @@ export class EditorView {
             // Where nothing of it could go in after all, the words go in as they came — once.
             if (!this.bring(made)) {
                 this.insert(line ? core + trail : words);
-            } else if (trail) {
+            } else if (trail && (line || !/^<[ou]l>/.test(made))) {
+                // A list ends with its last item: the line's end after it starts no item more.
                 this.insert(trail);
             }
             return true;

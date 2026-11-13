@@ -624,6 +624,13 @@ fn items_of_lists_are_word_s_own_lists_that_count_on_and_start_again() {
     assert!(numbering.contains(second), "{numbering}");
     assert!(parts["[Content_Types].xml"].contains(r#"PartName="/word/numbering.xml""#));
     assert!(parts["word/_rels/document.xml.rels"].contains(r#"Target="numbering.xml""#));
+    // Numbers closed by a bracket are written as they read: no list of Word's, the label in the text.
+    let closed = Listed { counted: numbers, depth: 0, number: 1, bracket: true };
+    let closed = Piece::text(Passage { label: Some(Arc::from("1)")), list: Some(closed), ..plain("closed") });
+    let bracket_parts = self::parts(&self::prose(vec![closed]));
+    let written = &bracket_parts["word/document.xml"];
+    assert!(!written.contains("<w:numPr>") && written.contains(">1)</w:t>"), "{written}");
+    assert!(!bracket_parts.contains_key("word/numbering.xml"));
     // A file without lists has no such part.
     let plain_parts = self::parts(&self::prose(vec![Piece::text(plain("no lists"))]));
     assert!(!plain_parts.contains_key("word/numbering.xml"));

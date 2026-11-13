@@ -391,17 +391,13 @@ fn sized(
         if let Some((from, by, as_large)) = own_size(list, &own) {
             resized(list, from, by);
             (*size, *moved) = (as_large, Some((from, by)));
-            for item in &mut list.items {
-                if let Item::Image { src, rect } = item
-                    && wanted.backdrop.as_deref() == Some(&**src)
-                {
-                    *rect = ed_api::display::Rect {
-                        x: Au::ZERO,
-                        y: Au::ZERO,
-                        width: as_large.0,
-                        height: as_large.1,
-                    };
-                }
+            // The picture behind the page is the first thing drawn on it: the same picture
+            // set among the words stays where it stands.
+            if let Some(Item::Image { src, rect }) = list.items.first_mut()
+                && wanted.backdrop.as_deref() == Some(&**src)
+            {
+                *rect =
+                    ed_api::display::Rect { x: Au::ZERO, y: Au::ZERO, width: as_large.0, height: as_large.1 };
             }
         }
     }
@@ -624,4 +620,64 @@ pub fn notifier_sealed(
             let _ = news.send((doc.to_owned(), seq));
         }
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ed_api::display::{List, Rect};
+
+    /// A page of its own size takes the picture behind it, the places that lead somewhere and
+    /// its titles with it; the same picture set among the words stays a picture among them.
+    #[test]
+    fn what_stands_on_a_page_of_its_own_size_goes_with_it() {
+        let json = r#"{"type":"doc","attrs":{"pdfSheets":[{"width":595,"height":842},{"width":842,"height":595}]},
+            "content":[{"type":"pdfPage","attrs":{"number":1}},{"type":"pdfPage","attrs":{"number":2}}]}"#;
+        let (doc, _) = ed_clm_import::import(json).unwrap();
+        let points = |points: i32| Au(points * 64);
+        let sheet = (points(595), points(842));
+        let rect = |x: i32, y: i32, width: i32, height: i32| Rect {
+            x: points(x),
+            y: points(y),
+            width: points(width),
+            height: points(height),
+        };
+        let image = |src: &str, rect: Rect| Item::Image { src: Arc::from(src), rect };
+        let whole = rect(0, 0, 595, 842);
+        // The second page lay on its side: its picture is fitted across the sheet, half as large.
+        let fitted = rect(0, 200, 421, 298);
+        let page = |number: usize, at: Rect, more: Vec<Item>| {
+            let mut items =
+                vec![image("/paper.png", whole), image(&format!("{}{number}", ed_clm_import::PDF_PAGE), at)];
+            items.extend(more);
+            List { items, texts: Vec::new() }
+        };
+        let mut lists =
+            vec![page(1, whole, Vec::new()), page(2, fitted, vec![image("/paper.png", rect(100, 250, 50, 20))])];
+        let wanted =
+            ed_bind_server::Wanted { backdrop: Some("/paper.png".to_owned()), ..ed_bind_server::Wanted::default() };
+        let found = ed_api::Landmarks {
+            links: vec![(1, rect(100, 250, 50, 20), Arc::from("https://example.com"))],
+            titles: vec![(1, "A title".to_owned(), 1, points(300))],
+        };
+        let (sizes, marks) = sized(&mut lists, &doc, &wanted, sheet, found, 0);
+        assert_eq!(sizes, [sheet, (points(842), points(595))]);
+        let rects: Vec<Rect> = lists[1]
+            .items
+            .iter()
+            .filter_map(|item| if let Item::Image { rect, .. } = item { Some(*rect) } else { None })
+            .collect();
+        let near = |one: Rect, other: Rect| {
+            let close = |one: Au, other: Au| (one.0 - other.0).abs() <= 64;
+            close(one.x, other.x)
+                && close(one.y, other.y)
+                && close(one.width, other.width)
+                && close(one.height, other.height)
+        };
+        assert!(near(rects[0], rect(0, 0, 842, 595)), "the picture behind is as large as the page: {rects:?}");
+        assert!(near(rects[1], rect(0, 0, 842, 596)), "the page's picture fills it: {rects:?}");
+        assert!(near(rects[2], rect(200, 100, 100, 40)), "the same picture among the words: {rects:?}");
+        assert!(near(marks.links[0].rect, rect(200, 100, 100, 40)), "{:?}", marks.links[0].rect);
+        assert!((marks.titles[0].y.0 - points(200).0).abs() <= 64, "{:?}", marks.titles[0].y);
+    }
 }

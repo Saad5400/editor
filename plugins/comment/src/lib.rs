@@ -384,15 +384,24 @@ fn quoted(tx: &Tx<'_>, args: &Args, name: &str) -> Result<Option<(NodeId, u64, N
         let end = after.last().filter(|_| after.len().saturating_add(1) == lines.len())?;
         // Where the first line starts in its block, and where the last ends in its own.
         let (words, stood) = plain(&text);
-        let from =
-            words.len().checked_sub(first_plain.len()).filter(|_| words.ends_with(first_plain.as_str()))?;
-        let from = units(text.get(..*stood.get(from)?)?);
+        // A first line of no words starts at its block's end, and a last one of none ends at
+        // the start of its own.
+        let from = if first_plain.is_empty() {
+            units(&text)
+        } else {
+            let from = words.len().checked_sub(first_plain.len())?;
+            units(text.get(..*stood.get(from).filter(|_| words.ends_with(first_plain.as_str()))?)?)
+        };
         let ending = words_of(end);
         let (words, stood) = plain(&ending);
-        let to = last_plain.len().checked_sub(1).filter(|_| words.starts_with(last_plain.as_str()))?;
-        let to = *stood.get(to)?;
-        let to = to.saturating_add(ending.get(to..)?.chars().next()?.len_utf8());
-        let to = units(ending.get(..to)?);
+        let to = match last_plain.len().checked_sub(1) {
+            None => 0,
+            Some(to) => {
+                let to = *stood.get(to).filter(|_| words.starts_with(last_plain.as_str()))?;
+                let to = to.saturating_add(ending.get(to..)?.chars().next()?.len_utf8());
+                units(ending.get(..to)?)
+            }
+        };
         between.then(|| (start.id(), from, end.id(), to))
     };
     let named = blocks.iter().position(|found| found.id() == block);

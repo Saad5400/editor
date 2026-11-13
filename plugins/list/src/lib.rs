@@ -307,16 +307,17 @@ fn toggle(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     // Numbers are closed as those of the list they join are — by a bracket, or by a point —
     // and a list of dots, of boxes or of numbers in levels has no bracket.
     let numbered = !matches!(asked, BULLET | CHECK | LEGAL);
-    let bracket = numbered
-        && before(tx.doc(), first.id())
-            .filter(|left| kind(left) == Some(asked))
-            .is_some_and(|left| left.attr(key(BRACKET)) == Some(&AttrValue::Bool(true)));
+    // Where no list before them says, the first of the blocks that is an item already does.
+    let leads = before(tx.doc(), first.id())
+        .filter(|left| kind(left) == Some(asked))
+        .or_else(|| blocks.iter().find(|node| kind(node).is_some()).cloned());
+    let bracket = numbered && leads.is_some_and(|left| left.attr(key(BRACKET)) == Some(&AttrValue::Bool(true)));
     for node in &blocks {
         tx.set_attr(node.id(), key(LIST), Some(AttrValue::Str(Arc::from(asked))))?;
         let has = node.attr(key(BRACKET)) == Some(&AttrValue::Bool(true));
         if bracket && !has {
             tx.set_attr(node.id(), key(BRACKET), Some(AttrValue::Bool(true)))?;
-        } else if !numbered && has {
+        } else if !bracket && has {
             tx.set_attr(node.id(), key(BRACKET), None)?;
         }
         // A tick is of things to tick only.
