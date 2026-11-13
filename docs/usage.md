@@ -138,6 +138,10 @@ const bar = toolbar(view, document.getElementById('bar'), {
 });
 ```
 
+On a screen narrower than 640 pixels the bar is one row that is drawn through sideways, with
+its boxes whole in the window; `rows: 'wrap'` keeps it in rows there, `rows: 'one'` makes it one
+row everywhere.
+
 - **Ready items**: `undo`, `redo`, `block` (paragraph or a title), `font`, `size`, `bold`, `italic`,
   `underline`, `strike`, `code`, `superscript`, `subscript`, `color`, `highlight`, `link`,
   `align-start`, `align-center`, `align-end`, `align-justify`, `rtl`, `ltr`, `bullets`, `numbers`,
@@ -379,7 +383,9 @@ copied carries. The server gives the same of a stored document:
 - **A clause's wording from the library**: `view.putClauseWording(html, { id, title, variant })`
   puts another wording in the clause's place with its looks, lists, tables and fields (HTML as this
   editor copies it, or any other); `view.run('set-clause-wording', { id, text })` does so with
-  plain lines.
+  plain lines. `view.clauseHtml(id)` reads the clause's body as it stands, with its looks — what
+  you keep of a wording the user changed before you put another in its place. The wordings the
+  old editor kept come over in the clause's `data` with an `html` each, ready for it.
 - **Comments**: `view.run('add-comment', { text, who })` about what is picked — or, with no
   caret, about words of a block you name: `{ ref, quote, before, after, near, text, who }` finds
   the words in that block (the stand the words around fit, or the nearest) — or, where they
@@ -495,7 +501,11 @@ content as named values ([`commands.md`](commands.md) says how), or `view.bring(
 To add content somewhere else than at the caret — a title, a list, a table an assistant wrote —
 say the block it comes after: `view.bring(html, { after: 'opening', ref: 'terms' })` (a block's
 name or its id; `true` is the document's last block; `ref` names the first block brought). The
-caret stays where it was, and one step takes it all back.
+caret stays where it was, and one step takes it all back. To change a block that is there —
+an assistant's rewriting of a paragraph — read it first and put the new one in its place:
+`const before = view.htmlOf('terms')`, `view.replaceWith(html, 'terms')`, and to take the change
+back later, whoever made it, `view.replaceWith(before, 'terms')`. Both take a second name to
+go on `through` a later block.
 A picture in pasted HTML is put in by its address; where you gave an `upload`, a picture that
 came from somewhere else — written into the HTML, or at another site's address — is then fetched
 and handed to it, and the document names it by where you keep it (`mount(host, { keeps: (src) =>
