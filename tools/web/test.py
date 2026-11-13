@@ -905,6 +905,49 @@ def find_checks(browser, url):
     page.close()
 
 
+def said_checks(browser, url):
+    """What the caret comes to is said to a reader of screens, which reads no drawn page."""
+    faults = []
+    view = "document.querySelector('ed-editor').view"
+    page = browser.new_page(viewport={'width': 1100, 'height': 700})
+    page.on('console', lambda m: faults.append(m.text) if m.type == 'error' else None)
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'element.html'))
+    page.wait_for_function("window.heard.includes('ready')")
+    said = f"{view}.said.textContent"
+    page.evaluate(f"{view}.focus()")
+    page.keyboard.type('First line here')
+    page.keyboard.press('Enter')
+    page.keyboard.press('Enter')
+    page.keyboard.type('word ' * 60)
+    page.keyboard.type('end')
+    live = page.evaluate(f"[{view}.said.getAttribute('aria-live'), {view}.said.getBoundingClientRect().width <= 1, {said}]")
+    # A letter passed over is said, then a word, then what is picked.
+    page.keyboard.press('ArrowLeft')
+    letter = page.evaluate(said)
+    page.keyboard.press('Control+ArrowLeft')
+    word = page.evaluate(said)
+    page.keyboard.press('Shift+Control+ArrowLeft')
+    picked = page.evaluate(said)
+    # The line gone up to is said whole and no more: the block is many lines long.
+    page.keyboard.press('ArrowUp')
+    line = page.evaluate(said)
+    whole = page.evaluate(f"{view}.ask('blocks').at(-1).text")
+    # A block with nothing in it is said to be so, and the block gone into by an arrow is read.
+    page.keyboard.press('Control+Home')
+    page.keyboard.press('ArrowDown')
+    blank = page.evaluate(said)
+    page.keyboard.press('ArrowLeft')
+    block = page.evaluate(said)
+    page.evaluate(f"{view}.say('Clause added')")
+    told = page.evaluate(said)
+    check('a reader of screens is told the letter, the word, the picked text, the line and the block the caret comes to',
+          live == ['assertive', True, ''] and letter == 'd' and word == 'en' and picked == 'word ' and 0 < len(line) < len(whole) and line in whole and line.startswith('word')
+          and blank == 'فارغ' and block == 'First line here' and told == 'Clause added', (live, letter, word, picked, line[:30], len(line), blank, block, told))
+    check('telling a reader of screens raises no fault', not faults, faults)
+    page.close()
+
+
 def picture_checks(browser, url):
     """The bar at a picture that was pressed on: floating, keeping, describing, cutting, taking out."""
     faults = []
@@ -3015,6 +3058,7 @@ def main():
             menu_checks(browser, url)
             put_checks(browser, url)
             find_checks(browser, url)
+            said_checks(browser, url)
             picture_checks(browser, url)
             ruler_checks(browser, url)
             spell_checks(browser, url)
@@ -3235,6 +3279,7 @@ def main():
         menu_checks(browser, url)
         put_checks(browser, url)
         find_checks(browser, url)
+        said_checks(browser, url)
         picture_checks(browser, url)
         ruler_checks(browser, url)
         spell_checks(browser, url)

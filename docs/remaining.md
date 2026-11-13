@@ -88,8 +88,10 @@ the window, the page keys by a window's height, F3). Left, all of them polish:
 - The picture cut to size is shown in the middle of the window, not where the picture is.
   (A place found is shown below the find bar, not under it. The wheel keeps the place under the
   pointer where it is while the pages grow; the bar's `zoom` shows and sets their size.)
-- For those who do not see the pages: what is on them is not told to a reader of screens
-  beyond the field that takes the keys saying what it is (Escape, then Tab, leaves the pages).
+- For those who do not see the pages: what is typed or taken out is not said, nor a block's
+  kind (a title, an item, a cell), and it was not tried with a reader of screens itself. (The
+  letter, the word, the line and the block the caret comes to and what is picked are said in a
+  live region; an application says what it did with `view.say`; Escape, then Tab, leaves the pages.)
 
 ## Contracts
 
@@ -210,7 +212,7 @@ a reader who had not written it. What it found and the groups above did not say,
   reading layout, a tap and typing in WebKit set up as an iPhone).
 - Composing with a real Japanese, Chinese or telephone keyboard.
 - The contracts of production (244 local ones come over whole).
-- Safari itself on a telephone (`cargo xtask webkit-test` runs 244 of the browser's checks in
+- Safari itself on a telephone (`cargo xtask webkit-test` runs 247 of the browser's checks in
   WebKit, the engine Safari is built on, and `cargo xtask firefox-test` 244 in Firefox; composing
   and fingers that hold and draw are driven only in Chromium).
 - The Word file opened in Word itself (LibreOffice opens and prints it).

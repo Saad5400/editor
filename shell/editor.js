@@ -7,6 +7,8 @@ import { read as readWord } from './docx.js';
 import { MOTION, PICK, Request, answers, ends, list, look, others, outlines, overlay, reply } from './wire.js';
 
 const AU = 64;
+// The keys that move the caret: what they come to is said to a reader of screens.
+const WALKS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'];
 const GAP = 16;
 /** How near its corner, in pixels, a field's box is taken hold of to change its size. */
 const GRIP = 8;
@@ -30,8 +32,8 @@ const LOOKS = ['bold', 'italic', 'underline', 'strike', 'code', 'raise', 'font',
 
 /** The words the view shows itself; `words` in the options replace any. */
 export const WORDS = {
-    ar: { copy: 'نسخ', cut: 'قص', paste: 'لصق', all: 'تحديد الكل', link: 'عنوان الرابط', ok: 'موافق', remove: 'إزالة', cancel: 'إلغاء', alt: 'وصف ما تعرضه الصورة بالكلمات', grip: 'اسحب لنقل الفقرة', gripMenu: 'اسحب لنقل الفقرة، أو اضغط لعرض ما يمكن فعله بها', plus: 'إدراج عنصر هنا', change: 'تغيير الرابط', text: 'نص المستند. للخروج من المحرر اضغط Escape ثم Tab' },
-    en: { copy: 'Copy', cut: 'Cut', paste: 'Paste', all: 'Select all', link: 'Link address', ok: 'OK', remove: 'Remove', cancel: 'Cancel', alt: 'What the picture shows, in words', grip: 'Drag to move the block', gripMenu: 'Drag to move the block, or press for what can be done with it', plus: 'Put something in here', change: 'Change the link', text: 'Document text. To leave the editor press Escape, then Tab' },
+    ar: { copy: 'نسخ', cut: 'قص', paste: 'لصق', all: 'تحديد الكل', link: 'عنوان الرابط', ok: 'موافق', remove: 'إزالة', cancel: 'إلغاء', alt: 'وصف ما تعرضه الصورة بالكلمات', grip: 'اسحب لنقل الفقرة', gripMenu: 'اسحب لنقل الفقرة، أو اضغط لعرض ما يمكن فعله بها', plus: 'إدراج عنصر هنا', change: 'تغيير الرابط', text: 'نص المستند. للخروج من المحرر اضغط Escape ثم Tab', blank: 'فارغ' },
+    en: { copy: 'Copy', cut: 'Cut', paste: 'Paste', all: 'Select all', link: 'Link address', ok: 'OK', remove: 'Remove', cancel: 'Cancel', alt: 'What the picture shows, in words', grip: 'Drag to move the block', gripMenu: 'Drag to move the block, or press for what can be done with it', plus: 'Put something in here', change: 'Change the link', text: 'Document text. To leave the editor press Escape, then Tab', blank: 'blank' },
 };
 
 const A4 = { width: 595, height: 842, top: 72, bottom: 72, start: 72, end: 72, rtl: false };
@@ -79,6 +81,7 @@ const STYLE = `
   border-radius: 0 50% 50% 50%; background: #1c7ed6; }
 .ed-handle.ed-left { margin-left: -38px; }
 .ed-handle.ed-left::before { left: 16px; border-radius: 50% 0 50% 50%; }
+.ed-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .ed-input { position: absolute; width: 1px; height: 1em; padding: 0; border: 0; outline: none; opacity: 0;
   resize: none; overflow: hidden; white-space: pre; pointer-events: none; }
 `;
@@ -221,6 +224,12 @@ export class EditorView {
         this.input.setAttribute('aria-multiline', 'true');
         this.input.setAttribute('aria-label', this.words.text);
         this.pages.append(this.input);
+        // What the caret came to is said here to a reader of screens, which reads no drawn page.
+        this.said = host.ownerDocument.createElement('div');
+        this.said.className = 'ed-said';
+        this.said.setAttribute('aria-live', 'assertive');
+        this.said.setAttribute('aria-atomic', 'true');
+        this.pages.append(this.said);
         host.append(this.pages);
 
         host.addEventListener('scroll', () => this.draw());
@@ -2304,13 +2313,86 @@ export class EditorView {
         const request = this.key(event);
         if (request) {
             event.preventDefault();
+            const from = WALKS.includes(event.key) ? this.where() : null;
             // A window's height is scrolled by the key itself; the caret is not run after.
             this.send(request, !['PageUp', 'PageDown'].includes(event.key));
+            if (from) {
+                this.tell(from, event);
+            }
             // At the document's start the first page is seen from its top edge.
             if (event.key === 'Home' && (MAC ? event.metaKey : event.ctrlKey)) {
                 this.host.scrollTop = 0;
             }
         }
+    }
+
+    /**
+     * Say to a reader of screens what a key that moves the caret came to: what is picked, the
+     * block gone into, the line gone to, or the letters passed over.
+     */
+    tell(from, event) {
+        const to = this.where();
+        if (!to) {
+            return;
+        }
+        if (event.shiftKey) {
+            this.say(this.picked() ? this.engine.picked_text() : '');
+            return;
+        }
+        const [block] = this.ask('blocks', { ref: to.id }) ?? [];
+        const letters = [...(block?.text ?? '')];
+        if (to.id !== from.id && !['ArrowUp', 'ArrowDown'].includes(event.key)) {
+            this.say(letters.join(''));
+        } else if (to.id !== from.id || ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'].includes(event.key)) {
+            this.say(this.lineOf(to, letters));
+        } else {
+            this.say(letters.slice(Math.min(from.offset, to.offset), Math.max(from.offset, to.offset)).join(''));
+        }
+    }
+
+    /** The words of the line a place of a block stands in. */
+    lineOf(at, letters) {
+        const stands = (offset) => {
+            const [found] = this.ask('blocks', { ref: at.id, offset }) ?? [];
+            return found ? [found.page, found.y] : null;
+        };
+        const here = stands(at.offset);
+        if (!here) {
+            return letters.join('');
+        }
+        const before = (a) => a[0] < here[0] || (a[0] === here[0] && a[1] < here[1]);
+        const after = (a) => a[0] > here[0] || (a[0] === here[0] && a[1] > here[1]);
+        // The first place that is not on an earlier line, and the last that is not on a later one.
+        let [low, high] = [0, at.offset];
+        while (low < high) {
+            const mid = (low + high) >> 1;
+            const where = stands(mid);
+            if (where && before(where)) {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        const start = low;
+        [low, high] = [at.offset, letters.length];
+        while (low < high) {
+            const mid = (low + high + 1) >> 1;
+            const where = stands(mid);
+            if (!where || after(where)) {
+                high = mid - 1;
+            } else {
+                low = mid;
+            }
+        }
+        return letters.slice(start, low).join('');
+    }
+
+    /**
+     * Say words to a reader of screens: an application tells what it did to the document with it
+     * (`view.say('Clause added')`). Nothing to say is said as an empty line.
+     */
+    say(words) {
+        this.said.textContent = String(words).trim() === '' ? this.words.blank : String(words);
     }
 
     /**

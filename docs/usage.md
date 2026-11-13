@@ -420,6 +420,9 @@ notes, findings and search rows kept against it find it again.
   into it. `view.onMark = (group, stretch) => …` is told a press on text you laid a colour over
   with `view.mark`: the stretch comes back as you gave it, with whatever else you put in it (a
   note's id, say). `view.text({ between: ' ' })` gives the words with your own separator.
+- For those who do not see the pages, the editor says what the caret comes to — a letter, a
+  word, a line, a block, what is picked — in a live region a reader of screens reads.
+  `view.say('Clause added')` says there what your application did to the document.
 - `view.asIfAnswered(true)` gives the document as it would read with every open suggestion
   taken (`false`: with every one left), as bytes for `mount(host, { snapshot, seat: 'reader' })`:
   a look at the outcome before anything is answered. The document itself is not changed.
