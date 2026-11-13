@@ -439,6 +439,23 @@ fn a_clause_shown_without_its_title_comes_over_so() {
 }
 
 #[test]
+fn two_documents_read_in_share_no_block_and_one_read_twice_is_the_same() {
+    let json = |words: &str| {
+        format!(
+            r#"{{"type":"doc","content":[{{"type":"paragraph","content":[{{"type":"text","text":"{words}"}}]}}]}}"#
+        )
+    };
+    let (one, _) = made(&json("the first version"));
+    let (other, _) = made(&json("the second version"));
+    // Two versions the old editor stored are two documents: no block of the one is the other's,
+    // so that they are never taken for two states of one document.
+    assert!(text_blocks(&one).iter().all(|block| other.node(*block).is_none()));
+    // The same old document read again is made of the same ids, to the byte.
+    let (again, _) = made(&json("the first version"));
+    assert_eq!(one.snapshot(), again.snapshot());
+}
+
+#[test]
 fn the_fields_of_the_cover_are_handed_to_the_application() {
     let json = r#"{"type":"doc","attrs":{"blockVariables":[
         {"id":"on-cover","name":"Party","type":"text","surface":"cover","x":40,"y":60,"width":200,"height":24},

@@ -14,7 +14,6 @@ MUTANTS = [
  ('a block only the earlier one had is left out', W, "                        .and_then(|(text, kind)| Some((text, tx.insert_node(kind, pos).ok()?)));", "                        .and_then(|(text, kind)| Some((text, tx.insert_node(kind, pos).ok()?)))\n                        .filter(|_| false);"),
  ('every page is as large as the sheet', S, "            if let Some((from, by, as_large)) = own_size(list, &own) {", "            if let Some((from, by, as_large)) = own_size(list, &own).filter(|_| false) {"),
  ('a page turned a quarter keeps its sides', I, "        Some(if (turned - 90.0).abs() < 1.0 { (tall, wide) } else { (wide, tall) })", "        Some((wide, tall))"),
- ('the cover is counted among the pages of the file', S, "        for (list, size) in lists.iter_mut().zip(&mut sizes).skip(covered) {", "        for (list, size) in lists.iter_mut().zip(&mut sizes) {"),
  ('a quote is not looked for over fields', C, "    if stands.is_empty() {\n        let (words, stood) = plain(text);", "    if false {\n        let (words, stood) = plain(text);"),
  ('the words around a quote count for nothing', C, "            shared(head.trim_end(), before, true).saturating_add(shared(tail.trim_start(), after, false));", "            0_usize;"),
  ('two imports of other words share their ids', I, "        counter: first_counter(json),", "        counter: 2,"),

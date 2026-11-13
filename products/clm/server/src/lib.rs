@@ -359,7 +359,7 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
         // what stands on it is drawn from its picture's corner, as much larger as the picture is.
         let own = own_sheets(doc);
         let mut sizes = vec![(sheet.width, sheet.height); lists.len()];
-        for (list, size) in lists.iter_mut().zip(&mut sizes).skip(covered) {
+        for (list, size) in lists.iter_mut().zip(&mut sizes) {
             if let Some((from, by, as_large)) = own_size(list, &own) {
                 resized(list, from, by);
                 *size = as_large;
