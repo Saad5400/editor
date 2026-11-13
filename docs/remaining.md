@@ -29,8 +29,9 @@ version shown on the pages, the Word file, handles for a finger — are built (A
   words (`alt`) are kept in the Word file and not yet in the PDF, which has no tags.
 - Titles: numbers in other shapes than `1.1.` (titles that say so are numbered by their levels;
   `ask('titles')` tells the outline for a panel beside the pages).
-- Fonts: a file that holds many weights is read at the one it starts from (the server says so;
-  the application gives a file for each weight: `docs/hosting.md`).
+- Fonts: of a file that holds many weights, other axes than the weight (a width, a slant);
+  more than a plain and a bold weight of one family (the two are said: `weights.txt`, and
+  `weight` and `boldWeight` at mount).
 - Text: lengthened joins (kashida) in justified Arabic, hyphenation (tabs go to the stops a block
   says: ADR 0050).
 - Versions: rows and columns of a table that were taken out put back struck (a version is read
@@ -209,7 +210,7 @@ a reader who had not written it. What it found and the groups above did not say,
   reading layout, a tap and typing in WebKit set up as an iPhone).
 - Composing with a real Japanese, Chinese or telephone keyboard.
 - The contracts of production (244 local ones come over whole).
-- Safari itself on a telephone (`cargo xtask webkit-test` runs 243 of the browser's checks in
-  WebKit, the engine Safari is built on, and `cargo xtask firefox-test` 243 in Firefox; composing
+- Safari itself on a telephone (`cargo xtask webkit-test` runs 244 of the browser's checks in
+  WebKit, the engine Safari is built on, and `cargo xtask firefox-test` 244 in Firefox; composing
   and fingers that hold and draw are driven only in Chromium).
 - The Word file opened in Word itself (LibreOffice opens and prints it).

@@ -611,9 +611,98 @@ fn a_family_stands_in_for_another_and_names_are_one_whatever_their_spaces() {
     assert!(ed_clm_server::of_many_weights(&many));
     let one = std::fs::read(fonts().join("Amiri-Regular.ttf")).unwrap();
     assert!(!ed_clm_server::of_many_weights(&one) && !ed_clm_server::of_many_weights(b"short"));
-    std::fs::remove_file(dir.join(ed_clm_server::STAND_INS)).unwrap();
-    std::fs::write(dir.join("wide.ttf"), &many).unwrap();
-    std::fs::write(dir.join("notes.txt"), &many).unwrap();
-    assert_eq!(ed_clm_server::of_many_weights_in(&dir), ["wide.ttf"]);
+
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_font_file_of_many_weights_is_read_at_the_weights_said_for_its_family() {
+    let dir = fresh("weights");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(fonts().join("ReadexPro-Variable.ttf"), dir.join("readexpro.ttf")).unwrap();
+    let bytes = std::fs::read(dir.join("readexpro.ttf")).unwrap();
+    assert_eq!(ed_text::Font::weights(&bytes), Some((160, 400, 700)));
+    assert_eq!(ed_text::Font::weights(&std::fs::read(fonts().join("Amiri-Regular.ttf")).unwrap()), None);
+    // At the weight it starts from it is the file as it is; at another, another font; held to what the file has.
+    let at = |weight| ed_text::Font::at_weight(bytes.clone(), weight).unwrap();
+    assert_eq!((at(None).weight(), at(Some(400)).weight(), at(Some(300)).weight()), (None, None, Some(300)));
+    assert_eq!(at(Some(400)).digest(), at(None).digest());
+    assert_ne!(at(Some(300)).digest(), at(None).digest());
+    assert_eq!((at(Some(900)).weight(), at(Some(1)).weight()), (Some(700), Some(160)));
+    let registry = Registry::build(&plugins()).unwrap();
+    let words = "Whereas the Client wishes to subscribe to the platform and use its services for its internal purposes only";
+    let json = |bold: bool| {
+        let marks = if bold { r#",{"type":"bold"}"# } else { "" };
+        format!(
+            r#"{{"type":"doc","content":[{{"type":"paragraph","content":[{{"type":"text","text":"{words}","marks":[{{"type":"textStyle","attrs":{{"fontFamily":"Readex Pro","fontSize":"12px"}}}}{marks}]}}]}}]}}"#
+        )
+    };
+    // How many lines the words take on the page, by where the letters of the file stand.
+    let lines = |bold: bool| {
+        let (doc, _) = ed_clm_import::import(&json(bold)).unwrap();
+        let file = printer(&dir).unwrap()(&doc, &registry, &ed_bind_server::Wanted::default()).unwrap();
+        assert!(file.starts_with(b"%PDF-"));
+        let mut pages = ed_api::layout::Paginator::new(
+            Arc::clone(registry.layouts()),
+            ed_api::layout::Policy::default(),
+            a4_for_test(),
+        );
+        let mut held = ed_api::inline::Fonts::new();
+        let said = std::fs::read_to_string(dir.join(ed_clm_server::WEIGHTS)).unwrap_or_default();
+        let mut weights = said.split_whitespace().filter_map(|word| word.parse::<u16>().ok());
+        let (plain, heavy) = (weights.next(), weights.next().unwrap_or(700));
+        held.add("readexpro", false, false, at(plain));
+        held.add("readexpro", true, false, at(Some(heavy)));
+        held.fall_back_to("readexpro");
+        pages.set_resources(ed_api::layout::Resources::new().with(Arc::new(held)));
+        pages.update(&doc);
+        assert!(pages.run(usize::MAX));
+        let list = pages.show(0).unwrap();
+        let mut tops: Vec<i32> = list
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                ed_api::display::Item::Glyphs { y, .. } => Some(y.0),
+                _ => None,
+            })
+            .collect();
+        tops.sort_unstable();
+        tops.dedup();
+        (tops.len(), file.len())
+    };
+    // Lighter letters are narrower: at 300 the words take a line less than at 700.
+    let usual = lines(false);
+    let heavy_usual = lines(true);
+    std::fs::write(dir.join(ed_clm_server::WEIGHTS), "# plain, then bold\nReadex Pro = 160 300\n").unwrap();
+    let light = lines(false);
+    let heavy_light = lines(true);
+    assert!(usual.0 >= 1 && heavy_usual.0 >= usual.0, "{usual:?} {heavy_usual:?}");
+    assert!(heavy_light.0 <= heavy_usual.0 && light.0 <= usual.0);
+    assert_ne!(usual.1, light.1, "another weight is another file");
+    assert_ne!(heavy_usual.1, heavy_light.1);
+    // What is no pair of weights is said.
+    for bad in [
+        "readexpro = 300",
+        "readexpro = light bold",
+        "readexpro 300 600",
+        "readexpro = 300 600 700",
+        "readexpro = 0 600",
+    ] {
+        std::fs::write(dir.join(ed_clm_server::WEIGHTS), bad).unwrap();
+        assert!(printer(&dir).err().is_some_and(|why| why.contains("weights.txt")), "{bad}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn a4_for_test() -> ed_api::layout::Geometry {
+    let inch = ed_api::base::Au::points(72);
+    ed_api::layout::Geometry {
+        width: ed_api::base::Au::points(595),
+        height: ed_api::base::Au::points(842),
+        top: inch,
+        bottom: inch,
+        start: inch,
+        end: inch,
+        rtl: false,
+    }
 }

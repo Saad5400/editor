@@ -58,6 +58,12 @@ enum Done {
     Refused(String),
 }
 
+/// The weights a font file holds where it holds many in one: the lightest, the one it starts from,
+/// the heaviest. Empty for a file of one weight.
+pub fn font_weights(bytes: &[u8]) -> Vec<u16> {
+    Font::weights(bytes).map_or_else(Vec::new, |(low, usual, high)| vec![low, usual, high])
+}
+
 #[derive(Debug)]
 pub struct Session {
     view: View,
@@ -517,7 +523,20 @@ impl Session {
 
     /// Give the editor a font file under a family name. `false` if the bytes are not a font.
     pub fn add_font(&mut self, family: &str, bold: bool, italic: bool, bytes: Vec<u8>) -> bool {
-        let Some(font) = Font::new(bytes) else {
+        self.add_font_at(family, bold, italic, bytes, 0)
+    }
+
+    /// As `add_font`, a file of many weights read at `weight` (400 is regular, 700 bold) and not
+    /// at the one it starts from; nought, or a file of one weight, is the file as it is.
+    pub fn add_font_at(
+        &mut self,
+        family: &str,
+        bold: bool,
+        italic: bool,
+        bytes: Vec<u8>,
+        weight: u16,
+    ) -> bool {
+        let Some(font) = Font::at_weight(bytes, (weight != 0).then_some(weight)) else {
             return false;
         };
         self.by_digest.insert(font.digest(), Arc::clone(&font));
@@ -1466,6 +1485,24 @@ macro_rules! export {
 
             pub fn add_font(&mut self, family: &str, bold: bool, italic: bool, bytes: Vec<u8>) -> bool {
                 self.0.add_font(family, bold, italic, bytes)
+            }
+
+            /// A file of many weights, read at one of them.
+            pub fn add_font_at(
+                &mut self,
+                family: &str,
+                bold: bool,
+                italic: bool,
+                bytes: Vec<u8>,
+                weight: u16,
+            ) -> bool {
+                self.0.add_font_at(family, bold, italic, bytes, weight)
+            }
+
+            /// The weights a font file holds where it holds many: the lightest, the one it starts
+            /// from, the heaviest. Empty for a file of one weight.
+            pub fn font_weights(bytes: &[u8]) -> Vec<u16> {
+                $crate::font_weights(bytes)
             }
 
             pub fn fall_back_to(&mut self, family: &str) {

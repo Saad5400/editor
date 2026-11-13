@@ -151,30 +151,71 @@ pub fn reader() -> Arc<ed_bind_server::Reader> {
     })
 }
 
-/// The fonts of a directory, their files' bytes by each font's digest, and its families in the
-/// order of their files' names.
-type Gathered = (Fonts, Vec<(u128, Vec<u8>)>, Vec<String>);
+/// The file of a fonts directory that says at which weights a family held in one file of many
+/// weights is read: a line each, `readexpro = 300 600` — its plain text, then its bold.
+pub const WEIGHTS: &str = "weights.txt";
+
+/// A font at hand: its digest, its file's bytes, and the weight the file is read at where it holds many.
+type Kept = (u128, Vec<u8>, Option<u16>);
+
+/// The fonts of a directory, what is kept of each, and its families in the order of their files' names.
+type Gathered = (Fonts, Vec<Kept>, Vec<String>);
+
+/// What `weights.txt` says: for each family, the weight of its plain text and of its bold.
+fn weights_said(dir: &Path) -> Result<Vec<(String, u16, u16)>, String> {
+    let Ok(lines) = std::fs::read_to_string(dir.join(WEIGHTS)) else {
+        return Ok(Vec::new());
+    };
+    let mut said = Vec::new();
+    for line in lines.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')) {
+        let read = line.split_once('=').and_then(|(family, weights)| {
+            let mut weights = weights.split_whitespace().map(str::parse::<u16>);
+            let (plain, bold) = (weights.next()?.ok()?, weights.next()?.ok()?);
+            let sound = weights.next().is_none() && (1..=1000).contains(&plain) && (1..=1000).contains(&bold);
+            sound.then(|| (family.trim().to_lowercase().replace([' ', '-'], ""), plain, bold))
+        });
+        said.push(read.ok_or_else(|| format!("{WEIGHTS}: `{line}` is not `family = plain bold`"))?);
+    }
+    Ok(said)
+}
 
 fn gathered(dir: &Path) -> Result<Gathered, String> {
     let listed = std::fs::read_dir(dir)
         .map_err(|error| format!("cannot read the fonts in {}: {error}", dir.display()))?;
     let mut files: Vec<_> = listed.filter_map(Result::ok).map(|entry| entry.path()).collect();
     files.sort();
+    let said = weights_said(dir)?;
+    let named_files: Vec<_> = files
+        .into_iter()
+        .filter_map(|path| Some((path.file_name()?.to_str().and_then(named)?, path)))
+        .collect();
     let mut fonts = Fonts::new();
-    let mut by_digest = Vec::new();
+    let mut kept: Vec<Kept> = Vec::new();
     let mut families = Vec::new();
-    for path in files {
-        let said = path.file_name().and_then(|name| name.to_str()).and_then(named);
-        let Some((family, bold, italic)) = said else {
-            continue;
-        };
+    for ((family, bold, italic), path) in &named_files {
         let bytes =
-            std::fs::read(&path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
-        let font = Font::new(bytes.clone()).ok_or_else(|| format!("{} is no font", path.display()))?;
-        by_digest.push((font.digest(), bytes));
-        fonts.add(&family, bold, italic, font);
-        if !families.contains(&family) {
-            families.push(family);
+            std::fs::read(path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+        let no_font = || format!("{} is no font", path.display());
+        // A file of many weights is the family's plain text at the weight said for it, or the one
+        // it starts from; and its bold too, at the weight said or at 700, where the family has no
+        // file of its own for that.
+        let many = Font::weights(&bytes);
+        let asked = said.iter().find(|(name, ..)| name == &family.replace(' ', ""));
+        let plain = asked.map(|(_, plain, _)| *plain).filter(|_| many.is_some() && !bold);
+        let font = Font::at_weight(bytes.clone(), plain).ok_or_else(no_font)?;
+        kept.push((font.digest(), bytes.clone(), font.weight()));
+        fonts.add(family, *bold, *italic, font);
+        let own_bold = named_files
+            .iter()
+            .any(|((other, heavy, slanted), _)| other == family && *heavy && slanted == italic);
+        if many.is_some() && !bold && !own_bold {
+            let heavy = asked.map_or(700, |(_, _, bold)| *bold);
+            let font = Font::at_weight(bytes.clone(), Some(heavy)).ok_or_else(no_font)?;
+            kept.push((font.digest(), bytes, font.weight()));
+            fonts.add(family, true, *italic, font);
+        }
+        if !families.contains(family) {
+            families.push(family.clone());
         }
     }
     if families.is_empty() {
@@ -192,24 +233,7 @@ fn gathered(dir: &Path) -> Result<Gathered, String> {
     for family in &families {
         fonts.fall_back_to(family);
     }
-    Ok((fonts, by_digest, families))
-}
-
-/// The font files of a directory that hold many weights in one: each is read at the weight the
-/// file starts from, so whoever keeps the fonts is told to give a file for each weight the
-/// documents are set in.
-pub fn of_many_weights_in(dir: &Path) -> Vec<String> {
-    let Ok(listed) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut found: Vec<String> = listed
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_name().to_str().and_then(named).is_some())
-        .filter(|entry| std::fs::read(entry.path()).is_ok_and(|bytes| of_many_weights(&bytes)))
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .collect();
-    found.sort();
-    found
+    Ok((fonts, kept, families))
 }
 
 /// What makes a contract into a file. A Word file is the contract's text and tables as Word reads
@@ -263,12 +287,15 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
             }
         }
         let font = |digest: u128| {
-            by_digest.iter().find(|(found, _)| *found == digest).map(|(_, bytes)| bytes.clone())
+            by_digest.iter().find(|(found, ..)| *found == digest).map(|(_, bytes, _)| bytes.clone())
+        };
+        let weight = |digest: u128| {
+            by_digest.iter().find(|(found, ..)| *found == digest).and_then(|(.., weight)| *weight)
         };
         let sheet = pages.geometry();
         let has = |src: &str| picture(src).is_some();
         let covered = papered(&mut lists, wanted, (sheet.width, sheet.height), &has)?;
-        let sources = ed_pdf::Sources { font: &font, image: &picture };
+        let sources = ed_pdf::Sources { font: &font, weight: &weight, image: &picture };
         // Text that leads somewhere can be clicked in the file, and its titles are listed beside
         // its pages.
         let found = registry.landmarks(doc, &pages);

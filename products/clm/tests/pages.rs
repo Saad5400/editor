@@ -4333,7 +4333,7 @@ fn pages_are_written_as_a_pdf_file_or_the_reason_is_said() {
         (digest == latin.digest() || digest == arabic.digest()).then(|| bytes(name)).flatten()
     };
     let picture = |src: &str| src.strip_prefix("/fixtures/").and_then(bytes);
-    let sources = ed_pdf::Sources { font: &font, image: &picture };
+    let sources = ed_pdf::Sources { font: &font, weight: &|_| None, image: &picture };
     let (width, height) = (pt(260), pt(20 + 6 * 16));
     let file = ed_pdf::export(&lists, width, height, &sources).unwrap();
     assert!(file.starts_with(b"%PDF-") && file.len() > 5000, "{} bytes", file.len());
@@ -4348,18 +4348,38 @@ fn pages_are_written_as_a_pdf_file_or_the_reason_is_said() {
     assert!(ed_pdf::export(&[], width, height, &sources).unwrap().starts_with(b"%PDF-"));
     // A picture that is not at hand, or is no picture, is left out; a font that is not at hand is said.
     let none = |_: &str| None;
-    let without =
-        ed_pdf::export(&lists, width, height, &ed_pdf::Sources { font: &font, image: &none }).unwrap();
+    let without = ed_pdf::export(
+        &lists,
+        width,
+        height,
+        &ed_pdf::Sources { font: &font, weight: &|_| None, image: &none },
+    )
+    .unwrap();
     assert!(without.len() < file.len());
     let junk = |_: &str| Some(vec![1, 2, 3, 4, 5]);
-    let same = ed_pdf::export(&lists, width, height, &ed_pdf::Sources { font: &font, image: &junk }).unwrap();
+    let same = ed_pdf::export(
+        &lists,
+        width,
+        height,
+        &ed_pdf::Sources { font: &font, weight: &|_| None, image: &junk },
+    )
+    .unwrap();
     assert_eq!(same, without);
     let only_latin = |digest: u128| font(digest).filter(|_| digest == latin.digest());
-    let missing =
-        ed_pdf::export(&lists, width, height, &ed_pdf::Sources { font: &only_latin, image: &picture });
+    let missing = ed_pdf::export(
+        &lists,
+        width,
+        height,
+        &ed_pdf::Sources { font: &only_latin, weight: &|_| None, image: &picture },
+    );
     assert_eq!(missing, Err(ed_pdf::ExportError::Font(arabic.digest())));
     let broken = |_: u128| Some(vec![0u8; 16]);
-    let no_font = ed_pdf::export(&lists, width, height, &ed_pdf::Sources { font: &broken, image: &picture });
+    let no_font = ed_pdf::export(
+        &lists,
+        width,
+        height,
+        &ed_pdf::Sources { font: &broken, weight: &|_| None, image: &picture },
+    );
     assert!(matches!(no_font, Err(ed_pdf::ExportError::Font(_))));
     assert_eq!(ed_pdf::export(&lists, Au::ZERO, height, &sources), Err(ed_pdf::ExportError::Sheet));
     // Each run of letters carries the text it stands for, glyph by glyph.

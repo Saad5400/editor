@@ -164,7 +164,7 @@ fn main() {
     }
     let sheet = view.pages().geometry();
     let marks = marks(registry.landmarks(view.editor().view(), view.pages()));
-    let sources = Sources { font: &font, image: &picture };
+    let sources = Sources { font: &font, weight: &|_| None, image: &picture };
     let bytes = ed_pdf::export_with(&lists, sheet.width, sheet.height, &sources, &marks).unwrap();
     if let Some(out) = &out {
         std::fs::write(out, &bytes).unwrap();

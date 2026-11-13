@@ -6,10 +6,13 @@ use std::sync::Arc;
 use ed_base::Au;
 use ed_base::Digest;
 
-/// A font, read once. Two fonts with the same bytes have the same digest on every machine.
+/// A font, read once. Two fonts with the same bytes — and, of a file of many weights, at the same
+/// weight — have the same digest on every machine.
 pub struct Font {
     pub(crate) inner: harfrust::Font,
     digest: u128,
+    /// The weight a file of many weights is read at, where one was asked for.
+    weight: Option<u16>,
     units_per_em: i64,
     ascent: i64,
     descent: i64,
@@ -38,14 +41,53 @@ fn units(bits: i64) -> i64 {
 impl Font {
     /// `None` if the bytes are not a font this engine reads.
     pub fn new(bytes: Vec<u8>) -> Option<Arc<Self>> {
-        let digest = Digest::new(0x40).bytes(&bytes).finish();
+        Self::at_weight(bytes, None)
+    }
+
+    /// The weights a font file holds, where it holds many in one: the lightest, the one it starts
+    /// from and the heaviest (400 is regular, 700 bold). `None` for a file of one weight, or what
+    /// is no font.
+    pub fn weights(bytes: &[u8]) -> Option<(u16, u16, u16)> {
+        let font = harfrust::Font::new(bytes.to_vec(), 0)?;
+        let axis = font.axes().get_by_tag(harfrust::Tag::new(b"wght"))?;
+        let whole = |value: f32| {
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "a weight between 1 and 1000"
+            )]
+            let weight = value.clamp(1.0, 1000.0).round() as u16;
+            weight
+        };
+        Some((whole(axis.min_value()), whole(axis.default_value()), whole(axis.max_value())))
+    }
+
+    /// As [`Font::new`], a file of many weights read at `weight` — held to what the file has — and
+    /// not at the one it starts from. A file of one weight is itself, whatever is asked.
+    pub fn at_weight(bytes: Vec<u8>, weight: Option<u16>) -> Option<Arc<Self>> {
+        let weight = weight.and_then(|asked| {
+            let (lightest, usual, heaviest) = Self::weights(&bytes)?;
+            let held = asked.clamp(lightest, heaviest);
+            (held != usual).then_some(held)
+        });
+        let mut digest = Digest::new(0x40);
+        digest.bytes(&bytes);
+        if let Some(weight) = weight {
+            digest.u64(u64::from(weight));
+        }
+        let digest = digest.finish();
         let inner = harfrust::Font::new(bytes, 0)?;
+        let inner = match weight {
+            Some(weight) => inner.instance_builder().variations([("wght", f32::from(weight))]).build(),
+            None => inner,
+        };
         let metrics = inner.metrics();
         // The font says which of its two sets of line measures to use; fall back to the one it has.
         let (typo, hhea) = (metrics.typo_line, metrics.hhea_line);
         let line = if metrics.use_typo_metrics { typo.or(hhea) } else { hhea.or(typo) }?;
         Some(Arc::new(Self {
             digest,
+            weight,
             units_per_em: i64::from(metrics.units_per_em),
             ascent: units(line.ascender.to_bits()),
             descent: units(line.descender.to_bits()).saturating_neg(),
@@ -56,6 +98,12 @@ impl Font {
 
     pub fn digest(&self) -> u128 {
         self.digest
+    }
+
+    /// The weight this font's file is read at, where it holds many and another than the one it
+    /// starts from was asked for: what whoever writes the font into a file must ask for too.
+    pub fn weight(&self) -> Option<u16> {
+        self.weight
     }
 
     /// Whether the font has a glyph for the character.

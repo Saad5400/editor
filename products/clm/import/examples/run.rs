@@ -55,7 +55,7 @@ fn write_pdf(
         |digest: u128| by_digest.iter().find(|(found, _)| *found == digest).map(|(_, bytes)| bytes.clone());
     let picture = |src: &str| ed_clm_import::picture_bytes(src);
     let sheet = pages.geometry();
-    let sources = ed_pdf::Sources { font: &font, image: &picture };
+    let sources = ed_pdf::Sources { font: &font, weight: &|_| None, image: &picture };
     let bytes = ed_pdf::export(&lists, sheet.width, sheet.height, &sources).ok()?;
     std::fs::write(out, bytes).ok()?;
     Some(lists.len())

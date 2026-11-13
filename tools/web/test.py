@@ -1521,6 +1521,27 @@ def app_checks(browser, url):
     check('a press on text the application marked is told with the mark, the caret says where it stands, and the words are had with a separator',
           marked['inside']['id'] == ids[0] and 7 <= marked['inside']['offset'] <= 9 and marked['outside']['offset'] >= 23
           and marked['heard'] == [['search', None, 0], ['notes', 'n1', 5], ['search', None, 0], ['search', None, 0]] and marked['same'] is True, marked)
+    # A font file of many weights is read at the weights the application says: lighter letters are narrower.
+    weighed = page.evaluate("""async () => {
+        const { mount } = await import('./mount.js');
+        const wide = async (font, bold) => {
+            const host = document.createElement('div');
+            host.style.cssText = 'height: 200px; overflow: auto';
+            document.body.append(host);
+            const other = await mount(host, { fonts: [{ family: 'Readex Pro', url: '../fixtures/fonts/ReadexPro-Variable.ttf', ...font }] });
+            if (bold) other.view.run('toggle-bold');
+            other.view.run('insert-text', { text: 'Whereas the Client wishes to subscribe' });
+            const across = other.view.state.caret.x;
+            other.view.destroy?.();
+            host.remove();
+            return across;
+        };
+        return { usual: await wide({}, false), light: await wide({ weight: 300 }, false), same: await wide({ weight: 400 }, false),
+                 bold: await wide({}, true), lessBold: await wide({ boldWeight: 600 }, true), asUsual: await wide({ boldWeight: 400 }, true) };
+    }""")
+    check('a font file of many weights is read at the weights said: lighter letters are narrower, and bold is a weight of the same file',
+          weighed['light'] < weighed['usual'] == weighed['same'] and weighed['bold'] > weighed['usual'] and weighed['usual'] < weighed['lessBold'] < weighed['bold']
+          and weighed['asUsual'] == weighed['usual'], weighed)
     # Pictures that come in with pasted text from somewhere else are handed to the application to keep.
     pasted = page.evaluate(f"""async (base64) => {{
         const view = {view};

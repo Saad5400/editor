@@ -13,7 +13,10 @@ const NARROW = 640;
  * Put the editor into `host`, an element that scrolls.
  *
  * `fonts`: `[{ family, url, bold, italic }]` — the files the pages are set in; the first families
- * given are also where letters are looked for that a text's own family has not.
+ * given are also where letters are looked for that a text's own family has not. A file that holds
+ * many weights in one is the family's plain text at `weight` (the one it starts from where none
+ * is said) and, unless the family has a bold file of its own, its bold at `boldWeight` (700):
+ * `{ family: 'Readex Pro', url, weight: 300, boldWeight: 600 }`.
  *
  * For a document the server keeps: `server` (the address its rooms are reached at, `wss://…`), `doc`
  * (the document's name) and `pass` (what the application signed for this user and document, or a
@@ -87,8 +90,14 @@ export async function mount(host, options = {}) {
         fonts.map(async (font) => new Uint8Array(await (await fetch(font.url)).arrayBuffer())),
     );
     fonts.forEach((font, index) => {
-        if (!engine.add_font(font.family, font.bold === true, font.italic === true, fetched[index])) {
+        const [bold, italic] = [font.bold === true, font.italic === true];
+        if (!engine.add_font_at(font.family, bold, italic, fetched[index], font.weight ?? 0)) {
             throw new Error(`${font.url} is no font`);
+        }
+        // One file for many weights is the family's bold too, where no file of its own is.
+        const own = fonts.some((other) => other.family === font.family && other.bold === true && (other.italic === true) === italic);
+        if (!bold && !own && Engine.font_weights(fetched[index]).length > 0) {
+            engine.add_font_at(font.family, true, italic, fetched[index], font.boldWeight ?? 700);
         }
     });
     for (const family of new Set(fonts.map((font) => font.family))) {

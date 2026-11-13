@@ -23,11 +23,13 @@ ed-clm-server <address> <documents> <secret file> [application's address [fonts 
   - **The same files in both places.** Give the browser (`fonts` at mount) and this directory the
     same font files. A family's name is compared without regard to case, spaces or hyphens:
     `Readex Pro` in a document is the file `readexpro.ttf`.
-  - **A file for each weight.** A font that holds many weights in one file is read at the
-    weight the file starts from — the server says so when it starts. Where the old editor showed
-    such a family at another weight (CLM's Readex Pro: 300, and 600 for bold), give a file made
-    for that weight as the family's file and one as its `-bold`. Lines break by the widths of
-    letters: at the wrong weight a paragraph takes a line more, and pages end elsewhere.
+  - **The weights the old page showed.** A font that holds many weights in one file is the
+    family's plain text at the weight the file starts from and its bold at 700, unless you say
+    otherwise: in this directory a file `weights.txt`, a line each — `readexpro = 300 600`, the
+    plain weight and then the bold —, and in the browser `{ family: 'Readex Pro', url, weight:
+    300, boldWeight: 600 }`. CLM's old editor showed Readex Pro at 300 and bold at 600: say so in
+    both places. Lines break by the widths of letters: at another weight a paragraph takes a
+    line more, and pages end elsewhere.
   - **Families that stand in.** A file `stand-ins.txt` in the directory says which family sets
     text that asks for one you have no file of, a line each: `Arial = liberationsans`. In the
     browser, name the family you want in `fonts`: `{ family: 'Arial', url: '/fonts/liberationsans.ttf' }`.

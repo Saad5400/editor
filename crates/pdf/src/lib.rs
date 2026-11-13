@@ -23,6 +23,9 @@ use krilla::text::{Font, Glyph, GlyphId};
 pub struct Sources<'a> {
     /// A font file by its digest.
     pub font: &'a dyn Fn(u128) -> Option<Vec<u8>>,
+    /// The weight that font's file is read at, where it holds many weights and another than the
+    /// one it starts from is meant (`ed_text::Font::weight`).
+    pub weight: &'a dyn Fn(u128) -> Option<u16>,
     /// A picture's file by the address the document names it with: PNG, JPEG, GIF or WebP.
     pub image: &'a dyn Fn(&str) -> Option<Vec<u8>>,
 }
@@ -124,7 +127,14 @@ impl Writer<'_> {
             return Ok(font.clone());
         }
         let bytes = (self.sources.font)(digest).ok_or(ExportError::Font(digest))?;
-        let font = Font::new(bytes.into(), 0).ok_or(ExportError::Font(digest))?;
+        let font = match (self.sources.weight)(digest) {
+            Some(weight) => {
+                let at = [(krilla::text::Tag::new(b"wght"), f32::from(weight))];
+                Font::new_variable(bytes.into(), 0, &at)
+            }
+            None => Font::new(bytes.into(), 0),
+        };
+        let font = font.ok_or(ExportError::Font(digest))?;
         self.fonts.insert(digest, font.clone());
         Ok(font)
     }
