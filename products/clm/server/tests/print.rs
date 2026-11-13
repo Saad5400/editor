@@ -286,6 +286,57 @@ fn a_picture_behind_every_page_and_a_cover_before_the_first_are_in_the_file() {
     }
 }
 
+/// The cases of the old editor's PDF accuracy suite that are about the file itself: a contract
+/// that is a PDF comes out a page for a page, each as large as the file's own pages and not made
+/// smaller, with a cover before them where one is asked for.
+#[test]
+fn a_contract_that_is_a_pdf_comes_out_a_page_for_a_page_as_large_as_its_own() {
+    let registry = Registry::build(&plugins()).unwrap();
+    let print = printer(&fonts()).unwrap();
+    let logo =
+        std::fs::read(format!("{}/../../../fixtures/images/red.png", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let pages: Vec<String> =
+        (1..=3).map(|number| format!(r#"{{"type":"pdfPage","attrs":{{"number":{number}}}}}"#)).collect();
+    let json =
+        |sheet: &str| format!(r#"{{"type":"doc","attrs":{{{sheet}}},"content":[{}]}}"#, pages.join(","));
+    let sent = |cover: bool| {
+        let mut pictures = ed_bind_server::Pictures::new();
+        for number in 1..=3 {
+            pictures.insert(format!("{}{number}", ed_clm_import::PDF_PAGE), logo.clone());
+        }
+        pictures.insert("/brand/cover.png".to_owned(), logo.clone());
+        ed_bind_server::Wanted {
+            pictures,
+            cover: cover.then(|| "/brand/cover.png".to_owned()),
+            ..ed_bind_server::Wanted::default()
+        }
+    };
+    // Every page's size, as the file says it, in whole points.
+    let sizes = |file: &[u8]| -> Vec<(i64, i64)> {
+        let text = String::from_utf8_lossy(file);
+        let boxes = text.match_indices("/MediaBox").map(|(at, _)| {
+            let inside = text[at..].split('[').nth(1).unwrap().split(']').next().unwrap();
+            let sides: Vec<f64> = inside.split_whitespace().map(|side| side.parse().unwrap()).collect();
+            #[allow(clippy::cast_possible_truncation, reason = "a page's sides in points")]
+            let whole = |side: f64| side.round() as i64;
+            (whole(sides[2] - sides[0]), whole(sides[3] - sides[1]))
+        });
+        boxes.collect()
+    };
+    for (sheet, size) in [("", (595, 842)), (r#""pdfSheet":{"width":612,"height":792}"#, (612, 792))] {
+        let (doc, _) = ed_clm_import::import(&json(sheet)).unwrap();
+        let file = print(&doc, &registry, &sent(false)).unwrap();
+        assert_eq!(sizes(&file), vec![size; 3], "a page for a page, as large as the file's: {sheet}");
+        let covered = print(&doc, &registry, &sent(true)).unwrap();
+        assert_eq!(sizes(&covered), vec![size; 4], "a cover before them, as large as they are");
+    }
+    // A page whose picture was not sent along is said, not printed empty.
+    let (doc, _) = ed_clm_import::import(&json("")).unwrap();
+    let mut short = sent(false);
+    short.pictures.remove(&format!("{}2", ed_clm_import::PDF_PAGE));
+    assert!(print(&doc, &registry, &short).is_err());
+}
+
 #[test]
 fn a_printer_needs_a_directory_with_fonts_in_it() {
     let reason = |dir: &std::path::Path| printer(dir).err().unwrap();

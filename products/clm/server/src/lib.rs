@@ -305,6 +305,17 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
             return Err("the document could not be laid out on pages".to_owned());
         }
         let mut lists: Vec<_> = (0..pages.pages().len()).filter_map(|page| pages.show(page)).collect();
+        // A page of a contract that is a PDF is what was agreed to: its picture not sent along is
+        // said, for a file with an empty page in its place would be signed as if it were whole.
+        let unsent = lists.iter().flat_map(|list| &list.items).find_map(|item| match item {
+            Item::Image { src, .. } if src.starts_with(ed_clm_import::PDF_PAGE) && picture(src).is_none() => {
+                Some(src.to_string())
+            }
+            _ => None,
+        });
+        if let Some(src) = unsent {
+            return Err(format!("the picture {src} was not sent along"));
+        }
         if wanted.clean {
             for list in &mut lists {
                 list.items.retain(|item| !matches!(item, Item::Fill { color, .. } if marks.contains(color)));
