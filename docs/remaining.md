@@ -2,7 +2,7 @@
 
 One list, kept true: an item leaves it in the commit that builds it. The notes at the end of each
 ADR say the same in more words; where they disagree, this page is the newer.
-Last gone through: 2026-11-12.
+Last gone through: 2026-11-13.
 
 ## Asked for by name, next in line
 

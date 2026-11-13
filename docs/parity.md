@@ -184,14 +184,14 @@ Nothing in CLM itself uses this editor yet (`integrations/clm/README.md`). Every
 | --- | --- | --- | --- |
 | Signing page | `met differently` | `party:<name>` seat, `onField`, `ask('fields', { waiting: true })` in reading order | — |
 | Review page, template preview, clause previews, admin editors | `application side` | Reader seats, `snapshot` mounts, `profile` | The Filament and clause editors need a room each (see non-collaborative embeds) |
-| Email HTML for message documents | `partly` | `GET …/html` | No style sheet of an e-mail's own |
+| Email HTML for message documents | `met differently` | `GET …/html`: every look is written on its own element (`style="…"`), which is what an e-mail reader keeps | The page around it — widths, a footer — is the application's |
 | Plain text and outline | `met` | `GET …/text`; `ask('titles')` | — |
 
 ## Tests to carry over
 
 | Item | Verdict | Evidence | Missing |
 | --- | --- | --- | --- |
-| PDF accuracy suite as acceptance tests in CI | `partly` | `cargo xtask pdf-test` (26 checks), `import/examples/drift.rs` | Neither runs in `cargo xtask ci` (fmt, clippy, tests, arch check). CLM's own suite is not ported |
+| PDF accuracy suite as acceptance tests in CI | `partly` | `cargo xtask pdf-test` (27 checks), `import/examples/drift.rs`; `cargo xtask all` runs the gate with the PDF, Word, browser and server checks | The drift measure needs the old editor's measurements, which are not in the repository. CLM's own suite is not ported |
 | Server position math, version conflict, page layout, export injection, import | `application side` | Engine-side likes exist (`the_layout_says_where_each_object…`, `the_application_saves_versions…`, `import.rs`) | The PHP tests are CLM's to rewrite |
 | Review edit and note suites | `not met` | Suggestions and comments have tests of their own | Nothing ported from the PHP and Vitest suites |
 | New tests for uncovered areas | `met` | `crates/engine/tests/layout.rs`, `sim.rs` (`replicas_converge`), paste tests in `pages.rs` and `session.rs`, direction tests | Yjs decoding is not tested because it is not done |
@@ -226,7 +226,7 @@ Not visible to a user and not blocking:
 
 - Text extraction with fixed separators.
 - Profiles are four and are not enforced on the server.
-- The PDF checks and the drift measure are not part of `cargo xtask ci`.
+- The drift measure is not part of any command that is run as a whole (`cargo xtask all` runs the rest).
 - Unknown attributes of old nodes are dropped.
 
 Not determined, and why: table-cell-aware drop of a field, aspect lock of stamps, right-click
@@ -236,5 +236,5 @@ run or a longer read of `shell/editor.js` than this pass gave it. Figures quoted
 
 ## Tally
 
-103 items: `met` 32, `met differently` 31, `replaced by design` 22, `partly` 13, `not met` 1,
+103 items: `met` 32, `met differently` 32, `replaced by design` 22, `partly` 12, `not met` 1,
 `application side` 4.

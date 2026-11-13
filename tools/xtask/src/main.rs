@@ -148,6 +148,7 @@ fn main() -> ExitCode {
     let result = match task.as_str() {
         "arch-check" => arch_check(),
         "ci" => ci(),
+        "all" => all(),
         "wasm-test" => wasm_test(),
         "web" => web(),
         "web-test" => web().and_then(|()| web_test()),
@@ -157,7 +158,7 @@ fn main() -> ExitCode {
         "pdf-test" => pdf_test(),
         "sync-test" => web().and_then(|()| sync_test()),
         "docx-test" => docx_test(),
-        _ => Err("usage: cargo xtask <arch-check|ci|wasm-test|web|web-test|webkit-test|firefox-test|monkey-test|pdf-test|docx-test|sync-test>"
+        _ => Err("usage: cargo xtask <arch-check|ci|all|wasm-test|web|web-test|webkit-test|firefox-test|monkey-test|pdf-test|docx-test|sync-test>"
             .to_owned()),
     };
     match result {
@@ -183,6 +184,28 @@ fn ci() -> Result<(), String> {
     }
     println!("== arch-check");
     arch_check()
+}
+
+/// Everything that is checked, one after another, stopping at the first that fails: the gate, then
+/// the files it makes read back — a PDF, a Word file — the pages in three browsers, and two
+/// browser pages writing through a server. What a change is held against before it is called done.
+fn all() -> Result<(), String> {
+    type Check = (&'static str, fn() -> Result<(), String>);
+    let checks: [Check; 7] = [
+        ("ci", ci),
+        ("pdf-test", pdf_test),
+        ("docx-test", docx_test),
+        ("web-test", || web().and_then(|()| web_test())),
+        ("webkit-test", webkit_test),
+        ("firefox-test", firefox_test),
+        ("sync-test", sync_test),
+    ];
+    for (name, check) in checks {
+        println!("==== {name}");
+        check().map_err(|why| format!("{name}: {why}"))?;
+    }
+    println!("==== all {} passed", checks.len());
+    Ok(())
 }
 
 /// Build every test for 32-bit wasm and run it under Node: the same tests, the same expected values, on

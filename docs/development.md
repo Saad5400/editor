@@ -31,6 +31,7 @@ and chaining `&& git commit` commits on a red gate.
 | Command | What it proves | Time |
 | --- | --- | --- |
 | `cargo xtask ci` | the above | minutes |
+| `cargo xtask all` | the gate, then `pdf-test`, `docx-test`, the three browsers and `sync-test`, stopping at the first that fails: what a change is held against before it is called done | a quarter of an hour |
 | `cargo xtask web` | builds `shell/pkg`; run it before looking at anything in a browser | under a minute |
 | `cargo xtask web-test` | the built editor driven in Chromium: typing, clicks, keys, touch, what is drawn | a minute |
 | `cargo xtask firefox-test` | the same checks in Firefox, without composing and fingers (needs `playwright install firefox`) | a minute |
