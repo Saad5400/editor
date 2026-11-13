@@ -17,7 +17,7 @@ MUTANTS = [
  ('a note across blocks tells its first block only', C, "    Some(lines.join(\"\\n\"))", "    lines.into_iter().next()"),
  ('a note across blocks leaves out the blocks between', C, "        lines.push(part(block.id(), None, None)?);\n", ""),
  ('who wrote the words is told as who took them out', W, "            let said = match now.taken_out_by(piece) {", "            let said = match Some(piece.actor) {"),
- ('words that went with their block name nobody', M, "                run.and_then(|run| first(run.deleted_by())).or_else(|| first(node.deleted_by()))", "                run.and_then(|run| first(run.deleted_by()))"),
+ ('words that went with their row name nobody', M, "                    cell.and_then(|(row, col)| first(row.deleted_by()).or_else(|| first(col.deleted_by())))", "                    cell.and_then(|(_, col)| first(col.deleted_by()))"),
  ('content put after a block moves the caret', P, "    tx.select(before);\n    Ok(Applied::Yes)\n}\n\nfn paste", "    Ok(Applied::Yes)\n}\n\nfn paste"),
  ('a table put after a block leaves an empty block', P, "    if matches!(all.first(), Some(Block::Table(..))) && tx.doc().text_len(first) == Some(0) {", "    if false {"),
  ('a name that is taken is given again', P, "            if paragraph::nameable(name) && paragraph::find(tx.doc(), name).is_none() =>", "            if paragraph::nameable(name) =>"),

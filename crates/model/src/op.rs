@@ -302,8 +302,9 @@ impl Document {
     }
 
     /// Who took characters out: the actor of the operation that first deleted the first of them
-    /// that is deleted, or — where the characters went with their block — that deleted the block.
-    /// None while they are all there, or where the document does not know them.
+    /// that is deleted, or — where the characters went with what held them — that deleted their
+    /// block, or the row or the column of the table they stood in. None while they are all there,
+    /// or where the document does not know them.
     pub fn taken_out_by(&self, range: IdRange) -> Option<ed_base::ActorId> {
         let first = |del: &crate::text::DelSet| {
             del.stamps().min_by_key(|(op, seq)| (*seq, *op)).map(|(op, _)| op.actor())
@@ -316,10 +317,35 @@ impl Document {
                 continue;
             };
             let run = run_index(runs, &loc.key).and_then(|index| runs.get(index));
-            if let Some(who) =
-                run.and_then(|run| first(run.deleted_by())).or_else(|| first(node.deleted_by()))
-            {
+            if let Some(who) = run.and_then(|run| first(run.deleted_by())) {
                 return Some(who);
+            }
+            // Up through what holds the block: the block itself, then each holder, and for a
+            // cell of a table its row and its column.
+            let mut at = Some(loc.container);
+            while let Some(id) = at {
+                let Ok(held) = self.fetch(id) else {
+                    break;
+                };
+                if let Some(who) = first(held.deleted_by()) {
+                    return Some(who);
+                }
+                at = self.parent_of(id);
+                let Some(holder) = at.and_then(|up| self.fetch(up).ok()) else {
+                    continue;
+                };
+                let Body::Grid(grid) = &holder.body else {
+                    continue;
+                };
+                let lines = grid.rows().flat_map(|row| grid.cols().map(move |col| (row, col)));
+                let cell = lines
+                    .into_iter()
+                    .find(|(row, col)| at.is_some_and(|up| cell_id(up, row.id(), col.id()) == id));
+                if let Some(who) =
+                    cell.and_then(|(row, col)| first(row.deleted_by()).or_else(|| first(col.deleted_by())))
+                {
+                    return Some(who);
+                }
             }
         }
         None
