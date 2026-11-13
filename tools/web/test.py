@@ -719,6 +719,22 @@ def menu_checks(browser, url):
     in_table = page.evaluate(entries)
     page.click('.ed-list [data-entry=add-row]')
     rows = page.evaluate(f"[new Set({view}.ask('cells').map((cell) => cell.row)).size, document.querySelectorAll('.ed-list').length]")
+    # A row is moved a place and made once more from the same list.
+    page.mouse.click(cell[0], cell[1])
+    page.keyboard.type('A')
+    first_rows = f"{view}.ask('blocks').filter((block) => block.text === 'A').length + ':' + {view}.ask('cells').findIndex((one) => one.row === 0 && one.col === 0)"
+    row_of = f"(() => {{ const view = {view}; const caret = view.state.caret; const cell = view.ask('cells').find((one) => one.page === caret.page && caret.y >= one.y && caret.y < one.y + one.height && caret.x >= one.x && caret.x <= one.x + one.width); return cell ? cell.row : null; }})()"
+    page.mouse.click(cell[0], cell[1], button='right')
+    offered_rows = [name.removesuffix(' *') for name in page.evaluate(entries)]
+    page.click('.ed-list [data-entry=row-down]')
+    page.evaluate(settle)
+    moved_to = page.evaluate(row_of)
+    page.evaluate(f"{view}.run('duplicate-row')")
+    twice = page.evaluate(f"[{view}.ask('blocks').filter((block) => block.text === 'A').length, new Set({view}.ask('cells').map((cell) => cell.row)).size]")
+    for _ in range(3):
+        page.evaluate(f"{view}.undo()")
+    check('a row is moved a place and made once more from the list at the mouse',
+          'row-down' in offered_rows and 'row-up' not in offered_rows and 'duplicate-column' in offered_rows and moved_to == 1 and twice == [2, 4], (offered_rows, moved_to, twice))
     page.mouse.click(box[0] + 20, box[1], button='right')
     in_text = page.evaluate(entries)
     page.mouse.click(box[0] + 300, box[1] + 400)
@@ -734,6 +750,30 @@ def menu_checks(browser, url):
     page.click('.ed-list [data-entry=bullets]')
     listed = page.evaluate(f"{view}.look().attrs.list ?? null")
     check('a sign beside the block under the mouse offers the list for that block', len(offered) == 12 and listed == 'bullet' and not faults, (offered, listed, faults))
+    # A press on the grip beside a block — not a drag — lists what can be done with that block.
+    texts = f"{view}.ask('blocks').map((block) => block.text)"
+    def press_grip():
+        page.mouse.move(box[0] + 30, box[1])
+        page.mouse.move(box[0] + 40, box[1])
+        grip = page.evaluate("(() => { const box = document.querySelector('.ed-grip').getBoundingClientRect(); return [box.left + box.width / 2, box.top + box.height / 2]; })()")
+        page.mouse.click(grip[0], grip[1])
+        return page.evaluate(entries)
+    was = page.evaluate(texts)
+    about = press_grip()
+    about = [name.removesuffix(' *') for name in about]
+    way = 'block-up' if 'block-down (grey)' in about else 'block-down'
+    page.click(f'.ed-list [data-entry={way}]')
+    moved = page.evaluate(texts)
+    page.evaluate(f"{view}.undo()")
+    press_grip()
+    held = page.evaluate(f"{view}.gripped.text")
+    page.click('.ed-list [data-entry=block-remove]')
+    fewer = page.evaluate(texts)
+    page.evaluate(f"{view}.undo()")
+    back = page.evaluate(texts)
+    check('a press on the grip beside a block lists what can be done with it: moved a place, made something else, taken away',
+          len(about) == 11 and 'block-remove' in about and 'title-1' in about and moved != was and sorted(moved) == sorted(was)
+          and len(fewer) == len(was) - 1 and sorted(fewer + [held]) == sorted(was) and back == was and not faults, (about, was, moved, held, fewer, back, faults))
     # The other button pressed away from what is picked puts the caret where it was pressed, so
     # that what is chosen is done there; a key pressed while the list is open closes it.
     page.keyboard.press('Control+Home')
@@ -1393,6 +1433,25 @@ def app_checks(browser, url):
     }}""")
     check('the document is taken out of the page as bytes and shown again from them',
           again[0] > 100 and again[1] == ['Dear Saad Batwa, pay 95 by Sunday.', 'Signed: the buyer'] and again[2] == 82, again)
+    # Pictures that come in with pasted text from somewhere else are handed to the application to keep.
+    pasted = page.evaluate(f"""async (base64) => {{
+        const view = {view};
+        const before = view.ask('images').length;
+        const sent = [];
+        view.upload = async (given) => {{ sent.push([given.name, given.type, given.size]); return `/fixtures/images/red.png?as=${{given.name}}`; }};
+        const html = `<p>seal <img src="data:image/png;base64,${{base64}}" width="20" height="20"> and <img src="/fixtures/images/red.png" width="20" height="20"> here</p>`;
+        const put = view.bring(html);
+        const first = view.ask('images', {{ whole: true }}).slice(before).map((image) => image.src.slice(0, 22));
+        await view.keeping;
+        const then = view.ask('images', {{ whole: true }}).slice(before).map((image) => [image.src, image.width]);
+        view.undo();
+        const undone = view.ask('images').length - before;
+        view.upload = null;
+        return {{ put, first, then, sent, undone }};
+    }}""", 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==')
+    check('a picture pasted with text from somewhere else is kept by the application, one of its own is left, and one step takes the paste back',
+          pasted['put'] is True and pasted['first'] == ['data:image/png;base64,', '/fixtures/images/red.p'] and pasted['then'] == [['/fixtures/images/red.png?as=pasted.png', 15 * 64], ['/fixtures/images/red.png', 15 * 64]]
+          and len(pasted['sent']) == 1 and pasted['sent'][0][:2] == ['pasted.png', 'image/png'] and pasted['undone'] == 0, pasted)
     check('nothing went wrong in the page while the application worked on it', not faults, faults)
     page.close()
 

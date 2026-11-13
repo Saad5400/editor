@@ -178,8 +178,12 @@ const menu = menus(view, {
   followed it go first — and Escape leaves the sign a sign.
 - **At a `+` beside the block under the mouse** the same list, for that block (`plus: false`
   leaves it out).
+- **At a press on the grip beside a block** — a press, not a drag, which carries the block —
+  what can be done with that block (`block`, by default `BLOCK`): moved a place up or down, made
+  a title, a list or a quote, taken away.
 - **At the other button of the mouse** what can be done where it was pressed (`context`): cut,
-  copy and paste, and in a table its rows, columns and cells.
+  copy and paste, and in a table its rows, columns and cells — made, moved a place, made once
+  more, taken away.
 - An entry is a name from `ENTRIES` or of a toolbar button, `'|'` for a line between groups, or
   your own `{ name, label, run(view), can?(view) }`. `false` leaves a part out. Words by `lang`
   and `words`, as the toolbar's.
@@ -458,8 +462,12 @@ tables and links; pasting HTML — from this editor, from Word, from a web page 
 those. Ctrl/⌘+Shift+V pastes the words alone. An address pasted over picked words makes them a
 link. To put content in yourself, run `paste` with the
 content as named values ([`commands.md`](commands.md) says how), or `view.bring(html)` with HTML.
-A picture in pasted HTML is put in by its address; a picture's file on the clipboard is put in
-as a picture, through your `upload` if you gave one.
+A picture in pasted HTML is put in by its address; where you gave an `upload`, a picture that
+came from somewhere else — written into the HTML, or at another site's address — is then fetched
+and handed to it, and the document names it by where you keep it (`mount(host, { keeps: (src) =>
+… })` says which addresses are yours already; without it, those of the page's own site). A
+picture another site will not let the page fetch stays at its address. A picture's file on the
+clipboard is put in as a picture, through your `upload` if you gave one.
 
 ## A Word file
 

@@ -86,7 +86,7 @@ Nothing in CLM itself uses this editor yet (`integrations/clm/README.md`). Every
 | --- | --- | --- | --- |
 | Inline image: sizing, locked-aspect resize, lock, crop and re-upload, authenticated loading, export | `met` | `set-image-size`, `set-image-lock`, `view.cropPicture` → `upload`, `resolve` option, `POST …/pdf` with `pictures`; `a_picture_that_is_kept_as_it_is…` | — |
 | Floating images: coordinates, clamping, drag, lock, conversion, z-order and wrap | `met differently` | `set-image-place`, `set-image-wrap` (ADR 0058), dragged by the mouse | Floats from its block, not the container. Per-page clamping and an explicit z-order: not found |
-| Upload on pick, paste, drop; re-upload of external images; drop → floating | `partly` | `view.insertPicture`, `upload`, `dropFloats` | A picture in pasted HTML stays at its outside address; it is not fetched and kept by the application |
+| Upload on pick, paste, drop; re-upload of external images; drop → floating | `met` | `view.insertPicture`, `upload`, `dropFloats`; pictures of pasted HTML handed to `upload` (`keepPasted`, `keeps`) | A picture another site will not let the page fetch stays at its address |
 
 ## Tables
 
@@ -98,7 +98,7 @@ Nothing in CLM itself uses this editor yet (`integrations/clm/README.md`). Every
 | Cell and header background, border colour, vertical align, row align, direction | `met` | `set-cell-fill`, `set-table-lines` (`color`), `set-cell-align`, `set-align`, `set-table-side` | — |
 | Cell selection, Tab with row append, arrows, right-click | `met` | ADR 0043; `the_tab_key_goes_from_cell_to_cell_and_makes_a_row_after_the_last`, `what_is_picked_across_cells…` | Right-click keeping what is picked: not checked |
 | Row unbreakable; cells taller than a page; repeated headers | `met differently` | Rows split cell by cell; `set-rows-whole` (set by the import); `the_rows_at_a_table_s_head_are_shown_again…`; old continuation rows rejoined | — |
-| Row/column handle UI geometry from layout | `partly` | `ask('cells')` with boxes; column edge and row line dragged; table entries in the right-click menu | No ready row and column handles with menus |
+| Row/column handle UI geometry from layout | `met differently` | `ask('cells')` with boxes; column edge and row line dragged; rows and columns made, moved, made once more and taken away from the right-click menu | No handles of their own on the pages: the list at the mouse does it, as in Word |
 
 ## Pages
 
@@ -118,7 +118,7 @@ Nothing in CLM itself uses this editor yet (`integrations/clm/README.md`). Every
 | --- | --- | --- | --- |
 | Slash palette, shared tree for `+` and right-click, per-profile exclusions | `met` | `shell/menus.js` (`SLASH`, `CONTEXT`, `ENTRIES`); `menu_checks` in `tools/web/test.py` | Field entries are added by CLM |
 | Text and image bubble menus | `met` | `PICKED`, `PICTURE` in `menus.js` | — |
-| Block gutter: hover, add and options menus, drag, move, delete | `partly` | Grip and `+` (`showGrip`, `onPlus`), `move-block-up/down`, `move-block`, `remove-block` by `ref` or `id` | No options menu |
+| Block gutter: hover, add and options menus, drag, move, delete | `met` | Grip and `+` (`showGrip`, `onPlus`), a press on the grip lists what can be done with the block (`onGrip`, `BLOCK`), `move-block-up/down`, `move-block`, `remove-block` by `ref` or `id` | — |
 | Toolbar commands with `isActive`, `getAttributes`, `can()` | `met` | `view.look()`, `view.can()`, `shell/toolbar.js` | — |
 | Placeholders on empty blocks; `is-empty` classes | `met differently` | `placeholder`, `hint` (drawn on the page) | Words only; no HTML or component, no classes |
 | Live-template sessions | `met differently` | `view.stops([{ ref, from, to }])`: Tab and Shift+Tab through the places, later places moved along by what is typed (`app_checks` in `tools/web/test.py`) | The places are given by the application as block and offsets; nothing in the document marks them |
@@ -218,9 +218,8 @@ Visible to a user, or blocking the move of CLM, most important first:
    `ref`.
 9. **Pages do not stand where they stood**: by the project's own measure 767 of 1,314 blocks.
 10. **AI**: `add-block` makes a paragraph; a title or a list item takes a second command.
-11. Smaller things a user would meet: no options menu beside a block, no row and column handles,
-    pictures in pasted HTML not kept, input rules not on Enter, version
-    differences without authors, lost `anchorId` and link `title`, e-mail HTML without its styles.
+11. Smaller things a user would meet: input rules not on Enter, version differences without
+    authors, lost `anchorId` and link `title`, e-mail HTML without its styles.
 
 Not visible to a user and not blocking:
 
@@ -239,5 +238,5 @@ run or a longer read of `shell/editor.js` than this pass gave it. Figures quoted
 
 ## Tally
 
-103 items: `met` 25, `met differently` 27, `replaced by design` 22, `partly` 24, `not met` 1,
+103 items: `met` 27, `met differently` 28, `replaced by design` 22, `partly` 21, `not met` 1,
 `application side` 4.

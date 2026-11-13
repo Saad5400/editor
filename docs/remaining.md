@@ -151,7 +151,8 @@ a reader who had not written it. What it found and the groups above did not say,
 - **Whole-document words and HTML** are built (`/v1/docs/<doc>/text`, `/html`; `view.text()`,
   `view.html()`). Left: HTML with a style sheet of an e-mail's own, words with a separator the
   application chooses.
-- **Pictures**: pictures of pasted HTML kept by the application. (A picture and a table may be
+- **Pictures**: a pasted picture another site will not let the page fetch stays at its
+  address (the others are handed to the application's `upload`). (A picture and a table may be
   kept as they are — `set-image-lock`, `set-table-lock` — and a table's lines have a colour. A picture keeps its
   shape while its corner is drawn and is no smaller than thirty points — the shift key frees
   it — and a dropped file floats where it fell where the application asks: `dropFloats`.)
@@ -191,7 +192,7 @@ a reader who had not written it. What it found and the groups above did not say,
   reading layout, a tap and typing in WebKit set up as an iPhone).
 - Composing with a real Japanese, Chinese or telephone keyboard.
 - The contracts of production (244 local ones come over whole).
-- Safari itself on a telephone (`cargo xtask webkit-test` runs 235 of the browser's checks in
-  WebKit, the engine Safari is built on, and `cargo xtask firefox-test` 235 in Firefox; composing
+- Safari itself on a telephone (`cargo xtask webkit-test` runs 238 of the browser's checks in
+  WebKit, the engine Safari is built on, and `cargo xtask firefox-test` 238 in Firefox; composing
   and fingers that hold and draw are driven only in Chromium).
 - The Word file opened in Word itself (LibreOffice opens and prints it).

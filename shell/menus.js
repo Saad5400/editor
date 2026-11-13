@@ -37,10 +37,18 @@ export const ENTRIES = {
     // What is picked may have gone while the clipboard was written: then nothing is erased.
     cut: { needs: 'picked', run: (view) => view.toClipboard().then(() => view.picked() && view.run('delete-backward')) },
     paste: { run: (view) => view.fromClipboard() },
+    'block-up': does('move-block-up'),
+    'block-down': does('move-block-down'),
     'add-row': does('add-row'),
     'add-row-above': does('add-row', { before: true }),
     'add-column': does('add-column'),
     'add-column-before': does('add-column', { before: true }),
+    'row-up': does('move-row', { before: true }),
+    'row-down': does('move-row'),
+    'column-back': does('move-column', { before: true }),
+    'column-on': does('move-column'),
+    'duplicate-row': does('duplicate-row'),
+    'duplicate-column': does('duplicate-column'),
     'title-row': does('set-table-titles', { row: true }),
     'title-column': does('set-table-titles', { column: true }),
     'delete-row': does('delete-row'),
@@ -54,9 +62,12 @@ export const ENTRIES = {
 export const PICKED = ['bold', 'italic', 'underline', 'strike', 'link', 'color', 'highlight'];
 export const SLASH = ['paragraph', 'title-1', 'title-2', 'title-3', '|', 'bullets', 'numbers', 'checks', 'quote', '|', 'table', 'rule', 'picture', 'note'];
 export const PICTURE = ['picture-float', 'picture-wrap', 'picture-lock', 'picture-alt', 'picture-crop', '|', 'picture-remove'];
+export const BLOCK = ['block-up', 'block-down', '|', 'paragraph', 'title-1', 'title-2', 'title-3', 'bullets', 'numbers', 'checks', 'quote', '|', 'block-remove'];
 export const CONTEXT = [
     'cut', 'copy', 'paste', '|',
-    'add-row-above', 'add-row', 'add-column-before', 'add-column', 'delete-row', 'delete-column', '|',
+    'add-row-above', 'add-row', 'add-column-before', 'add-column', '|',
+    'row-up', 'row-down', 'column-back', 'column-on', 'duplicate-row', 'duplicate-column', '|',
+    'delete-row', 'delete-column', '|',
     'merge-cells', 'split-cell', 'title-row', 'title-column', 'delete-table',
 ];
 
@@ -69,10 +80,19 @@ export const WORDS = {
         copy: 'نسخ',
         cut: 'قص',
         paste: 'لصق',
+        'block-up': 'نقل الفقرة إلى أعلى',
+        'block-down': 'نقل الفقرة إلى أسفل',
+        'block-remove': 'حذف الفقرة',
         'add-row': 'صف جديد تحت هذا الصف',
         'add-row-above': 'صف جديد فوق هذا الصف',
         'add-column': 'عمود جديد بعد هذا العمود',
         'add-column-before': 'عمود جديد قبل هذا العمود',
+        'row-up': 'نقل الصف إلى أعلى',
+        'row-down': 'نقل الصف إلى أسفل',
+        'column-back': 'نقل العمود قبل العمود السابق',
+        'column-on': 'نقل العمود بعد العمود التالي',
+        'duplicate-row': 'صف آخر مثل هذا الصف',
+        'duplicate-column': 'عمود آخر مثل هذا العمود',
         'title-row': 'جعل الصف الأول صف عناوين',
         'title-column': 'جعل العمود الأول عمود عناوين',
         'delete-row': 'حذف الصف',
@@ -98,10 +118,19 @@ export const WORDS = {
         copy: 'Copy',
         cut: 'Cut',
         paste: 'Paste',
+        'block-up': 'Move the block up',
+        'block-down': 'Move the block down',
+        'block-remove': 'Delete the block',
         'add-row': 'Row below',
         'add-row-above': 'Row above',
         'add-column': 'Column after',
         'add-column-before': 'Column before',
+        'row-up': 'Move the row up',
+        'row-down': 'Move the row down',
+        'column-back': 'Move the column before the one before it',
+        'column-on': 'Move the column after the one after it',
+        'duplicate-row': 'Another row like this one',
+        'duplicate-column': 'Another column like this one',
         'title-row': 'Make the first row a row of titles',
         'title-column': 'Make the first column a column of titles',
         'delete-row': 'Delete row',
@@ -378,6 +407,24 @@ export function menus(view, options = {}) {
         };
     }
 
+    // --- A press on the grip beside a block: what can be done with that block. ---
+    if (options.block !== false) {
+        let held = null;
+        const remove = {
+            name: 'block-remove',
+            command: () => held !== null && view.can('remove-block', { ref: held }),
+            run: () => view.run('remove-block', { ref: held }),
+        };
+        const about = (options.block ?? BLOCK).map((given) => entry(given === 'block-remove' ? remove : given));
+        view.onGrip = (block) => {
+            held = block.id;
+            const spot = view.spot({ page: block.page, x: block.x, y: block.y });
+            view.send(new Request().click(block.page, block.x + 1, block.y + 1, false));
+            open(about, { left: spot.left, top: spot.top + 22 });
+            slashed = false;
+        };
+    }
+
     // --- The other button of the mouse: what can be done where it was pressed. ---
     const context = options.context === false ? null : (options.context ?? CONTEXT).map(entry);
     if (context) {
@@ -567,6 +614,7 @@ export function menus(view, options = {}) {
                 view.onKey = null;
             }
             view.onPlus = null;
+            view.onGrip = null;
         },
     };
 }

@@ -31,7 +31,9 @@ const NARROW = 640;
  *
  * `upload`: a function handed a picture's `File` the user chose, pasted or dropped, that keeps it
  * and resolves with the address the document names it by. Without it small pictures are kept in
- * the document itself.
+ * the document itself. `keeps`: a function that says of a picture's address whether it is one of
+ * the application's own; a picture pasted with text from anywhere else is fetched and handed to
+ * `upload`. Without it, the addresses of the page's own site are.
  *
  * `reading`: `true` to show the document to be read on a small screen — one column as wide as the
  * window — instead of as it is printed; `'auto'` to do so in a window narrower than 640 pixels.

@@ -27,8 +27,8 @@ const LOOKS = ['bold', 'italic', 'underline', 'strike', 'code', 'raise', 'font',
 
 /** The words the view shows itself; `words` in the options replace any. */
 export const WORDS = {
-    ar: { copy: 'نسخ', cut: 'قص', paste: 'لصق', all: 'تحديد الكل', link: 'عنوان الرابط', ok: 'موافق', remove: 'إزالة', cancel: 'إلغاء', alt: 'وصف ما تعرضه الصورة بالكلمات', grip: 'اسحب لنقل الفقرة', plus: 'إدراج عنصر هنا', change: 'تغيير الرابط', text: 'نص المستند. للخروج من المحرر اضغط Escape ثم Tab' },
-    en: { copy: 'Copy', cut: 'Cut', paste: 'Paste', all: 'Select all', link: 'Link address', ok: 'OK', remove: 'Remove', cancel: 'Cancel', alt: 'What the picture shows, in words', grip: 'Drag to move the block', plus: 'Put something in here', change: 'Change the link', text: 'Document text. To leave the editor press Escape, then Tab' },
+    ar: { copy: 'نسخ', cut: 'قص', paste: 'لصق', all: 'تحديد الكل', link: 'عنوان الرابط', ok: 'موافق', remove: 'إزالة', cancel: 'إلغاء', alt: 'وصف ما تعرضه الصورة بالكلمات', grip: 'اسحب لنقل الفقرة', gripMenu: 'اسحب لنقل الفقرة، أو اضغط لعرض ما يمكن فعله بها', plus: 'إدراج عنصر هنا', change: 'تغيير الرابط', text: 'نص المستند. للخروج من المحرر اضغط Escape ثم Tab' },
+    en: { copy: 'Copy', cut: 'Cut', paste: 'Paste', all: 'Select all', link: 'Link address', ok: 'OK', remove: 'Remove', cancel: 'Cancel', alt: 'What the picture shows, in words', grip: 'Drag to move the block', gripMenu: 'Drag to move the block, or press for what can be done with it', plus: 'Put something in here', change: 'Change the link', text: 'Document text. To leave the editor press Escape, then Tab' },
 };
 
 const A4 = { width: 595, height: 842, top: 72, bottom: 72, start: 72, end: 72, rtl: false };
@@ -125,6 +125,8 @@ export class EditorView {
         // Where the application keeps a picture the user brings: handed the file, it answers the
         // address the document is to name it by. Without it a small picture is kept in the document.
         this.upload = options.upload ?? null;
+        // Which addresses of pictures are the application's own: the page's site, unless it says.
+        this.keeps = options.keeps ?? ((src) => !src.startsWith('data:') && new URL(src, location.href).origin === location.origin);
         // The words on the menu a finger gets beside what it picked.
         // The words the view itself shows, in the language its page is in (`lang` in the options
         // says otherwise): Arabic unless the page says English.
@@ -2024,7 +2026,11 @@ export class EditorView {
             this.grip.addEventListener('pointerdown', (event) => {
                 event.preventDefault();
                 event.stopPropagation();
-                this.carried = { block: this.gripped, to: null, after: false };
+                // Only the first button takes the block, and only where the user may write.
+                if (event.button !== 0 || !this.editable) {
+                    return;
+                }
+                this.carried = { block: this.gripped, to: null, after: false, from: [event.clientX, event.clientY], moved: false };
                 this.grip.setPointerCapture(event.pointerId);
             });
             this.grip.addEventListener('pointermove', (event) => this.carry(event));
@@ -2033,6 +2039,9 @@ export class EditorView {
             }
         }
         this.gripped = block;
+        const says = this.onGrip ? this.words.gripMenu : this.words.grip;
+        this.grip.title = says;
+        this.grip.setAttribute('aria-label', says);
         const k = this.scale / AU;
         const fromRight = block.x > (this.sheet.width * AU) / 2;
         // Beside a thing to tick the grip stands further out: its box is pressed, not the grip.
@@ -2072,6 +2081,12 @@ export class EditorView {
         if (!this.carried) {
             return;
         }
+        // A hand that only shakes a little presses the grip; it does not carry the block.
+        const [startX, startY] = this.carried.from;
+        if (!this.carried.moved && Math.hypot(event.clientX - startX, event.clientY - startY) < 4) {
+            return;
+        }
+        this.carried.moved = true;
         const { page, x, y } = this.place(event);
         const over = this.blockAt(page, x, y) ?? this.blocksOn(page)[0];
         if (!over) {
@@ -2096,6 +2111,11 @@ export class EditorView {
         const carried = this.carried;
         this.carried = null;
         this.dropLine?.remove();
+        // Pressed and let go where it was: what can be done with the block, where a list of it is there.
+        if (done && carried && !carried.moved) {
+            this.onGrip?.(carried.block);
+            return;
+        }
         if (!done || !carried?.to || carried.to.index === carried.block.index) {
             return;
         }
@@ -2992,8 +3012,53 @@ export class EditorView {
         if (!content) {
             return false;
         }
+        // Pictures the document had before are kept somewhere already.
+        const had = this.upload ? new Set((this.ask('images', { whole: true }) ?? []).map((image) => image.src)) : null;
+        const mark = this.engine.steps();
         const [done] = this.send(this.request().run('paste', content), true).results.slice(-1);
+        if (done.changed && had) {
+            const named = Object.entries(content).filter(([name]) => name.endsWith('.image'));
+            const foreign = [...new Set(named.map(([, src]) => src))].filter((src) => !had.has(src) && !this.keeps(src));
+            if (foreign.length > 0) {
+                this.keeping = this.keepPasted(foreign, mark);
+            }
+        }
         return Boolean(done.changed);
+    }
+
+    /**
+     * Have the application keep the pictures that came in with pasted text from somewhere else —
+     * written into the HTML, or at another site's address — and name them in the document by where
+     * it keeps them. A picture that cannot be fetched stays at the address it came with. One step
+     * with the paste to take back, unless the user went on writing meanwhile.
+     */
+    async keepPasted(addresses, mark) {
+        let after = this.engine.steps();
+        for (const from of addresses) {
+            let src = null;
+            try {
+                const answer = await fetch(from);
+                const file = answer.ok ? await answer.blob() : null;
+                if (file && PICTURES.test(file.type)) {
+                    src = await this.upload(new File([file], `pasted.${file.type.split('/')[1]}`, { type: file.type }));
+                }
+            } catch {
+                src = null;
+            }
+            if (!src || !this.engine) {
+                continue;
+            }
+            const alone = this.engine.steps() === after;
+            (this.ask('images', { whole: true }) ?? []).forEach((image, index) => {
+                if (image.src === from) {
+                    this.run('set-image-source', { index, src, width: image.width, height: image.height }, { still: true });
+                }
+            });
+            if (alone) {
+                this.engine.join_since(mark);
+            }
+            after = this.engine.steps();
+        }
     }
 
     /**

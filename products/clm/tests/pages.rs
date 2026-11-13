@@ -11249,6 +11249,7 @@ fn a_block_nobody_named_is_known_by_its_own_id() {
     assert_eq!(paragraph::find(world.doc(), &ids[1]), Some(second));
     // An id that is no block's — a made-up one, or a part of a table — finds nothing.
     assert_eq!(paragraph::find(world.doc(), "00000000-0000-7000-8000-000000000000"), None);
+    assert_eq!(paragraph::find(world.doc(), &world.doc().root().id().to_string()), None);
     let only = ask(&world, &Args::new().with("ref", word(&ids[1])));
     assert_eq!(only.len(), 1);
     assert_eq!(only[0].said.str("text"), Ok("two words"));
