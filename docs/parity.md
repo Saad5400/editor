@@ -110,7 +110,7 @@ Nothing in CLM itself uses this editor yet (`integrations/clm/README.md`). Every
 | Page count, page and gap rects, "settled" promise, repagination notice | `met` | `view.state.pages`, `view.top(page)`, `pageWidth/pageHeight`, `view.spot`, `view.state.complete`, `await view.whenComplete()` | Listeners are not called for layout-only steps; the promise is |
 | Letterhead, cover, backdrops, pages panel with thumbnails and outline | `met` | `backdrop`, `cover` (ADR 0032), `view.thumbnail`, `view.revealPage`, `ask('titles')` (clause titles are titles: `plugins/clause` `r.title`) | The panel itself is CLM's |
 | Zoom steps, fit-width, pinch/wheel, persisted | `met` | `view.setZoom`, `view.fitWidth`, wheel, pinch, keys | Remembering the preference is CLM's |
-| Imported-PDF mode: page aspect, rotation, lazy raster, overlays | `partly` | `profile: 'pages'`; fields at their shares of the page | A4 only. Rotation, and who rasters the pages and when: not determined |
+| Imported-PDF mode: page aspect, rotation, lazy raster, overlays | `partly` | `profile: 'pages'`; fields at their shares of the page; a sheet of the file's own size (`pdfSheet`) | One size for all the pages of a file. Rotation, and who rasters the pages and when: not determined |
 
 ## Editing surface and UI hooks
 
@@ -172,7 +172,7 @@ Nothing in CLM itself uses this editor yet (`integrations/clm/README.md`). Every
 | Item | Verdict | Evidence | Missing |
 | --- | --- | --- | --- |
 | Accept the Word importer's output | `met` | The import reads `lineHeight`, data-URI block images, `textAlign: null`, doc `dir`, `colspan/colwidth/dir`; `PUT /v1/docs/<doc>` with `{"import": …}` makes a document of it | `anchorId` is lost. `view.bringWord` reads a `.docx` in the browser besides |
-| Accept the PDF importer's output | `partly` | `a_contract_that_is_pdf_pages_is_a_block_a_page_with_its_fields_on_them`; the same `PUT … {"import": …}` | A4 only |
+| Accept the PDF importer's output | `met` | `a_contract_that_is_pdf_pages_is_a_block_a_page_with_its_fields_on_them`, `…_of_another_size_is_set_on_a_sheet_of_that_size`; `PUT … {"import": …}` | The application adds `pdfSheet` to the JSON: the old JSON never held the pages' size. One size for all pages |
 | Headless PDF render with cover, letterhead, values, appendix, readiness | `met differently` | `GET/POST /v1/docs/<doc>/pdf` (`cover`, `backdrop`, `pictures`, `clean`, `values` for one file, `appendix` pages after the last); no browser, so no readiness signal is needed | The appendix pages are pictures the application makes; the server writes no words of its own into them |
 | Identical page breaks and boxes in editor and PDF | `met` | One engine; `shaping_of_a_fixed_text_has_not_changed` natively and in wasm | The server must hold the same font files |
 | Field geometry in PDF points | `met differently` | `ask('fields')` in 1/64 point from the sheet's top left | CLM adds the cover offset and flips the origin. The PDF itself has no form fields |
@@ -207,8 +207,8 @@ Visible to a user, or blocking the move of CLM, most important first:
    before/after rows, the PHP splice and the preview mode are replaced by suggestions and comments,
    and nothing ports the old rows or their tests.
 3. **Old versions and Yjs state are not carried.** A moved contract starts with no history.
-4. **PDF contracts are A4 only.** (Old JSON — what CLM's Word and PDF importers produce — is made
-   into a document by `PUT /v1/docs/<doc>` with `{"import": …}`, besides `ed-clm-migrate`.)
+4. **A PDF contract's pages are all one size**: A4, or what the application says with `pdfSheet`
+   when it sends the old JSON (`PUT /v1/docs/<doc>` with `{"import": …}`, or `ed-clm-migrate`).
 5. **Editors without a room save bytes, not JSON**: `view.snapshot()` and `mount({ snapshot })`.
    The Filament and clause editors keep those bytes where they kept JSON.
 6. **The signed PDF has no form fields** to fill in a PDF reader. (Values are filled for one file
@@ -237,5 +237,5 @@ run or a longer read of `shell/editor.js` than this pass gave it. Figures quoted
 
 ## Tally
 
-103 items: `met` 31, `met differently` 31, `replaced by design` 22, `partly` 14, `not met` 1,
+103 items: `met` 32, `met differently` 31, `replaced by design` 22, `partly` 13, `not met` 1,
 `application side` 4.

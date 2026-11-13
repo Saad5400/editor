@@ -1440,3 +1440,43 @@ fn rows_split_off_a_tall_cell_go_back_under_their_row_and_text_may_say_how_tall_
         texts(&doc)
     );
 }
+
+#[test]
+fn a_contract_that_is_pdf_pages_of_another_size_is_set_on_a_sheet_of_that_size() {
+    let field = r#"{"id":"sign","name":"Sign","type":"signature","settings":{"page":1,"widthPct":0.25,"heightPct":0.1,"relativeXPct":0.5,"relativeYPct":0.75}}"#;
+    let json = |sheet: &str| {
+        format!(
+            r#"{{"type":"doc","attrs":{{"blockVariables":[{field}]{sheet}}},"content":[{{"type":"pdfPage","attrs":{{"number":1}}}}]}}"#
+        )
+    };
+    let read = |sheet: &str| {
+        let (doc, _) = made(&json(sheet));
+        let root = doc.root().id();
+        let block = text_blocks(&doc)[0];
+        let int = |value: Option<AttrValue>| match value {
+            Some(AttrValue::Int(units)) => Some(units),
+            _ => None,
+        };
+        (
+            (int(attr(&doc, root, document::PAGE_WIDTH)), int(attr(&doc, root, document::PAGE_HEIGHT))),
+            (int(prop(&doc, block, 0, image::WIDTH, false)), int(prop(&doc, block, 0, image::HEIGHT, false))),
+            (int(prop(&doc, block, 1, field::X, false)), int(prop(&doc, block, 1, field::WIDTH, false))),
+        )
+    };
+    // A sheet of the letter size, as the application says it from the file's pages.
+    let letter = read(r#","pdfSheet":{"width":612,"height":792}"#);
+    assert_eq!(letter.0, (Some(612 * 64), Some(792 * 64)));
+    assert_eq!(letter.1, (Some(612 * 64), Some(792 * 64)), "the page's picture covers the sheet");
+    assert_eq!(letter.2, (Some(306 * 64), Some(153 * 64)), "shares of that sheet");
+    // None said, or what is no size of a sheet: A4, and the document says no size of its own.
+    for sheet in [
+        "",
+        r#","pdfSheet":{"width":612}"#,
+        r#","pdfSheet":{"width":5,"height":792}"#,
+        r#","pdfSheet":"letter""#,
+    ] {
+        let usual = read(sheet);
+        assert_eq!(usual.0, (None, None), "{sheet}");
+        assert_eq!(usual.1, (Some(595 * 64), Some(842 * 64)), "{sheet}");
+    }
+}

@@ -47,8 +47,25 @@ pub struct Report {
 /// What the picture of a page of a contract that is a PDF is named in the document, before the page's
 /// number. The program that hosts the editor says where that picture is had from.
 pub const PDF_PAGE: &str = "/pdf-page/";
-/// The sheet such a contract is set on: A4. Fields stand at shares of it.
+/// The sheet such a contract is set on where it says none: A4. Fields stand at shares of it.
 const PDF_SHEET: (Au, Au) = (Au::points(595), Au::points(842));
+
+/// The sheet a contract that is a PDF says its pages are, in points — `pdfSheet: { width, height }`
+/// among the document's own attributes, which the application writes from what it keeps about the
+/// file's pages, for the old editor's JSON never held it — or A4. One sheet for all its pages.
+fn pdf_sheet(old: &Value) -> (Au, Au) {
+    let said = old.get("attrs").and_then(|attrs| attrs.get("pdfSheet"));
+    let side = |name: &str| {
+        let points = said?.get(name)?.as_f64().filter(|points| (72.0..=4000.0).contains(points))?;
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "a length checked to be between 72 and 4000 points"
+        )]
+        let units = (points * 64.0).round() as i32;
+        Some(Au(units))
+    };
+    side("width").zip(side("height")).unwrap_or(PDF_SHEET)
+}
 
 /// One step of an indent in the old editor: two rem, at sixteen pixels a rem.
 const INDENT: Au = Au::points(24);
@@ -72,6 +89,8 @@ struct Writer {
     gap: Option<f64>,
     /// The block made of each page of a contract that is a PDF, by the page's number.
     pdf_pages: BTreeMap<u64, NodeId>,
+    /// How large the pages of a contract that is a PDF are.
+    pdf_sheet: (Au, Au),
     /// While the blocks for the head or the foot of pages are written: the block made of each of the
     /// old paragraphs, by the number Word gave the paragraph.
     story: Option<BTreeMap<u64, NodeId>>,
@@ -757,7 +776,7 @@ impl Writer {
         let block = self.block(place, paragraph::NODE, &setting)?;
         self.pdf_pages.insert(number, block);
         let key = |name: &str| prop_key(&Name::new(name), false);
-        let (wide, tall) = PDF_SHEET;
+        let (wide, tall) = self.pdf_sheet;
         let props = Props::default().with(&[
             (key(image::IMAGE), Some(word(&format!("{PDF_PAGE}{number}")))),
             (key(image::WIDTH), Some(length(wide))),
@@ -783,7 +802,12 @@ impl Writer {
         {
             self.set(root, name, AttrValue::Int(0))?;
         }
-        let (wide, tall) = (i64::from(PDF_SHEET.0.0), i64::from(PDF_SHEET.1.0));
+        let (wide, tall) = (i64::from(self.pdf_sheet.0.0), i64::from(self.pdf_sheet.1.0));
+        // A sheet that is not the usual one is said: the document's pages are as large as the file's.
+        if self.pdf_sheet != PDF_SHEET {
+            self.set(root, document::PAGE_WIDTH, AttrValue::Int(wide))?;
+            self.set(root, document::PAGE_HEIGHT, AttrValue::Int(tall))?;
+        }
         for old_field in fields {
             let settings = old_field.get("settings");
             let share = |name: &str, of: i64| {
@@ -1801,6 +1825,7 @@ pub fn import(json: &str) -> Result<(Document, Report), ImportError> {
         names: BTreeSet::new(),
         story: None,
         pdf_pages: BTreeMap::new(),
+        pdf_sheet: pdf_sheet(&old),
         rtl: page_rtl(&old),
         gap: None,
     };
