@@ -323,6 +323,22 @@ impl TextBlock {
     /// A label as one line of text in the look the node's text starts from, read in the node's direction.
     fn label(&self, node: &Node, text: &str, rtl: bool, cx: &Cx<'_>) -> Para {
         let start = self.styles.node_text(node, &self.text);
+        // A label is set as the first words after it are: in their family, their size and their
+        // colour, so that a number does not stand in another font beside its item.
+        let first = match node.body() {
+            Body::Inline(runs) => {
+                let looks =
+                    runs.iter().filter(|run| run.is_live()).map(|run| self.styles.text(run.props(), &start));
+                looks.into_iter().find(|look| look.object.is_none())
+            }
+            _ => None,
+        };
+        let start = match first {
+            Some(first) => {
+                TextStyle { families: first.families, size: first.size, color: first.color, ..start }
+            }
+            None => start,
+        };
         let base = if rtl { Base::Rtl } else { Base::Ltr };
         // A box to tick is drawn, not written: no font need have its sign.
         let ticked = match text {

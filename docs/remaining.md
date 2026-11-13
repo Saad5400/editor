@@ -83,8 +83,8 @@ the window, the page keys by a window's height, F3). Left, all of them polish:
   pixels the bar is four rows; hints are the browser's. (The bar is one stop of the Tab key.)
   (Colours are chosen from ready ones, with none at their head; the size list shows the size
   the block gives its text; a link has a hand over it and a small box at a click.)
-- Looks: a list's numbers are set in the Arabic font beside Latin text; `a)` becomes `a.`.
-  (The line down a quote stands before an item's number, not over it.)
+- Looks: `a)` becomes `a.`. (An item's number is set as its first words are — their family,
+  size and colour; the line down a quote stands before an item's number, not over it.)
 - The picture cut to size is shown in the middle of the window, not where the picture is.
   (A place found is shown below the find bar, not under it. The wheel keeps the place under the
   pointer where it is while the pages grow; the bar's `zoom` shows and sets their size.)

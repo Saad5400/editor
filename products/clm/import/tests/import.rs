@@ -1547,4 +1547,9 @@ fn a_field_in_the_text_that_said_it_stood_over_the_page_floats_there() {
         "content":[{"type":"paragraph","content":[{"type":"text","text":"Body"}]}]}"#;
     let (doc, report) = made(json);
     assert_eq!((texts(&doc), report.floating), (vec!["Body".to_owned()], 0));
+    let ed_api::model::Body::Blocks(head) = document::story(&doc, true).unwrap().body().clone() else {
+        panic!("a holder of blocks")
+    };
+    let head = head.iter().next().unwrap().node().id();
+    assert_eq!(doc.text(head).unwrap(), "Head \u{FFFC}", "the field is in the head's line still");
 }

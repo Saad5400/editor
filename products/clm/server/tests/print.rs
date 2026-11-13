@@ -630,7 +630,11 @@ fn a_font_file_of_many_weights_is_read_at_the_weights_said_for_its_family() {
     assert_ne!(at(Some(300)).digest(), at(None).digest());
     assert_eq!((at(Some(900)).weight(), at(Some(1)).weight()), (Some(700), Some(160)));
     // A file that says its heaviest weight before its lightest is read all the same.
-    let fvar = bytes.windows(4).skip(12).position(|tag| tag == b"wght").map(|at| at + 12).unwrap();
+    let word = |at: usize| usize::from(u16::from_be_bytes([bytes[at], bytes[at + 1]]));
+    let table = (0..word(4)).map(|n| 12 + 16 * n).find(|at| &bytes[*at..at + 4] == b"fvar").unwrap();
+    let table = (word(table + 8) << 16) | word(table + 10);
+    let fvar = table + word(table + 4);
+    assert_eq!(&bytes[fvar..fvar + 4], b"wght");
     let mut turned = bytes.clone();
     let (lightest, heaviest) = (bytes[fvar + 4..fvar + 8].to_vec(), bytes[fvar + 12..fvar + 16].to_vec());
     turned[fvar + 4..fvar + 8].copy_from_slice(&heaviest);
