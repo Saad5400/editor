@@ -729,7 +729,10 @@ impl Writer {
             return Ok(());
         };
         let page = old_page(old);
-        let stands = stands(&self.doc, self.fonts.as_ref());
+        // The document is laid out only where something floats: most have nothing that does.
+        let pictures = attrs.and_then(|attrs| attrs.get("floatingImages")).and_then(Value::as_array);
+        let floats = !fields.is_empty() || pictures.is_some_and(|pictures| !pictures.is_empty());
+        let stands = if floats { stands(&self.doc, self.fonts.as_ref()) } else { Vec::new() };
         // Those the old editor kept in the text in its older shape said where they stood from
         // the text's own corner: they float from the first block, as they did.
         let older = fields.len().saturating_sub(loose_fields);
