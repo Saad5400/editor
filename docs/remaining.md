@@ -104,8 +104,12 @@ the window, the page keys by a window's height, F3). Left, all of them polish:
 
 ## What comes over from the old editor (ADR 0049)
 
-- Measured against the old page, 767 of 1,314 blocks stand on their old page (112 before the
-  old style sheet's sizes, lines and rooms were carried over). Left: a page that may end between a clause's title and its body, the step
+- Measured against the old page, how many of 1,314 blocks stand on their old page is the
+  font's to say more than the layout's: measured again on 2026-11-13 — the same before and
+  after fields came to flow with their lines — 1,035 with Noto Naskh Arabic, 1,018 with Noto
+  Sans Arabic, 990 with IBM Plex Sans Arabic (half of those within 63 pixels of where they
+  stood), 656 with Tajawal, Almarai or Cairo, 465 with Amiri (112 before the old style sheet's
+  sizes, lines and rooms were carried over; 767 was read on 2026-11-12 with another stand-in). Left: a page that may end between a clause's title and its body, the step
   of a list's level, the room at a cell's sides — and the contracts' own fonts, which decide
   where lines break and are not on the machine that measures.
 
