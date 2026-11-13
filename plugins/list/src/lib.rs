@@ -39,6 +39,8 @@ pub const CHECK: &str = "check";
 pub const KINDS: [&str; 8] = [BULLET, DECIMAL, ALPHA, ROMAN, ABJAD, LEGAL, INDIC, CHECK];
 /// True on an item of things to tick that is ticked.
 pub const CHECKED: &str = "list-checked";
+/// True on an item whose number is closed by a bracket — `1)`, `a)` — and not by a point.
+pub const BRACKET: &str = "list-bracket";
 /// Tick the caret's item of things to tick — or every such item picked —, or untick it: with
 /// `value` true or false as said, without it the other way round from what the first one is.
 pub const TOGGLE_CHECK: &str = "toggle-check";
@@ -202,8 +204,22 @@ fn labels(children: &[Arc<Node>]) -> Vec<Option<Arc<str>>> {
         Arc::from(if ticked { ed_api::inline::TICKED_BOX } else { ed_api::inline::EMPTY_BOX })
     };
     let counted = counted(children).into_iter().zip(children);
+    // A number an item closes with a bracket, as it was typed: `1)`, not `1.`.
+    let closed = |node: &Arc<Node>, label: Arc<str>| -> Arc<str> {
+        let bracket = node.attr(key(BRACKET)) == Some(&AttrValue::Bool(true));
+        match label.strip_suffix('.').filter(|_| bracket) {
+            Some(number) => Arc::from(format!("{number})")),
+            None => label,
+        }
+    };
     counted
-        .map(|(item, node)| if kind(node) == Some(CHECK) { Some(boxed(node)) } else { item.and_then(label) })
+        .map(|(item, node)| {
+            if kind(node) == Some(CHECK) {
+                Some(boxed(node))
+            } else {
+                item.and_then(label).map(|label| closed(node, label))
+            }
+        })
         .collect()
 }
 
@@ -378,6 +394,16 @@ fn start_by_typing(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError
     if matches!(typed.as_str(), "[x]" | "[X]") {
         tx.set_attr(node, key(CHECKED), Some(AttrValue::Bool(true)))?;
     }
+    // A number typed with a bracket after it keeps the bracket; one that joins a list is closed
+    // as the item before it is.
+    let before_it = before(tx.doc(), node).filter(|left| kind(left) == Some(asked));
+    let bracket = match before_it {
+        Some(left) if number.is_none() => left.attr(key(BRACKET)) == Some(&AttrValue::Bool(true)),
+        _ => typed.ends_with(')'),
+    };
+    if bracket && asked != CHECK && asked != BULLET {
+        tx.set_attr(node, key(BRACKET), Some(AttrValue::Bool(true)))?;
+    }
     tx.place_caret(node, 0)?;
     Ok(Applied::Yes)
 }
@@ -406,6 +432,7 @@ impl Plugin for List {
             r.attr(AttrSpec { name: Name::new(name), value: ValueType::Int, on: on() })?;
         }
         r.attr(AttrSpec { name: Name::new(CHECKED), value: ValueType::Bool, on: on() })?;
+        r.attr(AttrSpec { name: Name::new(BRACKET), value: ValueType::Bool, on: on() })?;
         r.stays_at_split(&Name::new(START));
         // The item split off one that is ticked is not ticked itself.
         r.stays_at_split(&Name::new(CHECKED));

@@ -8100,7 +8100,7 @@ fn a_marker_and_a_space_typed_at_the_start_of_a_paragraph_start_a_list_or_a_titl
         [list::BULLET, list::BULLET, list::DECIMAL, list::DECIMAL, list::INDIC, list::ALPHA, list::ABJAD]
     );
     // Each numbered item counts from the number that was typed.
-    assert_eq!(world.labels()[2..5], ["3.", "1.", "٢."]);
+    assert_eq!(world.labels()[2..5], ["3.", "1)", "٢."]);
     // Counted on in those digits: the twelfth item after it is ١٤.
     world.caret(4, 0);
     world.run(list::SET_LIST_START, &Args::new().with("value", int(14)));
@@ -8157,6 +8157,22 @@ fn a_marker_and_a_space_typed_at_the_start_of_a_paragraph_start_a_list_or_a_titl
     assert_eq!((world.texts()[8].as_str(), list(&world, 8)), ("-", String::new()));
     world.doc().check().unwrap();
     world.settle();
+    // A number typed with a bracket keeps it, and so do the items that follow it; one typed
+    // with a point has a point.
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["", ""]);
+    world.caret(0, 0);
+    world.type_text("1)");
+    world.type_text(" ");
+    world.type_text("first");
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    world.type_text("second");
+    world.caret(2, 0);
+    world.type_text("a.");
+    world.type_text(" ");
+    world.type_text("lettered");
+    assert_eq!(world.texts(), ["first", "second", "lettered"]);
+    assert_eq!(world.labels(), ["1)", "2)", "a."]);
     // The key that ends a paragraph, pressed after a marker, does as the space does: the marker
     // goes, the paragraph is what it asked for, and no new paragraph is made.
     let mut world = World::new(sheet(260, 2000));
