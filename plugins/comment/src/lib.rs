@@ -30,7 +30,8 @@ pub const COMMENTS: &str = "comments";
 /// they stand there more than once, the stand whose words before and after are those said
 /// (`before`, `after`), or else the one nearest `near`. A quote of several lines is the end of
 /// that block, the blocks after it whole, and the start of the last. Words that are not found
-/// make no comment.
+/// make no comment — but a quote of one line whose block is gone, or holds it no longer, is
+/// looked for through the whole document, and the first block that holds it is taken.
 pub const ADD_COMMENT: &str = "add-comment";
 /// Answer the comment of this `id`: `text`, and `who` writes it. The answer is about the same words.
 pub const REPLY_COMMENT: &str = "reply-comment";
@@ -170,6 +171,15 @@ fn told(doc: &Document, args: &Args) -> Vec<Told> {
         if is_settled(range) {
             record = record.with("settled", AttrValue::Bool(true));
         }
+        // Where its words stand: the block they start in and how far into it, and the block and
+        // the place they end at — what lays a colour of the application's own over them.
+        let ends = doc.anchor_offset(&range.start).zip(doc.anchor_offset(&range.end));
+        if let Some((start, end)) = ends {
+            let place = |at: u64| AttrValue::Int(i64::try_from(at).unwrap_or(i64::MAX));
+            record =
+                record.with("block", word(&start.container.to_string())).with("from", place(start.offset));
+            record = record.with("to-block", word(&end.container.to_string())).with("to", place(end.offset));
+        }
         let at = doc.anchor_offset(&range.start).map(|at| (at.container, at.offset));
         found.push(Told { said: record, at, of: None });
     }
@@ -234,7 +244,26 @@ fn stand(text: &str, quote: &str, args: &Args) -> Result<Option<(u64, u64)>, Com
 fn quoted(tx: &Tx<'_>, args: &Args, name: &str) -> Result<Option<(NodeId, u64, NodeId, u64)>, CommandError> {
     let bad = |key: &str| CommandError::BadArg(Arc::from(key));
     let doc = tx.doc();
-    let block = paragraph::find(doc, name).ok_or_else(|| bad("ref"))?;
+    // Words kept by themselves are looked for through the whole document where their block is
+    // gone or holds them no longer: a note goes with its words, wherever they were moved to.
+    let one_line = |quote: &&str| !quote.trim().is_empty() && !quote.contains('\n');
+    let said = match args.get("quote") {
+        Some(AttrValue::Str(quote)) => Some(&**quote).filter(one_line),
+        _ => None,
+    };
+    let here = paragraph::find(doc, name);
+    let holds = |block: NodeId| said.is_some_and(|quote| doc.text(block).unwrap_or_default().contains(quote));
+    let elsewhere =
+        || ed_api::text_blocks(doc).into_iter().map(|block| block.id()).find(|block| holds(*block));
+    let block = match (here, said) {
+        (Some(block), Some(_)) if !holds(block) => elsewhere().unwrap_or(block),
+        (Some(block), _) => block,
+        (None, Some(_)) => match elsewhere() {
+            Some(block) => block,
+            None => return Ok(None),
+        },
+        (None, None) => return Err(bad("ref")),
+    };
     let text = doc.text(block).unwrap_or_default();
     let quote = match args.get("quote") {
         None | Some(AttrValue::Null) => None,

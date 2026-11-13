@@ -723,6 +723,53 @@ export class EditorView {
     }
 
     /**
+     * What happens when the user presses on words a comment is about: replace it to open the
+     * comment beside the pages. It is handed the comments there as `ask('comments')` tells them,
+     * the one made last first — answers to a comment are not among them.
+     */
+    onComment() {}
+
+    /** The comments about the words the caret stands in or at an end of, the last made first. */
+    commentsAt() {
+        const at = this.where();
+        const comments = (this.ask('comments') ?? []).filter((comment) => !comment.re && comment.block !== undefined);
+        if (!at || comments.length === 0) {
+            return [];
+        }
+        const order = new Map((this.ask('blocks') ?? []).map((block, index) => [block.id, index]));
+        const here = order.get(at.id);
+        const holds = (comment) => {
+            const [first, last] = [order.get(comment.block), order.get(comment['to-block'])];
+            if (here === undefined || first === undefined || last === undefined || here < first || here > last) {
+                return false;
+            }
+            return (here > first || at.offset >= comment.from) && (here < last || at.offset <= comment.to);
+        };
+        return comments.filter(holds).reverse();
+    }
+
+    /**
+     * Lay a colour of the application's own over the words one comment is about — the comment
+     * whose card the pointer is over, or the one picked — in place of the one shown so before;
+     * with no id, over none. `color` as `mark` takes it. Says whether the comment stands.
+     */
+    showComment(id, color = 0xffd43baa) {
+        const comment = id ? (this.ask('comments', { id }) ?? []).find((found) => found.id === id) : null;
+        if (!comment || comment.block === undefined) {
+            this.mark('comment-shown');
+            return false;
+        }
+        const blocks = (this.ask('blocks') ?? []).map((block) => block.id);
+        const [first, last] = [blocks.indexOf(comment.block), blocks.indexOf(comment['to-block'])];
+        const stretches = [];
+        for (let at = first; at >= 0 && at <= last; at += 1) {
+            stretches.push({ ref: blocks[at], from: at === first ? comment.from : 0, to: at === last ? comment.to : 0xffffffff, color });
+        }
+        this.mark('comment-shown', stretches);
+        return stretches.length > 0;
+    }
+
+    /**
      * What happens when the user presses on text the application laid a colour over (`mark`):
      * replace it to show the note, the finding or the search row the stretch stands for. It is
      * handed the group's name and the stretch as it was given — `{ ref, from, to, color }` with
@@ -1821,6 +1868,13 @@ export class EditorView {
         if (!extend && this.marks.size > 0) {
             for (const { group, stretch } of this.marksAt().reverse()) {
                 this.onMark(group, stretch);
+            }
+        }
+        // A press on words a comment is about: told with the comments there, the last made first.
+        if (!extend && this.onComment !== EditorView.prototype.onComment) {
+            const there = this.commentsAt();
+            if (there.length > 0) {
+                this.onComment(there);
             }
         }
     }

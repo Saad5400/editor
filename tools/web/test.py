@@ -1641,6 +1641,29 @@ def app_checks(browser, url):
     }})()""")
     check('content an application adds after a block it names is blocks of their own, with the caret where it was and one step to take back',
           added == {'done': True, 'more': 3, 'at': 1, 'texts': ['Terms', 'first', 'second'], 'kind': 'heading', 'same': True, 'none': False, 'back': 0}, added)
+    # A comment tells where its words stand; a press on them is told; the application shows one stronger.
+    commented = page.evaluate(f"""async () => {{
+        const view = {view};
+        await view.whenComplete();
+        view.host.scrollTop = 0;
+        view.run('pick-block', {{ ref: {ids[1]!r}, from: 0, to: 6 }});
+        view.run('add-comment', {{ text: 'why', who: 'Ann' }});
+        const [comment] = view.ask('comments');
+        const heard = [];
+        view.onComment = (comments) => heard.push(comments.map((found) => found.text));
+        const press = (offset) => {{
+            const [at] = view.ask('blocks', {{ ref: {ids[1]!r}, offset }});
+            view.click(at.page, at.x + 16, at.y + at.height / 2, false);
+        }};
+        press(3);
+        press(9);
+        const shown = [view.showComment(comment.id), view.engine.marked_at('comment-shown').length, view.showComment(null), view.showComment('1.1')];
+        delete view.onComment;
+        view.run('remove-comment', {{ id: comment.id }});
+        return {{ range: [comment.block === {ids[1]!r}, comment.from, comment['to-block'] === {ids[1]!r}, comment.to], heard, shown, left: view.ask('comments').length }};
+    }}""")
+    check('a comment tells where its words stand, a press on them is told, and the application shows one comment stronger',
+          commented == {'range': [True, 0, True, 6], 'heard': [['why']], 'shown': [True, 0, False, False], 'left': 0}, commented)
     # A font file of many weights is read at the weights the application says: lighter letters are narrower.
     weighed = page.evaluate("""async () => {
         const { mount } = await import('./mount.js');

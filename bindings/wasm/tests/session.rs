@@ -3120,7 +3120,7 @@ fn the_old_editor_s_review_cases_hold_for_suggestions_and_comments() {
     // Words that are not in the block, words a field stands in the middle of, and lines that do
     // not follow each other make no note; a block nobody knows is refused.
     let notes = about(&session).len();
-    assert_eq!(quote(&mut session, "gone", &ids[0], &[("quote", Arg::Str("the company"))]), [Ok(0)]);
+    assert_eq!(quote(&mut session, "gone", &ids[0], &[("quote", Arg::Str("words nobody wrote"))]), [Ok(0)]);
     assert_eq!(quote(&mut session, "over", &ids[2], &[("quote", Arg::Str("Between  and"))]), [Ok(0)]);
     assert_eq!(quote(&mut session, "apart", &ids[0], &[("quote", Arg::Str("terms\nBetween"))]), [Ok(0)]);
     let not_the_end = [("quote", Arg::Str("Payment\nx the fee 1 the fee 2 the fee 3\nBetween"))];
@@ -3128,6 +3128,21 @@ fn the_old_editor_s_review_cases_hold_for_suggestions_and_comments() {
     let other_words = [("quote", Arg::Str("terms\nother words\nBetween"))];
     assert_eq!(quote(&mut session, "others", &ids[0], &other_words), [Ok(0)]);
     assert_eq!(quote(&mut session, "none", &ids[0], &[("from", Arg::Int(3)), ("to", Arg::Int(3))]), [Ok(0)]);
-    assert!(quote(&mut session, "lost", "nobody", &[fee])[0].is_err());
+    assert!(quote(&mut session, "lost", "nobody", &[("from", Arg::Int(0)), ("to", Arg::Int(2))])[0].is_err());
     assert_eq!(about(&session).len(), notes);
+    // Words that left their block — or whose block is gone — are found where they are now, and
+    // the note says the block and the places its words stand at.
+    assert_eq!(quote(&mut session, "moved", &ids[0], &[("quote", Arg::Str("the company"))]), [Ok(2)]);
+    assert_eq!(
+        quote(&mut session, "unhoused", "a block that is gone", &[("quote", Arg::Str("Payment"))]),
+        [Ok(2)]
+    );
+    let told = ask(&session, comment::COMMENTS, &[]).unwrap();
+    let stands = |text: &str| {
+        let note = told.iter().find(|note| said(note, "text") == text).unwrap();
+        (said(note, "block"), said(note, "from"), said(note, "to-block"), said(note, "to"))
+    };
+    assert_eq!(stands("moved"), (ids[2].clone(), "14".to_owned(), ids[2].clone(), "25".to_owned()));
+    assert_eq!(stands("unhoused"), (ids[0].clone(), "0".to_owned(), ids[0].clone(), "7".to_owned()));
+    assert_eq!(stands("three"), (ids[0].clone(), "8".to_owned(), ids[2].clone(), "7".to_owned()));
 }

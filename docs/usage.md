@@ -382,8 +382,12 @@ copied carries. The server gives the same of a stored document:
   plain lines.
 - **Comments**: `view.run('add-comment', { text, who })` about what is picked — or, with no
   caret, about words of a block you name: `{ ref, quote, before, after, near, text, who }` finds
-  the words in that block (the stand the words around fit, or the nearest), `{ ref, from, to }`
-  says where they are; `reply-comment`,
+  the words in that block (the stand the words around fit, or the nearest) — or, where they
+  left it, in the first block of the document that holds them —, `{ ref, from, to }` says where
+  they are. `view.ask('comments')` tells each with where its words stand (`block`, `from`,
+  `to-block`, `to`); `view.onComment = (comments) => …` is told a press on such words, and
+  `view.showComment(id, color)` lays a colour of yours over one comment's words — the card the
+  pointer is over, the one picked — and `view.showComment(null)` over none; `reply-comment`,
   `edit-comment`, `remove-comment` with `{ id }`.
 - **Two earlier versions side by side**: `mount(host, { snapshot: await link.version(seq),
   seat: 'reader', fonts })` shows a saved version on a page of its own, to be read and not
