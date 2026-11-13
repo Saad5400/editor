@@ -144,11 +144,24 @@ pub fn named(file: &str) -> Option<(String, bool, bool)> {
 
 /// What reads a document as the old editor stored it — its JSON — into one of this editor's.
 pub fn reader() -> Arc<ed_bind_server::Reader> {
-    Arc::new(|file: &[u8]| {
+    reader_in(None)
+}
+
+/// As [`reader`], with the fonts the documents are set in ([`fonts`]): what floated over the old
+/// pages is put on the page it stood on by where the blocks stand in those fonts.
+pub fn reader_in(fonts: Option<Arc<Fonts>>) -> Arc<ed_bind_server::Reader> {
+    Arc::new(move |file: &[u8]| {
         let json = core::str::from_utf8(file).map_err(|error| error.to_string())?;
-        let (document, report) = ed_clm_import::import(json).map_err(|why| format!("{why:?}"))?;
+        let read = ed_clm_import::import_in(json, fonts.clone());
+        let (document, report) = read.map_err(|why| format!("{why:?}"))?;
         Ok((document, report.left_out))
     })
+}
+
+/// The fonts of a directory, as the files made of contracts are set in them: families, weights
+/// and those that stand in for others, as [`printer`] reads them.
+pub fn fonts(dir: &Path) -> Result<Arc<Fonts>, String> {
+    gathered(dir).map(|(fonts, ..)| Arc::new(fonts))
 }
 
 /// The file of a fonts directory that says at which weights a family held in one file of many

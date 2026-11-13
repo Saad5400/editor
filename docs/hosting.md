@@ -44,7 +44,10 @@ ed-clm-server <address> <documents> <secret file> [application's address [fonts 
   hexadecimal — in PHP, `hash_equals(hash_hmac('sha256', $body, $secret), $header)`. A message
   that is not answered with a 2xx is sent twice more, then given up.
 
-Documents of the old editor are moved once with `ed-clm-migrate <file> <documents>` [0020].
+Documents of the old editor are moved once with `ed-clm-migrate <file> <documents> [fonts]` [0020];
+give it the fonts directory the server makes files in, so that what floated over the old pages —
+a box to sign in, a stamp — is put on the page it stood on by where the blocks stand in those
+fonts (the server's `PUT … {"import": …}` reads in its own fonts directory the same way).
 
 The server keeps a document in memory while someone is in its room or the application asks about
 it; a room nobody is in is closed within two minutes and opened again from what is stored when

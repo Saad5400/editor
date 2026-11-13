@@ -43,6 +43,7 @@ ed-plugin-suggest = { path = "plugins/suggest" }
 ed-plugin-table = { path = "plugins/table" }
 ed-product-clm = { path = "products/clm" }
 ed-clm-import = { path = "products/clm/import" }
+ed-clm-server = { path = "products/clm/server" }
 blake3 = { version = "1", default-features = false }
 flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
 harfrust = "=0.15.0"

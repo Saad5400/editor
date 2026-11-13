@@ -341,6 +341,7 @@ version = "0.0.0"
 dependencies = [
  "ed-bind-server",
  "ed-clm-import",
+ "ed-clm-server",
 ]
 
 [[package]]

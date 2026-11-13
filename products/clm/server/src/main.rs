@@ -80,6 +80,14 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // An old document is read in the fonts its files are made in, where a directory of them is given.
+    let set_in = match fonts.as_ref().map(|fonts| ed_clm_server::fonts(&PathBuf::from(fonts))).transpose() {
+        Ok(fonts) => fonts,
+        Err(reason) => {
+            eprintln!("{reason}");
+            return ExitCode::FAILURE;
+        }
+    };
     let printer = match fonts.map(|fonts| ed_clm_server::printer(&PathBuf::from(fonts))).transpose() {
         Ok(printer) => printer,
         Err(reason) => {
@@ -89,7 +97,7 @@ fn main() -> ExitCode {
     };
     let hub = match Hub::new(PathBuf::from(dir), &ed_product_clm::plugins(), blank) {
         Ok(hub) => {
-            let hub = hub.with_reader(ed_clm_server::reader());
+            let hub = hub.with_reader(ed_clm_server::reader_in(set_in));
             let hub = match printer {
                 Some(printer) => hub.with_printer(printer),
                 None => hub,

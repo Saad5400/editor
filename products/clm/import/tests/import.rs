@@ -43,6 +43,29 @@ fn texts(doc: &Document) -> Vec<String> {
     text_blocks(doc).into_iter().map(|block| doc.text(block).unwrap()).collect()
 }
 
+/// Where what floats at a place of a block lands when the document is laid out: its page, and
+/// how far its left side is from the page's left and its top from the page's top. `rtl` says
+/// that the block's lines start at the right, and `wide` how wide the thing is.
+fn landed(
+    doc: &Document,
+    block: NodeId,
+    at: u64,
+    names: (&str, &str),
+    rtl: bool,
+    wide: i64,
+) -> (usize, i64, i64) {
+    let stands = ed_clm_import::stands(doc, None);
+    let (_, page, frame) = stands.iter().find(|(found, ..)| *found == block).unwrap();
+    let said = |name: &str| match prop(doc, block, at, name, false) {
+        Some(AttrValue::Int(units)) => units,
+        other => panic!("{name}: {other:?}"),
+    };
+    let (across, down) = (said(names.0), said(names.1));
+    let left = i64::from(frame.x.0);
+    let left = if rtl { left + i64::from(frame.width.0) - across - wide } else { left + across };
+    (*page, left, i64::from(frame.y.0) + down)
+}
+
 fn attr(doc: &Document, block: NodeId, name: &str) -> Option<AttrValue> {
     doc.node(block).unwrap().attr(attr_key(&Name::new(name))).cloned()
 }
@@ -924,41 +947,66 @@ fn fields_that_floated_over_the_page_float_from_the_first_block() {
        "display":"block","settings":{"required":true},"participant_id":"1","manuallyResized":false},
       {"id":"sig-1","name":"second","type":"text","x":"left","y":-10}
     ]"#;
-    let doc_of = |attrs: &str, first: &str| {
-        format!(
-            r#"{{"type":"doc","attrs":{{"blockVariables":{fields}{attrs}}},"content":[{first},
-              {{"type":"paragraph","content":[{{"type":"text","text":"after"}}]}}]}}"#
-        )
-    };
     let para =
         |text: &str| format!(r#"{{"type":"paragraph","content":[{{"type":"text","text":"{text}"}}]}}"#);
-    // A first block that starts at the left: across is what the old field said, in points.
-    let (doc, report) = made(&doc_of("", &para("first")));
-    assert_eq!(texts(&doc), ["\u{FFFC}\u{FFFC}first", "after"]);
+    let doc_of = |attrs: &str, first: &str, after: &str| {
+        format!(
+            r#"{{"type":"doc","attrs":{{"blockVariables":{fields}{attrs}}},"content":[{first},{}]}}"#,
+            para(after)
+        )
+    };
+    // The old editor kept how far a field stood from the corner of its page: it floats from the
+    // block that starts above that place, and lands where it stood.
+    let (doc, report) = made(&doc_of("", &para("first"), "after"));
+    assert_eq!(texts(&doc), ["\u{FFFC}first", "\u{FFFC}after"]);
     assert_eq!((report.fields, report.floating), (2, 2));
-    let block = text_blocks(&doc)[0];
-    let said = |doc: &Document, at: u64, name: &str| prop(doc, text_blocks(doc)[0], at, name, false);
+    let blocks = text_blocks(&doc);
+    let said = |doc: &Document, block: usize, name: &str| prop(doc, text_blocks(doc)[block], 0, name, false);
     let units = |pixels: i64| Some(AttrValue::Int(pixels * 48));
-    assert_eq!((said(&doc, 0, field::X), said(&doc, 0, field::Y)), (units(320), units(450)));
-    assert_eq!((said(&doc, 0, field::WIDTH), said(&doc, 0, field::KIND)), (units(250), word("signature")));
-    assert_eq!((said(&doc, 0, field::FIELD), said(&doc, 0, field::PARTY)), (word("sig-1"), word("1")));
-    // A place that is no number is the corner; a name met twice is replaced; the text keeps no place.
-    assert_eq!((said(&doc, 1, field::X), said(&doc, 1, field::Y)), (units(0), units(-10)));
-    assert_eq!(said(&doc, 1, field::FIELD), word("field-2"));
-    assert_eq!(prop(&doc, block, 2, field::X, false), None);
-    // A first block that starts at the right: across is from the right edge of the text area, which
-    // on a sheet that says nothing is 595 points less an inch each side.
-    let (doc, _) = made(&doc_of("", &para("أول")));
+    let place = (field::X, field::Y);
+    assert_eq!(landed(&doc, blocks[1], 0, place, false, 250 * 48), (0, 320 * 48, 450 * 48));
+    assert_eq!((said(&doc, 1, field::WIDTH), said(&doc, 1, field::KIND)), (units(250), word("signature")));
+    assert_eq!((said(&doc, 1, field::FIELD), said(&doc, 1, field::PARTY)), (word("sig-1"), word("1")));
+    // A place that is no number floats from the first block's corner; a name met twice is
+    // replaced; the text keeps no place.
+    assert_eq!((said(&doc, 0, field::X), said(&doc, 0, field::Y)), (units(0), units(-10)));
+    assert_eq!(said(&doc, 0, field::FIELD), word("field-2"));
+    assert_eq!(prop(&doc, blocks[0], 1, field::X, false), None);
+    // Blocks that start at the right: the field lands at the same place, measured from their
+    // right edge; one with no place stands at the right edge of the text, which on a sheet that
+    // says nothing is 595 points less an inch each side.
+    let (doc, _) = made(&doc_of("", &para("أول"), "بعد"));
+    let blocks = text_blocks(&doc);
+    assert_eq!(landed(&doc, blocks[1], 0, place, true, 250 * 48), (0, 320 * 48, 450 * 48));
     let room = i64::from(Au::points(595 - 144).0);
-    assert_eq!(said(&doc, 0, field::X), Some(AttrValue::Int(room - 320 * 48 - 250 * 48)));
-    assert_eq!(said(&doc, 1, field::X), Some(AttrValue::Int(room - i64::from(Au::points(150).0))));
+    assert_eq!(said(&doc, 0, field::X), Some(AttrValue::Int(room - i64::from(Au::points(150).0))));
     // The direction the block says counts before its letters, and the sheet the document says.
     let stated = r#"{"type":"paragraph","attrs":{"dir":"ltr"},"content":[{"type":"text","text":"أول"}]}"#;
-    let (doc, _) = made(&doc_of("", stated));
-    assert_eq!(said(&doc, 0, field::X), units(320));
+    let (doc, _) = made(&doc_of("", stated, "after"));
+    assert_eq!(landed(&doc, text_blocks(&doc)[1], 0, place, false, 250 * 48), (0, 320 * 48, 450 * 48));
     let sheet = r#","dir":"rtl","pageLayout":{"width":800,"margins":{"left":100,"right":50}}"#;
-    let (doc, _) = made(&doc_of(sheet, &para("أول")));
-    assert_eq!(said(&doc, 0, field::X), units(800 - 150 - 320 - 250));
+    let (doc, _) = made(&doc_of(sheet, &para("أول"), "بعد"));
+    assert_eq!(landed(&doc, text_blocks(&doc)[1], 0, place, true, 250 * 48), (0, 320 * 48, 450 * 48));
+    // A field far down the old pages — which stood one under another, thirty pixels apart — is
+    // on the page it stood on, as far down that page; one the old editor wrote a page and its
+    // shares of it for stands by those.
+    let lines: Vec<String> = (0..120).map(|line| para(&format!("line {line}"))).collect();
+    let far = r#"[{"id":"low","name":"Low","type":"text","x":120,"y":2500,"width":100,"height":20},
+      {"id":"sent","name":"Sent","type":"text","x":1,"y":2,"width":100,"height":20,
+       "settings":{"page":2,"relativeXPct":0.5,"relativeYPct":0.25}}]"#;
+    let json =
+        format!(r#"{{"type":"doc","attrs":{{"blockVariables":{far}}},"content":[{}]}}"#, lines.join(","));
+    let (doc, _) = made(&json);
+    let held: Vec<(NodeId, String)> = text_blocks(&doc)
+        .into_iter()
+        .filter_map(|block| match prop(&doc, block, 0, field::FIELD, false) {
+            Some(AttrValue::Str(id)) => Some((block, id.to_string())),
+            _ => None,
+        })
+        .collect();
+    let of = |id: &str| held.iter().find(|(_, found)| found == id).unwrap().0;
+    assert_eq!(landed(&doc, of("low"), 0, place, false, 100 * 48), (2, 120 * 48, (2500 - 2 * 1153) * 48));
+    assert_eq!(landed(&doc, of("sent"), 0, place, false, 100 * 48), (1, 397 * 48, 13_476));
 }
 
 #[test]
@@ -986,20 +1034,24 @@ fn pictures_kept_in_the_document_by_a_file_s_name_and_floating_over_the_page_com
     assert_eq!((said(0, image::IMAGE), said(0, image::ALT)), (word(kept), word("stamp")));
     // One the old editor kept from being moved is kept so; another is not.
     assert_eq!((said(0, image::LOCKED), said(1, image::LOCKED)), (Some(AttrValue::Bool(true)), None));
-    assert_eq!((said(0, image::X), said(0, image::Y)), (units(560), units(90)));
+    let block = text_blocks(&doc)[0];
+    let place = (image::X, image::Y);
+    assert_eq!(
+        landed(&doc, block, 0, place, false, 140 * 48),
+        (0, 560 * 48, 90 * 48),
+        "where it stood on its page"
+    );
     assert_eq!((said(0, image::WIDTH), said(0, image::HEIGHT)), (units(140), units(60)));
     // One that said no size is three hundred pixels each way, as the old editor showed it.
     assert_eq!(said(1, image::IMAGE), word("https://example.com/logo.png"));
     assert_eq!((said(1, image::WIDTH), said(1, image::HEIGHT)), (units(300), units(300)));
-    assert_eq!((said(1, image::X), said(1, image::Y)), (units(10), units(20)));
+    assert_eq!(landed(&doc, block, 1, place, false, 300 * 48), (0, 10 * 48, 20 * 48));
     // In the text: the picture written into the document, and the one kept under a file's name.
     assert_eq!(said(3, image::IMAGE), word("data:image/png;base64,AAAA"));
     assert_eq!((said(4, image::IMAGE), said(4, image::X)), (word(kept), None));
     // Where lines start at the right, across is from the right edge of the text.
     let (doc, _) = made(&json.replace(r#"{"type":"text","text":"a"}"#, r#"{"type":"text","text":"أ"}"#));
-    let room = i64::from(Au::points(595 - 144).0);
-    let across = prop(&doc, text_blocks(&doc)[0], 0, image::X, false);
-    assert_eq!(across, Some(AttrValue::Int(room - 560 * 48 - 140 * 48)));
+    assert_eq!(landed(&doc, text_blocks(&doc)[0], 0, place, true, 140 * 48), (0, 560 * 48, 90 * 48));
 }
 
 #[test]

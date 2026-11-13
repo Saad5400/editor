@@ -109,6 +109,84 @@ fn fitted(sheet: (Au, Au), page: Option<(f64, f64)>) -> Lies {
     (units((wide - across) / 2.0), units((tall - down) / 2.0), units(across), units(down))
 }
 
+/// The old page, in its pixels: an A4 sheet, on its side where the document said so. Its pages
+/// stood one under another with thirty pixels between, and what floated over them kept how far
+/// it stood from the first page's corner — across, and down through every page and gap before it.
+fn old_page(old: &Value) -> (f64, f64) {
+    let layout = old.get("attrs").and_then(|attrs| attrs.get("pageLayout"));
+    let lying =
+        layout.and_then(|layout| layout.get("orientation")).and_then(Value::as_str) == Some("landscape");
+    if lying { (1123.0, 794.0) } else { (794.0, 1123.0) }
+}
+
+/// Between two pages of the old editor, in its pixels.
+const OLD_GAP: f64 = 30.0;
+
+/// Where something that floated over the old pages stood: its page, counted from nought, and how
+/// far across and down from that page's corner, in the document's units. What the old editor
+/// wrote of it when the document was last sent — its page and its shares of it — comes first,
+/// for it was measured on the pages themselves; else its place is counted through the pages.
+fn stood_on(item: &Value, page: (f64, f64)) -> Option<(usize, i64, i64)> {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "held to what a page holds")]
+    let units = |pixels: f64| (pixels.clamp(-4000.0, 4000.0) * 48.0).round() as i64;
+    let settings = item.get("settings");
+    let said = |name: &str| settings.and_then(|settings| settings.get(name)).and_then(Value::as_f64);
+    let sent = settings.and_then(|settings| settings.get("page")).and_then(Value::as_u64);
+    if let (Some(number), Some(across), Some(down)) = (sent, said("relativeXPct"), said("relativeYPct")) {
+        let number = usize::try_from(number.saturating_sub(1)).unwrap_or(usize::MAX);
+        return Some((
+            number.min(5000),
+            units(across.clamp(0.0, 1.0) * page.0),
+            units(down.clamp(0.0, 1.0) * page.1),
+        ));
+    }
+    let (x, y) = (item.get("x")?.as_f64()?, item.get("y")?.as_f64()?.max(0.0));
+    let step = page.1 + OLD_GAP;
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a count of pages, held to 5000"
+    )]
+    let number = (y / step).floor().min(5000.0) as usize;
+    #[allow(clippy::cast_precision_loss, reason = "a count of pages, held to 5000")]
+    let down = y - step * number as f64;
+    Some((number, units(x), units(down)))
+}
+
+/// A block as it stands when the document is laid out: its page, counted from nought, and its
+/// box on that page.
+pub type Stands = (NodeId, usize, ed_api::display::Rect);
+
+/// Where the blocks of text of a document stand when it is laid out, in fonts if any are given:
+/// each with its page, counted from nought, and its box there, in the order they are read.
+pub fn stands(doc: &Document, fonts: Option<&Arc<ed_api::inline::Fonts>>) -> Vec<Stands> {
+    let Some(registry) = registry() else {
+        return Vec::new();
+    };
+    let inch = Au::points(72);
+    let sheet = ed_api::layout::Geometry {
+        width: Au::points(595),
+        height: Au::points(842),
+        top: inch,
+        bottom: inch,
+        start: inch,
+        end: inch,
+        rtl: false,
+    };
+    let mut pages = ed_api::layout::Paginator::new(
+        Arc::clone(registry.layouts()),
+        ed_api::layout::Policy::default(),
+        sheet,
+    );
+    if let Some(fonts) = fonts {
+        pages.set_resources(ed_api::layout::Resources::new().with(Arc::clone(fonts)));
+    }
+    pages.update(doc);
+    pages.run(usize::MAX);
+    let blocks = ed_api::text_nodes(doc).into_iter();
+    blocks.filter_map(|block| pages.frame(block).map(|(page, frame)| (block, page, frame))).collect()
+}
+
 /// One step of an indent in the old editor: two rem, at sixteen pixels a rem.
 const INDENT: Au = Au::points(24);
 
@@ -133,6 +211,10 @@ struct Writer {
     /// Each page of a PDF contract: its block, and where its picture lies on the sheet.
     pdf_pages: BTreeMap<u64, (NodeId, Lies)>,
     pdf_sheets: Vec<Option<(f64, f64)>>,
+    /// Where the next thing that floats from a block is written: after the last that does.
+    floated: BTreeMap<NodeId, Anchor>,
+    /// The fonts the document is laid out in to find where its blocks stand, if any are at hand.
+    fonts: Option<Arc<ed_api::inline::Fonts>>,
     /// The pictures that stood among the blocks in the old editor's older shape and float: what
     /// each said of itself.
     loose: Vec<Value>,
@@ -636,6 +718,7 @@ impl Writer {
         let fields = attrs.and_then(|attrs| attrs.get("blockVariables")).and_then(Value::as_array);
         // And those that stood in the text in the older shape, after them.
         let mut fields = fields.cloned().unwrap_or_default();
+        let loose_fields = self.loose_fields.len();
         fields.append(&mut self.loose_fields);
         let fields = fields.as_slice();
         let pages = old.get("content").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
@@ -645,17 +728,12 @@ impl Writer {
         let Some(first) = ed_api::text_nodes(&self.doc).first().copied() else {
             return Ok(());
         };
-        // The old places are from the left of the text area; here across is from where lines start.
-        let text_area = self.text_area();
-        let block = self.doc.node(first);
-        let stated =
-            block.as_ref().and_then(|block| match block.attr(attr_key(&Name::new(paragraph::DIRECTION))) {
-                Some(AttrValue::Str(dir)) => Some(&**dir == "rtl"),
-                _ => None,
-            });
-        let rtl = stated.or_else(|| reads_rtl(&self.doc.text(first).unwrap_or_default())).unwrap_or(false);
-        let mut at = Anchor::Start(first);
-        for old_field in fields {
+        let page = old_page(old);
+        let stands = stands(&self.doc, self.fonts.as_ref());
+        // Those the old editor kept in the text in its older shape said where they stood from
+        // the text's own corner: they float from the first block, as they did.
+        let older = fields.len().saturating_sub(loose_fields);
+        for (at, old_field) in fields.iter().enumerate() {
             // A field of the cover is the application's, with its cover: no page of the document
             // has a place for it.
             if old_field.get("surface").and_then(Value::as_str) == Some("cover") {
@@ -663,47 +741,97 @@ impl Writer {
                 continue;
             }
             let node = serde_json::json!({ "attrs": old_field });
-            let far = |name: &str| {
-                old_field.get(name).and_then(Value::as_f64).map_or(0, |pixels| {
-                    #[allow(
-                        clippy::cast_possible_truncation,
-                        reason = "kept within how far a field may float"
-                    )]
-                    let units = (pixels * 48.0).round().clamp(-256_000.0, 256_000.0) as i64;
-                    units
-                })
-            };
             let wide = pixels(old_field.get("width"))
                 .map_or(i64::from(Au::points(150).0), |width| i64::from(width.0));
-            let across = if rtl { text_area.saturating_sub(far("x")).saturating_sub(wide) } else { far("x") };
+            let place = stood_on(old_field, page).filter(|_| at < older);
+            let (block, across, down) = self.float_from(&stands, first, place, old_field, wide);
             let key = |name: &str| prop_key(&Name::new(name), false);
             let props = self.field(&node).with(&[
-                (key(field::X), Some(AttrValue::Int(across.clamp(-256_000, 256_000)))),
-                (key(field::Y), Some(AttrValue::Int(far("y")))),
+                (key(field::X), Some(AttrValue::Int(across))),
+                (key(field::Y), Some(AttrValue::Int(down))),
             ]);
             let id0 = self.fresh(1)?;
             let text = Arc::from(field::OBJECT.to_string());
+            let at = self.floated.get(&block).copied().unwrap_or(Anchor::Start(block));
             self.apply(&Op::InsertText { id0, at, text, props: TextProps::Set(props) })?;
-            at = Anchor::Elem(id0, Side::After);
+            self.floated.insert(block, Anchor::Elem(id0, Side::After));
             self.report.floating = self.report.floating.saturating_add(1);
         }
-        self.floating_pictures(old, at, rtl.then_some(text_area))
+        self.floating_pictures(old, &stands, first, page)
     }
 
-    /// The pictures that floated over the old page (`floatingImages`) float from the first block as
-    /// its fields do, after `at`; `mirrored` is how wide the text is where lines start at the right.
+    /// The block something floats from and how far from that block's corner, for a place on a
+    /// page of the old editor: the last block that starts above the place on that page — or the
+    /// first of the page, or the last before it where the page holds no block's start — so that
+    /// it stands on its page and goes with the text it stood beside. With no place said, or no
+    /// block that stands anywhere, it floats from the first block by what the old editor kept.
+    fn float_from(
+        &self,
+        stands: &[Stands],
+        first: NodeId,
+        place: Option<(usize, i64, i64)>,
+        item: &Value,
+        wide: i64,
+    ) -> (NodeId, i64, i64) {
+        let held = |units: i64| units.clamp(-256_000, 256_000);
+        let rtl_of = |block: NodeId| {
+            let node = self.doc.node(block);
+            let stated =
+                node.as_ref().and_then(|node| match node.attr(attr_key(&Name::new(paragraph::DIRECTION))) {
+                    Some(AttrValue::Str(dir)) => Some(&**dir == "rtl"),
+                    _ => None,
+                });
+            stated.or_else(|| reads_rtl(&self.doc.text(block).unwrap_or_default())).unwrap_or(self.rtl)
+        };
+        let found = place.and_then(|(page, x, y)| {
+            let last = stands.iter().map(|(_, on, _)| *on).max()?;
+            let page = page.min(last);
+            let on_page = || stands.iter().filter(move |(_, on, _)| *on == page);
+            let above = on_page().rfind(|(.., frame)| i64::from(frame.y.0) <= y);
+            let before = || stands.iter().rfind(move |(_, on, _)| *on < page);
+            let (block, _, frame) = above.or_else(|| on_page().next()).or_else(before)?;
+            let (left, top) = (i64::from(frame.x.0), i64::from(frame.y.0));
+            let across = if rtl_of(*block) {
+                left.saturating_add(i64::from(frame.width.0)).saturating_sub(x).saturating_sub(wide)
+            } else {
+                x.saturating_sub(left)
+            };
+            Some((*block, held(across), held(y.saturating_sub(top))))
+        });
+        found.unwrap_or_else(|| {
+            let far = |name: &str| {
+                let pixels = item.get(name).and_then(Value::as_f64).unwrap_or(0.0);
+                // A picture was never kept above or before its page's corner.
+                let pixels = if item.get("src").is_some() { pixels.max(0.0) } else { pixels };
+                #[allow(clippy::cast_possible_truncation, reason = "kept within how far a thing may float")]
+                let units = (pixels * 48.0).round().clamp(-256_000.0, 256_000.0) as i64;
+                units
+            };
+            let across = if rtl_of(first) {
+                self.text_area().saturating_sub(far("x")).saturating_sub(wide)
+            } else {
+                far("x")
+            };
+            (first, held(across), far("y"))
+        })
+    }
+
+    /// The pictures that floated over the old page (`floatingImages`) float as its fields do, from
+    /// the block each stood beside; those that stood among the blocks in the older shape float
+    /// from the first block.
     fn floating_pictures(
         &mut self,
         old: &Value,
-        at: Anchor,
-        mirrored: Option<i64>,
+        stands: &[Stands],
+        first: NodeId,
+        page: (f64, f64),
     ) -> Result<(), ImportError> {
         let pictures =
             old.get("attrs").and_then(|attrs| attrs.get("floatingImages")).and_then(Value::as_array);
+        let pictures = pictures.map_or(&[][..], Vec::as_slice);
         // And those that stood among the blocks in the older shape, after them.
         let loose = std::mem::take(&mut self.loose);
-        let mut at = at;
-        for picture in pictures.map_or(&[][..], Vec::as_slice).iter().chain(&loose) {
+        for (at, picture) in pictures.iter().chain(&loose).enumerate() {
             // Said without a size, the old editor showed one three hundred pixels each way.
             let mut attrs = picture.clone();
             for side in ["width", "height"] {
@@ -714,29 +842,19 @@ impl Writer {
             let Some(props) = self.picture(&serde_json::json!({ "attrs": attrs })) else {
                 continue;
             };
-            let far = |name: &str| {
-                picture.get(name).and_then(Value::as_f64).map_or(0, |pixels| {
-                    // The old editor kept no picture above or before its page's corner.
-                    let pixels = pixels.max(0.0);
-                    #[allow(
-                        clippy::cast_possible_truncation,
-                        reason = "kept within how far a picture may float"
-                    )]
-                    let units = (pixels * 48.0).round().clamp(-256_000.0, 256_000.0) as i64;
-                    units
-                })
-            };
             let wide = pixels(attrs.get("width")).map_or(0, |width| i64::from(width.0));
-            let across = mirrored.map_or(far("x"), |area| area.saturating_sub(far("x")).saturating_sub(wide));
+            let place = stood_on(picture, page).filter(|_| at < pictures.len());
+            let (block, across, down) = self.float_from(stands, first, place, picture, wide);
             let key = |name: &str| prop_key(&Name::new(name), false);
             let props = props.with(&[
-                (key(image::X), Some(AttrValue::Int(across.clamp(-256_000, 256_000)))),
-                (key(image::Y), Some(AttrValue::Int(far("y")))),
+                (key(image::X), Some(AttrValue::Int(across))),
+                (key(image::Y), Some(AttrValue::Int(down))),
             ]);
             let id0 = self.fresh(1)?;
             let text = Arc::from(image::OBJECT.to_string());
+            let at = self.floated.get(&block).copied().unwrap_or(Anchor::Start(block));
             self.apply(&Op::InsertText { id0, at, text, props: TextProps::Set(props) })?;
-            at = Anchor::Elem(id0, Side::After);
+            self.floated.insert(block, Anchor::Elem(id0, Side::After));
             self.report.floating = self.report.floating.saturating_add(1);
         }
         Ok(())
@@ -1904,6 +2022,16 @@ pub fn registry() -> Option<Registry> {
 
 /// Make a document of this editor from the JSON of a document of the old one.
 pub fn import(json: &str) -> Result<(Document, Report), ImportError> {
+    import_in(json, None)
+}
+
+/// As [`import`], with the fonts the document will be set in: what floated over the old pages
+/// is put on the page it stood on by where the blocks stand in those fonts. Without fonts the
+/// blocks are placed by letters of a usual width, and a page may be the one before or after.
+pub fn import_in(
+    json: &str,
+    fonts: Option<Arc<ed_api::inline::Fonts>>,
+) -> Result<(Document, Report), ImportError> {
     let old: Value = serde_json::from_str(json).map_err(|_| ImportError::NotADocument)?;
     if old.get("type").and_then(Value::as_str) != Some("doc") {
         return Err(ImportError::NotADocument);
@@ -1925,6 +2053,8 @@ pub fn import(json: &str) -> Result<(Document, Report), ImportError> {
         loose_fields: Vec::new(),
         pdf_sheet: pdf_sheet(&old),
         pdf_sheets: pdf_sheets(&old),
+        fonts,
+        floated: BTreeMap::new(),
         rtl: page_rtl(&old),
         gap: None,
     };
@@ -1941,7 +2071,6 @@ pub fn import(json: &str) -> Result<(Document, Report), ImportError> {
     if place.after.is_none() {
         writer.block(&mut place, paragraph::NODE, &Setting::default())?;
     }
-    writer.floating(&old)?;
     for (name, kind) in [("wordPageHeader", document::PAGE_HEAD), ("wordPageFooter", document::PAGE_FOOT)] {
         if let Some(story) =
             old.get("attrs").and_then(|attrs| attrs.get(name)).filter(|story| story.is_object())
@@ -1949,5 +2078,7 @@ pub fn import(json: &str) -> Result<(Document, Report), ImportError> {
             writer.story(root, kind, story)?;
         }
     }
+    // Last, when every block is written: what floats is put where the blocks stand.
+    writer.floating(&old)?;
     Ok((writer.doc, writer.report))
 }
