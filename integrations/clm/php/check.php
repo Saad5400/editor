@@ -25,6 +25,10 @@ $check('a block is added from this side', $server->run($doc, 'add-block', ['text
 $read = $server->ask($doc, 'blocks', ['ref' => 'opening']);
 $check('and read back by its name', ($read[0]['text'] ?? null) === 'من جهة التطبيق', $read);
 $check('nothing waits to be filled', $server->waitingFields($doc) === []);
+$noted = $server->run($doc, 'add-comment', ['ref' => 'opening', 'quote' => 'جهة', 'text' => 'لماذا؟', 'who' => 'backend']);
+$notes = $server->ask($doc, 'comments');
+$check('a note is written about words of a named block, with no caret', $noted && count($notes) === 1 && $notes[0]['about'] === 'جهة', $notes);
+$check('words that are not there make no note', ! $server->run($doc, 'add-comment', ['ref' => 'opening', 'quote' => 'nowhere', 'text' => 'x', 'who' => 'backend']));
 try {
     $server->run($doc, 'add-block', ['text' => 'no'], 'reader');
     $check('a reader writes nothing', false);

@@ -9,7 +9,7 @@ ready to copy, and says which of them were tried and how. The general guides are
 | File | Goes to | Tried |
 | --- | --- | --- |
 | `php/EditorPass.php` | `app/Services/Editor/` | yes — `php/check.php`, run with CLM's own PHP against a running editor server |
-| `php/EditorServer.php`, `php/EditorServerException.php` | `app/Services/Editor/` | yes — the same check: 21 checks (ask, run, a refused seat, a wrong secret, versions, restore, copy, the old editor's JSON made into a document, a value for one file refused where no field has the name, remove, Word and PDF files, a file's title, the outline, seats given at once) |
+| `php/EditorServer.php`, `php/EditorServerException.php` | `app/Services/Editor/` | yes — the same check: 23 checks (ask, run, a note about words of a named block, a refused seat, a wrong secret, versions, restore, copy, the old editor's JSON made into a document, a value for one file refused where no field has the name, remove, Word and PDF files, a file's title, the outline, seats given at once) |
 | `php/EditorServiceProvider.php` | `app/Services/Editor/`, and a line in `bootstrap/providers.php` | syntax only |
 | `php/config-editor.php` | `config/editor.php` | syntax only |
 | `php/EditorPassController.php` | `app/Http/Controllers/` | syntax only; a sketch — who may open a contract, and in which seat, is CLM's rule to write |
