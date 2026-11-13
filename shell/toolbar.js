@@ -350,6 +350,10 @@ border-radius:var(--ed-bar-round,6px);background:none;color:inherit;font:inherit
 .ed-bar[dir="rtl"] svg.ed-flips{transform:scaleX(-1)}
 .ed-bar .ed-gap{width:1px;align-self:stretch;margin:3px 4px;background:var(--ed-bar-line,#d0d4d9)}
 .ed-bar{position:relative}
+.ed-bar.ed-bar-row{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain}
+.ed-bar.ed-bar-row::-webkit-scrollbar{display:none}
+.ed-bar.ed-bar-row>*{flex:none}
+.ed-bar.ed-bar-row .ed-bar-says{position:fixed}
 .ed-bar-says{position:absolute;z-index:6;display:grid;gap:4px;min-width:190px;padding:8px 10px;border:1px solid var(--ed-bar-line,#d0d4d9);
 border-radius:8px;background:var(--ed-bar-back,#fff);color:var(--ed-bar-ink,#212529);box-shadow:0 4px 14px rgb(0 0 0 / .16);font-size:13px}
 .ed-bar-says div{display:flex;justify-content:space-between;gap:16px}
@@ -405,6 +409,17 @@ export function toolbar(view, host, options = {}) {
     const shown = [];
     // A box stands under its button, from the button's own edge, and inside the bar's width.
     const under = (box, element) => {
+        // In a bar of one row, which is drawn through sideways, a box stands by the window: it
+        // is not cut off where the bar ends.
+        if (bar.classList.contains('ed-bar-row')) {
+            const at = element.getBoundingClientRect();
+            const room = bar.ownerDocument.defaultView.innerWidth;
+            box.style.top = `${at.bottom + 4}px`;
+            box.style.insetInlineStart = 'auto';
+            box.style.left = `${Math.min(Math.max(bar.dir === 'rtl' ? at.right - box.offsetWidth : at.left, 4), Math.max(room - box.offsetWidth - 4, 4))}px`;
+            return;
+        }
+        box.style.left = '';
         box.style.top = `${element.offsetTop + element.offsetHeight + 4}px`;
         const from = bar.dir === 'rtl' ? bar.offsetWidth - element.offsetLeft - element.offsetWidth : element.offsetLeft;
         box.style.insetInlineStart = `${Math.min(Math.max(from, 0), Math.max(bar.clientWidth - box.offsetWidth - 4, 0))}px`;
@@ -804,11 +819,31 @@ export function toolbar(view, host, options = {}) {
     });
     host.append(bar);
     refresh();
+    // On a narrow screen — a telephone — the bar is one row, drawn through sideways, and not a
+    // third of the screen in rows: `rows: 'wrap'` keeps it in rows, `rows: 'one'` in one always.
+    const narrow = () => {
+        const one = options.rows === 'one' || (options.rows !== 'wrap' && bar.clientWidth > 0 && bar.clientWidth < 640);
+        bar.classList.toggle('ed-bar-row', one);
+    };
+    // Only another width is looked at, a frame later: the bar's own height changes with its rows.
+    let wide = -1;
+    const watched =
+        typeof ResizeObserver === 'function'
+            ? new ResizeObserver(() => {
+                  if (bar.clientWidth !== wide) {
+                      wide = bar.clientWidth;
+                      requestAnimationFrame(narrow);
+                  }
+              })
+            : null;
+    watched?.observe(bar);
+    narrow();
     return {
         element: bar,
         refresh,
         destroy() {
             stop();
+            watched?.disconnect();
             cancelAnimationFrame(waiting);
             bar.remove();
         },

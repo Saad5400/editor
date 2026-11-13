@@ -79,8 +79,9 @@ the window, the page keys by a window's height, F3). Left, all of them polish:
   its button; a column's edge trades width with its neighbour alone; a sheet that is not told
   its side starts where the page around the editor does — at the right in an Arabic page —
   so a new table does too.)
-- Toolbar: the line list shows its name where the block's own height holds; at four hundred
-  pixels the bar is four rows; hints are the browser's. (The bar is one stop of the Tab key.)
+- Toolbar: the line list shows its name where the block's own height holds; hints are
+  the browser's. (On a screen narrower than 640 pixels the bar is one row drawn through
+  sideways, its boxes whole in the window: `rows: 'wrap'` keeps it in rows.) (The bar is one stop of the Tab key.)
   (Colours are chosen from ready ones, with none at their head; the size list shows the size
   the block gives its text; a link has a hand over it and a small box at a click.)
 - Looks: `a)` becomes `a.`. (An item's number is set as its first words are — their family,

@@ -206,6 +206,39 @@ def bar_checks(browser, url):
     check('signs typed around words make them bold, and a key strikes text through', plain_after is None and struck == [['bo x'], True] and bold is True, (plain_after, struck, bold))
 
 
+def narrow_bar_checks(browser, url):
+    """On a screen as narrow as a telephone's the bar is one row drawn through sideways, and its boxes are whole."""
+    faults = []
+    page = browser.new_page(viewport={'width': 390, 'height': 760})
+    page.on('console', lambda m: faults.append(m.text) if m.type == 'error' else None)
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'element.html?toolbar'))
+    page.wait_for_function("window.heard.includes('ready')")
+    page.wait_for_timeout(200)
+    row = page.evaluate("""(() => {
+        const bar = document.querySelector('.ed-bar');
+        return [bar.classList.contains('ed-bar-row'), bar.offsetHeight < 60, bar.scrollWidth > bar.clientWidth + 100, document.documentElement.scrollWidth <= innerWidth];
+    })()""")
+    # A box of the bar is whole inside the window, though the bar itself is cut where the window ends.
+    page.evaluate("document.querySelector('.ed-bar [data-item=color]').scrollIntoView({ inline: 'center' })")
+    page.click('.ed-bar [data-item=color]')
+    box = page.evaluate("""(() => {
+        const box = document.querySelector('.ed-bar-colors').getBoundingClientRect();
+        const bar = document.querySelector('.ed-bar').getBoundingClientRect();
+        const top = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+        return [box.left >= 0, box.right <= innerWidth, box.top >= bar.bottom - 8, box.height > 40, Boolean(top?.closest('.ed-bar-colors'))];
+    })()""")
+    page.keyboard.press('Escape')
+    # Wide again, it is rows as before.
+    page.set_viewport_size({'width': 1100, 'height': 760})
+    page.wait_for_timeout(200)
+    wide = page.evaluate("document.querySelector('.ed-bar').classList.contains('ed-bar-row')")
+    check('on a narrow screen the bar is one row drawn through sideways, its boxes whole in the window; wide, it is rows',
+          row == [True, True, True, True] and box == [True, True, True, True, True] and wide is False, (row, box, wide))
+    check('the narrow bar raises no fault', not faults, faults)
+    page.close()
+
+
 def look_checks(browser, url):
     """Looks cleared, looks taken from one text to another, and the document counted, from the bar."""
     faults = []
@@ -3217,6 +3250,7 @@ def main():
             check('and the printed pages are a call away', printed[0] > 700 and printed[1] is False and not faults, (printed, faults))
             bar_checks(browser, url)
             look_checks(browser, url)
+            narrow_bar_checks(browser, url)
             menu_checks(browser, url)
             put_checks(browser, url)
             find_checks(browser, url)
@@ -3438,6 +3472,7 @@ def main():
         check('taken off the page it leaves nothing; put on again it opens, with what was set on it', gone == [None, 0] and again == [['ready'], 'function'] and not faults, (gone, again, faults))
         bar_checks(browser, url)
         look_checks(browser, url)
+        narrow_bar_checks(browser, url)
         menu_checks(browser, url)
         put_checks(browser, url)
         find_checks(browser, url)
