@@ -948,12 +948,27 @@ def said_checks(browser, url):
     onward = page.evaluate(said)
     page.evaluate(f"{view}.undo()")
     page.evaluate(f"{view}.undo()")
+    # A block gone into says what it is: a title, an item of a list.
+    page.keyboard.press('Control+Home')
+    page.evaluate(f"{view}.run('set-heading', {{ level: 2 }})")
+    page.keyboard.press('Control+End')
+    page.evaluate(f"{view}.run('toggle-list', {{ kind: 'bullet' }})")
+    page.keyboard.press('Control+Home')
+    page.keyboard.press('End')
+    page.keyboard.press('ArrowRight')
+    page.keyboard.press('ArrowLeft')
+    title = page.evaluate(said)
+    page.keyboard.press('End')
+    page.keyboard.press('ArrowRight')
+    page.keyboard.press('ArrowRight')
+    item = page.evaluate(said)
     page.evaluate(f"{view}.say('Clause added')")
     told = page.evaluate(said)
     check('a reader of screens is told the letter, the word, the picked text, the line and the block the caret comes to',
           live == ['assertive', True, ''] and letter == 'd' and word == 'en' and picked == 'word ' and 0 < len(line) < len(whole) and line in whole and line.startswith('word')
-          and blank == 'فارغ' and block == 'First line here' and told == 'Clause added' and back == 'e' and onward.strip() == 'First',
-          (live, letter, word, picked, line[:30], len(line), blank, block, told, back, onward))
+          and blank == 'فارغ' and block == 'First line here' and told == 'Clause added' and back == 'e' and onward.strip() == 'First'
+          and title == 'عنوان: First line here' and item.startswith('بند: word'),
+          (live, letter, word, picked, line[:30], len(line), blank, block, told, back, onward, title, item[:20]))
     check('telling a reader of screens raises no fault', not faults, faults)
     page.close()
 

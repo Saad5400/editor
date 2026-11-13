@@ -32,8 +32,8 @@ const LOOKS = ['bold', 'italic', 'underline', 'strike', 'code', 'raise', 'font',
 
 /** The words the view shows itself; `words` in the options replace any. */
 export const WORDS = {
-    ar: { copy: 'نسخ', cut: 'قص', paste: 'لصق', all: 'تحديد الكل', link: 'عنوان الرابط', ok: 'موافق', remove: 'إزالة', cancel: 'إلغاء', alt: 'وصف ما تعرضه الصورة بالكلمات', grip: 'اسحب لنقل الفقرة', gripMenu: 'اسحب لنقل الفقرة، أو اضغط لعرض ما يمكن فعله بها', plus: 'إدراج عنصر هنا', change: 'تغيير الرابط', text: 'نص المستند. للخروج من المحرر اضغط Escape ثم Tab', blank: 'فارغ' },
-    en: { copy: 'Copy', cut: 'Cut', paste: 'Paste', all: 'Select all', link: 'Link address', ok: 'OK', remove: 'Remove', cancel: 'Cancel', alt: 'What the picture shows, in words', grip: 'Drag to move the block', gripMenu: 'Drag to move the block, or press for what can be done with it', plus: 'Put something in here', change: 'Change the link', text: 'Document text. To leave the editor press Escape, then Tab', blank: 'blank' },
+    ar: { copy: 'نسخ', cut: 'قص', paste: 'لصق', all: 'تحديد الكل', link: 'عنوان الرابط', ok: 'موافق', remove: 'إزالة', cancel: 'إلغاء', alt: 'وصف ما تعرضه الصورة بالكلمات', grip: 'اسحب لنقل الفقرة', gripMenu: 'اسحب لنقل الفقرة، أو اضغط لعرض ما يمكن فعله بها', plus: 'إدراج عنصر هنا', change: 'تغيير الرابط', text: 'نص المستند. للخروج من المحرر اضغط Escape ثم Tab', blank: 'فارغ', heading: 'عنوان:', item: 'بند:' },
+    en: { copy: 'Copy', cut: 'Cut', paste: 'Paste', all: 'Select all', link: 'Link address', ok: 'OK', remove: 'Remove', cancel: 'Cancel', alt: 'What the picture shows, in words', grip: 'Drag to move the block', gripMenu: 'Drag to move the block, or press for what can be done with it', plus: 'Put something in here', change: 'Change the link', text: 'Document text. To leave the editor press Escape, then Tab', blank: 'blank', heading: 'Heading:', item: 'List item:' },
 };
 
 const A4 = { width: 595, height: 842, top: 72, bottom: 72, start: 72, end: 72, rtl: false };
@@ -2365,10 +2365,13 @@ export class EditorView {
         }
         const [block] = this.ask('blocks', { ref: to.id }) ?? [];
         const letters = [...(block?.text ?? '')];
+        // A block gone into says what it is before its words: a title, an item of a list.
+        const { kind, attrs } = to.id !== from.id ? this.look() : {};
+        const what = kind === 'heading' ? `${this.words.heading} ` : attrs?.list ? `${this.words.item} ` : '';
         if (to.id !== from.id && !['ArrowUp', 'ArrowDown'].includes(event.key)) {
-            this.say(letters.join(''));
+            this.say(what + letters.join(''));
         } else if (to.id !== from.id || ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'].includes(event.key)) {
-            this.say(this.lineOf(to, letters));
+            this.say(what + this.lineOf(to, letters));
         } else {
             this.say(letters.slice(Math.min(from.offset, to.offset), Math.max(from.offset, to.offset)).join(''));
         }
