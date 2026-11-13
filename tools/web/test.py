@@ -2532,6 +2532,24 @@ def main():
         page.evaluate(only_text, ' https://example.com/words')
         at_caret = page.evaluate("window.editor.ask('blocks').slice(-1)[0].text")
         check('an address pasted over picked words makes them a link; at a caret it is words', over == ['https://example.com/pasted', 'linked by pasting'] and at_caret == 'linked by pasting https://example.com/words', (over, at_caret))
+        # Lines pasted as words alone that each start as an item does are a list; other lines are words.
+        page.keyboard.press('Enter')
+        page.evaluate(only_text, '1. first\n2) second\r\n\n3. third <b>')
+        numbered = page.evaluate("[window.editor.ask('blocks').slice(-3).map((block) => block.text), window.editor.look().attrs.list]")
+        page.evaluate("window.editor.undo()")
+        page.evaluate(only_text, '- a point\n• another')
+        pointed = page.evaluate("[window.editor.ask('blocks').slice(-2).map((block) => block.text), window.editor.look().attrs.list]")
+        page.evaluate("window.editor.undo()")
+        page.evaluate(only_text, '1. only one line')
+        one = page.evaluate("[window.editor.ask('blocks').slice(-1)[0].text, window.editor.look().attrs.list ?? null]")
+        page.evaluate("window.editor.undo()")
+        page.evaluate(only_text, 'Dear all\n2. is not a list')
+        mixed = page.evaluate("[window.editor.ask('blocks').slice(-2).map((block) => block.text), window.editor.look().attrs.list ?? null]")
+        page.evaluate("window.editor.undo()")
+        page.evaluate("window.editor.undo()")
+        check('lines pasted as words that each start as an item does are a list, numbered or of points; other lines stay words',
+              numbered == [['first', 'second', 'third <b>'], 'decimal'] and pointed == [['a point', 'another'], 'bullet']
+              and one == ['1. only one line', None] and mixed == [['Dear all', '2. is not a list'], None], (numbered, pointed, one, mixed))
         # A page learns what stands before the caret in its block: a sign typed at the start of a
         # line opens its menu. Keys show the pages larger, smaller, and as they are.
         page.keyboard.press('Enter')

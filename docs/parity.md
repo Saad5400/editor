@@ -50,7 +50,7 @@ Nothing in CLM itself uses this editor yet (`integrations/clm/README.md`). Every
 | Indent 0–7 at 2 rem | `met differently` | `set-indent` in lengths; Tab at a block's start | No eight fixed levels |
 | Bullet and ordered lists, `start`, `type`, Tab nesting, list keys | `met` | `plugins/list`; `keys_in_a_list_end_it_take_the_label_away_and_carry_it_on` | The old `orderedList.type` is not read by the import (the old UI never set it) |
 | Per-block direction with detection, lock, defaults | `met differently` | `set-direction`; a block that says none goes by its letters (`latin_starts_at_the_left_edge_and_arabic_at_the_right`); sheet side from the page | The old defect is not reproduced; stored `dir` values that carry it come over as set |
-| Markdown-style input rules, on Enter too; stock paste rules | `partly` | ADR 0037; `a_marker_and_a_space_typed…`, `signs_typed_around_words_give_them_a_look`, `three_dashes…` | Rules do not fire on Enter. No `![]()` picture, no code fence. Pasted numbered lines do not become a list |
+| Markdown-style input rules, on Enter too; stock paste rules | `met differently` | ADR 0037; `a_marker_and_a_space_typed…`, `signs_typed_around_words_give_them_a_look`, `three_dashes…`; `[ ]` and `[x]` start a task; lines pasted as words that each start as an item does are a list (`listed` in `shell/editor.js`, a browser check) | The one rule the old editor fired on Enter was the code fence: there is no block of code here (code is a look of text), so no fence and no `![]()` picture rule |
 | Trailing empty block; emptied block reset to default | `met differently` | `a_table_that_ends_the_document_has_a_paragraph_after_it_to_write_on_in`; `the_erase_key_makes_a_title_a_paragraph…` | — |
 | CSS rendering contract (App. B §5) | `partly` | ADR 0049, ADR 0051; `blocks_stand_and_are_set_as_the_old_style_sheet_had_them`; `import/examples/drift.rs`, run again on 2026-11-13 | Of 1,314 measured blocks 1,043 stand on their old page once the families the contracts name are set as the measuring browser set them (Readex Pro at weight 300 and 600, read from its one file: `weights.txt`, `weight` and `boldWeight`; `docs/hosting.md`). Left: lines that break a word earlier or later than the browser's, a clause title kept with its body, list step, cell padding; a table Word fixed to the page stands in the text |
 
@@ -236,5 +236,5 @@ run or a longer read of `shell/editor.js` than this pass gave it. Figures quoted
 
 ## Tally
 
-103 items: `met` 33, `met differently` 34, `replaced by design` 22, `partly` 9, `not met` 1,
+103 items: `met` 33, `met differently` 35, `replaced by design` 22, `partly` 8, `not met` 1,
 `application side` 4.

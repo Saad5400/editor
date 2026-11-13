@@ -8491,6 +8491,22 @@ fn things_to_tick_have_a_drawn_box_that_is_ticked_and_unticked() {
     world.type_text("[]");
     world.type_text(" ");
     assert_eq!((world.texts()[3].as_str(), world.attr(3, list::LIST)), ("plain", Some(word(list::CHECK))));
+    // As it is written elsewhere too: with a space in the box, and with an x for one ticked.
+    world.caret(3, 5);
+    for (typed, ticked) in [("[ ]", None), ("[x]", Some(AttrValue::Bool(true)))] {
+        world.run(editing::SPLIT_BLOCK, &Args::new());
+        world.run(list::TOGGLE_LIST, &Args::new().with("kind", word(list::CHECK)));
+        let block = world.head().0;
+        assert_eq!(world.attr(block, list::LIST), None, "a plain block to type in");
+        world.type_text(typed);
+        world.type_text(" ");
+        world.type_text("task");
+        assert_eq!(world.texts()[block], "task");
+        assert_eq!(
+            (world.attr(block, list::LIST), world.attr(block, list::CHECKED)),
+            (Some(word(list::CHECK)), ticked)
+        );
+    }
     world.doc().check().unwrap();
 }
 

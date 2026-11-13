@@ -481,7 +481,8 @@ items run `delete-backward` and then their command.
 Copying puts the words on the clipboard and, beside them, HTML with their looks, titles, lists,
 tables and links; pasting HTML — from this editor, from Word, from a web page — puts it in with
 those. Ctrl/⌘+Shift+V pastes the words alone. An address pasted over picked words makes them a
-link. To put content in yourself, run `paste` with the
+link. Lines pasted as words alone that each start as an item does — `1.`, `2)`, `-`, `•` — are
+the list they are. To put content in yourself, run `paste` with the
 content as named values ([`commands.md`](commands.md) says how), or `view.bring(html)` with HTML.
 To add content somewhere else than at the caret — a title, a list, a table an assistant wrote —
 say the block it comes after: `view.bring(html, { after: 'opening', ref: 'terms' })` (a block's

@@ -96,6 +96,26 @@ function styleOnce(doc) {
 }
 
 /** A name nobody has: a field put in without one is given it. */
+/**
+ * Lines of plain words that each start as an item of a list does — `1.`, `2)`, or `-`, `*`, `•` —
+ * as the HTML of that list; null for any other words, and for a single line.
+ */
+export function listed(words) {
+    const lines = String(words).replace(/\r/g, '').split('\n').filter((line) => line.trim() !== '');
+    if (lines.length < 2) {
+        return null;
+    }
+    const each = (sign) => lines.map((line) => sign.exec(line)?.[1]);
+    const numbered = each(/^\s*\d{1,4}[.)]\s+(.*)$/);
+    const pointed = each(/^\s*[-*•–]\s+(.*)$/);
+    const [tag, items] = numbered.every((item) => item !== undefined) ? ['ol', numbered] : pointed.every((item) => item !== undefined) ? ['ul', pointed] : [null, []];
+    if (!tag) {
+        return null;
+    }
+    const safe = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    return `<${tag}>${items.map((item) => `<li>${safe(item)}</li>`).join('')}</${tag}>`;
+}
+
 function fresh() {
     if (globalThis.crypto?.randomUUID) {
         return globalThis.crypto.randomUUID();
@@ -3118,7 +3138,8 @@ export class EditorView {
                 return;
             }
         }
-        const html = plain ? '' : event.clipboardData.getData('text/html');
+        // Lines that came as words alone and each start as an item does are the list they are.
+        const html = plain ? '' : event.clipboardData.getData('text/html') || listed(words);
         if (!(html && this.bring(html))) {
             this.insert(words);
         }

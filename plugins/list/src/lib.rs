@@ -325,7 +325,8 @@ fn marker(typed: &str) -> Option<(&'static str, Option<i64>)> {
     if matches!(typed, "-" | "*" | "•") {
         return Some((BULLET, None));
     }
-    if typed == "[]" {
+    // A box to tick as it is written elsewhere: empty with or without a space in it, or ticked.
+    if matches!(typed, "[]" | "[ ]" | "[x]" | "[X]") {
         return Some((CHECK, None));
     }
     let counted = typed.strip_suffix('.').or_else(|| typed.strip_suffix(')'))?;
@@ -374,6 +375,9 @@ fn start_by_typing(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError
         tx.set_attr(node, key(START), Some(AttrValue::Int(number.unwrap_or(1))))?;
     }
     tx.set_attr(node, key(LIST), Some(AttrValue::Str(Arc::from(asked))))?;
+    if matches!(typed.as_str(), "[x]" | "[X]") {
+        tx.set_attr(node, key(CHECKED), Some(AttrValue::Bool(true)))?;
+    }
     tx.place_caret(node, 0)?;
     Ok(Applied::Yes)
 }
