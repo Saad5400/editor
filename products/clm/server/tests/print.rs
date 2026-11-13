@@ -330,6 +330,26 @@ fn a_contract_that_is_a_pdf_comes_out_a_page_for_a_page_as_large_as_its_own() {
         let covered = print(&doc, &registry, &sent(true)).unwrap();
         assert_eq!(sizes(&covered), vec![size; 4], "a cover before them, as large as they are");
     }
+    // A contract of words on a sheet of its own size: its pages, the cover before them and the
+    // picture behind them are all as large as that sheet — none is set on A4 and none made smaller.
+    let lines: Vec<String> = (0..90)
+        .map(|line| format!(r#"{{"type":"paragraph","content":[{{"type":"text","text":"line {line}"}}]}}"#))
+        .collect();
+    let words = format!(
+        r#"{{"type":"doc","attrs":{{"pageLayout":{{"width":816,"height":1056}}}},"content":[{}]}}"#,
+        lines.join(",")
+    );
+    let (doc, _) = ed_clm_import::import(&words).unwrap();
+    let plain = sizes(&print(&doc, &registry, &ed_bind_server::Wanted::default()).unwrap());
+    assert!(plain.len() >= 2 && plain.iter().all(|size| *size == (612, 792)), "{plain:?}");
+    let dressed = ed_bind_server::Wanted {
+        pictures: ed_bind_server::Pictures::from([("/brand/paper.png".to_owned(), logo.clone())]),
+        backdrop: Some("/brand/paper.png".to_owned()),
+        cover: Some("/brand/paper.png".to_owned()),
+        ..ed_bind_server::Wanted::default()
+    };
+    let dressed = sizes(&print(&doc, &registry, &dressed).unwrap());
+    assert_eq!(dressed, vec![(612, 792); plain.len() + 1], "a cover more, every page the sheet's size");
     // A page whose picture was not sent along is said, not printed empty.
     let (doc, _) = ed_clm_import::import(&json("")).unwrap();
     let mut short = sent(false);
