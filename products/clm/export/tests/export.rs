@@ -289,6 +289,23 @@ fn a_field_put_on_a_pdf_page_with_no_size_said_has_its_usual_size() {
     let share = |name: &str| dropped["settings"][name].as_f64().unwrap();
     assert_eq!(dropped["settings"]["page"], 1);
     assert!(share("widthPct") > 0.1 && share("heightPct") > 0.03, "{dropped}");
+    // Moved and made larger, it says its new place and size.
+    let moved = ed_api::Args::new()
+        .with("id", word("dropped"))
+        .with("x", AttrValue::Int(12_800))
+        .with("y", AttrValue::Int(3200))
+        .with("width", AttrValue::Int(19_200));
+    tx.run(field::SET_FIELD, &moved).unwrap();
+    let again = export(tx.doc());
+    let fields = again["attrs"]["blockVariables"].as_array().unwrap();
+    let after = fields.iter().find(|field| field["id"] == "dropped").unwrap();
+    let now = |name: &str| after["settings"][name].as_f64().unwrap();
+    assert!((now("relativeXPct") / share("relativeXPct") - 2.0).abs() < 0.01, "{after}");
+    assert!((now("relativeYPct") / share("relativeYPct") - 0.5).abs() < 0.01, "{after}");
+    assert!(now("widthPct") > share("widthPct") * 1.5, "{after}");
+    // One the application kept stays as kept until it is moved.
+    let other = fields.iter().find(|field| field["id"] == "on-two").unwrap();
+    assert_eq!(other["settings"]["relativeXPct"], 0.25);
 }
 
 const CLAUSES: &str = r#"{"type":"doc","content":[
