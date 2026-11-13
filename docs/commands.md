@@ -12,6 +12,7 @@ This page is written by `cargo run -q -p ed-product-clm --example commands`.
 | `document` | `add-page-foot`, `add-page-head`, `remove-page-foot`, `remove-page-head`, `set-footer`, `set-header`, `set-page`, `set-page-foot`, `set-page-head` | `ends` |
 | `editing` | `back-tab`, `delete-backward`, `delete-forward`, `insert-line-break`, `insert-text`, `split-block`, `tab` |  |
 | `field` | `insert-field`, `remove-field`, `set-field`, `settle-fields` | `fields` |
+| `field-looks` | `set-field-looks` |  |
 | `heading` | `set-heading`, `set-heading-numbered` |  |
 | `image` | `insert-image`, `remove-image`, `set-image-alt`, `set-image-lock`, `set-image-place`, `set-image-size`, `set-image-source`, `set-image-wrap` | `images` |
 | `list` | `indent-list`, `outdent-list`, `set-list-start`, `toggle-check`, `toggle-list` | `checks` |

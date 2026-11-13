@@ -108,6 +108,63 @@ pub mod indent {
     }
 }
 
+/// The looks of a field's words — what a contract's writer sets for a field in its own panel,
+/// with nothing picked: `set-field-looks` with the field's `id` and any of the looks `set-looks`
+/// takes; a look said as nothing, or as no, is taken away, one not said stays.
+pub mod field_looks {
+    use std::sync::Arc;
+
+    use ed_api::model::AttrValue;
+    use ed_api::{Applied, Args, CommandError, Name, Plugin, RegisterError, Registrar, Tx};
+
+    use crate::{field, marks};
+
+    pub const ID: &str = "field-looks";
+    pub const SET_FIELD_LOOKS: &str = "set-field-looks";
+
+    fn set(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+        let Some(AttrValue::Str(id)) = args.get("id") else {
+            return Err(CommandError::BadArg(Arc::from("id")));
+        };
+        let mut looks = Vec::new();
+        for name in marks::LOOKS {
+            let value = match args.get(name) {
+                None => continue,
+                Some(AttrValue::Null | AttrValue::Bool(false)) => None,
+                Some(value) if marks::admits(name, value) => Some(value.clone()),
+                Some(_) => return Err(CommandError::BadArg(Arc::from(name))),
+            };
+            looks.push((ed_api::prop_key(&Name::new(name), true), value));
+        }
+        let Some((node, from, to)) = field::find(tx.doc(), id).filter(|_| !looks.is_empty()) else {
+            return Ok(Applied::NotApplicable);
+        };
+        tx.set_props(node, from, to, looks)?;
+        Ok(Applied::Yes)
+    }
+
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct FieldLooks;
+
+    pub fn plugin() -> Arc<dyn Plugin> {
+        Arc::new(FieldLooks)
+    }
+
+    impl Plugin for FieldLooks {
+        fn id(&self) -> Name {
+            Name::new(ID)
+        }
+
+        fn requires(&self) -> Vec<Name> {
+            [field::ID, marks::ID].map(Name::new).to_vec()
+        }
+
+        fn register(&self, r: &mut Registrar<'_>) -> Result<(), RegisterError> {
+            r.command(&Name::new(SET_FIELD_LOOKS), set)
+        }
+    }
+}
+
 pub fn plugins() -> Vec<Arc<dyn Plugin>> {
     vec![
         document::plugin(),
@@ -127,6 +184,7 @@ pub fn plugins() -> Vec<Arc<dyn Plugin>> {
         editing::plugin(),
         paste::plugin(),
         indent::plugin(),
+        field_looks::plugin(),
     ]
 }
 

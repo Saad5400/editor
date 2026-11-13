@@ -503,6 +503,7 @@ fn the_set_of_plugins_builds() {
         clause::ID,
         paste::ID,
         ed_product_clm::indent::ID,
+        ed_product_clm::field_looks::ID,
     ];
     assert_eq!(names, expected);
 }
@@ -4494,6 +4495,54 @@ fn pages_are_written_as_a_pdf_file_or_the_reason_is_said() {
     assert_eq!(lists[0].text_of(run.item), Some(run));
     let picture_item = lists[0].items.iter().position(|item| matches!(item, Item::Image { .. })).unwrap();
     assert_eq!(lists[0].text_of(picture_item), None);
+}
+
+/// A field's words are set in the looks its writer says for it by its name, with nothing picked.
+#[test]
+fn a_field_s_looks_are_set_by_its_name() {
+    use ed_product_clm::field_looks::SET_FIELD_LOOKS;
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["Name: "]);
+    world.field(0, 6, "who", "Who", "text");
+    world.caret(0, 0);
+    let looks = |world: &World| -> Vec<(String, AttrValue)> {
+        let doc = world.doc();
+        let (node, from, to) = field::find(doc, "who").unwrap();
+        let ids = doc.ids_between(node, from, to).unwrap();
+        let props = ids.iter().find_map(|range| doc.char_props(range).into_iter().next()).unwrap().1;
+        [marks::BOLD, marks::COLOR, marks::SIZE, marks::FONT]
+            .into_iter()
+            .filter_map(|name| {
+                let value = props.get(ed_api::prop_key(&Name::new(name), true))?;
+                Some((name.to_owned(), value.clone()))
+            })
+            .collect()
+    };
+    let who = || Args::new().with("id", word("who"));
+    let red = int(0xE031_31FF);
+    world.run(
+        SET_FIELD_LOOKS,
+        &who().with(marks::BOLD, AttrValue::Bool(true)).with(marks::COLOR, red.clone()),
+    );
+    world.run(SET_FIELD_LOOKS, &who().with(marks::SIZE, int(i64::from(pt(14).0))));
+    let bold = (marks::BOLD.to_owned(), AttrValue::Bool(true));
+    let size = (marks::SIZE.to_owned(), int(i64::from(pt(14).0)));
+    assert_eq!(looks(&world), [bold, (marks::COLOR.to_owned(), red), size.clone()]);
+    // A look said as no is taken away; what is not said stays.
+    let off = who().with(marks::BOLD, AttrValue::Bool(false)).with(marks::COLOR, AttrValue::Null);
+    world.run(SET_FIELD_LOOKS, &off);
+    assert_eq!(looks(&world), [size]);
+    // One step back gives the look again; a look that is none, and a field nobody knows, change nothing.
+    world.editor.undo();
+    assert_eq!(looks(&world).len(), 3);
+    assert!(world.try_run(SET_FIELD_LOOKS, &who().with(marks::SIZE, word("large"))).is_err());
+    let before = world.doc().state_hash();
+    let _ = world.try_run(
+        SET_FIELD_LOOKS,
+        &Args::new().with("id", word("nobody")).with(marks::BOLD, AttrValue::Bool(true)),
+    );
+    assert_eq!(world.doc().state_hash(), before);
+    world.doc().check().unwrap();
 }
 
 impl World {
