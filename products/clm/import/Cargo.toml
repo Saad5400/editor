@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 ed-api.workspace = true
+ed-html.workspace = true
 ed-product-clm.workspace = true
 serde_json.workspace = true
 

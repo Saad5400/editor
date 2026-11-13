@@ -82,7 +82,7 @@ const LAYERS: &[(&str, &[&str], &[&str])] = &[
         ],
         &[],
     ),
-    ("ed-clm-import", &["ed-api", "ed-product-clm"], &["serde_json"]),
+    ("ed-clm-import", &["ed-api", "ed-html", "ed-product-clm"], &["serde_json"]),
     ("ed-clm-migrate", &["ed-bind-server", "ed-clm-import", "ed-clm-server"], &[]),
     (
         "ed-clm-server",

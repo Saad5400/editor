@@ -439,6 +439,39 @@ fn a_clause_shown_without_its_title_comes_over_so() {
 }
 
 #[test]
+fn another_wording_of_a_clause_comes_over_also_as_html_this_editor_takes() {
+    // Another wording that holds blocks is kept also as this editor takes a wording: HTML with
+    // its looks, its list and its field.
+    let body = serde_json::json!([
+        {"type":"paragraph","content":[
+            {"type":"text","text":"Pay "},
+            {"type":"text","text":"now","marks":[{"type":"bold"}]},
+            {"type":"variable","attrs":{"id":"sum","name":"Sum","type":"text"}}]},
+        {"type":"bulletList","content":[{"type":"listItem","content":[
+            {"type":"paragraph","content":[{"type":"text","text":"in full"}]}]}]}
+    ]);
+    let html = ed_clm_import::wording_html(&body).unwrap();
+    assert!(html.contains("<b>now</b>") && html.contains("<li") && html.contains("in full"), "{html}");
+    assert!(
+        html.contains("insert-field") && html.contains("name=s:Sum"),
+        "the field goes with its wording: {html}"
+    );
+    assert_eq!(ed_clm_import::wording_html(&serde_json::json!([])), None);
+    assert_eq!(ed_clm_import::wording_html(&serde_json::json!("words")), None);
+    let clause = serde_json::json!({"type":"doc","content":[{"type":"clause","attrs":{
+        "id":"c-9","groupId":"g","variantId":"v","variants":[{"id":"v2","bodyContent":body}]},
+        "content":[{"type":"clauseTitle","content":[{"type":"text","text":"Title"}]},
+                   {"type":"clauseBody","content":[{"type":"paragraph","content":[{"type":"text","text":"Body"}]}]}]}]});
+    let (doc, _) = made(&clause.to_string());
+    let title =
+        text_blocks(&doc).into_iter().find(|block| attr(&doc, *block, clause::DATA).is_some()).unwrap();
+    let Some(AttrValue::Str(kept)) = attr(&doc, title, clause::DATA) else { panic!("data") };
+    let kept: serde_json::Value = serde_json::from_str(&kept).unwrap();
+    assert_eq!(kept["variants"][0]["html"], serde_json::json!(html), "{kept}");
+    assert_eq!(kept["variants"][0]["bodyContent"], body, "and as it was, for whoever reads the old shape");
+}
+
+#[test]
 fn clauses_come_over_as_a_title_and_blocks_that_say_their_clause() {
     let json = r#"{"type":"doc","content":[
       {"type":"paragraph","content":[{"type":"text","text":"before"}]},

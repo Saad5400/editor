@@ -1392,6 +1392,15 @@ impl Writer {
                 kept.insert(name.to_owned(), value.clone());
             }
         }
+        // Each other wording of the clause is also kept as this editor takes a wording
+        // (`html`, for `put-clause-wording`): the old shape of it is nothing it can put in.
+        let wordings = kept.get_mut("variants").and_then(Value::as_array_mut);
+        for wording in wordings.into_iter().flatten().take(50) {
+            let html = wording.get("bodyContent").and_then(wording_html);
+            if let (Some(html), Some(wording)) = (html, wording.as_object_mut()) {
+                wording.insert("html".to_owned(), Value::String(html));
+            }
+        }
         if !kept.is_empty() {
             title.attrs.push((clause::DATA, word(&Value::Object(kept).to_string())));
         }
@@ -2013,6 +2022,30 @@ fn lines(old: &Value) -> String {
     }
     all.truncate(end);
     all
+}
+
+/// A clause's wording as the old editor kept it — its blocks, or a document of them — as HTML
+/// with its looks, lists, tables and fields: what `put-clause-wording` takes. None for what
+/// holds no blocks or cannot be read.
+pub fn wording_html(body: &Value) -> Option<String> {
+    let blocks = body.as_array().or_else(|| body.get("content").and_then(Value::as_array))?;
+    if blocks.is_empty() || blocks.len() > 2000 {
+        return None;
+    }
+    let whole = serde_json::json!({ "type": "doc", "content": blocks });
+    let (doc, _) = import(&whole.to_string()).ok()?;
+    let registry = registry()?;
+    let inch = Au::points(72);
+    let sheet = ed_api::layout::Geometry {
+        width: Au::points(595),
+        height: Au::points(842),
+        top: inch,
+        bottom: inch,
+        start: inch,
+        end: inch,
+        rtl: false,
+    };
+    Some(ed_html::write(&registry.prose(&doc, sheet).body))
 }
 
 /// The registry of the product's plugins, to check what was made against.

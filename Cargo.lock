@@ -328,6 +328,7 @@ version = "0.0.0"
 dependencies = [
  "ed-api",
  "ed-docx",
+ "ed-html",
  "ed-pdf",
  "ed-product-clm",
  "ed-testkit",
