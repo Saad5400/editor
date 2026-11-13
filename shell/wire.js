@@ -277,7 +277,12 @@ export function look(bytes) {
     const attrs = pairs();
     const size = attrs['size-shown'] ?? null;
     delete attrs['size-shown'];
-    return { canUndo: (all[0] & 1) !== 0, canRedo: (all[0] & 2) !== 0, kind, props, mixed, attrs, size };
+    // And where the caret stands — its block's id and how far into its text — is told the same
+    // way and handed on beside (`at`).
+    const at_ = attrs['block-id'] === undefined ? null : { id: attrs['block-id'], offset: attrs.offset ?? 0 };
+    delete attrs['block-id'];
+    delete attrs.offset;
+    return { canUndo: (all[0] & 1) !== 0, canRedo: (all[0] & 2) !== 0, kind, props, mixed, attrs, size, at: at_ };
 }
 
 /**

@@ -1121,7 +1121,14 @@ impl Session {
             let block = editor.view().node(at.node)?;
             Some(AttrValue::Int(i64::from(editor.registry().starts_as(&block)?.size.0)))
         });
-        out.count(attrs.len().saturating_add(usize::from(shown.is_some())));
+        // Where the caret stands: its block's own id, as `blocks` tells it, and how far into
+        // the block's text, told among what the block says (`block-id`, `offset`).
+        let stands = self.view.head().map(|at| {
+            let offset = AttrValue::Int(i64::try_from(at.offset).unwrap_or(i64::MAX));
+            (AttrValue::Str(Arc::from(at.node.to_string())), offset)
+        });
+        let told = usize::from(shown.is_some()).saturating_add(stands.as_ref().map_or(0, |_| 2));
+        out.count(attrs.len().saturating_add(told));
         for (name, found) in attrs {
             out.bytes(name.as_str().as_bytes());
             value(&mut out, found);
@@ -1129,6 +1136,12 @@ impl Session {
         if let Some(size) = &shown {
             out.bytes(b"size-shown");
             value(&mut out, size);
+        }
+        if let Some((block, offset)) = &stands {
+            out.bytes(b"block-id");
+            value(&mut out, block);
+            out.bytes(b"offset");
+            value(&mut out, offset);
         }
         out.0
     }

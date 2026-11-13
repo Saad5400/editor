@@ -1495,6 +1495,32 @@ def app_checks(browser, url):
     }}""")
     check('the document is looked at as it would read with every suggestion taken, or left, and nothing is answered by looking',
           looked['taken'] == ['SUGGESTED Signed: the buyer', 0] and looked['left'] == ['Signed: the buyer', 0] and looked['open'] == 1 and looked['after'] == 'Signed: the buyer', looked)
+    # A press on text the application marked is told; where the caret stands is told; words with a separator.
+    marked = page.evaluate(f"""async () => {{
+        const view = {view};
+        await view.whenComplete();
+        view.host.scrollTop = 0;
+        const heard = [];
+        view.onMark = (group, stretch) => heard.push([group, stretch.note, stretch.from]);
+        view.mark('notes', [{{ ref: {ids[0]!r}, from: 5, to: 15, note: 'n1' }}, {{ ref: {ids[1]!r}, from: 0, to: 6, note: 'n2' }}]);
+        view.mark('search', [{{ ref: {ids[0]!r}, from: 0, to: 30 }}]);
+        const press = (offset) => {{
+            const [at] = view.ask('blocks', {{ ref: {ids[0]!r}, offset }});
+            view.click(at.page, at.x + 16, at.y + at.height / 2, false);
+            return view.where();
+        }};
+        const inside = press(8);
+        const outside = press(24);
+        view.mark('notes');
+        const after = press(8);
+        view.mark('search');
+        view.onMark = () => {{}};
+        const words = view.text({{ between: ' | ' }});
+        return {{ inside, outside, after: after.offset, heard, same: words.split(' | ').length === view.text().split('\\n').length && !words.includes('\\n') }};
+    }}""")
+    check('a press on text the application marked is told with the mark, the caret says where it stands, and the words are had with a separator',
+          marked['inside']['id'] == ids[0] and 7 <= marked['inside']['offset'] <= 9 and marked['outside']['offset'] >= 23
+          and marked['heard'] == [['search', None, 0], ['notes', 'n1', 5], ['search', None, 0], ['search', None, 0]] and marked['same'] is True, marked)
     # Pictures that come in with pasted text from somewhere else are handed to the application to keep.
     pasted = page.evaluate(f"""async (base64) => {{
         const view = {view};

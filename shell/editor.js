@@ -140,6 +140,7 @@ export class EditorView {
         this.seat = options.seat ?? '';
         this.editable = true;
         this.tour = null;
+        this.marks = new Map();
         this.awaited = [];
         // Words shown in grey where a document has nothing in it yet.
         this.placeholder = options.placeholder ?? '';
@@ -640,8 +641,50 @@ export class EditorView {
             request.str(ref).word(from).word(to).word(color);
         }
         const shown = this.engine.mark(request.encode());
+        // Kept, so that a press on one of them can be told (`onMark`).
+        if (stretches.length > 0) {
+            this.marks.set(group, stretches.map((stretch) => ({ ...stretch })));
+        } else {
+            this.marks.delete(group);
+        }
         this.draw();
         return shown;
+    }
+
+    /**
+     * Where the caret stands: `{ id, ref, offset }` — its block's id, the name the application
+     * gave the block if it gave one, and how far into the block's text, in UTF-16 units. Null
+     * where there is no caret.
+     */
+    where() {
+        const { attrs, at } = this.look();
+        return at ? { id: at.id, ref: attrs.ref ?? null, offset: at.offset } : null;
+    }
+
+    /**
+     * What happens when the user presses on text the application laid a colour over (`mark`):
+     * replace it to show the note, the finding or the search row the stretch stands for. It is
+     * handed the group's name and the stretch as it was given — `{ ref, from, to, color }` with
+     * whatever else the application put in it.
+     */
+    onMark() {}
+
+    /** The stretches the application marked that the caret stands in, each with its group. */
+    marksAt() {
+        const at = this.where();
+        if (!at) {
+            return [];
+        }
+        const found = [];
+        for (const [group, stretches] of this.marks) {
+            for (const stretch of stretches) {
+                const here = stretch.ref === at.id || (at.ref !== null && stretch.ref === at.ref);
+                if (here && at.offset >= (stretch.from ?? 0) && at.offset <= (stretch.to ?? Infinity)) {
+                    found.push({ group, stretch });
+                }
+            }
+        }
+        return found;
     }
 
     /**
@@ -1532,9 +1575,14 @@ export class EditorView {
         return this.engine.html();
     }
 
-    /** The whole document as words alone: a block a line, a table's row a line with tabs between its cells. */
-    text() {
-        return this.engine.text();
+    /**
+     * The whole document as words alone: a block a line, a table's row a line with tabs between
+     * its cells. With `between`, that stands between two lines in place of the line's end — a
+     * line broken inside a block is two lines too.
+     */
+    text({ between = '\n' } = {}) {
+        const words = this.engine.text();
+        return between === '\n' ? words : words.split('\n').join(between);
     }
 
     /**
@@ -1710,6 +1758,12 @@ export class EditorView {
         if (field) {
             this.dragging = false;
             this.onField(field);
+        }
+        // A press on text the application marked: told, the mark laid last first.
+        if (!extend && this.marks.size > 0) {
+            for (const { group, stretch } of this.marksAt().reverse()) {
+                this.onMark(group, stretch);
+            }
         }
     }
 

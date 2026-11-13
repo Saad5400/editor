@@ -414,6 +414,10 @@ notes, findings and search rows kept against it find it again.
   template: the first is picked, Tab picks the next and Shift+Tab the one before, and what is
   typed over one moves the later ones of its block along. Escape, a press on the pages or the Tab
   after the last ends it.
+- `view.where()` says where the caret stands: `{ id, ref, offset }` — its block and how far
+  into it. `view.onMark = (group, stretch) => …` is told a press on text you laid a colour over
+  with `view.mark`: the stretch comes back as you gave it, with whatever else you put in it (a
+  note's id, say). `view.text({ between: ' ' })` gives the words with your own separator.
 - `view.asIfAnswered(true)` gives the document as it would read with every open suggestion
   taken (`false`: with every one left), as bytes for `mount(host, { snapshot, seat: 'reader' })`:
   a look at the outcome before anything is answered. The document itself is not changed.

@@ -952,6 +952,13 @@ fn look(session: &Session) -> Shown {
     // paragraph, more in a title. The tests that list what a block says do not list it.
     let shown = attrs.iter().position(|(name, _)| name == "size-shown").map(|at| attrs.remove(at));
     let size = shown.and_then(|(_, size)| size.parse::<i64>().ok()).unwrap_or(0);
+    // Where the caret stands is told the same way: its block's id, as long as an id is written,
+    // and how far into the block's text. Not listed by those tests either.
+    let block = attrs.iter().position(|(name, _)| name == "block-id").map(|at| attrs.remove(at));
+    let offset = attrs.iter().position(|(name, _)| name == "offset").map(|at| attrs.remove(at));
+    assert_eq!(block.is_some(), offset.is_some());
+    assert!(block.is_none_or(|(_, id)| id.len() == 36), "an id");
+    assert!(offset.is_none_or(|(_, offset)| offset.parse::<u64>().is_ok()), "an offset");
     assert!(
         kind.is_empty() || (kind == "paragraph" && size == 768) || (kind != "paragraph" && size >= 640),
         "{kind} {size}"

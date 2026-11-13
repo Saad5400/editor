@@ -140,13 +140,13 @@ Nothing in CLM itself uses this editor yet (`integrations/clm/README.md`). Every
 | Editor members and events; storage; custom events | `replaced by design` | `view.onChange`, `onFocus`, `onPeople`; the element's events (`shell/element.js`) | — |
 | Geometry API | `met` | `view.spot`, `view.state.caret`, `fieldAt`, boxes in every `ask()` answer, `ask('blocks', { ref, offset })` for a place inside a block | — |
 | NodePos-style queries | `replaced by design` | `ask('blocks' / 'cells' / 'fields' / 'clauses' / 'titles' / 'images' / 'comments')` | — |
-| Text extraction with separator and leaf callback | `partly` | `view.text()`, `/text` | Fixed separators; a field is its shown words. The old review anchors' exact strings are not reproduced |
+| Text extraction with separator and leaf callback | `met differently` | `view.text({ between })`, `/text`; `ask('blocks')` for each block's own words | A field is its shown words; no callback per leaf. The old review anchors' exact strings are not reproduced |
 
 ## Review and AI
 
 | Item | Verdict | Evidence | Missing |
 | --- | --- | --- | --- |
-| Note anchoring with fuzzy re-resolution; highlight tiers; click-to-pick | `partly` | Comments are ranges on characters (`plugins/comment`, ADR 0039); `view.mark`; `view.find` + `pickFound` | Old notes are not moved, and no step of the move re-finds them. No click hook on a mark |
+| Note anchoring with fuzzy re-resolution; highlight tiers; click-to-pick | `partly` | Comments are ranges on characters (`plugins/comment`, ADR 0039); `view.mark` with `view.onMark` for a press on a mark; `view.find` + `pickFound` | Old notes are not moved, and no step of the move re-finds them |
 | Constrained reviewer editing; before/after rows for the PHP splice | `replaced by design` | Seats `suggester` and `commenter`; suggestions as records (ADR 0038) | Frozen structure, forced plain paste and the undo floor are not reproduced. CLM's review-edit rows and PHP splice have no counterpart: that workflow is rebuilt on suggestions |
 | Creator preview and track modes; gutter marks | `met differently` | Suggestions drawn in their maker's colour, removals struck; `mount({ snapshot, against })`; `view.asIfAnswered(true \| false)` for a look at the document with every suggestion taken or left | The look is a second, read-only editor the application mounts. No gutter marks |
 | Field suggestion → variable; review versions | `application side` | `insert-field`; `mount({ snapshot, seat: 'reader' })` | — |
@@ -225,7 +225,6 @@ Visible to a user, or blocking the move of CLM, most important first:
 
 Not visible to a user and not blocking:
 
-- Text extraction with fixed separators.
 - Profiles are four and are not enforced on the server.
 - The drift measure is not part of any command that is run as a whole (`cargo xtask all` runs the rest).
 - Unknown attributes of old nodes are dropped.
@@ -237,5 +236,5 @@ run or a longer read of `shell/editor.js` than this pass gave it. Figures quoted
 
 ## Tally
 
-103 items: `met` 33, `met differently` 33, `replaced by design` 22, `partly` 10, `not met` 1,
+103 items: `met` 33, `met differently` 34, `replaced by design` 22, `partly` 9, `not met` 1,
 `application side` 4.
