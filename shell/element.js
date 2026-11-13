@@ -14,7 +14,9 @@
 // whenever the connection comes back). Without `server` the document is one of the page alone.
 //
 // Properties, set before the element is put on the page or at any time before `ready`: `upload`
-// (a function that keeps a picture's file and resolves with its address), `names` (a function
+// (a function that keeps a picture's file and resolves with its address), `resolve` (a function
+// from the address a document names a picture by to the one it is fetched from: a signature the
+// application keeps, a picture behind a pass), `names` (a function
 // from who someone is to the name shown over their caret), `words` (the words on a finger's menu:
 // `{ copy, cut, paste, all }`), `snapshot` (for a document of the page alone: a saved version to
 // show, in the seat the attribute `seat` names) and `askLink` (a function that, given the address a link leads to
@@ -58,6 +60,7 @@ class EdEditor extends HTMLElement {
         this.link = null;
         this.seat = null;
         this.upload = null;
+        this.resolve = null;
         this.names = null;
         this.words = null;
         this.askLink = null;
@@ -130,6 +133,7 @@ class EdEditor extends HTMLElement {
                 reading: said('reading') === 'auto' ? 'auto' : said('reading') === 'true' || said('reading') === '',
                 fonts: JSON.parse(said('fonts') ?? '[]'),
                 upload: this.upload ?? undefined,
+                resolve: this.resolve ?? undefined,
                 names: this.names ?? undefined,
                 words: this.words ?? undefined,
                 lang: said('lang') ?? undefined,

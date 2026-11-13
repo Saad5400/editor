@@ -2184,7 +2184,8 @@ export class EditorView {
             // Beside the block under a mouse stands a grip to take it by and move it — not while
             // the mouse is on a table's edge, which the grip would lie over.
             if (event.pointerType === 'mouse' && !this.carried) {
-                this.showGrip(edge ? null : this.blockAt(page, x, y));
+                // A document that is only read has no block to take hold of.
+                this.showGrip(edge || !this.editable ? null : this.blockAt(page, x, y));
             }
         }
         if (!this.dragging) {
