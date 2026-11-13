@@ -304,6 +304,8 @@ fn version(saved: &Saved) -> Value {
 /// or as a string holding it.
 fn brought(body: &[u8]) -> Option<String> {
     match serde_json::from_slice::<Value>(body).ok()?.get("import")? {
+        // Said as nothing, there is no file: the request is about something else.
+        Value::Null => None,
         Value::String(file) => Some(file.clone()),
         file => Some(file.to_string()),
     }

@@ -345,7 +345,36 @@ impl Para {
 
     /// Whether a byte offset is inside a stretch that stands for one character.
     fn inside(&self, byte: usize) -> bool {
-        self.stood.iter().any(|(start, end)| *start < byte && byte < *end)
+        self.around(byte).is_some()
+    }
+
+    /// How far along a row the part of a stretch on it reaches: from where to where.
+    fn reach(&self, row: &Row, (start, end): (usize, usize)) -> Option<(Au, Au)> {
+        let on_row = row.line.seen.iter().filter(|seen| {
+            let cluster = self.shaped.clusters.get(seen.cluster);
+            cluster.is_some_and(|cluster| start <= cluster.start && cluster.start < end)
+        });
+        on_row.fold(None, |ends: Option<(Au, Au)>, seen| {
+            let (from, to) = (seen.x, seen.x.plus(seen.width));
+            Some(ends.map_or((from, to), |(low, high)| (low.min(from), high.max(to))))
+        })
+    }
+
+    /// Where on a row a caret stands that is beside what stands for one character, on the side
+    /// that belongs to it: before it, at the side the block's lines start at; after it, at the
+    /// other. Its words read their own way, and where their letters end says nothing of that.
+    fn beside_stood(&self, row: &Row, byte: usize, affinity: Affinity) -> Option<Au> {
+        let stood = self.stood.iter().copied().find(|(start, end)| match affinity {
+            Affinity::After => *start == byte,
+            Affinity::Before => *end == byte,
+        })?;
+        let (low, high) = self.reach(row, stood)?;
+        Some(if (affinity == Affinity::After) == self.rtl { high } else { low })
+    }
+
+    /// The stretch standing for one character that a byte offset is inside of.
+    fn around(&self, byte: usize) -> Option<(usize, usize)> {
+        self.stood.iter().copied().find(|(start, end)| *start < byte && byte < *end)
     }
 
     /// A byte offset of the text as an offset of the node's text in UTF-16 units. Inside a stretch
@@ -448,11 +477,26 @@ impl Para {
             // To the right is onwards in text that reads from the left, back in text that reads from the right.
             Step::Left | Step::Right => along(&self.shaped.graphemes, (step == Step::Right) != rtl),
             Step::WordLeft | Step::WordRight => {
-                along(&ends(word_starts(&self.text)), (step == Step::WordRight) != rtl)
+                // What stands for one character starts a word, whatever its words are.
+                let mut stops = ends(word_starts(&self.text));
+                stops.extend(self.stood.iter().map(|(start, _)| *start));
+                stops.sort_unstable();
+                stops.dedup();
+                along(&stops, (step == Step::WordRight) != rtl)
             }
             Step::LineStart => {
                 let row = self.rows.get(self.row_of(byte, affinity)?)?;
-                Stepped::At(self.units(self.bytes(row).0), Affinity::After)
+                let (start, end) = self.bytes(row);
+                match self.around(start) {
+                    // The line starts inside what stands for one character: its first place is
+                    // after that character, where the character ends on this line; on a line that
+                    // is all inside it, the caret stays.
+                    Some((_, after)) if after <= end && after <= byte => {
+                        Stepped::At(self.units(after), Affinity::After)
+                    }
+                    Some(_) => Stepped::At(units, affinity),
+                    None => Stepped::At(self.units(start), Affinity::After),
+                }
             }
             Step::LineEnd => {
                 let row = self.rows.get(self.row_of(byte, affinity)?)?;
@@ -469,7 +513,18 @@ impl Para {
                 }) {
                     end = last.start;
                 }
-                Stepped::At(self.units(end), if end == start { Affinity::After } else { Affinity::Before })
+                match self.around(end) {
+                    // The line ends inside what stands for one character: its last place is
+                    // before that character, where the character starts on this line.
+                    Some((before, _)) if before >= start && before >= byte => {
+                        Stepped::At(self.units(before), Affinity::Before)
+                    }
+                    Some(_) => Stepped::At(units, affinity),
+                    None => Stepped::At(
+                        self.units(end),
+                        if end == start { Affinity::After } else { Affinity::Before },
+                    ),
+                }
             }
         })
     }
@@ -572,15 +627,7 @@ impl Para {
             // An object whose words flow with the line: the room they take on this line, the line
             // they start on first.
             for &(start, end) in &self.stood {
-                let on_row = row.line.seen.iter().filter(|seen| {
-                    let cluster = self.shaped.clusters.get(seen.cluster);
-                    cluster.is_some_and(|cluster| start <= cluster.start && cluster.start < end)
-                });
-                let ends = on_row.fold(None, |ends: Option<(Au, Au)>, seen| {
-                    let (from, to) = (seen.x, seen.x.plus(seen.width));
-                    Some(ends.map_or((from, to), |(low, high)| (low.min(from), high.max(to))))
-                });
-                if let Some((from, to)) = ends {
+                if let Some((from, to)) = self.reach(row, (start, end)) {
                     let x = Au(at.x.0.saturating_add(row.x.0).saturating_add(from.0));
                     let y = at.y.plus(row.top.minus(first_top));
                     found.push((self.units(start), Rect { x, y, width: to.minus(from), height: row.height }));
@@ -894,6 +941,20 @@ impl Payload for TextPiece {
         let row = rows.iter().rfind(|row| row.top <= down)?;
         let along = Au(x.0.saturating_sub(at.x.0).saturating_sub(row.x.0));
         let (byte, affinity) = row.line.hit(&para.shaped, along);
+        // A press inside what stands for one character goes to the side of it that is nearer on
+        // the line: the side its line starts at is before it.
+        if let Some(stood) = para.around(byte)
+            && let Some((low, high)) = para.reach(row, stood)
+        {
+            let middle = Au(low.0.saturating_add(high.0).div_euclid(2));
+            let before = if para.rtl { along > middle } else { along < middle };
+            let units = para.units(stood.0);
+            return Some(if before {
+                (units, Affinity::After)
+            } else {
+                (units.saturating_add(1), Affinity::Before)
+            });
+        }
         Some((para.units(byte), affinity))
     }
 
@@ -904,7 +965,10 @@ impl Payload for TextPiece {
         let row = para.rows.get(index).filter(|_| self.rows.contains(&index))?;
         let first_top = para.rows.get(self.rows.start)?.top;
         // An empty line has its caret where its text would start.
-        let along = row.line.caret(&para.shaped, byte, affinity).unwrap_or(Au::ZERO);
+        let along = para
+            .beside_stood(row, byte, affinity)
+            .or_else(|| row.line.caret(&para.shaped, byte, affinity))
+            .unwrap_or(Au::ZERO);
         Some(Rect {
             x: Au(at.x.0.saturating_add(row.x.0).saturating_add(along.0)),
             y: at.y.plus(row.top.minus(first_top)),

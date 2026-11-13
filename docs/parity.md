@@ -33,7 +33,7 @@ Nothing in CLM itself uses this editor yet (`integrations/clm/README.md`). Every
 | Document attributes `pageLayout`, `floatingImages`, `blockVariables`, `dir`; change signal | `replaced by design` | import tests `the_sheet_the_old_document_said_comes_over`, `fields_that_floated_over_the_page_float_from_the_first_block`, `pictures_kept_in_the_document…`; `set-page`; `view.onChange`; the server's POST to the application (ADR 0033) | Cover fields (`surface: 'cover'`) are left out and counted |
 | Two document kinds: text and imported PDF | `met differently` | `profile: 'pages'` (`shell/mount.js` `PROFILES`); import test `a_contract_that_is_pdf_pages_is_a_block_a_page_with_its_fields_on_them` | PDF pages of another size than A4. The profile is kept by the browser only; the server does not refuse what it forbids |
 | Seven base profiles, host derivations, replace-by-name merging | `met differently` | `PROFILES` `full/text/plain/pages` and `without: [...]` (ADR 0054); `engine.keep_quiet` | Four profiles, not seven. Plugins are quieted, never replaced by a host's own. Not enforced on the server |
-| Legacy shapes accepted or migrated | `partly` | base64 `src` (`picture_bytes`), `choice`, real `colspan/rowspan/colwidth`, cells without attrs, `rm*` merges and continuation rows (`joined_rows`), `settings.relativeXPct…` all read | A block image's `floating/x/y/align` is lost. A `variable` node saying `display: 'block'` is not told apart from an inline one (no reader of `display` in the import) |
+| Legacy shapes accepted or migrated | `partly` | base64 `src` (`picture_bytes`), `choice`, real `colspan/rowspan/colwidth`, cells without attrs, `rm*` merges and continuation rows (`joined_rows`), `settings.relativeXPct…` all read; a block image floats where it said (`floating`, `x`, `y`) or stands in a paragraph set as it says (`align`, and the Word importer's `textAlign`, `dir`, `lineHeight`) | A `variable` node saying `display: 'block'` is not told apart from an inline one (no reader of `display` in the import) |
 | Deterministic JSON serialisation for change detection and hashes | `replaced by design` | state hash and visible hash (`crates/model`), `seq` in `GET /v1/docs/<doc>` | CLM's own JSON hashes have nothing to hash; it must use `seq` |
 | JSON shape unchanged for the 45 PHP consumers | `replaced by design` | `POST …/ask`, `…/run`, `GET …/text`, `…/html`; `integrations/clm/php/EditorServer.php` | There is no way back to the old JSON. Every PHP consumer has to be rewritten against the server's calls. This is the largest piece of CLM work |
 | Stable unique block ids, `data-id`, regenerated on paste | `met differently` | `ref` on text blocks (`set-ref`), and every block's own `id` told by `ask('blocks')` and taken wherever a `ref` is (`a_block_nobody_named_is_known_by_its_own_id`); fields and clauses have names of their own, made new on paste | Table parts, pictures and line breaks have no name. No DOM, so no `data-id` |
@@ -227,8 +227,7 @@ Not visible to a user and not blocking:
 - Text extraction with fixed separators.
 - Profiles are four and are not enforced on the server.
 - The PDF checks and the drift measure are not part of `cargo xtask ci`.
-- Unknown attributes of old nodes are dropped; a legacy block image's `floating/x/y/align` is lost
-  (none stands in the 244 local contracts, by `remaining.md`).
+- Unknown attributes of old nodes are dropped.
 
 Not determined, and why: table-cell-aware drop of a field, aspect lock of stamps, right-click
 keeping what is picked, undo depth, rotation and rastering of PDF pages — each needs the browser

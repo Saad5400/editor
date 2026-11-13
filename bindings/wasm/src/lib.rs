@@ -1178,6 +1178,11 @@ impl Session {
                 let object = pages.object(node, offset);
                 object.or_else(|| pages.caret(Hit { node, offset, affinity: Affinity::After }))
             });
+            // An object that stands on several lines — a field whose words flow — says where it
+            // stands on the lines after its first: `x y width height` of each, with `;` between.
+            let more = record.at.filter(|_| record.of.is_none()).map_or_else(Vec::new, |(node, offset)| {
+                pages.object_boxes(node, offset).into_iter().skip(1).collect()
+            });
             // A record about a whole node stands where the node's box does.
             let stands = record.of.and_then(|node| pages.frame(node)).or(placed);
             let about = record.of.or(record.at.map(|(node, _)| node));
@@ -1189,6 +1194,13 @@ impl Session {
             }
             if let Some(kind) = kind {
                 said = said.with("kind", AttrValue::Str(Arc::from(kind.as_str())));
+            }
+            if !more.is_empty() {
+                let lines: Vec<String> = more
+                    .iter()
+                    .map(|rect| format!("{} {} {} {}", rect.x.0, rect.y.0, rect.width.0, rect.height.0))
+                    .collect();
+                said = said.with("lines", AttrValue::Str(Arc::from(lines.join(";"))));
             }
             if let Some((page, rect)) = stands {
                 let sides = [("x", rect.x), ("y", rect.y), ("width", rect.width), ("height", rect.height)];

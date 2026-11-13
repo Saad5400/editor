@@ -41,6 +41,8 @@ pub const REMOVE_IMAGE: &str = "remove-image";
 /// itself, kept by the application as a file of its own: `src`, `width` and `height` as
 /// `insert-image` takes them, for the picture picked or the one that is `index`. Where it
 /// stands, what it says in words and whether it floats stay; one that is kept as it is, is.
+/// With no `width` and `height` only where it is had from changes — the application keeps the
+/// file somewhere else — and that is done to a picture that is kept as it is, too.
 pub const SET_IMAGE_SOURCE: &str = "set-image-source";
 /// Say in words what a picture shows — the one that is picked, or the one that is `index` among
 /// the document's —: `value`, a line of up to a thousand bytes; an empty one, or none, takes
@@ -390,12 +392,18 @@ fn remove(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
 fn swap(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let src =
         args.get("src").filter(|src| is_source(src)).ok_or_else(|| CommandError::BadArg(Arc::from("src")))?;
-    let (width, height) = sides(args)?;
+    // With no size said the picture stays as large as it is, and only where it is had from
+    // changes: that much is done to a picture that is kept as it is, too.
+    let as_it_is = args.get("width").is_none() && args.get("height").is_none();
+    let size = if as_it_is { None } else { Some(sides(args)?) };
     let found = if args.get("index").is_some() { Some(numbered(tx, args)?) } else { picked(tx) };
-    let Some((node, from, to)) = found.filter(|found| !kept(tx, *found)) else {
+    let Some((node, from, to)) = found.filter(|found| as_it_is || !kept(tx, *found)) else {
         return Ok(Applied::NotApplicable);
     };
-    let now = vec![(key(IMAGE), Some(src.clone())), (key(WIDTH), Some(width)), (key(HEIGHT), Some(height))];
+    let mut now = vec![(key(IMAGE), Some(src.clone()))];
+    if let Some((width, height)) = size {
+        now.extend([(key(WIDTH), Some(width)), (key(HEIGHT), Some(height))]);
+    }
     tx.set_props(node, from, to, now)?;
     Ok(Applied::Yes)
 }

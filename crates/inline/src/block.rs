@@ -276,6 +276,15 @@ impl TextBlock {
     }
 }
 
+/// What starts a stretch that reads in the direction of its own first strong letter, and what ends it.
+const ISOLATE: char = '\u{2068}';
+const END_ISOLATE: char = '\u{2069}';
+
+/// A mark that steers the direction of text: none of a field's own may end the stretch it is in.
+fn is_steering(sign: char) -> bool {
+    matches!(sign, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
 /// The words a look's object stands for where they flow with the line, as they are set — on one
 /// line, whatever they hold — and the look they are set in. `None` for any other look.
 fn flowing(look: &TextStyle, reading: bool) -> Option<(String, TextStyle)> {
@@ -286,7 +295,11 @@ fn flowing(look: &TextStyle, reading: bool) -> Option<(String, TextStyle)> {
     if text.is_empty() || (object.float.is_some() && !reading) {
         return None;
     }
-    let words: String = text.chars().map(|sign| if sign.is_control() { ' ' } else { sign }).collect();
+    // The words read in their own direction, whatever the line's: a number with spaces, a name
+    // that ends in a full stop, stay as they were written. The marks that say so show nothing.
+    let mut words = String::from(ISOLATE);
+    words.extend(text.chars().map(|sign| if sign.is_control() || is_steering(sign) { ' ' } else { sign }));
+    words.push(END_ISOLATE);
     Some((words, TextStyle { object: None, highlight: Some(*fill), ..look.clone() }))
 }
 

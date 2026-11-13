@@ -1450,6 +1450,24 @@ def app_checks(browser, url):
     check('the end of the layout is waited for, a place inside a block is told, and the families the text says',
           asked['complete'] is True and asked['state'] is True and asked['same'] and asked['moved'] > 64 * 20 and asked['further'] > 64 * 20
           and asked['fonts'] == [{'family': 'Amiri', 'letters': 4}], asked)
+    # A field its writer filled with many words stands on several lines: a press on any of them finds it.
+    wrapped = page.evaluate(f"""async () => {{
+        const view = {view};
+        view.run('pick-block', {{ ref: {ids[0]!r}, from: 5 }}, {{ still: true }});
+        view.run('insert-field', {{ id: 'terms', name: 'Terms', type: 'text' }}, {{ still: true }});
+        view.run('set-field', {{ id: 'terms', value: 'the goods are delivered within thirty days of the order and paid for within sixty days of delivery, at the place the buyer names in writing before the goods are sent out' }}, {{ still: true }});
+        await view.whenComplete();
+        const field = view.ask('fields').find((one) => one.id === 'terms');
+        const lines = (field.lines ?? '').split(';').filter(Boolean).map((line) => line.split(' ').map(Number));
+        const last = lines.at(-1);
+        const found = last ? view.fieldAt(field.page, last[0] + last[2] / 2, last[1] + last[3] / 2)?.id : null;
+        const first = view.fieldAt(field.page, field.x + 64, field.y + 64)?.id;
+        const beside = last ? view.fieldAt(field.page, last[0] + last[2] + 640, last[1] + last[3] / 2) : 'none';
+        for (let n = 0; n < 2; n += 1) view.undo();
+        return {{ flows: field.flows, lines: lines.length, found, first, beside }};
+    }}""")
+    check('a field whose words go on over lines is found by a press on any of its lines',
+          wrapped['flows'] is True and wrapped['lines'] >= 1 and wrapped['found'] == 'terms' and wrapped['first'] == 'terms' and wrapped['beside'] is None, wrapped)
     # Pictures that come in with pasted text from somewhere else are handed to the application to keep.
     pasted = page.evaluate(f"""async (base64) => {{
         const view = {view};
@@ -1799,7 +1817,8 @@ def main():
         # words its other field was filled with stand in its line.
         check('and made larger by its corner', abs(larger['width'] - now['width'] - 30 * scale) < 2 and abs(larger['height'] - now['height'] - 15 * scale) < 2 and larger['y'] == now['y'] and (larger['x'] == now['x'] or larger['x'] + larger['width'] == now['x'] + now['width']), (now, larger))
         # What a corner may do depends on the kind: a date is made wider and no taller, a stamp keeps its shape.
-        page.evaluate("(() => { window.editor.run('insert-field', { id: 'when', name: 'تاريخ', type: 'date', party: 'p' }); window.editor.run('insert-text', { text: ' ' }); window.editor.run('insert-field', { id: 'seal', name: 'ختم', type: 'stamp', party: 'p' }); })()")
+        # In a paragraph of their own, clear of the field that floats over the one before.
+        page.evaluate("(() => { for (let n = 0; n < 6; n += 1) window.editor.run('split-block'); window.editor.run('insert-field', { id: 'when', name: 'تاريخ', type: 'date', party: 'p' }); window.editor.run('insert-text', { text: ' ' }); window.editor.run('insert-field', { id: 'seal', name: 'ختم', type: 'stamp', party: 'p' }); })()")
         page.wait_for_timeout(100)
         def drawn_by(name, across, down):
             before = place_of(name)
@@ -1812,7 +1831,7 @@ def main():
         date_was, date_now = drawn_by('when', 30, 20)
         seal_was, seal_now = drawn_by('seal', 40, 0)
         # Taken out again: what follows is about the line as it was.
-        page.evaluate("(() => { for (let n = 0; n < 5; n += 1) window.editor.undo(); })()")
+        page.evaluate("(() => { for (let n = 0; n < 11; n += 1) window.editor.undo(); })()")
         page.wait_for_timeout(100)
         check('a date is drawn wider by its corner and no taller, and a stamp keeps its shape',
               date_was['width'] == 69 * 64 and abs(date_now['width'] - date_was['width'] - 30 * scale) < 2 and date_now['height'] == date_was['height']

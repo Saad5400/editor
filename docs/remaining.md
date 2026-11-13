@@ -129,8 +129,7 @@ a reader who had not written it. What it found and the groups above did not say,
 
 - **What comes over, lost**: `anchorId` (where a Word file's contents pointed: there are no
   links to a place inside the document); a link's `title` (its `target` and `rel` are not
-  wanted: every link opens in a window of its own, without leave to reach back); a block
-  picture's `floating/x/y/align` (the old shape from before 2026-07-26); a drawing written into
+  wanted: every link opens in a window of its own, without leave to reach back); a drawing written into
   the document that is more than one box of colour. None of these stands in any of the 244
   local contracts. (Since that reading: rows the old editor split off a cell taller than its
   page go back under their row, cell by cell — `rmRowId`, `rmLinkedTo`, told as `joined_rows`
@@ -195,7 +194,7 @@ a reader who had not written it. What it found and the groups above did not say,
   reading layout, a tap and typing in WebKit set up as an iPhone).
 - Composing with a real Japanese, Chinese or telephone keyboard.
 - The contracts of production (244 local ones come over whole).
-- Safari itself on a telephone (`cargo xtask webkit-test` runs 240 of the browser's checks in
-  WebKit, the engine Safari is built on, and `cargo xtask firefox-test` 240 in Firefox; composing
+- Safari itself on a telephone (`cargo xtask webkit-test` runs 241 of the browser's checks in
+  WebKit, the engine Safari is built on, and `cargo xtask firefox-test` 241 in Firefox; composing
   and fingers that hold and draw are driven only in Chromium).
 - The Word file opened in Word itself (LibreOffice opens and prints it).

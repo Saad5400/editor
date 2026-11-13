@@ -181,6 +181,18 @@ pub fn object_in(boxes: &[(&Fragment, Rect)], node: NodeId, offset: u64) -> Opti
     found.into_iter().find(|(at, _)| *at == offset).map(|(_, rect)| rect)
 }
 
+/// Every box on the page of the object at an offset of a node's text: one whose words flow with
+/// its line has one on each line they are on.
+pub(crate) fn objects_in(boxes: &[(&Fragment, Rect)], node: NodeId, offset: u64) -> Vec<Rect> {
+    let mut found = Vec::new();
+    for (fragment, at) in boxes {
+        if let (true, Some(payload)) = (fragment.node == node, &fragment.payload) {
+            payload.objects(*at, &mut found);
+        }
+    }
+    found.into_iter().filter(|(at, _)| *at == offset).map(|(_, rect)| rect).collect()
+}
+
 /// As [`frame`], from the boxes of the page.
 pub fn frame_in(boxes: &[(&Fragment, Rect)], node: NodeId) -> Option<Rect> {
     boxes.iter().find(|(fragment, _)| fragment.node == node).map(|(_, at)| *at)

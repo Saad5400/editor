@@ -194,7 +194,10 @@ const ONE_LINE: i64 = 30 * 64;
 pub fn flows(props: &Props) -> bool {
     let drawn = text(props, KIND).is_some_and(|kind| DRAWN.contains(&&**kind));
     let floats = far(props, X).zip(far(props, Y)).is_some();
-    text(props, VALUE).is_some()
+    // What it shows is words: an empty line of them is a box still.
+    let shown = text(props, SHOWN).or_else(|| text(props, VALUE));
+    shown.is_some_and(|words| !words.is_empty())
+        && text(props, VALUE).is_some()
         && !drawn
         && !floats
         && text(props, PARTY).is_none()

@@ -1354,6 +1354,10 @@ fn the_application_makes_a_document_out_of_another_and_takes_one_away() {
     assert_eq!(brought("deal-14", &owner("deal-14"), r#"{"import":"as a string"}"#), (200, made));
     assert_eq!(brought("deal-13", &owner("deal-13"), old_file).0, 422, "stored already");
     assert_eq!(brought("deal-15", &owner("deal-15"), r#"{"import":[1]}"#).0, 422);
+    // A file said as nothing is no file: the request is about what else it says.
+    let both = r#"{"copy_of":"model","import":null}"#;
+    assert_eq!(brought("deal-16", &owner("deal-16"), both), (200, serde_json::json!({ "made": true })));
+    assert_eq!(hub.remove("deal-16", &owner("deal-16")), Ok(true));
     assert_eq!(brought("deal-15", &pass_for("deal-15", "u", "editor"), old_file).0, 401);
     assert!(dir.join("deal-13").is_dir() && dir.join("deal-14").is_dir() && !dir.join("deal-15").exists());
     for doc in ["deal-13", "deal-14"] {

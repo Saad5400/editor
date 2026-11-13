@@ -75,6 +75,15 @@ impl<'a> Places<'a> {
         self.first(node, |boxes| crate::object_in(boxes, node, offset))
     }
 
+    /// Every box of the object at an offset of a node's text, on the first page it has one on.
+    pub fn object_boxes(&mut self, node: NodeId, offset: u64) -> Vec<ed_display::Rect> {
+        let found = self.first(node, |boxes| {
+            let all = crate::paint::objects_in(boxes, node, offset);
+            (!all.is_empty()).then_some(all)
+        });
+        found.map_or_else(Vec::new, |(_, all)| all)
+    }
+
     /// As [`Paginator::frame`].
     pub fn frame(&mut self, node: NodeId) -> Option<(usize, ed_display::Rect)> {
         self.first(node, |boxes| crate::frame_in(boxes, node))

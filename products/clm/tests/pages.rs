@@ -6929,7 +6929,11 @@ fn a_field_says_what_it_shows_and_whether_the_document_waits_for_it() {
     // around it stand — and is waited for no longer.
     world.run(field::SET_FIELD, &named("file").with("value", word("b2a08be6")));
     let list = paint(&world.settle()[0], &geometry);
-    assert!(lettered(&list).iter().any(|run| run.3.starts_with("on licence.pdf")), "{:?}", lettered(&list));
+    assert!(
+        lettered(&list).iter().any(|run| run.3.starts_with("on \u{2068}licence.pdf")),
+        "{:?}",
+        lettered(&list)
+    );
     assert_eq!(inside(&mut world), ["Note", "Sign"]);
     assert_eq!(waiting(&world), ["sign"]);
     // Asked, the plugin tells all of it: what each field has, and nothing it has not.
@@ -6968,7 +6972,11 @@ fn a_field_says_what_it_shows_and_whether_the_document_waits_for_it() {
     world.run(field::SET_FIELD, &named("file").with("x", AttrValue::Null).with("y", AttrValue::Null));
     world.run(field::SET_FIELD, &named("file").with("shown", word("")));
     let list = paint(&world.settle()[0], &geometry);
-    assert!(lettered(&list).iter().any(|run| run.3.starts_with("on b2a08be6")), "{:?}", lettered(&list));
+    assert!(
+        lettered(&list).iter().any(|run| run.3.starts_with("on \u{2068}b2a08be6")),
+        "{:?}",
+        lettered(&list)
+    );
     world.run(field::SET_FIELD, &named("sign").with("value", word("/files/sign.png")));
     assert_eq!(waiting(&world), Vec::<String>::new());
     // A field taken out is waited for no longer.
@@ -8611,7 +8619,13 @@ fn a_picture_is_taken_out_shown_as_another_and_described_by_its_number_or_picked
     assert_eq!(told(&world, "floats"), [Some(AttrValue::Bool(true)), Some(AttrValue::Bool(false))]);
     let bad = |name: &str| Err(CommandError::BadArg(Arc::from(name)));
     assert_eq!(world.try_run(image::SET_IMAGE_SOURCE, &nth(0).with("src", word("javascript:x"))), bad("src"));
-    assert_eq!(world.try_run(image::SET_IMAGE_SOURCE, &nth(0).with("src", word("/x.png"))), bad("width"));
+    // With one side said and not the other, neither is known; with neither, it stays as large as it is.
+    let one_side = nth(0).with("src", word("/x.png")).with("width", far(20));
+    assert_eq!(world.try_run(image::SET_IMAGE_SOURCE, &one_side), bad("height"));
+    world.run(image::SET_IMAGE_SOURCE, &nth(0).with("src", word("/moved.png")));
+    assert_eq!(told(&world, "src")[0], Some(word("/moved.png")));
+    assert_eq!(sides(&world, 1), [Some(far(20)), Some(far(10))], "as large as it was");
+    world.editor.undo();
     assert_eq!(world.try_run(image::SET_IMAGE_SOURCE, &cut.clone().with("index", int(9))), bad("index"));
     // One that is kept as it is shows no other picture, and is taken out all the same.
     world.run(image::SET_IMAGE_LOCK, &nth(1).with("value", AttrValue::Bool(true)));
@@ -11308,7 +11322,8 @@ fn a_field_its_writer_filled_is_words_in_its_line_that_go_on_over_lines_with_it(
     let found = pieces(&pages[0], &geometry);
     let para = &found[0].text.para;
     // Set as the same words typed out are: as wide and as tall, on one line, with no box.
-    assert_eq!(&*para.text, "ab Saad cd");
+    // Its words stand between two marks that keep their own direction, and show nothing.
+    assert_eq!(&*para.text, "ab \u{2068}Saad\u{2069} cd");
     assert_eq!(para.rows.len(), 1);
     assert_eq!(para.rows[0].line.width, typed[1].rows[0].line.width);
     assert_eq!(
@@ -11338,6 +11353,11 @@ fn a_field_its_writer_filled_is_words_in_its_line_that_go_on_over_lines_with_it(
     let hit = |x: Au| ed_layout::hit(&pages[0], &geometry, x, rect.y.plus(pt(2))).unwrap();
     assert_eq!((hit(rect.x.plus(pt(1))).node, hit(rect.x.plus(pt(1))).offset), (node, 3));
     assert_eq!(hit(rect.x.plus(rect.width).minus(pt(1))).offset, 4);
+    // A place inside the words is told as the nearer of the two sides of the one character
+    // they stand for: three bytes of text come before them, a mark of three bytes starts them.
+    assert_eq!((para.units(3), para.units(4), para.units(7)), (3, 3, 3));
+    assert_eq!((para.units(8), para.units(12), para.units(13), para.units(14)), (4, 4, 4, 5));
+    assert_eq!((para.byte(3), para.byte(4), para.byte(5)), (Some(3), Some(13), Some(14)));
     // A press inside the words goes to the nearer side of them.
     let quarter = Au(rect.width.0 / 4);
     assert_eq!(hit(rect.x.plus(quarter)).offset, 3);
@@ -11392,6 +11412,12 @@ fn a_field_its_writer_filled_is_words_in_its_line_that_go_on_over_lines_with_it(
         .collect();
     assert_eq!(flowing, ["who", "term"]);
     world.run(field::REMOVE_FIELD, &Args::new().with("id", word("sign")));
+    // Marks in the words that would steer the line's direction are not passed on: only the
+    // editor's own two stand around them.
+    world.fill("who", "a\u{2069}b\u{202E}c");
+    let text = Arc::clone(&pieces(&world.settle()[0], &geometry)[0].text.para.text);
+    assert_eq!(&*text, "ab \u{2068}a b c\u{2069} cd");
+    world.fill("who", "Saad");
     // Emptied, it is a box that shows its name again; one step brings the words back.
     world.fill("who", "");
     let list = paint(&world.settle()[0], &geometry);
@@ -11400,7 +11426,7 @@ fn a_field_its_writer_filled_is_words_in_its_line_that_go_on_over_lines_with_it(
         (field::EMPTY, ed_display::Rect { width: pt(60), height: pt(20), ..boxes(&list)[0].1 })
     );
     world.editor.undo();
-    assert_eq!(&*pieces(&world.settle()[0], &geometry)[0].text.para.text, "ab Saad cd");
+    assert_eq!(&*pieces(&world.settle()[0], &geometry)[0].text.para.text, "ab \u{2068}Saad\u{2069} cd");
     world.doc().check().unwrap();
 }
 
@@ -11532,4 +11558,113 @@ fn a_field_that_says_no_size_is_as_large_as_its_kind_usually_is() {
     world.run(field::SET_FIELD, &Args::new().with("id", word("date")).with("width", int(6400)));
     let list = paint(&world.settle()[0], &geometry);
     assert_eq!(boxes(&list)[1].1.width.0, 6400);
+}
+
+#[test]
+fn the_words_of_a_field_that_flows_keep_their_own_direction_in_a_line_from_the_right() {
+    // A number with spaces, a name that ends in a full stop, words in brackets: in a line of
+    // Arabic each reads as it was written, as it does in a box.
+    for value in ["Acme Ltd.", "+966 50 123", "(KSA)"] {
+        let drawn = |boxed: bool| {
+            let mut world = World::new(sheet(400, 2000));
+            world.write(&["السيد  المحترم"]);
+            let geometry = world.pages.geometry();
+            world.field(0, 6, "who", "Name", "text");
+            if boxed {
+                world.run(field::SET_FIELD, &Args::new().with("id", word("who")).with("party", word("p")));
+            }
+            world.fill("who", value);
+            let pages = world.settle();
+            let list = paint(&pages[0], &geometry);
+            let behind = boxes(&list)[0].1;
+            // The glyphs drawn over the field's colour, from the left, as how far each stands from the first.
+            let mut glyphs: Vec<(Au, u32)> = Vec::new();
+            for item in &list.items {
+                if let Item::Glyphs { x, y, glyphs: run, .. } = item {
+                    let within = *y > behind.y && *y < behind.y.plus(behind.height);
+                    for glyph in run.iter().filter(|_| within) {
+                        let at = x.plus(glyph.x);
+                        if at >= behind.x && at < behind.x.plus(behind.width) {
+                            glyphs.push((at, glyph.id));
+                        }
+                    }
+                }
+            }
+            glyphs.sort();
+            let first = glyphs.first().map_or(Au::ZERO, |glyph| glyph.0);
+            (glyphs.iter().map(|(at, id)| (at.minus(first), *id)).collect::<Vec<_>>(), world, pages, behind)
+        };
+        let (flowing, world, pages, behind) = drawn(false);
+        let (boxed, ..) = drawn(true);
+        assert!(
+            flowing.len() >= value.chars().filter(|c| !c.is_whitespace()).count(),
+            "{value}: {flowing:?}"
+        );
+        assert_eq!(flowing, boxed, "{value}");
+        // In a line from the right, the side before the field is its right: a press on its right
+        // half goes before it, on its left half after it, and each caret stands at that side.
+        let geometry = world.pages.geometry();
+        let node = world.block(0);
+        let quarter = Au(behind.width.0 / 4);
+        let press = |x: Au| ed_layout::hit(&pages[0], &geometry, x, behind.y.plus(pt(2))).unwrap();
+        let (right, left) =
+            (press(behind.x.plus(behind.width).minus(quarter)), press(behind.x.plus(quarter)));
+        assert_eq!((right.offset, left.offset), (6, 7), "{value}");
+        let caret = |hit: Hit| world.pages.caret(Hit { node, ..hit }).unwrap().1.x;
+        assert_eq!(caret(right), behind.x.plus(behind.width), "{value}");
+        assert_eq!(caret(left), behind.x, "{value}");
+    }
+}
+
+#[test]
+fn the_ends_of_a_line_that_starts_or_ends_inside_a_field_s_words_are_on_that_line() {
+    let cases = [
+        ("ab ab ab ab ab ab ab ab ab ab ab ab ab  cd", 39usize, "xx yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"),
+        (
+            "ab  cd cd cd cd cd cd cd cd cd cd cd cd cd cd cd cd cd",
+            3usize,
+            "yyyyyyyyyyyyyyyyyyyyyyyy xx xx xx xx xx xx xx xx xx xx xx xx xx xx xx xx xx xx",
+        ),
+    ];
+    for (text, at, value) in cases {
+        let mut world = World::new(sheet(260, 2000));
+        world.write(&[text]);
+        let geometry = world.pages.geometry();
+        world.field(0, at, "term", "Term", "text");
+        world.fill("term", value);
+        let pages = world.settle();
+        let node = world.block(0);
+        let para = Arc::clone(&pieces(&pages[0], &geometry)[0].text.para);
+        // A line ends inside the field's words, and the next begins inside them.
+        let inside = |row: &ed_api::inline::Row| {
+            let read = &para.text[..para.shaped.clusters[row.line.end - 1].end];
+            read.matches('\u{2068}').count() > read.matches('\u{2069}').count()
+        };
+        assert!(para.rows.iter().any(inside), "the words go on over lines");
+        let len = world.doc().text_len(node).unwrap();
+        let line = |offset: u64, affinity| world.pages.caret(Hit { node, offset, affinity }).unwrap().1.y;
+        // From every place of the text: the start and the end of its line are on its line, and
+        // asking again from there stays there.
+        for offset in 0..=len {
+            for affinity in [Affinity::After, Affinity::Before] {
+                let here = line(offset, affinity);
+                for how in [Go::LineStart, Go::LineEnd] {
+                    let from = Hit { node, offset, affinity };
+                    let Some(ed_layout::Stepped::At(to, side)) =
+                        ed_layout::step(&pages[0], &geometry, from, how)
+                    else {
+                        panic!("{offset} {how:?}: out of the block");
+                    };
+                    assert_eq!(
+                        line(to, side),
+                        here,
+                        "{text:?} from {offset} {affinity:?} {how:?} to {to} {side:?}"
+                    );
+                    let again =
+                        ed_layout::step(&pages[0], &geometry, Hit { node, offset: to, affinity: side }, how);
+                    assert_eq!(again, Some(ed_layout::Stepped::At(to, side)), "{offset} {how:?} twice");
+                }
+            }
+        }
+    }
 }

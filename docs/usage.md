@@ -75,7 +75,8 @@ view.run('set-field', { id: 'buyer', value: 'Acme Ltd' });
   when it floats, or when it is taller than a line. One its writer filled — no party, one line
   tall — stands in its line as the words it was filled with: they go on over lines with the text
   around them, with the colour of a filled field behind them. `ask('fields')` says `flows` of
-  such a one, and tells where its words start.
+  such a one, tells where its words start, and in `lines` the room they take on each further
+  line (`x y width height`, `;` between).
 - A command acts on the caret or on what is picked, unless it names its target (`id`, `ref`).
 - Arguments are words, whole numbers, `true`/`false`, or `null` to take a setting away. Lengths
   are whole numbers of 1/64 point: 12 points is `12 * 64`. Colours are `0xRRGGBBAA`.

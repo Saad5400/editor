@@ -89,6 +89,9 @@ struct Writer {
     gap: Option<f64>,
     /// The block made of each page of a contract that is a PDF, by the page's number.
     pdf_pages: BTreeMap<u64, NodeId>,
+    /// The pictures that stood among the blocks in the old editor's older shape and float: what
+    /// each said of itself.
+    loose: Vec<Value>,
     /// How large the pages of a contract that is a PDF are.
     pdf_sheet: (Au, Au),
     /// While the blocks for the head or the foot of pages are written: the block made of each of the
@@ -641,8 +644,10 @@ impl Writer {
     ) -> Result<(), ImportError> {
         let pictures =
             old.get("attrs").and_then(|attrs| attrs.get("floatingImages")).and_then(Value::as_array);
+        // And those that stood among the blocks in the older shape, after them.
+        let loose = std::mem::take(&mut self.loose);
         let mut at = at;
-        for picture in pictures.map_or(&[][..], Vec::as_slice) {
+        for picture in pictures.map_or(&[][..], Vec::as_slice).iter().chain(&loose) {
             // Said without a size, the old editor showed one three hundred pixels each way.
             let mut attrs = picture.clone();
             for side in ["width", "height"] {
@@ -655,6 +660,8 @@ impl Writer {
             };
             let far = |name: &str| {
                 picture.get(name).and_then(Value::as_f64).map_or(0, |pixels| {
+                    // The old editor kept no picture above or before its page's corner.
+                    let pixels = pixels.max(0.0);
                     #[allow(
                         clippy::cast_possible_truncation,
                         reason = "kept within how far a picture may float"
@@ -760,6 +767,34 @@ impl Writer {
             })?;
         }
         Ok(())
+    }
+
+    /// A picture that stands among the blocks: what the Word importer writes — with the attributes
+    /// of the paragraph it lifted the picture out of — and the old editor's older shape. One that
+    /// says it floats, or where on the page it stands (`x`, `y`) without saying that it does not,
+    /// floats there, as the application's own move of such documents made it; any other is a
+    /// paragraph holding it, set as it says (`textAlign` or the older `align`, `dir`, `lineHeight`).
+    fn loose_picture(&mut self, place: &mut Place, node: &Value, base: &Setting) -> Result<(), ImportError> {
+        let said = |name: &str| node.get("attrs").and_then(|attrs| attrs.get(name));
+        let placed = said("x").is_some_and(Value::is_number) || said("y").is_some_and(Value::is_number);
+        let floats = match said("floating") {
+            Some(Value::Bool(floats)) => *floats,
+            _ => placed,
+        };
+        if floats {
+            self.loose.push(node.get("attrs").cloned().unwrap_or(Value::Null));
+            return Ok(());
+        }
+        let holder = serde_json::json!({
+            "type": "paragraph",
+            "attrs": {
+                "textAlign": said("textAlign").or_else(|| said("align")),
+                "dir": said("dir"),
+                "lineHeight": said("lineHeight"),
+            },
+            "content": [node],
+        });
+        self.blocks(place, Some(&Value::Array(vec![holder])), base)
     }
 
     /// A page of a contract that is a PDF: a block of its own that starts a page, with the page's
@@ -1042,10 +1077,7 @@ impl Writer {
                         self.set(grid, table::LINES, word(lines))?;
                     }
                 }
-                "image" => {
-                    let id = self.block(place, paragraph::NODE, base)?;
-                    self.inline(id, Some(&Value::Array(vec![node.clone()])), &base.text)?;
-                }
+                "image" => self.loose_picture(place, node, base)?,
                 "pdfPage" => self.pdf_page(place, node)?,
                 "horizontalRule" => {
                     let mut ruled = base.clone();
@@ -1825,6 +1857,7 @@ pub fn import(json: &str) -> Result<(Document, Report), ImportError> {
         names: BTreeSet::new(),
         story: None,
         pdf_pages: BTreeMap::new(),
+        loose: Vec::new(),
         pdf_sheet: pdf_sheet(&old),
         rtl: page_rtl(&old),
         gap: None,

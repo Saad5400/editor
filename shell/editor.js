@@ -446,12 +446,14 @@ export class EditorView {
 
     /** The field whose box holds a place of a page, if one does: places in 1/64 point. */
     fieldAt(page, x, y) {
-        const inside = (field) =>
-            field.page === page &&
-            x >= field.x &&
-            x <= field.x + field.width &&
-            y >= field.y &&
-            y <= field.y + field.height;
+        const within = (box) => x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height;
+        // A field whose words flow over several lines stands on each of them (`lines`).
+        const further = (field) =>
+            (field.lines ?? '').split(';').filter(Boolean).map((line) => {
+                const [left, top, width, height] = line.split(' ').map(Number);
+                return { x: left, y: top, width, height };
+            });
+        const inside = (field) => field.page === page && (within(field) || further(field).some(within));
         // The last drawn lies on top: a field that floats over one in the line is the one clicked.
         return (this.ask('fields') ?? []).filter(inside).pop() ?? null;
     }
@@ -3085,7 +3087,8 @@ export class EditorView {
             const alone = this.engine.steps() === after;
             (this.ask('images', { whole: true }) ?? []).forEach((image, index) => {
                 if (image.src === from) {
-                    this.run('set-image-source', { index, src, width: image.width, height: image.height }, { still: true });
+                    // Only where it is had from changes: it stays as large as it is.
+                    this.run('set-image-source', { index, src }, { still: true });
                 }
             });
             if (alone) {

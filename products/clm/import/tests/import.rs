@@ -1480,3 +1480,39 @@ fn a_contract_that_is_pdf_pages_of_another_size_is_set_on_a_sheet_of_that_size()
         assert_eq!(usual.1, (Some(595 * 64), Some(842 * 64)), "{sheet}");
     }
 }
+
+#[test]
+fn a_picture_among_the_blocks_floats_where_it_said_or_stands_in_a_paragraph_set_as_it_says() {
+    let json = r#"{"type":"doc","content":[
+        {"type":"paragraph","content":[{"type":"text","text":"first"}]},
+        {"type":"image","attrs":{"src":"/media/1/a.png","width":100,"height":50,"textAlign":"center","dir":"rtl","lineHeight":2}},
+        {"type":"image","attrs":{"src":"/media/1/b.png","floating":false,"align":"right","x":40,"y":80}},
+        {"type":"image","attrs":{"src":"/media/1/c.png","floating":true}},
+        {"type":"image","attrs":{"src":"/media/1/d.png","x":40,"y":-80,"width":200,"height":100}},
+        {"type":"paragraph","content":[{"type":"text","text":"last"}]}]}"#;
+    let (doc, report) = made(json);
+    // Two stand in paragraphs of their own, where they stood; two float from the first block.
+    assert_eq!(texts(&doc), ["\u{FFFC}\u{FFFC}first", "\u{FFFC}", "\u{FFFC}", "last"]);
+    assert_eq!(report.floating, 2);
+    assert_eq!(report.left_out.len(), 0, "{:?}", report.left_out);
+    let blocks = text_blocks(&doc);
+    let said = |block: usize, at: u64, name: &str| prop(&doc, blocks[block], at, name, false);
+    assert_eq!(said(1, 0, image::IMAGE), word("/media/1/a.png"));
+    assert_eq!(attr(&doc, blocks[1], paragraph::ALIGN), word("center"));
+    assert_eq!(attr(&doc, blocks[1], paragraph::DIRECTION), word("rtl"));
+    assert!(attr(&doc, blocks[1], paragraph::LINE_OF_SIZE).is_some());
+    assert_eq!((said(1, 0, image::X), said(1, 0, image::Y)), (None, None));
+    // The older `align` is where its paragraph's lines stand: right, in a block read from the left.
+    assert_eq!(said(2, 0, image::IMAGE), word("/media/1/b.png"));
+    assert_eq!(attr(&doc, blocks[2], paragraph::ALIGN), word("end"));
+    assert_eq!((said(2, 0, image::X), said(2, 0, image::Y)), (None, None), "it says it does not float");
+    // Floating: at its place in pixels as points, never above or before the page's corner; one
+    // that says no size is three hundred pixels each way.
+    let units = |pixels: i64| Some(AttrValue::Int(pixels * 48));
+    assert_eq!(said(0, 0, image::IMAGE), word("/media/1/c.png"));
+    assert_eq!((said(0, 0, image::X), said(0, 0, image::Y)), (units(0), units(0)));
+    assert_eq!((said(0, 0, image::WIDTH), said(0, 0, image::HEIGHT)), (units(300), units(300)));
+    assert_eq!(said(0, 1, image::IMAGE), word("/media/1/d.png"));
+    assert_eq!((said(0, 1, image::X), said(0, 1, image::Y)), (units(40), units(0)));
+    assert_eq!((said(0, 1, image::WIDTH), said(0, 1, image::HEIGHT)), (units(200), units(100)));
+}
