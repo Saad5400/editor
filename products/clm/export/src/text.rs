@@ -146,6 +146,22 @@ fn settings(props: &Props, kept: Option<&Value>) -> Map<String, Value> {
     if must != (settings.get("required") == Some(&Value::Bool(true))) {
         settings.insert("required".to_owned(), json!(must));
     }
+    // The looks of the field's words, as the old editor kept them among its settings.
+    let on = |name: &str| props.get(prop_named(name, true)) == Some(&AttrValue::Bool(true));
+    let looks = [
+        ("color", number(props, marks::COLOR, true).map(colour)),
+        ("fontSize", number(props, marks::SIZE, true).map(size)),
+        ("fontFamily", word(props, marks::FONT, true).map(str::to_owned)),
+        ("fontWeight", on(marks::BOLD).then(|| "bold".to_owned())),
+        ("fontStyle", on(marks::ITALIC).then(|| "italic".to_owned())),
+        ("textDecoration", on(marks::UNDERLINE).then(|| "underline".to_owned())),
+    ];
+    for (name, look) in looks {
+        match look {
+            Some(look) => settings.insert(name.to_owned(), json!(look)),
+            None => settings.remove(name),
+        };
+    }
     if kind == "date" {
         let format = word(props, field::FORMAT, false).unwrap_or("");
         let kept = settings.get("dateFormat").and_then(Value::as_str).unwrap_or("");
