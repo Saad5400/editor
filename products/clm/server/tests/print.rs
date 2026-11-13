@@ -380,6 +380,60 @@ fn a_contract_that_is_a_pdf_comes_out_a_page_for_a_page_as_large_as_its_own() {
     assert!(print(&doc, &registry, &short).is_err());
 }
 
+/// Where an application places its own boxes — a signature's, a form's — is told by where the
+/// fields stand on the pages of the file: the page, and the box in points on a page as large
+/// as the file's.
+#[test]
+fn the_fields_of_a_contract_are_told_where_they_stand_on_the_pages_of_its_file() {
+    let place = ed_clm_server::placer(ed_clm_server::fonts(&fonts()).unwrap());
+    let field = |id: &str| {
+        format!(
+            r#"{{"type":"variable","attrs":{{"id":"{id}","name":"{id}","type":"text","width":120,"height":20}}}}"#
+        )
+    };
+    let line = |text: &str, more: &str| {
+        format!(r#"{{"type":"paragraph","content":[{{"type":"text","text":"{text}"}}{more}]}}"#)
+    };
+    let mut blocks = vec![line("Signed by ", &format!(",{}", field("first")))];
+    blocks.extend((0..70).map(|at| line(&format!("line {at}"), "")));
+    blocks.push(line("And by ", &format!(",{}", field("last"))));
+    let json = format!(r#"{{"type":"doc","content":[{}]}}"#, blocks.join(","));
+    let (doc, _) = ed_clm_import::import(&json).unwrap();
+    let told = place(&doc);
+    let pages = told["pages"].as_array().unwrap();
+    assert!(pages.len() >= 2, "{told}");
+    assert_eq!((pages[0]["width"].as_f64(), pages[0]["height"].as_f64()), (Some(595.0), Some(842.0)));
+    let fields = told["fields"].as_array().unwrap();
+    let of = |id: &str| fields.iter().find(|field| field["id"] == id).unwrap();
+    let number = |field: &serde_json::Value, name: &str| field[name].as_f64().unwrap();
+    let (first, last) = (of("first"), of("last"));
+    assert_eq!((first["page"].as_u64(), last["page"].as_u64()), (Some(0), Some(pages.len() as u64 - 1)));
+    // On the first line of the text's room, after the words before it, as wide as it was said.
+    assert!((72.0..90.0).contains(&number(first, "y")), "{first}");
+    assert!(number(first, "x") > 72.0 && number(first, "x") + number(first, "width") <= 595.0 - 72.0);
+    assert!((number(first, "width") - 90.0).abs() < 1.0, "120 pixels are 90 points: {first}");
+    // The file has as many pages as were told.
+    let print = printer(&fonts()).unwrap();
+    let registry = Registry::build(&plugins()).unwrap();
+    let file = print(&doc, &registry, &ed_bind_server::Wanted::default()).unwrap();
+    assert_eq!(String::from_utf8_lossy(&file).matches("/MediaBox").count(), pages.len());
+
+    // A page of a contract that is a PDF, as large as it was: what stands on it is told on that size.
+    let sheets = r#""pdfSheets":[{"width":842,"height":595}]"#;
+    let signed = r#""blockVariables":[{"id":"sign","name":"Sign","type":"signature",
+        "settings":{"page":1,"relativeXPct":0.5,"relativeYPct":0.5,"widthPct":0.25,"heightPct":0.1}}],"#;
+    let json = format!(
+        r#"{{"type":"doc","attrs":{{{signed}{sheets}}},"content":[{{"type":"pdfPage","attrs":{{"number":1}}}}]}}"#
+    );
+    let (doc, _) = ed_clm_import::import(&json).unwrap();
+    let told = place(&doc);
+    assert_eq!(told["pages"], serde_json::json!([{ "width": 842.0, "height": 595.0 }]));
+    let sign = &told["fields"][0];
+    let near = |name: &str, wanted: f64| (number(sign, name) - wanted).abs() < 2.0;
+    assert!(sign["id"] == "sign" && near("x", 421.0) && near("y", 297.5), "{sign}");
+    assert!(near("width", 210.5) && near("height", 59.5), "{sign}");
+}
+
 /// A long table — forty rows, as in the old suite — is on as many pages in the file as on the
 /// pages a reader sees, and each page of the file holds the rows that page holds on the screen.
 #[test]

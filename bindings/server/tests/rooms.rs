@@ -1402,7 +1402,9 @@ fn the_application_makes_a_document_out_of_another_and_takes_one_away() {
         let words: Vec<String> = text_blocks(doc).into_iter().filter_map(|block| doc.text(block)).collect();
         serde_json::json!({ "type": "doc", "words": words })
     });
-    let writer_hub = Arc::new(guarded(&dir).with_writer(writing));
+    let placing: Arc<ed_bind_server::Writer> =
+        Arc::new(|doc: &ed_model::Document| serde_json::json!({ "blocks": text_blocks(doc).len() }));
+    let writer_hub = Arc::new(guarded(&dir).with_writer(writing).with_placer(placing));
     let writer_listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let writer_address = writer_listener.local_addr().unwrap();
     std::thread::spawn(move || serve_api(&writer_listener, &writer_hub));
@@ -1411,6 +1413,15 @@ fn the_application_makes_a_document_out_of_another_and_takes_one_away() {
     assert_eq!(old(writer_address, "deal-17", None).0, 401);
     assert_eq!(old(writer_address, "deal-17", Some(&owner("deal-18"))).0, 401);
     assert_eq!(old(writer_address, "deal-18", Some(&owner("deal-18"))).0, 422);
+    // Where things stand on the pages of its file: told the same way, by what was given for it.
+    let places = |at: std::net::SocketAddr, doc: &str, pass: Option<&[u8]>| {
+        http(at, "GET", &format!("/v1/docs/{doc}/places"), pass, "")
+    };
+    assert_eq!(places(address, "deal-17", Some(&owner("deal-17"))).0, 404);
+    let reader = pass_for("deal-17", "u", "reader");
+    assert_eq!(places(writer_address, "deal-17", Some(&reader)), (200, serde_json::json!({ "blocks": 1 })));
+    assert_eq!(places(writer_address, "deal-17", None).0, 401);
+    assert_eq!(places(writer_address, "deal-18", Some(&owner("deal-18"))).0, 422);
     assert_eq!(hub.remove("deal-17", &owner("deal-17")), Ok(true));
     let status =
         |method: &str, path: &str, pass: Option<&[u8]>, body: &str| http(address, method, path, pass, body).0;

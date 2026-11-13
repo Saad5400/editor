@@ -100,7 +100,7 @@ const LAYERS: &[(&str, &[&str], &[&str])] = &[
             "ed-product-clm",
             "ed-text",
         ],
-        &[],
+        &["serde_json"],
     ),
     ("ed-clm-wasm", &["ed-bind-wasm", "ed-clm-export", "ed-product-clm"], &["wasm-bindgen"]),
     ("ed-spell-wasm", &[], &["spellbook", "wasm-bindgen"]),

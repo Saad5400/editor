@@ -141,6 +141,18 @@ final class EditorServer
     }
 
     /**
+     * Where the document's fields stand on the pages of the file made of it: `pages` (each page's
+     * `width` and `height`) and `fields` (`id`, `page` counted from nought, `x`, `y`, `width`,
+     * `height`), in points — what the application places a signature's box or a form's by.
+     *
+     * @return array{pages: list<array{width: float, height: float}>, fields: list<array<string, mixed>>}
+     */
+    public function places(string $document): array
+    {
+        return $this->json('GET', "/v1/docs/{$document}/places", 'reader', $document);
+    }
+
+    /**
      * A document as it stands, in the JSON the editor used before stored documents as: for what
      * of the application still reads contracts so (their fields, clauses, blocks and tables).
      */

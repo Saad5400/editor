@@ -56,6 +56,8 @@ $fromIt = $doc.'-put';
 $server->put($fromIt, $written);
 $read = $server->read($written);
 $check('a document is written out, made again of that, and read without being kept', strlen($written) > 20 && ($server->ask($fromIt, 'blocks', ['ref' => 'opening'])[0]['text'] ?? '') === 'من جهة التطبيق' && $server->remove($fromIt) === true && str_contains($read['html'], 'من جهة التطبيق') && str_contains($read['text'], 'من جهة التطبيق'), $read);
+$places = $server->places($copy);
+$check('the pages of its file and where its fields stand on them are told', count($places['pages'] ?? []) >= 1 && is_array($places['fields'] ?? null), $places);
 $old = ['type' => 'doc', 'content' => [['type' => 'paragraph', 'content' => [['type' => 'text', 'text' => 'من المحرر القديم']]], ['type' => 'mystery']]];
 $brought = $doc.'-old';
 $leftOut = $server->import($brought, $old);

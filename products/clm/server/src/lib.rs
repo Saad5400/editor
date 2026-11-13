@@ -170,6 +170,66 @@ pub fn writer_in(fonts: Option<Arc<Fonts>>) -> Arc<ed_bind_server::Writer> {
     Arc::new(move |doc: &ed_api::model::Document| ed_clm_export::export_in(doc, fonts.as_ref()))
 }
 
+/// What tells where the fields of a contract stand on the pages of the file [`printer`] makes
+/// of it, laid out in the same fonts: `pages` — each page's `width` and `height` — and
+/// `fields` — each field's `id`, its `page` counted from nought, and its box there (`x`, `y`
+/// from the page's top left corner, `width`, `height`), all in points. A page of a contract
+/// that is a PDF is as large as it was, and what stands on it is told on that size. A cover
+/// before the first page is not counted.
+pub fn placer(fonts: Arc<Fonts>) -> Arc<ed_bind_server::Writer> {
+    let registry = Registry::build(&ed_product_clm::plugins()).ok();
+    Arc::new(move |doc: &Document| {
+        let Some(registry) = &registry else { return serde_json::Value::Null };
+        let mut pages = Paginator::new(Arc::clone(registry.layouts()), Policy::default(), a4());
+        pages.set_resources(Resources::new().with(Arc::clone(&fonts)));
+        pages.update(doc);
+        pages.run(usize::MAX);
+        let sheet = pages.geometry();
+        let own = own_sheets(doc);
+        let points = |length: Au| f64::from(length.0) / 64.0;
+        // Each page's size, and for one of a size of its own where its picture lies and how
+        // much larger the page is than it is drawn.
+        let sized: Vec<_> = (0..pages.pages().len())
+            .map(|page| pages.show(page).and_then(|list| own_size(&list, &own)))
+            .collect();
+        let as_large: Vec<serde_json::Value> = sized
+            .iter()
+            .map(|own| {
+                let (width, height) = own.map_or((sheet.width, sheet.height), |(.., size)| size);
+                serde_json::json!({ "width": points(width), "height": points(height) })
+            })
+            .collect();
+        let mut fields = Vec::new();
+        let mut places = pages.places();
+        for block in ed_api::text_nodes(doc) {
+            let Some(node) = doc.node(block) else { continue };
+            let ed_api::model::Body::Inline(runs) = node.body() else { continue };
+            let mut at = 0_u64;
+            for run in runs.iter().filter(|run| run.is_live()) {
+                let offset = at;
+                at = at.saturating_add(u64::try_from(run.text().encode_utf16().count()).unwrap_or(0));
+                let key = ed_api::prop_key(&ed_api::Name::new(ed_product_clm::field::FIELD), false);
+                let Some(ed_api::model::AttrValue::Str(id)) = run.props().get(key) else { continue };
+                let Some((page, rect)) = places.object(block, offset) else { continue };
+                let (from, by) = sized
+                    .get(page)
+                    .copied()
+                    .flatten()
+                    .map_or(((Au::ZERO, Au::ZERO), 1.0), |(from, by, _)| ((from.x, from.y), by));
+                fields.push(serde_json::json!({
+                    "id": &**id,
+                    "page": page,
+                    "x": points(Au(rect.x.0.saturating_sub(from.0.0))) * by,
+                    "y": points(Au(rect.y.0.saturating_sub(from.1.0))) * by,
+                    "width": points(rect.width) * by,
+                    "height": points(rect.height) * by,
+                }));
+            }
+        }
+        serde_json::json!({ "pages": as_large, "fields": fields })
+    })
+}
+
 /// The fonts of a directory, as the files made of contracts are set in them: families, weights
 /// and those that stand in for others, as [`printer`] reads them.
 pub fn fonts(dir: &Path) -> Result<Arc<Fonts>, String> {

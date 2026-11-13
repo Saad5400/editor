@@ -192,6 +192,10 @@ fn answer(hub: &Hub, asked: &Asked) -> (u16, Answer) {
             Ok(None) => (404, json!({ "error": "this server writes no documents another way" })),
             written => kept(written.map(|old| old.unwrap_or(Value::Null))),
         },
+        (["", "v1", "docs", doc, "places"], "GET") => match hub.places(doc, &asked.pass) {
+            Ok(None) => (404, json!({ "error": "this server tells no places on pages" })),
+            placed => kept(placed.map(|places| places.unwrap_or(Value::Null))),
+        },
         (["", "v1", "docs"], "GET") => kept(hub.list(&asked.pass).map(|names| json!({ "documents": names }))),
         (["", "v1", "docs", doc], "GET") => kept(hub.info(doc, &asked.pass).map(|info| {
             let people: Vec<Value> =

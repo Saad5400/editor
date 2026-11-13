@@ -371,6 +371,7 @@ dependencies = [
  "ed-pdf",
  "ed-product-clm",
  "ed-text",
+ "serde_json",
 ]
 
 [[package]]

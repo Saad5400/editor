@@ -371,6 +371,7 @@ pub struct Hub {
     printer: Option<Arc<Printer>>,
     reader: Option<Arc<Reader>>,
     writer: Option<Arc<Writer>>,
+    placer: Option<Arc<Writer>>,
     heard: Option<Arc<Heard>>,
     rooms: Mutex<BTreeMap<String, Open>>,
 }
@@ -427,6 +428,7 @@ impl Hub {
             printer: None,
             reader: None,
             writer: None,
+            placer: None,
             heard: None,
             rooms: Mutex::new(BTreeMap::new()),
         })
@@ -458,6 +460,14 @@ impl Hub {
     #[must_use]
     pub fn with_writer(mut self, writer: Arc<Writer>) -> Self {
         self.writer = Some(writer);
+        self
+    }
+
+    /// Give the server what tells where things stand on the pages of the file made of a
+    /// document: what an application places its own boxes by.
+    #[must_use]
+    pub fn with_placer(mut self, placer: Arc<Writer>) -> Self {
+        self.placer = Some(placer);
         self
     }
 
@@ -774,8 +784,26 @@ impl Hub {
         if !named(doc) {
             return Err(Refusal::Room("a document's name is letters, digits, - and _".to_owned()));
         }
+        self.written(doc, pass, self.writer.as_ref())
+    }
+
+    /// Where things stand on the pages of the file made of the document `doc`, as the server
+    /// was given to tell it. Any seat may ask. `Ok(None)` on a server given nothing to tell it by.
+    pub fn places(&self, doc: &str, pass: &[u8]) -> Result<Option<serde_json::Value>, Refusal> {
+        if !named(doc) {
+            return Err(Refusal::Room("a document's name is letters, digits, - and _".to_owned()));
+        }
+        self.written(doc, pass, self.placer.as_ref())
+    }
+
+    fn written(
+        &self,
+        doc: &str,
+        pass: &[u8],
+        writer: Option<&Arc<Writer>>,
+    ) -> Result<Option<serde_json::Value>, Refusal> {
         self.admitted(doc, pass).map_err(Refusal::Door)?;
-        let Some(writer) = &self.writer else {
+        let Some(writer) = writer else {
             return Ok(None);
         };
         if !self.dir.join(doc).is_dir() {
