@@ -382,6 +382,7 @@ server gives the same of a stored document: `/v1/docs/<doc>/old`.
   `view.people()` lists who is here — `{ name, color, who }`, `who` being who the pass said they are —; `view.onPeople = (people) => …` tells you when that changes.
   `view.run('set-field-looks', { id, bold, italic, underline, color, size, font })` sets the looks of a field's words by the field's id, with nothing picked (a look said as `null` or `false` is taken away).
   `view.forced(work)` does what `work` writes — `bring`, `replaceWith`, several `run`s — though the view was set read only, as `run(…, { force: true })` does for one command.
+  `view.pickedText()` gives what is picked as `{ text, from: { id, offset }, to: { id, offset } }` — the words and their two ends by block — for a note or a question about them, also in a document that is only read. The pages take the pointer: listen for `pointerup`, not `mouseup`, to know a pick is done.
   `view.boxOf(record)` says where what a record of `ask` tells of stands in the window (`{ left, top, width, height }` in pixels): what you anchor your own box beside a field or a picture to.
   `view.onPut = ({ name, changed, id }) => …` (the element's `put` event) tells you what a drag from your own list made when it was dropped: `id` is the new field's.
 - **Suggestions**: `view.suggest(true, who)` — from then on what this user writes is a suggestion:

@@ -750,6 +750,24 @@ export class EditorView {
     }
 
     /**
+     * What is picked, for an application that notes or asks about it: `{ text, from, to }` —
+     * its words, and its two ends in reading order, each `{ id, offset }`: a block's id and how
+     * far into the block's text, in UTF-16 units. Null where nothing is picked. Also in a
+     * document that is only read.
+     */
+    pickedText() {
+        const text = this.engine.picked_text();
+        const [stays, staysAt, moves, movesAt] = this.engine.picked_ends().split(' ');
+        if (!text || !moves) {
+            return null;
+        }
+        const order = (this.ask('blocks') ?? []).map((block) => block.id);
+        const ends = [{ id: stays, offset: Number(staysAt) }, { id: moves, offset: Number(movesAt) }];
+        ends.sort((one, other) => order.indexOf(one.id) - order.indexOf(other.id) || one.offset - other.offset);
+        return { text, from: ends[0], to: ends[1] };
+    }
+
+    /**
      * What happens when the user presses on words a comment is about: replace it to open the
      * comment beside the pages. It is handed the comments there as `ask('comments')` tells them,
      * the one made last first — answers to a comment are not among them.

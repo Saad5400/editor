@@ -265,6 +265,32 @@ fn a_contract_that_is_a_pdf_keeps_its_pages_and_the_fields_on_them() {
     assert_eq!(fields[1]["settings"], kept, "its shares of the page are as the application kept them");
 }
 
+/// A field put on a page of a PDF here, with no size said, is told as large as its kind
+/// usually is: shares of the page that are more than nothing.
+#[test]
+fn a_field_put_on_a_pdf_page_with_no_size_said_has_its_usual_size() {
+    let doc = made(PDF);
+    let registry = ed_api::Registry::build(&ed_product_clm::plugins()).unwrap();
+    let actor = ed_api::base::ActorId::new(900);
+    let mut tx = ed_api::Tx::new(registry.schema(), &[], actor, &doc, 1, None, None).within(&registry);
+    let page = ed_api::text_nodes(tx.doc())[0];
+    tx.place_caret(page, 0).unwrap();
+    let word = |text: &str| AttrValue::Str(text.into());
+    let put = ed_api::Args::new()
+        .with("id", word("dropped"))
+        .with("name", word("Sign here"))
+        .with("type", word("signature"))
+        .with("x", AttrValue::Int(6400))
+        .with("y", AttrValue::Int(6400));
+    tx.run(field::INSERT_FIELD, &put).unwrap();
+    let old = export(tx.doc());
+    let fields = old["attrs"]["blockVariables"].as_array().unwrap();
+    let dropped = fields.iter().find(|field| field["id"] == "dropped").expect("the field put in");
+    let share = |name: &str| dropped["settings"][name].as_f64().unwrap();
+    assert_eq!(dropped["settings"]["page"], 1);
+    assert!(share("widthPct") > 0.1 && share("heightPct") > 0.03, "{dropped}");
+}
+
 const CLAUSES: &str = r#"{"type":"doc","content":[
   {"type":"paragraph","attrs":{"id":"before"},"content":[{"type":"text","text":"Before"}]},
   {"type":"clause","attrs":{"id":"c-1","order":1,"groupId":"g-1","activeVariantId":"v-2","ordered":false,"optional":true,"optionalValue":false,"isTitleHidden":true,"variantCount":2,"isDefaultVariant":false,"contentHash":"abc",

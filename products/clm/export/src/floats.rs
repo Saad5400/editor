@@ -168,7 +168,10 @@ impl Walk<'_> {
         attrs.insert("display".to_owned(), json!("block"));
         let side = |name: &str| number(props, name, false).unwrap_or(0);
         let far = (side(field::X), side(field::Y));
-        let sides = (side(field::WIDTH), side(field::HEIGHT));
+        // A field that says no size is as large as its kind usually is.
+        let usual = field::usual(word(props, field::KIND, false));
+        let or_usual = |name: &str, usual: i64| number(props, name, false).unwrap_or(usual);
+        let sides = (or_usual(field::WIDTH, usual.0), or_usual(field::HEIGHT, usual.1));
         // On a page of a PDF it stands at shares of the page's own picture.
         let stood = match self.pages.get(&floating.block) {
             Some((page, (left, top, wide, tall))) => Some(Stood {

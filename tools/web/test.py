@@ -1555,6 +1555,18 @@ def app_checks(browser, url):
     texts = page.evaluate(f"{view}.ask('blocks').map((block) => block.text)")
     check('the Tab key leads through places to fill, each still in its place after the ones before it were typed over',
           started is True and texts == ['Dear Saad Batwa, pay 95 by Sunday.', 'Signed: me'] and over is None, (started, texts, over))
+    # What is picked is told with where its ends stand, whichever way it was picked.
+    told_picked = page.evaluate(f"""(() => {{
+        const view = {view};
+        const none = (view.run('pick-block', {{ ref: {ids[0]!r}, from: 3, to: 3 }}), view.pickedText());
+        view.run('pick-block', {{ ref: {ids[0]!r}, from: 5, to: 9 }});
+        const one = view.pickedText();
+        view.run('pick-block', {{ ref: {ids[0]!r}, from: 5, through: {ids[1]!r} }});
+        const two = view.pickedText();
+        return [none, one, [two.from.id === {ids[0]!r}, two.from.offset, two.to.id === {ids[1]!r}, two.text.includes('Signed')]];
+    }})()""")
+    check('what is picked is told with its words and where its two ends stand',
+          told_picked[0] is None and told_picked[1] == {'text': 'Saad', 'from': {'id': ids[0], 'offset': 5}, 'to': {'id': ids[0], 'offset': 9}} and told_picked[2] == [True, 5, True, True], told_picked)
     # A view set to be read only: the user changes nothing, the application still may, and need not scroll.
     page.evaluate(f"{view}.setEditable(false)")
     page.keyboard.type('zzz')

@@ -1262,6 +1262,17 @@ impl Session {
         out.0
     }
 
+    /// The two ends of what is picked, as blocks are named and counted in: the end that stays,
+    /// then the end that moves — each its block's id and how far into the block's text, in
+    /// UTF-16 units, with spaces between. Empty with no caret.
+    pub fn picked_ends(&self) -> String {
+        let end = |at: Hit| format!("{} {}", at.node, at.offset);
+        match (self.view.anchor(), self.view.head()) {
+            (Some(anchor), Some(head)) => format!("{} {}", end(anchor), end(head)),
+            _ => String::new(),
+        }
+    }
+
     /// Where the user's caret or picked text is, to tell the others: two ends, each a word (0 the start
     /// of a block, 1 before a character, 2 after one) and the block's or the character's id as two
     /// numbers of two words. Empty with no caret.
@@ -1962,6 +1973,10 @@ macro_rules! export {
 
             pub fn selection(&self) -> Vec<u8> {
                 self.0.selection()
+            }
+
+            pub fn picked_ends(&self) -> String {
+                self.0.picked_ends()
             }
 
             pub fn show_other(&mut self, who: u64, selection: &[u8], color: u32) -> bool {
