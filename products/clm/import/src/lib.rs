@@ -2024,6 +2024,18 @@ fn lines(old: &Value) -> String {
     all
 }
 
+/// The fields the old editor kept on the cover of a document, as it kept them: the cover is the
+/// application's own page (it draws it and sends it as a picture where a file is made), so its
+/// fields are the application's to draw and fill there — the import leaves them out of the
+/// document and says so; this hands them over, each with its place on the cover in the old
+/// page's pixels.
+pub fn cover_fields(json: &str) -> Vec<Value> {
+    let old: Value = serde_json::from_str(json).unwrap_or(Value::Null);
+    let fields = old.get("attrs").and_then(|attrs| attrs.get("blockVariables")).and_then(Value::as_array);
+    let on_cover = |field: &&Value| field.get("surface").and_then(Value::as_str) == Some("cover");
+    fields.map_or_else(Vec::new, |fields| fields.iter().filter(on_cover).cloned().collect())
+}
+
 /// A clause's wording as the old editor kept it — its blocks, or a document of them — as HTML
 /// with its looks, lists, tables and fields: what `put-clause-wording` takes. None for what
 /// holds no blocks or cannot be read.

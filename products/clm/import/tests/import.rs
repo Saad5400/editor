@@ -439,6 +439,24 @@ fn a_clause_shown_without_its_title_comes_over_so() {
 }
 
 #[test]
+fn the_fields_of_the_cover_are_handed_to_the_application() {
+    let json = r#"{"type":"doc","attrs":{"blockVariables":[
+        {"id":"on-cover","name":"Party","type":"text","surface":"cover","x":40,"y":60,"width":200,"height":24},
+        {"id":"in-text","name":"Sign","type":"signature","x":10,"y":20}]},
+        "content":[{"type":"paragraph","content":[{"type":"text","text":"Body"}]}]}"#;
+    let (doc, report) = made(json);
+    assert_eq!(report.left_out.get("a field on the cover (the cover is the application's)"), Some(&1));
+    assert_eq!(texts(&doc), ["\u{FFFC}Body"], "the one of the text is in the document");
+    let cover = ed_clm_import::cover_fields(json);
+    assert_eq!(cover.len(), 1);
+    assert_eq!(
+        (cover[0]["id"].as_str(), cover[0]["x"].as_i64(), cover[0]["width"].as_i64()),
+        (Some("on-cover"), Some(40), Some(200))
+    );
+    assert_eq!(ed_clm_import::cover_fields("no document"), Vec::<serde_json::Value>::new());
+}
+
+#[test]
 fn another_wording_of_a_clause_comes_over_also_as_html_this_editor_takes() {
     // Another wording that holds blocks is kept also as this editor takes a wording: HTML with
     // its looks, its list and its field.
