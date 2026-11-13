@@ -91,9 +91,9 @@ Run in a cluster:
   nothing else should reach it.
 - **Health**: `GET /v1/docs` on 8091 with an owner's pass for `*` answers when the server is
   up; a TCP check of 8090 is enough for the ingress.
-- **Room**: memory grows with the documents that are open, not with those stored; a contract
-  of a hundred pages with a few writers is some tens of megabytes. Making a PDF takes one
-  core for well under a second for most contracts.
+- **Room**: memory grows with the documents that are open, not with those stored — a room
+  nobody is in is closed within two minutes. How much a document takes and how long a PDF takes
+  to make have not been measured on a cluster: measure with your own contracts before sizing.
 
 ## 2. Passes
 
