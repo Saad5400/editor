@@ -106,7 +106,11 @@ export function listed(words) {
         return null;
     }
     const each = (sign) => lines.map((line) => sign.exec(line)?.[1]);
-    const numbered = each(/^\s*\d{1,4}[.)]\s+(.*)$/);
+    // Numbers that count from one, each one more than the last: any others — a year, a list
+    // that starts at five — are words, kept as they were written.
+    const counts = lines.map((line) => Number(/^\s*(\d{1,4})[.)]\s/.exec(line)?.[1]));
+    const counted = counts.every((count, at) => count === at + 1);
+    const numbered = counted ? each(/^\s*\d{1,4}[.)]\s+(.*)$/) : [undefined];
     const pointed = each(/^\s*[-*•–]\s+(.*)$/);
     const [tag, items] = numbered.every((item) => item !== undefined) ? ['ol', numbered] : pointed.every((item) => item !== undefined) ? ['ul', pointed] : [null, []];
     if (!tag) {
@@ -2331,17 +2335,25 @@ export class EditorView {
             // What an erasing key takes out is said too: the words of its block before it.
             const erased = ['Backspace', 'Delete'].includes(event.key) ? this.where() : null;
             const stood = erased ? (this.ask('blocks', { ref: erased.id })?.[0]?.text ?? '') : '';
+            const taken = erased && this.picked() ? this.engine.picked_text() : null;
             // A window's height is scrolled by the key itself; the caret is not run after.
             this.send(request, !['PageUp', 'PageDown'].includes(event.key));
             if (from) {
                 this.tell(from, event);
             }
             const now = erased ? this.where() : null;
-            if (now && now.id === erased.id) {
+            if (taken) {
+                // What was picked is what went, whatever blocks it lay over.
+                this.say(taken);
+            } else if (now && now.id === erased.id) {
                 const left = this.ask('blocks', { ref: now.id })?.[0]?.text ?? '';
-                // Before the caret for the key that erases backwards, after it for the other.
+                // Before the caret for the key that erases backwards, after it for the other;
+                // where the words are only proposed to go, those the caret went back over.
                 const at = Math.min(now.offset, erased.offset);
-                this.say(stood.length > left.length ? stood.slice(at, at + stood.length - left.length) : '');
+                const went = stood.length > left.length ? stood.slice(at, at + stood.length - left.length) : stood.slice(at, Math.max(now.offset, erased.offset));
+                if (went !== '') {
+                    this.say(went);
+                }
             }
             // At the document's start the first page is seen from its top edge.
             if (event.key === 'Home' && (MAC ? event.metaKey : event.ctrlKey)) {
@@ -2363,17 +2375,22 @@ export class EditorView {
             this.say(this.picked() ? this.engine.picked_text() : '');
             return;
         }
+        // A key that moved nothing — at the document's end, at a line's start already — says nothing.
+        if (to.id === from.id && to.offset === from.offset) {
+            return;
+        }
         const [block] = this.ask('blocks', { ref: to.id }) ?? [];
-        const letters = [...(block?.text ?? '')];
+        // Places are told in the units a string is cut by.
+        const letters = block?.text ?? '';
         // A block gone into says what it is before its words: a title, an item of a list.
         const { kind, attrs } = to.id !== from.id ? this.look() : {};
         const what = kind === 'heading' ? `${this.words.heading} ` : attrs?.list ? `${this.words.item} ` : '';
         if (to.id !== from.id && !['ArrowUp', 'ArrowDown'].includes(event.key)) {
-            this.say(what + letters.join(''));
+            this.say(what + letters);
         } else if (to.id !== from.id || ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown'].includes(event.key)) {
             this.say(what + this.lineOf(to, letters));
         } else {
-            this.say(letters.slice(Math.min(from.offset, to.offset), Math.max(from.offset, to.offset)).join(''));
+            this.say(letters.slice(Math.min(from.offset, to.offset), Math.max(from.offset, to.offset)));
         }
     }
 
@@ -2385,7 +2402,7 @@ export class EditorView {
         };
         const here = stands(at.offset);
         if (!here) {
-            return letters.join('');
+            return letters;
         }
         const before = (a) => a[0] < here[0] || (a[0] === here[0] && a[1] < here[1]);
         const after = (a) => a[0] > here[0] || (a[0] === here[0] && a[1] > here[1]);
@@ -2411,7 +2428,7 @@ export class EditorView {
                 low = mid;
             }
         }
-        return letters.slice(start, low).join('');
+        return letters.slice(start, low);
     }
 
     /**

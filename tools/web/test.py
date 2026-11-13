@@ -946,6 +946,17 @@ def said_checks(browser, url):
     page.keyboard.press('Home')
     page.keyboard.press('Control+Delete')
     onward = page.evaluate(said)
+    # What was picked over two blocks and erased is said whole; a key that erases nothing says nothing.
+    page.keyboard.press('Control+Home')
+    page.keyboard.press('Backspace')
+    nothing = page.evaluate(said)
+    page.keyboard.press('ArrowRight')
+    page.keyboard.press('ArrowRight')
+    page.keyboard.press('Shift+ArrowLeft')
+    page.keyboard.press('Shift+ArrowLeft')
+    page.keyboard.press('Backspace')
+    over = page.evaluate(said)
+    page.evaluate(f"{view}.undo()")
     page.evaluate(f"{view}.undo()")
     page.evaluate(f"{view}.undo()")
     # A block gone into says what it is: a title, an item of a list.
@@ -966,9 +977,9 @@ def said_checks(browser, url):
     told = page.evaluate(said)
     check('a reader of screens is told the letter, the word, the picked text, the line and the block the caret comes to',
           live == ['assertive', True, ''] and letter == 'd' and word == 'en' and picked == 'word ' and 0 < len(line) < len(whole) and line in whole and line.startswith('word')
-          and blank == 'فارغ' and block == 'First line here' and told == 'Clause added' and back == 'e' and onward.strip() == 'First'
+          and blank == 'فارغ' and block == 'First line here' and told == 'Clause added' and back == 'e' and onward.strip() == 'First' and nothing == onward and len(over) == 2
           and title == 'عنوان: First line here' and item.startswith('بند: word'),
-          (live, letter, word, picked, line[:30], len(line), blank, block, told, back, onward, title, item[:20]))
+          (live, letter, word, picked, line[:30], len(line), blank, block, told, back, onward, title, item[:20], nothing, over))
     check('telling a reader of screens raises no fault', not faults, faults)
     page.close()
 
@@ -2565,6 +2576,9 @@ def main():
         page.evaluate(only_text, '- a point\n• another')
         pointed = page.evaluate("[window.editor.ask('blocks').slice(-2).map((block) => block.text), window.editor.look().attrs.list]")
         page.evaluate("window.editor.undo()")
+        page.evaluate(only_text, '5. Payment\n6. Term')
+        from_five = page.evaluate("[window.editor.ask('blocks').slice(-2).map((block) => block.text), window.editor.look().attrs.list ?? null]")
+        page.evaluate("window.editor.undo()")
         page.evaluate(only_text, '1. only one line')
         one = page.evaluate("[window.editor.ask('blocks').slice(-1)[0].text, window.editor.look().attrs.list ?? null]")
         page.evaluate("window.editor.undo()")
@@ -2574,7 +2588,8 @@ def main():
         page.evaluate("window.editor.undo()")
         check('lines pasted as words that each start as an item does are a list, numbered or of points; other lines stay words',
               numbered == [['first', 'second', 'third <b>'], 'decimal'] and pointed == [['a point', 'another'], 'bullet']
-              and one == ['1. only one line', None] and mixed == [['Dear all', '2. is not a list'], None], (numbered, pointed, one, mixed))
+              and one == ['1. only one line', None] and mixed == [['Dear all', '2. is not a list'], None]
+              and from_five == [['5. Payment', '6. Term'], None], (numbered, pointed, one, mixed, from_five))
         # A page learns what stands before the caret in its block: a sign typed at the start of a
         # line opens its menu. Keys show the pages larger, smaller, and as they are.
         page.keyboard.press('Enter')

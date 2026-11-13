@@ -582,17 +582,25 @@ fn put_wording(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
 }
 
 /// The block that content said to come `after` one comes after: none where nothing is said.
+/// The words of notes stand at the document's end and are no place for content: the last block
+/// is the last before them, and none of them can be named.
 fn stood_after(tx: &Tx<'_>, args: &Args) -> Result<Option<NodeId>, CommandError> {
+    let of_a_note = |node: &ed_api::model::Node| node.attr(attr_key(&Name::new(note::OF))).is_some();
     match args.get("after") {
         None | Some(AttrValue::Null | AttrValue::Bool(false)) => Ok(None),
         Some(AttrValue::Bool(true)) => {
             let ed_api::model::Body::Blocks(children) = tx.doc().root().body() else {
                 return Err(bad("after"));
             };
-            let shown = children.iter().map(ed_api::model::Child::node).filter(|node| node.is_live());
-            shown.last().map(|node| Some(node.id())).ok_or_else(|| bad("after"))
+            let shown = children.iter().map(ed_api::model::Child::node);
+            let last = shown.filter(|node| node.is_live() && !of_a_note(node)).last();
+            last.map(|node| Some(node.id())).ok_or_else(|| bad("after"))
         }
-        Some(AttrValue::Str(name)) => paragraph::find(tx.doc(), name).map(Some).ok_or_else(|| bad("after")),
+        Some(AttrValue::Str(name)) => {
+            let found = paragraph::find(tx.doc(), name)
+                .filter(|id| tx.doc().node(*id).is_some_and(|node| !of_a_note(&node)));
+            found.map(Some).ok_or_else(|| bad("after"))
+        }
         Some(_) => Err(bad("after")),
     }
 }
@@ -609,17 +617,26 @@ fn put_after(tx: &mut Tx<'_>, args: &Args, all: &[Block], after: NodeId) -> Resu
         Some(_) => return Err(bad("ref")),
     };
     let before = tx.selection();
-    let first = tx.insert_node(kind_id(&Name::new(paragraph::NODE)), NodePos::After(after))?;
+    // Two blocks made for it: the one the caret writes into, and one after it for what follows
+    // a table — so that nothing brought is written into a block that was there, taking its name.
+    let plain = kind_id(&Name::new(paragraph::NODE));
+    let first = tx.insert_node(plain, NodePos::After(after))?;
+    let spare = tx.insert_node(plain, NodePos::After(first))?;
     tx.place_caret(first, 0)?;
     let mut brought = Brought::new();
     put(tx, all, &mut brought)?;
     clause::bring(tx, &brought)?;
     // A table brought first stands after the block made for the caret: that block held nothing
-    // and goes, and the name is the table's first words' no more than anyone's.
+    // and goes, and no block of text is the first to name.
     if matches!(all.first(), Some(Block::Table(..))) && tx.doc().text_len(first) == Some(0) {
         tx.delete_node(first)?;
     } else if let Some(name) = name {
         tx.set_attr(first, attr_key(&Name::new(paragraph::REF)), Some(AttrValue::Str(name)))?;
+    }
+    // The spare block goes where nothing was written into it.
+    let unused = tx.doc().node(spare).is_some_and(|node| node.is_live() && node.kind() == plain);
+    if unused && tx.doc().text_len(spare) == Some(0) && !brought.iter().any(|(node, _)| *node == spare) {
+        tx.delete_node(spare)?;
     }
     tx.select(before);
     Ok(Applied::Yes)

@@ -10495,6 +10495,41 @@ fn content_is_put_in_blocks_of_its_own_after_a_block_that_is_named() {
     ];
     world.run(paste::PASTE, &brought(&table));
     assert_eq!(world.texts().len(), blocks + 1, "{:?}", world.texts());
+    // Words brought after a table are a block of their own: the block that stood there keeps
+    // its words and the name it is known by.
+    world.caret(world.texts().iter().position(|text| text == "three").unwrap(), 0);
+    world.run(paragraph::SET_REF, &Args::new().with("value", word("third")));
+    let mut mixed = table.to_vec();
+    mixed[0] = ("n", int(2));
+    mixed.extend([("1.n", int(1)), ("1.0.text", word("words"))]);
+    let count = world.texts().len();
+    world.run(paste::PASTE, &brought(&mixed));
+    let texts = world.texts();
+    assert_eq!(texts.len(), count + 2, "{texts:?}");
+    let third = paragraph::find(world.doc(), "third").unwrap();
+    assert_eq!(world.doc().text(third).unwrap(), "three");
+    let at = texts.iter().position(|text| text == "words").unwrap();
+    assert_eq!(texts[at - 1], "cell", "{texts:?}");
+    // The document's last block is the last before the words of its notes; none of those is a
+    // place to put content after.
+    world.caret(0, 3);
+    world.run(ed_product_clm::note::INSERT_NOTE, &Args::new().with("text", word("noted")));
+    let mut last = content("At the end");
+    last.push(("after", AttrValue::Bool(true)));
+    world.run(paste::PASTE, &brought(&last));
+    let texts = world.texts();
+    let (end, note_at) = (
+        texts.iter().position(|text| text == "At the end").unwrap(),
+        texts.iter().position(|text| text == "noted").unwrap(),
+    );
+    assert!(end < note_at, "{texts:?}");
+    let id = world.block(note_at).to_string();
+    let mut among = content("x");
+    among.push(("after", word(&id)));
+    assert_eq!(
+        world.try_run(paste::PASTE, &brought(&among)).err(),
+        Some(CommandError::BadArg(Arc::from("after")))
+    );
     // A block nobody knows, a name that is taken, and nothing to put: refused or nothing done.
     let bad = |name: &str| Some(CommandError::BadArg(Arc::from(name)));
     let mut nowhere = content("x");
