@@ -273,7 +273,7 @@ fn before(doc: &Document, node: NodeId) -> Option<Arc<Node>> {
 
 /// Take a block out of its list.
 fn leave(tx: &mut Tx<'_>, node: NodeId) -> Result<(), CommandError> {
-    for name in [LIST, LEVEL, START, CHECKED] {
+    for name in [LIST, LEVEL, START, CHECKED, BRACKET] {
         tx.set_attr(node, key(name), None)?;
     }
     Ok(())
@@ -300,8 +300,21 @@ fn toggle(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     if kind(first).is_none() && !joins {
         tx.set_attr(first.id(), key(START), Some(AttrValue::Int(1)))?;
     }
+    // Numbers are closed as those of the list they join are — by a bracket, or by a point —
+    // and a list of dots, of boxes or of numbers in levels has no bracket.
+    let numbered = !matches!(asked, BULLET | CHECK | LEGAL);
+    let bracket = numbered
+        && before(tx.doc(), first.id())
+            .filter(|left| kind(left) == Some(asked))
+            .is_some_and(|left| left.attr(key(BRACKET)) == Some(&AttrValue::Bool(true)));
     for node in &blocks {
         tx.set_attr(node.id(), key(LIST), Some(AttrValue::Str(Arc::from(asked))))?;
+        let has = node.attr(key(BRACKET)) == Some(&AttrValue::Bool(true));
+        if bracket && !has {
+            tx.set_attr(node.id(), key(BRACKET), Some(AttrValue::Bool(true)))?;
+        } else if !numbered && has {
+            tx.set_attr(node.id(), key(BRACKET), None)?;
+        }
         // A tick is of things to tick only.
         if asked != CHECK && node.attr(key(CHECKED)).is_some_and(|said| *said != AttrValue::Null) {
             tx.set_attr(node.id(), key(CHECKED), None)?;

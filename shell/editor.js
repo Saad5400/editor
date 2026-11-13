@@ -3275,8 +3275,11 @@ export class EditorView {
         // Words alone: what they say they are — a list, looks, links — is made of them; one
         // line keeps the spaces at its ends, which a paragraph of HTML would lose.
         const [, lead, core, trail] = /^(\s*)([\s\S]*?)(\s*)$/.exec(words);
-        const made = plain ? null : listed(core);
         const line = !core.includes('\n');
+        // Several lines with spaces before them, or more than a line's end after them, go in as
+        // they were written: what is made of words keeps none of that.
+        const kept = line || (lead === '' && (trail === '' || trail === '\n'));
+        const made = plain || !kept ? null : listed(core);
         const done = made && this.together(() => {
             if (line && lead) {
                 this.insert(lead);
@@ -3284,7 +3287,7 @@ export class EditorView {
             // Where nothing of it could go in after all, the words go in as they came — once.
             if (!this.bring(made)) {
                 this.insert(line ? core + trail : words);
-            } else if (line && trail) {
+            } else if (trail) {
                 this.insert(trail);
             }
             return true;

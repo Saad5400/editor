@@ -302,6 +302,31 @@ fn differences(now: &Document, old: &Document, strokes: bool) -> Differs {
 /// row of pairs. Rows too long to weigh against each other are paired place by place where they
 /// are alike.
 fn alike<T: PartialEq>(one: &[T], other: &[T]) -> Vec<(usize, usize)> {
+    // What both start with and both end with is alike as it stands: only what lies between is
+    // weighed, so that a long document with a change in it is still read through.
+    let head = one.iter().zip(other).take_while(|(a, b)| a == b).count();
+    let (one_rest, other_rest) = (one.get(head..).unwrap_or_default(), other.get(head..).unwrap_or_default());
+    let tail = one_rest.iter().rev().zip(other_rest.iter().rev()).take_while(|(a, b)| a == b).count();
+    if head > 0 || tail > 0 {
+        let (one_mid, other_mid) = (
+            one_rest.get(..one_rest.len().saturating_sub(tail)).unwrap_or_default(),
+            other_rest.get(..other_rest.len().saturating_sub(tail)).unwrap_or_default(),
+        );
+        let mut pairs: Vec<(usize, usize)> = (0..head).map(|at| (at, at)).collect();
+        pairs.extend(
+            between(one_mid, other_mid)
+                .into_iter()
+                .map(|(a, b)| (a.saturating_add(head), b.saturating_add(head))),
+        );
+        let (from_one, from_other) = (one.len().saturating_sub(tail), other.len().saturating_sub(tail));
+        pairs.extend((0..tail).map(|at| (from_one.saturating_add(at), from_other.saturating_add(at))));
+        return pairs;
+    }
+    between(one, other)
+}
+
+/// [`alike`], of two rows as they stand.
+fn between<T: PartialEq>(one: &[T], other: &[T]) -> Vec<(usize, usize)> {
     let (rows, cols) = (one.len(), other.len());
     if rows.saturating_mul(cols) > 4_000_000 {
         return one
@@ -386,17 +411,61 @@ fn unrelated(now: &Document, old: &Document) -> bool {
     !blocks.is_empty() && ed_api::text_nodes(now).iter().all(|block| old.node(*block).is_none())
 }
 
+/// The stretches of a block's text that each have one look, with where each starts and ends in
+/// UTF-16 units.
+fn looks_of(doc: &Document, block: ed_model::NodeId) -> Vec<(u64, u64, ed_model::Props)> {
+    let Some(node) = doc.node(block) else { return Vec::new() };
+    let ed_model::Body::Inline(runs) = node.body() else { return Vec::new() };
+    let mut found = Vec::new();
+    let mut at = 0_u64;
+    for run in runs.iter().filter(|run| run.is_live()) {
+        let end = at.saturating_add(u64::try_from(run.text().encode_utf16().count()).unwrap_or(0));
+        found.push((at, end, run.props().clone()));
+        at = end;
+    }
+    found
+}
+
+/// Write a stretch of an earlier block's words into a block as they looked there: each part in
+/// the look it had — a field as the field it was, bold words bold. Says how many units went in.
+fn write_as_it_was(
+    tx: &mut ed_api::Tx<'_>,
+    node: ed_model::NodeId,
+    at: u64,
+    words: &[u16],
+    looks: &[(u64, u64, ed_model::Props)],
+    (from, to): (u64, u64),
+) -> u64 {
+    let mut put = 0_u64;
+    for (start, end, props) in looks {
+        let (low, high) = ((*start).max(from), (*end).min(to));
+        let part = usize::try_from(low).ok().zip(usize::try_from(high).ok());
+        let Some(part) = part.filter(|_| low < high).and_then(|(low, high)| words.get(low..high)) else {
+            continue;
+        };
+        let text = String::from_utf16_lossy(part);
+        let look = ed_model::TextProps::Set(props.clone());
+        if tx.insert_text(node, at.saturating_add(put), &text, look).is_ok() {
+            put = put.saturating_add(high.saturating_sub(low));
+        }
+    }
+    put
+}
+
 /// A document read against one it shares no history with, by their words: blocks that read the
-/// same are the same; of the others, those that stand at like places are read word by word —
-/// what the earlier one had and this has not is put in again, struck through in red, and what
-/// this has and the earlier had not is laid over in green — and a block only one of them has
-/// is whole of one colour. The document shown, what is laid over it, and what is told.
+/// same are the same — told as changed where their kind or settings differ, as restyled where
+/// only their looks do —; of the others, those at like places that share words are read word by
+/// word — what the earlier one had and this has not is put in again as it looked, struck through
+/// in red, and what this has and the earlier had not is laid over in green — and a block only
+/// one of them has is whole of one colour, the earlier one's put in again with its settings
+/// where it stood. The document shown, what is laid over it, and what is told.
+#[allow(clippy::too_many_lines, reason = "one walk through both documents, told in order")]
 fn by_words(
     registry: &Registry,
     now: &Document,
     old: &Document,
 ) -> (Document, Vec<Marked>, Vec<(Args, Where)>) {
-    use ed_model::{NodeId, NodePos, TextProps};
+    use ed_model::{NodeId, NodePos};
     let units = |text: &str| u64::try_from(text.encode_utf16().count()).unwrap_or(u64::MAX);
     let word = |text: &str| AttrValue::Str(Arc::from(text));
     let (here, there) = (ed_api::text_nodes(now), ed_api::text_nodes(old));
@@ -404,6 +473,7 @@ fn by_words(
         blocks.iter().map(|block| doc.text(*block).unwrap_or_default()).collect()
     };
     let (new_words, old_words) = (read(now, &here), read(old, &there));
+    let root = now.root().id();
     let mut tx =
         ed_api::Tx::new(registry.schema(), &[], ActorId::new(BACK), now, 1, None, None).within(registry);
     let (mut marked, mut records) = (Vec::new(), Vec::new());
@@ -411,10 +481,22 @@ fn by_words(
         let ends =
             tx.doc().anchor_at(node, from, Side::Before).zip(tx.doc().anchor_at(node, to, Side::After));
         let Some((from, to)) = ends.filter(|_| to > from) else { return };
-        let gone = what == "deleted";
-        let color = Color(if gone { DELETED } else { INSERTED });
-        marked.push(Marked { from, to, color, struck: gone, under: false });
-        records.push((Args::new().with("what", word(what)).with("text", word(text)), Where::Char(from)));
+        let (color, place) = match what {
+            "deleted" => (DELETED, Where::Char(from)),
+            "inserted" => (INSERTED, Where::Char(from)),
+            "restyled" => (RESTYLED, Where::Block(node)),
+            _ => (CHANGED, Where::Block(node)),
+        };
+        marked.push(Marked { from, to, color: Color(color), struck: what == "deleted", under: false });
+        records.push((Args::new().with("what", word(what)).with("text", word(text)), place));
+    };
+    // What a block is and says of itself, to tell two blocks that read the same apart.
+    let settings = |doc: &Document, block: NodeId| {
+        doc.node(block).map(|node| {
+            let said: Vec<_> =
+                node.attrs().filter_map(|(key, value, _)| Some((key, value?.clone()))).collect();
+            (node.kind(), said)
+        })
     };
     // The blocks both have, as they read; between two of them, the others pair place by place.
     let mut same = alike(&old_words, &new_words);
@@ -425,23 +507,31 @@ fn by_words(
         let both = to_was.saturating_sub(was).min(to_is.saturating_sub(is));
         for step in 0..to_was.saturating_sub(was).max(to_is.saturating_sub(is)) {
             let (before, after) = (was.saturating_add(step), is.saturating_add(step));
-            let old_text = old_words.get(before).filter(|_| before < to_was);
+            let old_block = there.get(before).copied().filter(|_| before < to_was);
+            let old_text = old_block.and_then(|_| old_words.get(before));
             let block = here.get(after).copied().filter(|_| after < to_is);
-            match (old_text, block) {
+            match (old_block.zip(old_text), block) {
                 // A block of each at a like place that share words: read word by word, what the
                 // earlier one had before what this one has in its place.
-                (Some(old_text), Some(block)) if step < both && share(old_text, new_words.get(after)) => {
+                (Some((old_block, old_text)), Some(block))
+                    if step < both && share(old_text, new_words.get(after)) =>
+                {
                     let new_text = new_words.get(after).cloned().unwrap_or_default();
                     let (gone, come) = (pieces(old_text), pieces(&new_text));
+                    let (looks, as_units) =
+                        (looks_of(old, old_block), old_text.encode_utf16().collect::<Vec<u16>>());
                     let kept = alike(&gone, &come);
-                    let (mut g, mut c, mut at) = (0_usize, 0_usize, 0_u64);
+                    // Where the walk stands: in the earlier block's words, and in the block shown.
+                    let (mut g, mut c, mut then, mut at) = (0_usize, 0_usize, 0_u64, 0_u64);
                     for (to_g, to_c) in kept.into_iter().chain([(gone.len(), come.len())]) {
                         let out: String = gone.get(g..to_g).unwrap_or_default().concat();
                         let put: String = come.get(c..to_c).unwrap_or_default().concat();
-                        if !out.is_empty() && tx.insert_text(block, at, &out, TextProps::Inherit).is_ok() {
-                            let end = at.saturating_add(units(&out));
-                            lay(&tx, block, at, end, "deleted", &out);
-                            at = end;
+                        if !out.is_empty() {
+                            let ends = (then, then.saturating_add(units(&out)));
+                            let went = write_as_it_was(&mut tx, block, at, &as_units, &looks, ends);
+                            lay(&tx, block, at, at.saturating_add(went), "deleted", &out);
+                            at = at.saturating_add(went);
+                            then = ends.1;
                         }
                         if !put.is_empty() {
                             let end = at.saturating_add(units(&put));
@@ -449,24 +539,41 @@ fn by_words(
                             at = end;
                         }
                         at = at.saturating_add(come.get(to_c).map_or(0, |piece| units(piece)));
+                        then = then.saturating_add(gone.get(to_g).map_or(0, |piece| units(piece)));
                         (g, c) = (to_g.saturating_add(1), to_c.saturating_add(1));
                     }
                     last = Some(block);
                 }
                 // Blocks that share no words, or a block only one document has: the earlier
-                // one's is put in again where it stood, struck through; this one's is written
-                // since, whole.
-                (old_text, block) => {
-                    let kind = there.get(before).and_then(|block| old.node(*block)).map(|node| node.kind());
-                    let pos = last.map_or_else(|| NodePos::FirstIn(now.root().id()), NodePos::After);
-                    let made = old_text
-                        .zip(kind)
-                        .and_then(|(text, kind)| Some((text, tx.insert_node(kind, pos).ok()?)));
-                    if let Some((text, new)) =
-                        made.filter(|(text, new)| tx.insert_text(*new, 0, text, TextProps::Inherit).is_ok())
-                    {
-                        lay(&tx, new, 0, units(text), "deleted", text);
-                        last = Some(new);
+                // one's is put in again where it stood, as it was, struck through; this one's
+                // is written since, whole.
+                (gone, block) => {
+                    if let Some((old_block, old_text)) = gone.filter(|(_, text)| !text.is_empty()) {
+                        // A block that stood among the document's own blocks stands among them
+                        // again, not inside the table or the clause the block before it is in.
+                        let outer = old.parent_of(old_block) == Some(old.root().id());
+                        let mut under = last;
+                        while let Some(up) =
+                            under.and_then(|at| tx.doc().parent_of(at)).filter(|up| outer && *up != root)
+                        {
+                            under = Some(up);
+                        }
+                        let pos = under.map_or(NodePos::FirstIn(root), NodePos::After);
+                        let was = old.node(old_block);
+                        let made = was.as_ref().and_then(|was| tx.insert_node(was.kind(), pos).ok());
+                        if let Some((new, was)) = made.zip(was) {
+                            for (attr, value, _) in was.attrs() {
+                                if let Some(value) = value {
+                                    let _ = tx.set_attr(new, attr, Some(value.clone()));
+                                }
+                            }
+                            let as_units: Vec<u16> = old_text.encode_utf16().collect();
+                            let all = (0, units(old_text));
+                            let went =
+                                write_as_it_was(&mut tx, new, 0, &as_units, &looks_of(old, old_block), all);
+                            lay(&tx, new, 0, went, "deleted", old_text);
+                            last = Some(new);
+                        }
                     }
                     if let Some(block) = block {
                         let text = new_words.get(after).cloned().unwrap_or_default();
@@ -476,9 +583,29 @@ fn by_words(
                 }
             }
         }
-        // The block both have, as it reads: nothing to tell of it.
-        if let Some(block) = here.get(to_is) {
-            last = Some(*block);
+        // The block both have, as it reads: told where it is another kind of block or says
+        // other things of itself, or where only the looks of its words are others.
+        if let Some((block, old_block)) = here.get(to_is).copied().zip(there.get(to_was).copied()) {
+            let text = new_words.get(to_is).cloned().unwrap_or_default();
+            let looks = |doc: &Document, block: NodeId| -> Vec<_> {
+                // Stretches that follow each other in one look are one stretch, however they
+                // were written.
+                let mut merged: Vec<(u64, u64, String)> = Vec::new();
+                for (from, to, props) in looks_of(doc, block) {
+                    let look = format!("{props:?}");
+                    match merged.last_mut() {
+                        Some(last) if last.2 == look => last.1 = to,
+                        _ => merged.push((from, to, look)),
+                    }
+                }
+                merged
+            };
+            if settings(now, block) != settings(old, old_block) {
+                lay(&tx, block, 0, units(&text), "changed", &text);
+            } else if looks(now, block) != looks(old, old_block) {
+                lay(&tx, block, 0, units(&text), "restyled", &text);
+            }
+            last = Some(block);
         }
         (was, is) = (to_was.saturating_add(1), to_is.saturating_add(1));
     }

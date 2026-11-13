@@ -28,7 +28,8 @@ pub const COMMENTS: &str = "comments";
 /// notes with, and what brings over notes kept elsewhere. The words are said by where they stand
 /// (`from` and `to`, in UTF-16 units) or by themselves (`quote`): found in the block, and where
 /// they stand there more than once, the stand whose words before and after are those said
-/// (`before`, `after`), or else the one nearest `near`. A quote of several lines is the end of
+/// (`before`, `after`), or else the one nearest `near`; `length` says how long the words were
+/// where the quote was kept cut short. A quote of several lines is the end of
 /// that block, the blocks after it whole, and the start of the last. Words that are not found
 /// make no comment — but a quote of one line whose block is gone, or holds it no longer, is
 /// looked for through the whole document, and the first block that holds it is taken.
@@ -257,6 +258,10 @@ fn stand(text: &str, quote: &str, args: &Args) -> Result<Option<(u64, u64)>, Com
     if stands.is_empty() {
         let (words, stood) = plain(text);
         let (sought, _) = plain(quote);
+        // Words that are nothing but fields and spaces are no words to look for.
+        if sought.trim().is_empty() {
+            return Ok(None);
+        }
         let ends = |at: usize| {
             let last = at.saturating_add(sought.len()).checked_sub(1)?;
             let (from, to) = (*stood.get(at)?, *stood.get(last)?);
@@ -351,7 +356,16 @@ fn quoted(tx: &Tx<'_>, args: &Args, name: &str) -> Result<Option<(NodeId, u64, N
         return Ok(None);
     };
     if lines.len() == 1 {
-        return Ok(stand(&text, first, args)?.map(|(from, to)| (block, from, block, to)));
+        // A quote that was kept cut short says how long its words were (`length`): the note is
+        // about as many, to the block's end at most.
+        let long = match args.get("length") {
+            None | Some(AttrValue::Null) => 0,
+            Some(AttrValue::Int(long)) => u64::try_from(*long).unwrap_or(0),
+            Some(_) => return Err(bad("length")),
+        };
+        let whole = units(&text);
+        return Ok(stand(&text, first, args)?
+            .map(|(from, to)| (block, from, block, to.max(from.saturating_add(long)).min(whole))));
     }
     // Several lines: the end of a block, the blocks after it whole, the start of the last —
     // from the block named, or, where the lines are not there, from the first block they are at.

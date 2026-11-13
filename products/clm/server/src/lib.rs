@@ -334,37 +334,7 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
         // Text that leads somewhere can be clicked in the file, and its titles are listed beside
         // its pages.
         let found = registry.landmarks(doc, &pages);
-        let link = |(page, rect, address): (usize, ed_api::display::Rect, Arc<str>)| ed_pdf::Link {
-            page: page.saturating_add(covered),
-            rect,
-            address: address.to_string(),
-        };
-        let marks = ed_pdf::Marks {
-            // The file is called what the application says, or what the document's first title says.
-            title: wanted.title.clone().or_else(|| found.titles.first().map(|(_, text, ..)| text.clone())),
-            author: wanted.author.clone(),
-            links: found.links.into_iter().map(link).collect(),
-            titles: found
-                .titles
-                .into_iter()
-                .map(|(level, text, page, y)| ed_pdf::Title {
-                    level,
-                    text,
-                    page: page.saturating_add(covered),
-                    y,
-                })
-                .collect(),
-        };
-        // A page of a file that was of another size than the sheet is as large as it was again:
-        // what stands on it is drawn from its picture's corner, as much larger as the picture is.
-        let own = own_sheets(doc);
-        let mut sizes = vec![(sheet.width, sheet.height); lists.len()];
-        for (list, size) in lists.iter_mut().zip(&mut sizes) {
-            if let Some((from, by, as_large)) = own_size(list, &own) {
-                resized(list, from, by);
-                *size = as_large;
-            }
-        }
+        let (sizes, marks) = sized(&mut lists, doc, wanted, (sheet.width, sheet.height), found, covered);
         ed_pdf::export_sized(&lists, &sizes, &sources, &marks).map_err(|error| format!("{error:?}"))
     }))
 }
@@ -397,6 +367,81 @@ fn unpaged(
             Some(ed_docx::export(&registry.prose(doc, a4()), &sources))
         }
     }
+}
+
+/// How large each page of the file is, and what is told of the file beside its pages — its
+/// name, the places that lead somewhere, its titles — with the pages that were of a size of
+/// their own drawn as large as they were.
+fn sized(
+    lists: &mut [ed_api::display::List],
+    doc: &Document,
+    wanted: &ed_bind_server::Wanted,
+    sheet: (Au, Au),
+    found: ed_api::Landmarks,
+    covered: usize,
+) -> (Vec<(Au, Au)>, ed_pdf::Marks) {
+    // A page of a file that was of another size than the sheet is as large as it was again:
+    // what stands on it is drawn from its picture's corner, as much larger as the picture is
+    // — and the places that lead somewhere on it, and its titles, go with it. The picture
+    // behind every page is as large as the page.
+    let own = own_sheets(doc);
+    let mut sizes = vec![sheet; lists.len()];
+    let mut moves = vec![None; lists.len()];
+    for ((list, size), moved) in lists.iter_mut().zip(&mut sizes).zip(&mut moves) {
+        if let Some((from, by, as_large)) = own_size(list, &own) {
+            resized(list, from, by);
+            (*size, *moved) = (as_large, Some((from, by)));
+            for item in &mut list.items {
+                if let Item::Image { src, rect } = item
+                    && wanted.backdrop.as_deref() == Some(&**src)
+                {
+                    *rect = ed_api::display::Rect {
+                        x: Au::ZERO,
+                        y: Au::ZERO,
+                        width: as_large.0,
+                        height: as_large.1,
+                    };
+                }
+            }
+        }
+    }
+    #[allow(clippy::cast_possible_truncation, reason = "lengths on a page of at most 4000 points")]
+    let along = |page: usize, length: Au, less: Au| match moves.get(page).copied().flatten() {
+        Some((_, by)) => Au((f64::from(length.0.saturating_sub(less.0)) * by).round() as i32),
+        None => length,
+    };
+    let corner = |page: usize| {
+        moves.get(page).copied().flatten().map_or((Au::ZERO, Au::ZERO), |(from, _)| (from.x, from.y))
+    };
+    let marks = ed_pdf::Marks {
+        // The file is called what the application says, or what the document's first title says.
+        title: wanted.title.clone().or_else(|| found.titles.first().map(|(_, text, ..)| text.clone())),
+        author: wanted.author.clone(),
+        links: found
+            .links
+            .into_iter()
+            .map(|(page, rect, address)| {
+                let page = page.saturating_add(covered);
+                let (left, top) = corner(page);
+                let rect = ed_api::display::Rect {
+                    x: along(page, rect.x, left),
+                    y: along(page, rect.y, top),
+                    width: along(page, rect.width, Au::ZERO),
+                    height: along(page, rect.height, Au::ZERO),
+                };
+                ed_pdf::Link { page, rect, address: address.to_string() }
+            })
+            .collect(),
+        titles: found
+            .titles
+            .into_iter()
+            .map(|(level, text, page, y)| {
+                let page = page.saturating_add(covered);
+                ed_pdf::Title { level, text, page, y: along(page, y, corner(page).1) }
+            })
+            .collect(),
+    };
+    (sizes, marks)
 }
 
 /// How large each page of the file a document is the pages of was, in points, by the page's

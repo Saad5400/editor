@@ -8173,6 +8173,18 @@ fn a_marker_and_a_space_typed_at_the_start_of_a_paragraph_start_a_list_or_a_titl
     world.type_text("lettered");
     assert_eq!(world.texts(), ["first", "second", "lettered"]);
     assert_eq!(world.labels(), ["1)", "2)", "a."]);
+    // A block put in such a list from the bar is closed as the list is; a list left and made
+    // again from the bar is closed by a point, and a list of dots has no bracket to keep.
+    world.caret(2, 0);
+    world.run(list::TOGGLE_LIST, &Args::new().with("kind", word(list::DECIMAL)));
+    assert_eq!(world.labels(), ["1)", "2)", "1)"], "it counts from where it did, closed as they are");
+    world.caret(0, 0);
+    world.run(list::TOGGLE_LIST, &Args::new().with("kind", word(list::DECIMAL)));
+    world.run(list::TOGGLE_LIST, &Args::new().with("kind", word(list::DECIMAL)));
+    assert_eq!((world.labels()[0].as_str(), world.attr(0, list::BRACKET)), ("1.", None));
+    world.caret(1, 0);
+    world.run(list::TOGGLE_LIST, &Args::new().with("kind", word(list::BULLET)));
+    assert_eq!(world.attr(1, list::BRACKET), None);
     // The key that ends a paragraph, pressed after a marker, does as the space does: the marker
     // goes, the paragraph is what it asked for, and no new paragraph is made.
     let mut world = World::new(sheet(260, 2000));

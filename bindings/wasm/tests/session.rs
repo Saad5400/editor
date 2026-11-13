@@ -3155,6 +3155,14 @@ fn the_old_editor_s_review_cases_hold_for_suggestions_and_comments() {
         (said(note, "from"), said(note, "to"), said(note, "about")),
         ("0".to_owned(), "13".to_owned(), "Between \u{FFFC} and".to_owned())
     );
+    // Words that are nothing but a field make no note; a quote that was kept cut short says
+    // how long its words were, and the note is about as many.
+    assert_eq!(quote(&mut session, "bare", &ids[0], &[("quote", Arg::Str("\u{FFFC}"))]), [Ok(0)]);
+    let cut = [("quote", Arg::Str("x the fee")), ("length", Arg::Int(19))];
+    assert_eq!(quote(&mut session, "long", &ids[1], &cut), [Ok(2)]);
+    let told = ask(&session, comment::COMMENTS, &[]).unwrap();
+    let note = told.iter().find(|note| said(note, "text") == "long").unwrap();
+    assert_eq!((said(note, "from"), said(note, "to")), ("0".to_owned(), "19".to_owned()));
     // Lines of several blocks whose first block is gone are found from the block they start in;
     // words around that are only like those said still choose their stand.
     let lines = [("quote", Arg::Str("fee 3\nBetween"))];
@@ -3325,6 +3333,7 @@ fn a_reviewer_s_changes_to_fields_lines_and_items_are_answered_and_taken_back() 
 /// Two documents that share no history — two versions the old editor stored, each read in by
 /// itself — are read against each other by their words.
 #[test]
+#[allow(clippy::too_many_lines, reason = "one story, told in order")]
 fn two_documents_that_share_no_history_are_read_against_each_other_by_their_words() {
     // Each is written by itself, and the block they were both opened with is taken out: no block
     // of the one is a block of the other.
@@ -3378,8 +3387,7 @@ fn two_documents_that_share_no_history_are_read_against_each_other_by_their_word
         said,
         [
             pair("deleted", "ten"),
-            pair("inserted", "five"),
-            pair("inserted", "working "),
+            pair("inserted", "five working"),
             pair("deleted", "Gone later"),
             pair("inserted", "A new block"),
             pair("inserted", "Added at the end"),
@@ -3392,4 +3400,88 @@ fn two_documents_that_share_no_history_are_read_against_each_other_by_their_word
     // The same document against itself, read in twice, differs in nothing.
     let same = Session::open_against(&plugins(), Arc::new(AllowAll), &now, &now).unwrap();
     assert_eq!(self::told(&same.differences()).unwrap().len(), 0);
+
+    // Blocks that read the same are told where they are another kind of block or look otherwise;
+    // what went comes back as it was — a title a title, a bold word bold — and a block that stood
+    // among the document's own blocks comes back among them, not inside the table before it.
+    let dressed = |actor: u64, lines: &[&str], dress: &dyn Fn(&mut Session, &[String])| {
+        // Another writer than the one that wrote the lines: its ids are its own.
+        let mut session = open_on(actor + 100, &written(actor, lines));
+        let ids: Vec<String> = ask_all(&session, paragraph::BLOCKS, &[])
+            .unwrap()
+            .iter()
+            .map(|block| block.iter().find(|(name, _)| name == "id").unwrap().1.clone())
+            .collect();
+        dress(&mut session, &ids);
+        session.snapshot()
+    };
+    let pick = |session: &mut Session, id: &str, from: i64, to: i64| {
+        let place = [("ref", Arg::Str(id)), ("from", Arg::Int(from)), ("to", Arg::Int(to))];
+        send(session, Request::default().run(paragraph::PICK_BLOCK, &place));
+    };
+    let lines = ["A title", "Words with a bold one", "Plain words", "In the table's place", "Gone after it"];
+    let then = dressed(7, &lines, &|session, ids| {
+        pick(session, &ids[0], 0, 0);
+        send(session, Request::default().run(heading::SET_HEADING, &[("level", Arg::Int(2))]));
+        pick(session, &ids[4], 5, 10);
+        send(session, Request::default().run(marks::TOGGLE_BOLD, &[]));
+        pick(session, &ids[4], 0, 0);
+        send(session, Request::default().run(heading::SET_HEADING, &[("level", Arg::Int(3))]));
+    });
+    let now = dressed(9, &lines[..4], &|session, ids| {
+        pick(session, &ids[1], 13, 17);
+        send(session, Request::default().run(marks::TOGGLE_BOLD, &[]));
+        pick(session, &ids[3], 0, 0);
+        let made = send(
+            session,
+            Request::default().run(table::INSERT_TABLE, &[("rows", Arg::Int(1)), ("cols", Arg::Int(2))]),
+        );
+        assert!(made.results.iter().all(Result::is_ok), "{:?} {:?}", made.results, texts(session));
+        let blocks = ask_all(session, paragraph::BLOCKS, &[]).unwrap();
+        assert!(
+            blocks.iter().any(|block| block.iter().any(|(name, value)| name == "text" && value.is_empty())),
+            "{:?}",
+            texts(session)
+        );
+        let of = |block: &Vec<(String, String)>, key: &str| {
+            block.iter().find(|(name, _)| name == key).map(|(_, value)| value.clone()).unwrap_or_default()
+        };
+        let cell =
+            blocks.iter().find(|block| of(block, "text").is_empty()).map(|block| of(block, "id")).unwrap();
+        pick(session, &cell, 0, 0);
+        send(session, Request::default().typed("In a cell"));
+        assert!(texts(session).contains(&"In a cell".to_owned()), "{:?}", texts(session));
+    });
+    let mut against = Session::open_against(&plugins(), Arc::new(AllowAll), &now, &then).unwrap();
+    assert!(against.add_font("crimson", false, false, font("CrimsonText-Regular.ttf")));
+    against.fall_back_to("crimson");
+    send(&mut against, Request::default().layout(4));
+    let all = texts(&against);
+    let gone = all.iter().position(|text| text == "Gone after it").expect("the block that went is shown");
+    // Where it stood: after the block it followed, before the table that came since.
+    assert_eq!(all[gone - 1], "In the table's place", "{all:?}");
+    assert_eq!(all[gone + 1], "In a cell", "{all:?}");
+    let ids: Vec<Vec<(String, String)>> = ask_all(&against, paragraph::BLOCKS, &[]).unwrap();
+    let id_of = |at: usize| ids[at].iter().find(|(name, _)| name == "id").unwrap().1.clone();
+    // It is a title of its level again, its bold word bold, and it is no part of the table.
+    pick(&mut against, &id_of(gone), 6, 6);
+    let shown = look(&against);
+    assert_eq!(
+        (shown.kind.as_str(), shown.attrs.contains(&pair("level", "3"))),
+        ("heading", true),
+        "{shown:?}"
+    );
+    assert_eq!(shown.props, [pair("bold", "true")]);
+    assert_eq!(ask_all(&against, table::CELLS, &[]).unwrap().len(), 2, "the table has its two cells still");
+    let told = self::told(&against.differences()).unwrap();
+    let what = |text: &str| -> Vec<String> {
+        let of = |record: &Vec<(String, String)>, key: &str| {
+            record.iter().find(|(name, _)| name == key).map(|(_, value)| value.clone()).unwrap_or_default()
+        };
+        told.iter().filter(|record| of(record, "text") == text).map(|record| of(record, "what")).collect()
+    };
+    assert_eq!(what("A title"), ["changed"], "a title then, a paragraph now");
+    assert_eq!(what("Words with a bold one"), ["restyled"]);
+    assert_eq!(what("Plain words"), Vec::<String>::new());
+    assert_eq!(what("Gone after it"), ["deleted"]);
 }

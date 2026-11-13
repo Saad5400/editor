@@ -345,6 +345,14 @@ fn a_contract_that_is_a_pdf_comes_out_a_page_for_a_page_as_large_as_its_own() {
         sizes(&print(&doc, &registry, &sent(true)).unwrap()),
         [(595, 842), (595, 842), (842, 595), (842, 595)]
     );
+    // The picture behind every page is as large as each page, the ones of another size too.
+    let mut behind = sent(false);
+    behind.backdrop = Some("/brand/cover.png".to_owned());
+    let papered = print(&doc, &registry, &behind).unwrap();
+    assert_eq!(sizes(&papered), [(595, 842), (842, 595), (842, 595)]);
+    if let Ok(dir) = std::env::var("ED_KEEP_FILES") {
+        std::fs::write(format!("{dir}/mixed-behind.pdf"), &papered).unwrap();
+    }
     // A contract of words on a sheet of its own size: its pages, the cover before them and the
     // picture behind them are all as large as that sheet — none is set on A4 and none made smaller.
     let lines: Vec<String> = (0..90)
