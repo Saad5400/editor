@@ -1714,6 +1714,15 @@ def app_checks(browser, url):
     }}""")
     check('pages the layout adds by itself after a change are told to who listens, to the last one',
           paged['pages'] > 5 and paged['last'] == [paged['pages'], True] and paged['told'] >= 2, paged)
+    # A list whose numbers are closed by a bracket is copied as such and is such again when brought.
+    closed = page.evaluate(f"""(() => {{
+        const view = {view};
+        const done = view.bring('<ol data-bracket="1"><li>one</li><li>two</li></ol><ol><li>plain</li></ol>', {{ after: true }});
+        const html = view.html();
+        view.undo();
+        return [done, (html.match(/data-bracket="1"/g) ?? []).length, html.includes('<ol><li dir="ltr">plain')];
+    }})()""")
+    check('numbers closed by a bracket are copied so and brought so', closed == [True, 1, True], closed)
     # A comment tells where its words stand; a press on them is told; the application shows one stronger.
     commented = page.evaluate(f"""async () => {{
         const view = {view};

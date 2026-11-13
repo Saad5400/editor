@@ -88,6 +88,8 @@ struct Words {
     /// A title's level; none for a paragraph.
     level: Option<i64>,
     list: Option<(Arc<str>, i64)>,
+    /// Its number is closed by a bracket.
+    bracket: bool,
     align: Option<Arc<str>>,
     dir: Option<Arc<str>>,
     /// It is a quote.
@@ -302,12 +304,13 @@ fn blocks(args: &Args, under: &str, depth: usize) -> Result<Vec<Block>, CommandE
             Some(AttrValue::Bool(quote)) => *quote,
             Some(_) => return Err(bad(&format!("{under}quote"))),
         };
+        let bracket = matches!(args.get(&format!("{under}bracket")), Some(AttrValue::Bool(true)));
         let count = number(args, &format!("{under}n"), (0, MOST_RUNS), Some(0))?;
         let mut runs = Vec::new();
         for at in 0..count {
             runs.push(run(args, &format!("{under}{at}."))?);
         }
-        found.push(Block::Words(Words { level, list, align, dir, quote, set, carried, runs }));
+        found.push(Block::Words(Words { level, list, bracket, align, dir, quote, set, carried, runs }));
     }
     Ok(found)
 }
@@ -340,6 +343,8 @@ fn dress(tx: &mut Tx<'_>, node: NodeId, words: &Words) -> Result<(), CommandErro
     tx.set_attr(node, key(list::LIST), listed)?;
     tx.set_attr(node, key(list::LEVEL), depth.map(AttrValue::Int))?;
     tx.set_attr(node, key(list::START), None)?;
+    let bracket = words.list.is_some() && words.bracket;
+    tx.set_attr(node, key(list::BRACKET), bracket.then_some(AttrValue::Bool(true)))?;
     tx.set_attr(node, key(paragraph::ALIGN), word(&words.align))?;
     tx.set_attr(node, key(paragraph::DIRECTION), word(&words.dir))?;
     tx.set_attr(node, key(quote::QUOTE), words.quote.then_some(AttrValue::Bool(true)))?;

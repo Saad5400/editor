@@ -233,7 +233,7 @@ class Reader {
     /** The block text goes into: the open one, or a new one of the kind the place asks for. */
     block(place) {
         if (!this.open) {
-            this.open = { kind: place.level ? 'h' : 'p', level: place.level, list: place.list, depth: place.depth, align: place.align, dir: place.dir, carried: place.carried, quote: place.quote === true, set: place.set ?? null, runs: [] };
+            this.open = { kind: place.level ? 'h' : 'p', level: place.level, list: place.list, bracket: place.bracket === true, depth: place.depth, align: place.align, dir: place.dir, carried: place.carried, quote: place.quote === true, set: place.set ?? null, runs: [] };
         }
         return this.open;
     }
@@ -343,7 +343,7 @@ class Reader {
                 } else if (name === 'UL' || name === 'OL') {
                     // A list in a list — inside one of its items or between them — is a level deeper.
                     const depth = place.lists ? Math.min(place.depth + 1, MOST.depth) : 0;
-                    inside = { ...inside, lists: listKind(child, name), depth, list: null };
+                    inside = { ...inside, lists: listKind(child, name), bracket: child.getAttribute('data-bracket') === '1', depth, list: null };
                 } else if (name === 'LI') {
                     inside = { ...inside, list: place.lists ?? 'bullet' };
                 } else if (name === 'BLOCKQUOTE') {
@@ -555,6 +555,9 @@ export function said(given, under, args, without = []) {
         if (block.list) {
             args[`${here}list`] = block.list;
             args[`${here}depth`] = block.depth ?? 0;
+            if (block.bracket) {
+                args[`${here}bracket`] = true;
+            }
         }
         for (const name of ['align', 'dir']) {
             if (block[name]) {

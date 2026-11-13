@@ -3155,6 +3155,15 @@ fn the_old_editor_s_review_cases_hold_for_suggestions_and_comments() {
         (said(note, "from"), said(note, "to"), said(note, "about")),
         ("0".to_owned(), "13".to_owned(), "Between \u{FFFC} and".to_owned())
     );
+    // Lines that read over a field in their last block are found over it.
+    let over_lines = [("quote", Arg::Str("fee 3\nBetween and the"))];
+    assert_eq!(quote(&mut session, "lines over", &ids[1], &over_lines), [Ok(2)]);
+    let told = ask(&session, comment::COMMENTS, &[]).unwrap();
+    let note = told.iter().find(|note| said(note, "text") == "lines over").unwrap();
+    assert_eq!(
+        (said(note, "from"), said(note, "to-block"), said(note, "to")),
+        ("26".to_owned(), ids[2].clone(), "17".to_owned())
+    );
     // Words that are nothing but a field make no note; a quote that was kept cut short says
     // how long its words were, and the note is about as many.
     assert_eq!(quote(&mut session, "bare", &ids[0], &[("quote", Arg::Str("\u{FFFC}"))]), [Ok(0)]);
@@ -3484,4 +3493,35 @@ fn two_documents_that_share_no_history_are_read_against_each_other_by_their_word
     assert_eq!(what("Words with a bold one"), ["restyled"]);
     assert_eq!(what("Plain words"), Vec::<String>::new());
     assert_eq!(what("Gone after it"), ["deleted"]);
+
+    // A field put in the place of another, with the words around it as they were, is told: the
+    // one that went and the one that came, though both stand as one sign among the words.
+    let with_field = |actor: u64, last: &str, name: &str| {
+        dressed(actor, &[&format!("Signed by:  {last}")], &|session, ids| {
+            pick(session, &ids[0], 11, 11);
+            let made = [("id", Arg::Str(name)), ("name", Arg::Str(name)), ("type", Arg::Str("text"))];
+            assert!(send(session, Request::default().run(field::INSERT_FIELD, &made)).results[0].is_ok());
+        })
+    };
+    let (then, now) = (with_field(7, "today", "Party"), with_field(9, "now", "Buyer"));
+    let against = Session::open_against(&plugins(), Arc::new(AllowAll), &now, &then).unwrap();
+    let told = self::told(&against.differences()).unwrap();
+    let said: Vec<(String, String)> = told
+        .iter()
+        .map(|record| {
+            let of = |key: &str| {
+                record.iter().find(|(name, _)| name == key).map(|(_, value)| value.clone()).unwrap()
+            };
+            (of("what"), of("text"))
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            pair("deleted", "\u{FFFC}"),
+            pair("inserted", "\u{FFFC}"),
+            pair("deleted", "today"),
+            pair("inserted", "now")
+        ]
+    );
 }

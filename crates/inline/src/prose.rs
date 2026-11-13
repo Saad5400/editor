@@ -100,6 +100,8 @@ pub struct Listed {
     pub counted: Counted,
     pub depth: u8,
     pub number: u64,
+    /// Its number is closed by a bracket — `1)` — and not by a point.
+    pub bracket: bool,
 }
 
 /// One block of text.

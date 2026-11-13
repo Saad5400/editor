@@ -8173,6 +8173,9 @@ fn a_marker_and_a_space_typed_at_the_start_of_a_paragraph_start_a_list_or_a_titl
     world.type_text("lettered");
     assert_eq!(world.texts(), ["first", "second", "lettered"]);
     assert_eq!(world.labels(), ["1)", "2)", "a."]);
+    // A file that has lists of its own, and what is copied, are told which numbers are closed so.
+    let told = format!("{:?}", world.registry.prose(world.doc(), world.pages.geometry()).body);
+    assert_eq!(told.matches("bracket: true").count(), 2, "{told}");
     // A block put in such a list from the bar is closed as the list is; a list left and made
     // again from the bar is closed by a point, and a list of dots has no bracket to keep.
     world.caret(2, 0);

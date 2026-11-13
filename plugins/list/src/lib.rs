@@ -173,9 +173,13 @@ fn listed(children: &[Arc<Node>]) -> Vec<Option<Listed>> {
         };
         let number =
             if kind == BULLET || kind == CHECK { 0 } else { counts.get(level).copied().unwrap_or(0) };
-        Listed { counted, depth: u8::try_from(level).unwrap_or(8), number }
+        Listed { counted, depth: u8::try_from(level).unwrap_or(8), number, bracket: false }
     };
-    counted(children).into_iter().map(|item| item.map(said)).collect()
+    let bracket = |node: &Arc<Node>| node.attr(key(BRACKET)) == Some(&AttrValue::Bool(true));
+    let items = counted(children).into_iter().zip(children);
+    items
+        .map(|(item, node)| item.map(said).map(|listed| Listed { bracket: bracket(node), ..listed }))
+        .collect()
 }
 
 fn labels(children: &[Arc<Node>]) -> Vec<Option<Arc<str>>> {

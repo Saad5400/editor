@@ -391,6 +391,31 @@ fn pieces(text: &str) -> Vec<&str> {
     found
 }
 
+/// A block's words and spaces, each a piece, and with each piece that holds something that
+/// stands for a field, a picture or a note what that thing is — so that a field put in the
+/// place of another is another piece, though both stand as one sign among the words.
+fn tokens<'a>(doc: &Document, block: ed_model::NodeId, text: &'a str) -> Vec<(&'a str, String)> {
+    let looks = looks_of(doc, block);
+    let mut at = 0_u64;
+    let mut found = Vec::new();
+    for piece in pieces(text) {
+        let end = at.saturating_add(u64::try_from(piece.encode_utf16().count()).unwrap_or(0));
+        let is = if piece.contains('\u{FFFC}') {
+            let over = looks.iter().filter(|(from, to, _)| *from < end && *to > at);
+            let mut said = String::new();
+            for (.., props) in over {
+                let _ = core::fmt::Write::write_fmt(&mut said, format_args!("{props:?}"));
+            }
+            said
+        } else {
+            String::new()
+        };
+        found.push((piece, is));
+        at = end;
+    }
+    found
+}
+
 /// Whether two blocks' words are enough alike to be read word by word: at least half the words
 /// of the shorter stand in the other, in their order.
 fn share(old: &str, new: Option<&String>) -> bool {
@@ -517,15 +542,17 @@ fn by_words(
                     if step < both && share(old_text, new_words.get(after)) =>
                 {
                     let new_text = new_words.get(after).cloned().unwrap_or_default();
-                    let (gone, come) = (pieces(old_text), pieces(&new_text));
+                    let (gone, come) = (tokens(old, old_block, old_text), tokens(now, block, &new_text));
                     let (looks, as_units) =
                         (looks_of(old, old_block), old_text.encode_utf16().collect::<Vec<u16>>());
                     let kept = alike(&gone, &come);
                     // Where the walk stands: in the earlier block's words, and in the block shown.
                     let (mut g, mut c, mut then, mut at) = (0_usize, 0_usize, 0_u64, 0_u64);
                     for (to_g, to_c) in kept.into_iter().chain([(gone.len(), come.len())]) {
-                        let out: String = gone.get(g..to_g).unwrap_or_default().concat();
-                        let put: String = come.get(c..to_c).unwrap_or_default().concat();
+                        let words =
+                            |all: &[(&str, String)]| all.iter().map(|(piece, _)| *piece).collect::<String>();
+                        let out = words(gone.get(g..to_g).unwrap_or_default());
+                        let put = words(come.get(c..to_c).unwrap_or_default());
                         if !out.is_empty() {
                             let ends = (then, then.saturating_add(units(&out)));
                             let went = write_as_it_was(&mut tx, block, at, &as_units, &looks, ends);
@@ -538,8 +565,8 @@ fn by_words(
                             lay(&tx, block, at, end, "inserted", &put);
                             at = end;
                         }
-                        at = at.saturating_add(come.get(to_c).map_or(0, |piece| units(piece)));
-                        then = then.saturating_add(gone.get(to_g).map_or(0, |piece| units(piece)));
+                        at = at.saturating_add(come.get(to_c).map_or(0, |(piece, _)| units(piece)));
+                        then = then.saturating_add(gone.get(to_g).map_or(0, |(piece, _)| units(piece)));
                         (g, c) = (to_g.saturating_add(1), to_c.saturating_add(1));
                     }
                     last = Some(block);

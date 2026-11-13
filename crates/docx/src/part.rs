@@ -470,6 +470,11 @@ impl<'a> Book<'a> {
     /// Word is not asked to count.
     fn listed(&mut self, item: Listed) -> Option<usize> {
         format_of(item.counted)?;
+        // Numbers closed by a bracket are written out as they read: Word's own lists here
+        // close theirs by a point.
+        if item.bracket {
+            return None;
+        }
         let depth = usize::from(item.depth.min(8));
         let dots = item.counted == Counted::Dots;
         let expected = self.next.get(depth).copied().unwrap_or(1);

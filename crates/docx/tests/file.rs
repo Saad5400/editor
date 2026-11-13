@@ -533,7 +533,7 @@ fn text_is_cut_where_its_direction_turns() {
 fn items_of_lists_are_word_s_own_lists_that_count_on_and_start_again() {
     use ed_inline::{Counted, Listed};
     let item = |counted: Counted, depth: u8, number: u64, label: &str, text: &str| {
-        let list = Some(Listed { counted, depth, number });
+        let list = Some(Listed { counted, depth, number, bracket: false });
         Piece::text(Passage { label: Some(Arc::from(label)), list, ..plain(text) })
     };
     let numbers = Counted::Numbers;
@@ -554,7 +554,7 @@ fn items_of_lists_are_word_s_own_lists_that_count_on_and_start_again() {
         Piece::text(Passage {
             title: Some(2),
             label: Some(Arc::from("7.")),
-            list: Some(Listed { counted: numbers, depth: 0, number: 7 }),
+            list: Some(Listed { counted: numbers, depth: 0, number: 7, bracket: false }),
             ..plain("a title keeps its number")
         }),
     ]);

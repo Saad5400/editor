@@ -372,15 +372,28 @@ fn quoted(tx: &Tx<'_>, args: &Args, name: &str) -> Result<Option<(NodeId, u64, N
     let blocks = ed_api::text_blocks(doc);
     let words_of = |node: &Arc<ed_api::model::Node>| doc.text(node.id()).unwrap_or_default();
     let whole = lines.get(1..lines.len().saturating_sub(1)).unwrap_or_default();
+    // The lines are looked for as words are where they do not stand as written: over what
+    // stands for a field, with spaces that follow each other read as one.
+    let (first_plain, last_plain) = (plain(first).0, plain(last).0);
     let from_block = |at: usize| {
         let start = blocks.get(at)?;
         let text = words_of(start);
         let after = blocks.get(at.saturating_add(1)..at.saturating_add(lines.len()))?;
-        let between = after.iter().zip(whole).all(|(node, line)| words_of(node).trim() == line.trim());
+        let like = |one: &str, other: &str| plain(one).0.trim() == plain(other).0.trim();
+        let between = after.iter().zip(whole).all(|(node, line)| like(&words_of(node), line));
         let end = after.last().filter(|_| after.len().saturating_add(1) == lines.len())?;
-        let fits = text.ends_with(first) && between && words_of(end).starts_with(last);
-        let from = units(&text).saturating_sub(units(first));
-        fits.then(|| (start.id(), from, end.id(), units(last)))
+        // Where the first line starts in its block, and where the last ends in its own.
+        let (words, stood) = plain(&text);
+        let from =
+            words.len().checked_sub(first_plain.len()).filter(|_| words.ends_with(first_plain.as_str()))?;
+        let from = units(text.get(..*stood.get(from)?)?);
+        let ending = words_of(end);
+        let (words, stood) = plain(&ending);
+        let to = last_plain.len().checked_sub(1).filter(|_| words.starts_with(last_plain.as_str()))?;
+        let to = *stood.get(to)?;
+        let to = to.saturating_add(ending.get(to..)?.chars().next()?.len_utf8());
+        let to = units(ending.get(..to)?);
+        between.then(|| (start.id(), from, end.id(), to))
     };
     let named = blocks.iter().position(|found| found.id() == block);
     Ok(named.and_then(from_block).or_else(|| (0..blocks.len()).find_map(from_block)))

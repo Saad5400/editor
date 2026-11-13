@@ -216,7 +216,7 @@ fn counts(label: &str) -> bool {
 fn list_of(passage: &Passage) -> Option<Listed> {
     passage.list.or_else(|| {
         let counted = if counts(passage.label.as_deref()?) { Counted::Numbers } else { Counted::Dots };
-        Some(Listed { counted, depth: 0, number: 0 })
+        Some(Listed { counted, depth: 0, number: 0, bracket: false })
     })
 }
 
@@ -293,6 +293,8 @@ fn pieces(out: &mut String, all: &[Piece]) {
     };
     // Blocks with a line down their side are a quote: those that follow one another, one quote.
     let mut quoted = false;
+    // Whether the numbers of each list that is open are closed by a bracket.
+    let mut brackets: Vec<bool> = Vec::new();
     for piece in all {
         let quote = matches!(piece, Piece::Text(passage) if passage.block.barred.is_some());
         if quote != quoted {
@@ -317,12 +319,26 @@ fn pieces(out: &mut String, all: &[Piece]) {
                 } else if let Some(item) = list_of(passage) {
                     let depth = usize::from(item.depth).saturating_add(1);
                     close(out, &mut open, depth);
-                    // A list of another kind at this depth ends the one that was open there.
-                    if open.len() == depth && open.last() != Some(&item.counted) {
+                    brackets.truncate(open.len());
+                    // A list of another kind at this depth — or one whose numbers are closed
+                    // otherwise — ends the one that was open there.
+                    let other = open.last() != Some(&item.counted) || brackets.last() != Some(&item.bracket);
+                    if open.len() == depth && other {
                         close(out, &mut open, depth.saturating_sub(1));
+                        brackets.truncate(open.len());
                     }
                     while open.len() < depth {
-                        out.push_str(opens(item.counted));
+                        brackets.push(item.bracket);
+                        // A list whose numbers are closed by a bracket says so, for a page
+                        // that reads it back.
+                        let tag = opens(item.counted);
+                        match tag.strip_suffix('>').filter(|_| item.bracket) {
+                            Some(open) => {
+                                out.push_str(open);
+                                out.push_str(" data-bracket=\"1\">");
+                            }
+                            None => out.push_str(tag),
+                        }
                         open.push(item.counted);
                     }
                     let _ = write!(out, "<li{about}>");
