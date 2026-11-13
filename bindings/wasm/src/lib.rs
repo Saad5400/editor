@@ -298,6 +298,193 @@ fn differences(now: &Document, old: &Document, strokes: bool) -> Differs {
     found
 }
 
+/// The places where two rows of things hold the same thing in the same order — the longest such
+/// row of pairs. Rows too long to weigh against each other are paired place by place where they
+/// are alike.
+fn alike<T: PartialEq>(one: &[T], other: &[T]) -> Vec<(usize, usize)> {
+    let (rows, cols) = (one.len(), other.len());
+    if rows.saturating_mul(cols) > 4_000_000 {
+        return one
+            .iter()
+            .zip(other)
+            .enumerate()
+            .filter(|(_, (a, b))| a == b)
+            .map(|(at, _)| (at, at))
+            .collect();
+    }
+    let wide = cols.saturating_add(1);
+    let mut longest = vec![0_u32; rows.saturating_add(1).saturating_mul(wide)];
+    let at = |row: usize, col: usize| row.saturating_mul(wide).saturating_add(col);
+    for row in (0..rows).rev() {
+        for col in (0..cols).rev() {
+            let here = if one.get(row) == other.get(col) {
+                longest
+                    .get(at(row.saturating_add(1), col.saturating_add(1)))
+                    .copied()
+                    .unwrap_or(0)
+                    .saturating_add(1)
+            } else {
+                let down = longest.get(at(row.saturating_add(1), col)).copied().unwrap_or(0);
+                let across = longest.get(at(row, col.saturating_add(1))).copied().unwrap_or(0);
+                down.max(across)
+            };
+            if let Some(cell) = longest.get_mut(at(row, col)) {
+                *cell = here;
+            }
+        }
+    }
+    let (mut row, mut col, mut pairs) = (0, 0, Vec::new());
+    while row < rows && col < cols {
+        if one.get(row) == other.get(col) {
+            pairs.push((row, col));
+            row = row.saturating_add(1);
+            col = col.saturating_add(1);
+        } else if longest.get(at(row.saturating_add(1), col)) >= longest.get(at(row, col.saturating_add(1))) {
+            row = row.saturating_add(1);
+        } else {
+            col = col.saturating_add(1);
+        }
+    }
+    pairs
+}
+
+/// Words and the spaces between them, each a piece of its own.
+fn pieces(text: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let mut from = 0;
+    let mut space = None;
+    for (at, sign) in text.char_indices() {
+        if space.is_some_and(|space| space != sign.is_whitespace()) {
+            found.push(text.get(from..at).unwrap_or(""));
+            from = at;
+        }
+        space = Some(sign.is_whitespace());
+    }
+    if from < text.len() {
+        found.push(text.get(from..).unwrap_or(""));
+    }
+    found
+}
+
+/// Whether two blocks' words are enough alike to be read word by word: at least half the words
+/// of the shorter stand in the other, in their order.
+fn share(old: &str, new: Option<&String>) -> bool {
+    let Some(new) = new else { return false };
+    let (gone, come) = (pieces(old), pieces(new));
+    let words = |all: &[&str]| all.iter().filter(|piece| !piece.trim().is_empty()).count();
+    let kept = alike(&gone, &come)
+        .into_iter()
+        .filter(|(at, _)| gone.get(*at).is_some_and(|piece| !piece.trim().is_empty()));
+    let kept = kept.count();
+    kept > 0 && kept.saturating_mul(2) >= words(&gone).min(words(&come))
+}
+
+/// Whether two documents share nothing of their making: no block of text of the one is a block
+/// of the other. Such are two versions the old editor stored, each read in by itself.
+fn unrelated(now: &Document, old: &Document) -> bool {
+    let blocks = ed_api::text_nodes(old);
+    !blocks.is_empty() && ed_api::text_nodes(now).iter().all(|block| old.node(*block).is_none())
+}
+
+/// A document read against one it shares no history with, by their words: blocks that read the
+/// same are the same; of the others, those that stand at like places are read word by word —
+/// what the earlier one had and this has not is put in again, struck through in red, and what
+/// this has and the earlier had not is laid over in green — and a block only one of them has
+/// is whole of one colour. The document shown, what is laid over it, and what is told.
+fn by_words(
+    registry: &Registry,
+    now: &Document,
+    old: &Document,
+) -> (Document, Vec<Marked>, Vec<(Args, Where)>) {
+    use ed_model::{NodeId, NodePos, TextProps};
+    let units = |text: &str| u64::try_from(text.encode_utf16().count()).unwrap_or(u64::MAX);
+    let word = |text: &str| AttrValue::Str(Arc::from(text));
+    let (here, there) = (ed_api::text_nodes(now), ed_api::text_nodes(old));
+    let read = |doc: &Document, blocks: &[NodeId]| -> Vec<String> {
+        blocks.iter().map(|block| doc.text(*block).unwrap_or_default()).collect()
+    };
+    let (new_words, old_words) = (read(now, &here), read(old, &there));
+    let mut tx =
+        ed_api::Tx::new(registry.schema(), &[], ActorId::new(BACK), now, 1, None, None).within(registry);
+    let (mut marked, mut records) = (Vec::new(), Vec::new());
+    let mut lay = |tx: &ed_api::Tx<'_>, node: NodeId, from: u64, to: u64, what: &str, text: &str| {
+        let ends =
+            tx.doc().anchor_at(node, from, Side::Before).zip(tx.doc().anchor_at(node, to, Side::After));
+        let Some((from, to)) = ends.filter(|_| to > from) else { return };
+        let gone = what == "deleted";
+        let color = Color(if gone { DELETED } else { INSERTED });
+        marked.push(Marked { from, to, color, struck: gone, under: false });
+        records.push((Args::new().with("what", word(what)).with("text", word(text)), Where::Char(from)));
+    };
+    // The blocks both have, as they read; between two of them, the others pair place by place.
+    let mut same = alike(&old_words, &new_words);
+    same.push((old_words.len(), new_words.len()));
+    let (mut was, mut is) = (0_usize, 0_usize);
+    let mut last: Option<NodeId> = None;
+    for (to_was, to_is) in same {
+        let both = to_was.saturating_sub(was).min(to_is.saturating_sub(is));
+        for step in 0..to_was.saturating_sub(was).max(to_is.saturating_sub(is)) {
+            let (before, after) = (was.saturating_add(step), is.saturating_add(step));
+            let old_text = old_words.get(before).filter(|_| before < to_was);
+            let block = here.get(after).copied().filter(|_| after < to_is);
+            match (old_text, block) {
+                // A block of each at a like place that share words: read word by word, what the
+                // earlier one had before what this one has in its place.
+                (Some(old_text), Some(block)) if step < both && share(old_text, new_words.get(after)) => {
+                    let new_text = new_words.get(after).cloned().unwrap_or_default();
+                    let (gone, come) = (pieces(old_text), pieces(&new_text));
+                    let kept = alike(&gone, &come);
+                    let (mut g, mut c, mut at) = (0_usize, 0_usize, 0_u64);
+                    for (to_g, to_c) in kept.into_iter().chain([(gone.len(), come.len())]) {
+                        let out: String = gone.get(g..to_g).unwrap_or_default().concat();
+                        let put: String = come.get(c..to_c).unwrap_or_default().concat();
+                        if !out.is_empty() && tx.insert_text(block, at, &out, TextProps::Inherit).is_ok() {
+                            let end = at.saturating_add(units(&out));
+                            lay(&tx, block, at, end, "deleted", &out);
+                            at = end;
+                        }
+                        if !put.is_empty() {
+                            let end = at.saturating_add(units(&put));
+                            lay(&tx, block, at, end, "inserted", &put);
+                            at = end;
+                        }
+                        at = at.saturating_add(come.get(to_c).map_or(0, |piece| units(piece)));
+                        (g, c) = (to_g.saturating_add(1), to_c.saturating_add(1));
+                    }
+                    last = Some(block);
+                }
+                // Blocks that share no words, or a block only one document has: the earlier
+                // one's is put in again where it stood, struck through; this one's is written
+                // since, whole.
+                (old_text, block) => {
+                    let kind = there.get(before).and_then(|block| old.node(*block)).map(|node| node.kind());
+                    let pos = last.map_or_else(|| NodePos::FirstIn(now.root().id()), NodePos::After);
+                    let made = old_text
+                        .zip(kind)
+                        .and_then(|(text, kind)| Some((text, tx.insert_node(kind, pos).ok()?)));
+                    if let Some((text, new)) =
+                        made.filter(|(text, new)| tx.insert_text(*new, 0, text, TextProps::Inherit).is_ok())
+                    {
+                        lay(&tx, new, 0, units(text), "deleted", text);
+                        last = Some(new);
+                    }
+                    if let Some(block) = block {
+                        let text = new_words.get(after).cloned().unwrap_or_default();
+                        lay(&tx, block, 0, units(&text), "inserted", &text);
+                        last = Some(block);
+                    }
+                }
+            }
+        }
+        // The block both have, as it reads: nothing to tell of it.
+        if let Some(block) = here.get(to_is) {
+            last = Some(*block);
+        }
+        (was, is) = (to_was.saturating_add(1), to_is.saturating_add(1));
+    }
+    (tx.doc().clone(), marked, records)
+}
+
 /// The actor that puts back what was taken out, in a document shown against an earlier version:
 /// nobody's, and nothing it does is kept.
 const BACK: u64 = 3;
@@ -471,6 +658,15 @@ impl Session {
         let registry = Arc::new(Registry::build(plugins).map_err(|error| format!("{error:?}"))?);
         let now = Document::from_snapshot(snapshot).map_err(|error| format!("{error:?}"))?;
         let old = Document::from_snapshot(old).map_err(|error| format!("{error:?}"))?;
+        // Two documents that share no history — versions the old editor stored, each read in by
+        // itself — are read against each other by their words.
+        if unrelated(&now, &old) {
+            let (shown, marked, records) = by_words(&registry, &now, &old);
+            let mut session = Self::of(&registry, may, 7, 1, 0, shown);
+            session.view.set_marked(COMPARED, marked);
+            session.against = records;
+            return Ok(session);
+        }
         let mut differs = differences(&now, &old, false);
         let (shown, back) = put_back(&registry, &now, &old, &differs.gone);
         for (record, from, to) in back {

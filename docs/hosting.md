@@ -51,7 +51,9 @@ fonts (the server's `PUT … {"import": …}` reads in its own fonts directory t
 The versions the old editor stored of a contract are documents of their own to it — each a
 whole JSON — and come over as such: move each under a name of its own (`deal-41-v3`), to be
 opened and read; the document people write in from then on is the last, and its history here
-starts when it is moved. What the old cover's fields were is had with `ed_clm_import::cover_fields`.
+starts when it is moved. Two of them are still read against each other — `mount(host, { snapshot:
+newer, against: older })` — by their words: documents that share no history are compared block
+by block and word by word, what went struck through and what came in green. What the old cover's fields were is had with `ed_clm_import::cover_fields`.
 
 The server keeps a document in memory while someone is in its room or the application asks about
 it; a room nobody is in is closed within two minutes and opened again from what is stored when

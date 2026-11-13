@@ -3321,3 +3321,75 @@ fn a_reviewer_s_changes_to_fields_lines_and_items_are_answered_and_taken_back() 
     answer(&mut kept, &cutting, false);
     assert_eq!(texts(&kept)[2..], ["First item of two"]);
 }
+
+/// Two documents that share no history — two versions the old editor stored, each read in by
+/// itself — are read against each other by their words.
+#[test]
+fn two_documents_that_share_no_history_are_read_against_each_other_by_their_words() {
+    // Each is written by itself, and the block they were both opened with is taken out: no block
+    // of the one is a block of the other.
+    let written = |actor: u64, lines: &[&str]| {
+        let mut session = open(actor);
+        let first = ask_all(&session, paragraph::BLOCKS, &[]).unwrap()[0].clone();
+        let id = first.iter().find(|(name, _)| name == "id").unwrap().1.clone();
+        let mut request = Request::default();
+        for line in lines {
+            request = request.run(paragraph::ADD_BLOCK, &[("text", Arg::Str(line))]);
+        }
+        request = request.run(paragraph::REMOVE_BLOCK, &[("ref", Arg::Str(&id))]);
+        assert!(send(&mut session, request).results.iter().all(Result::is_ok));
+        assert_eq!(texts(&session), lines);
+        session.snapshot()
+    };
+    let then = written(7, &["The fee is ten days", "Second stays", "Gone later", "Last stays"]);
+    let now = written(
+        9,
+        &["The fee is five working days", "Second stays", "A new block", "Last stays", "Added at the end"],
+    );
+    let mut against = Session::open_against(&plugins(), Arc::new(AllowAll), &now, &then).unwrap();
+    assert!(against.add_font("crimson", false, false, font("CrimsonText-Regular.ttf")));
+    against.fall_back_to("crimson");
+    send(&mut against, Request::default().layout(4));
+    // What the earlier one had stands before what this one has in its place; a block with other
+    // words altogether is two blocks, the earlier one's first.
+    assert_eq!(
+        texts(&against),
+        [
+            "The fee is tenfive working days",
+            "Second stays",
+            "Gone later",
+            "A new block",
+            "Last stays",
+            "Added at the end"
+        ]
+    );
+    let told = told(&against.differences()).unwrap();
+    let said: Vec<(String, String)> = told
+        .iter()
+        .map(|record| {
+            let of = |key: &str| {
+                record.iter().find(|(name, _)| name == key).map(|(_, value)| value.clone()).unwrap()
+            };
+            (of("what"), of("text"))
+        })
+        .collect();
+    let pair = |what: &str, text: &str| (what.to_owned(), text.to_owned());
+    assert_eq!(
+        said,
+        [
+            pair("deleted", "ten"),
+            pair("inserted", "five"),
+            pair("inserted", "working "),
+            pair("deleted", "Gone later"),
+            pair("inserted", "A new block"),
+            pair("inserted", "Added at the end"),
+        ]
+    );
+    // What went is struck through in red, and what came is laid over in green.
+    let (behind, front) = marks(&against);
+    assert_eq!(front.iter().filter(|(color, _)| color.0 == 0xE031_31FF).count(), 2, "{front:?}");
+    assert!(behind.iter().filter(|(color, _)| color.0 == 0x2F9E_4455).count() >= 3, "{behind:?}");
+    // The same document against itself, read in twice, differs in nothing.
+    let same = Session::open_against(&plugins(), Arc::new(AllowAll), &now, &now).unwrap();
+    assert_eq!(self::told(&same.differences()).unwrap().len(), 0);
+}

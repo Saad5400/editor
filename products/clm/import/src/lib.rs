@@ -2095,6 +2095,19 @@ pub fn registry() -> Option<Registry> {
     Registry::build(&plugins()).ok()
 }
 
+/// Where the ids of what a document is made of start: at a place of its own for each old
+/// document, by what it says — so that two documents read in by themselves, as two versions the
+/// old editor stored are, share no id and are never taken for one document's two states. The
+/// same old document read twice is made of the same ids.
+fn first_counter(json: &str) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in json.bytes() {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+    }
+    // Forty bits of it, with room after each place for a document's own ids.
+    (hash >> 24).saturating_mul(128).saturating_add(2)
+}
+
 /// Make a document of this editor from the JSON of a document of the old one.
 pub fn import(json: &str) -> Result<(Document, Report), ImportError> {
     import_in(json, None)
@@ -2117,7 +2130,7 @@ pub fn import_in(
     let mut writer = Writer {
         doc,
         actor,
-        counter: 2,
+        counter: first_counter(json),
         report: Report::default(),
         fields: BTreeSet::new(),
         clauses: BTreeSet::new(),

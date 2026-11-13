@@ -167,7 +167,7 @@ Nothing in CLM itself uses this editor yet (`integrations/clm/README.md`). Every
 | Collaborative and plain undo | `met differently` | Undo by id per user (`Session`); typed letters are one step | A depth of 100 and the 500 ms window: not determined |
 | Persist JSON and binary per save; autosave, beacon, status machine, offline read-only | `replaced by design` | Every commit is stored before it is answered; `link.onState`; the application is told of changes (ADR 0033) | CLM holds no copy of the content. A cut-off page keeps writing and sends later, it does not go read-only |
 | Conflict protocol; permission loss | `replaced by design` | The sequencer; `POST …/seats`, `onSeat` (ADR 0045) | — |
-| Version list, compare, restore | `partly` | `link.versions/saveVersion/version`, `view.compare`, `view.differences` (what was written says whose writing it is and what was taken out who took it out: `actor`, read against `writers` of `GET /v1/docs/<doc>`), `view.restoreTo`, `POST …/restore` | The words of a removed table row or column are told with who removed it and shown struck under their table, a block a cell — not as a row drawn in it. The old stored versions are not part of the moved document's history: each is moved as a document of its own to read (`docs/hosting.md`); two of them are not compared here. **A third audit:** a version moved as a document of its own shares no history with the others, so two old versions cannot be compared here; the old editor compared them by their words |
+| Version list, compare, restore | `met differently` | `link.versions/saveVersion/version`, `view.compare`, `view.differences` (what was written says whose writing it is and what was taken out who took it out: `actor`, read against `writers` of `GET /v1/docs/<doc>`), `view.restoreTo`, `POST …/restore` | The words of a removed table row or column are told with who removed it and shown struck under their table, a block a cell — not as a row drawn in it. The old stored versions are not part of the moved document's history: each is moved as a document of its own to read (`docs/hosting.md`); two of them are not compared here. Versions the old editor stored come over as documents of their own; two documents that share no history are read against each other by their words (`two_documents_that_share_no_history_are_read_against_each_other_by_their_words`), as the old editor compared its versions. A removed table row is shown under its table, not as a row in it |
 | Non-collaborative embeds with JSON-only state | `met differently` | `mount` without `server`, starting from `snapshot`; `view.snapshot()` takes the document out as bytes | Bytes of this editor, not JSON |
 
 ## Import, export, signing
@@ -226,8 +226,7 @@ Visible to a user, or blocking the move of CLM, most important first:
    old page used; the application must give those fonts at the weights it showed them in.
 10. **A PDF contract whose pages are not all one size** has them fitted to one sheet, in the file
     that is signed too.
-11. Smaller things a user would meet: two old versions of a contract are not compared; lost
-    `anchorId` and link `title`.
+11. Smaller things a user would meet: lost `anchorId` and link `title`.
 
 Not visible to a user and not blocking:
 
@@ -242,5 +241,5 @@ run or a longer read of `shell/editor.js` than this pass gave it. Figures quoted
 
 ## Tally
 
-103 items: `met` 33, `met differently` 40, `replaced by design` 22, `partly` 4, `not met` 0,
+103 items: `met` 33, `met differently` 41, `replaced by design` 22, `partly` 3, `not met` 0,
 `application side` 4.
