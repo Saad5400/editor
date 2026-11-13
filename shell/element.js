@@ -16,7 +16,8 @@
 // Properties, set before the element is put on the page or at any time before `ready`: `upload`
 // (a function that keeps a picture's file and resolves with its address), `resolve` (a function
 // from the address a document names a picture by to the one it is fetched from: a signature the
-// application keeps, a picture behind a pass), `names` (a function
+// application keeps, a picture behind a pass), `keeps` (a function that says of a picture's
+// address whether it is one the application keeps already, so that it is not uploaded again), `names` (a function
 // from who someone is to the name shown over their caret), `words` (the words on a finger's menu:
 // `{ copy, cut, paste, all }`), `snapshot` (for a document of the page alone: a saved version to
 // show, in the seat the attribute `seat` names), `against` (with `snapshot`: an earlier version to show
@@ -62,6 +63,7 @@ class EdEditor extends HTMLElement {
         this.seat = null;
         this.upload = null;
         this.resolve = null;
+        this.keeps = null;
         this.names = null;
         this.words = null;
         this.askLink = null;
@@ -136,6 +138,7 @@ class EdEditor extends HTMLElement {
                 fonts: JSON.parse(said('fonts') ?? '[]'),
                 upload: this.upload ?? undefined,
                 resolve: this.resolve ?? undefined,
+                keeps: this.keeps ?? undefined,
                 names: this.names ?? undefined,
                 words: this.words ?? undefined,
                 lang: said('lang') ?? undefined,

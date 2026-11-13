@@ -550,6 +550,7 @@ never mind; a promise is fine). A click with the command key follows a link thro
 A picture's file that the user pastes or drops on a page is put in where the caret is; for a button,
 call `view.insertPicture(file)` with the `File` of a file input. Give `mount` an `upload(file)` that
 keeps the file and resolves with its address, and the document names the picture by that address;
+an `upload` that could not keep the file resolves with nothing, or fails — no picture is put in, and saying so to the user is yours;
 without one, a picture under about 3 MB is kept inside the document. A click on a picture picks it;
 its lower corner makes it larger or smaller.
 

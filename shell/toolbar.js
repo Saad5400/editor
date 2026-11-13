@@ -727,7 +727,9 @@ export function toolbar(view, host, options = {}) {
                 input.type = 'file';
                 input.accept = item.file;
                 input.hidden = true;
-                input.addEventListener('change', () => {
+                input.addEventListener('change', (event) => {
+                    // The box's own event is no news of the document: it goes no further.
+                    event.stopPropagation();
                     const [file] = input.files;
                     input.value = '';
                     if (file) {

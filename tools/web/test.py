@@ -1866,6 +1866,19 @@ def app_checks(browser, url):
     check('a picture pasted with text from somewhere else is kept by the application, one of its own is left, and one step takes the paste back',
           pasted['put'] is True and pasted['first'] == ['data:image/png;base64,', '/fixtures/images/red.p'] and pasted['then'] == [['/fixtures/images/red.png?as=pasted.png', 15 * 64], ['/fixtures/images/red.png', 15 * 64]]
           and len(pasted['sent']) == 1 and pasted['sent'][0][:2] == ['pasted.png', 'image/png'] and pasted['undone'] == 0, pasted)
+    # An application that could not keep a picture's file — it fails, or answers nothing — gets no picture put in.
+    unkept = page.evaluate(f"""async (base64) => {{
+        const view = {view};
+        const file = new File([Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))], 'x.png', {{ type: 'image/png' }});
+        const before = view.ask('images').length;
+        view.upload = async () => {{ throw new Error('no room'); }};
+        const failed = await view.insertPicture(file);
+        view.upload = async () => '';
+        const nothing = await view.insertPicture(file);
+        view.upload = null;
+        return [failed, nothing, view.ask('images').length - before];
+    }}""", base64.b64encode(open(os.path.join(ROOT, 'fixtures/images/red.png'), 'rb').read()).decode())
+    check('a picture the application could not keep is not put in', unkept == [False, False, 0], unkept)
     check('nothing went wrong in the page while the application worked on it', not faults, faults)
     page.close()
 

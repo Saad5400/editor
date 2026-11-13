@@ -2955,7 +2955,13 @@ export class EditorView {
     /** The address a picture's file is kept at: the application's, or the file itself where it is small. */
     async keep(file) {
         if (this.upload) {
-            return this.upload(file);
+            // An application that could not keep the file says so by answering nothing, or by
+            // failing: either way no picture is put in, and the failure is the application's to show.
+            try {
+                return (await this.upload(file)) || null;
+            } catch {
+                return null;
+            }
         }
         if (file.size > KEPT_INSIDE) {
             return null;
