@@ -3077,6 +3077,8 @@ fn the_old_editor_s_review_cases_hold_for_suggestions_and_comments() {
         .map(|record| (said(record, "what"), said(record, "text"), said(record, "actor")))
         .collect();
     assert_eq!(row, [("deleted".to_owned(), "second row".to_owned(), "21".to_owned())]);
+    // And they are shown: under the table they were taken out of, where a reader looks for them.
+    assert_eq!(texts(&against), ["Before", "first row", "second row", ""]);
 
     // Notes kept elsewhere by their words are found again in the block they were about: by the
     // words around them, or by where they stood, where the words stand there more than once.
@@ -3202,6 +3204,50 @@ fn a_reviewer_s_changes_to_fields_lines_and_items_are_answered_and_taken_back() 
     assert_eq!((open(&taken).len(), field_says(&taken, "name")), (1, "Buyer".to_owned()));
     answer(&mut taken, &id, false);
     assert_eq!(field_says(&taken, "name"), "Party");
+
+    // Its kind and whose it is to fill, suggested in one change: left, both are as they were;
+    // taken, both are as the reviewer said.
+    let mut dana = open_as("suggester", 18, &owner.snapshot());
+    send(&mut dana, suggesting(true, "Dana"));
+    let turned = [("id", Arg::Str("v-1")), ("type", Arg::Str("date")), ("party", Arg::Str("2"))];
+    assert_eq!(send(&mut dana, Request::default().run(field::SET_FIELD, &turned)).results, [Ok(2)]);
+    let both = |session: &Session| (field_says(session, "type"), field_says(session, "party"));
+    assert_eq!((open(&dana).len(), both(&dana)), (1, ("date".to_owned(), "2".to_owned())));
+    let id = said(&open(&dana)[0], "id");
+    let mut left = open_as("owner", 19, &dana.snapshot());
+    answer(&mut left, &id, false);
+    assert_eq!(both(&left), ("text".to_owned(), String::new()));
+    let mut taken = open_as("owner", 20, &dana.snapshot());
+    answer(&mut taken, &id, true);
+    assert_eq!(both(&taken), ("date".to_owned(), "2".to_owned()));
+
+    // Changes in two cells of a table's row are two suggestions, each answered by itself.
+    let mut maker = open_as("owner", 21, &blank().unwrap().snapshot());
+    let grid = [("rows", Arg::Int(1)), ("cols", Arg::Int(2))];
+    send(&mut maker, Request::default().run(table::INSERT_TABLE, &grid));
+    let cells = ask_all(&maker, paragraph::BLOCKS, &[]).unwrap();
+    let (one, two) = (said(&cells[0], "id"), said(&cells[1], "id"));
+    let into = |id: &str| Request::default().run(paragraph::PICK_BLOCK, &[("ref", Arg::Str(id))]);
+    send(&mut maker, into(&one).typed("Term"));
+    send(&mut maker, into(&two).typed("Meaning"));
+    let mut eve = open_as("suggester", 22, &maker.snapshot());
+    send(&mut eve, suggesting(true, "Eve"));
+    let end = |id: &str, at: i64| {
+        Request::default().run(
+            paragraph::PICK_BLOCK,
+            &[("ref", Arg::Str(id)), ("from", Arg::Int(at)), ("to", Arg::Int(at))],
+        )
+    };
+    send(&mut eve, end(&one, 4).typed("s"));
+    send(&mut eve, end(&two, 7).typed(" here"));
+    let told = open(&eve);
+    assert_eq!(told.len(), 2, "{told:#?}");
+    let of = |words: &str| said(told.iter().find(|record| said(record, "inserted") == words).unwrap(), "id");
+    let mut judge = open_as("owner", 23, &eve.snapshot());
+    answer(&mut judge, &of("s"), false);
+    answer(&mut judge, &of(" here"), true);
+    assert_eq!(texts(&judge)[..2], ["Term", "Meaning here"]);
+    assert_eq!(open(&judge).len(), 0);
 
     // A new line inside a paragraph, and a paragraph cut in two: taken, they stay; left, the
     // words are one line of one paragraph again.

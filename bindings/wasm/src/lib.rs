@@ -356,6 +356,9 @@ fn put_back(
     }
     // Blocks that went whole, in the order they stood in: each under the block before it then.
     let mut made: BTreeMap<NodeId, NodeId> = BTreeMap::new();
+    let mut under: BTreeMap<NodeId, NodeId> = BTreeMap::new();
+    // What holds a block that is shown now: a cell of a row that was taken out holds none.
+    let holders: BTreeSet<NodeId> = live.iter().filter_map(|block| now.parent_of(*block)).collect();
     for (at, block) in then.iter().enumerate() {
         let mut parts: Vec<&Gone> = gone.iter().filter(|gone| gone.block == *block).collect();
         let (Some(was), true) = (old.node(*block), whole(*block) && !parts.is_empty()) else {
@@ -366,11 +369,20 @@ fn put_back(
         let before = then.iter().take(at).rev().find(|other| {
             old.parent_of(**other) == parent && (live.contains(*other) || made.contains_key(*other))
         });
-        let pos = match (before, parent) {
-            (Some(before), _) => NodePos::After(made.get(before).copied().unwrap_or(*before)),
-            (None, Some(parent)) if now.node(parent).is_some_and(|parent| parent.is_live()) => {
+        // What a table's row or column held that was taken out stands under the table, a block a
+        // cell, in the order the cells were read: its cell is gone, and the table is there.
+        let table = parent
+            .filter(|cell| !holders.contains(cell))
+            .and_then(|cell| old.parent_of(cell))
+            .filter(|table| now.node(*table).is_some_and(|table| table.is_live()));
+        let pos = match (before, parent, table) {
+            (Some(before), ..) => NodePos::After(made.get(before).copied().unwrap_or(*before)),
+            (None, Some(parent), _)
+                if holders.contains(&parent) && now.node(parent).is_some_and(|parent| parent.is_live()) =>
+            {
                 NodePos::FirstIn(parent)
             }
+            (None, _, Some(table)) => NodePos::After(under.get(&table).copied().unwrap_or(table)),
             _ => continue,
         };
         let Ok(new) = tx.insert_node(was.kind(), pos) else { continue };
@@ -380,6 +392,9 @@ fn put_back(
             }
         }
         made.insert(*block, new);
+        if let Some(table) = table {
+            under.insert(table, new);
+        }
         for gone in parts {
             let end = tx.doc().text_len(new).unwrap_or(0);
             write(&mut tx, new, end, gone);
