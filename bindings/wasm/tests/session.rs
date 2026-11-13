@@ -3458,7 +3458,8 @@ fn two_documents_that_share_no_history_are_read_against_each_other_by_their_word
         // What a block is called, and the room it keeps from the one before it, are of where it
         // stands: no change to the block.
         pick(session, &ids[2], 0, 0);
-        let called = send(session, Request::default().run(paragraph::SET_REF, &[("value", Arg::Str("named"))]));
+        let called =
+            send(session, Request::default().run(paragraph::SET_REF, &[("value", Arg::Str("named"))]));
         let spaced =
             send(session, Request::default().run(paragraph::SET_SPACING, &[("space-before", Arg::Int(640))]));
         assert!(called.results[0].is_ok() && spaced.results[0].is_ok());

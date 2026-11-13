@@ -652,10 +652,14 @@ mod tests {
             items.extend(more);
             List { items, texts: Vec::new() }
         };
-        let mut lists =
-            vec![page(1, whole, Vec::new()), page(2, fitted, vec![image("/paper.png", rect(100, 250, 50, 20))])];
-        let wanted =
-            ed_bind_server::Wanted { backdrop: Some("/paper.png".to_owned()), ..ed_bind_server::Wanted::default() };
+        let mut lists = vec![
+            page(1, whole, Vec::new()),
+            page(2, fitted, vec![image("/paper.png", rect(100, 250, 50, 20))]),
+        ];
+        let wanted = ed_bind_server::Wanted {
+            backdrop: Some("/paper.png".to_owned()),
+            ..ed_bind_server::Wanted::default()
+        };
         let found = ed_api::Landmarks {
             links: vec![(1, rect(100, 250, 50, 20), Arc::from("https://example.com"))],
             titles: vec![(1, "A title".to_owned(), 1, points(300))],
@@ -674,7 +678,10 @@ mod tests {
                 && close(one.width, other.width)
                 && close(one.height, other.height)
         };
-        assert!(near(rects[0], rect(0, 0, 842, 595)), "the picture behind is as large as the page: {rects:?}");
+        assert!(
+            near(rects[0], rect(0, 0, 842, 595)),
+            "the picture behind is as large as the page: {rects:?}"
+        );
         assert!(near(rects[1], rect(0, 0, 842, 596)), "the page's picture fills it: {rects:?}");
         assert!(near(rects[2], rect(200, 100, 100, 40)), "the same picture among the words: {rects:?}");
         assert!(near(marks.links[0].rect, rect(200, 100, 100, 40)), "{:?}", marks.links[0].rect);

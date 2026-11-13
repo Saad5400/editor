@@ -311,7 +311,8 @@ fn toggle(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let leads = before(tx.doc(), first.id())
         .filter(|left| kind(left) == Some(asked))
         .or_else(|| blocks.iter().find(|node| kind(node).is_some()).cloned());
-    let bracket = numbered && leads.is_some_and(|left| left.attr(key(BRACKET)) == Some(&AttrValue::Bool(true)));
+    let bracket =
+        numbered && leads.is_some_and(|left| left.attr(key(BRACKET)) == Some(&AttrValue::Bool(true)));
     for node in &blocks {
         tx.set_attr(node.id(), key(LIST), Some(AttrValue::Str(Arc::from(asked))))?;
         let has = node.attr(key(BRACKET)) == Some(&AttrValue::Bool(true));

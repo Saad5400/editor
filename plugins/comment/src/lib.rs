@@ -289,6 +289,7 @@ fn stand(text: &str, quote: &str, args: &Args) -> Result<Option<(u64, u64)>, Com
 
 /// The words a command says a comment is about by a block's name: the block and the place the
 /// words start at, and the block and the place they end at. `None` where they are not found.
+#[allow(clippy::too_many_lines, reason = "one way to a quote's place, told in order")]
 fn quoted(tx: &Tx<'_>, args: &Args, name: &str) -> Result<Option<(NodeId, u64, NodeId, u64)>, CommandError> {
     let bad = |key: &str| CommandError::BadArg(Arc::from(key));
     let doc = tx.doc();
