@@ -105,6 +105,21 @@ fn a4() -> Geometry {
     }
 }
 
+/// The file of a fonts directory that says which family stands in for which.
+pub const STAND_INS: &str = "stand-ins.txt";
+
+/// Whether a font file holds many weights in one (a table named `fvar` among its tables).
+pub fn of_many_weights(file: &[u8]) -> bool {
+    let count = match file.get(4..6) {
+        Some(&[high, low]) => usize::from(u16::from_be_bytes([high, low])),
+        _ => 0,
+    };
+    (0..count).any(|table| {
+        let at = 12usize.saturating_add(table.saturating_mul(16));
+        file.get(at..at.saturating_add(4)) == Some(b"fvar".as_slice())
+    })
+}
+
 /// What a font file's name says: its family, and whether it is the bold and the italic of it.
 /// `amiri.ttf` is the family `amiri`; `amiri-bold.ttf`, `amiri-italic.ttf` and `amiri-bold-italic.ttf`
 /// are its other three. `None` for a file that is no font's by its name.
@@ -136,13 +151,11 @@ pub fn reader() -> Arc<ed_bind_server::Reader> {
     })
 }
 
-/// What makes a contract into a file. A Word file is the contract's text and tables as Word reads
-/// them. A PDF file is its pages, set in the fonts of a directory: each file a font, named as
-/// [`named`] reads names. Text in a family the directory has not is set in the first family, by name,
-/// that has its letters. Pictures written into the document itself are drawn, and those the application
-/// sends along with its request; any other picture the document only names the address of is left
-/// out, for the server fetches nothing.
-pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
+/// The fonts of a directory, their files' bytes by each font's digest, and its families in the
+/// order of their files' names.
+type Gathered = (Fonts, Vec<(u128, Vec<u8>)>, Vec<String>);
+
+fn gathered(dir: &Path) -> Result<Gathered, String> {
     let listed = std::fs::read_dir(dir)
         .map_err(|error| format!("cannot read the fonts in {}: {error}", dir.display()))?;
     let mut files: Vec<_> = listed.filter_map(Result::ok).map(|entry| entry.path()).collect();
@@ -167,9 +180,46 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
     if families.is_empty() {
         return Err(format!("no fonts in {}", dir.display()));
     }
+    // Families that stand in for others, a line each in `stand-ins.txt`: `Arial = liberationsans`.
+    if let Ok(lines) = std::fs::read_to_string(dir.join(STAND_INS)) {
+        for line in lines.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')) {
+            let stands = line.split_once('=').is_some_and(|(name, family)| fonts.stand_in(name, family));
+            if !stands {
+                return Err(format!("{STAND_INS}: `{line}` names no family of this directory to stand in"));
+            }
+        }
+    }
     for family in &families {
         fonts.fall_back_to(family);
     }
+    Ok((fonts, by_digest, families))
+}
+
+/// The font files of a directory that hold many weights in one: each is read at the weight the
+/// file starts from, so whoever keeps the fonts is told to give a file for each weight the
+/// documents are set in.
+pub fn of_many_weights_in(dir: &Path) -> Vec<String> {
+    let Ok(listed) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<String> = listed
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_str().and_then(named).is_some())
+        .filter(|entry| std::fs::read(entry.path()).is_ok_and(|bytes| of_many_weights(&bytes)))
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect();
+    found.sort();
+    found
+}
+
+/// What makes a contract into a file. A Word file is the contract's text and tables as Word reads
+/// them. A PDF file is its pages, set in the fonts of a directory: each file a font, named as
+/// [`named`] reads names. Text in a family the directory has not is set in the first family, by name,
+/// that has its letters. Pictures written into the document itself are drawn, and those the application
+/// sends along with its request; any other picture the document only names the address of is left
+/// out, for the server fetches nothing.
+pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
+    let (fonts, by_digest, families) = gathered(dir)?;
     let fonts = Arc::new(fonts);
     // Text that names no family is set in the first one here; a Word file names it for such text.
     let family = families.first().cloned();

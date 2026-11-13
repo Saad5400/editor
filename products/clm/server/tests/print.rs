@@ -568,3 +568,52 @@ fn a_file_is_made_with_fields_filled_for_it_alone_and_pages_after_its_last() {
     let missing = print(&doc, &registry, &asked(FileKind::Pdf, &[], &["/proof/2.png"]));
     assert_eq!(missing, Err("the picture /proof/2.png was not sent along".to_owned()));
 }
+
+#[test]
+fn a_family_stands_in_for_another_and_names_are_one_whatever_their_spaces() {
+    let dir = fresh("stand-ins");
+    std::fs::create_dir_all(&dir).unwrap();
+    for file in ["Amiri-Regular.ttf", "CrimsonText-Regular.ttf"] {
+        std::fs::copy(fonts().join(file), dir.join(file)).unwrap();
+    }
+    let registry = Registry::build(&plugins()).unwrap();
+    let json = |family: &str| {
+        format!(
+            r#"{{"type":"doc","content":[{{"type":"paragraph","content":[{{"type":"text","text":"Sold to the buyer named here","marks":[{{"type":"textStyle","attrs":{{"fontFamily":"{family}"}}}}]}}]}}]}}"#
+        )
+    };
+    let made = |family: &str| {
+        let (doc, _) = ed_clm_import::import(&json(family)).unwrap();
+        printer(&dir).unwrap()(&doc, &registry, &ed_bind_server::Wanted::default()).unwrap()
+    };
+    // The first family of the directory sets text that names none it has; one named in other
+    // letters, with a space or without, is the same family.
+    let (first, crimson) = (made("Nobody's"), made("crimsontext"));
+    assert_ne!(first, crimson, "two families set the same words differently");
+    assert_eq!(made("Crimson Text"), crimson);
+    assert_eq!(made("CRIMSON-TEXT"), crimson);
+    // A family that stands in: text that asks for Arial is set in it.
+    assert_eq!(made("Arial"), first);
+    std::fs::write(dir.join(ed_clm_server::STAND_INS), "# what stands in\nArial = Crimson Text\n\n").unwrap();
+    assert_eq!(made("Arial"), crimson);
+    assert_eq!(made("arial"), crimson);
+    // What names no family of the directory, or a family that has fonts of its own, is said.
+    for bad in ["Arial = Nobody", "Arial", "Amiri = crimsontext"] {
+        std::fs::write(dir.join(ed_clm_server::STAND_INS), bad).unwrap();
+        assert!(printer(&dir).err().is_some_and(|why| why.contains("stand-ins.txt")), "{bad}");
+    }
+    // One file for many weights is known by the table that says so.
+    let mut many = vec![0, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0];
+    many.extend(b"cmap");
+    many.extend([0; 12]);
+    many.extend(b"fvar");
+    many.extend([0; 12]);
+    assert!(ed_clm_server::of_many_weights(&many));
+    let one = std::fs::read(fonts().join("Amiri-Regular.ttf")).unwrap();
+    assert!(!ed_clm_server::of_many_weights(&one) && !ed_clm_server::of_many_weights(b"short"));
+    std::fs::remove_file(dir.join(ed_clm_server::STAND_INS)).unwrap();
+    std::fs::write(dir.join("wide.ttf"), &many).unwrap();
+    std::fs::write(dir.join("notes.txt"), &many).unwrap();
+    assert_eq!(ed_clm_server::of_many_weights_in(&dir), ["wide.ttf"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

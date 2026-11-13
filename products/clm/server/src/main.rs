@@ -80,6 +80,11 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    for file in fonts.iter().flat_map(|fonts| ed_clm_server::of_many_weights_in(&PathBuf::from(fonts))) {
+        eprintln!(
+            "{file}: one file for many weights; it is read at the weight it starts from. Give a file for each weight."
+        );
+    }
     let printer = match fonts.map(|fonts| ed_clm_server::printer(&PathBuf::from(fonts))).transpose() {
         Ok(printer) => printer,
         Err(reason) => {

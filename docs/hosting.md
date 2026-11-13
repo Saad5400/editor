@@ -19,7 +19,18 @@ ed-clm-server <address> <documents> <secret file> [application's address [fonts 
 - `[application's address]`: where the application's own side asks and writes over HTTP [0028].
   Only the application's machines should reach it.
 - `[fonts]`: a directory of font files (`amiri.ttf`, `amiri-bold.ttf`, …); with it the server makes
-  PDF files [0029].
+  PDF files [0029]. Three things decide whether the pages come out as the browser shows them:
+  - **The same files in both places.** Give the browser (`fonts` at mount) and this directory the
+    same font files. A family's name is compared without regard to case, spaces or hyphens:
+    `Readex Pro` in a document is the file `readexpro.ttf`.
+  - **A file for each weight.** A font that holds many weights in one file is read at the
+    weight the file starts from — the server says so when it starts. Where the old editor showed
+    such a family at another weight (CLM's Readex Pro: 300, and 700 for bold), give a file made
+    for that weight as the family's file and one as its `-bold`. Lines break by the widths of
+    letters: at the wrong weight a paragraph takes a line more, and pages end elsewhere.
+  - **Families that stand in.** A file `stand-ins.txt` in the directory says which family sets
+    text that asks for one you have no file of, a line each: `Arial = liberationsans`. In the
+    browser, name the family you want in `fonts`: `{ family: 'Arial', url: '/fonts/liberationsans.ttf' }`.
 
 - `[address to tell]`: `http://host:port/path` of the application's; the server POSTs there
   `{"documents": [{"doc": "…", "seq": 7}]}` when documents change, a second's changes in one

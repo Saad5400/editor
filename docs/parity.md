@@ -52,7 +52,7 @@ Nothing in CLM itself uses this editor yet (`integrations/clm/README.md`). Every
 | Per-block direction with detection, lock, defaults | `met differently` | `set-direction`; a block that says none goes by its letters (`latin_starts_at_the_left_edge_and_arabic_at_the_right`); sheet side from the page | The old defect is not reproduced; stored `dir` values that carry it come over as set |
 | Markdown-style input rules, on Enter too; stock paste rules | `partly` | ADR 0037; `a_marker_and_a_space_typed…`, `signs_typed_around_words_give_them_a_look`, `three_dashes…` | Rules do not fire on Enter. No `![]()` picture, no code fence. Pasted numbered lines do not become a list |
 | Trailing empty block; emptied block reset to default | `met differently` | `a_table_that_ends_the_document_has_a_paragraph_after_it_to_write_on_in`; `the_erase_key_makes_a_title_a_paragraph…` | — |
-| CSS rendering contract (App. B §5) | `partly` | ADR 0049, ADR 0051; `blocks_stand_and_are_set_as_the_old_style_sheet_had_them`; `import/examples/drift.rs`, run again on 2026-11-13 | Of 1,314 measured blocks, between 465 and 1,035 stand on their old page depending on the font that stands in for the contracts' own (990 with IBM Plex Sans Arabic). Left: the contracts' own fonts on the measuring machine, clause title kept with its body, list step, cell padding |
+| CSS rendering contract (App. B §5) | `partly` | ADR 0049, ADR 0051; `blocks_stand_and_are_set_as_the_old_style_sheet_had_them`; `import/examples/drift.rs`, run again on 2026-11-13 | Of 1,314 measured blocks 1,043 stand on their old page once the families the contracts name are set as the measuring browser set them (Readex Pro at weight 300 and 700; `docs/hosting.md` says what the application must give). Left: lines that break a word earlier or later than the browser's, a clause title kept with its body, list step, cell padding; a table Word fixed to the page stands in the text |
 
 ## Variables
 
@@ -217,8 +217,8 @@ Visible to a user, or blocking the move of CLM, most important first:
 8. Notes, AI findings and search rows are kept against a block's `id` (every block has one) or
    the name the application gave it; the rows CLM holds today name the old ids, which come over as
    `ref`.
-9. **Pages do not all stand where they stood**: by the project's own measure between 465 and 1,035
-   of 1,314 blocks, by the font that stands in for the contracts' own; it must be read again with those.
+9. **Pages do not all stand where they stood**: 1,043 of 1,314 measured blocks do, with the fonts the
+   old page used; the application must give those fonts at the weights it showed them in.
 10. **AI**: `add-block` makes a paragraph; a title or a list item takes a second command.
 11. Smaller things a user would meet: input rules not on Enter, version differences without
     authors, lost `anchorId` and link `title`, e-mail HTML without its styles.

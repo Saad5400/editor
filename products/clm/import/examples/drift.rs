@@ -10,7 +10,8 @@
 //! `pairs.txt` holds a line for each contract: the number of its line in the first file, and the
 //! file of what the old page said. The first font is what text is set in where it says no family;
 //! the others are looked in for letters it lacks. A number after the fonts shows that many blocks
-//! of each contract one by one.
+//! of each contract one by one. A font may be given as `Family=file`, so that text that names the
+//! family is set in it, and its bold face as `Family/bold=file`.
 
 #![allow(clippy::print_stdout, reason = "a tool run by hand")]
 
@@ -33,14 +34,26 @@ fn pixels(length: Au) -> f64 {
 /// The fonts named after the two files, in order; a number among them is no font's name.
 fn fonts(args: &[String]) -> ed_api::inline::Fonts {
     let mut fonts = ed_api::inline::Fonts::new();
-    for (at, path) in args.iter().skip(2).filter(|path| path.parse::<usize>().is_err()).enumerate() {
+    for (at, said) in args.iter().skip(2).filter(|path| path.parse::<usize>().is_err()).enumerate() {
+        // A font may be given with the family the documents know it by: `Tajawal=tajawal.ttf`.
+        let (name, path) = match said.split_once('=') {
+            Some((name, path)) => (Some(name), path),
+            None => (None, said.as_str()),
+        };
         let Some(font) = std::fs::read(path).ok().and_then(ed_text::Font::new) else {
             println!("{path} is no font");
             std::process::exit(2);
         };
-        let family = format!("font{at}");
-        fonts.add(&family, false, false, font);
-        fonts.fall_back_to(&family);
+        // And as the family's bold face: `Tajawal/bold=tajawal-bold.ttf`.
+        let (name, bold) = match name.and_then(|name| name.strip_suffix("/bold")) {
+            Some(family) => (Some(family), true),
+            None => (name, false),
+        };
+        let family = name.map_or_else(|| format!("font{at}"), str::to_owned);
+        fonts.add(&family, bold, false, font);
+        if !bold {
+            fonts.fall_back_to(&family);
+        }
     }
     fonts
 }

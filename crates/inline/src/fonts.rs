@@ -20,19 +20,41 @@ pub struct Fonts {
     fallback: Vec<String>,
 }
 
+/// A family's name as families are compared by: its letters and digits alone, in small letters.
+/// `Readex Pro`, `readexpro` and `readex-pro` are one family.
+fn key(family: &str) -> String {
+    family.chars().filter(|sign| sign.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
 impl Fonts {
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Add one font file to a family. Family names are compared without regard to case.
+    /// Add one font file to a family. Family names are compared without regard to case, to
+    /// spaces or to the signs between their words.
     pub fn add(&mut self, family: &str, bold: bool, italic: bool, font: Arc<Font>) {
-        self.families.entry(family.to_lowercase()).or_default().push(Face { bold, italic, font });
+        self.families.entry(key(family)).or_default().push(Face { bold, italic, font });
     }
 
     /// Try this family for every text, after the ones already named here.
     pub fn fall_back_to(&mut self, family: &str) {
-        self.fallback.push(family.to_lowercase());
+        self.fallback.push(key(family));
+    }
+
+    /// Text that asks for the family `name` is set in the fonts of `family`, where `name` has none
+    /// of its own: a document written with Arial, set in a family of the same widths. Says
+    /// whether there is such a family to stand in.
+    pub fn stand_in(&mut self, name: &str, family: &str) -> bool {
+        let (name, family) = (key(name), key(family));
+        if name.is_empty() || self.families.contains_key(&name) {
+            return false;
+        }
+        let Some(faces) = self.families.get(&family).cloned() else {
+            return false;
+        };
+        self.families.insert(name, faces);
+        true
     }
 
     /// The font of a family nearest to what is asked for: the weight matters more than the slant.
@@ -44,7 +66,7 @@ impl Fonts {
 
     /// The fonts to try for a text, in order: the families it names, then the fallbacks.
     pub fn chain(&self, families: &[Arc<str>], bold: bool, italic: bool) -> Vec<Arc<Font>> {
-        let named = families.iter().map(|family| family.to_lowercase());
+        let named = families.iter().map(|family| key(family));
         let mut chain: Vec<Arc<Font>> = Vec::new();
         for family in named.chain(self.fallback.iter().cloned()) {
             if let Some(font) = self.face(&family, bold, italic)
