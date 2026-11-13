@@ -76,6 +76,39 @@ fn pdf_sheet(old: &Value) -> (Au, Au) {
     side("width").zip(side("height")).unwrap_or(PDF_SHEET)
 }
 
+/// The sizes of a PDF contract's pages where they are not all one — `pdfSheets: [{ width,
+/// height, rotation }, …]` among the document's attributes, a page each in their order, in points,
+/// as the application keeps them about the file. A page turned a quarter is as wide as it was
+/// tall. A page that says nothing, or what is no size, is as large as the sheet.
+fn pdf_sheets(old: &Value) -> Vec<Option<(f64, f64)>> {
+    let said = old.get("attrs").and_then(|attrs| attrs.get("pdfSheets")).and_then(Value::as_array);
+    let size = |page: &Value| {
+        let side = |name: &str| page.get(name)?.as_f64().filter(|points| (72.0..=4000.0).contains(points));
+        let (wide, tall) = side("width").zip(side("height"))?;
+        let turned = page.get("rotation").and_then(Value::as_f64).unwrap_or(0.0).rem_euclid(180.0);
+        Some(if (turned - 90.0).abs() < 1.0 { (tall, wide) } else { (wide, tall) })
+    };
+    said.map_or_else(Vec::new, |pages| pages.iter().take(5000).map(size).collect())
+}
+
+/// Where something lies on the sheet: its corner, across and down, and its sides, in the
+/// document's units.
+type Lies = (i64, i64, i64, i64);
+
+/// Where a page's picture lies on the sheet: as large as fits the sheet whole, in its own shape,
+/// in the middle.
+fn fitted(sheet: (Au, Au), page: Option<(f64, f64)>) -> Lies {
+    let (wide, tall) = (f64::from(sheet.0.0), f64::from(sheet.1.0));
+    let Some((across, down)) = page else {
+        return (0, 0, i64::from(sheet.0.0), i64::from(sheet.1.0));
+    };
+    let by = (wide / across).min(tall / down);
+    #[allow(clippy::cast_possible_truncation, reason = "lengths no larger than the sheet's sides")]
+    let units = |length: f64| length.round() as i64;
+    let (across, down) = (across * by, down * by);
+    (units((wide - across) / 2.0), units((tall - down) / 2.0), units(across), units(down))
+}
+
 /// One step of an indent in the old editor: two rem, at sixteen pixels a rem.
 const INDENT: Au = Au::points(24);
 
@@ -97,7 +130,9 @@ struct Writer {
     /// what its style sheet put between the two.
     gap: Option<f64>,
     /// The block made of each page of a contract that is a PDF, by the page's number.
-    pdf_pages: BTreeMap<u64, NodeId>,
+    /// Each page of a PDF contract: its block, and where its picture lies on the sheet.
+    pdf_pages: BTreeMap<u64, (NodeId, Lies)>,
+    pdf_sheets: Vec<Option<(f64, f64)>>,
     /// The pictures that stood among the blocks in the old editor's older shape and float: what
     /// each said of itself.
     loose: Vec<Value>,
@@ -830,15 +865,19 @@ impl Writer {
             setting.attrs.push((paragraph::PAGE_BREAK, AttrValue::Bool(true)));
         }
         let block = self.block(place, paragraph::NODE, &setting)?;
-        self.pdf_pages.insert(number, block);
+        // A page of another size than the sheet is shown whole, as large as the sheet takes.
+        let own = usize::try_from(number).ok().and_then(|number| number.checked_sub(1));
+        let own = own.and_then(|at| self.pdf_sheets.get(at).copied().flatten());
+        let lies = fitted(self.pdf_sheet, own);
+        self.pdf_pages.insert(number, (block, lies));
         let key = |name: &str| prop_key(&Name::new(name), false);
-        let (wide, tall) = self.pdf_sheet;
+        let (x, y, wide, tall) = lies;
         let props = Props::default().with(&[
             (key(image::IMAGE), Some(word(&format!("{PDF_PAGE}{number}")))),
-            (key(image::WIDTH), Some(length(wide))),
-            (key(image::HEIGHT), Some(length(tall))),
-            (key(image::X), Some(AttrValue::Int(0))),
-            (key(image::Y), Some(AttrValue::Int(0))),
+            (key(image::WIDTH), Some(AttrValue::Int(wide))),
+            (key(image::HEIGHT), Some(AttrValue::Int(tall))),
+            (key(image::X), Some(AttrValue::Int(x))),
+            (key(image::Y), Some(AttrValue::Int(y))),
             // The page is what was agreed to: nothing moves it or makes it another size.
             (key(image::LOCKED), Some(AttrValue::Bool(true))),
         ]);
@@ -877,13 +916,17 @@ impl Writer {
                 Some(units)
             };
             let page = settings.and_then(|settings| settings.get("page")).and_then(Value::as_u64);
-            let block = page.and_then(|page| self.pdf_pages.get(&page).copied());
+            let page = page.and_then(|page| self.pdf_pages.get(&page).copied());
+            // Shares of the page's own picture, wherever it lies on the sheet.
+            let (left, top, wide, tall) = page.map_or((0, 0, wide, tall), |(_, lies)| lies);
             let places = (share("relativeXPct", wide), share("relativeYPct", tall));
             let sizes = (share("widthPct", wide), share("heightPct", tall));
-            let (Some(block), (Some(x), Some(y)), (Some(across), Some(down))) = (block, places, sizes) else {
+            let (Some((block, _)), (Some(x), Some(y)), (Some(across), Some(down))) = (page, places, sizes)
+            else {
                 self.left_out("a field on a PDF page (its page or its place is not known)");
                 continue;
             };
+            let (x, y) = (x.saturating_add(left), y.saturating_add(top));
             let node = serde_json::json!({ "attrs": old_field });
             let key = |name: &str| prop_key(&Name::new(name), false);
             let props = self.field(&node).with(&[
@@ -1881,6 +1924,7 @@ pub fn import(json: &str) -> Result<(Document, Report), ImportError> {
         loose: Vec::new(),
         loose_fields: Vec::new(),
         pdf_sheet: pdf_sheet(&old),
+        pdf_sheets: pdf_sheets(&old),
         rtl: page_rtl(&old),
         gap: None,
     };

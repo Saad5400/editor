@@ -103,9 +103,11 @@ the window, the page keys by a window's height, F3). Left, all of them polish:
   fields are told as left out when they come over); a date checked against its calendar's own months (a field of
   dates takes a year, a month of twelve and a day up to 31; a field chosen from takes its choices).
 - Suggestions (ADR 0038 shows and answers them, each maker's in a colour of their own): one answered in part.
-- Contracts that are a PDF whose pages are not all one size (one size for all its pages is
-  said by the application as `pdfSheet: { width, height }`, in points, among the old document's
-  attributes when it sends it to be read; none said is A4).
+- Contracts that are a PDF: a sheet of its own for a page of another size (the document has
+  one sheet — `pdfSheet: { width, height }`, in points, among the old document's attributes
+  when the application sends it to be read; none said is A4 — and a page of another size or
+  turned a quarter, said with `pdfSheets: [{ width, height, rotation }, …]`, is shown whole,
+  fitted to that sheet, with its fields at their shares of it).
 
 ## What comes over from the old editor (ADR 0049)
 

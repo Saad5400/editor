@@ -110,7 +110,7 @@ Nothing in CLM itself uses this editor yet (`integrations/clm/README.md`). Every
 | Page count, page and gap rects, "settled" promise, repagination notice | `met` | `view.state.pages`, `view.top(page)`, `pageWidth/pageHeight`, `view.spot`, `view.state.complete`, `await view.whenComplete()` | Listeners are not called for layout-only steps; the promise is |
 | Letterhead, cover, backdrops, pages panel with thumbnails and outline | `met` | `backdrop`, `cover` (ADR 0032), `view.thumbnail`, `view.revealPage`, `ask('titles')` (clause titles are titles: `plugins/clause` `r.title`) | The panel itself is CLM's |
 | Zoom steps, fit-width, pinch/wheel, persisted | `met` | `view.setZoom`, `view.fitWidth`, wheel, pinch, keys | Remembering the preference is CLM's |
-| Imported-PDF mode: page aspect, rotation, lazy raster, overlays | `partly` | `profile: 'pages'`; fields at their shares of the page; a sheet of the file's own size (`pdfSheet`) | One size for all the pages of a file. Rotation, and who rasters the pages and when: not determined |
+| Imported-PDF mode: page aspect, rotation, lazy raster, overlays | `met differently` | `profile: 'pages'`; fields at their shares of the page; a sheet of the file's own size (`pdfSheet`); a page of another size or turned a quarter (`pdfSheets`, a page each) is shown whole in its own shape, fitted to the sheet, its fields at their shares of it | The document has one sheet: a page of another size is fitted to it, not given a sheet of its own. The application rasters the pages, when it likes: the editor asks for a page's picture by its number |
 
 ## Editing surface and UI hooks
 
@@ -207,7 +207,8 @@ Visible to a user, or blocking the move of CLM, most important first:
    before/after rows, the PHP splice and the preview mode are replaced by suggestions and comments,
    and nothing ports the old rows or their tests.
 3. **Old versions and Yjs state are not carried.** A moved contract starts with no history.
-4. **A PDF contract's pages are all one size**: A4, or what the application says with `pdfSheet`
+4. **A PDF contract has one sheet**: A4, or what the application says with `pdfSheet`; pages of
+   other sizes are said with `pdfSheets` and fitted to it, whole,
    when it sends the old JSON (`PUT /v1/docs/<doc>` with `{"import": …}`, or `ed-clm-migrate`).
 5. **Editors without a room save bytes, not JSON**: `view.snapshot()` and `mount({ snapshot })`.
    The Filament and clause editors keep those bytes where they kept JSON.
@@ -236,5 +237,5 @@ run or a longer read of `shell/editor.js` than this pass gave it. Figures quoted
 
 ## Tally
 
-103 items: `met` 33, `met differently` 36, `replaced by design` 22, `partly` 8, `not met` 0,
+103 items: `met` 33, `met differently` 37, `replaced by design` 22, `partly` 7, `not met` 0,
 `application side` 4.
