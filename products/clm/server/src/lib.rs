@@ -389,8 +389,9 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
             return Err(format!("the picture {src} was not sent along"));
         }
         if wanted.clean {
+            let waiting = [ed_product_clm::field::EMPTY, ed_product_clm::field::WAITED_FOR];
             for list in &mut lists {
-                list.items.retain(|item| !matches!(item, Item::Fill { color, .. } if marks.contains(color)));
+                cleaned(list, &marks, &waiting);
             }
         }
         let font = |digest: u128| {
@@ -510,6 +511,52 @@ fn sized(
             .collect(),
     };
     (sizes, marks)
+}
+
+/// A page as the file that is signed and kept shows it: without the colours that mark fields,
+/// and without the name a field nobody filled shows in its place — there the page is empty,
+/// for whoever fills it. The texts of the page still say which run each is of.
+fn cleaned(
+    list: &mut ed_api::display::List,
+    marks: &[ed_api::display::Color],
+    waiting: &[ed_api::display::Color],
+) {
+    let boxes: Vec<ed_api::display::Rect> = list
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Fill { rect, color } if waiting.contains(color) => Some(*rect),
+            _ => None,
+        })
+        .collect();
+    let within = |x: Au, y: Au| {
+        boxes.iter().any(|rect| {
+            (rect.x.0..=rect.x.0.saturating_add(rect.width.0)).contains(&x.0)
+                && (rect.y.0..=rect.y.0.saturating_add(rect.height.0)).contains(&y.0)
+        })
+    };
+    let mut kept = Vec::new();
+    let mut moved = BTreeMap::new();
+    for (at, item) in std::mem::take(&mut list.items).into_iter().enumerate() {
+        let gone = match &item {
+            Item::Fill { color, .. } => marks.contains(color),
+            Item::Glyphs { x, y, .. } => within(*x, *y),
+            Item::Image { .. } => false,
+        };
+        if !gone {
+            moved.insert(at, kept.len());
+            kept.push(item);
+        }
+    }
+    list.items = kept;
+    let texts = std::mem::take(&mut list.texts);
+    list.texts = texts
+        .into_iter()
+        .filter_map(|mut text| {
+            text.item = *moved.get(&text.item)?;
+            Some(text)
+        })
+        .collect();
 }
 
 /// How large each page of the file a document is the pages of was, in points, by the page's
@@ -758,5 +805,56 @@ mod tests {
         assert!(near(rects[2], rect(200, 100, 100, 40)), "the same picture among the words: {rects:?}");
         assert!(near(marks.links[0].rect, rect(200, 100, 100, 40)), "{:?}", marks.links[0].rect);
         assert!((marks.titles[0].y.0 - points(200).0).abs() <= 64, "{:?}", marks.titles[0].y);
+    }
+
+    /// The file to sign shows no colour of a field and no name where a field waits to be
+    /// filled; the words of a field that was filled stay, and each text is still its run's.
+    #[test]
+    fn a_page_to_sign_is_empty_where_a_field_waits() {
+        use ed_api::display::{Color, RunText};
+        use ed_product_clm::field::{EMPTY, FILLED, WAITED_FOR};
+        let at = |x: i32, y: i32, width: i32, height: i32| Rect {
+            x: Au(x),
+            y: Au(y),
+            width: Au(width),
+            height: Au(height),
+        };
+        let words = |x: i32, y: i32| Item::Glyphs {
+            font: 1,
+            size: Au(640),
+            color: Color(0x0000_00FF),
+            x: Au(x),
+            y: Au(y),
+            glyphs: Vec::new(),
+        };
+        let text = |item: usize, text: &str| RunText { item, text: Arc::from(text), ranges: Vec::new() };
+        let mut list = List {
+            items: vec![
+                words(0, 100),
+                Item::Fill { rect: at(1000, 0, 500, 200), color: EMPTY },
+                words(1100, 100),
+                Item::Fill { rect: at(2000, 0, 500, 200), color: FILLED },
+                words(2100, 100),
+                Item::Fill { rect: at(3000, 0, 500, 200), color: WAITED_FOR },
+                words(3100, 100),
+                words(4000, 100),
+            ],
+            texts: vec![
+                text(0, "before"),
+                text(2, "a name"),
+                text(4, "a value"),
+                text(6, "sign"),
+                text(7, "after"),
+            ],
+        };
+        cleaned(&mut list, &[EMPTY, FILLED, WAITED_FOR], &[EMPTY, WAITED_FOR]);
+        let stand: Vec<i32> = list
+            .items
+            .iter()
+            .filter_map(|item| if let Item::Glyphs { x, .. } = item { Some(x.0) } else { None })
+            .collect();
+        assert_eq!((list.items.len(), stand), (3, vec![0, 2100, 4000]));
+        let told: Vec<(usize, &str)> = list.texts.iter().map(|text| (text.item, &*text.text)).collect();
+        assert_eq!(told, [(0, "before"), (1, "a value"), (2, "after")]);
     }
 }
