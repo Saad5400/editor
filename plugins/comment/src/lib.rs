@@ -212,8 +212,33 @@ fn units(words: &str) -> u64 {
     u64::try_from(words.encode_utf16().count()).unwrap_or(u64::MAX)
 }
 
-/// Where a quote of one line stands in a block's text: of its stands, the one with the words
-/// said before and after it, or else the nearest to `near`, or else the first.
+/// Words as they are looked for where they are not found as they stand: without what stands
+/// for a field, and with spaces that follow each other read as one — as the old editor kept a
+/// quote that ran over a field. With them, where each of their bytes stood in the words given.
+fn plain(text: &str) -> (String, Vec<usize>) {
+    let (mut words, mut stood) = (String::new(), Vec::new());
+    for (at, sign) in text.char_indices() {
+        if sign == '\u{FFFC}' || (sign == ' ' && words.ends_with(' ')) {
+            continue;
+        }
+        stood.extend(core::iter::repeat_n(at, sign.len_utf8()));
+        words.push(sign);
+    }
+    (words, stood)
+}
+
+/// How many characters two stretches of words share: from their ends, or from their starts.
+fn shared(one: &str, other: &str, from_end: bool) -> usize {
+    if from_end {
+        one.chars().rev().zip(other.chars().rev()).take_while(|(a, b)| a == b).count()
+    } else {
+        one.chars().zip(other.chars()).take_while(|(a, b)| a == b).count()
+    }
+}
+
+/// Where a quote of one line stands in a block's text: of its stands, the one that shares most
+/// with the words said to stand before and after it, or else the nearest to `near`, or else the
+/// first. A quote that is not there as it stands is looked for over the fields in the text.
 fn stand(text: &str, quote: &str, args: &Args) -> Result<Option<(u64, u64)>, CommandError> {
     let beside = |key: &str| match args.get(key) {
         None | Some(AttrValue::Null) => Ok(""),
@@ -226,17 +251,35 @@ fn stand(text: &str, quote: &str, args: &Args) -> Result<Option<(u64, u64)>, Com
         Some(AttrValue::Int(near)) => Some(u64::try_from(*near).unwrap_or(0)),
         Some(_) => return Err(CommandError::BadArg(Arc::from("near"))),
     };
-    let stands = text.match_indices(quote).map(|(at, _)| {
-        let (head, tail) =
-            (text.get(..at).unwrap_or(""), text.get(at.saturating_add(quote.len())..).unwrap_or(""));
-        let fits = head.trim_end().ends_with(before) && tail.trim_start().starts_with(after);
+    // Each stand as the bytes it starts and ends at in the text.
+    let mut stands: Vec<(usize, usize)> =
+        text.match_indices(quote).map(|(at, found)| (at, at.saturating_add(found.len()))).collect();
+    if stands.is_empty() {
+        let (words, stood) = plain(text);
+        let (sought, _) = plain(quote);
+        let ends = |at: usize| {
+            let last = at.saturating_add(sought.len()).checked_sub(1)?;
+            let (from, to) = (*stood.get(at)?, *stood.get(last)?);
+            Some((from, to.saturating_add(text.get(to..)?.chars().next()?.len_utf8())))
+        };
+        stands = words.match_indices(sought.as_str()).filter_map(|(at, _)| ends(at)).collect();
+    }
+    let ordered = stands.into_iter().map(|(at, end)| {
+        let (head, tail) = (text.get(..at).unwrap_or(""), text.get(end..).unwrap_or(""));
+        let fits =
+            shared(head.trim_end(), before, true).saturating_add(shared(tail.trim_start(), after, false));
         let from = units(head);
-        // Those the words around fit come first, then by how far from where it was said to be.
-        ((!fits, near.map_or(0, |near| near.abs_diff(from))), from)
+        // Those that share most with the words around come first, then by how far from where
+        // it was said to be.
+        (
+            (core::cmp::Reverse(fits), near.map_or(0, |near| near.abs_diff(from))),
+            from,
+            units(text.get(at..end).unwrap_or("")),
+        )
     });
-    Ok(stands
-        .min_by_key(|(order, from)| (*order, *from))
-        .map(|(_, from)| (from, from.saturating_add(units(quote)))))
+    Ok(ordered
+        .min_by_key(|(order, from, _)| (*order, *from))
+        .map(|(_, from, long)| (from, from.saturating_add(long))))
 }
 
 /// The words a command says a comment is about by a block's name: the block and the place the
@@ -252,7 +295,11 @@ fn quoted(tx: &Tx<'_>, args: &Args, name: &str) -> Result<Option<(NodeId, u64, N
         _ => None,
     };
     let here = paragraph::find(doc, name);
-    let holds = |block: NodeId| said.is_some_and(|quote| doc.text(block).unwrap_or_default().contains(quote));
+    let holds = |block: NodeId| {
+        said.is_some_and(|quote| {
+            plain(&doc.text(block).unwrap_or_default()).0.contains(plain(quote).0.as_str())
+        })
+    };
     // Of the blocks that hold the words, the first where the words said to stand around them
     // stand in it too; where none is such, the first that holds them.
     let around = |key: &str| match args.get(key) {
@@ -279,7 +326,11 @@ fn quoted(tx: &Tx<'_>, args: &Args, name: &str) -> Result<Option<(NodeId, u64, N
             Some(block) => block,
             None => return Ok(None),
         },
-        (None, None) => return Err(bad("ref")),
+        // Lines of several blocks whose first block is gone are looked for from every block.
+        (None, None) => match (args.get("quote"), ed_api::text_blocks(doc).first()) {
+            (Some(AttrValue::Str(lines)), Some(first)) if lines.contains('\n') => first.id(),
+            _ => return Err(bad("ref")),
+        },
     };
     let text = doc.text(block).unwrap_or_default();
     let quote = match args.get("quote") {
@@ -302,19 +353,23 @@ fn quoted(tx: &Tx<'_>, args: &Args, name: &str) -> Result<Option<(NodeId, u64, N
     if lines.len() == 1 {
         return Ok(stand(&text, first, args)?.map(|(from, to)| (block, from, block, to)));
     }
-    // Several lines: the end of this block, the blocks after it whole, the start of the last.
+    // Several lines: the end of a block, the blocks after it whole, the start of the last —
+    // from the block named, or, where the lines are not there, from the first block they are at.
     let blocks = ed_api::text_blocks(doc);
-    let Some(at) = blocks.iter().position(|found| found.id() == block) else {
-        return Ok(None);
-    };
-    let after = blocks.get(at.saturating_add(1)..at.saturating_add(lines.len())).unwrap_or_default();
     let words_of = |node: &Arc<ed_api::model::Node>| doc.text(node.id()).unwrap_or_default();
     let whole = lines.get(1..lines.len().saturating_sub(1)).unwrap_or_default();
-    let between = after.iter().zip(whole).all(|(node, line)| words_of(node).trim() == line.trim());
-    let end = after.last().filter(|_| after.len().saturating_add(1) == lines.len());
-    let fits = text.ends_with(first) && between && end.is_some_and(|node| words_of(node).starts_with(last));
-    let from = units(&text).saturating_sub(units(first));
-    Ok(end.filter(|_| fits).map(|node| (block, from, node.id(), units(last))))
+    let from_block = |at: usize| {
+        let start = blocks.get(at)?;
+        let text = words_of(start);
+        let after = blocks.get(at.saturating_add(1)..at.saturating_add(lines.len()))?;
+        let between = after.iter().zip(whole).all(|(node, line)| words_of(node).trim() == line.trim());
+        let end = after.last().filter(|_| after.len().saturating_add(1) == lines.len())?;
+        let fits = text.ends_with(first) && between && words_of(end).starts_with(last);
+        let from = units(&text).saturating_sub(units(first));
+        fits.then(|| (start.id(), from, end.id(), units(last)))
+    };
+    let named = blocks.iter().position(|found| found.id() == block);
+    Ok(named.and_then(from_block).or_else(|| (0..blocks.len()).find_map(from_block)))
 }
 
 fn add(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {

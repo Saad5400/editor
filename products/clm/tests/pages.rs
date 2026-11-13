@@ -8189,6 +8189,22 @@ fn a_marker_and_a_space_typed_at_the_start_of_a_paragraph_start_a_list_or_a_titl
     entered(&mut world, 3, ">");
     entered(&mut world, 4, "[ ]");
     assert_eq!(world.texts(), ["x", "x", "x", "x", "x"]);
+    // A plus is a dot as a dash is, and spaces before a marker go with it.
+    let mut spaced = World::new(sheet(260, 2000));
+    spaced.write(&["", ""]);
+    spaced.caret(0, 0);
+    spaced.type_text("+");
+    spaced.type_text(" ");
+    spaced.type_text("plus");
+    spaced.caret(1, 0);
+    spaced.type_text("  1.");
+    spaced.type_text(" ");
+    spaced.type_text("after spaces");
+    assert_eq!(spaced.texts(), ["plus", "after spaces"]);
+    assert_eq!(
+        (spaced.attr(0, list::LIST), spaced.attr(1, list::LIST)),
+        (Some(word(list::BULLET)), Some(word(list::DECIMAL)))
+    );
     assert_eq!(world.attr(0, list::LIST), Some(word(list::BULLET)));
     assert_eq!(
         (world.attr(1, list::LIST), world.attr(1, list::START)),
@@ -9902,12 +9918,18 @@ fn three_dashes_at_the_start_of_a_paragraph_are_a_rule() {
     assert_eq!((world.texts()[1].as_str(), ruled(&world, 1)), ("---", false));
     // Three stars, or three low lines, make a rule when a space follows them; without it they
     // are signs — a line of low lines to sign on starts with three.
-    for (signs, makes) in [("*** ", true), ("___ ", true), ("***", false), ("____", false), ("**_ ", false)] {
+    for (signs, makes) in
+        [("*** ", true), ("___ ", true), ("***\n", true), ("***", false), ("____", false), ("**_ ", false)]
+    {
         let mut other = World::new(sheet(260, 2000));
         other.write(&["before", "", "after"]);
         other.caret(1, 0);
         for sign in signs.chars() {
-            other.type_text(&sign.to_string());
+            if sign == '\n' {
+                other.run(editing::SPLIT_BLOCK, &Args::new());
+            } else {
+                other.type_text(&sign.to_string());
+            }
         }
         let ruled = other.attr(1, rule::RULE) == Some(AttrValue::Bool(true));
         assert_eq!((ruled, other.texts().len()), (makes, if makes { 4 } else { 3 }), "{signs}");

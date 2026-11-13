@@ -357,6 +357,50 @@ fn a_contract_that_is_a_pdf_comes_out_a_page_for_a_page_as_large_as_its_own() {
     assert!(print(&doc, &registry, &short).is_err());
 }
 
+/// A long table — forty rows, as in the old suite — is on as many pages in the file as on the
+/// pages a reader sees, and each page of the file holds the rows that page holds on the screen.
+#[test]
+fn a_long_table_has_the_same_rows_on_each_page_of_the_file_as_on_the_screen() {
+    let registry = Registry::build(&plugins()).unwrap();
+    let cell = |text: &str| {
+        format!(
+            r#"{{"type":"tableCell","content":[{{"type":"paragraph","content":[{{"type":"text","text":"{text}"}}]}}]}}"#
+        )
+    };
+    let rows: Vec<String> = (1..=40)
+        .map(|row| {
+            format!(
+                r#"{{"type":"tableRow","content":[{},{}]}}"#,
+                cell(&format!("row {row}")),
+                cell("words of the row")
+            )
+        })
+        .collect();
+    let json = format!(r#"{{"type":"doc","content":[{{"type":"table","content":[{}]}}]}}"#, rows.join(","));
+    let (doc, _) = ed_clm_import::import(&json).unwrap();
+    // The pages as the editor lays them out, in the fonts of the directory.
+    let set_in = ed_clm_server::fonts(&fonts()).unwrap();
+    let on_screen = ed_clm_import::stands(&doc, Some(&set_in));
+    let pages = on_screen.iter().map(|(_, page, _)| *page).max().unwrap() + 1;
+    assert!(pages >= 2, "forty rows are more than a page");
+    let file = printer(&fonts()).unwrap()(&doc, &registry, &ed_bind_server::Wanted::default()).unwrap();
+    let text = String::from_utf8_lossy(&file);
+    let at = text.find("/Count ").unwrap();
+    let counted: usize = text[at + 7..].split(|c: char| !c.is_ascii_digit()).next().unwrap().parse().unwrap();
+    assert_eq!(counted, pages, "as many pages in the file as on the screen");
+    // Every row starts on one page, in order, and no page but the last is left with few rows.
+    let per_page: Vec<usize> = (0..pages)
+        .map(|page| {
+            on_screen
+                .iter()
+                .filter(|(block, on, _)| *on == page && doc.text(*block).unwrap().starts_with("row "))
+                .count()
+        })
+        .collect();
+    assert_eq!(per_page.iter().sum::<usize>(), 40, "{per_page:?}");
+    assert!(per_page.iter().take(pages - 1).all(|rows| *rows >= 10), "{per_page:?}");
+}
+
 #[test]
 fn a_printer_needs_a_directory_with_fonts_in_it() {
     let reason = |dir: &std::path::Path| printer(dir).err().unwrap();

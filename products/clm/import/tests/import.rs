@@ -487,6 +487,11 @@ fn another_wording_of_a_clause_comes_over_also_as_html_this_editor_takes() {
     let kept: serde_json::Value = serde_json::from_str(&kept).unwrap();
     assert_eq!(kept["variants"][0]["html"], serde_json::json!(html), "{kept}");
     assert_eq!(kept["variants"][0]["bodyContent"], body, "and as it was, for whoever reads the old shape");
+    // And the application reads it back with the clause, when it asks for the clauses.
+    let registry = ed_clm_import::registry().unwrap();
+    let told = registry.ask(&Name::new(clause::CLAUSES), &doc, &ed_api::Args::new()).unwrap();
+    let data: serde_json::Value = serde_json::from_str(told[0].said.str("data").unwrap()).unwrap();
+    assert_eq!(data["variants"][0]["html"], serde_json::json!(html));
 }
 
 #[test]

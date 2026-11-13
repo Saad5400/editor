@@ -2702,11 +2702,15 @@ def main():
         page.evaluate(only_text, 'keep  two **x**\n\tand a tab')
         as_written = page.evaluate("window.editor.ask('blocks').slice(-2).map((block) => block.text)")
         page.evaluate("window.editor.undo()")
+        page.evaluate(only_text, 'see https://example.com/x\nand **this** too')
+        two_lines = page.evaluate("""[window.editor.ask('blocks').slice(-2).map((block) => block.text), window.editor.html().includes('href="https://example.com/x"'), window.editor.html().includes('<b>this</b>')]""")
+        page.evaluate("window.editor.undo()")
         page.evaluate("window.editor.undo()")
         page.evaluate("window.editor.undo()")
         check('signs around pasted words are looks and addresses among them are links; signs that hug no words stay signs',
               signed == ['Pay now or later, see https://example.com/terms. And 2 * 3 * 4 with a_b_c.', True, True, True, False]
-              and bracketed == ['see <https://example.com/a?b=1&c=2> now', True] and as_written == ['keep  two **x**', '\tand a tab'], (signed, bracketed, as_written))
+              and bracketed == ['see <https://example.com/a?b=1&c=2> now', True] and as_written == ['keep  two **x**', '\tand a tab']
+              and two_lines == [['see https://example.com/x', 'and this too'], True, True], (signed, bracketed, as_written, two_lines))
         check('lines pasted as words that each start as an item does are a list, numbered or of points; other lines stay words',
               numbered == [['first', 'second', 'third <b>'], 'decimal'] and pointed == [['a point', 'another'], 'bullet']
               and one == ['1. only one line', None] and mixed == [['Dear all', '2. is not a list'], None]
@@ -3129,9 +3133,16 @@ def main():
             const done = window.editor.putClauseWording('<p>New <b>bold</b> wording</p><ul><li>first</li><li>second</li></ul>', { id: 'carry-c', title: 'Swapped', variant: 'v2' });
             const none = window.editor.putClauseWording('<p>x</p>', { id: 'no-such-clause' });
             const clause = window.editor.ask('clauses').find((found) => found.id === 'carry-c');
-            return { done, none, title: clause.title, text: clause.text, variant: clause.variant, group: clause.group };
+            // The body read back with its looks, and put in again as it was read: the same words.
+            const read = window.editor.clauseHtml('carry-c');
+            const again = window.editor.putClauseWording(read, { id: 'carry-c' });
+            const after = window.editor.ask('clauses').find((found) => found.id === 'carry-c');
+            return { done, none, title: clause.title, text: clause.text, variant: clause.variant, group: clause.group,
+                read: [/<b>bold<\/b>/.test(read), (read.match(/<li/g) ?? []).length, window.editor.clauseHtml('no-such-clause')], again, same: after.text === clause.text };
         }""")
-        check('another wording with its looks takes the place of a clause\'s', swapped == {'done': True, 'none': False, 'title': 'Swapped', 'text': 'New bold wording\nfirst\nsecond', 'variant': 'v2', 'group': 'carried'}, swapped)
+        check('another wording with its looks takes the place of a clause\'s, and the body is read back with them',
+              swapped == {'done': True, 'none': False, 'title': 'Swapped', 'text': 'New bold wording\nfirst\nsecond', 'variant': 'v2', 'group': 'carried',
+                          'read': [True, 2, None], 'again': True, 'same': True}, swapped)
         # A quote: made by its key, pasted from another program's HTML, and copied as one.
         page.keyboard.press('Control+End')
         page.keyboard.press('Enter')

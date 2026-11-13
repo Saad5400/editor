@@ -334,11 +334,11 @@ fn shift(tx: &mut Tx<'_>, by: i64) -> Result<Applied, CommandError> {
 }
 
 /// What a few characters typed at the start of a plain block ask for when a space follows them: the
-/// kind of list, and the number it counts from if they say one. `-`, `*` and `•` are dots; `1.` or
+/// kind of list, and the number it counts from if they say one. `-`, `*`, `+` and `•` are dots; `1.` or
 /// `1)` numbers from that number, and `١.` the same in the digits Arabic is written with; `a.` letters; `أ.` the letters
 /// of the Arabic count.
 fn marker(typed: &str) -> Option<(&'static str, Option<i64>)> {
-    if matches!(typed, "-" | "*" | "•") {
+    if matches!(typed, "-" | "*" | "+" | "•") {
         return Some((BULLET, None));
     }
     // A box to tick as it is written elsewhere: empty with or without a space in it, or ticked.
@@ -373,14 +373,16 @@ fn start_by_typing(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError
     };
     let plain = ed_api::kind_id(&Name::new(paragraph::NODE));
     let fits = tx.doc().node(node).is_some_and(|found| found.kind() == plain && kind(&found).is_none());
-    if !fits || from != to || !(1..=5).contains(&from) {
+    if !fits || from != to || !(1..=9).contains(&from) {
         return Ok(Applied::NotApplicable);
     }
     let text = tx.doc().text(node).unwrap_or_default();
     let typed: String = text.chars().take(usize::try_from(from).unwrap_or(0)).collect();
     // Every marker is of characters that are one unit each.
     let whole = u64::try_from(typed.encode_utf16().count()).ok() == Some(from);
-    let Some((asked, number)) = marker(&typed).filter(|_| whole) else {
+    // Spaces before a marker are no part of it and go with it.
+    let typed = typed.trim_start_matches(' ').to_owned();
+    let Some((asked, number)) = marker(&typed).filter(|_| whole && typed.chars().count() <= 5) else {
         return Ok(Applied::NotApplicable);
     };
     tx.delete_text(node, 0, from)?;

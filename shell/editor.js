@@ -135,8 +135,8 @@ function looked(line) {
  * Plain words that came without looks, as the HTML of what they say they are: lines that each
  * start as an item of a list does — `1.`, `2)`, or `-`, `*`, `•` — are that list; in one line,
  * signs around words are looks and addresses are links. Null for words that say none of that,
- * and for what HTML would not keep as it was written: several lines that are no list, a line
- * with a tab or two spaces together in it.
+ * and for what HTML would not keep as it was written: a line with a tab or two spaces together
+ * in it, a space at its end, an empty line between two.
  */
 export function listed(words) {
     const lines = String(words).replace(/\r/g, '').split('\n').filter((line) => line.trim() !== '');
@@ -151,11 +151,14 @@ export function listed(words) {
     if (items) {
         return `<${items[0]}>${items[1].map((item) => `<li>${looked(item)[0]}</li>`).join('')}</${items[0]}>`;
     }
-    if (/\n|\t| {2}/.test(String(words))) {
+    // Lines that HTML would not keep as they were written — a tab or two spaces together in
+    // them, a space at an end of one, an empty line between two — go in as words.
+    const all = String(words).replace(/\r/g, '');
+    if (/\t| {2}|\n\n|(^|\n) | (\n|$)/.test(all)) {
         return null;
     }
-    const [html, made] = looked(String(words));
-    return made ? `<p>${html}</p>` : null;
+    const every = all.split('\n').map((line) => looked(line));
+    return every.some(([, made]) => made) ? every.map(([html]) => `<p>${html}</p>`).join('') : null;
 }
 
 function fresh() {

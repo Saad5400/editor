@@ -3123,7 +3123,6 @@ fn the_old_editor_s_review_cases_hold_for_suggestions_and_comments() {
     // not follow each other make no note; a block nobody knows is refused.
     let notes = about(&session).len();
     assert_eq!(quote(&mut session, "gone", &ids[0], &[("quote", Arg::Str("words nobody wrote"))]), [Ok(0)]);
-    assert_eq!(quote(&mut session, "over", &ids[2], &[("quote", Arg::Str("Between  and"))]), [Ok(0)]);
     assert_eq!(quote(&mut session, "apart", &ids[0], &[("quote", Arg::Str("terms\nBetween"))]), [Ok(0)]);
     let not_the_end = [("quote", Arg::Str("Payment\nx the fee 1 the fee 2 the fee 3\nBetween"))];
     assert_eq!(quote(&mut session, "inside", &ids[0], &not_the_end), [Ok(0)]);
@@ -3147,6 +3146,24 @@ fn the_old_editor_s_review_cases_hold_for_suggestions_and_comments() {
     assert_eq!(stands("moved"), (ids[2].clone(), "14".to_owned(), ids[2].clone(), "25".to_owned()));
     assert_eq!(stands("unhoused"), (ids[0].clone(), "0".to_owned(), ids[0].clone(), "7".to_owned()));
     assert_eq!(stands("three"), (ids[0].clone(), "8".to_owned(), ids[2].clone(), "7".to_owned()));
+    // Words the old editor kept as they read over a field are found over it: the note is about
+    // the words and the field between them.
+    assert_eq!(quote(&mut session, "over", &ids[2], &[("quote", Arg::Str("Between and"))]), [Ok(2)]);
+    let told = ask(&session, comment::COMMENTS, &[]).unwrap();
+    let note = told.iter().find(|note| said(note, "text") == "over").unwrap();
+    assert_eq!(
+        (said(note, "from"), said(note, "to"), said(note, "about")),
+        ("0".to_owned(), "13".to_owned(), "Between \u{FFFC} and".to_owned())
+    );
+    // Lines of several blocks whose first block is gone are found from the block they start in;
+    // words around that are only like those said still choose their stand.
+    let lines = [("quote", Arg::Str("fee 3\nBetween"))];
+    assert_eq!(quote(&mut session, "lines", "a block that is gone", &lines), [Ok(2)]);
+    let nearly = [fee, ("before", Arg::Str("and then the fee 1")), ("after", Arg::Str("2 and so on"))];
+    assert_eq!(quote(&mut session, "nearly", &ids[1], &nearly), [Ok(2)]);
+    let told = ask(&session, comment::COMMENTS, &[]).unwrap();
+    let from = |text: &str| said(told.iter().find(|note| said(note, "text") == text).unwrap(), "from");
+    assert_eq!((from("lines"), from("nearly")), ("26".to_owned(), "12".to_owned()));
     // Of several blocks that hold the words, the one where the words said to stand around them
     // stand too is taken, not the first.
     let beside = [("quote", Arg::Str("the")), ("after", Arg::Str("company"))];

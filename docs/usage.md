@@ -584,6 +584,9 @@ otherwise. Tables start at the sheet's side.
 
 - `view.setZoom(1.25)`; the wheel with Ctrl/⌘ and a pinch do the same.
 - `cover` and `backdrop` options: a picture before the first page and one behind every page.
+  The cover is your page: what stands on it — fields to fill among it — you draw over it
+  yourselves, as a child of `view.pages` placed at `view.top(-1)` (where the cover's sheet
+  starts; `view.pageWidth` and `view.pageHeight` are its size).
 - The pages' surroundings are CSS classes of the shell (`.ed-host`, `.ed-page`): restyle them in
   your own stylesheet. What is *on* a page is the document's and the fonts'.
 

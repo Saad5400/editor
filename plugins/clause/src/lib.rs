@@ -59,7 +59,8 @@ pub const REMOVE_CLAUSE: &str = "remove-clause";
 /// wording.
 pub const SET_CLAUSE_WORDING: &str = "set-clause-wording";
 /// A question: every clause in the order of their titles — its `id`, its `title`, its body as
-/// `text` (a paragraph a line), the ids of the `first` and the `last` block of its body, `group`, `variant` and `explanation` where it says them, and whether
+/// `text` (a paragraph a line), the ids of the `first` and the `last` block of its body, its `data`
+/// (what the application keeps about it, as it wrote it), `group`, `variant` and `explanation` where it says them, and whether
 /// it is `numbered`, `optional`, `accepted`, and `hidden` (shown without its title). Asked with `id`: only that one. Each record is about the
 /// clause's title, so whoever lays the document out adds where it stands.
 pub const CLAUSES: &str = "clauses";
@@ -396,6 +397,11 @@ fn told(doc: &Document, args: &Args) -> Vec<ed_api::Told> {
             if let Some(AttrValue::Str(value)) = title.attr(key(attr)) {
                 said = said.with(name, AttrValue::Str(Arc::clone(value)));
             }
+        }
+        // What the application keeps about the clause for itself, as it wrote it: the other
+        // wordings of the library's clause among it.
+        if let Some(AttrValue::Str(data)) = title.attr(key(DATA)) {
+            said = said.with("data", AttrValue::Str(Arc::clone(data)));
         }
         found.push(ed_api::Told { said, at: Some((title.id(), 0)), of: None });
     }

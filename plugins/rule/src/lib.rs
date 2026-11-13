@@ -110,6 +110,22 @@ impl Plugin for Rule {
             tx.place_caret(node, 0)?;
             insert(tx)
         });
+        // The key that ends a paragraph, pressed after three stars or three low lines that are
+        // all the paragraph holds, does as the space does.
+        r.before(&Name::new("split-block"), |tx, _| {
+            let Some((node, from, to)) = tx.span() else {
+                return Ok(Applied::NotApplicable);
+            };
+            let plain = kind_id(&Name::new(paragraph::NODE));
+            let fits = tx.doc().node(node).is_some_and(|found| found.kind() == plain && !is_rule(&found));
+            let text = tx.doc().text(node).unwrap_or_default();
+            if !fits || (from, to) != (3, 3) || !matches!(text.as_str(), "***" | "___") {
+                return Ok(Applied::NotApplicable);
+            }
+            tx.delete_text(node, 0, 3)?;
+            tx.place_caret(node, 0)?;
+            insert(tx)
+        });
         r.normaliser(0, mend);
         Ok(())
     }
