@@ -1641,6 +1641,27 @@ def app_checks(browser, url):
     }})()""")
     check('content an application adds after a block it names is blocks of their own, with the caret where it was and one step to take back',
           added == {'done': True, 'more': 3, 'at': 1, 'texts': ['Terms', 'first', 'second'], 'kind': 'heading', 'same': True, 'none': False, 'back': 0}, added)
+    # A block is read with its looks and put back whole: what an assistant's change keeps to undo by.
+    rewritten = page.evaluate(f"""(() => {{
+        const view = {view};
+        const before = JSON.stringify(view.where());
+        view.run('pick-block', {{ ref: {ids[1]!r}, from: 0, to: 6 }});
+        view.run('toggle-bold');
+        const kept = view.htmlOf({ids[1]!r});
+        const text = () => view.ask('blocks', {{ ref: {ids[1]!r} }})[0]?.text;
+        const was = text();
+        const count = view.ask('blocks').length;
+        const done = view.replaceWith('<p>Rewritten by <i>the assistant</i></p>', {ids[1]!r});
+        const now = text();
+        const back = view.replaceWith(kept, {ids[1]!r});
+        const again = [text(), view.htmlOf({ids[1]!r}) === kept, view.ask('blocks').length === count];
+        const two = view.htmlOf({ids[0]!r}, {ids[1]!r});
+        view.undo(); view.undo(); view.undo();
+        return {{ bold: /<b>/.test(kept), was, done, now, back, again, two: (two.match(/<p/g) ?? []).length, none: [view.htmlOf('nobody'), view.replaceWith('<p>x</p>', 'nobody')], same: JSON.stringify(view.where()) !== undefined && before !== undefined }};
+    }})()""")
+    check('a block is read with its looks, rewritten whole and put back as it was, each one step',
+          rewritten['bold'] and rewritten['done'] and rewritten['now'] == 'Rewritten by the assistant' and rewritten['back']
+          and rewritten['again'] == [rewritten['was'], True, True] and rewritten['two'] == 2 and rewritten['none'] == [None, False], rewritten)
     # A comment tells where its words stand; a press on them is told; the application shows one stronger.
     commented = page.evaluate(f"""async () => {{
         const view = {view};

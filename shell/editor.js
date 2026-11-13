@@ -3318,6 +3318,42 @@ export class EditorView {
     }
 
     /**
+     * A block as HTML, with its looks, its kind and its fields — the block of that name or id, or
+     * with `through` every block from it to a later one: what an application keeps of a block
+     * before it changes it, to put it back (`replaceWith`). Null where there is no such block.
+     * The caret stays where it was.
+     */
+    htmlOf(ref, through) {
+        const kept = this.engine.selection();
+        const picked = this.send(this.request().run('pick-block', through ? { ref, from: 0, through } : { ref })).results.at(-1);
+        const html = picked?.refused ? null : this.engine.picked_html();
+        this.send(new Request().select(kept));
+        return html;
+    }
+
+    /** The body of a clause as HTML, with its looks, lists and fields; null where there is none. */
+    clauseHtml(id) {
+        const [clause] = this.ask('clauses', { id }) ?? [];
+        return clause?.first ? this.htmlOf(clause.first, clause.last) : null;
+    }
+
+    /**
+     * Put HTML in the place of what a block holds — or of every block from it `through` a later
+     * one — as one step to take back: what an assistant's rewriting of a paragraph is, and what
+     * puts back what `htmlOf` gave. The caret stays where it was. False where there is no such
+     * block or nothing of the HTML could go in.
+     */
+    replaceWith(html, ref, through) {
+        const kept = this.engine.selection();
+        const done = this.together(() => {
+            const picked = this.send(this.request().run('pick-block', through ? { ref, from: 0, through } : { ref })).results.at(-1);
+            return !picked?.refused && this.bring(html);
+        });
+        this.send(new Request().select(kept));
+        return Boolean(done);
+    }
+
+    /**
      * Put what a clipboard holds as HTML in at the caret; false where nothing of it could go in.
      * With `after` — the name an application gave a block, or the block's own id, or `true` for
      * the document's last block — it is put in blocks of its own after that block and the caret

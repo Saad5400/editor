@@ -59,7 +59,7 @@ pub const REMOVE_CLAUSE: &str = "remove-clause";
 /// wording.
 pub const SET_CLAUSE_WORDING: &str = "set-clause-wording";
 /// A question: every clause in the order of their titles — its `id`, its `title`, its body as
-/// `text` (a paragraph a line), `group`, `variant` and `explanation` where it says them, and whether
+/// `text` (a paragraph a line), the ids of the `first` and the `last` block of its body, `group`, `variant` and `explanation` where it says them, and whether
 /// it is `numbered`, `optional`, `accepted`, and `hidden` (shown without its title). Asked with `id`: only that one. Each record is about the
 /// clause's title, so whoever lays the document out adds where it stands.
 pub const CLAUSES: &str = "clauses";
@@ -380,6 +380,12 @@ fn told(doc: &Document, args: &Args) -> Vec<ed_api::Told> {
             .with("text", word(&body.join("\n")))
             .with("numbered", AttrValue::Bool(flag(title, NUMBERED) != Some(false)))
             .with("optional", AttrValue::Bool(flag(title, OPTIONAL) == Some(true)));
+        // The blocks of its body, the first and the last: what picks the body whole, to read it
+        // with its looks.
+        let inside: Vec<_> = blocks.iter().filter(|node| !is_title(node)).map(|node| node.id()).collect();
+        if let (Some(first), Some(last)) = (inside.first(), inside.last()) {
+            said = said.with("first", word(&first.to_string())).with("last", word(&last.to_string()));
+        }
         if let Some(accepted) = flag(title, ACCEPTED) {
             said = said.with("accepted", AttrValue::Bool(accepted));
         }

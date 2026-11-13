@@ -512,6 +512,7 @@ fn remove_block(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
 
 /// Pick text of the block named `ref` — from `from` to `to`, in UTF-16 units; all of it with neither
 /// said, a caret at `from` with no `to` — so that the commands about what is picked are about it.
+/// With `through`, the name of a block after it, what is picked goes on to that block's end.
 fn pick_block(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let node = named(tx, args, "ref")?;
     let end = tx.doc().text_len(node).unwrap_or(0);
@@ -530,6 +531,19 @@ fn pick_block(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
         found.ok_or_else(|| CommandError::BadArg(Arc::from("from")))
     };
     let (anchor, head) = (at(from.min(to))?, at(from.max(to))?);
+    // With `through`, a later block's name: from the place said in the first — its start, with
+    // none said — to that block's end, whatever blocks lie between.
+    let head = match args.get("through") {
+        None | Some(AttrValue::Null) => head,
+        Some(_) => {
+            let last = named(tx, args, "through")?;
+            let end = tx.doc().text_len(last).unwrap_or(0);
+            let found = tx.doc().anchor_at(last, end, ed_api::model::Side::After);
+            found.ok_or_else(|| CommandError::BadArg(Arc::from("through")))?
+        }
+    };
+    let anchor =
+        if args.get("through").is_some_and(|said| *said != AttrValue::Null) { at(from)? } else { anchor };
     tx.select(Some(ed_api::Selection { anchor, head }));
     Ok(Applied::Yes)
 }
