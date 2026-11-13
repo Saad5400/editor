@@ -79,7 +79,8 @@ pub const X: &str = "field-x";
 pub const Y: &str = "field-y";
 
 /// Put a field at the caret: `id`, `name`, `type`, and if wanted `value`, `party`, `data`, `width`,
-/// `height`, and `x` and `y` for a field that floats.
+/// `height`, and `x` and `y` for a field that floats. One that says no size is as large as its
+/// kind usually is (`usual`).
 pub const INSERT_FIELD: &str = "insert-field";
 /// Change the field named by `id`, or the one field that is picked: any of `name`, `type`, `value`,
 /// `party`, `data`, `shown`, `required`, `width`, `height`, `x`, `y`, `format`, `dir`. An empty `value`,
@@ -107,6 +108,22 @@ pub const OBJECT: char = '\u{FFFC}';
 const SIDES: (i64, i64) = (64, 4000 * 64);
 /// The box of a field nothing sensible is stored for: 150 points by 18.
 const FALLBACK: (i64, i64) = (150 * 64, 18 * 64);
+
+/// The box a field of a kind has where it says none of its own, in 1/64 point: a date is short,
+/// a signature and a stamp are tall, initials are small; anything else is a line of words.
+pub fn usual(kind: Option<&str>) -> (i64, i64) {
+    match kind {
+        Some("date") => (69 * 64, 18 * 64),
+        Some("signature" | "stamp") => (12_000, 60 * 64),
+        Some("initials") => (6_192, 2_064),
+        _ => FALLBACK,
+    }
+}
+
+/// The kind a field says it is.
+fn kind(props: &Props) -> Option<&str> {
+    text(props, KIND).map(|kind| &**kind)
+}
 /// The colour of a box that waits to be filled, and of one that was.
 pub const EMPTY: Color = Color(0xFFF1_C2FF);
 /// The colour of an empty field that must be filled before the document is signed.
@@ -181,7 +198,7 @@ pub fn flows(props: &Props) -> bool {
         && !drawn
         && !floats
         && text(props, PARTY).is_none()
-        && i64::from(side(props, HEIGHT, FALLBACK.1).0) <= ONE_LINE
+        && i64::from(side(props, HEIGHT, usual(kind(props)).1).0) <= ONE_LINE
 }
 
 fn look(props: &Props, style: &mut TextStyle) {
@@ -220,8 +237,8 @@ fn look(props: &Props, style: &mut TextStyle) {
     };
     style.object = Some(Object {
         shown,
-        width: side(props, WIDTH, FALLBACK.0),
-        height: side(props, HEIGHT, FALLBACK.1),
+        width: side(props, WIDTH, usual(kind(props)).0),
+        height: side(props, HEIGHT, usual(kind(props)).1),
         float: far(props, X).zip(far(props, Y)),
         wrap: false,
         said: None,

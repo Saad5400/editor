@@ -1798,6 +1798,26 @@ def main():
         # The side its block's lines start at stays: the block reads from the right once the Arabic
         # words its other field was filled with stand in its line.
         check('and made larger by its corner', abs(larger['width'] - now['width'] - 30 * scale) < 2 and abs(larger['height'] - now['height'] - 15 * scale) < 2 and larger['y'] == now['y'] and (larger['x'] == now['x'] or larger['x'] + larger['width'] == now['x'] + now['width']), (now, larger))
+        # What a corner may do depends on the kind: a date is made wider and no taller, a stamp keeps its shape.
+        page.evaluate("(() => { window.editor.run('insert-field', { id: 'when', name: 'تاريخ', type: 'date', party: 'p' }); window.editor.run('insert-text', { text: ' ' }); window.editor.run('insert-field', { id: 'seal', name: 'ختم', type: 'stamp', party: 'p' }); })()")
+        page.wait_for_timeout(100)
+        def drawn_by(name, across, down):
+            before = place_of(name)
+            left, top, wide, tall = page.evaluate(screen, before)
+            page.mouse.move(left + wide - 3, top + tall - 3)
+            page.mouse.down()
+            page.mouse.move(left + wide - 3 + across, top + tall - 3 + down, steps=4)
+            page.mouse.up()
+            return before, place_of(name)
+        date_was, date_now = drawn_by('when', 30, 20)
+        seal_was, seal_now = drawn_by('seal', 40, 0)
+        # Taken out again: what follows is about the line as it was.
+        page.evaluate("(() => { for (let n = 0; n < 5; n += 1) window.editor.undo(); })()")
+        page.wait_for_timeout(100)
+        check('a date is drawn wider by its corner and no taller, and a stamp keeps its shape',
+              date_was['width'] == 69 * 64 and abs(date_now['width'] - date_was['width'] - 30 * scale) < 2 and date_now['height'] == date_was['height']
+              and (seal_was['width'], seal_was['height']) == (12000, 3840) and abs(seal_now['width'] - seal_was['width'] - 40 * scale) < 2 and abs(seal_now['height'] * seal_was['width'] - seal_now['width'] * seal_was['height']) < 2 * seal_was['width'],
+              (date_was, date_now, seal_was, seal_now))
         page.keyboard.press('Control+End')
         page.evaluate("window.editor.run('remove-field', { id: 'float' })")
         if SHOTS:

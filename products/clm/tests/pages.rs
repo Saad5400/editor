@@ -4703,9 +4703,10 @@ fn a_field_with_nothing_sensible_stored_still_has_a_box() {
     assert_eq!(pictures(&list).len(), 0);
     let shown = boxes(&list);
     assert_eq!(shown.len(), 2);
-    assert_eq!((shown[0].0, shown[0].1.width), (field::FILLED, pt(150)));
+    // Each is as wide as its kind usually is: a signature, and a field of no kind.
+    assert_eq!((shown[0].0, shown[0].1.width.0), (field::FILLED, 12_000));
     assert!(shown[0].1.height > pt(10) && shown[0].1.height < pt(20));
-    assert_eq!(shown[1].0, field::EMPTY);
+    assert_eq!((shown[1].0, shown[1].1.width), (field::EMPTY, pt(150)));
     assert_eq!(field::find(&doc, "odd"), Some((node, 0, 1)));
 }
 
@@ -11510,4 +11511,25 @@ fn the_document_tells_the_families_its_text_is_set_in() {
     world.pick(1, 0, 6);
     world.run(editing::DELETE_BACKWARD, &Args::new());
     assert_eq!(fonts(&world), [("Cairo".to_owned(), 11), (marks::CODE_FAMILY.to_owned(), 4)]);
+}
+
+#[test]
+fn a_field_that_says_no_size_is_as_large_as_its_kind_usually_is() {
+    let mut world = World::new(sheet(400, 2000));
+    world.write(&["a", "b", "c", "d", "e"]);
+    let geometry = world.pages.geometry();
+    let kinds = ["text", "date", "signature", "stamp", "initials"];
+    for (block, kind) in kinds.iter().enumerate() {
+        world.caret(block, 1);
+        let args = Args::new().with("id", word(kind)).with("name", word("N")).with("type", word(kind));
+        world.run(field::INSERT_FIELD, &args);
+    }
+    let list = paint(&world.settle()[0], &geometry);
+    let sizes: Vec<(i32, i32)> = boxes(&list).iter().map(|(_, rect)| (rect.width.0, rect.height.0)).collect();
+    assert_eq!(sizes, [(9600, 1152), (4416, 1152), (12_000, 3840), (12_000, 3840), (6192, 2064)]);
+    assert_eq!(field::usual(None), field::usual(Some("choice")));
+    // A size it says is its size, whatever its kind.
+    world.run(field::SET_FIELD, &Args::new().with("id", word("date")).with("width", int(6400)));
+    let list = paint(&world.settle()[0], &geometry);
+    assert_eq!(boxes(&list)[1].1.width.0, 6400);
 }

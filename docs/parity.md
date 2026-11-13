@@ -58,7 +58,7 @@ Nothing in CLM itself uses this editor yet (`integrations/clm/README.md`). Every
 
 | Item | Verdict | Evidence | Missing |
 | --- | --- | --- | --- |
-| Nine types with per-type settings, sizes, resize, auto-size | `partly` | `field::KINDS` has the nine; `set-field`; resize by mouse in the shell | One size range for all kinds (`SIDES`, 1 to 4,000 points). No default, least or most size per kind, no auto-size |
+| Nine types with per-type settings, sizes, resize, auto-size | `met differently` | `field::KINDS` has the nine; `set-field`; `field::usual` gives each kind its size where none is said; the shell's corner follows the old rules (a date no taller, a stamp and initials in their shape, at most 600 by 450 points) | No auto-size written back: an empty box grows to hold its name as it is drawn, and a filled one flows (ADR 0063). The limits are the gesture's, not the command's |
 | Inline atom: chip when empty, wrapping text when filled | `met` | `a_field_is_a_box_in_its_line…`, `a_field_its_writer_filled_is_words_in_its_line_that_go_on_over_lines_with_it` (ADR 0063) | A field a party fills stays a box when filled, as the old assigned chip did |
 | Block (floating) and cover variables | `partly` | `field-x`/`field-y`; `a_field_that_floats_takes_no_room…` | Floats from its block's corner, not from the page container. Cover fields are not built (the cover is the application's, ADR 0032) |
 | The ten variable commands | `met differently` | `insert-field`, `set-field` (`x`,`y` to float, none to stand in line), `remove-field`, `settle-fields`; copy and paste of a field | No cover command. No untracked or history-skipping update (none is needed: places are not stored) |
@@ -213,7 +213,7 @@ Visible to a user, or blocking the move of CLM, most important first:
    The Filament and clause editors keep those bytes where they kept JSON.
 6. **The signed PDF has no form fields** to fill in a PDF reader. (Values are filled for one file
    with `values`, and the validity pages come after the last as pictures: `appendix`.)
-7. **Fields**: no cover fields; no size limits per kind.
+7. **Fields**: no cover fields.
 8. Notes, AI findings and search rows are kept against a block's `id` (every block has one) or
    the name the application gave it; the rows CLM holds today name the old ids, which come over as
    `ref`.
@@ -237,5 +237,5 @@ run or a longer read of `shell/editor.js` than this pass gave it. Figures quoted
 
 ## Tally
 
-103 items: `met` 31, `met differently` 30, `replaced by design` 22, `partly` 15, `not met` 1,
+103 items: `met` 31, `met differently` 31, `replaced by design` 22, `partly` 14, `not met` 1,
 `application side` 4.

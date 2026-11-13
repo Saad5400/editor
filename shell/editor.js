@@ -18,6 +18,9 @@ const PICTURES = /^image\/(png|jpeg|gif|webp)$/;
 const WORD = /\.docx$/i;
 /** The largest file kept in the document itself, in bytes: as its address it is a third longer. */
 const KEPT_INSIDE = 2_900_000;
+/** The least and the most a field's box is drawn to by its corner, across and down, in 1/64 point. */
+const FIELD_LEAST = [24 * 64, 12 * 64];
+const FIELD_MOST = [600 * 64, 450 * 64];
 /** No picture is put in wider than this, in points. */
 const WIDEST = 420;
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
@@ -1804,7 +1807,16 @@ export class EditorView {
             return { x: sx < 0 ? field.x + field.width - width : field.x, y: sy < 0 ? field.y + field.height - height : field.y, width, height, across, down };
         }
         if (corner) {
-            const [width, height] = [Math.max(least, field.width + across), Math.max(least, field.height + down)];
+            // A field is no narrower than a few letters and no larger than a good part of a page.
+            // Only words and what is drawn — a signature, initials, a stamp — are made taller;
+            // a stamp and initials keep their shape.
+            const drawn = ['signature', 'initials', 'stamp'].includes(field.type);
+            const width = Math.min(FIELD_MOST[0], Math.max(FIELD_LEAST[0], field.width + across));
+            let height = field.type === 'text' || drawn ? Math.min(FIELD_MOST[1], Math.max(FIELD_LEAST[1], field.height + down)) : field.height;
+            if (field.type === 'stamp' || field.type === 'initials') {
+                height = Math.min(FIELD_MOST[1], (width * field.height) / field.width);
+                return { x: field.x, y: field.y, width: (height * field.width) / field.height, height, across, down };
+            }
             return { x: field.x, y: field.y, width, height, across, down };
         }
         return { x: field.x + across, y: field.y + down, width: field.width, height: field.height, across, down };

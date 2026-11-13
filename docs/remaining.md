@@ -146,7 +146,7 @@ a reader who had not written it. What it found and the groups above did not say,
   or groups' names in them, a list that opens to the side for a table's size.
 - **Fields**: (one is dragged from the application's list onto the page and stands in the line
   or floats where it fell: `DRAGGED`, `view.putAt`); a field a party fills keeps its box when filled, and words longer than a line go on over lines inside it
-  (one its writer filled stands in its line as words: ADR 0063); no least and most size by kind; a calendar to pick a Hijri date from is the
+  (one its writer filled stands in its line as words: ADR 0063; a field that says no size has its kind's usual one, and its corner is drawn by its kind's rules — a date no taller, a stamp and initials in their shape, none past 600 by 450 points); a calendar to pick a Hijri date from is the
   application's (a field says its date is Hijri — `calendar: 'hijri'` — and takes thirty days
   a month at most; a field chosen from may take the filler's own words too: `other`).
 - **Whole-document words and HTML** are built (`/v1/docs/<doc>/text`, `/html`; `view.text()`,
@@ -193,7 +193,7 @@ a reader who had not written it. What it found and the groups above did not say,
   reading layout, a tap and typing in WebKit set up as an iPhone).
 - Composing with a real Japanese, Chinese or telephone keyboard.
 - The contracts of production (244 local ones come over whole).
-- Safari itself on a telephone (`cargo xtask webkit-test` runs 239 of the browser's checks in
-  WebKit, the engine Safari is built on, and `cargo xtask firefox-test` 239 in Firefox; composing
+- Safari itself on a telephone (`cargo xtask webkit-test` runs 240 of the browser's checks in
+  WebKit, the engine Safari is built on, and `cargo xtask firefox-test` 240 in Firefox; composing
   and fingers that hold and draw are driven only in Chromium).
 - The Word file opened in Word itself (LibreOffice opens and prints it).
