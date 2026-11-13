@@ -136,11 +136,10 @@ def main():
                 name, tag, options = rand.choice(items)
                 if tag == 'SELECT':
                     value = rand.choice(options)
-                    # The bar shows what is so a frame later: a list may be grey by now.
-                    if page.evaluate("(name) => document.querySelector(`.ed-bar [data-item=\"${name}\"]`)?.disabled !== false", name):
-                        return f'choose {name} (grey by then)'
-                    page.select_option(f'.ed-bar [data-item="{name}"]', value)
-                    return f'choose {name}={value}'
+                    # The bar shows what is so a frame later: a list may be grey by now. Looked at
+                    # and chosen from in one step, so that it cannot turn grey in between.
+                    chosen = page.evaluate("([name, value]) => { const item = document.querySelector(`.ed-bar [data-item=\"${name}\"]`); if (!item || item.disabled) return false; item.value = value; item.dispatchEvent(new Event('input', { bubbles: true })); item.dispatchEvent(new Event('change', { bubbles: true })); return true; }", [name, value])
+                    return f'choose {name}={value}' if chosen else f'choose {name} (grey by then)'
                 # The bar may have greyed the button since it was listed, or — a bar over what is
                 # picked, or at a picture — gone with it.
                 pressed = page.evaluate("(name) => { const item = document.querySelector(`.ed-bar [data-item=\"${name}\"]`); if (!item || item.disabled) return false; item.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); item.click(); return true; }", name)
