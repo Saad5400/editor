@@ -58,6 +58,13 @@ this user do.
 The same fonts must be on the server (its fonts directory), or the PDF it makes breaks its lines
 elsewhere than the screen does.
 
+A family needs no bold or italic file to show bold and italic text. Where a family has none —
+one regular `.ttf` — its bold is that file drawn heavier and its italic that file leaning, on
+the screen and in the PDF alike, as a browser does it; the letters are as wide as the regular
+ones, so no line breaks elsewhere. A bold or italic file of the family's own, or the bold weight
+of a file of many weights (`boldWeight`), is used where there is one. `view.families` lists the
+families the page gave, in their order.
+
 ## Commands: telling the editor what to do
 
 ```js
@@ -77,6 +84,12 @@ view.run('set-field', { id: 'buyer', value: 'Acme Ltd' });
   around them, with the colour of a filled field behind them. `ask('fields')` says `flows` of
   such a one, tells where its words start, and in `lines` the room they take on each further
   line (`x y width height`, `;` between).
+- A field may have a colour of its own: `view.run('set-field', { id, tint: 0xA5D8FFFF })` — or
+  `tint` on `insert-field` — fills its box with that colour, waiting or filled, in place of the
+  usual ones: colour each field by who fills it. `tint: null` gives it the usual colours again;
+  `ask('fields')` says each field's `tint`, and a copied field keeps it. The file to sign
+  (`clean`) is without the colour all the same, and without the name of a field nobody filled.
+  The old editor's JSON knows no such colour: set it again after bringing a document over.
 - A command acts on the caret or on what is picked, unless it names its target (`id`, `ref`).
 - Arguments are words, whole numbers, `true`/`false`, or `null` to take a setting away. Lengths
   are whole numbers of 1/64 point: 12 points is `12 * 64`. Colours are `0xRRGGBBAA`.
@@ -142,11 +155,17 @@ On a screen narrower than 640 pixels the bar is one row that is drawn through si
 its boxes whole in the window; `rows: 'wrap'` keeps it in rows there, `rows: 'one'` makes it one
 row everywhere.
 
-- **Ready items**: `undo`, `redo`, `block` (paragraph or a title), `font`, `size`, `bold`, `italic`,
+- **Ready items**: `undo`, `redo`, `block` (paragraph or a title of one of six levels), `font`
+  (the families the page gave — `fonts` in the options, else `view.families` — showing the family
+  of the caret's text), `size`, `line`, `zoom` (how large the pages are shown, with the window's
+  width and a whole page among its entries), `find`, `bold`, `italic`,
   `underline`, `strike`, `code`, `superscript`, `subscript`, `color`, `highlight`, `link`,
   `align-start`, `align-center`, `align-end`, `align-justify`, `rtl`, `ltr`, `bullets`, `numbers`,
   `legal`, `indent`, `outdent`, `quote`, `rule`, `table`, `picture`; `'|'` is a gap. Without
-  `items` the bar holds `STANDARD`.
+  `items` the bar holds `STANDARD`. A list shows what is so now also where that is none of its
+  entries: a size of 13, a line spacing of 1.2, pages at 87% after they were fitted to the window.
+  `find` opens the bar that looks for words with the keys in its box and, where the user may
+  write, the line to replace by — as Ctrl/⌘+H does.
 - **An item of your own**: `{ name, label, title?, run(view, value), on?(look), can?(view, look) }`
   is a button — lit while `on` answers `true`, grey while `can` answers `false`. With `options:
   [[value, words], …]` it is a list to choose from (`on` answers the value shown, `run` is handed
@@ -185,7 +204,8 @@ const menu = menus(view, {
 
 - **Over text picked with the mouse** a small bar (`picked`: names of toolbar items, or items
   of your own as the toolbar takes them). It comes when the button is let go and goes with what
-  is picked.
+  is picked. It stands under what is picked, clear of its lines and the line above; over it
+  where the window has no room below; and always in the window.
 - **At a `/` typed where a block starts** a list of things to put in (`slash`). What is typed
   after the sign narrows it, the arrows walk it, Enter or a click takes one — the sign and what
   followed it go first — and Escape leaves the sign a sign.
@@ -487,8 +507,8 @@ paragraph after it.
 - `view.setEditable(false)` shows the document to be read only, whatever seat the user holds;
   `true` gives them their seat back. What your application runs with `{ force: true }` is still
   done.
-- `view.fitWidth()` shows the pages as wide as the window; `setZoom`, the wheel and the keys
-  change it from there.
+- `view.fitWidth()` shows the pages as wide as the window and `view.fitPage()` a whole page in
+  it; `setZoom`, the wheel and the keys change it from there.
 - `mount(host, { placeholder: 'اكتب نص العقد هنا' })` shows those words in grey while the
   document has nothing in it.
 - An address typed out — `https://…` — and a space after it make the address a link.
@@ -587,6 +607,11 @@ one column as wide as the screen in letters of their true size, without the page
 and foot; fields that float on the printed page stand in their line. `view.setReading(false)`
 shows the printed pages, `view.setReading(true)` the column again; `view.reading` says which. It is
 this user's view only: the document, the others and the files are not touched.
+
+To show a telephone the pages as they are printed instead — every line where the PDF has it —
+leave `reading` out (or call `view.setReading(false)`) and call `view.fitWidth()` once the
+editor is mounted: the whole sheet is then as wide as the window, small but true, and two
+fingers make it larger.
 
 ## Looks and size
 

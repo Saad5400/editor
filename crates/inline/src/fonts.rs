@@ -10,6 +10,8 @@ struct Face {
     bold: bool,
     italic: bool,
     font: Arc<Font>,
+    /// The font drawn heavier, slanted, and both: what stands in for a file the family lacks.
+    styled: [Arc<Font>; 3],
 }
 
 /// Every font the layout may use. Layouts find it among the resources they are handed.
@@ -40,7 +42,8 @@ impl Fonts {
     /// Add one font file to a family. Family names are compared without regard to case, to
     /// spaces or to the signs between their words.
     pub fn add(&mut self, family: &str, bold: bool, italic: bool, font: Arc<Font>) {
-        self.families.entry(key(family)).or_default().push(Face { bold, italic, font });
+        let styled = [font.styled(true, false), font.styled(false, true), font.styled(true, true)];
+        self.families.entry(key(family)).or_default().push(Face { bold, italic, font, styled });
     }
 
     /// Try this family for every text, after the ones already named here.
@@ -64,10 +67,28 @@ impl Fonts {
     }
 
     /// The font of a family nearest to what is asked for: the weight matters more than the slant.
+    /// Where the family has no bold or no italic file, the nearest is drawn heavier or slanted,
+    /// as a browser does: bold text is never plain for want of a file.
     fn face(&self, family: &str, bold: bool, italic: bool) -> Option<&Arc<Font>> {
         let faces = self.families.get(family)?;
         let score = |face: &Face| (face.bold != bold, face.italic != italic);
-        faces.iter().min_by_key(|face| score(face)).map(|face| &face.font)
+        let face = faces.iter().min_by_key(|face| score(face))?;
+        let [heavy, slanted, both] = &face.styled;
+        Some(match (bold && !face.bold, italic && !face.italic) {
+            (false, false) => &face.font,
+            (true, false) => heavy,
+            (false, true) => slanted,
+            (true, true) => both,
+        })
+    }
+
+    /// A font handed out here by its digest: one that was added, or one drawn heavier or slanted
+    /// from it. Whoever draws asks its [`Font::look`].
+    pub fn by_digest(&self, digest: u128) -> Option<&Arc<Font>> {
+        let faces = self.families.values().flatten();
+        faces
+            .flat_map(|face| core::iter::once(&face.font).chain(&face.styled))
+            .find(|font| font.digest() == digest)
     }
 
     /// The fonts to try for a text, in order: the families it names, then the fallbacks.

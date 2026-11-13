@@ -470,6 +470,108 @@ fn the_file_to_sign_keeps_the_words_beside_a_field_that_waits() {
     assert!(clean.len() > latin(&clean).len(), "{clean:?}");
 }
 
+/// A family given as one regular file has its bold and italic drawn from that file — heavier,
+/// leaning — and not left plain; the words are in the file once all the same. A file of many
+/// weights still gives its own bold.
+#[test]
+fn bold_and_italic_of_a_family_with_one_file_are_drawn_in_the_pdf() {
+    let dir = fresh("one-file");
+    std::fs::copy(fonts().join("CrimsonText-Regular.ttf"), dir.join("crimsontext.ttf")).unwrap();
+    let registry = Registry::build(&plugins()).unwrap();
+    let print = printer(&dir).unwrap();
+    let file = |marks: &str| {
+        let json = format!(
+            r#"{{"type":"doc","content":[{{"type":"paragraph","content":[{{"type":"text","text":"Whereas the parties agree","marks":[{marks}]}}]}}]}}"#
+        );
+        let (doc, _) = ed_clm_import::import(&json).unwrap();
+        print(&doc, &registry, &ed_bind_server::Wanted::default()).unwrap()
+    };
+    let (plain, bold) = (file(""), file(r#"{"type":"bold"}"#));
+    let (italic, both) = (file(r#"{"type":"italic"}"#), file(r#"{"type":"bold"},{"type":"italic"}"#));
+    assert!(bold.starts_with(b"%PDF-"));
+    let all = [&plain, &bold, &italic, &both];
+    for (at, one) in all.iter().enumerate() {
+        for other in &all[at + 1..] {
+            assert!(one != other, "plain, bold, italic and both are four files");
+        }
+    }
+    // One font is in each file: the heavier letters are the same file's, not another's.
+    assert!(bold.len() < plain.len() + plain.len() / 4, "{} {}", bold.len(), plain.len());
+    for (name, file) in [("plain", &plain), ("bold", &bold), ("italic", &italic), ("both", &both)] {
+        let path = dir.join(format!("{name}.pdf"));
+        std::fs::write(&path, file).unwrap();
+        let Ok(read) = std::process::Command::new("pdftotext").arg(&path).arg("-").output() else {
+            break;
+        };
+        let words: Vec<String> =
+            String::from_utf8_lossy(&read.stdout).split_whitespace().map(str::to_owned).collect();
+        assert_eq!(words, ["Whereas", "the", "parties", "agree"], "{name}");
+    }
+    // The fonts of the directory say which are drawn so, for whoever writes the file.
+    let held = ed_clm_server::fonts(&dir).unwrap();
+    let crimson = [Arc::<str>::from("crimsontext")];
+    let heavy = Arc::clone(&held.chain(&crimson, true, false)[0]);
+    let usual = Arc::clone(&held.chain(&crimson, false, false)[0]);
+    let look = heavy.look().unwrap();
+    assert_eq!((look.of, look.heavy, look.slanted), (usual.digest(), true, false));
+    assert_eq!(usual.look(), None);
+    // A file of many weights has a bold of its own: it wins, and only its italic leans.
+    std::fs::copy(fonts().join("ReadexPro-Variable.ttf"), dir.join("readexpro.ttf")).unwrap();
+    let held = ed_clm_server::fonts(&dir).unwrap();
+    let readex = [Arc::<str>::from("Readex Pro")];
+    let own = Arc::clone(&held.chain(&readex, true, false)[0]);
+    assert_eq!((own.look(), own.weight()), (None, Some(700)));
+    let leaning = held.chain(&readex, true, true)[0].look().unwrap();
+    assert_eq!((leaning.of, leaning.heavy, leaning.slanted), (own.digest(), false, true));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A field with a colour of its own is cleaned like any other: the file to sign is without its
+/// colour, and without its name where nobody filled it; what it was filled with stays.
+#[test]
+fn the_file_to_sign_is_without_a_field_s_own_colour() {
+    let registry = Registry::build(&plugins()).unwrap();
+    let print = printer(&fonts()).unwrap();
+    let json = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Name: "},
+        {"type":"variable","attrs":{"id":"f","name":"Wanted","type":"text","width":160,"height":20}},
+        {"type":"text","text":" then "},
+        {"type":"variable","attrs":{"id":"g","name":"Other","type":"text","value":"Given","participant_id":"p","width":160,"height":20}}]}]}"#;
+    let (doc, _) = ed_clm_import::import(json).unwrap();
+    let tinted = |doc: &Document, color: i64| {
+        let actor = ed_base::ActorId::new(9);
+        let mut tx = ed_api::Tx::new(registry.schema(), &[], actor, doc, 1, None, None).within(&registry);
+        for id in ["f", "g"] {
+            let args = ed_api::Args::new()
+                .with("id", AttrValue::Str(Arc::from(id)))
+                .with("tint", AttrValue::Int(color));
+            tx.run(ed_product_clm::field::SET_FIELD, &args).unwrap();
+        }
+        tx.doc().clone()
+    };
+    let (blue, green) = (tinted(&doc, 0xA5D8_FFFF), tinted(&doc, 0xB2F2_BBFF));
+    let file = |doc: &Document, clean: bool| {
+        let wanted = ed_bind_server::Wanted { clean, ..ed_bind_server::Wanted::default() };
+        print(doc, &registry, &wanted).unwrap()
+    };
+    // The colour is on the page as it is worked on, and is no part of the file to sign: cleaned,
+    // the two colours are one file, and the file of the document with the usual colours.
+    let same = |one: &[u8], other: &[u8]| one == other;
+    assert!(!same(&file(&blue, false), &file(&green, false)), "a field's own colour is drawn");
+    assert!(!same(&file(&blue, false), &file(&doc, false)));
+    assert!(same(&file(&blue, true), &file(&green, true)), "and is not in the file to sign");
+    assert!(same(&file(&blue, true), &file(&doc, true)));
+    assert!(ed_product_clm::field::colours(&blue).contains(&ed_api::display::Color(0xA5D8_FFFF)));
+    let dir = fresh("tinted");
+    let path = dir.join("file.pdf");
+    std::fs::write(&path, file(&blue, true)).unwrap();
+    if let Ok(read) = std::process::Command::new("pdftotext").arg("-layout").arg(&path).arg("-").output() {
+        let words: Vec<String> =
+            String::from_utf8_lossy(&read.stdout).split_whitespace().map(str::to_owned).collect();
+        assert_eq!(words, ["Name:", "then", "Given"]);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A long table — forty rows, as in the old suite — is on as many pages in the file as on the
 /// pages a reader sees, and each page of the file holds the rows that page holds on the screen.
 #[test]

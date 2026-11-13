@@ -364,9 +364,9 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
         // A picture the application sent along, or one written into the document itself.
         let picture =
             |src: &str| wanted.pictures.get(src).cloned().or_else(|| ed_clm_import::picture_bytes(src));
-        // The colours that mark the fields to fill: not in the file that is signed and kept.
-        let marks =
-            [ed_product_clm::field::EMPTY, ed_product_clm::field::FILLED, ed_product_clm::field::WAITED_FOR];
+        // The colours that mark the fields to fill, the usual ones and those fields say for
+        // themselves: not in the file that is signed and kept.
+        let marks = ed_product_clm::field::colours(doc);
         if let Some(read) = unpaged(doc, registry, wanted, &picture, family.as_deref(), &marks) {
             return Ok(read);
         }
@@ -390,8 +390,10 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
         }
         if wanted.clean {
             let waiting = [ed_product_clm::field::EMPTY, ed_product_clm::field::WAITED_FOR];
-            for list in &mut lists {
-                cleaned(list, &marks, &waiting);
+            let own = waiting_tinted(doc, registry, &pages);
+            for (page, list) in lists.iter_mut().enumerate() {
+                let held: Vec<_> = own.iter().filter(|(on, _)| *on == page).map(|(_, rect)| *rect).collect();
+                cleaned(list, &marks, &waiting, &held);
             }
         }
         let font = |digest: u128| {
@@ -403,7 +405,11 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
         let sheet = pages.geometry();
         let has = |src: &str| picture(src).is_some();
         let covered = papered(&mut lists, wanted, (sheet.width, sheet.height), &has)?;
-        let sources = ed_pdf::Sources { font: &font, weight: &weight, image: &picture };
+        let styled = |digest: u128| {
+            let look = fonts.by_digest(digest)?.look()?;
+            Some((look.of, look.heavy, look.slanted))
+        };
+        let sources = ed_pdf::Sources { font: &font, weight: &weight, styled: &styled, image: &picture };
         // Text that leads somewhere can be clicked in the file, and its titles are listed beside
         // its pages.
         let found = registry.landmarks(doc, &pages);
@@ -513,19 +519,58 @@ fn sized(
     (sizes, marks)
 }
 
+/// Where the fields stand that wait to be filled and have a colour of their own: each one's
+/// page and its box there. Their colour does not say that they wait — a filled field of the
+/// same party has it too — so their place does.
+fn waiting_tinted(
+    doc: &Document,
+    registry: &Registry,
+    pages: &Paginator,
+) -> Vec<(usize, ed_api::display::Rect)> {
+    use ed_api::model::AttrValue;
+    let asked = ed_api::Name::new(ed_product_clm::field::FIELDS);
+    let fields = registry.ask(&asked, doc, &ed_api::Args::new()).unwrap_or_default();
+    let mut places = pages.places();
+    let waits = |field: &&ed_api::Told| {
+        field.said.get("tint").is_some() && field.said.get("filled") == Some(&AttrValue::Bool(false))
+    };
+    let mut found = Vec::new();
+    for field in fields.iter().filter(waits) {
+        found.extend(field.at.and_then(|(node, offset)| places.object(node, offset)));
+    }
+    found
+}
+
+/// Whether two boxes share any of the page.
+fn overlap(one: &ed_api::display::Rect, other: &ed_api::display::Rect) -> bool {
+    let apart = |from: Au, length: Au, other_from: Au, other_length: Au| {
+        from.0.saturating_add(length.0) <= other_from.0
+            || other_from.0.saturating_add(other_length.0) <= from.0
+    };
+    !apart(one.x, one.width, other.x, other.width) && !apart(one.y, one.height, other.y, other.height)
+}
+
 /// A page as the file that is signed and kept shows it: without the colours that mark fields,
 /// and without the name a field nobody filled shows in its place — there the page is empty,
-/// for whoever fills it. The texts of the page still say which run each is of.
+/// for whoever fills it. A box waits where its colour is one of `waiting`, or where it stands
+/// on one of the places `held` — those of waiting fields with a colour of their own. The texts
+/// of the page still say which run each is of.
 fn cleaned(
     list: &mut ed_api::display::List,
     marks: &[ed_api::display::Color],
     waiting: &[ed_api::display::Color],
+    held: &[ed_api::display::Rect],
 ) {
     let boxes: Vec<ed_api::display::Rect> = list
         .items
         .iter()
         .filter_map(|item| match item {
             Item::Fill { rect, color } if waiting.contains(color) => Some(*rect),
+            Item::Fill { rect, color }
+                if marks.contains(color) && held.iter().any(|place| overlap(place, rect)) =>
+            {
+                Some(*rect)
+            }
             _ => None,
         })
         .collect();
@@ -855,7 +900,18 @@ mod tests {
                 text(7, "after"),
             ],
         };
-        cleaned(&mut list, &[EMPTY, FILLED, WAITED_FOR], &[EMPTY, WAITED_FOR]);
+        // Two fields with one colour of their own, the first of which waits: where it stands says so.
+        let own = Color(0x1234_56FF);
+        let more = list.items.len();
+        list.items.extend([
+            Item::Fill { rect: at(5000, 0, 500, 200), color: own },
+            words(5100, 100),
+            Item::Fill { rect: at(6000, 0, 500, 200), color: own },
+            words(6100, 100),
+        ]);
+        list.texts.extend([text(more + 1, "its name"), text(more + 3, "its value")]);
+        let held = [at(5010, 10, 480, 180)];
+        cleaned(&mut list, &[EMPTY, FILLED, WAITED_FOR, own], &[EMPTY, WAITED_FOR], &held);
         let stand: Vec<i32> = list
             .items
             .iter()
@@ -864,8 +920,8 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!((list.items.len(), stand), (3, vec![0, 2100, 4000]));
+        assert_eq!((list.items.len(), stand), (4, vec![0, 2100, 4000, 6100]));
         let told: Vec<(usize, &str)> = list.texts.iter().map(|text| (text.item, &*text.text)).collect();
-        assert_eq!(told, [(0, "before"), (1, "a value"), (2, "after")]);
+        assert_eq!(told, [(0, "before"), (1, "a value"), (2, "after"), (3, "its value")]);
     }
 }

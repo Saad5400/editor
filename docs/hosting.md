@@ -34,6 +34,10 @@ ed-clm-server <address> <documents> <secret file> [application's address [fonts 
     and `readexpro` are one) —; a line that names a family the directory has not, or one whose
     file has a single weight, stops the server from starting, with the line said. A family's
     own bold file, if it is of many weights too, is read at the bold weight.
+  - **Bold and italic without a file.** A family that has one regular file and no bold or
+    italic one still shows bold and italic text: the file's letters are drawn heavier, or
+    leaning, in the browser and in the PDF alike, and are as wide as the regular ones. Give a
+    bold file where the family has a drawn bold you want; it is used in place of that.
   - **Families that stand in.** A file `stand-ins.txt` in the directory says which family sets
     text that asks for one you have no file of, a line each: `Arial = liberationsans`. In the
     browser, name the family you want in `fonts`: `{ family: 'Arial', url: '/fonts/liberationsans.ttf' }`.

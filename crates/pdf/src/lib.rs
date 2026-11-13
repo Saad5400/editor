@@ -15,7 +15,7 @@ use krilla::image::Image;
 use krilla::num::NormalizedF32;
 use krilla::outline::{Outline, OutlineNode};
 use krilla::page::PageSettings;
-use krilla::paint::Fill;
+use krilla::paint::{Fill, LineJoin, Stroke};
 use krilla::surface::{Location, Surface};
 use krilla::text::{Font, Glyph, GlyphId};
 
@@ -26,6 +26,10 @@ pub struct Sources<'a> {
     /// The weight that font's file is read at, where it holds many weights and another than the
     /// one it starts from is meant (`ed_text::Font::weight`).
     pub weight: &'a dyn Fn(u128) -> Option<u16>,
+    /// For a font that is another one drawn heavier or slanted — a family with no bold or italic
+    /// file (`ed_text::Font::look`) — that font's digest, whether heavier, whether slanted.
+    /// `font` and `weight` are asked for that font, never for this one.
+    pub styled: &'a dyn Fn(u128) -> Option<(u128, bool, bool)>,
     /// A picture's file by the address the document names it with: PNG, JPEG, GIF or WebP.
     pub image: &'a dyn Fn(&str) -> Option<Vec<u8>>,
 }
@@ -115,6 +119,19 @@ fn placed(glyphs: &[GlyphAt], size: Au, ranges: Option<&[(u32, u32)]>) -> Vec<Pl
     out
 }
 
+/// How much thicker a font drawn heavier is, as a part of its size: a line of this width around
+/// each glyph, as browsers thicken a font that has no bold.
+const HEAVIER: f32 = 1.0 / 28.0;
+
+/// How far a slanted font leans to the right for each unit it rises.
+const SLANT: f32 = 0.2;
+
+/// The line drawn around the glyphs of a font drawn heavier, in the colour they are filled with.
+fn thickening(color: Color, size: f32) -> Stroke {
+    let Fill { paint, opacity, .. } = fill(color);
+    Stroke { paint, opacity, width: size * HEAVIER, line_join: LineJoin::Round, ..Stroke::default() }
+}
+
 struct Writer<'a> {
     sources: &'a Sources<'a>,
     fonts: BTreeMap<u128, Font>,
@@ -174,12 +191,20 @@ impl Writer<'_> {
                     }
                 }
                 Item::Glyphs { font, size, color, x, y, glyphs } => {
-                    let font = self.font(*font)?;
+                    let (of, heavy, slanted) = (self.sources.styled)(*font).unwrap_or((*font, false, false));
+                    let font = self.font(of)?;
                     let known = list.text_of(index);
                     let run = placed(glyphs, *size, known.map(|known| known.ranges.as_slice()));
                     let first = glyphs.first().map_or(Au::ZERO, |glyph| glyph.x);
                     let start = Point::from_xy(pt(*x) + pt(first), pt(*y));
                     surface.set_fill(Some(fill(*color)));
+                    // Heavier is the same glyphs once, filled and drawn around; slanted is the
+                    // run leaning about its baseline. The text is in the file once either way.
+                    surface.set_stroke(heavy.then(|| thickening(*color, pt(*size))));
+                    if slanted {
+                        let lean = Transform::from_row(1.0, 0.0, -SLANT, 1.0, SLANT * pt(*y), 0.0);
+                        surface.push_transform(&lean);
+                    }
                     surface.draw_glyphs(
                         start,
                         &run,
@@ -188,6 +213,10 @@ impl Writer<'_> {
                         pt(*size),
                         false,
                     );
+                    if slanted {
+                        surface.pop();
+                    }
+                    surface.set_stroke(None);
                 }
                 Item::Image { src, rect } => {
                     let size = Size::from_wh(pt(rect.width), pt(rect.height));

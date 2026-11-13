@@ -53,6 +53,9 @@ const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48];
 
 /** The colour a look holds (red, green, blue, how solid) as `#rrggbb`. */
 const hex = (color) => `#${(color >>> 8).toString(16).padStart(6, '0')}`;
+/** A family's name as the engine tells families apart: its letters and digits, in small letters. */
+const family = (name) => [...String(name).toLowerCase()].filter((sign) => /[\p{L}\p{N}]/u.test(sign)).join('');
+
 const solid = (text) => Number.parseInt(text.slice(1), 16) * 256 + 255;
 
 /** A step of a block's indent, in 1/64 point, and how many a block takes at most. */
@@ -82,19 +85,25 @@ export const ITEMS = {
     undo: { draw: 'undo', run: (view) => view.undo(), can: (view, look) => look.canUndo },
     redo: { draw: 'redo', run: (view) => view.redo(), can: (view, look) => look.canRedo },
     block: {
-        options: [0, 1, 2, 3, 4].map((level) => [String(level), `level-${level}`]),
+        options: [0, 1, 2, 3, 4, 5, 6].map((level) => [String(level), `level-${level}`]),
         on: (look) => String(look.attrs.level ?? 0),
         run: (view, value) => view.run('set-heading', { level: Number(value) }),
     },
+    // The families the page gave the editor (`fonts` in the options, else `view.families`). It
+    // shows the family of the caret's text: the one the text names, or the first of the page's,
+    // which text that names none is set in.
     font: {
         options: [],
-        on: (look) => (look.mixed.includes('font') ? null : (look.props.font ?? '')),
+        on: (look, view, families = []) => (look.mixed.includes('font') ? null : (look.props.font ?? families[0] ?? '')),
+        // `Readex Pro` and `readexpro` are one family, as the engine tells families apart.
+        same: (one, other) => family(one) === family(other),
         run: given('set-font'),
     },
     size: {
         options: [['', 'size'], ...SIZES.map((size) => [String(size * 64), String(size)])],
-        // The size the text says, or the one its block gives it where that is one of the list's.
-        on: (look) => (look.mixed.includes('size') ? null : String(look.props.size ?? (SIZES.includes((look.size ?? 0) / 64) ? look.size : ''))),
+        // The size the text says, or the one its block gives it; one the list has not is shown as it is.
+        on: (look) => (look.mixed.includes('size') ? null : String(look.props.size ?? look.size ?? '')),
+        shows: (value) => String(Math.round((Number(value) / 64) * 10) / 10),
         run: (view, value) => view.run('set-size', value ? { value: Number(value) } : {}),
     },
     bold: { glyph: 'B', style: 'font-weight:700', on: mark('bold'), ...command('toggle-bold') },
@@ -143,6 +152,7 @@ export const ITEMS = {
     line: {
         options: [['', 'line'], ['1000', '1'], ['1150', '1.15'], ['1500', '1.5'], ['2000', '2'], ['2500', '2.5'], ['3000', '3']],
         on: (look) => String(look.attrs['line-of-size'] ?? ''),
+        shows: (value) => String(Math.round(Number(value) / 10) / 100),
         run: (view, value) => view.run('set-line-height', value ? { 'of-size': Number(value) } : {}),
     },
     // The caret's block starts a page of its own, or no longer does.
@@ -161,7 +171,9 @@ export const ITEMS = {
         run: (view) => view.run('set-notes-place', { value: 'foot' })?.changed || view.run('set-notes-place', {}),
         can: (view) => view.can('set-notes-place', { value: 'foot' }) || view.can('set-notes-place', {}),
     },
-    find: { draw: 'find', run: (view) => view.onFind?.(false), can: (view) => Boolean(view.onFind) },
+    // The bar to look for words opens with its line to replace by, as its label says, and the
+    // keys go to its box (`away`): what is typed next is looked for, not written into the document.
+    find: { draw: 'find', away: true, reads: true, run: (view) => view.onFind?.(true), can: (view) => Boolean(view.onFind) },
     clear: { draw: 'clear', run: (view) => view.run('set-looks', {}), can: (view) => view.can('set-looks', {}) },
     painter: {
         draw: 'painter',
@@ -188,21 +200,21 @@ export const ITEMS = {
     // (From a list of things to put in, where there is no grid, it is three by three.)
     table: { draw: 'table', grid: [6, 8], ...command('insert-table', { rows: 3, cols: 3 }) },
     // How large the pages are shown.
+    // The list shows how large the pages are now, whatever made them so — the list, the window's
+    // width, the wheel: a size it has not is shown as its percentage.
     zoom: {
-        options: [['', 'zoom'], ['fit', 'zoom-fit'], ['0.5', '50%'], ['0.75', '75%'], ['1', '100%'], ['1.25', '125%'], ['1.5', '150%'], ['2', '200%']],
+        options: [['fit', 'zoom-fit'], ['page', 'zoom-page'], ['0.5', '50%'], ['0.75', '75%'], ['1', '100%'], ['1.25', '125%'], ['1.5', '150%'], ['2', '200%']],
         reads: true,
-        on: (look, view) => {
-            const now = Math.round(view.zoom * 100) / 100;
-            return [0.5, 0.75, 1, 1.25, 1.5, 2].includes(now) ? String(now) : '';
-        },
-        run: (view, value) => (value === 'fit' ? view.fitWidth() : value && view.setZoom(Number(value))),
+        on: (look, view) => String(Math.round(view.zoom * 100) / 100),
+        shows: (value) => `${Math.round(Number(value) * 100)}%`,
+        run: (view, value) => (value === 'fit' ? view.fitWidth() : value === 'page' ? view.fitPage() : value && view.setZoom(Number(value))),
     },
     picture: { draw: 'picture', file: 'image/*', run: (view, file) => view.insertPicture(file) },
 };
 
 /** What a bar holds when nothing is said. */
 export const STANDARD = [
-    'undo', 'redo', 'painter', '|', 'block', 'size', '|', 'bold', 'italic', 'underline', 'strike', 'color', 'highlight', 'link', 'clear',
+    'undo', 'redo', 'painter', '|', 'block', 'font', 'size', '|', 'bold', 'italic', 'underline', 'strike', 'color', 'highlight', 'link', 'clear',
     '|', 'align-start', 'align-center', 'align-end', 'align-justify', 'line', 'rtl', 'ltr',
     '|', 'bullets', 'numbers', 'checks', 'outdent', 'indent', 'quote', '|', 'table', 'picture', 'rule', 'page-break', 'symbols', 'contents', '|', 'find', 'count', 'zoom',
 ];
@@ -219,6 +231,8 @@ export const WORDS = {
         'level-2': 'عنوان فرعي',
         'level-3': 'عنوان أصغر',
         'level-4': 'عنوان صغير',
+        'level-5': 'عنوان من المستوى الخامس',
+        'level-6': 'عنوان من المستوى السادس',
         font: 'نوع الخط',
         size: 'حجم الخط',
         bold: 'خط عريض',
@@ -254,6 +268,7 @@ export const WORDS = {
         'table-size': 'اختر عدد الصفوف والأعمدة',
         zoom: 'حجم العرض',
         'zoom-fit': 'ملء عرض النافذة',
+        'zoom-page': 'إظهار الصفحة كاملة',
         checks: 'قائمة مهام بمربعات اختيار',
         'color-auto': 'اللون التلقائي',
         'color-none': 'بدون تظليل',
@@ -280,6 +295,8 @@ export const WORDS = {
         'level-2': 'Subtitle',
         'level-3': 'Smaller title',
         'level-4': 'Small title',
+        'level-5': 'Title of level five',
+        'level-6': 'Title of level six',
         font: 'Font',
         size: 'Size',
         bold: 'Bold',
@@ -315,6 +332,7 @@ export const WORDS = {
         'table-size': 'Choose rows and columns',
         zoom: 'Zoom',
         'zoom-fit': 'Fit the window',
+        'zoom-page': 'Fit the whole page',
         checks: 'List of things to tick',
         'color-auto': 'Automatic',
         'color-none': 'No highlight',
@@ -407,6 +425,8 @@ export function toolbar(view, host, options = {}) {
     bar.setAttribute('role', 'toolbar');
     bar.setAttribute('aria-label', say('bar'));
     const shown = [];
+    // The families a list of fonts offers: those the options say, else those the page gave the editor.
+    const families = options.fonts ?? view.families ?? [];
     // A box stands under its button, from the button's own edge, and inside the bar's width.
     const under = (box, element) => {
         // In a bar of one row, which is drawn through sideways, a box stands by the window: it
@@ -628,7 +648,9 @@ export function toolbar(view, host, options = {}) {
         } else {
             item.run(view, value);
         }
-        view.focus();
+        if (!item.away) {
+            view.focus();
+        }
     };
     const face = (item, into) => {
         if (item.draw) {
@@ -670,15 +692,24 @@ export function toolbar(view, host, options = {}) {
         let element;
         if (item.options) {
             element = page.createElement('select');
-            const list = item.name === 'font' ? (options.fonts ?? []).map((family) => [family, family]) : item.options;
-            const first = item.name === 'font' ? [['', say('font')]] : [];
+            const list = item.name === 'font' ? families.map((name) => [name, name]) : item.options;
+            const first = item.name === 'font' && families.length === 0 ? [['', say('font')]] : [];
             for (const [value, name] of [...first, ...list]) {
                 const option = page.createElement('option');
                 option.value = value;
                 option.textContent = say(name);
                 element.append(option);
             }
-            element.addEventListener('change', () => done(item, element.value));
+            // A value the list has not is shown all the same, by an entry kept for that alone.
+            const spare = page.createElement('option');
+            spare.hidden = true;
+            spare.dataset.spare = '';
+            element.append(spare);
+            element.addEventListener('change', () => {
+                done(item, element.value);
+                // What was chosen may not be what is so now: fitted to the window, a percentage.
+                refresh();
+            });
         } else if (item.input === 'color') {
             element = page.createElement('label');
             face(item, element);
@@ -786,11 +817,19 @@ export function toolbar(view, host, options = {}) {
         for (const { item, element } of shown) {
             // What only tells is there for a reader too.
             const may = (writes || item.reads === true) && (item.can ? item.can(view, look) : item.command ? view.can(...item.command) : true);
-            const on = item.on ? item.on(look, view) : undefined;
+            const on = item.on ? item.on(look, view, families) : undefined;
             if (element.tagName === 'SELECT') {
                 element.disabled = !may;
-                element.value = on ?? '';
-                if (element.value !== (on ?? '')) {
+                const wanted = on ?? '';
+                const spare = element.querySelector('option[data-spare]');
+                const listed = [...element.options].find((option) => option !== spare && (option.value === wanted || (wanted !== '' && item.same?.(option.value, wanted))));
+                if (listed) {
+                    element.value = listed.value;
+                } else if (wanted !== '' && spare) {
+                    spare.value = wanted;
+                    spare.textContent = item.shows ? item.shows(wanted) : wanted;
+                    element.value = wanted;
+                } else {
                     element.selectedIndex = -1;
                 }
             } else if (item.input === 'color') {

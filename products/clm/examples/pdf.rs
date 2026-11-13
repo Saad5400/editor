@@ -70,7 +70,8 @@ fn main() {
         fonts.add(family, false, false, font);
         fonts.fall_back_to(family);
     }
-    pages.set_resources(Resources::new().with(Arc::new(fonts)));
+    let fonts = Arc::new(fonts);
+    pages.set_resources(Resources::new().with(Arc::clone(&fonts)));
     let mut view = View::new(Editor::new(Arc::clone(&registry), replica, 1), pages);
     view.press(ed_engine::Motion::DocStart, false);
     let mut run = |name: &str, args: Args| {
@@ -164,7 +165,12 @@ fn main() {
     }
     let sheet = view.pages().geometry();
     let marks = marks(registry.landmarks(view.editor().view(), view.pages()));
-    let sources = Sources { font: &font, weight: &|_| None, image: &picture };
+    // Bold and italic text of these families is drawn from their one file.
+    let styled = |digest: u128| {
+        let look = fonts.by_digest(digest)?.look()?;
+        Some((look.of, look.heavy, look.slanted))
+    };
+    let sources = Sources { font: &font, weight: &|_| None, styled: &styled, image: &picture };
     let bytes = ed_pdf::export_with(&lists, sheet.width, sheet.height, &sources, &marks).unwrap();
     if let Some(out) = &out {
         std::fs::write(out, &bytes).unwrap();

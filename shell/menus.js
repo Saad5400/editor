@@ -565,14 +565,25 @@ export function menus(view, options = {}) {
             over = { box, bar: toolbar(view, box, { items: picked, lang, dir, words: options.words }) };
         }
         const [a, b] = found;
-        const upper = a.page < b.page || (a.page === b.page && a.y <= b.y) ? a : b;
-        const spot = view.spot(upper);
-        const wide = view.pages.clientWidth;
+        const first = a.page < b.page || (a.page === b.page && a.y <= b.y);
+        const [upper, lower] = first ? [a, b] : [b, a];
+        const k = view.scale / 64;
         const { offsetWidth, offsetHeight } = over.box;
-        over.box.style.left = `${Math.min(Math.max(spot.left - offsetWidth / 2, 4), Math.max(wide - offsetWidth - 4, 4))}px`;
-        // Above the first line of what is picked; under it where there is no room above.
-        const above = spot.top - offsetHeight - 8;
-        over.box.style.top = `${above >= 0 ? above : spot.top + upper.height * (view.scale / 64) + 8}px`;
+        // What of the pages the window shows, in the pages' own pixels.
+        const [seen, all] = [view.host.getBoundingClientRect(), view.pages.getBoundingClientRect()];
+        const top = seen.top - all.top + (view.covered?.() ?? 0);
+        const bottom = Math.min(seen.top - all.top + view.host.clientHeight, view.pages.clientHeight);
+        // Under the last line of what is picked, where neither that line nor the one above it is
+        // covered; over the first line where the window has no room below; and never out of sight.
+        const under = view.spot(lower).top + lower.height * k + 8;
+        const above = view.spot(upper).top - offsetHeight - 8;
+        const below = under + offsetHeight + 4 <= bottom;
+        const down = below ? under : above >= top + 4 ? above : Math.min(Math.max(under, top + 4), bottom - offsetHeight - 4);
+        const middle = view.spot(below ? lower : upper).left;
+        const left = Math.max(seen.left - all.left, 0) + 4;
+        const right = Math.min(seen.left - all.left + view.host.clientWidth, view.pages.clientWidth) - offsetWidth - 4;
+        over.box.style.left = `${Math.min(Math.max(middle - offsetWidth / 2, left), Math.max(right, left))}px`;
+        over.box.style.top = `${Math.max(down, 0)}px`;
     };
     if (picked || pictures) {
         // While the button is down the text is still being picked: the bar waits for it to lift.

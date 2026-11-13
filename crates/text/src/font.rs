@@ -13,6 +13,8 @@ pub struct Font {
     digest: u128,
     /// The weight a file of many weights is read at, where one was asked for.
     weight: Option<u16>,
+    /// The font this one is drawn from, heavier or slanted, where it is not a file's own.
+    styled: Option<Styled>,
     units_per_em: i64,
     ascent: i64,
     descent: i64,
@@ -23,6 +25,18 @@ impl fmt::Debug for Font {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Font({:032x})", self.digest)
     }
+}
+
+/// A font drawn other than its file says: the font it is, and what whoever draws it adds. Its
+/// glyphs, their widths and its line measures are that font's, so no line breaks elsewhere.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Styled {
+    /// The digest of the font whose glyphs are drawn.
+    pub of: u128,
+    /// Drawn thicker: the bold of a family that has no bold file.
+    pub heavy: bool,
+    /// Drawn leaning: the italic of a family that has no italic file.
+    pub slanted: bool,
 }
 
 impl PartialEq for Font {
@@ -90,6 +104,7 @@ impl Font {
         Some(Arc::new(Self {
             digest,
             weight,
+            styled: None,
             units_per_em: i64::from(metrics.units_per_em),
             ascent: units(line.ascender.to_bits()),
             descent: units(line.descender.to_bits()).saturating_neg(),
@@ -106,6 +121,35 @@ impl Font {
     /// starts from was asked for: what whoever writes the font into a file must ask for too.
     pub fn weight(&self) -> Option<u16> {
         self.weight
+    }
+
+    /// This font drawn heavier, slanted or both: a font of its own digest with the same glyphs
+    /// and measures, for a family that has no bold or italic file. Itself where neither is asked.
+    pub fn styled(self: &Arc<Self>, heavy: bool, slanted: bool) -> Arc<Self> {
+        if !heavy && !slanted {
+            return Arc::clone(self);
+        }
+        let of = self.styled.map_or(self.digest, |styled| styled.of);
+        let heavy = heavy || self.styled.is_some_and(|styled| styled.heavy);
+        let slanted = slanted || self.styled.is_some_and(|styled| styled.slanted);
+        let mut digest = Digest::new(0x41);
+        digest.u128(of);
+        digest.u64(u64::from(heavy) | u64::from(slanted) << 1);
+        Arc::new(Self {
+            inner: self.inner.clone(),
+            digest: digest.finish(),
+            weight: self.weight,
+            styled: Some(Styled { of, heavy, slanted }),
+            units_per_em: self.units_per_em,
+            ascent: self.ascent,
+            descent: self.descent,
+            gap: self.gap,
+        })
+    }
+
+    /// What whoever draws this font adds to its glyphs, where it is one made by [`Font::styled`].
+    pub fn look(&self) -> Option<Styled> {
+        self.styled
     }
 
     /// Whether the font has a glyph for the character.

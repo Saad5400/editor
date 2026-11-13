@@ -933,7 +933,11 @@ impl Session {
         let Some(font) = Font::at_weight(bytes, (weight != 0).then_some(weight)) else {
             return false;
         };
-        self.by_digest.insert(font.digest(), Arc::clone(&font));
+        // The font drawn heavier or slanted, for a family with no file for that, has the same shapes.
+        for (heavy, slanted) in [(false, false), (true, false), (false, true), (true, true)] {
+            let styled = font.styled(heavy, slanted);
+            self.by_digest.insert(styled.digest(), styled);
+        }
         self.fonts.add(family, bold, italic, font);
         self.fonts_changed();
         true
@@ -1491,20 +1495,31 @@ impl Session {
         out.0
     }
 
+    /// What the shell adds when it draws a font's glyphs, the font's digest in four words, low
+    /// first: 1 where they are drawn heavier, 2 where they are slanted, 3 for both; nought for a
+    /// font drawn as its file is, or one not known. A family with no bold or italic file is
+    /// drawn so (`ed_text::Font::styled`).
+    pub fn font_look(&self, request: &[u8]) -> u32 {
+        let look = Self::digest(&mut In(request)).and_then(|digest| self.by_digest.get(&digest)?.look());
+        look.map_or(0, |look| u32::from(look.heavy) | u32::from(look.slanted) << 1)
+    }
+
+    /// A font's digest as requests say it: four words, low first.
+    fn digest(input: &mut In<'_>) -> Option<u128> {
+        let mut digest = 0_u128;
+        for shift in [0_u32, 32, 64, 96] {
+            digest |= u128::from(input.word()?) << shift;
+        }
+        Some(digest)
+    }
+
     /// The shapes of glyphs. The request is a font's digest in four words, low first, then glyph ids. The
     /// reply is the font's units per em, then per glyph a count of words and that many words: a step's
     /// kind (0 move, 1 line, 2 curve with one control point, 3 curve with two, 4 close) and its numbers as
     /// 32-bit floats, in font units with y upwards. Empty if the font is not known.
     pub fn outlines(&self, request: &[u8]) -> Vec<u8> {
         let mut input = In(request);
-        let mut digest = 0_u128;
-        for shift in [0_u32, 32, 64, 96] {
-            let Some(word) = input.word() else {
-                return Vec::new();
-            };
-            digest |= u128::from(word) << shift;
-        }
-        let Some(font) = self.by_digest.get(&digest) else {
+        let Some(font) = Self::digest(&mut input).and_then(|digest| self.by_digest.get(&digest)) else {
             return Vec::new();
         };
         let mut out = Out::default();
@@ -1970,6 +1985,10 @@ macro_rules! export {
 
             pub fn outlines(&self, request: &[u8]) -> Vec<u8> {
                 self.0.outlines(request)
+            }
+
+            pub fn font_look(&self, request: &[u8]) -> u32 {
+                self.0.font_look(request)
             }
 
             pub fn ends(&mut self) -> Vec<u8> {

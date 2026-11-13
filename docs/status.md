@@ -302,6 +302,18 @@ typed letter with the page drawn again takes about 3 ms; the first one after a j
 the document about 60 ms; pasting all 3,000 paragraphs in one request takes 2 s before the first page
 shows.
 
+After a first comparison by hand with the old editor inside the application: a family given as
+one regular file has its bold and italic drawn from that file — heavier, leaning — on the canvas and
+in the PDF, with the same widths (`ed_text::Font::styled`; `a_family_with_one_file_draws_bold_and_italic_from_it`,
+`bold_and_italic_of_a_family_with_one_file_are_drawn_in_the_pdf`, and by its pixels in the browser); a
+field may have a colour of its own (`tint`), which the file to sign is without, a waiting one told from
+a filled one of the same colour by where it stands (`a_field_s_own_colour_fills_its_box_until_it_is_taken_away`,
+`the_file_to_sign_is_without_a_field_s_own_colour`); the bar's button to look for words gives the keys
+to its box; its lists show fonts, six levels of titles and what is so now where that is none of their
+entries; picking everything leaves the window where it was; the grip stays on small pages; the bar over
+picked text stands under it (`tools/web/test.py`: `synth_checks`, `list_checks`, `small_checks`,
+`find_checks`).
+
 Invariants of §4 that hold under test today: 1, 2, 3, 5 (through the reference model), 6 (within one container), 8, 9, 10, 12, 13, 14, 17,
 18, 19, 20, 21, 22, 23, 24, 25 (two cases), 26, 28, 29 (insertion, deletion, split, join), 30, 31, 32, 33 (in the corrected form
 below), 34, and 7 on one platform.

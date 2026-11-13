@@ -914,23 +914,93 @@ fn fonts_are_tried_in_the_order_asked_then_the_fallbacks() {
     let family = |name: &str| vec![Arc::<str>::from(name)];
     assert_eq!(digests(fonts.chain(&[], false, false)), [l, a]);
     assert_eq!(digests(fonts.chain(&family("AMIRI"), false, false)), [a, l]);
-    assert_eq!(digests(fonts.chain(&family("nowhere"), true, true)), [l, a]);
+    // A family with no bold or italic file gives its font drawn heavier or slanted: another font
+    // by its digest, the same file underneath.
+    let drawn = |font: &Arc<Font>, heavy, slanted| font.styled(heavy, slanted).digest();
+    let (l_both, a_both) = (drawn(latin, true, true), drawn(arabic, true, true));
+    assert_eq!(digests(fonts.chain(&family("nowhere"), true, true)), [l_both, a_both]);
     // A family is asked for its nearest font: the weight first, then the slant.
-    assert_eq!(digests(fonts.chain(&family("two"), true, false)), [a, l]);
-    assert_eq!(digests(fonts.chain(&family("two"), true, true)), [a, l]);
-    assert_eq!(digests(fonts.chain(&family("two"), false, true)), [l, a]);
+    let l_heavy = drawn(latin, true, false);
+    assert_eq!(digests(fonts.chain(&family("two"), true, false)), [a, l_heavy, drawn(arabic, true, false)]);
+    assert_eq!(
+        digests(fonts.chain(&family("two"), true, true)),
+        [drawn(arabic, false, true), l_both, a_both]
+    );
+    let (l_slanted, a_slanted) = (drawn(latin, false, true), drawn(arabic, false, true));
+    assert_eq!(digests(fonts.chain(&family("two"), false, true)), [l_slanted, a_slanted]);
     let mut slanted = Fonts::new();
     slanted.add("s", false, false, Arc::clone(latin));
     slanted.add("s", false, true, Arc::clone(arabic));
     assert_eq!(digests(slanted.chain(&family("s"), false, true)), [a]);
-    assert_eq!(digests(slanted.chain(&family("s"), true, true)), [a]);
-    assert_eq!(digests(slanted.chain(&family("s"), true, false)), [l]);
+    assert_eq!(digests(slanted.chain(&family("s"), true, true)), [drawn(arabic, true, false)]);
+    assert_eq!(digests(slanted.chain(&family("s"), true, false)), [l_heavy]);
     assert_eq!(digests(slanted.chain(&[Arc::from("s"), Arc::from("S")], false, false)), [l]);
     let mut either = Fonts::new();
     either.add("e", true, false, Arc::clone(latin));
     either.add("e", false, true, Arc::clone(arabic));
-    assert_eq!(digests(either.chain(&family("e"), true, true)), [l]);
+    assert_eq!(digests(either.chain(&family("e"), true, true)), [l_slanted]);
+    // A font that is bold already is not made lighter, nor an italic one upright.
     assert_eq!(digests(either.chain(&family("e"), false, false)), [a]);
+    assert_eq!(digests(either.chain(&family("e"), true, false)), [l]);
+}
+
+#[test]
+fn a_family_with_one_file_draws_bold_and_italic_from_it() {
+    let (latin, arabic) = files();
+    // Drawn heavier or slanted is a font of its own that says what is added and of which font;
+    // asked twice it is the same one, and its measures are the file's.
+    let heavy = latin.styled(true, false);
+    assert_ne!(heavy.digest(), latin.digest());
+    assert_eq!(heavy.digest(), latin.styled(true, false).digest());
+    let looks: Vec<_> = [(true, false), (false, true), (true, true)]
+        .iter()
+        .map(|(heavy, slanted)| {
+            latin.styled(*heavy, *slanted).look().map(|look| (look.of, look.heavy, look.slanted))
+        })
+        .collect();
+    let l = latin.digest();
+    assert_eq!(looks, [Some((l, true, false)), Some((l, false, true)), Some((l, true, true))]);
+    assert_eq!(latin.look(), None);
+    assert_eq!(latin.styled(false, false).digest(), l);
+    assert_eq!(heavy.styled(false, true).digest(), latin.styled(true, true).digest());
+    assert_eq!((heavy.ascent(pt(12)), heavy.descent(pt(12))), (latin.ascent(pt(12)), latin.descent(pt(12))));
+    let fonts = book();
+    assert_eq!(fonts.by_digest(heavy.digest()).map(|font| font.look()), Some(heavy.look()));
+    assert_eq!(fonts.by_digest(l).map(|font| font.look()), Some(None));
+    assert!(fonts.by_digest(1).is_none());
+
+    // On the page: bold and italic text of a family with one file is drawn in those fonts, and
+    // every glyph stands where it stood, so no line breaks elsewhere.
+    let places = |list: &List| -> Vec<(Au, Au, u32)> {
+        let mut found = Vec::new();
+        for item in &list.items {
+            if let Item::Glyphs { x, y, glyphs, .. } = item {
+                found.extend(glyphs.iter().map(|glyph| (x.plus(glyph.x), y.plus(glyph.y), glyph.id)));
+            }
+        }
+        found
+    };
+    let mut world = World::new(sheet(120, 2000));
+    world.write(&["plain words that take more than one line of this narrow page"]);
+    let before = world.drawn();
+    let lines: std::collections::BTreeSet<Au> = places(&before[0]).iter().map(|place| place.1).collect();
+    assert!(lines.len() > 2, "several lines");
+    world.pick(0, 0, 60);
+    world.run(marks::TOGGLE_BOLD, &Args::new());
+    let bold = world.drawn();
+    assert_eq!(places(&bold[0]), places(&before[0]));
+    assert!(glyph_runs(&bold[0]).iter().all(|run| run.0 == heavy.digest()), "{:?}", glyph_runs(&bold[0]));
+    assert_ne!(bold[0].digest(), before[0].digest(), "a page of bold text is another page");
+    world.run(marks::TOGGLE_ITALIC, &Args::new());
+    let both = world.drawn();
+    assert_eq!(places(&both[0]), places(&before[0]));
+    assert!(glyph_runs(&both[0]).iter().all(|run| run.0 == latin.styled(true, true).digest()));
+    // A family that has a file for bold uses it, and only leans it for italic.
+    world.run(marks::SET_FONT, &Args::new().with("value", word("two")));
+    let own = glyph_runs(&world.drawn()[0]);
+    assert!(own.iter().all(|run| run.0 == arabic.styled(false, true).digest()), "{own:?}");
+    world.run(marks::TOGGLE_ITALIC, &Args::new());
+    assert!(glyph_runs(&world.drawn()[0]).iter().all(|run| run.0 == arabic.digest()));
 }
 
 fn glyph_runs(list: &List) -> Vec<(u128, Au, Color, usize)> {
@@ -4438,7 +4508,7 @@ fn pages_are_written_as_a_pdf_file_or_the_reason_is_said() {
         (digest == latin.digest() || digest == arabic.digest()).then(|| bytes(name)).flatten()
     };
     let picture = |src: &str| src.strip_prefix("/fixtures/").and_then(bytes);
-    let sources = ed_pdf::Sources { font: &font, weight: &|_| None, image: &picture };
+    let sources = ed_pdf::Sources { font: &font, weight: &|_| None, styled: &|_| None, image: &picture };
     let (width, height) = (pt(260), pt(20 + 6 * 16));
     let file = ed_pdf::export(&lists, width, height, &sources).unwrap();
     assert!(file.starts_with(b"%PDF-") && file.len() > 5000, "{} bytes", file.len());
@@ -4457,7 +4527,7 @@ fn pages_are_written_as_a_pdf_file_or_the_reason_is_said() {
         &lists,
         width,
         height,
-        &ed_pdf::Sources { font: &font, weight: &|_| None, image: &none },
+        &ed_pdf::Sources { font: &font, weight: &|_| None, styled: &|_| None, image: &none },
     )
     .unwrap();
     assert!(without.len() < file.len());
@@ -4466,7 +4536,7 @@ fn pages_are_written_as_a_pdf_file_or_the_reason_is_said() {
         &lists,
         width,
         height,
-        &ed_pdf::Sources { font: &font, weight: &|_| None, image: &junk },
+        &ed_pdf::Sources { font: &font, weight: &|_| None, styled: &|_| None, image: &junk },
     )
     .unwrap();
     assert_eq!(same, without);
@@ -4475,7 +4545,7 @@ fn pages_are_written_as_a_pdf_file_or_the_reason_is_said() {
         &lists,
         width,
         height,
-        &ed_pdf::Sources { font: &only_latin, weight: &|_| None, image: &picture },
+        &ed_pdf::Sources { font: &only_latin, weight: &|_| None, styled: &|_| None, image: &picture },
     );
     assert_eq!(missing, Err(ed_pdf::ExportError::Font(arabic.digest())));
     let broken = |_: u128| Some(vec![0u8; 16]);
@@ -4483,7 +4553,7 @@ fn pages_are_written_as_a_pdf_file_or_the_reason_is_said() {
         &lists,
         width,
         height,
-        &ed_pdf::Sources { font: &broken, weight: &|_| None, image: &picture },
+        &ed_pdf::Sources { font: &broken, weight: &|_| None, styled: &|_| None, image: &picture },
     );
     assert!(matches!(no_font, Err(ed_pdf::ExportError::Font(_))));
     assert_eq!(ed_pdf::export(&lists, Au::ZERO, height, &sources), Err(ed_pdf::ExportError::Sheet));
@@ -4567,6 +4637,57 @@ fn boxes(list: &List) -> Vec<(Color, ed_display::Rect)> {
         _ => None,
     };
     list.items.iter().filter_map(filled).collect()
+}
+
+/// A field with a colour of its own (`tint`) is filled with it, waiting or filled; without one
+/// it has the usual colours again. The colour is told, carried on a copy, and checked.
+#[test]
+fn a_field_s_own_colour_fills_its_box_until_it_is_taken_away() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["abcd"]);
+    world.field(0, 2, "f1", "Name", "text");
+    let geometry = world.pages.geometry();
+    let fills = |world: &mut World| -> Vec<Color> {
+        let list = paint(&world.settle()[0], &geometry);
+        let fill = |item: &Item| match item {
+            Item::Fill { color, .. } => Some(*color),
+            _ => None,
+        };
+        list.items.iter().filter_map(fill).collect()
+    };
+    let tint = |world: &World| {
+        let told = world.registry.ask(&Name::new(field::FIELDS), world.doc(), &Args::new()).unwrap();
+        told.iter()
+            .find(|field| field.said.str("id") == Ok("f1"))
+            .and_then(|field| field.said.get("tint").cloned())
+    };
+    assert_eq!((fills(&mut world), tint(&world)), (vec![field::EMPTY], None));
+    let own = Color(0xA5D8_FF80);
+    let set = |value: AttrValue| Args::new().with("id", word("f1")).with("tint", value);
+    world.run(field::SET_FIELD, &set(int(i64::from(own.0))));
+    assert_eq!((fills(&mut world), tint(&world)), (vec![own], Some(int(i64::from(own.0)))));
+    assert_eq!(field::colours(world.doc()), [field::EMPTY, field::FILLED, field::WAITED_FOR, own]);
+    // Filled, and waited for, it keeps its colour.
+    world.fill("f1", "Saad");
+    assert_eq!(fills(&mut world), [own]);
+    world.fill("f1", "");
+    world.run(field::SET_FIELD, &Args::new().with("id", word("f1")).with("required", AttrValue::Bool(true)));
+    assert_eq!(fills(&mut world), [own]);
+    // What is no colour is refused, and changes nothing.
+    for bad in [word("blue"), int(-1), int(0x1_0000_0000), AttrValue::Bool(true)] {
+        let refused = world.try_run(field::SET_FIELD, &set(bad.clone()));
+        assert_eq!(refused, Err(CommandError::BadArg(Arc::from("tint"))), "{bad:?}");
+    }
+    assert_eq!(tint(&world), Some(int(i64::from(own.0))));
+    // Nothing for it takes it away: the usual colours again.
+    world.run(field::SET_FIELD, &set(AttrValue::Null));
+    assert_eq!((fills(&mut world), tint(&world)), (vec![field::WAITED_FOR], None));
+    assert_eq!(field::colours(world.doc()).len(), 3);
+    // A field is put in with its colour.
+    world.caret(0, 0);
+    let args = Args::new().with("id", word("f2")).with("name", word("Other")).with("type", word("text"));
+    world.run(field::INSERT_FIELD, &args.with("tint", int(0x00FF_00FF)));
+    assert_eq!(fills(&mut world), [Color(0x00FF_00FF), field::WAITED_FOR]);
 }
 
 /// The runs of letters of a page: where each starts, its baseline, how many glyphs, and its text.

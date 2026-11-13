@@ -25,6 +25,11 @@ const FIELD_LEAST = [24 * 64, 12 * 64];
 const FIELD_MOST = [600 * 64, 450 * 64];
 /** No picture is put in wider than this, in points. */
 const WIDEST = 420;
+/** How wide the grip beside a block is, in pixels (`.ed-grip`). */
+const GRIP_WIDE = 14;
+/** How much thicker a font drawn heavier is, as a part of its size, and how far a slanted one leans for each unit it rises. */
+const HEAVIER = 1 / 28;
+const SLANT = 0.2;
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
 /** The looks of text one command sets together (`set-looks`). */
@@ -617,6 +622,13 @@ export class EditorView {
     fitWidth() {
         const room = this.host.clientWidth - 2 * this.gap;
         this.setZoom((room / this.pageWidth) * this.zoom);
+    }
+
+    /** Show the pages so small, or so large, that a whole page is in the window, with a little room around it. */
+    fitPage() {
+        const across = (this.host.clientWidth - 2 * this.gap) / this.pageWidth;
+        const down = (this.host.clientHeight - 2 * this.gap) / this.pageHeight;
+        this.setZoom(Math.min(across, down) * this.zoom);
     }
 
     /**
@@ -1625,12 +1637,24 @@ export class EditorView {
             }
             const font = this.font(item);
             const size = (k * item.size) / font.unitsPerEm;
+            // A family with no bold or italic file is drawn from the file it has, as a browser
+            // does: heavier is a line around each glyph, slanted is the run leaning about its
+            // baseline. The PDF writer does the same with the same numbers.
+            const lean = font.slanted ? SLANT : 0;
+            if (font.heavy) {
+                context.strokeStyle = item.color;
+                context.lineJoin = 'round';
+                context.lineWidth = font.unitsPerEm * HEAVIER;
+            }
             for (let n = 0; n < item.count; n += 1) {
                 const path = font.paths.get(item.ids[n * 3]);
-                const x = k * (item.x + item.at[n * 3 + 1]);
+                const x = k * (item.x + item.at[n * 3 + 1] - lean * item.at[n * 3 + 2]);
                 const y = k * (item.y + item.at[n * 3 + 2]);
-                context.setTransform(size, 0, 0, -size, x, y);
+                context.setTransform(size, 0, lean * size, -size, x, y);
                 context.fill(path);
+                if (font.heavy) {
+                    context.stroke(path);
+                }
             }
         }
     }
@@ -1662,8 +1686,14 @@ export class EditorView {
     font(item) {
         let font = this.fonts.get(item.font.key);
         if (!font) {
-            font = { unitsPerEm: 1000, paths: new Map() };
+            font = { unitsPerEm: 1000, paths: new Map(), heavy: false, slanted: false };
             this.fonts.set(item.font.key, font);
+            // What is added when it is drawn: 1 heavier, 2 slanted.
+            const asked = new Request();
+            item.font.words.forEach((word) => asked.word(word));
+            const look = this.engine.font_look?.(asked.encode()) ?? 0;
+            font.heavy = (look & 1) !== 0;
+            font.slanted = (look & 2) !== 0;
         }
         const missing = new Set();
         for (let n = 0; n < item.count; n += 1) {
@@ -2341,14 +2371,26 @@ export class EditorView {
         const fromRight = block.x > (this.sheet.width * AU) / 2;
         // Beside a thing to tick the grip stands further out: its box is pressed, not the grip.
         const boxed = this.boxesOn(block.page).some((item) => item.x === block.x && item.y === block.y) ? 22 : 0;
-        this.grip.style.left = `${block.x * k + (fromRight ? 6 + boxed : -20 - boxed)}px`;
+        // It stands in the page's margin, never off the page: where the margin is too narrow for
+        // it — pages shown small — it comes nearer the text, and with no room at all it is not shown.
+        const room = fromRight ? this.pageWidth - block.x * k : block.x * k;
+        if (room < GRIP_WIDE + 2 + boxed) {
+            this.grip.remove();
+            this.plus?.remove();
+            return;
+        }
+        const gripAt = block.x * k + (fromRight ? Math.min(6 + boxed, room - GRIP_WIDE - 1) : -Math.min(20 + boxed, room - 1));
+        this.grip.style.left = `${gripAt}px`;
         this.grip.style.top = `${this.top(block.page) + block.y * k}px`;
         this.pages.append(this.grip);
         // Where the application has something to offer for a block, a sign beside the grip asks for it.
-        if (!this.onPlus) {
+        // The sign stands beyond the grip, and only where the margin has room for both.
+        const plusAt = fromRight ? gripAt + GRIP_WIDE + 2 : gripAt - 18;
+        const fits = plusAt >= 1 && plusAt + 16 <= this.pageWidth - 1;
+        if (!this.onPlus || !fits) {
             this.plus?.remove();
         }
-        if (this.onPlus) {
+        if (this.onPlus && fits) {
             if (!this.plus) {
                 this.plus = this.host.ownerDocument.createElement('button');
                 this.plus.type = 'button';
@@ -2365,7 +2407,7 @@ export class EditorView {
                     this.onPlus?.(this.gripped);
                 });
             }
-            this.plus.style.left = `${block.x * k + (fromRight ? 22 + boxed : -38 - boxed)}px`;
+            this.plus.style.left = `${plusAt}px`;
             this.plus.style.top = this.grip.style.top;
             this.pages.append(this.plus);
         }
@@ -2502,8 +2544,10 @@ export class EditorView {
             const erased = ['Backspace', 'Delete'].includes(event.key) ? this.where() : null;
             const stood = erased ? (this.ask('blocks', { ref: erased.id })?.[0]?.text ?? '') : '';
             const taken = erased && this.picked() ? this.engine.picked_text() : null;
-            // A window's height is scrolled by the key itself; the caret is not run after.
-            this.send(request, !['PageUp', 'PageDown'].includes(event.key));
+            // A window's height is scrolled by the key itself; the caret is not run after. Nor
+            // when everything is picked: what the user looks at stays where it is.
+            const all = (MAC ? event.metaKey : event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'a';
+            this.send(request, !all && !['PageUp', 'PageDown'].includes(event.key));
             if (from) {
                 this.tell(from, event);
             }

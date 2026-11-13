@@ -72,6 +72,11 @@ pub const HIJRI: &str = "hijri";
 /// True on a field that is chosen from and may also be filled with words of the filler's own.
 pub const OTHER: &str = "field-other";
 
+/// A colour of the field's own, as red, green, blue and opacity in one whole number: its box is
+/// filled with it whether it waits or was filled, in place of the usual colours — what an
+/// application colours each field with by who fills it.
+pub const TINT: &str = "field-tint";
+
 /// On a field that floats: how far its box stands across from the edge where its block's lines start,
 /// and how far down from the block's top, in 1/64 point. A field that says both takes no room in its
 /// line and is drawn over the page.
@@ -79,13 +84,13 @@ pub const X: &str = "field-x";
 pub const Y: &str = "field-y";
 
 /// Put a field at the caret: `id`, `name`, `type`, and if wanted `value`, `party`, `data`, `width`,
-/// `height`, and `x` and `y` for a field that floats. One that says no size is as large as its
+/// `height`, `tint`, and `x` and `y` for a field that floats. One that says no size is as large as its
 /// kind usually is (`usual`).
 pub const INSERT_FIELD: &str = "insert-field";
 /// Change the field named by `id`, or the one field that is picked: any of `name`, `type`, `value`,
-/// `party`, `data`, `shown`, `required`, `width`, `height`, `x`, `y`, `format`, `dir`. An empty `value`,
-/// `party`, `data` or `shown` takes it away; nothing for `x` or `y` puts a field that floats back into
-/// its line.
+/// `party`, `data`, `shown`, `required`, `width`, `height`, `x`, `y`, `format`, `dir`, `tint`. An empty
+/// `value`, `party`, `data` or `shown` takes it away; nothing for `x` or `y` puts a field that floats
+/// back into its line; nothing for `tint` gives the field the usual colours again.
 pub const SET_FIELD: &str = "set-field";
 /// Take the field named by `id` out of the text.
 pub const REMOVE_FIELD: &str = "remove-field";
@@ -96,7 +101,7 @@ pub const KINDS: [&str; 9] =
 const DRAWN: [&str; 3] = ["signature", "initials", "stamp"];
 
 /// A question: every field of the document in reading order, each with its `id`, `name`, `type`,
-/// `value`, `party`, `shown` and `data` where it has them, and whether it is `required`, `filled` and
+/// `value`, `party`, `shown`, `data` and `tint` where it has them, and whether it is `required`, `filled` and
 /// `floats` — and then how far `across` and `down` from its block's corner. Asked with `waiting` true: only the fields the document waits for before it is signed.
 /// Each record is about the field's character, so whoever lays the document out adds where its box
 /// stands.
@@ -124,7 +129,8 @@ pub fn usual(kind: Option<&str>) -> (i64, i64) {
 fn kind(props: &Props) -> Option<&str> {
     text(props, KIND).map(|kind| &**kind)
 }
-/// The colour of a box that waits to be filled, and of one that was.
+/// The colour of a box that waits to be filled, and of one that was: of fields with no colour
+/// of their own (`TINT`).
 pub const EMPTY: Color = Color(0xFFF1_C2FF);
 /// The colour of an empty field that must be filled before the document is signed.
 pub const WAITED_FOR: Color = Color(0xFFD8_A8FF);
@@ -161,6 +167,31 @@ fn side(props: &Props, name: &str, fallback: i64) -> Au {
         _ => fallback,
     };
     Au(i32::try_from(stored).unwrap_or(i32::MAX))
+}
+
+/// The colour a field says for itself, whatever is stored.
+fn tint(props: &Props) -> Option<Color> {
+    match props.get(key(TINT)) {
+        Some(AttrValue::Int(color)) => u32::try_from(*color).ok().map(Color),
+        _ => None,
+    }
+}
+
+/// The colours that mark the fields of a document on its pages, for whoever takes them off a
+/// file that is signed and kept: the usual ones, and what fields say for themselves. A box that
+/// waits to be filled and has a colour of its own is told from a filled one of that colour by
+/// where it stands (`fields` says each field's `tint` and whether it is `filled`).
+pub fn colours(doc: &Document) -> Vec<Color> {
+    let mut boxes = vec![EMPTY, FILLED, WAITED_FOR];
+    for node in ed_api::text_blocks(doc) {
+        let Body::Inline(runs) = node.body() else { continue };
+        for run in runs.iter().filter(|run| run.is_live() && text(run.props(), FIELD).is_some()) {
+            if let Some(own) = tint(run.props()).filter(|own| !boxes.contains(own)) {
+                boxes.push(own);
+            }
+        }
+    }
+    boxes
 }
 
 /// A date as its field shows it. What a field of dates is filled with is the date's year, month and
@@ -211,12 +242,15 @@ fn look(props: &Props, style: &mut TextStyle) {
     let value = text(props, VALUE);
     let drawn = text(props, KIND).is_some_and(|kind| DRAWN.contains(&&**kind));
     let flows = flows(props);
+    // A field with a colour of its own is filled with it, waiting or not.
+    let own = tint(props);
+    let filled = own.unwrap_or(FILLED);
     let shown = match value {
         Some(src) if drawn && picture_address(src) => Shown::Picture(Arc::clone(src)),
         Some(value) if text(props, KIND).is_some_and(|kind| &**kind == "date") => {
             let format = text(props, FORMAT).map(|format| &**format);
             let from_left = text(props, DIRECTION).is_some_and(|dir| &**dir == "ltr");
-            Shown::Boxed { text: Arc::from(date_text(value, format, from_left)), fill: FILLED, flows }
+            Shown::Boxed { text: Arc::from(date_text(value, format, from_left)), fill: filled, flows }
         }
         // What was chosen of several is read as a list, in the script it is written in.
         Some(value)
@@ -226,16 +260,20 @@ fn look(props: &Props, style: &mut TextStyle) {
         {
             let arabic = value.chars().find_map(ed_api::inline::strong) == Some(true);
             let listed = value.split(BETWEEN).collect::<Vec<_>>().join(if arabic { "، " } else { ", " });
-            Shown::Boxed { text: Arc::from(listed), fill: FILLED, flows }
+            Shown::Boxed { text: Arc::from(listed), fill: filled, flows }
         }
         Some(value) => {
-            Shown::Boxed { text: Arc::clone(text(props, SHOWN).unwrap_or(value)), fill: FILLED, flows }
+            Shown::Boxed { text: Arc::clone(text(props, SHOWN).unwrap_or(value)), fill: filled, flows }
         }
         None => {
             let name = text(props, NAME).map_or_else(|| Arc::from(""), Arc::clone);
             // A field the document waits for stands out among the empty ones.
             let must = drawn || matches!(props.get(key(REQUIRED)), Some(AttrValue::Bool(true)));
-            Shown::Boxed { text: name, fill: if must { WAITED_FOR } else { EMPTY }, flows: false }
+            Shown::Boxed {
+                text: name,
+                fill: own.unwrap_or(if must { WAITED_FOR } else { EMPTY }),
+                flows: false,
+            }
         }
     };
     style.object = Some(Object {
@@ -275,7 +313,7 @@ fn carried(props: &Props) -> String {
             told.push((arg, AttrValue::Str(Arc::clone(value))));
         }
     }
-    for (arg, prop) in [("width", WIDTH), ("height", HEIGHT), ("x", X), ("y", Y)] {
+    for (arg, prop) in [("width", WIDTH), ("height", HEIGHT), ("x", X), ("y", Y), ("tint", TINT)] {
         if let Some(AttrValue::Int(value)) = props.get(key(prop)) {
             told.push((arg, AttrValue::Int(*value)));
         }
@@ -429,6 +467,9 @@ fn told(doc: &Document, args: &Args) -> Vec<Told> {
             if props.get(key(OTHER)) == Some(&AttrValue::Bool(true)) {
                 field = field.with("other", AttrValue::Bool(true));
             }
+            if let Some(own) = tint(props) {
+                field = field.with("tint", AttrValue::Int(i64::from(own.0)));
+            }
             found.push(Told { said: field, at: Some((node, at)), of: None });
         }
     }
@@ -477,6 +518,18 @@ pub fn fills(op: &Op, doc: &Document, party: &str) -> bool {
 
 fn plain(text: &str, longest: usize) -> bool {
     text.len() <= longest && !text.chars().any(char::is_control)
+}
+
+/// What a command says of a field's own colour, checked: a colour, or nothing to take it away.
+fn tinted(args: &Args) -> Result<Option<(PropKey, Option<AttrValue>)>, CommandError> {
+    match args.get("tint") {
+        None => Ok(None),
+        Some(AttrValue::Null) => Ok(Some((key(TINT), None))),
+        Some(AttrValue::Int(color)) if u32::try_from(*color).is_ok() => {
+            Ok(Some((key(TINT), Some(AttrValue::Int(*color)))))
+        }
+        Some(_) => Err(CommandError::BadArg(Arc::from("tint"))),
+    }
 }
 
 /// What a command says about a field, checked: the properties to set or take away.
@@ -566,6 +619,7 @@ fn said(args: &Args) -> Result<Vec<(PropKey, Option<AttrValue>)>, CommandError> 
             Some(_) => return Err(bad(arg)),
         }
     }
+    changes.extend(tinted(args)?);
     for (arg, prop) in [("width", WIDTH), ("height", HEIGHT)] {
         match args.get(arg) {
             None => {}
@@ -741,7 +795,7 @@ impl Plugin for Field {
         r.prop(spec(OTHER, ValueType::Bool))?;
         r.prop(spec(SETTLED, ValueType::Bool))?;
         r.command(&Name::new(SETTLE_FIELDS), settle)?;
-        for name in [WIDTH, HEIGHT, X, Y] {
+        for name in [WIDTH, HEIGHT, X, Y, TINT] {
             r.prop(spec(name, ValueType::Int))?;
         }
         r.text_style(look);

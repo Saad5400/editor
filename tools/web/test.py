@@ -141,7 +141,7 @@ def bar_checks(browser, url):
     barred.evaluate(settle)
     after = barred.evaluate(state, ['undo', 'redo', 'bold', 'italic', 'block'])
     made = barred.evaluate(f"[{element}.view.ask('blocks').map((block) => block.text), {element}.view.look().props.bold, {element}.view.look().attrs.level]")
-    check('the ready bar stands over the pages, runs commands, keeps the keys and lights what is on', first == ['rtl', 'toolbar', 35, 6, 'خط عريض', True] and before == ['off', 'off', 'false', '0'] and after == ['plain', 'off', 'true', 'false', '1'] and made == [['Bar!'], True, 1], (first, before, after, made))
+    check('the ready bar stands over the pages, runs commands, keeps the keys and lights what is on', first == ['rtl', 'toolbar', 36, 6, 'خط عريض', True] and before == ['off', 'off', 'false', '0'] and after == ['plain', 'off', 'true', 'false', '1'] and made == [['Bar!'], True, 1], (first, before, after, made))
     barred.click('.ed-bar [data-item=undo]')
     barred.evaluate(settle)
     back = barred.evaluate(state, ['redo', 'block'])
@@ -834,6 +834,231 @@ def menu_checks(browser, url):
     check('read only, the mouse is offered nothing to change; taken away, the menus leave nothing behind', read == [] and after == [0] and not faults, (read, after, faults))
 
 
+# The dark pixels of a page's canvas: how many, and how far right the middle of those in the top
+# half of their box stands of the middle of those in its bottom half, in canvas pixels.
+DARK = """(page) => {
+    const canvas = document.querySelector(`.ed-page[data-page="${page}"] canvas`);
+    const { width, height } = canvas;
+    const data = canvas.getContext('2d').getImageData(0, 0, width, height).data;
+    const dark = [];
+    for (let y = 0; y < height; y += 1) for (let x = 0; x < width; x += 1) {
+        const at = (y * width + x) * 4;
+        if (data[at] < 110 && data[at + 1] < 110 && data[at + 2] < 110) dark.push([x, y]);
+    }
+    const ys = dark.map(([, y]) => y);
+    const [top, bottom] = [Math.min(...ys), Math.max(...ys)];
+    const middle = (rows) => rows.reduce((sum, [x]) => sum + x, 0) / Math.max(1, rows.length);
+    const upper = dark.filter(([, y]) => y < (top + bottom) / 2);
+    const lower = dark.filter(([, y]) => y >= (top + bottom) / 2);
+    const xs = dark.map(([x]) => x);
+    return { count: dark.length, lean: middle(upper) - middle(lower), height: bottom - top, left: Math.min(...xs), right: Math.max(...xs) };
+}"""
+
+
+def synth_checks(browser, url):
+    """A family given as one regular file: its bold is drawn heavier and its italic leaning."""
+    faults = []
+    view = "document.querySelector('ed-editor').view"
+    page = browser.new_page(viewport={'width': 1100, 'height': 700}, device_scale_factor=2)
+    page.on('console', lambda m: faults.append(m.text) if m.type == 'error' else None)
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'element.html'))
+    page.wait_for_function("window.heard.includes('ready')")
+    settle = "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))"
+    page.evaluate(f"{view}.focus()")
+    page.keyboard.type('Hillllll')
+
+    def drawn(*commands):
+        page.keyboard.press('Control+a')
+        for name, args in commands:
+            page.evaluate(f"([name, args]) => {view}.run(name, args)", [name, args])
+        page.keyboard.press('ArrowRight')
+        page.evaluate(settle)
+        return page.evaluate(DARK, 0)
+
+    plain = drawn(('set-size', {'value': 36 * 64}))
+    bold = drawn(('toggle-bold', {}))
+    check('bold text of a family with one regular file is drawn heavier, where it stood',
+          bold['count'] > plain['count'] * 1.2 and abs(bold['left'] - plain['left']) <= 4 and abs(bold['right'] - plain['right']) <= 4,
+          (plain, bold))
+    italic = drawn(('toggle-bold', {}), ('toggle-italic', {}))
+    lean = 0.2 * italic['height'] / 2
+    check('italic text of such a family leans: its top stands right of its foot',
+          lean * 0.6 < italic['lean'] - plain['lean'] < lean * 1.5 and abs(italic['count'] - plain['count']) < plain['count'] * 0.15,
+          (plain, italic, lean))
+    both = drawn(('toggle-bold', {}))
+    check('bold italic is both', both['count'] > italic['count'] * 1.2 and both['lean'] - plain['lean'] > lean * 0.6, (italic, both))
+    # A title is bold by itself: at the size of the body's text it has more ink than the same words there.
+    body = drawn(('toggle-bold', {}), ('toggle-italic', {}), ('set-size', {'value': None}))
+    title = drawn(('set-heading', {'level': 2}), ('set-text-size', {'value': 12 * 64}))
+    check('a title is heavier than the same words in the body, with regular files alone',
+          title['count'] > body['count'] * 1.2 and not faults, (body, title, faults))
+    page.close()
+
+
+def list_checks(browser, url):
+    """The bar's lists: fonts, kinds of paragraph, sizes, line spacing, and how large the pages are."""
+    faults = []
+    view = "document.querySelector('ed-editor').view"
+    page = browser.new_page(viewport={'width': 1400, 'height': 700})
+    page.on('console', lambda m: faults.append(m.text) if m.type == 'error' else None)
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'element.html?toolbar'))
+    page.wait_for_function("window.heard.includes('ready')")
+    settle = "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))"
+    # What a list shows now: its value and the words of the entry shown.
+    shown = lambda name: page.evaluate(f"(async () => {{ await {settle}; const list = document.querySelector('.ed-bar [data-item={name}]'); return [list.value, list.options[list.selectedIndex]?.textContent ?? null]; }})()")
+    offered = lambda name: page.evaluate(f"[...document.querySelectorAll('.ed-bar [data-item={name}] option:not([data-spare])')].map((option) => option.value)")
+    page.evaluate(f"{view}.focus()")
+    page.keyboard.type('Some words')
+    # Fonts: the families the page gave, the caret's family shown — the first, where the text names none.
+    families = [offered('font'), page.evaluate(f"{view}.families"), shown('font')]
+    page.keyboard.press('Control+a')
+    page.select_option('.ed-bar [data-item=font]', 'crimson')
+    chosen = [page.evaluate(f"{view}.look().props.font"), shown('font')]
+    page.evaluate(f"{view}.run('set-font', {{ value: 'Crimson' }})")
+    same = shown('font')
+    page.evaluate(f"{view}.run('set-font', {{ value: 'Tahoma' }})")
+    unknown = shown('font')
+    check('the bar lists the families the page gave and shows the family of the caret\'s text',
+          families == [['amiri', 'crimson'], ['amiri', 'crimson'], ['amiri', 'amiri']] and chosen == ['crimson', ['crimson', 'crimson']]
+          and same == ['crimson', 'crimson'] and unknown == ['Tahoma', 'Tahoma'], (families, chosen, same, unknown))
+    # Six levels of titles.
+    levels = offered('block')
+    page.select_option('.ed-bar [data-item=block]', '6')
+    sixth = [page.evaluate(f"{view}.look().attrs.level"), shown('block')[0]]
+    page.select_option('.ed-bar [data-item=block]', '0')
+    check('the list of kinds of paragraph has six levels of titles', levels == ['0', '1', '2', '3', '4', '5', '6'] and sixth == [6, '6'], (levels, sixth))
+    # A size and a line spacing the lists have not are shown as they are, not as nothing.
+    page.keyboard.press('Control+a')
+    page.evaluate(f"{view}.run('set-size', {{ value: 13 * 64 }})")
+    page.evaluate(f"{view}.run('set-line-height', {{ 'of-size': 1200 }})")
+    odd = [shown('size'), shown('line')]
+    check('a size and a line spacing the lists have not are shown as they are', odd == [[str(13 * 64), '13'], ['1200', '1.2']], odd)
+    # How large the pages are is shown whatever made them so: the list, the window's width, the wheel.
+    first = shown('zoom')
+    page.select_option('.ed-bar [data-item=zoom]', 'fit')
+    fitted = [shown('zoom'), page.evaluate(f"Math.round({view}.zoom * 100)")]
+    page.select_option('.ed-bar [data-item=zoom]', '1')
+    box = page.locator('.ed-page[data-page="0"]').bounding_box()
+    page.mouse.move(box['x'] + 50, box['y'] + 50)
+    page.keyboard.down('Control')
+    page.mouse.wheel(0, -100)
+    page.keyboard.up('Control')
+    wheeled = [shown('zoom'), page.evaluate(f"Math.round({view}.zoom * 100)")]
+    check('the list of sizes of the pages shows their percentage after they were fitted to the window or turned by the wheel',
+          first == ['1', '100%'] and fitted[0][1] == f'{fitted[1]}%' and fitted[1] not in (50, 75, 100, 125, 150, 200)
+          and wheeled[0][1] == f'{wheeled[1]}%' and wheeled[1] == 110, (first, fitted, wheeled))
+    # A whole page in the window.
+    page.select_option('.ed-bar [data-item=zoom]', 'page')
+    whole = page.evaluate(f"(async () => {{ await {settle}; const view = {view}; const sheet = document.querySelector('.ed-page').getBoundingClientRect(); return [sheet.height, view.host.clientHeight, sheet.width, view.host.clientWidth]; }})()")
+    paged = shown('zoom')
+    check('a whole page is fitted into the window from the list',
+          whole[1] - 40 <= whole[0] <= whole[1] and whole[2] <= whole[3] and paged[1].endswith('%') and not faults, (whole, paged, faults))
+    page.close()
+
+
+def small_checks(browser, url):
+    """Small things of the hand: picking everything, the grip on small pages, the bar over picked
+    text, and the printed pages on a telephone."""
+    faults = []
+    view = "document.querySelector('ed-editor').view"
+    page = browser.new_page(viewport={'width': 1100, 'height': 700})
+    page.on('console', lambda m: faults.append(m.text) if m.type == 'error' else None)
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'element.html?menus'))
+    page.wait_for_function("window.heard.includes('ready')")
+    settle = "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))"
+    page.evaluate(f"""(async () => {{
+        const view = {view};
+        view.focus();
+        for (let n = 0; n < 90; n += 1) {{
+            view.run('insert-text', {{ text: `line ${{n}} of a long text that fills pages` }});
+            view.run('split-block');
+        }}
+        view.host.scrollTop = 0;
+        await {settle};
+    }})()""")
+    # Everything picked: the window stays where it was, though the caret is now at the end.
+    page.keyboard.press('Control+a')
+    all_ = page.evaluate(f"(async () => {{ await {settle}; const view = {view}; return [view.host.scrollTop, scrollY, view.engine.picked_text().length > 2000, view.state.pages > 1]; }})()")
+    check('picking everything leaves the window where it was', all_ == [0, 0, True, True], all_)
+    page.keyboard.press('ArrowLeft')
+    # Text picked with the mouse: the small bar stands under what is picked, covering neither its
+    # line nor the one above; with no room below in the window, over it; in the window either way.
+    def picked_bar(block):
+        spot = page.evaluate(f"""(async (index) => {{
+            const view = {view};
+            const block = view.ask('blocks')[index];
+            const pages = view.pages.getBoundingClientRect();
+            const k = view.scale / 64;
+            const top = pages.top + view.spot(block).top;
+            return [pages.left + view.spot(block).left, top, top + block.height * k];
+        }})({block})""")
+        page.mouse.move(spot[0] + 2, (spot[1] + spot[2]) / 2)
+        page.mouse.down()
+        page.mouse.move(spot[0] + 90, (spot[1] + spot[2]) / 2, steps=4)
+        page.mouse.up()
+        page.evaluate(settle)
+        bar = page.evaluate(f"(() => {{ const bar = document.querySelector('.ed-float').getBoundingClientRect(); const host = {view}.host.getBoundingClientRect(); return [bar.top, bar.bottom, bar.left, bar.right, host.top, host.bottom, host.left, host.right]; }})()")
+        page.keyboard.press('ArrowLeft')
+        return spot, bar
+    line, bar = picked_bar(3)
+    check('the bar over picked text stands under it, clear of its line and the one above',
+          bar[0] >= line[2] and bar[1] <= bar[5] and bar[2] >= bar[6] and bar[3] <= bar[7], (line, bar))
+    # The line at the foot of the window.
+    page.evaluate(f"(async () => {{ const view = {view}; const block = view.ask('blocks')[20]; const k = view.scale / 64; view.host.scrollTop = view.spot(block).top + block.height * k + 12 - view.host.clientHeight; await {settle}; }})()")
+    line, bar = picked_bar(20)
+    check('with no room under it in the window the bar stands over the picked text, in the window',
+          bar[1] <= line[1] and bar[0] >= bar[4] and line[2] <= bar[5] and line[2] > bar[5] - 40, (line, bar))
+    # Pages shown small with a narrow margin: the grip stays on the page, beside the text; with
+    # no margin to stand in it is not shown.
+    def grip(margin, zoom):
+        return page.evaluate(f"""(async ([margin, zoom]) => {{
+            const view = {view};
+            view.run('set-page', {{ 'margin-start': margin * 64, 'margin-end': margin * 64 }});
+            view.setZoom(zoom);
+            view.host.scrollTop = 0;
+            await view.whenComplete();
+            await {settle};
+            const block = view.ask('blocks')[2];
+            const pages = view.pages.getBoundingClientRect();
+            const k = view.scale / 64;
+            const at = [pages.left + view.spot(block).left, pages.top + view.spot(block).top + block.height * k / 2];
+            return {{ at, text: pages.left + block.x * k, left: pages.left, right: pages.right }};
+        }})([{margin}, {zoom}])""")
+    def shown_grip(spot):
+        page.mouse.move(spot['at'][0] + 30, spot['at'][1])
+        page.mouse.move(spot['at'][0] + 32, spot['at'][1])
+        return page.evaluate("(() => { const grip = document.querySelector('.ed-grip'); if (!grip) return null; const box = grip.getBoundingClientRect(); return [box.left, box.right]; })()")
+    narrow = grip(24, 0.5)
+    held = shown_grip(narrow)
+    check('on pages shown small the grip beside a block stays on the page, in its margin',
+          held is not None and held[0] >= narrow['left'] and held[1] <= narrow['text'] + 0.5, (narrow, held))
+    none = grip(8, 0.5)
+    hidden = shown_grip(none)
+    usual = grip(72, 1)
+    stands = shown_grip(usual)
+    check('with no margin to stand in the grip is not shown; at the usual size it stands where it did',
+          hidden is None and stands is not None and abs(stands[0] - (usual['text'] - 20)) < 1 and not faults, (none, hidden, usual, stands, faults))
+    page.close()
+    # On a telephone: the pages as they are printed, fitted to the window's width, where the
+    # application does not show the document to be read.
+    phone = browser.new_context(viewport={'width': 390, 'height': 700}, has_touch=True, is_mobile=True, device_scale_factor=2)
+    small = phone.new_page()
+    small.on('pageerror', lambda e: faults.append(str(e)))
+    small.goto(url.replace('index.html', 'plain.html'))
+    small.wait_for_function('window.editor !== undefined')
+    small.evaluate("window.editor.run('insert-text', { text: 'A contract as it is printed.' })")
+    before = small.evaluate("[window.editor.reading, document.querySelector('.ed-page').getBoundingClientRect().width]")
+    small.evaluate(f"(async () => {{ window.editor.fitWidth(); await {settle}; }})()")
+    fitted = small.evaluate("(() => { const host = document.getElementById('host'); const sheet = document.querySelector('.ed-page').getBoundingClientRect(); return [window.editor.reading, sheet.width, sheet.left, sheet.right, host.clientWidth, host.scrollWidth, window.editor.sheet.width, window.editor.zoom]; })()")
+    check('on a narrow window the printed pages are fitted to its width by one call',
+          before[0] is False and before[1] > 700 and fitted[0] is False and fitted[4] - 40 <= fitted[1] <= fitted[4] and fitted[2] >= 0 and fitted[3] <= 390.5
+          and fitted[5] <= fitted[4] and abs(fitted[6] - 595) < 1 and fitted[7] < 0.5 and not faults, (before, fitted, faults))
+    phone.close()
+
+
 def find_checks(browser, url):
     """Looking for words and replacing them: the bar at the command key with F and with H."""
     faults = []
@@ -939,6 +1164,27 @@ def find_checks(browser, url):
     check('a page that is only read looks for words and replaces none', read == [True, True, 0, 'Third party, partying.'], read)
     check('looking for words raises no fault', not faults, faults)
     page.close()
+    # The bar's button to look for words: the keys go to the box, as with the command key, and
+    # the line to replace by is there; what is typed next is not written over what was picked.
+    barred = browser.new_page(viewport={'width': 1300, 'height': 700})
+    barred.on('console', lambda m: faults.append(m.text) if m.type == 'error' else None)
+    barred.on('pageerror', lambda e: faults.append(str(e)))
+    barred.goto(url.replace('index.html', 'element.html?toolbar'))
+    barred.wait_for_function("window.heard.includes('ready')")
+    barred.evaluate(f"{view}.focus()")
+    barred.keyboard.type('one two three')
+    barred.keyboard.press('Control+a')
+    barred.click('ed-editor [data-item=find]')
+    barred.keyboard.type('two')
+    pressed = barred.evaluate(f"[{shown}, document.activeElement.type, document.querySelector('.ed-find input[type=search]').value, document.querySelectorAll('.ed-find-row')[1].hidden, {texts}, {view}.engine.picked_text()]")
+    check('the button to look for words opens the bar with the keys in its box and the line to replace by',
+          pressed == [True, 'search', 'two', False, ['one two three'], 'two'] and not faults, (pressed, faults))
+    barred.evaluate(f"{view}.setEditable(false)")
+    barred.keyboard.press('Escape')
+    barred.click('ed-editor [data-item=find]')
+    only_read = barred.evaluate(f"[{shown}, document.activeElement.type, document.querySelectorAll('.ed-find-row')[1].hidden]")
+    check('on a page that is only read the button opens the bar without the line to replace by', only_read == [True, 'search', True], only_read)
+    barred.close()
 
 
 def said_checks(browser, url):
@@ -3388,6 +3634,9 @@ def main():
             narrow_bar_checks(browser, url)
             menu_checks(browser, url)
             put_checks(browser, url)
+            synth_checks(browser, url)
+            list_checks(browser, url)
+            small_checks(browser, url)
             find_checks(browser, url)
             said_checks(browser, url)
             picture_checks(browser, url)
@@ -3610,6 +3859,9 @@ def main():
         narrow_bar_checks(browser, url)
         menu_checks(browser, url)
         put_checks(browser, url)
+        synth_checks(browser, url)
+        list_checks(browser, url)
+        small_checks(browser, url)
         find_checks(browser, url)
         said_checks(browser, url)
         picture_checks(browser, url)

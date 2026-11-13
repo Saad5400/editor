@@ -47,7 +47,8 @@ fn write_pdf(
         fonts.fall_back_to(family);
     }
     let mut pages = Paginator::new(Arc::clone(registry.layouts()), Policy::default(), sheet);
-    pages.set_resources(ed_api::layout::Resources::new().with(Arc::new(fonts)));
+    let fonts = Arc::new(fonts);
+    pages.set_resources(ed_api::layout::Resources::new().with(Arc::clone(&fonts)));
     pages.update(doc);
     pages.run(usize::MAX);
     let lists: Vec<_> = (0..pages.pages().len()).filter_map(|page| pages.show(page)).collect();
@@ -55,7 +56,12 @@ fn write_pdf(
         |digest: u128| by_digest.iter().find(|(found, _)| *found == digest).map(|(_, bytes)| bytes.clone());
     let picture = |src: &str| ed_clm_import::picture_bytes(src);
     let sheet = pages.geometry();
-    let sources = ed_pdf::Sources { font: &font, weight: &|_| None, image: &picture };
+    // Bold and italic text of these families is drawn from their one file.
+    let styled = |digest: u128| {
+        let look = fonts.by_digest(digest)?.look()?;
+        Some((look.of, look.heavy, look.slanted))
+    };
+    let sources = ed_pdf::Sources { font: &font, weight: &|_| None, styled: &styled, image: &picture };
     let bytes = ed_pdf::export(&lists, sheet.width, sheet.height, &sources).ok()?;
     std::fs::write(out, bytes).ok()?;
     Some(lists.len())

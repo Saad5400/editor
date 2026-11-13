@@ -131,6 +131,8 @@ export async function mount(host, options = {}) {
         engine.keep_quiet(without.join(' '));
     }
     const view = new EditorView(host, engine, { ...options, without, seat: room ? room.seat : (options.seat ?? '') });
+    // The families the page gave, in their order: what a list of fonts offers (`toolbar.js`).
+    view.families = [...new Set(fonts.map((font) => font.family))];
     // On a narrow window — a telephone — the document is shown to be read, not as it is printed,
     // where the application asks for that; `view.setReading(false)` shows the printed pages.
     if (options.reading === true || (options.reading === 'auto' && host.clientWidth < NARROW)) {
