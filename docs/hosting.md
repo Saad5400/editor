@@ -48,6 +48,10 @@ Documents of the old editor are moved once with `ed-clm-migrate <file> <document
 give it the fonts directory the server makes files in, so that what floated over the old pages —
 a box to sign in, a stamp — is put on the page it stood on by where the blocks stand in those
 fonts (the server's `PUT … {"import": …}` reads in its own fonts directory the same way).
+The versions the old editor stored of a contract are documents of their own to it — each a
+whole JSON — and come over as such: move each under a name of its own (`deal-41-v3`), to be
+opened and read; the document people write in from then on is the last, and its history here
+starts when it is moved. What the old cover's fields were is had with `ed_clm_import::cover_fields`.
 
 The server keeps a document in memory while someone is in its room or the application asks about
 it; a room nobody is in is closed within two minutes and opened again from what is stored when
