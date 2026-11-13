@@ -194,7 +194,7 @@ a reader who had not written it. What it found and the groups above did not say,
   reading layout, a tap and typing in WebKit set up as an iPhone).
 - Composing with a real Japanese, Chinese or telephone keyboard.
 - The contracts of production (244 local ones come over whole).
-- Safari itself on a telephone (`cargo xtask webkit-test` runs 241 of the browser's checks in
-  WebKit, the engine Safari is built on, and `cargo xtask firefox-test` 241 in Firefox; composing
+- Safari itself on a telephone (`cargo xtask webkit-test` runs 242 of the browser's checks in
+  WebKit, the engine Safari is built on, and `cargo xtask firefox-test` 242 in Firefox; composing
   and fingers that hold and draw are driven only in Chromium).
 - The Word file opened in Word itself (LibreOffice opens and prints it).

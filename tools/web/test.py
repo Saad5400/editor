@@ -1468,6 +1468,33 @@ def app_checks(browser, url):
     }}""")
     check('a field whose words go on over lines is found by a press on any of its lines',
           wrapped['flows'] is True and wrapped['lines'] >= 1 and wrapped['found'] == 'terms' and wrapped['first'] == 'terms' and wrapped['beside'] is None, wrapped)
+    # A look at the document as it would read with every suggestion taken, or left, nothing answered.
+    looked = page.evaluate(f"""async () => {{
+        const {{ mount }} = await import('./mount.js');
+        const view = {view};
+        view.suggest(true, 'Ann');
+        view.run('pick-block', {{ ref: {ids[1]!r}, from: 0 }}, {{ still: true }});
+        view.run('insert-text', {{ text: 'SUGGESTED ' }}, {{ still: true }});
+        const read = async (bytes) => {{
+            const host = document.createElement('div');
+            host.style.cssText = 'height: 200px; overflow: auto';
+            document.body.append(host);
+            const other = await mount(host, {{ snapshot: bytes, seat: 'reader' }});
+            const text = other.view.ask('blocks')[1].text;
+            const open = other.view.ask('suggestions').length;
+            other.view.destroy?.();
+            host.remove();
+            return [text, open];
+        }};
+        const taken = await read(view.asIfAnswered(true));
+        const left = await read(view.asIfAnswered(false));
+        const open = view.ask('suggestions').length;
+        view.run('reject-suggestion', {{}}, {{ still: true }});
+        view.suggest(false);
+        return {{ taken, left, open, after: view.ask('blocks')[1].text }};
+    }}""")
+    check('the document is looked at as it would read with every suggestion taken, or left, and nothing is answered by looking',
+          looked['taken'] == ['SUGGESTED Signed: the buyer', 0] and looked['left'] == ['Signed: the buyer', 0] and looked['open'] == 1 and looked['after'] == 'Signed: the buyer', looked)
     # Pictures that come in with pasted text from somewhere else are handed to the application to keep.
     pasted = page.evaluate(f"""async (base64) => {{
         const view = {view};

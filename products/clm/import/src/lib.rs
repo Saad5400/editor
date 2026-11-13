@@ -50,6 +50,15 @@ pub const PDF_PAGE: &str = "/pdf-page/";
 /// The sheet such a contract is set on where it says none: A4. Fields stand at shares of it.
 const PDF_SHEET: (Au, Au) = (Au::points(595), Au::points(842));
 
+/// Whether a field in the text says, in the old editor's older shape, that it stands over the page:
+/// `display: block` and a place.
+fn stood_over(node: &Value) -> bool {
+    let said = |name: &str| node.get("attrs").and_then(|attrs| attrs.get(name));
+    said("display").and_then(Value::as_str) == Some("block")
+        && said("x").is_some_and(Value::is_number)
+        && said("y").is_some_and(Value::is_number)
+}
+
 /// The sheet a contract that is a PDF says its pages are, in points — `pdfSheet: { width, height }`
 /// among the document's own attributes, which the application writes from what it keeps about the
 /// file's pages, for the old editor's JSON never held it — or A4. One sheet for all its pages.
@@ -92,6 +101,8 @@ struct Writer {
     /// The pictures that stood among the blocks in the old editor's older shape and float: what
     /// each said of itself.
     loose: Vec<Value>,
+    /// The fields that stood in the text in the older shape and float.
+    loose_fields: Vec<Value>,
     /// How large the pages of a contract that is a PDF are.
     pdf_sheet: (Au, Au),
     /// While the blocks for the head or the foot of pages are written: the block made of each of the
@@ -440,6 +451,12 @@ impl Writer {
                     Some(props) => (image::OBJECT.to_string(), props),
                     None => continue,
                 },
+                // The old editor's older shape: a field in the text that said it stood over the
+                // page (`display: block`, with where) floats there, as its later shape does.
+                "variable" if stood_over(child) => {
+                    self.loose_fields.push(child.get("attrs").cloned().unwrap_or(Value::Null));
+                    continue;
+                }
                 "variable" => (field::OBJECT.to_string(), self.field(child)),
                 other => {
                     self.left_out(&format!("node {other}"));
@@ -581,7 +598,10 @@ impl Writer {
     fn floating(&mut self, old: &Value) -> Result<(), ImportError> {
         let attrs = old.get("attrs");
         let fields = attrs.and_then(|attrs| attrs.get("blockVariables")).and_then(Value::as_array);
-        let fields = fields.map_or(&[][..], Vec::as_slice);
+        // And those that stood in the text in the older shape, after them.
+        let mut fields = fields.cloned().unwrap_or_default();
+        fields.append(&mut self.loose_fields);
+        let fields = fields.as_slice();
         let pages = old.get("content").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
         if pages.iter().any(|node| kind_of(node) == "pdfPage") {
             return self.fields_on_pages(fields);
@@ -1858,6 +1878,7 @@ pub fn import(json: &str) -> Result<(Document, Report), ImportError> {
         story: None,
         pdf_pages: BTreeMap::new(),
         loose: Vec::new(),
+        loose_fields: Vec::new(),
         pdf_sheet: pdf_sheet(&old),
         rtl: page_rtl(&old),
         gap: None,

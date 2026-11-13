@@ -86,6 +86,8 @@ defineExpose({
     count: () => view.value?.count() ?? null,
     // The document as bytes to keep, for an editor with no server; places to fill, led through with Tab.
     snapshot: () => view.value?.snapshot() ?? null,
+    // The document as it would read with every suggestion taken (or left): bytes for a reader's editor.
+    asIfAnswered: (taken = true) => view.value?.asIfAnswered(taken) ?? null,
     stops: (places: { ref: string; from: number; to: number }[] = []) => view.value?.stops(places) ?? false,
 });
 

@@ -2260,6 +2260,18 @@ fn what_is_suggested_is_seen_told_and_accepted_or_rejected() {
     let wrote = send(&mut ann, Request::default().press(DOC_END, false).typed(" and tomorrow"));
     assert_eq!(wrote.results.last(), Some(&Ok(2)), "{:?}", wrote.results);
     assert_eq!(texts(&ann), ["The price is high today and tomorrow"]);
+    // What it would read as with the suggestion taken, and with it left: looked at, nothing answered.
+    let looked_at = |snapshot: &[u8]| texts(&open_as("reader", 11, snapshot));
+    let (taken, left) = (
+        Session::answered(&plugins(), &ann.snapshot(), true).unwrap(),
+        Session::answered(&plugins(), &ann.snapshot(), false).unwrap(),
+    );
+    assert_eq!(looked_at(&taken), ["The price is high today and tomorrow"]);
+    assert_eq!(looked_at(&left), ["The price is high today"]);
+    assert_eq!(ask(&open_as("reader", 11, &taken), suggest::SUGGESTIONS, &[]), Some(vec![]));
+    assert_eq!(ask(&open_as("reader", 11, &left), suggest::SUGGESTIONS, &[]), Some(vec![]));
+    assert_eq!(ask(&ann, suggest::SUGGESTIONS, &[]).map(|open| open.len()), Some(1), "still open");
+    assert!(Session::answered(&plugins(), b"no document", true).is_err());
     // What they take out stays, proposed: the word "high " by five steps back from its end.
     let mut back = Request::default().press(DOC_START, false);
     for _ in 0..18 {

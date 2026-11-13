@@ -1516,3 +1516,28 @@ fn a_picture_among_the_blocks_floats_where_it_said_or_stands_in_a_paragraph_set_
     assert_eq!((said(0, 1, image::X), said(0, 1, image::Y)), (units(40), units(0)));
     assert_eq!((said(0, 1, image::WIDTH), said(0, 1, image::HEIGHT)), (units(200), units(100)));
 }
+
+#[test]
+fn a_field_in_the_text_that_said_it_stood_over_the_page_floats_there() {
+    let json = r#"{"type":"doc","attrs":{"blockVariables":[{"id":"later","name":"Later","type":"text","x":10,"y":20}]},"content":[
+        {"type":"paragraph","content":[
+            {"type":"text","text":"Signed "},
+            {"type":"variable","attrs":{"id":"old","name":"Sign","type":"signature","display":"block","x":100,"y":200,"width":250,"height":80}},
+            {"type":"variable","attrs":{"id":"line","name":"Name","type":"text","display":"inline","x":5,"y":5}},
+            {"type":"variable","attrs":{"id":"nowhere","name":"Where","type":"text","display":"block"}},
+            {"type":"text","text":" here"}]}]}"#;
+    let (doc, report) = made(json);
+    // Two float from the first block — the later shape's, then the older one's; two stand in the line.
+    assert_eq!(texts(&doc), ["\u{FFFC}\u{FFFC}Signed \u{FFFC}\u{FFFC} here"]);
+    assert_eq!((report.fields, report.floating), (4, 2));
+    let block = text_blocks(&doc)[0];
+    let said = |at: u64, name: &str| prop(&doc, block, at, name, false);
+    let units = |pixels: i64| Some(AttrValue::Int(pixels * 48));
+    assert_eq!(said(0, field::FIELD), word("later"));
+    assert_eq!(said(1, field::FIELD), word("old"));
+    assert_eq!((said(1, field::X), said(1, field::Y)), (units(100), units(200)));
+    assert_eq!((said(1, field::WIDTH), said(1, field::HEIGHT)), (units(250), units(80)));
+    // One that said it stands in the line, and one that said no place, stand in the line.
+    assert_eq!((said(9, field::FIELD), said(9, field::X)), (word("line"), None));
+    assert_eq!((said(10, field::FIELD), said(10, field::X)), (word("nowhere"), None));
+}

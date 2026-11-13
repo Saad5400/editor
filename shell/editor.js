@@ -600,6 +600,15 @@ export class EditorView {
     }
 
     /**
+     * The document as it would read with every open suggestion taken — or, with `false`, with
+     * every one left — as bytes for `mount(host, { snapshot, seat: 'reader' })`: a look at the
+     * outcome before anything is answered. This document is not changed.
+     */
+    asIfAnswered(taken = true) {
+        return this.engine.constructor.answered(this.engine.snapshot(), taken);
+    }
+
+    /**
      * The whole document as it stands now, as bytes: what `mount` takes as `snapshot` to show it
      * again. For an editor with no server behind it, whose application keeps the document itself.
      */

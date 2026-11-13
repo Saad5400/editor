@@ -414,6 +414,9 @@ notes, findings and search rows kept against it find it again.
   template: the first is picked, Tab picks the next and Shift+Tab the one before, and what is
   typed over one moves the later ones of its block along. Escape, a press on the pages or the Tab
   after the last ends it.
+- `view.asIfAnswered(true)` gives the document as it would read with every open suggestion
+  taken (`false`: with every one left), as bytes for `mount(host, { snapshot, seat: 'reader' })`:
+  a look at the outcome before anything is answered. The document itself is not changed.
 - `view.snapshot()` gives the whole document as bytes, and `mount(host, { snapshot })` shows it
   again: an editor with no server behind it — a clause in an admin page — is saved by keeping
   those bytes.

@@ -396,6 +396,22 @@ impl Session {
         Ok(Self::of(&Arc::new(registry), may, actor, first_counter, seq, doc))
     }
 
+    /// A document as it would read with every open suggestion answered — all taken, or all left —
+    /// as a snapshot of its own: what is shown to look at before anything is answered. The
+    /// document it was made from is not touched. With no plugin that knows suggestions, or none
+    /// open, it is the document as it stands.
+    pub fn answered(plugins: &[Arc<dyn Plugin>], snapshot: &[u8], taken: bool) -> Result<Vec<u8>, String> {
+        let registry = Registry::build(plugins).map_err(|error| format!("{error:?}"))?;
+        let doc = Document::from_snapshot(snapshot).map_err(|error| format!("{error:?}"))?;
+        let actor = ed_base::ActorId::new(7);
+        let mut tx = ed_api::Tx::new(registry.schema(), &[], actor, &doc, 1, None, None).within(&registry);
+        let command = if taken { "accept-suggestion" } else { "reject-suggestion" };
+        match tx.run(command, &Args::new()) {
+            Ok(_) | Err(ed_api::CommandError::Unknown(_)) => Ok(tx.doc().snapshot()),
+            Err(error) => Err(format!("{error:?}")),
+        }
+    }
+
     /// An earlier version's later one opened to be read against it: what was taken out since
     /// stands in the text again where it was, struck through in red — blocks that went whole
     /// under the block they stood under — and what was written since is laid over in green, as
@@ -1404,6 +1420,12 @@ macro_rules! export {
 
             pub fn differences(&self) -> Vec<u8> {
                 self.0.differences()
+            }
+
+            /// A document as it would read with every open suggestion taken, or every one left.
+            pub fn answered(snapshot: &[u8], taken: bool) -> Result<Vec<u8>, JsError> {
+                $crate::Session::answered(&$plugins(), snapshot, taken)
+                    .map_err(|reason| JsError::new(&reason))
             }
 
             /// The user holds another seat from now on: what the server said.
