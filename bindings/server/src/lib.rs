@@ -139,6 +139,9 @@ pub struct Info {
     pub seq: u64,
     /// Who is in the room: each as the application named them, and their seat.
     pub people: Vec<(String, String)>,
+    /// Everyone who ever wrote in the document from a seat: the number their writing carries
+    /// (what a difference between versions tells as `actor`) and who the application said they are.
+    pub writers: Vec<(u64, String)>,
 }
 
 /// One piece of work the application has done on a document.
@@ -844,14 +847,15 @@ impl Hub {
         }
         self.admitted(doc, pass).map_err(Refusal::Door)?;
         if !self.dir.join(doc).is_dir() {
-            return Ok(Info { stored: false, seq: 0, people: Vec::new() });
+            return Ok(Info { stored: false, seq: 0, people: Vec::new(), writers: Vec::new() });
         }
         let room = self.room(doc).map_err(Refusal::Room)?;
         let room = locked(&room);
         let seated = locked(&room.seated);
         let seat = |peer: &Peer| seated.get(&peer.actor).map_or_else(String::new, |(_, seat)| seat.clone());
         let people = room.peers.values().map(|peer| (peer.who.clone(), seat(peer))).collect();
-        Ok(Info { stored: true, seq: room.sequencer.seq(), people })
+        let writers = seated.iter().map(|(actor, (who, _))| (*actor, who.clone())).collect();
+        Ok(Info { stored: true, seq: room.sequencer.seq(), people, writers })
     }
 
     /// The saved versions of a document, oldest first. Any seat may ask.

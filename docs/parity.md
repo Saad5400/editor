@@ -164,7 +164,7 @@ Nothing in CLM itself uses this editor yet (`integrations/clm/README.md`). Every
 | Collaborative and plain undo | `met differently` | Undo by id per user (`Session`); typed letters are one step | A depth of 100 and the 500 ms window: not determined |
 | Persist JSON and binary per save; autosave, beacon, status machine, offline read-only | `replaced by design` | Every commit is stored before it is answered; `link.onState`; the application is told of changes (ADR 0033) | CLM holds no copy of the content. A cut-off page keeps writing and sends later, it does not go read-only |
 | Conflict protocol; permission loss | `replaced by design` | The sequencer; `POST …/seats`, `onSeat` (ADR 0045) | — |
-| Version list, compare, restore | `partly` | `link.versions/saveVersion/version`, `view.compare`, `view.differences`, `view.restoreTo`, `POST …/restore` | Differences name no author. Removed table rows and columns are not shown. The old stored versions are not carried |
+| Version list, compare, restore | `partly` | `link.versions/saveVersion/version`, `view.compare`, `view.differences` (what was written says whose writing it is: `actor`, read against `writers` of `GET /v1/docs/<doc>`), `view.restoreTo`, `POST …/restore` | What was taken out names nobody. Removed table rows and columns are not shown. The old stored versions are not carried |
 | Non-collaborative embeds with JSON-only state | `met differently` | `mount` without `server`, starting from `snapshot`; `view.snapshot()` takes the document out as bytes | Bytes of this editor, not JSON |
 
 ## Import, export, signing
@@ -220,8 +220,8 @@ Visible to a user, or blocking the move of CLM, most important first:
 9. **Pages do not all stand where they stood**: 1,043 of 1,314 measured blocks do, with the fonts the
    old page used; the application must give those fonts at the weights it showed them in.
 10. **AI**: `add-block` makes a paragraph; a title or a list item takes a second command.
-11. Smaller things a user would meet: input rules not on Enter, version differences without
-    authors, lost `anchorId` and link `title`, e-mail HTML without its styles.
+11. Smaller things a user would meet: input rules not on Enter, what was taken out since a version names
+    nobody, lost `anchorId` and link `title`, e-mail HTML without its styles.
 
 Not visible to a user and not blocking:
 

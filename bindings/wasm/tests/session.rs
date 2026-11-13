@@ -1895,6 +1895,16 @@ fn a_version_read_against_an_earlier_one_shows_what_was_taken_out_struck_where_i
         differs.iter().filter(is).map(place).collect()
     };
     let (deleted, inserted, restyled) = (about("deleted"), about("inserted"), about("restyled"));
+    // What was written says whose writing it is — the number its letters carry; what went does not.
+    let actors = |what: &str| -> Vec<Option<String>> {
+        let is = |record: &&Vec<(String, String)>| record.contains(&pair("what", what));
+        let actor = |record: &Vec<(String, String)>| {
+            record.iter().find(|(found, _)| found == "actor").map(|(_, actor)| actor.clone())
+        };
+        differs.iter().filter(is).map(actor).collect()
+    };
+    assert!(!actors("inserted").is_empty() && actors("inserted").iter().all(Option::is_some));
+    assert!(actors("deleted").iter().all(Option::is_none));
     let words_of = |all: &[(String, i64, i64)]| all.iter().map(|(text, ..)| text.clone()).collect::<Vec<_>>();
     assert_eq!(words_of(&deleted), ["two", " ", "gone ", "whole"]);
     assert_eq!(

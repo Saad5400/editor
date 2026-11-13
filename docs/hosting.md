@@ -131,7 +131,7 @@ Over HTTP on the application's address, the pass in `Authorization: Bearer <pass
 | `PUT /v1/docs/<doc>` `{"import": <the old editor's JSON>}` | a document made from what the old editor stored — what CLM's Word and PDF importers still write. Answers `{"made": true, "left_out": {"<kind>": <times>}}`: what of the file had no place in the document. Never over a document that is stored; 422 for what is no such file. A contract that is a PDF is set on A4 unless the JSON's own `attrs` say `"pdfSheet": {"width": 612, "height": 792}` — points, from what the application keeps about the file's pages |
 | `DELETE /v1/docs/<doc>` | the document taken away, once nobody is in it |
 | `GET /v1/docs` | the documents stored, `{"documents": ["…"]}`; the pass is made out for `*` in the owner's seat |
-| `GET /v1/docs/<doc>` | how it stands: `{"stored": true, "seq": 41, "people": [{"who": "…", "seat": "…"}]}`; `seq` grows with every change |
+| `GET /v1/docs/<doc>` | how it stands: `{"stored": true, "seq": 41, "people": [{"who": "…", "seat": "…"}], "writers": [{"actor": 100, "who": "…"}]}`; `seq` grows with every change; `writers` is everyone who ever sat in it, by the number their writing carries — what a difference between versions tells as `actor` |
 | `GET /v1/docs/<doc>/versions`, `POST` there `{"name": "…"}` | saved versions listed, one saved |
 | `POST /v1/docs/<doc>/restore` `{"seq": 7}` | the document made to read as that version did |
 | `POST /v1/docs/<doc>/seats` `{"seat": "reader", "who": "<who>"}` | everyone the application names `who` — or, with no `who`, everyone who ever sat in the document — holds that seat from now on: those in the room are told and write no more than it allows, at once [0045]. Answers `{"moved": 3}` |

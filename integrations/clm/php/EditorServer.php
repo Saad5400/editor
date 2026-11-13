@@ -132,7 +132,11 @@ final class EditorServer
         return (bool) ($this->json('DELETE', "/v1/docs/{$document}", 'owner', $document)['removed'] ?? false);
     }
 
-    /** How a document stands: whether it is stored, the number of its last change, who is in it. */
+    /**
+     * How a document stands: whether it is stored, the number of its last change, who is in it,
+     * and everyone who ever wrote in it (`writers`: the number their writing carries, as a
+     * difference between versions tells it, and who the pass said they are).
+     */
     public function about(string $document): array
     {
         return $this->json('GET', "/v1/docs/{$document}", 'reader', $document);

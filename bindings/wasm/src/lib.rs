@@ -246,7 +246,11 @@ fn differences(now: &Document, old: &Document, strokes: bool) -> Differs {
                     struck: false,
                     under: false,
                 });
-                let said = Args::new().with("what", word(what)).with("text", word(&text));
+                // Whose writing it is: the number every letter of theirs carries. What only
+                // changed its look says who wrote it, not who changed it.
+                let actor = AttrValue::Int(i64::try_from(piece.actor.get()).unwrap_or(i64::MAX));
+                let said =
+                    Args::new().with("what", word(what)).with("text", word(&text)).with("actor", actor);
                 found.records.push((said, Where::Char(ends.0)));
             }
         }

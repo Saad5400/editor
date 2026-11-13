@@ -1397,7 +1397,7 @@ fn the_application_makes_a_document_out_of_another_and_takes_one_away() {
     let reader = |doc: &str| pass_for(doc, "backend", "reader");
     assert_eq!(
         hub.info("deal-11", &reader("deal-11")),
-        Ok(ed_bind_server::Info { stored: false, seq: 0, people: vec![] })
+        Ok(ed_bind_server::Info { stored: false, seq: 0, people: vec![], writers: vec![] })
     );
     assert!(!dir.join("deal-11").exists());
     let before = hub.info("model", &reader("model")).unwrap();
@@ -1418,9 +1418,16 @@ fn the_application_makes_a_document_out_of_another_and_takes_one_away() {
         told,
         (
             200,
-            serde_json::json!({ "stored": true, "seq": after.seq, "people": [{ "who": "u9", "seat": "editor" }] })
+            serde_json::json!({
+                "stored": true,
+                "seq": after.seq,
+                "people": [{ "who": "u9", "seat": "editor" }],
+                // Everyone who ever sat in it, by the number their writing carries.
+                "writers": [{ "actor": 100, "who": "u1" }, { "actor": 101, "who": "u1" }, { "actor": 102, "who": "u9" }],
+            })
         )
     );
+    assert_eq!(after.writers.last(), Some(&(102, "u9".to_owned())));
     assert_eq!(http(address, "GET", "/v1/docs/deal-11", Some(&reader("deal-11")), "").1["stored"], false);
     assert_eq!(status("GET", "/v1/docs/model", None, ""), 401);
     assert_eq!(status("PATCH", "/v1/docs/model", Some(&reader("model")), ""), 404);

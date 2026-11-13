@@ -175,7 +175,9 @@ fn answer(hub: &Hub, asked: &Asked) -> (u16, Answer) {
         (["", "v1", "docs", doc], "GET") => kept(hub.info(doc, &asked.pass).map(|info| {
             let people: Vec<Value> =
                 info.people.iter().map(|(who, seat)| json!({ "who": who, "seat": seat })).collect();
-            json!({ "stored": info.stored, "seq": info.seq, "people": people })
+            let writers: Vec<Value> =
+                info.writers.iter().map(|(actor, who)| json!({ "actor": actor, "who": who })).collect();
+            json!({ "stored": info.stored, "seq": info.seq, "people": people, "writers": writers })
         })),
         (["", "v1", "docs", doc], "DELETE") => {
             kept(hub.remove(doc, &asked.pass).map(|removed| json!({ "removed": removed })))
