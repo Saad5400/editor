@@ -1371,6 +1371,28 @@ fn the_application_makes_a_document_out_of_another_and_takes_one_away() {
     let read =
         http(address, "POST", "/v1/docs/deal-11/ask", Some(&owner("deal-11")), r#"{"question":"blocks"}"#);
     assert_eq!(read.1["records"][0]["text"], "the model's words");
+    // A document as an editor writes it out: handed over so, and one is made of it; any seat
+    // reads it, only a keeper makes one, and what is no document is refused.
+    let out =
+        http(address, "GET", "/v1/docs/deal-11/snapshot", Some(&pass_for("deal-11", "u", "reader")), "");
+    let written = out.1["snapshot"].as_str().expect("a snapshot in base64").to_owned();
+    assert!(out.0 == 200 && written.len() > 20 && !written.contains(['-', '_']), "{out:?}");
+    let of_it = format!(r#"{{"snapshot":"{written}"}}"#);
+    let put = |doc: &str, pass: &[u8], body: &str| {
+        http(address, "PUT", &format!("/v1/docs/{doc}"), Some(pass), body)
+    };
+    assert_eq!(put("deal-17", &owner("deal-17"), &of_it), (200, serde_json::json!({ "made": true })));
+    let again =
+        http(address, "POST", "/v1/docs/deal-17/ask", Some(&owner("deal-17")), r#"{"question":"blocks"}"#);
+    assert_eq!(again.1["records"][0]["text"], "the model's words");
+    assert_eq!(put("deal-17", &owner("deal-17"), &of_it).0, 422, "stored already");
+    assert_eq!(put("deal-18", &pass_for("deal-18", "u", "editor"), &of_it).0, 401);
+    assert_eq!(put("deal-18", &owner("deal-18"), r#"{"snapshot":"AAAA"}"#).0, 422);
+    assert_eq!(put("deal-18", &owner("deal-18"), r#"{"snapshot":"not base64!"}"#).0, 400);
+    assert_eq!(http(address, "GET", "/v1/docs/deal-18/snapshot", Some(&owner("deal-18")), "").0, 422);
+    assert_eq!(http(address, "GET", "/v1/docs/deal-17/snapshot", None, "").0, 401);
+    assert!(!dir.join("deal-18").exists());
+    assert_eq!(hub.remove("deal-17", &owner("deal-17")), Ok(true));
     let status =
         |method: &str, path: &str, pass: Option<&[u8]>, body: &str| http(address, method, path, pass, body).0;
     assert_eq!(status("PUT", "/v1/docs/deal-11", Some(&owner("deal-11")), r#"{"copy_of":"model"}"#), 422);

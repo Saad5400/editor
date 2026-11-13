@@ -729,6 +729,31 @@ impl Hub {
         Ok(Some(left_out))
     }
 
+    /// Make the document `doc` from a document as an editor wrote it out (its snapshot). Refused
+    /// if anything is stored under the name already, or the bytes are no sound document.
+    pub fn take(&self, doc: &str, pass: &[u8], snapshot: &[u8]) -> Result<(), Refusal> {
+        self.keeper(doc, pass)?;
+        let unsound = || Refusal::Room("not a document as an editor writes it out".to_owned());
+        let document = Document::from_snapshot(snapshot).map_err(|_| unsound())?;
+        document.check().map_err(|_| unsound())?;
+        seed(&self.dir, doc, document).map_err(Refusal::Room)
+    }
+
+    /// The document `doc` as it stands, written out as an editor opens it (its snapshot). Any
+    /// seat may ask. Refused if nothing is stored under the name.
+    pub fn snapshot(&self, doc: &str, pass: &[u8]) -> Result<Vec<u8>, Refusal> {
+        if !named(doc) {
+            return Err(Refusal::Room("a document's name is letters, digits, - and _".to_owned()));
+        }
+        self.admitted(doc, pass).map_err(Refusal::Door)?;
+        if !self.dir.join(doc).is_dir() {
+            return Err(Refusal::Room("no such document".to_owned()));
+        }
+        let room = self.room(doc).map_err(Refusal::Room)?;
+        let room = locked(&room);
+        Ok(room.sequencer.state().snapshot())
+    }
+
     /// Take the document `doc` away for good. Refused while anyone is in its room. `Ok(false)` if
     /// nothing was stored under the name.
     pub fn remove(&self, doc: &str, pass: &[u8]) -> Result<bool, Refusal> {

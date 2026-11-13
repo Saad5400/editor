@@ -10,7 +10,8 @@
 //! the application keeps — signatures, uploads — are drawn where the document names those addresses,
 //! and with `"clean": true` the file is without the colours that mark fields; `.../docx` in place of
 //! `.../pdf` answers the same document as a Word file, asked for the same ways. `PUT /v1/docs/<document>` with `{"copy_of": "<another>"}` makes the document
-//! as a copy of another and answers `{"made": true}`; with `{"import": <a file written another way>}`,
+//! as a copy of another and answers `{"made": true}`; with `{"snapshot": "<base64>"}` it makes it from a
+//! document as an editor wrote it out, and `GET /v1/docs/<document>/snapshot` answers one so; with `{"import": <a file written another way>}`,
 //! on a server that was given what reads such files, it makes the document from the file and answers
 //! `{"made": true, "left_out": {"<kind>": <times>}}`; `DELETE /v1/docs/<document>` takes it away and
 //! answers `{"removed": true}`, or `false` if there was none; `GET` there says how it stands:
@@ -164,13 +165,27 @@ fn answer(hub: &Hub, asked: &Asked) -> (u16, Answer) {
         };
     }
     let (status, said) = match (parts.as_slice(), asked.method.as_str()) {
-        (["", "v1", "docs", doc], "PUT") => match brought(&asked.body) {
-            Some(file) => match hub.bring(doc, &asked.pass, file.as_bytes()) {
-                Ok(None) => (404, json!({ "error": "this server reads no files written another way" })),
-                read => kept(read.map(|left_out| json!({ "made": true, "left_out": left_out }))),
-            },
-            None => kept(hub.copy(&copied(&asked.body), doc, &asked.pass).map(|()| json!({ "made": true }))),
-        },
+        (["", "v1", "docs", doc], "PUT") => {
+            match (brought(&asked.body), body_word(&asked.body, "snapshot")) {
+                (Some(file), _) => match hub.bring(doc, &asked.pass, file.as_bytes()) {
+                    Ok(None) => (404, json!({ "error": "this server reads no files written another way" })),
+                    read => kept(read.map(|left_out| json!({ "made": true, "left_out": left_out }))),
+                },
+                (None, Some(written)) => match crate::pass::unbase64_usual(&written) {
+                    Some(snapshot) => {
+                        kept(hub.take(doc, &asked.pass, &snapshot).map(|()| json!({ "made": true })))
+                    }
+                    None => (400, json!({ "error": "a snapshot is sent in base64" })),
+                },
+                (None, None) => {
+                    kept(hub.copy(&copied(&asked.body), doc, &asked.pass).map(|()| json!({ "made": true })))
+                }
+            }
+        }
+        (["", "v1", "docs", doc, "snapshot"], "GET") => kept(
+            hub.snapshot(doc, &asked.pass)
+                .map(|snapshot| json!({ "snapshot": crate::pass::base64(&snapshot) })),
+        ),
         (["", "v1", "docs"], "GET") => kept(hub.list(&asked.pass).map(|names| json!({ "documents": names }))),
         (["", "v1", "docs", doc], "GET") => kept(hub.info(doc, &asked.pass).map(|info| {
             let people: Vec<Value> =

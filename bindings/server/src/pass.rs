@@ -78,6 +78,27 @@ pub fn write(secret: &[u8], pass: &Pass) -> Option<String> {
     Some(out)
 }
 
+/// Bytes in base64 as most write it: with `+` and `/`, and `=` to fill up.
+pub(crate) fn base64(bytes: &[u8]) -> String {
+    const USUAL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let letter = |bits: u32| USUAL.get((bits & 63) as usize).copied().map_or('A', char::from);
+    let mut out = String::with_capacity(bytes.len().div_ceil(3).saturating_mul(4));
+    for three in bytes.chunks(3) {
+        let at = |index: usize| three.get(index).copied().map_or(0, u32::from);
+        let bits = at(0) << 16 | at(1) << 8 | at(2);
+        out.push(letter(bits >> 18));
+        out.push(letter(bits >> 12));
+        out.push(if three.len() > 1 { letter(bits >> 6) } else { '=' });
+        out.push(if three.len() > 2 { letter(bits) } else { '=' });
+    }
+    out
+}
+
+/// What [`base64`] wrote, or the same in the letters a pass is written in.
+pub(crate) fn unbase64_usual(text: &str) -> Option<Vec<u8>> {
+    unbase64(&text.trim_end_matches('=').replace('+', "-").replace('/', "_"))
+}
+
 pub(crate) fn unbase64(text: &str) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     let (mut bits, mut held) = (0_u32, 0_u32);

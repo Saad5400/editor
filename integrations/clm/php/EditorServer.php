@@ -126,6 +126,38 @@ final class EditorServer
         return $this->json('PUT', "/v1/docs/{$document}", 'owner', $document, ['import' => $old])['left_out'] ?? [];
     }
 
+    /** A new document made from one as a page's editor wrote it out (`view.snapshot()`), its bytes. */
+    public function put(string $document, string $snapshot): void
+    {
+        $this->json('PUT', "/v1/docs/{$document}", 'owner', $document, ['snapshot' => base64_encode($snapshot)]);
+    }
+
+    /** A document as it stands, written out as a page's editor opens it: its bytes. */
+    public function snapshot(string $document): string
+    {
+        $written = $this->json('GET', "/v1/docs/{$document}/snapshot", 'reader', $document)['snapshot'] ?? '';
+
+        return (string) base64_decode((string) $written, true);
+    }
+
+    /**
+     * What a snapshot the application keeps itself reads as — HTML and words alone — without a
+     * document being kept for it: a short text the application stores in its own tables.
+     *
+     * @return array{html: string, text: string}
+     */
+    public function read(string $snapshot): array
+    {
+        $document = 'tmp-'.bin2hex(random_bytes(12));
+        $this->put($document, $snapshot);
+
+        try {
+            return ['html' => $this->html($document), 'text' => $this->text($document)];
+        } finally {
+            $this->remove($document);
+        }
+    }
+
     /** Take a document away; false if there was none. */
     public function remove(string $document): bool
     {

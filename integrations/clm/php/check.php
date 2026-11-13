@@ -7,7 +7,7 @@
 namespace App\Services\Editor;
 
 [$address, $secretFile] = [$argv[1] ?? '', $argv[2] ?? ''];
-$secret = $secretFile === '-' ? (string) getenv('EDITOR_SECRET') : (string) file_get_contents($secretFile);
+$secret = $secretFile === '-' ? (string) getenv('EDITOR_SECRET') : trim((string) file_get_contents($secretFile));
 $server = new EditorServer($address, new EditorPass($secret));
 $doc = 'check-'.bin2hex(random_bytes(4));
 $passed = 0;
@@ -51,6 +51,11 @@ $check('and the document goes back to it', count($server->ask($doc, 'blocks')) =
 $copy = $doc.'-copy';
 $server->copy($doc, $copy);
 $check('a document is made out of another', ($server->ask($copy, 'blocks', ['ref' => 'opening'])[0]['text'] ?? '') === 'من جهة التطبيق');
+$written = $server->snapshot($copy);
+$fromIt = $doc.'-put';
+$server->put($fromIt, $written);
+$read = $server->read($written);
+$check('a document is written out, made again of that, and read without being kept', strlen($written) > 20 && ($server->ask($fromIt, 'blocks', ['ref' => 'opening'])[0]['text'] ?? '') === 'من جهة التطبيق' && $server->remove($fromIt) === true && str_contains($read['html'], 'من جهة التطبيق') && str_contains($read['text'], 'من جهة التطبيق'), $read);
 $old = ['type' => 'doc', 'content' => [['type' => 'paragraph', 'content' => [['type' => 'text', 'text' => 'من المحرر القديم']]], ['type' => 'mystery']]];
 $brought = $doc.'-old';
 $leftOut = $server->import($brought, $old);
