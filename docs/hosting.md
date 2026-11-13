@@ -62,6 +62,39 @@ one is ended. A connection that sends more than six hundred messages at once is 
 hundred a second from then on: it is not cut off and loses nothing, the others are served
 meanwhile.
 
+### As a container
+
+`docker build -t <registry>/editor-server .` at the repository's top makes an image with the
+server (`ed-clm-server`), the program that moves old documents (`ed-clm-migrate`), and what a
+browser fetches: `/srv/editor/shell` and `/srv/editor/dictionaries`, to be published side by
+side under one path of the application (CLM copies them to `public/editor/` when its own image
+is built). It listens for rooms on 8090 and for the application on 8091, and reads
+`EDITOR_DOCUMENTS` (`/srv/editor/documents`), `EDITOR_SECRET_FILE` (`/srv/editor/secret`) and
+`EDITOR_FONTS` (`/srv/editor/fonts`).
+
+Run in a cluster:
+
+- **One replica.** A document's room lives in one process: two servers would each hold their
+  own copy of a document people believe they share. Roll out by replacing the one (`Recreate`,
+  not a rolling update that runs two for a while); pages reconnect by themselves and send what
+  they wrote meanwhile.
+- **A volume for the documents**, mounted at `EDITOR_DOCUMENTS`. Where the application keeps
+  the truth itself and only works here — as CLM does: each save stores the document in its own
+  database, and a document the server has not is put again from there — the volume may be
+  lost without loss; with it kept, a restart does not make everyone's document be put again.
+- **The secret** as a file from a secret store, the same value the application signs passes
+  with; **the fonts** as files the application also serves to browsers (build them into an
+  image of your own `FROM` this one, or mount them).
+- **Two services.** Port 8090 behind the ingress that brings TLS, with WebSocket upgrades and
+  a read timeout longer than a quiet stretch of writing (an hour is not too long); port 8091
+  inside the cluster only, for the application's pods — it trusts whoever holds the secret, and
+  nothing else should reach it.
+- **Health**: `GET /v1/docs` on 8091 with an owner's pass for `*` answers when the server is
+  up; a TCP check of 8090 is enough for the ingress.
+- **Room**: memory grows with the documents that are open, not with those stored; a contract
+  of a hundred pages with a few writers is some tens of megabytes. Making a PDF takes one
+  core for well under a second for most contracts.
+
 ## 2. Passes
 
 Nobody enters a document's room without a pass the application signed [0023]: five lines — `v1`,
