@@ -333,9 +333,14 @@ fn a_contract_that_is_a_pdf_comes_out_a_page_for_a_page_as_large_as_its_own() {
     // A file whose second page lay on its side: on the screen it is fitted to the sheet; in the
     // file made of the document it is as large as it was, and the others as they were.
     let mixed = r#""pdfSheets":[{"width":595,"height":842},{"width":842,"height":595},{"width":595,"height":842,"rotation":90}]"#;
-    let (doc, _) = ed_clm_import::import(&json(mixed)).unwrap();
+    let signed = r#""blockVariables":[{"id":"sign","name":"Sign here","type":"text","value":"SIGNED",
+        "settings":{"page":2,"relativeXPct":0.5,"relativeYPct":0.5,"widthPct":0.25,"heightPct":0.1}}],"#;
+    let (doc, _) = ed_clm_import::import(&json(&format!("{signed}{mixed}"))).unwrap();
     let file = print(&doc, &registry, &sent(false)).unwrap();
     assert_eq!(sizes(&file), [(595, 842), (842, 595), (842, 595)]);
+    if let Ok(dir) = std::env::var("ED_KEEP_FILES") {
+        std::fs::write(format!("{dir}/mixed.pdf"), &file).unwrap();
+    }
     assert_eq!(
         sizes(&print(&doc, &registry, &sent(true)).unwrap()),
         [(595, 842), (595, 842), (842, 595), (842, 595)]
