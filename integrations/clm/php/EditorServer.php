@@ -62,11 +62,16 @@ final class EditorServer
      * clauses that were left: the file to sign and keep. `$title` and `$author` are what a reader of the file shows it is called and who
      * wrote it; without a title the PDF is called what its first title says. `$backdrop` and `$cover`
      * are addresses among `$pictures`: one set behind every page — a letterhead — and one that is a
-     * page of its own before the first.
+     * page of its own before the first. `$values` fills fields for this file alone, each by its id
+     * — the document is not changed —, and `$appendix` are addresses among `$pictures`, each a page
+     * of its own after the last: who signed and how that is checked.
+     *
+     * @param  array<string, string>  $values
+     * @param  list<string>  $appendix
      */
-    public function pdf(string $document, array $pictures = [], bool $clean = false, ?int $version = null, ?string $title = null, ?string $author = null, ?string $backdrop = null, ?string $cover = null): string
+    public function pdf(string $document, array $pictures = [], bool $clean = false, ?int $version = null, ?string $title = null, ?string $author = null, ?string $backdrop = null, ?string $cover = null, array $values = [], array $appendix = []): string
     {
-        return $this->file('pdf', $document, $pictures, $clean, $version, $title, $author, ['backdrop' => $backdrop, 'cover' => $cover]);
+        return $this->file('pdf', $document, $pictures, $clean, $version, $title, $author, ['backdrop' => $backdrop, 'cover' => $cover], $values, $appendix);
     }
 
     /**
@@ -153,10 +158,16 @@ final class EditorServer
         $this->json('POST', "/v1/docs/{$document}/restore", 'owner', $document, ['seq' => $version]);
     }
 
-    private function file(string $kind, string $document, array $pictures, bool $clean, ?int $version, ?string $title, ?string $author, array $more = []): string
+    private function file(string $kind, string $document, array $pictures, bool $clean, ?int $version, ?string $title, ?string $author, array $more = [], array $values = [], array $appendix = []): string
     {
         $path = "/v1/docs/{$document}/{$kind}".($version === null ? '' : "?version={$version}");
         $about = array_filter(['title' => $title, 'author' => $author] + $more, fn (?string $said) => $said !== null && $said !== '');
+        if ($values !== []) {
+            $about['values'] = (object) $values;
+        }
+        if ($appendix !== []) {
+            $about['appendix'] = array_values($appendix);
+        }
         $sent = $pictures === [] && ! $clean && $about === []
             ? null
             : ['pictures' => (object) array_map('base64_encode', $pictures), 'clean' => $clean] + $about;

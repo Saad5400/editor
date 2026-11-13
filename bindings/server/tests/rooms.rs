@@ -9,6 +9,7 @@
     reason = "test code"
 )]
 
+use std::fmt::Write as _;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -1100,10 +1101,16 @@ fn the_application_is_handed_a_document_as_a_file_over_http() {
                 ed_bind_server::FileKind::Text => "TEXT",
                 ed_bind_server::FileKind::Pdf => "%PDF",
             };
-            let about: String = [("title", &wanted.title), ("author", &wanted.author)]
+            let mut about: String = [("title", &wanted.title), ("author", &wanted.author)]
                 .iter()
                 .filter_map(|(name, said)| said.as_ref().map(|said| format!(" {name}={said}")))
                 .collect();
+            for (id, value) in &wanted.values {
+                let _ = write!(about, " {id}:={value}");
+            }
+            for page in &wanted.appendix {
+                let _ = write!(about, " +{page}");
+            }
             Ok(format!("{kind} {blocks}{}{}{about}", if wanted.clean { " clean" } else { "" }, sent.concat())
                 .into_bytes())
         }
@@ -1200,6 +1207,25 @@ fn the_application_is_handed_a_document_as_a_file_over_http() {
     let longest = format!(r#"{{"title":"{}"}}"#, "t".repeat(500));
     assert!(post(&longest).starts_with("HTTP/1.1 200 "));
     assert!(post(r#"{"pictures":{}}"#).ends_with("%PDF 2"));
+    // What to fill fields with for this file, and pages after its last.
+    assert!(
+        post(r#"{"values":{"buyer":"Acme","day":"2026-09-08"}}"#)
+            .ends_with("%PDF 2 buyer:=Acme day:=2026-09-08")
+    );
+    assert!(
+        post(r#"{"appendix":["/proof/1.png","/proof/2.png"],"values":null}"#)
+            .ends_with("%PDF 2 +/proof/1.png +/proof/2.png")
+    );
+    for bad in [
+        r#"{"values":["x"]}"#,
+        r#"{"values":{"buyer":7}}"#,
+        r#"{"appendix":"/proof/1.png"}"#,
+        r#"{"appendix":[7]}"#,
+    ] {
+        assert!(post(bad).starts_with("HTTP/1.1 400 "), "{bad}");
+    }
+    let many = format!(r#"{{"appendix":[{}]}}"#, vec![r#""/p.png""#; 51].join(","));
+    assert!(post(&many).starts_with("HTTP/1.1 400 "));
     for bad in [
         r#"{"pictures":{"a":"not base64!"}}"#,
         r#"{"pictures":["a"]}"#,

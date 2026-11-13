@@ -23,6 +23,7 @@
 //! goes in `Authorization: Bearer <pass>`. What goes wrong is answered with `{"error": "..."}`: 400 for a request that cannot be read, 401 at the door,
 //! 404 for a question nobody answers or a path that leads nowhere, 422 for a command that is refused.
 
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
@@ -39,6 +40,8 @@ const LONGEST_HEAD: usize = 16 << 10;
 const LONGEST_BODY: usize = 32 << 20;
 /// The longest name of a file or of who wrote it, in bytes.
 const LONGEST_ABOUT: usize = 500;
+/// No file is asked for with more pages after its last than this.
+const MOST_APPENDED: usize = 50;
 /// How long a connection may take to say what it wants.
 const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -237,9 +240,39 @@ fn wanted(method: &str, body: &[u8]) -> Option<Wanted> {
         };
     }
     let [title, author, backdrop, cover] = about;
+    // Pages after the last, each a picture's address; and what to fill fields with for this file.
+    let appendix = match said.get("appendix") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(pages)) if pages.len() <= MOST_APPENDED => {
+            let address =
+                |page: &Value| page.as_str().filter(|src| src.len() <= LONGEST_ABOUT).map(str::to_owned);
+            pages.iter().map(address).collect::<Option<Vec<_>>>()?
+        }
+        Some(_) => return None,
+    };
+    let values = match said.get("values") {
+        None | Some(Value::Null) => BTreeMap::new(),
+        Some(Value::Object(fields)) => {
+            let filled = |(id, value): (&String, &Value)| Some((id.clone(), value.as_str()?.to_owned()));
+            fields.iter().map(filled).collect::<Option<BTreeMap<_, _>>>()?
+        }
+        Some(_) => return None,
+    };
     let mut found = Pictures::new();
     let sent = match said.get("pictures") {
-        None => return Some(Wanted { kind, pictures: found, clean, title, author, backdrop, cover }),
+        None => {
+            return Some(Wanted {
+                kind,
+                pictures: found,
+                clean,
+                title,
+                author,
+                backdrop,
+                cover,
+                appendix,
+                values,
+            });
+        }
         Some(Value::Object(sent)) => sent,
         Some(_) => return None,
     };
@@ -248,7 +281,7 @@ fn wanted(method: &str, body: &[u8]) -> Option<Wanted> {
         let written: String = file.as_str()?.trim_end_matches('=').replace('+', "-").replace('/', "_");
         found.insert(address.clone(), crate::pass::unbase64(&written)?);
     }
-    Some(Wanted { kind, pictures: found, clean, title, author, backdrop, cover })
+    Some(Wanted { kind, pictures: found, clean, title, author, backdrop, cover, appendix, values })
 }
 
 /// A word a request's body says under a name, if it says one.

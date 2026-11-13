@@ -51,6 +51,12 @@ $old = ['type' => 'doc', 'content' => [['type' => 'paragraph', 'content' => [['t
 $brought = $doc.'-old';
 $leftOut = $server->import($brought, $old);
 $check('a document is made from what the old editor stored', ($server->ask($brought, 'blocks')[0]['text'] ?? '') === 'من المحرر القديم' && array_sum($leftOut) === 1 && $server->remove($brought) === true, $leftOut);
+try {
+    $server->pdf($doc, [], false, null, null, null, null, null, ['nobody' => 'x']);
+    $check('a value for a field there is none of is refused', false);
+} catch (EditorServerException $refused) {
+    $check('a value for a field there is none of is refused', $refused->getCode() === 422, $refused->getCode());
+}
 $word = $server->word($doc);
 $check('the document is handed over as a Word file', str_starts_with($word, 'PK'), substr($word, 0, 8));
 try {

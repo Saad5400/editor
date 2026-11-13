@@ -173,7 +173,7 @@ Nothing in CLM itself uses this editor yet (`integrations/clm/README.md`). Every
 | --- | --- | --- | --- |
 | Accept the Word importer's output | `met` | The import reads `lineHeight`, data-URI block images, `textAlign: null`, doc `dir`, `colspan/colwidth/dir`; `PUT /v1/docs/<doc>` with `{"import": …}` makes a document of it | `anchorId` is lost. `view.bringWord` reads a `.docx` in the browser besides |
 | Accept the PDF importer's output | `partly` | `a_contract_that_is_pdf_pages_is_a_block_a_page_with_its_fields_on_them`; the same `PUT … {"import": …}` | A4 only |
-| Headless PDF render with cover, letterhead, values, appendix, readiness | `partly` | `GET/POST /v1/docs/<doc>/pdf` (`cover`, `backdrop`, `pictures`, `clean`); no browser, so no readiness signal is needed | No validity appendix. Values are not injected per render: they must be in the document (`set-field`) |
+| Headless PDF render with cover, letterhead, values, appendix, readiness | `met differently` | `GET/POST /v1/docs/<doc>/pdf` (`cover`, `backdrop`, `pictures`, `clean`, `values` for one file, `appendix` pages after the last); no browser, so no readiness signal is needed | The appendix pages are pictures the application makes; the server writes no words of its own into them |
 | Identical page breaks and boxes in editor and PDF | `met` | One engine; `shaping_of_a_fixed_text_has_not_changed` natively and in wasm | The server must hold the same font files |
 | Field geometry in PDF points | `met differently` | `ask('fields')` in 1/64 point from the sheet's top left | CLM adds the cover offset and flips the origin. The PDF itself has no form fields |
 | Fonts for every family; font usage per document | `met differently` | The server's fonts directory; `fonts` at mount; `ask('fonts')` tells the families the text says | CLM must supply all its families to both |
@@ -211,7 +211,8 @@ Visible to a user, or blocking the move of CLM, most important first:
    into a document by `PUT /v1/docs/<doc>` with `{"import": …}`, besides `ed-clm-migrate`.)
 5. **Editors without a room save bytes, not JSON**: `view.snapshot()` and `mount({ snapshot })`.
    The Filament and clause editors keep those bytes where they kept JSON.
-6. **The signed PDF lacks the validity appendix and per-render values**, and has no form fields.
+6. **The signed PDF has no form fields** to fill in a PDF reader. (Values are filled for one file
+   with `values`, and the validity pages come after the last as pictures: `appendix`.)
 7. **Fields**: no cover fields; no size limits per kind.
 8. Notes, AI findings and search rows are kept against a block's `id` (every block has one) or
    the name the application gave it; the rows CLM holds today name the old ids, which come over as
@@ -236,5 +237,5 @@ run or a longer read of `shell/editor.js` than this pass gave it. Figures quoted
 
 ## Tally
 
-103 items: `met` 31, `met differently` 29, `replaced by design` 22, `partly` 16, `not met` 1,
+103 items: `met` 31, `met differently` 30, `replaced by design` 22, `partly` 15, `not met` 1,
 `application side` 4.

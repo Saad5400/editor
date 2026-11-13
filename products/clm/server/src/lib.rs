@@ -50,6 +50,29 @@ pub fn without_left(doc: &Document, registry: &Registry) -> Document {
     tx.doc().clone()
 }
 
+/// The document with fields filled as a request for a file says, each by its name for the
+/// application. A field there is none of, or one that takes no such value — a date that is no
+/// date, a settled field — is said, not passed over: the file would not be what was asked for.
+pub fn with_values(
+    doc: &Document,
+    registry: &Registry,
+    values: &std::collections::BTreeMap<String, String>,
+) -> Result<Document, String> {
+    use ed_api::model::AttrValue;
+    use ed_product_clm::field;
+    let actor = ed_api::base::ActorId::new(PRINTER);
+    let mut tx = ed_api::Tx::new(registry.schema(), &[], actor, doc, 1, None, None).within(registry);
+    for (id, value) in values {
+        if field::find(tx.doc(), id).is_none() {
+            return Err(format!("the field {id} cannot be filled: the document has none of that name"));
+        }
+        let word = |text: &str| AttrValue::Str(Arc::from(text));
+        let args = ed_api::Args::new().with("id", word(id)).with("value", word(value));
+        tx.run(field::SET_FIELD, &args).map_err(|why| format!("the field {id} cannot be filled: {why:?}"))?;
+    }
+    Ok(tx.doc().clone())
+}
+
 /// The shortest secret passes may be signed with, in bytes.
 const SHORTEST_SECRET: usize = 32;
 
@@ -151,6 +174,14 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
     // Text that names no family is set in the first one here; a Word file names it for such text.
     let family = families.first().cloned();
     Ok(Arc::new(move |doc, registry, wanted| {
+        // What the application fills in for this file alone.
+        let filled;
+        let doc = if wanted.values.is_empty() {
+            doc
+        } else {
+            filled = with_values(doc, registry, &wanted.values)?;
+            &filled
+        };
         // The file to sign and keep is without the clauses that were left: they are no part of
         // what is agreed.
         let agreed;
@@ -275,6 +306,9 @@ fn papered(
     }
     if let Some(src) = &wanted.cover {
         lists.insert(0, ed_api::display::List { items: vec![whole(src)?], texts: Vec::new() });
+    }
+    for src in &wanted.appendix {
+        lists.push(ed_api::display::List { items: vec![whole(src)?], texts: Vec::new() });
     }
     Ok(usize::from(wanted.cover.is_some()))
 }

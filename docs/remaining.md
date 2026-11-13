@@ -138,8 +138,9 @@ a reader who had not written it. What it found and the groups above did not say,
   columns that say their share, a field's choices and a clause's explanation in words all come
   over.)
 - **The PDF the server makes**: no form fields to fill in a reader of PDF files. (A picture
-  behind every page and a cover before the first are in it where the application asks:
-  `"backdrop"`, `"cover"`.)
+  behind every page, a cover before the first and pages after the last are in it where the
+  application asks — `"backdrop"`, `"cover"`, `"appendix"` — and fields are filled for one file
+  alone with `"values"`.)
 - **Menus on the page** (`shell/menus.js` gives a bar over picked text, a list at a `/`, at a
   `+` beside a block and at the other mouse button, and a bar at a picture that was pressed on): lists with pictures
   or groups' names in them, a list that opens to the side for a table's size.

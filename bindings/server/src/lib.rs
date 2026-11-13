@@ -225,6 +225,12 @@ pub struct Wanted {
     /// that is a page of its own before the first: a cover. Each as large as the sheet.
     pub backdrop: Option<String>,
     pub cover: Option<String>,
+    /// Pictures that are each a page of their own after the last: what the application adds to
+    /// the file it keeps — who signed, and how that is checked.
+    pub appendix: Vec<String>,
+    /// What to fill fields with for this file alone, each by the field's name for the
+    /// application: the document itself is not changed.
+    pub values: BTreeMap<String, String>,
 }
 
 /// Who each actor of a document is and the seat they hold: what the door's rule is asked with.

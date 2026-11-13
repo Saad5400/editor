@@ -514,3 +514,57 @@ fn the_server_makes_a_document_of_a_file_the_old_editor_stored() {
     assert!(!dir.join("other").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_file_is_made_with_fields_filled_for_it_alone_and_pages_after_its_last() {
+    let json = r#"{"type":"doc","content":[{"type":"paragraph","content":[
+        {"type":"text","text":"Sold to "},
+        {"type":"variable","attrs":{"id":"buyer","name":"Buyer","type":"text"}},
+        {"type":"text","text":" on "},
+        {"type":"variable","attrs":{"id":"day","name":"Day","type":"date"}}]}]}"#;
+    let (doc, _) = ed_clm_import::import(json).unwrap();
+    let registry = Registry::build(&plugins()).unwrap();
+    let print = printer(&fonts()).unwrap();
+    let logo =
+        std::fs::read(format!("{}/../../../fixtures/images/red.png", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let asked = |kind, values: &[(&str, &str)], appendix: &[&str]| ed_bind_server::Wanted {
+        kind,
+        pictures: ed_bind_server::Pictures::from([("/proof/1.png".to_owned(), logo.clone())]),
+        values: values.iter().map(|(id, value)| ((*id).to_owned(), (*value).to_owned())).collect(),
+        appendix: appendix.iter().map(|src| (*src).to_owned()).collect(),
+        ..ed_bind_server::Wanted::default()
+    };
+    let words = |values: &[(&str, &str)]| {
+        String::from_utf8(print(&doc, &registry, &asked(FileKind::Text, values, &[])).unwrap()).unwrap()
+    };
+    // The values are in the file, each in its field; the document handed over is as it was.
+    assert_eq!(words(&[]).trim_end(), "Sold to Buyer on Day");
+    assert_eq!(words(&[("buyer", "Acme Ltd")]).trim_end(), "Sold to Acme Ltd on Day");
+    let both = words(&[("buyer", "Acme Ltd"), ("day", "2026-09-08")]);
+    assert!(
+        both.starts_with("Sold to Acme Ltd on ") && both.contains("2026") && !both.contains("Day"),
+        "{both}"
+    );
+    assert_eq!(words(&[]).trim_end(), "Sold to Buyer on Day");
+    // A field there is none of, and a value its field does not take, are said.
+    let refused =
+        |values: &[(&str, &str)]| print(&doc, &registry, &asked(FileKind::Text, values, &[])).unwrap_err();
+    assert!(refused(&[("nobody", "x")]).contains("the field nobody cannot be filled"));
+    assert!(refused(&[("day", "tomorrow")]).contains("the field day cannot be filled"));
+    // Pages after the last: each a picture the application sent along.
+    let pages = |file: &[u8]| {
+        let text = String::from_utf8_lossy(file);
+        let at = text.find("/Count ").unwrap();
+        text[at + 7..].split(|c: char| !c.is_ascii_digit()).next().unwrap().parse::<usize>().unwrap()
+    };
+    let plain = print(&doc, &registry, &asked(FileKind::Pdf, &[], &[])).unwrap();
+    let proved = print(
+        &doc,
+        &registry,
+        &asked(FileKind::Pdf, &[("buyer", "Acme Ltd")], &["/proof/1.png", "/proof/1.png"]),
+    )
+    .unwrap();
+    assert_eq!([pages(&plain), pages(&proved)], [1, 3]);
+    let missing = print(&doc, &registry, &asked(FileKind::Pdf, &[], &["/proof/2.png"]));
+    assert_eq!(missing, Err("the picture /proof/2.png was not sent along".to_owned()));
+}
