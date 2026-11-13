@@ -147,6 +147,9 @@ export function finder(view, { lang, words = {}, replace = true } = {}) {
         view.focus();
     };
 
+    // A place found is shown below the bar, not under it.
+    view.covered = () => (bar.hidden ? 0 : bar.getBoundingClientRect().height + 16);
+
     const open = (replacing = false) => {
         state.replacing = replacing && replace;
         bar.hidden = false;

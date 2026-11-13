@@ -85,8 +85,8 @@ the window, the page keys by a window's height, F3). Left, all of them polish:
   the block gives its text; a link has a hand over it and a small box at a click.)
 - Looks: a list's numbers are set in the Arabic font beside Latin text; `a)` becomes `a.`.
   (The line down a quote stands before an item's number, not over it.)
-- The find bar lies over the first lines of the page; the picture cut to size is shown in the
-  middle of the window, not where the picture is. (The wheel keeps the place under the
+- The picture cut to size is shown in the middle of the window, not where the picture is.
+  (A place found is shown below the find bar, not under it. The wheel keeps the place under the
   pointer where it is while the pages grow; the bar's `zoom` shows and sets their size.)
 - For those who do not see the pages: what is on them is not told to a reader of screens
   beyond the field that takes the keys saying what it is (Escape, then Tab, leaves the pages).

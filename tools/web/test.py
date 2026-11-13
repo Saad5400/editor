@@ -885,6 +885,16 @@ def find_checks(browser, url):
     page.keyboard.type('!')
     closed = page.evaluate(f"[{shown}, {view}.find('party'), {view}.find(''), {texts}.join(' ').includes('!')]")
     check('Escape closes the bar and typing goes on in the pages', closed == [False, 3, 0, True], closed)
+    # A place found above the window is brought in below the bar, not under it.
+    page.keyboard.press('Control+f')
+    page.fill('.ed-find input[type=search]', 'zzzz')
+    page.evaluate(f"(() => {{ const host = {view}.host; host.scrollTop = host.scrollHeight; }})()")
+    page.fill('.ed-find input[type=search]', 'Third')
+    under = page.evaluate(f"(() => {{ const view = {view}; const caret = view.state.caret; const y = view.top(caret.page) + caret.y * view.scale / 64 - view.host.scrollTop;"
+                          f" const bar = document.querySelector('.ed-find').getBoundingClientRect(); return [Math.round(y), Math.round(bar.bottom - view.host.getBoundingClientRect().top), {view}.engine.picked_text()]; }})()")
+    check('a place found above the window is shown below the bar that looks for it',
+          under[2] == 'Third' and under[0] > under[1], under)
+    page.keyboard.press('Escape')
     # A page that is only read looks for words and replaces none.
     page.evaluate(f"{view}.setEditable(false)")
     page.evaluate(f"{view}.focus()")

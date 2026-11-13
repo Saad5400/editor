@@ -1063,8 +1063,11 @@ export class EditorView {
         const top = this.top(caret.page) + caret.y * k;
         const bottom = top + caret.height * k;
         const margin = 24;
-        if (top - margin < this.host.scrollTop) {
-            this.host.scrollTop = Math.max(0, top - margin);
+        // What lies over the top of the window — a bar that looks for words — hides what is
+        // under it: the caret is shown below that.
+        const above = margin + (this.covered?.() ?? 0);
+        if (top - above < this.host.scrollTop) {
+            this.host.scrollTop = Math.max(0, top - above);
         } else if (bottom + margin > this.host.scrollTop + this.host.clientHeight) {
             this.host.scrollTop = bottom + margin - this.host.clientHeight;
         }
