@@ -1741,6 +1741,22 @@ export class EditorView {
         return { left: x * k, top: this.top(page) + y * k };
     }
 
+    /**
+     * Where what a record of `ask` tells of stands in the window: `{ left, top, width, height }`
+     * in the window's pixels, from the record's `page`, `x`, `y`, `width`, `height` — a field's
+     * box, a picture's, a cell's; a block's record is the start of its first line, with no width.
+     * `null` for a record whose page is not made. What an application anchors its own boxes to.
+     */
+    boxOf(record) {
+        if (!record || !Number.isInteger(record.page) || record.page < 0 || record.page >= this.state.pages) {
+            return null;
+        }
+        const k = this.scale / AU;
+        const pages = this.pages.getBoundingClientRect();
+        const { left, top } = this.spot(record);
+        return { left: pages.left + left, top: pages.top + top, width: (record.width ?? 0) * k, height: (record.height ?? 0) * k };
+    }
+
     /** Where on which page a pointer is, in 1/64 point. */
     place(event) {
         const box = this.pages.getBoundingClientRect();

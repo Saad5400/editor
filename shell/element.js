@@ -19,7 +19,8 @@
 // application keeps, a picture behind a pass), `names` (a function
 // from who someone is to the name shown over their caret), `words` (the words on a finger's menu:
 // `{ copy, cut, paste, all }`), `snapshot` (for a document of the page alone: a saved version to
-// show, in the seat the attribute `seat` names) and `askLink` (a function that, given the address a link leads to
+// show, in the seat the attribute `seat` names), `against` (with `snapshot`: an earlier version to show
+// it against, what went and what came marked — also where the two share no history) and `askLink` (a function that, given the address a link leads to
 // now, answers the one it should lead to, `''` for none, `null` for never mind — the
 // application's own box in place of the browser's).
 //
@@ -65,6 +66,7 @@ class EdEditor extends HTMLElement {
         this.words = null;
         this.askLink = null;
         this.snapshot = null;
+        this.against = null;
         this.tools = null;
         this.toolWords = null;
         this.bar = null;
@@ -138,6 +140,7 @@ class EdEditor extends HTMLElement {
                 words: this.words ?? undefined,
                 lang: said('lang') ?? undefined,
                 snapshot: this.snapshot ?? undefined,
+                against: this.against ?? undefined,
                 placeholder: said('placeholder') ?? undefined,
                 hint: said('hint') ?? undefined,
                 profile: said('profile') ?? undefined,

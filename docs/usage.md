@@ -381,6 +381,7 @@ server gives the same of a stored document: `/v1/docs/<doc>/old`.
 - **Carets**: everyone sees where the others write, under the names `names` gives.
   `view.people()` lists who is here — `{ name, color, who }`, `who` being who the pass said they are —; `view.onPeople = (people) => …` tells you when that changes.
   `view.run('set-field-looks', { id, bold, italic, underline, color, size, font })` sets the looks of a field's words by the field's id, with nothing picked (a look said as `null` or `false` is taken away).
+  `view.boxOf(record)` says where what a record of `ask` tells of stands in the window (`{ left, top, width, height }` in pixels): what you anchor your own box beside a field or a picture to.
   `view.onPut = ({ name, changed, id }) => …` (the element's `put` event) tells you what a drag from your own list made when it was dropped: `id` is the new field's.
 - **Suggestions**: `view.suggest(true, who)` — from then on what this user writes is a suggestion:
   in the text in its maker's colour (the `color` told by `ask('suggestions')`; green and red for a
@@ -413,6 +414,7 @@ server gives the same of a stored document: `/v1/docs/<doc>/old`.
   is from `GET /v1/docs/<doc>` (`writers`).
 - **Versions**: `link.saveVersion(name)`, `link.versions()`, `link.version(seq)`;
   `view.compare(snapshot)` shows what differs on the pages, `view.restoreTo(snapshot)` goes back.
+  A version that shares no history with the document — one brought over from the old editor, each read in by itself — is not compared so (everything would read as gone and come): show the two on a page of their own, `mount(host, { snapshot: newer, against: older })` or the element's `snapshot` and `against`, where they are read against each other by their words.
 - **The connection**: `link.onState = (state) => …` with `live`, `away`, `refused`. A page whose
   connection was cut comes back by itself with what it wrote meanwhile.
 
