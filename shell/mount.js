@@ -8,6 +8,8 @@ import { join } from './sync.js';
 let started = null;
 /** A window narrower than this, in pixels, is a telephone's. */
 const NARROW = 640;
+// A family's name as the engine tells families apart: its letters and digits, in small letters.
+const key = (family) => [...String(family)].filter((sign) => /[\p{L}\p{N}]/u.test(sign)).join('').toLowerCase();
 
 /**
  * Put the editor into `host`, an element that scrolls.
@@ -95,7 +97,7 @@ export async function mount(host, options = {}) {
             throw new Error(`${font.url} is no font`);
         }
         // One file for many weights is the family's bold too, where no file of its own is.
-        const own = fonts.some((other) => other.family === font.family && other.bold === true && (other.italic === true) === italic);
+        const own = fonts.some((other) => key(other.family) === key(font.family) && other.bold === true && (other.italic === true) === italic);
         if (!bold && !own && Engine.font_weights(fetched[index]).length > 0) {
             engine.add_font_at(font.family, true, italic, fetched[index], font.boldWeight ?? 700);
         }

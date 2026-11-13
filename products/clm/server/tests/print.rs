@@ -629,6 +629,14 @@ fn a_font_file_of_many_weights_is_read_at_the_weights_said_for_its_family() {
     assert_eq!(at(Some(400)).digest(), at(None).digest());
     assert_ne!(at(Some(300)).digest(), at(None).digest());
     assert_eq!((at(Some(900)).weight(), at(Some(1)).weight()), (Some(700), Some(160)));
+    // A file that says its heaviest weight before its lightest is read all the same.
+    let fvar = bytes.windows(4).skip(12).position(|tag| tag == b"wght").map(|at| at + 12).unwrap();
+    let mut turned = bytes.clone();
+    let (lightest, heaviest) = (bytes[fvar + 4..fvar + 8].to_vec(), bytes[fvar + 12..fvar + 16].to_vec());
+    turned[fvar + 4..fvar + 8].copy_from_slice(&heaviest);
+    turned[fvar + 12..fvar + 16].copy_from_slice(&lightest);
+    assert_eq!(ed_text::Font::weights(&turned), Some((160, 400, 700)));
+    assert_eq!(ed_text::Font::at_weight(turned, Some(900)).unwrap().weight(), Some(700));
     let registry = Registry::build(&plugins()).unwrap();
     let words = "Whereas the Client wishes to subscribe to the platform and use its services for its internal purposes only";
     let json = |bold: bool| {
@@ -690,6 +698,20 @@ fn a_font_file_of_many_weights_is_read_at_the_weights_said_for_its_family() {
     ] {
         std::fs::write(dir.join(ed_clm_server::WEIGHTS), bad).unwrap();
         assert!(printer(&dir).err().is_some_and(|why| why.contains("weights.txt")), "{bad}");
+    }
+    // A family is the same family however its name is written; one that is not here, or whose
+    // file has one weight, is said and not passed over.
+    std::fs::copy(fonts().join("Amiri-Regular.ttf"), dir.join("amiri.ttf")).unwrap();
+    for (line, sound) in [
+        ("readex-pro = 300 600", true),
+        ("READEX_PRO = 300 600", true),
+        ("Nobody = 300 600", false),
+        ("Amiri = 300 600", false),
+    ] {
+        std::fs::write(dir.join(ed_clm_server::WEIGHTS), line).unwrap();
+        let why = printer(&dir).err();
+        assert_eq!(why.is_none(), sound, "{line}: {why:?}");
+        assert!(why.is_none_or(|why| why.contains("weights.txt")), "{line}");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

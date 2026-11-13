@@ -172,7 +172,7 @@ fn weights_said(dir: &Path) -> Result<Vec<(String, u16, u16)>, String> {
             let mut weights = weights.split_whitespace().map(str::parse::<u16>);
             let (plain, bold) = (weights.next()?.ok()?, weights.next()?.ok()?);
             let sound = weights.next().is_none() && (1..=1000).contains(&plain) && (1..=1000).contains(&bold);
-            sound.then(|| (family.trim().to_lowercase().replace([' ', '-'], ""), plain, bold))
+            sound.then(|| (Fonts::key(family), plain, bold))
         });
         said.push(read.ok_or_else(|| format!("{WEIGHTS}: `{line}` is not `family = plain bold`"))?);
     }
@@ -192,6 +192,7 @@ fn gathered(dir: &Path) -> Result<Gathered, String> {
     let mut fonts = Fonts::new();
     let mut kept: Vec<Kept> = Vec::new();
     let mut families = Vec::new();
+    let mut of_many = Vec::new();
     for ((family, bold, italic), path) in &named_files {
         let bytes =
             std::fs::read(path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
@@ -200,14 +201,19 @@ fn gathered(dir: &Path) -> Result<Gathered, String> {
         // it starts from; and its bold too, at the weight said or at 700, where the family has no
         // file of its own for that.
         let many = Font::weights(&bytes);
-        let asked = said.iter().find(|(name, ..)| name == &family.replace(' ', ""));
-        let plain = asked.map(|(_, plain, _)| *plain).filter(|_| many.is_some() && !bold);
-        let font = Font::at_weight(bytes.clone(), plain).ok_or_else(no_font)?;
+        let asked = said.iter().find(|(name, ..)| name == &Fonts::key(family));
+        // The family's own bold file, where it is one of many weights too, is read at the bold said.
+        let at =
+            asked.map(|(_, plain, heavy)| if *bold { *heavy } else { *plain }).filter(|_| many.is_some());
+        let font = Font::at_weight(bytes.clone(), at).ok_or_else(no_font)?;
+        if many.is_some() {
+            of_many.push(Fonts::key(family));
+        }
         kept.push((font.digest(), bytes.clone(), font.weight()));
         fonts.add(family, *bold, *italic, font);
-        let own_bold = named_files
-            .iter()
-            .any(|((other, heavy, slanted), _)| other == family && *heavy && slanted == italic);
+        let own_bold = named_files.iter().any(|((other, heavy, slanted), _)| {
+            Fonts::key(other) == Fonts::key(family) && *heavy && slanted == italic
+        });
         if many.is_some() && !bold && !own_bold {
             let heavy = asked.map_or(700, |(_, _, bold)| *bold);
             let font = Font::at_weight(bytes.clone(), Some(heavy)).ok_or_else(no_font)?;
@@ -220,6 +226,11 @@ fn gathered(dir: &Path) -> Result<Gathered, String> {
     }
     if families.is_empty() {
         return Err(format!("no fonts in {}", dir.display()));
+    }
+    // A weight said for a family that is not here, or whose file has one weight, would be lost
+    // without a word while the browser set its text at it: it is refused.
+    if let Some((family, ..)) = said.iter().find(|(family, ..)| !of_many.contains(family)) {
+        return Err(format!("{WEIGHTS}: `{family}` is no family of many weights in this directory"));
     }
     // Families that stand in for others, a line each in `stand-ins.txt`: `Arial = liberationsans`.
     if let Ok(lines) = std::fs::read_to_string(dir.join(STAND_INS)) {

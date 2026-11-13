@@ -452,8 +452,9 @@ impl Writer {
                     None => continue,
                 },
                 // The old editor's older shape: a field in the text that said it stood over the
-                // page (`display: block`, with where) floats there, as its later shape does.
-                "variable" if stood_over(child) => {
+                // page (`display: block`, with where) floats there, as its later shape does. At the
+                // head or the foot of pages it stays in its line: what floats, floats from the body.
+                "variable" if stood_over(child) && self.story.is_none() => {
                     self.loose_fields.push(child.get("attrs").cloned().unwrap_or(Value::Null));
                     continue;
                 }
@@ -801,7 +802,7 @@ impl Writer {
             Some(Value::Bool(floats)) => *floats,
             _ => placed,
         };
-        if floats {
+        if floats && self.story.is_none() {
             self.loose.push(node.get("attrs").cloned().unwrap_or(Value::Null));
             return Ok(());
         }

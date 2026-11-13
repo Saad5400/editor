@@ -29,7 +29,11 @@ ed-clm-server <address> <documents> <secret file> [application's address [fonts 
     plain weight and then the bold —, and in the browser `{ family: 'Readex Pro', url, weight:
     300, boldWeight: 600 }`. CLM's old editor showed Readex Pro at 300 and bold at 600: say so in
     both places. Lines break by the widths of letters: at another weight a paragraph takes a
-    line more, and pages end elsewhere.
+    line more, and pages end elsewhere. The family is told as families are everywhere — its
+    letters and digits, whatever the case, spaces or signs between (`Readex Pro`, `readex-pro`
+    and `readexpro` are one) —; a line that names a family the directory has not, or one whose
+    file has a single weight, stops the server from starting, with the line said. A family's
+    own bold file, if it is of many weights too, is read at the bold weight.
   - **Families that stand in.** A file `stand-ins.txt` in the directory says which family sets
     text that asks for one you have no file of, a line each: `Arial = liberationsans`. In the
     browser, name the family you want in `fonts`: `{ family: 'Arial', url: '/fonts/liberationsans.ttf' }`.
@@ -131,7 +135,7 @@ Over HTTP on the application's address, the pass in `Authorization: Bearer <pass
 | `PUT /v1/docs/<doc>` `{"import": <the old editor's JSON>}` | a document made from what the old editor stored — what CLM's Word and PDF importers still write. Answers `{"made": true, "left_out": {"<kind>": <times>}}`: what of the file had no place in the document. Never over a document that is stored; 422 for what is no such file. A contract that is a PDF is set on A4 unless the JSON's own `attrs` say `"pdfSheet": {"width": 612, "height": 792}` — points, from what the application keeps about the file's pages |
 | `DELETE /v1/docs/<doc>` | the document taken away, once nobody is in it |
 | `GET /v1/docs` | the documents stored, `{"documents": ["…"]}`; the pass is made out for `*` in the owner's seat |
-| `GET /v1/docs/<doc>` | how it stands: `{"stored": true, "seq": 41, "people": [{"who": "…", "seat": "…"}], "writers": [{"actor": 100, "who": "…"}]}`; `seq` grows with every change; `writers` is everyone who ever sat in it, by the number their writing carries — what a difference between versions tells as `actor` |
+| `GET /v1/docs/<doc>` | how it stands: `{"stored": true, "seq": 41, "people": [{"who": "…", "seat": "…"}], "writers": [{"actor": 100, "who": "…"}]}`; `seq` grows with every change; `writers` is everyone whose writing is in it — from the pages or by a command your side ran for them — by the number their writing carries: what a difference between versions tells as `actor`. Someone who only read is not among them |
 | `GET /v1/docs/<doc>/versions`, `POST` there `{"name": "…"}` | saved versions listed, one saved |
 | `POST /v1/docs/<doc>/restore` `{"seq": 7}` | the document made to read as that version did |
 | `POST /v1/docs/<doc>/seats` `{"seat": "reader", "who": "<who>"}` | everyone the application names `who` — or, with no `who`, everyone who ever sat in the document — holds that seat from now on: those in the room are told and write no more than it allows, at once [0045]. Answers `{"moved": 3}` |

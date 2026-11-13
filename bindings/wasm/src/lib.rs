@@ -79,6 +79,8 @@ pub struct Session {
     elsewhere: bool,
     /// How the document differs from the version it was opened against, where it was.
     against: Vec<(Args, Where)>,
+    /// Which of the stretches an application asked a group to mark each one shown is.
+    marked_as: BTreeMap<String, Vec<u32>>,
 }
 
 /// An A4 sheet with margins of an inch.
@@ -295,6 +297,9 @@ fn differences(now: &Document, old: &Document, strokes: bool) -> Differs {
 /// nobody's, and nothing it does is kept.
 const BACK: u64 = 3;
 
+/// The actor that answers every suggestion in a document that is only looked at: nobody's too.
+const LOOKED: u64 = 4;
+
 /// A document with what was taken out since an earlier version in its text again: each stretch
 /// where it stood, and a block that went whole — with what it was and said — under the block it
 /// stood under then, where that block or the one that held both is still there. Told with it:
@@ -413,13 +418,17 @@ impl Session {
     pub fn answered(plugins: &[Arc<dyn Plugin>], snapshot: &[u8], taken: bool) -> Result<Vec<u8>, String> {
         let registry = Registry::build(plugins).map_err(|error| format!("{error:?}"))?;
         let doc = Document::from_snapshot(snapshot).map_err(|error| format!("{error:?}"))?;
-        let actor = ed_base::ActorId::new(7);
-        let mut tx = ed_api::Tx::new(registry.schema(), &[], actor, &doc, 1, None, None).within(&registry);
+        let mut tx = ed_api::Tx::new(registry.schema(), &[], ActorId::new(LOOKED), &doc, 1, None, None)
+            .within(&registry);
         let command = if taken { "accept-suggestion" } else { "reject-suggestion" };
         match tx.run(command, &Args::new()) {
-            Ok(_) | Err(ed_api::CommandError::Unknown(_)) => Ok(tx.doc().snapshot()),
-            Err(error) => Err(format!("{error:?}")),
+            Ok(_) | Err(ed_api::CommandError::Unknown(_)) => {}
+            Err(error) => return Err(format!("{error:?}")),
         }
+        // What the plugins set right after any change is set right here too — a note whose
+        // number went, a table left last — so that this reads as the answered document would.
+        registry.normalise(&mut tx).map_err(|error| format!("{error:?}"))?;
+        Ok(tx.doc().snapshot())
     }
 
     /// An earlier version's later one opened to be read against it: what was taken out since
@@ -475,6 +484,7 @@ impl Session {
             suggests_as: None,
             elsewhere: false,
             against: Vec::new(),
+            marked_as: BTreeMap::new(),
         };
         // What the document came with — open suggestions, comments — shows from the start.
         session.mark_suggested();
@@ -1020,7 +1030,8 @@ impl Session {
         let editor = self.view.editor();
         let doc = editor.view();
         let mut marked = Vec::new();
-        for _ in 0..count {
+        let mut asked_as = Vec::new();
+        for index in 0..count {
             let Some(((name, from), (to, color))) =
                 input.str().zip(input.word()).zip(input.word().zip(input.word()))
             else {
@@ -1036,11 +1047,25 @@ impl Session {
             let ends = doc.anchor_at(node, from, Side::Before).zip(doc.anchor_at(node, to, Side::After));
             if let Some((from, to)) = ends.filter(|_| from < to) {
                 marked.push(Marked { from, to, color: Color(color), struck: false, under: false });
+                asked_as.push(index);
             }
         }
         let shown = u32::try_from(marked.len()).unwrap_or(u32::MAX);
         self.view.set_marked(group, marked);
+        if asked_as.is_empty() {
+            self.marked_as.remove(group);
+        } else {
+            self.marked_as.insert(group.to_owned(), asked_as);
+        }
         shown
+    }
+
+    /// Which stretches of a group the caret stands in or at an end of, each by its place among
+    /// those the application asked for: wherever the text they were laid over is now.
+    pub fn marked_at(&self, group: &str) -> Vec<u32> {
+        let asked_as = self.marked_as.get(group);
+        let which = |shown: usize| asked_as.and_then(|asked| asked.get(shown)).copied();
+        self.view.marked_at(group).into_iter().filter_map(which).collect()
     }
 
     /// Where the others' carets stand on a page, for writing their names beside them: a count, then
@@ -1551,6 +1576,10 @@ macro_rules! export {
 
             pub fn mark(&mut self, request: &[u8]) -> u32 {
                 self.0.mark(request)
+            }
+
+            pub fn marked_at(&self, group: &str) -> Vec<u32> {
+                self.0.marked_at(group)
             }
 
             pub fn find(&mut self, request: &[u8]) -> u32 {

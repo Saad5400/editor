@@ -139,7 +139,7 @@ pub struct Info {
     pub seq: u64,
     /// Who is in the room: each as the application named them, and their seat.
     pub people: Vec<(String, String)>,
-    /// Everyone who ever wrote in the document from a seat: the number their writing carries
+    /// Everyone whose writing is in the document, from the pages or by a command run for them: the number their writing carries
     /// (what a difference between versions tells as `actor`) and who the application said they are.
     pub writers: Vec<(u64, String)>,
 }
@@ -286,6 +286,10 @@ struct Room {
     actors: PathBuf,
     seated: Seated,
     seats: PathBuf,
+    /// Everyone whose writing is in the document, by the actor it carries: kept though the
+    /// actor's seat is given up, for a difference between versions tells whose writing it was.
+    wrote: BTreeMap<u64, String>,
+    writers: PathBuf,
 }
 
 impl Room {
@@ -296,6 +300,19 @@ impl Room {
         std::fs::write(&self.actors, next.to_le_bytes()).map_err(|error| error.to_string())?;
         self.next_actor = next;
         Ok(actor)
+    }
+
+    /// Keep who an actor is, once something they wrote is in the document: a line each, stored.
+    fn wrote(&mut self, actor: u64, who: &str) {
+        if self.wrote.contains_key(&actor) {
+            return;
+        }
+        self.wrote.insert(actor, who.to_owned());
+        let lines: Vec<String> = self.wrote.iter().map(|(actor, who)| format!("{actor}\t{who}\n")).collect();
+        // Not stored, it is told until a restart and learnt again at the actor's next writing.
+        if std::fs::write(&self.writers, lines.concat()).is_err() {
+            self.wrote.remove(&actor);
+        }
     }
 
     /// Seat an actor, for now and for after a restart: one line an actor — number, who, seat. No seat
@@ -461,8 +478,12 @@ impl Hub {
         let actors = dir.join("actors");
         let stored = std::fs::read(&actors).ok().and_then(|bytes| bytes.first_chunk::<8>().copied());
         let next_actor = stored.map_or(FIRST_USER, u64::from_le_bytes).max(FIRST_USER);
-        let room =
-            Room { sequencer, peers: BTreeMap::new(), next_peer: 1, next_actor, actors, seated, seats };
+        let writers = dir.join("writers");
+        let wrote = std::fs::read_to_string(&writers).unwrap_or_default();
+        let wrote = wrote.lines().filter_map(|line| line.split_once('\t'));
+        let wrote = wrote.filter_map(|(actor, who)| Some((actor.parse().ok()?, who.to_owned()))).collect();
+        let peers = BTreeMap::new();
+        let room = Room { sequencer, peers, next_peer: 1, next_actor, actors, seated, seats, wrote, writers };
         let room = Arc::new(Mutex::new(room));
         rooms.insert(doc.to_owned(), (Arc::clone(&room), 0));
         Ok(room)
@@ -606,8 +627,14 @@ impl Hub {
         for peer in room.peers.values() {
             let _ = peer.sender.send(out.0.clone());
         }
-        if let (Some(heard), ed_model::CommitBody::Ops(_)) = (&self.heard, &commit.body) {
-            heard(&seat.doc, commit.seq);
+        if let ed_model::CommitBody::Ops(_) = &commit.body {
+            let who = locked(&room.seated).get(&actor).map(|(who, _)| who.clone());
+            if let Some(who) = who {
+                room.wrote(actor, &who);
+            }
+            if let Some(heard) = &self.heard {
+                heard(&seat.doc, commit.seq);
+            }
         }
         Ok(())
     }
@@ -777,6 +804,9 @@ impl Hub {
         }
         let done = self.run_as(doc, &mut room, actor, work);
         if let Some((who, _)) = &admitted {
+            if done == Ok(true) {
+                room.wrote(actor, who);
+            }
             room.seat(actor, who, None).map_err(Refusal::Room)?;
         }
         done.map_err(Refusal::Room)
@@ -854,7 +884,7 @@ impl Hub {
         let seated = locked(&room.seated);
         let seat = |peer: &Peer| seated.get(&peer.actor).map_or_else(String::new, |(_, seat)| seat.clone());
         let people = room.peers.values().map(|peer| (peer.who.clone(), seat(peer))).collect();
-        let writers = seated.iter().map(|(actor, (who, _))| (*actor, who.clone())).collect();
+        let writers = room.wrote.iter().map(|(actor, who)| (*actor, who.clone())).collect();
         Ok(Info { stored: true, seq: room.sequencer.seq(), people, writers })
     }
 

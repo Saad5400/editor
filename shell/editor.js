@@ -680,17 +680,11 @@ export class EditorView {
 
     /** The stretches the application marked that the caret stands in, each with its group. */
     marksAt() {
-        const at = this.where();
-        if (!at) {
-            return [];
-        }
+        // The engine keeps each stretch on its text while everyone edits: it says which they are.
         const found = [];
         for (const [group, stretches] of this.marks) {
-            for (const stretch of stretches) {
-                const here = stretch.ref === at.id || (at.ref !== null && stretch.ref === at.ref);
-                if (here && at.offset >= (stretch.from ?? 0) && at.offset <= (stretch.to ?? Infinity)) {
-                    found.push({ group, stretch });
-                }
+            for (const index of this.engine.marked_at(group)) {
+                found.push({ group, stretch: stretches[index] });
             }
         }
         return found;

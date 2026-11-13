@@ -59,7 +59,9 @@ impl Font {
             let weight = value.clamp(1.0, 1000.0).round() as u16;
             weight
         };
-        Some((whole(axis.min_value()), whole(axis.default_value()), whole(axis.max_value())))
+        // A file may say its heaviest before its lightest: the two are read in their order.
+        let (one, other) = (whole(axis.min_value()), whole(axis.max_value()));
+        Some((one.min(other), whole(axis.default_value()), one.max(other)))
     }
 
     /// As [`Font::new`], a file of many weights read at `weight` — held to what the file has — and

@@ -961,6 +961,11 @@ fn http(
     try_http(to, method, path, pass, body).unwrap()
 }
 
+/// How many of a document's writers the application named so.
+fn wrote(hub: &Hub, doc: &str, pass: &[u8], who: &str) -> usize {
+    hub.info(doc, pass).unwrap().writers.iter().filter(|(_, named)| named == who).count()
+}
+
 #[test]
 fn the_application_asks_and_runs_commands_from_its_own_side() {
     let dir = fresh("api");
@@ -1000,8 +1005,8 @@ fn the_application_asks_and_runs_commands_from_its_own_side() {
     settle(&hub, &mut room);
     assert_eq!(field::waiting(room[0].session.view().editor().view()).len(), 0);
     assert_eq!(hub.ask("deal", &reader, field::FIELDS, &waiting).unwrap().unwrap().len(), 0);
-    // The actor that did it is seated no longer; the next piece of work is another actor's.
-    assert_eq!(seats(), seated);
+    // The actor that did it is seated no longer, and whose writing it was is kept all the same.
+    assert_eq!((seats(), wrote(&hub, "deal", &reader, "signer")), (seated.clone(), 1));
     // What the seat does not allow is refused with the reason, and changes nothing.
     let other = pass_for("deal", "signer2", "party:44");
     let emptied = Args::new().with("id", word("sign")).with("value", word(""));
@@ -1422,8 +1427,9 @@ fn the_application_makes_a_document_out_of_another_and_takes_one_away() {
                 "stored": true,
                 "seq": after.seq,
                 "people": [{ "who": "u9", "seat": "editor" }],
-                // Everyone who ever sat in it, by the number their writing carries.
-                "writers": [{ "actor": 100, "who": "u1" }, { "actor": 101, "who": "u1" }, { "actor": 102, "who": "u9" }],
+                // Everyone who wrote in it, by the number their writing carries: not one who
+                // came in and wrote nothing.
+                "writers": [{ "actor": 100, "who": "u1" }, { "actor": 102, "who": "u9" }],
             })
         )
     );

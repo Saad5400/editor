@@ -526,6 +526,23 @@ impl View {
         }
     }
 
+    /// Which stretches of a group the caret stands in or at an end of, by their place in the
+    /// group as it was set: where they are now, however the text was edited since.
+    pub fn marked_at(&self, group: &str) -> Vec<usize> {
+        let doc = self.editor.view();
+        let (Some(head), Some(marked)) = (self.head(), self.marked.get(group)) else {
+            return Vec::new();
+        };
+        let holds = |marked: &Marked| {
+            place(doc, &marked.from).zip(place(doc, &marked.to)).is_some_and(|(from, to)| {
+                from.node == head.node
+                    && to.node == head.node
+                    && (from.offset..=to.offset).contains(&head.offset)
+            })
+        };
+        marked.iter().enumerate().filter(|(_, marked)| holds(marked)).map(|(index, _)| index).collect()
+    }
+
     /// Where a caret would stand at a place of a page, and whether that is inside the picked text:
     /// what a hand that takes picked text to another place needs, before anything is changed.
     pub fn aim(&mut self, page: usize, x: Au, y: Au) -> Option<(usize, Rect, bool)> {

@@ -1564,16 +1564,32 @@ def app_checks(browser, url):
         }};
         const inside = press(8);
         const outside = press(24);
+        // A mark stays on its text: after words are typed before it, a press where it was is
+        // told nothing and a press where it is now is told it.
+        const first = view.onMark;
+        const later = [];
+        view.onMark = (group, stretch) => later.push(`${{group}}:${{stretch.note ?? ''}}`);
+        view.run('pick-block', {{ ref: {ids[0]!r}, from: 0, to: 0 }});
+        view.run('insert-text', {{ text: 'XXXXXXXXXXXX' }});
+        await view.whenComplete();
+        press(8);
+        const was = later.splice(0);
+        press(20);
+        const now = later.splice(0).sort();
+        view.undo();
+        await view.whenComplete();
+        view.onMark = first;
         view.mark('notes');
         const after = press(8);
         view.mark('search');
         view.onMark = () => {{}};
         const words = view.text({{ between: ' | ' }});
-        return {{ inside, outside, after: after.offset, heard, same: words.split(' | ').length === view.text().split('\\n').length && !words.includes('\\n') }};
+        return {{ inside, outside, was, now, after: after.offset, heard, same: words.split(' | ').length === view.text().split('\\n').length && !words.includes('\\n') }};
     }}""")
     check('a press on text the application marked is told with the mark, the caret says where it stands, and the words are had with a separator',
           marked['inside']['id'] == ids[0] and 7 <= marked['inside']['offset'] <= 9 and marked['outside']['offset'] >= 23
-          and marked['heard'] == [['search', None, 0], ['notes', 'n1', 5], ['search', None, 0], ['search', None, 0]] and marked['same'] is True, marked)
+          and marked['heard'] == [['search', None, 0], ['notes', 'n1', 5], ['search', None, 0], ['search', None, 0]] and marked['same'] is True
+          and marked['was'] == [] and marked['now'] == ['notes:n1', 'search:'], marked)
     # A font file of many weights is read at the weights the application says: lighter letters are narrower.
     weighed = page.evaluate("""async () => {
         const { mount } = await import('./mount.js');

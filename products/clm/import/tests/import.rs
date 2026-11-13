@@ -1540,4 +1540,11 @@ fn a_field_in_the_text_that_said_it_stood_over_the_page_floats_there() {
     // One that said it stands in the line, and one that said no place, stand in the line.
     assert_eq!((said(9, field::FIELD), said(9, field::X)), (word("line"), None));
     assert_eq!((said(10, field::FIELD), said(10, field::X)), (word("nowhere"), None));
+    // At the head of pages such a field stays in its line: nothing of the head floats from the text.
+    let json = r#"{"type":"doc","attrs":{"wordPageHeader":{"content":[{"type":"paragraph","content":[
+            {"type":"text","text":"Head "},
+            {"type":"variable","attrs":{"id":"top","name":"Top","type":"text","display":"block","x":100,"y":200}}]}],"images":[]}},
+        "content":[{"type":"paragraph","content":[{"type":"text","text":"Body"}]}]}"#;
+    let (doc, report) = made(json);
+    assert_eq!((texts(&doc), report.floating), (vec!["Body".to_owned()], 0));
 }

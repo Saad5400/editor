@@ -31,6 +31,12 @@ impl Fonts {
         Self::default()
     }
 
+    /// A family's name as families are told apart by: its letters and digits, in small letters.
+    /// Whoever keeps something by family — a weight, a file — keeps it by this.
+    pub fn key(family: &str) -> String {
+        key(family)
+    }
+
     /// Add one font file to a family. Family names are compared without regard to case, to
     /// spaces or to the signs between their words.
     pub fn add(&mut self, family: &str, bold: bool, italic: bool, font: Arc<Font>) {

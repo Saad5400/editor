@@ -1687,6 +1687,15 @@ fn the_application_lays_colours_over_text_that_are_no_part_of_the_document() {
     let moved = laid(&session, yellow);
     assert!(moved[0].1[0] > two[0].1[0], "{moved:?} {two:?}");
     assert_eq!(moved[0].1[2], two[0].1[2], "as wide as it was");
+    // Where the caret stands in it is told by where it is now, not where it was asked for: the
+    // caret after the letter typed is outside it, five letters on it is inside.
+    assert_eq!(session.marked_at("notes"), Vec::<u32>::new());
+    let mut on = Request::default();
+    for _ in 0..5 {
+        on = on.press(RIGHT, false);
+    }
+    send(&mut session, on);
+    assert_eq!((session.marked_at("notes"), session.marked_at("nobody's")), (vec![0], vec![]));
     send(&mut session, Request::default().press(DOC_START, false).press(3, false).typed("x"));
     assert_eq!(laid(&session, yellow)[0].1[2], two[0].1[2], "what is typed before it is not in it");
     // A group is shown in place of what it showed; another group beside it; no stretches, no group.
@@ -1701,6 +1710,16 @@ fn the_application_lays_colours_over_text_that_are_no_part_of_the_document() {
     let some = [("nobody", 0, 3, yellow), ("a", 5, 5, yellow), ("a", 7, 4, yellow), ("a", 2, 4, yellow)];
     assert_eq!(session.mark(&mark_request("notes", &some)), 1);
     assert_eq!((laid(&session, yellow).len(), laid(&session, green).len()), (1, 0));
+    // The one shown is told as the fourth that was asked for.
+    send(
+        &mut session,
+        Request::default()
+            .press(DOC_START, false)
+            .press(RIGHT, false)
+            .press(RIGHT, false)
+            .press(RIGHT, false),
+    );
+    assert_eq!(session.marked_at("notes"), vec![3]);
     // A request that cannot be read changes nothing.
     let good = mark_request("notes", &[("a", 0, 1, green)]);
     assert_eq!(session.mark(&good[..good.len() - 4]), 0);
@@ -2289,6 +2308,34 @@ fn what_is_suggested_is_seen_told_and_accepted_or_rejected() {
     assert_eq!(ask(&open_as("reader", 11, &left), suggest::SUGGESTIONS, &[]), Some(vec![]));
     assert_eq!(ask(&ann, suggest::SUGGESTIONS, &[]).map(|open| open.len()), Some(1), "still open");
     assert!(Session::answered(&plugins(), b"no document", true).is_err());
+    // What a change sets right is set right in the look too: a note whose number a suggestion
+    // takes out is gone with it once the suggestion is taken, and there while it is left.
+    {
+        use ed_product_clm::note;
+        let mut owner = open_as("owner", 7, &snapshot);
+        send(&mut owner, Request::default().typed("ab").run(note::INSERT_NOTE, &[]).typed("the note"));
+        let notes = |snapshot: &[u8]| {
+            ask(&open_as("reader", 11, snapshot), note::NOTES, &[]).map(|notes| notes.len())
+        };
+        assert_eq!(notes(&owner.snapshot()), Some(1));
+        let mut ann = open_as("suggester", 9, &owner.snapshot());
+        send(&mut ann, suggesting(true, "Ann"));
+        let at_number = Request::default()
+            .press(DOC_START, false)
+            .press(RIGHT, false)
+            .press(RIGHT, false)
+            .press(RIGHT, false);
+        let out = send(&mut ann, at_number.run(editing::DELETE_BACKWARD, &[]));
+        assert!(matches!(out.results.last(), Some(Ok(changed)) if *changed > 0), "{:?}", out.results);
+        let answered = |taken| Session::answered(&plugins(), &ann.snapshot(), taken).unwrap();
+        assert_eq!((notes(&answered(true)), notes(&answered(false))), (Some(0), Some(1)));
+        let said = |snapshot: &[u8]| texts(&open_as("reader", 11, snapshot)).concat().contains("the note");
+        assert_eq!(
+            (said(&answered(true)), said(&answered(false))),
+            (false, true),
+            "the note's words go with it"
+        );
+    }
     // What they take out stays, proposed: the word "high " by five steps back from its end.
     let mut back = Request::default().press(DOC_START, false);
     for _ in 0..18 {
