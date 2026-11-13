@@ -25,7 +25,9 @@ cargo xtask web                 # builds the editor for the browser into shell/p
 python3 -m http.server 8000     # from the repository's root
 ```
 
-Open <http://localhost:8000/shell/index.html>: a page with a toolbar, and a document of its own.
+Open <http://localhost:8000/shell/demo.html>: the editor as a user meets it — its bar, its menus,
+its ruler, looking for words, spelling, suggesting — on a new document.
+<http://localhost:8000/shell/index.html> is a page of plain buttons over a document of its own.
 `shell/plain.html` is the editor alone, as an application would embed it.
 
 To share a document between browser windows, run the server and point the page at it:
