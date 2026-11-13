@@ -3146,3 +3146,108 @@ fn the_old_editor_s_review_cases_hold_for_suggestions_and_comments() {
     assert_eq!(stands("unhoused"), (ids[0].clone(), "0".to_owned(), ids[0].clone(), "7".to_owned()));
     assert_eq!(stands("three"), (ids[0].clone(), "8".to_owned(), ids[2].clone(), "7".to_owned()));
 }
+
+/// More of the old editor's review cases, for what a reviewer does to a field, to lines and to
+/// the items of a list, and for a decision that is taken back.
+#[test]
+#[allow(clippy::too_many_lines, reason = "one story, told in order")]
+fn a_reviewer_s_changes_to_fields_lines_and_items_are_answered_and_taken_back() {
+    use ed_product_clm::{list, suggest};
+    let open_as = |seat: &str, actor: u64, snapshot: &[u8]| {
+        let may = ed_product_clm::seated(seat);
+        let mut session = Session::open_as(&plugins(), may, actor, 1, 0, snapshot).unwrap();
+        assert!(session.add_font("crimson", false, false, font("CrimsonText-Regular.ttf")));
+        session.fall_back_to("crimson");
+        session
+    };
+    let said = |record: &[(String, String)], key: &str| {
+        record.iter().find(|(name, _)| name == key).map(|(_, value)| value.clone()).unwrap_or_default()
+    };
+    let open = |session: &Session| ask(session, suggest::SUGGESTIONS, &[]).unwrap();
+    let answer = |session: &mut Session, id: &str, taken: bool| {
+        let command = if taken { suggest::ACCEPT } else { suggest::REJECT };
+        let done = send(session, Request::default().run(command, &[("id", Arg::Str(id))]));
+        assert!(done.results.iter().all(Result::is_ok), "{:?}", done.results);
+    };
+    let field_says = |session: &Session, key: &str| said(&ask(session, field::FIELDS, &[]).unwrap()[0], key);
+    let mut owner = open_as("owner", 7, &blank().unwrap().snapshot());
+    let made = [("id", Arg::Str("v-1")), ("name", Arg::Str("Party")), ("type", Arg::Str("text"))];
+    let split = |request: Request| request.run(editing::SPLIT_BLOCK, &[]);
+    let words = Request::default().typed("Between ").run(field::INSERT_FIELD, &made).typed(" and us");
+    let words = split(words).typed("The fee is ten days after the month");
+    let item = [("kind", Arg::Str(list::DECIMAL))];
+    send(&mut owner, split(words).typed("First item of two").run(list::TOGGLE_LIST, &item));
+    assert_eq!(
+        texts(&owner),
+        ["Between \u{FFFC} and us", "The fee is ten days after the month", "First item of two"]
+    );
+
+    // A field's name and what it holds, changed by a reviewer: each is a suggestion; left, the
+    // field is as it was; taken, it is as the reviewer made it.
+    let mut ann = open_as("suggester", 9, &owner.snapshot());
+    send(&mut ann, suggesting(true, "Ann"));
+    let named = [("id", Arg::Str("v-1")), ("name", Arg::Str("Buyer"))];
+    assert_eq!(send(&mut ann, Request::default().run(field::SET_FIELD, &named)).results, [Ok(2)]);
+    assert_eq!((open(&ann).len(), field_says(&ann, "name")), (1, "Buyer".to_owned()));
+    let id = said(&open(&ann)[0], "id");
+    let mut left = open_as("owner", 10, &ann.snapshot());
+    answer(&mut left, &id, false);
+    assert_eq!((open(&left).len(), field_says(&left, "name")), (0, "Party".to_owned()));
+    let mut taken = open_as("owner", 11, &ann.snapshot());
+    answer(&mut taken, &id, true);
+    assert_eq!((open(&taken).len(), field_says(&taken, "name")), (0, "Buyer".to_owned()));
+    assert_eq!(texts(&taken)[0], "Between \u{FFFC} and us", "the field is where it was");
+    // A decision taken back: the suggestion is open again, and the field as the reviewer left it.
+    send(&mut taken, Request::default().word(4));
+    assert_eq!((open(&taken).len(), field_says(&taken, "name")), (1, "Buyer".to_owned()));
+    answer(&mut taken, &id, false);
+    assert_eq!(field_says(&taken, "name"), "Party");
+
+    // A new line inside a paragraph, and a paragraph cut in two: taken, they stay; left, the
+    // words are one line of one paragraph again.
+    let mut bob = open_as("suggester", 12, &owner.snapshot());
+    send(&mut bob, suggesting(true, "Bob"));
+    let ids = ask_all(&bob, paragraph::BLOCKS, &[]).unwrap();
+    let fee = said(&ids[1], "id");
+    let at = |place: i64| [("ref", Arg::Str(&fee)), ("from", Arg::Int(place)), ("to", Arg::Int(place))];
+    send(
+        &mut bob,
+        Request::default().run(paragraph::PICK_BLOCK, &at(19)).run(editing::INSERT_LINE_BREAK, &[]),
+    );
+    assert_eq!(texts(&bob)[1], "The fee is ten days\n after the month");
+    let line = said(&open(&bob)[0], "id");
+    let mut owner_two = open_as("owner", 13, &bob.snapshot());
+    answer(&mut owner_two, &line, false);
+    assert_eq!(texts(&owner_two)[1], "The fee is ten days after the month");
+    let mut owner_three = open_as("owner", 14, &bob.snapshot());
+    answer(&mut owner_three, &line, true);
+    assert_eq!(texts(&owner_three)[1], "The fee is ten days\n after the month");
+
+    // An item of a list cut in two by a reviewer: taken, there are two items of the list; left,
+    // one, with its words whole.
+    let mut cara = open_as("suggester", 15, &owner.snapshot());
+    send(&mut cara, suggesting(true, "Cara"));
+    let item_id = said(&ask_all(&cara, paragraph::BLOCKS, &[]).unwrap()[2], "id");
+    let cut = [("ref", Arg::Str(&item_id)), ("from", Arg::Int(10)), ("to", Arg::Int(10))];
+    send(&mut cara, Request::default().run(paragraph::PICK_BLOCK, &cut).run(editing::SPLIT_BLOCK, &[]));
+    assert_eq!(texts(&cara)[2..], ["First item", " of two"]);
+    let cutting = said(&open(&cara)[0], "id");
+    // Whether each block of text is an item of a numbered list.
+    let lists = |session: &mut Session| -> Vec<bool> {
+        let blocks = ask_all(session, paragraph::BLOCKS, &[]).unwrap();
+        let mut items = Vec::new();
+        for block in &blocks {
+            let id = said(block, "id");
+            send(session, Request::default().run(paragraph::PICK_BLOCK, &[("ref", Arg::Str(&id))]));
+            items.push(look(session).attrs.contains(&pair("list", list::DECIMAL)));
+        }
+        items
+    };
+    let mut took = open_as("owner", 16, &cara.snapshot());
+    answer(&mut took, &cutting, true);
+    assert_eq!(texts(&took)[2..], ["First item", " of two"]);
+    assert_eq!(lists(&mut took), [false, false, true, true]);
+    let mut kept = open_as("owner", 17, &cara.snapshot());
+    answer(&mut kept, &cutting, false);
+    assert_eq!(texts(&kept)[2..], ["First item of two"]);
+}

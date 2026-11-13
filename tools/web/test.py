@@ -1662,6 +1662,22 @@ def app_checks(browser, url):
     check('a block is read with its looks, rewritten whole and put back as it was, each one step',
           rewritten['bold'] and rewritten['done'] and rewritten['now'] == 'Rewritten by the assistant' and rewritten['back']
           and rewritten['again'] == [rewritten['was'], True, True] and rewritten['two'] == 2 and rewritten['none'] == [None, False], rewritten)
+    # Pages the layout adds by itself after a change are told to who listens, to the last one.
+    paged = page.evaluate(f"""async () => {{
+        const view = {view};
+        await view.whenComplete();
+        const seen = [];
+        const off = view.onChange((change) => seen.push([change.pages, change.complete]));
+        view.bring(Array.from({{ length: 700 }}, (_, at) => `<p>line ${{at}}</p>`).join(''), {{ after: true }});
+        await view.whenComplete();
+        off();
+        const pages = view.state.pages;
+        view.undo();
+        await view.whenComplete();
+        return {{ pages, last: seen.at(-1), told: seen.length, after: seen.length }};
+    }}""")
+    check('pages the layout adds by itself after a change are told to who listens, to the last one',
+          paged['pages'] > 5 and paged['last'] == [paged['pages'], True] and paged['told'] >= 2, paged)
     # A comment tells where its words stand; a press on them is told; the application shows one stronger.
     commented = page.evaluate(f"""async () => {{
         const view = {view};

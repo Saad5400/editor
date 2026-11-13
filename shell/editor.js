@@ -981,6 +981,7 @@ export class EditorView {
     /** Send a request built by the caller: several records in one call. */
     send(request, follow = false) {
         const answer = reply(this.engine.dispatch(request.encode()));
+        const were = this.state;
         this.state = { pages: answer.pages, caret: answer.caret, complete: answer.complete };
         // What was known of the tables' cells and of the blocks holds until the document or its
         // pages change.
@@ -1004,7 +1005,10 @@ export class EditorView {
                 told(answer.complete);
             }
         }
-        if (!request.empty) {
+        // Whoever listens is told of what was asked for, and of pages that the layout going on
+        // by itself added or finished: how many there are is theirs to show.
+        const grew = were && (were.pages !== answer.pages || were.complete !== answer.complete);
+        if (!request.empty || grew) {
             for (const listener of this.listeners) {
                 listener(answer);
             }
