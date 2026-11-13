@@ -2595,7 +2595,11 @@ fn comments_are_written_about_text_answered_changed_and_taken_away() {
     assert_eq!(about(&session), 4, "one more box in each block");
     let all = ask(&session, comment::COMMENTS, &[]).unwrap();
     let all = all.iter().find(|record| said(record, "text") == "All of it.").unwrap().clone();
-    assert_eq!(said(&all, "about"), "ow: The price is high", "told with its words in the block it starts in");
+    assert_eq!(
+        said(&all, "about"),
+        "ow: The price is high\nSecond block",
+        "told with the words of both, a line each"
+    );
     send(&mut session, Request::default().word(4));
     // A document opened with comments in it shows them from the start; a reader writes none, one
     // who may only suggest does.
@@ -2815,4 +2819,230 @@ fn a_line_is_drawn_under_stretches_of_text_and_no_colour_over_them() {
     assert_eq!(under(&mut session, &[]), 0);
     assert_eq!(own(&marks(&session).1).len(), 0);
     assert_eq!(session.underline(&[1, 2, 3]), 0, "a request that cannot be read");
+}
+
+/// The cases of the old editor's review suites that are about the document itself — what a
+/// reviewer's change does to the words around it, to fields and to another reviewer's change, and
+/// where a note stays — told for suggestions and comments as they are here.
+#[test]
+#[allow(clippy::too_many_lines, reason = "one story, told in order")]
+fn the_old_editor_s_review_cases_hold_for_suggestions_and_comments() {
+    use ed_product_clm::{comment, suggest};
+    let open_as = |seat: &str, actor: u64, snapshot: &[u8]| {
+        let may = ed_product_clm::seated(seat);
+        let mut session = Session::open_as(&plugins(), may, actor, 1, 0, snapshot).unwrap();
+        assert!(session.add_font("crimson", false, false, font("CrimsonText-Regular.ttf")));
+        session.fall_back_to("crimson");
+        session
+    };
+    let said = |record: &[(String, String)], key: &str| {
+        record.iter().find(|(name, _)| name == key).map(|(_, value)| value.clone()).unwrap_or_default()
+    };
+    let pick = |session: &mut Session, block: usize, from: usize, to: usize| {
+        let ids = ask_all(session, paragraph::BLOCKS, &[]).unwrap();
+        let id = said(&ids[block], "id");
+        let (from, to) = (i64::try_from(from).unwrap(), i64::try_from(to).unwrap());
+        let place = [("ref", Arg::Str(&id)), ("from", Arg::Int(from)), ("to", Arg::Int(to))];
+        let done = send(session, Request::default().run(paragraph::PICK_BLOCK, &place));
+        assert!(done.results[0].is_ok(), "{:?}", done.results);
+    };
+    // Where words stand in a block, in the units places are told in.
+    let find = |session: &Session, block: usize, words: &str| {
+        let text = texts(session)[block].clone();
+        let at = text.find(words).unwrap_or_else(|| panic!("{words} in {text}"));
+        let from = text[..at].encode_utf16().count();
+        (from, from + words.encode_utf16().count())
+    };
+    let over = |session: &mut Session, block: usize, words: &str, with: &str| {
+        let (from, to) = find(session, block, words);
+        pick(session, block, from, to);
+        let done = send(session, Request::default().typed(with));
+        assert!(done.results.iter().all(Result::is_ok), "{:?}", done.results);
+    };
+    let open = |session: &Session| ask(session, suggest::SUGGESTIONS, &[]).unwrap();
+    let answer = |session: &mut Session, id: &str, taken: bool| {
+        let command = if taken { suggest::ACCEPT } else { suggest::REJECT };
+        let done = send(session, Request::default().run(command, &[("id", Arg::Str(id))]));
+        assert!(done.results.iter().all(Result::is_ok), "{:?}", done.results);
+    };
+    let of = |session: &Session, inserted: &str, deleted: &str| {
+        let found = open(session)
+            .into_iter()
+            .find(|record| said(record, "inserted") == inserted && said(record, "deleted") == deleted);
+        said(&found.unwrap_or_else(|| panic!("{inserted}/{deleted} among {:#?}", open(session))), "id")
+    };
+
+    // The contract: Arabic words, words with a bold one, words round a field, words with a space
+    // that does not break.
+    let mut owner = open_as("owner", 7, &blank().unwrap().snapshot());
+    let bold = |request: Request| request.run(marks::TOGGLE_BOLD, &[]);
+    let split = |request: Request| request.run(editing::SPLIT_BLOCK, &[]);
+    let first = Request::default().typed("خلال المدة المتفق عليها");
+    let second = bold(bold(split(first).typed("The fee is ")).typed("ten")).typed(" days after the month");
+    let third = split(second).typed("Between  and the company");
+    let fourth = split(third).typed("Between us\u{A0}and  the company");
+    assert!(send(&mut owner, fourth).results.iter().all(Result::is_ok));
+    pick(&mut owner, 2, 8, 8);
+    let made = [("id", Arg::Str("v-1")), ("name", Arg::Str("Party")), ("type", Arg::Str("text"))];
+    assert!(send(&mut owner, Request::default().run(field::INSERT_FIELD, &made)).results[0].is_ok());
+    let contract = texts(&owner);
+    assert_eq!(contract[2], "Between \u{FFFC} and the company");
+
+    // One reviewer: other words in the Arabic clause, a word added after the bold one, words on
+    // both sides of the field, one space of two taken out.
+    let mut ann = open_as("suggester", 9, &owner.snapshot());
+    send(&mut ann, suggesting(true, "Ann"));
+    over(&mut ann, 0, "المدة المتفق عليها", "ثلاثين يومًا من التوقيع");
+    let (_, after_ten) = find(&ann, 1, "ten ");
+    pick(&mut ann, 1, after_ten, after_ten);
+    send(&mut ann, Request::default().typed("working "));
+    over(&mut ann, 2, "company", "firm");
+    pick(&mut ann, 2, 8, 8);
+    send(&mut ann, Request::default().typed("us"));
+    let (spaces, _) = find(&ann, 3, "  the");
+    pick(&mut ann, 3, spaces, spaces + 1);
+    send(&mut ann, Request::default().run(editing::DELETE_BACKWARD, &[]));
+    // Nothing is gone yet: what would go stands beside what was written in its place.
+    assert_eq!(texts(&ann)[1], "The fee is ten working days after the month");
+    assert_eq!(texts(&ann)[2], "Between us\u{FFFC} and the companyfirm");
+    assert_eq!(texts(&ann)[3], contract[3]);
+    // Another reviewer, on the same paragraph as the first.
+    let mut bob = open_as("suggester", 10, &ann.snapshot());
+    send(&mut bob, suggesting(true, "Bob"));
+    over(&mut bob, 1, "month", "quarter");
+    assert_eq!(open(&bob).len(), 6, "{:#?}", open(&bob));
+
+    // The owner takes the second reviewer's change: the first reviewer's on that paragraph is
+    // open still, and is taken after it. The bold word is bold, the word beside it is not.
+    let mut owner = open_as("owner", 8, &bob.snapshot());
+    let id = of(&owner, "quarter", "month");
+    assert_eq!(
+        said(&open(&owner).into_iter().find(|record| said(record, "id") == id).unwrap(), "who"),
+        "Bob"
+    );
+    answer(&mut owner, &id, true);
+    assert_eq!(texts(&owner)[1], "The fee is ten working days after the quarter");
+    assert_eq!(open(&owner).len(), 5);
+    let id = of(&owner, "working ", "");
+    answer(&mut owner, &id, true);
+    assert_eq!(texts(&owner)[1], "The fee is ten working days after the quarter");
+    let looks_at = |session: &mut Session, block: usize, words: &str| {
+        let (from, _) = find(session, block, words);
+        pick(session, block, from + 1, from + 1);
+        look(session).props
+    };
+    assert_eq!(looks_at(&mut owner, 1, "ten"), [pair("bold", "true")]);
+    assert_eq!(looks_at(&mut owner, 1, "working"), []);
+    // The Arabic clause reads as the reviewer wrote it, and no more.
+    let id = of(&owner, "ثلاثين يومًا من التوقيع", "المدة المتفق عليها");
+    answer(&mut owner, &id, true);
+    assert_eq!(texts(&owner)[0], "خلال ثلاثين يومًا من التوقيع");
+    // Round the field: what was written before it is left, what changed after it is taken; the
+    // field is where it was, itself.
+    let id = of(&owner, "us", "");
+    answer(&mut owner, &id, false);
+    let id = of(&owner, "firm", "company");
+    answer(&mut owner, &id, true);
+    assert_eq!(texts(&owner)[2], "Between \u{FFFC} and the firm");
+    let fields = ask(&owner, field::FIELDS, &[]).unwrap();
+    assert_eq!((fields.len(), said(&fields[0], "id")), (1, "v-1".to_owned()));
+    // One space of the two goes; the space that does not break, which nobody touched, stays.
+    let id = of(&owner, "", " ");
+    answer(&mut owner, &id, true);
+    assert_eq!(texts(&owner)[3], "Between us\u{A0}and the company");
+    assert_eq!(open(&owner), Vec::<Vec<(String, String)>>::new());
+
+    // Words written and taken out again leave no suggestion; words only added, and words only
+    // taken out, are each one.
+    let mut ann = open_as("suggester", 11, &owner.snapshot());
+    send(&mut ann, suggesting(true, "Ann"));
+    pick(&mut ann, 1, 3, 3);
+    send(&mut ann, Request::default().typed("x").run(editing::DELETE_BACKWARD, &[]));
+    assert_eq!(
+        (open(&ann).len(), texts(&ann)[1].as_str()),
+        (0, "The fee is ten working days after the quarter"),
+        "{:#?}",
+        open(&ann)
+    );
+    // A paragraph cut in two by a reviewer is one again when that is left, its bold word bold.
+    let (cut, _) = find(&ann, 1, " is ten");
+    pick(&mut ann, 1, cut, cut);
+    send(&mut ann, Request::default().run(editing::SPLIT_BLOCK, &[]));
+    assert_eq!(texts(&ann)[1..3], ["The fee", " is ten working days after the quarter"]);
+    // Words with their field picked and taken out: there until it is answered.
+    let end = texts(&ann)[3].encode_utf16().count();
+    pick(&mut ann, 3, 0, end);
+    send(&mut ann, Request::default().run(editing::DELETE_BACKWARD, &[]));
+    assert_eq!(texts(&ann)[3], "Between \u{FFFC} and the firm");
+    let mut owner = open_as("owner", 12, &ann.snapshot());
+    let told = open(&owner);
+    assert_eq!(told.len(), 2, "{told:#?}");
+    let (cut, gone) = if said(&told[0], "deleted").is_empty() { (0, 1) } else { (1, 0) };
+    assert_eq!(said(&told[gone], "deleted"), "Between \u{FFFC} and the firm");
+    answer(&mut owner, &said(&told[cut], "id"), false);
+    assert_eq!(texts(&owner)[1], "The fee is ten working days after the quarter");
+    assert_eq!(looks_at(&mut owner, 1, "ten"), [pair("bold", "true")]);
+    // Left, the words and their field are as they were; taken, both are gone.
+    let before = owner.snapshot();
+    answer(&mut owner, &said(&told[gone], "id"), false);
+    assert_eq!(
+        (texts(&owner)[2].as_str(), ask(&owner, field::FIELDS, &[]).unwrap().len()),
+        ("Between \u{FFFC} and the firm", 1)
+    );
+    let mut taking = open_as("owner", 13, &before);
+    answer(&mut taking, &said(&told[gone], "id"), true);
+    assert_eq!((texts(&taking)[2].as_str(), ask(&taking, field::FIELDS, &[]).unwrap().len()), ("", 0));
+
+    // Notes. One about the second of two like stretches of words stays on those very words when
+    // words before them go — the first stretch among them — and when blocks are written above.
+    let mut session = open_as("owner", 14, &blank().unwrap().snapshot());
+    let words = Request::default().typed("Payment terms");
+    let words = split(words).typed("the month, then the month");
+    send(&mut session, split(words).typed("The fee is ten days"));
+    let note = |session: &mut Session, text: &str| {
+        let args = [("text", Arg::Str(text)), ("who", Arg::Str("Ann"))];
+        assert_eq!(send(session, Request::default().run(comment::ADD_COMMENT, &args)).results, [Ok(2)]);
+    };
+    let about = |session: &Session| -> Vec<(String, String)> {
+        let notes = ask(session, comment::COMMENTS, &[]).unwrap();
+        notes.iter().map(|record| (said(record, "text"), said(record, "about"))).collect()
+    };
+    let pair_of = |text: &str, about: &str| (text.to_owned(), about.to_owned());
+    pick(&mut session, 1, 16, 25);
+    note(&mut session, "second");
+    pick(&mut session, 1, 0, 16);
+    send(&mut session, Request::default().run(editing::DELETE_BACKWARD, &[]));
+    pick(&mut session, 0, 0, 0);
+    send(&mut session, split(Request::default().typed("A new opening line")));
+    assert_eq!(texts(&session)[2], "the month");
+    assert_eq!(about(&session), [pair_of("second", "the month")]);
+    // A note about words of two paragraphs is about both.
+    let end = texts(&session)[1].encode_utf16().count();
+    pick(&mut session, 1, 0, end);
+    send(&mut session, Request::default().press(DOWN, true).press(LINE_END, true));
+    note(&mut session, "both");
+    let both = pair_of("both", "Payment terms\nthe month");
+    assert_eq!(about(&session), [pair_of("second", "the month"), both.clone()]);
+    // A note about words a reviewer would change: about what stands there while that is open,
+    // about the new words once it is taken, about its own words again where it is left.
+    let (from, to) = find(&session, 3, "ten days");
+    pick(&mut session, 3, from, to);
+    note(&mut session, "how long");
+    let mut ann = open_as("suggester", 15, &session.snapshot());
+    send(&mut ann, suggesting(true, "Ann"));
+    over(&mut ann, 3, "ten", "five");
+    assert_eq!(about(&ann)[2], pair_of("how long", "tenfive days"));
+    let id = of(&ann, "five", "ten");
+    let mut taken = open_as("owner", 16, &ann.snapshot());
+    answer(&mut taken, &id, true);
+    assert_eq!(about(&taken)[2], pair_of("how long", "five days"));
+    let mut left = open_as("owner", 17, &ann.snapshot());
+    answer(&mut left, &id, false);
+    assert_eq!(about(&left)[2], pair_of("how long", "ten days"));
+    // A note whose words are all taken out is told still, about nothing: the application says
+    // what becomes of it. The others are about their words as before.
+    let (from, to) = find(&left, 3, "ten days");
+    pick(&mut left, 3, from, to);
+    send(&mut left, Request::default().run(editing::DELETE_BACKWARD, &[]));
+    assert_eq!(about(&left), [pair_of("second", "the month"), both, pair_of("how long", "")]);
 }

@@ -193,7 +193,7 @@ Nothing in CLM itself uses this editor yet (`integrations/clm/README.md`). Every
 | --- | --- | --- | --- |
 | PDF accuracy suite as acceptance tests in CI | `partly` | `cargo xtask pdf-test` (27 checks), `import/examples/drift.rs`; `cargo xtask all` runs the gate with the PDF, Word, browser and server checks | The drift measure needs the old editor's measurements, which are not in the repository. CLM's own suite is not ported |
 | Server position math, version conflict, page layout, export injection, import | `application side` | Engine-side likes exist (`the_layout_says_where_each_object…`, `the_application_saves_versions…`, `import.rs`) | The PHP tests are CLM's to rewrite |
-| Review edit and note suites | `not met` | Suggestions and comments have tests of their own | Nothing ported from the PHP and Vitest suites |
+| Review edit and note suites | `met differently` | `the_old_editor_s_review_cases_hold_for_suggestions_and_comments` in `bindings/wasm/tests/session.rs`: the suites' cases that are about the document — a change keeps the looks and the fields around it, two reviewers on one paragraph, words only added or only taken out, a paragraph cut and joined again, a field taken out with its words, a note that stays on its words, a note over words a reviewer changes, a note across paragraphs | The old edits were a paragraph's text before and after; here they are the stretches written and taken out, so the cases are told in those terms. The cases about CLM's own side — who may answer, mail, versions sent, panels — are CLM's to keep when it moves |
 | New tests for uncovered areas | `met` | `crates/engine/tests/layout.rs`, `sim.rs` (`replicas_converge`), paste tests in `pages.rs` and `session.rs`, direction tests | Yjs decoding is not tested because it is not done |
 
 ## What stands between this editor and replacing the old one
@@ -236,5 +236,5 @@ run or a longer read of `shell/editor.js` than this pass gave it. Figures quoted
 
 ## Tally
 
-103 items: `met` 33, `met differently` 35, `replaced by design` 22, `partly` 8, `not met` 1,
+103 items: `met` 33, `met differently` 36, `replaced by design` 22, `partly` 8, `not met` 0,
 `application side` 4.

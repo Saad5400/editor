@@ -108,13 +108,33 @@ fn standing(doc: &Document) -> impl Iterator<Item = (RangeId, &Range)> {
     doc.ranges_of(kind()).filter(|(_, range)| range.is_live() && said(range).is_some())
 }
 
-/// The words of the document between two places of one block, or from the first to its block's end.
+/// The words of the document between two places: of one block, or of every block of text from
+/// the first place's to the second's, a line each.
 fn between(doc: &Document, from: &Anchor, to: &Anchor) -> Option<String> {
     let (start, end) = (doc.anchor_offset(from)?, doc.anchor_offset(to)?);
-    let units: Vec<u16> = doc.text(start.container)?.encode_utf16().collect();
-    let first = usize::try_from(start.offset).ok()?;
-    let last = if end.container == start.container { usize::try_from(end.offset).ok()? } else { units.len() };
-    Some(String::from_utf16_lossy(units.get(first..last.max(first))?))
+    let part = |node, first: Option<u64>, last: Option<u64>| {
+        let units: Vec<u16> = doc.text(node)?.encode_utf16().collect();
+        let first = usize::try_from(first.unwrap_or(0)).ok()?;
+        let last = last.map_or(Some(units.len()), |last| usize::try_from(last).ok())?;
+        Some(String::from_utf16_lossy(units.get(first..last.max(first))?))
+    };
+    if end.container == start.container {
+        return part(start.container, Some(start.offset), Some(end.offset));
+    }
+    // The blocks between the two, as they are read; where the second is not found after the
+    // first — a place in what was taken out — the words are the first block's to its end.
+    let blocks = ed_api::text_blocks(doc);
+    let at = |node| blocks.iter().position(|block| block.id() == node);
+    let Some((first, last)) = at(start.container).zip(at(end.container)).filter(|(first, last)| first < last)
+    else {
+        return part(start.container, Some(start.offset), None);
+    };
+    let mut lines = vec![part(start.container, Some(start.offset), None)?];
+    for block in blocks.get(first.saturating_add(1)..last).unwrap_or_default() {
+        lines.push(part(block.id(), None, None)?);
+    }
+    lines.push(part(end.container, None, Some(end.offset))?);
+    Some(lines.join("\n"))
 }
 
 /// The answer to `COMMENTS`.

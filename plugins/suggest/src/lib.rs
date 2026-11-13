@@ -94,25 +94,24 @@ pub fn named(name: &str) -> Option<SuggestionId> {
 /// The characters of a set of ids that the document shows: their text, and the block and the place
 /// the first of them stands at.
 fn shown(doc: &Document, elems: &IdRangeSet) -> (String, Option<(NodeId, u64)>) {
-    let mut text = String::new();
-    let mut first = None;
     let run = |piece: IdRange| {
-        let start = ElemId::new(piece.actor, piece.start).ok()?;
-        let at = doc.anchor_offset(&Anchor::Elem(start, Side::Before))?;
+        let start = Anchor::Elem(ElemId::new(piece.actor, piece.start).ok()?, Side::Before);
+        let at = doc.anchor_offset(&start)?;
         let units: Vec<u16> = doc.text(at.container)?.encode_utf16().collect();
         let from = usize::try_from(at.offset).ok()?;
         let taken = units.get(from..from.checked_add(usize::try_from(piece.len()).ok()?)?)?;
-        Some((String::from_utf16_lossy(taken), at.container, at.offset))
+        Some((doc.position(&start)?, String::from_utf16_lossy(taken), at.container, at.offset))
     };
+    let mut pieces = Vec::new();
     for range in elems.iter() {
-        for (piece, _) in doc.char_props(range) {
-            if let Some((words, node, offset)) = run(piece) {
-                text.push_str(&words);
-                first = first.or(Some((node, offset)));
-            }
-        }
+        // What was written and taken out again is not shown: it has no words to tell.
+        let there = doc.char_props(range).into_iter().filter(|(piece, _)| doc.taken_out_by(*piece).is_none());
+        pieces.extend(there.filter_map(|(piece, _)| run(piece)));
     }
-    (text, first)
+    // Told as they are read: in the order they stand in the document, whoever wrote which first.
+    pieces.sort_by(|one, other| one.0.cmp(&other.0));
+    let first = pieces.first().map(|(_, _, node, offset)| (*node, *offset));
+    (pieces.into_iter().map(|(_, words, ..)| words).collect(), first)
 }
 
 /// What one open suggestion is told as; `None` for one that holds nothing.
@@ -132,7 +131,22 @@ fn told_of(doc: &Document, id: SuggestionId, suggestion: &Suggestion) -> Option<
             Proposed::Join(block) => joins.push(*block),
         }
     }
-    let wrote = |did: &Did| matches!(did, Did::Visibility { op: None, deleted: false, .. });
+    // Writing is no change of what was there, and neither is taking out again what the
+    // suggestion itself wrote: only its own words went.
+    let own = suggestion.inserted();
+    let mine = |elems: &IdRangeSet| {
+        elems.iter().all(|range| {
+            let mut left = IdRangeSet::new();
+            left.insert(range);
+            own.iter().for_each(|written| left.remove(written));
+            left.is_empty()
+        })
+    };
+    let wrote = |did: &Did| match did {
+        Did::Visibility { op: None, deleted: false, .. } => true,
+        Did::Visibility { op: Some(_), deleted: true, elems } => mine(elems),
+        _ => false,
+    };
     let changed = suggestion.done.iter().any(|did| !wrote(did));
     if inserted.is_empty() && deleted.is_empty() && joins.is_empty() && !changed {
         return None;

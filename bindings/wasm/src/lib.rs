@@ -687,9 +687,15 @@ impl Session {
                 let name = Name::new(input.str()?);
                 let args = args(input)?;
                 self.suggest_here();
+                let stood = self.view.editor().selection();
                 match self.view.run(&name, &args) {
                     Ok(Ran::NotApplicable) => Done::Nothing,
-                    Ok(Ran::Selected) => Done::Selected,
+                    Ok(Ran::Selected) => {
+                        // A command that put the caret elsewhere — a block picked by its name —
+                        // is as a press there: what is suggested next is a suggestion of its own.
+                        self.elsewhere |= self.view.editor().selection() != stood;
+                        Done::Selected
+                    }
                     Ok(Ran::Sent(txn)) => self.sent(Some(txn)),
                     Err(error) => Done::Refused(format!("{error:?}")),
                 }

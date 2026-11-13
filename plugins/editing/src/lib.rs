@@ -155,8 +155,21 @@ fn typable(text: &str) -> bool {
 /// Put text at the caret, in place of what is picked. With `typed`, letters typed one after another
 /// are undone together.
 fn insert(tx: &mut Tx<'_>, text: &str, typed: bool) -> Result<Applied, CommandError> {
+    let picked = match tx.spans().as_slice() {
+        [(node, from, to)] if to > from => Some((*node, *to, tx.doc().text_len(*node).unwrap_or(0))),
+        _ => None,
+    };
     let Some((node, at)) = erase_selection(tx)? else {
         return Ok(Applied::NotApplicable);
+    };
+    // Where what was picked is only proposed to go, it stands there still: what is written in
+    // its place comes after it, as changes that are tracked are read — the old words, then the new.
+    let at = match picked {
+        Some((held, to, before)) if held == node => {
+            let gone = before.saturating_sub(tx.doc().text_len(node).unwrap_or(0));
+            to.saturating_sub(gone).max(at)
+        }
+        _ => at,
     };
     if typed {
         tx.step("type", true);
