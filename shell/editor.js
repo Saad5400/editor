@@ -1195,7 +1195,11 @@ export class EditorView {
     /** Give the scrolled area the size of all the pages. */
     size() {
         this.pages.style.width = `${this.pageWidth}px`;
-        this.pages.style.height = `${this.top(this.state.pages)}px`;
+        // While pages are made again after a change there are fewer of them for a moment: the
+        // area keeps its height till all are there, so a window near the end is not pulled up.
+        const tall = this.top(this.state.pages);
+        this.tall = this.state.complete ? tall : Math.max(tall, this.tall ?? 0);
+        this.pages.style.height = `${this.tall}px`;
     }
 
     /** Show the pages in the window, and only those. */
@@ -3431,7 +3435,8 @@ export class EditorView {
         // Pictures the document had before are kept somewhere already.
         const had = this.upload ? new Set((this.ask('images', { whole: true }) ?? []).map((image) => image.src)) : null;
         const mark = this.engine.steps();
-        const [done] = this.send(this.request().run('paste', content), true).results.slice(-1);
+        // What is put after a block elsewhere leaves the caret, and the window, where they are.
+        const [done] = this.send(this.request().run('paste', content), content.after === undefined).results.slice(-1);
         if (done.changed && had) {
             const named = Object.entries(content).filter(([name]) => name.endsWith('.image'));
             const foreign = [...new Set(named.map(([, src]) => src))].filter((src) => !had.has(src) && !this.keeps(src));

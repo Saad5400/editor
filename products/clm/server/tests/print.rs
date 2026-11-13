@@ -434,6 +434,42 @@ fn the_fields_of_a_contract_are_told_where_they_stand_on_the_pages_of_its_file()
     assert!(near("width", 210.5) && near("height", 59.5), "{sign}");
 }
 
+/// The file to sign keeps the words around a field that waits, and only the field's own
+/// name is gone from the page.
+#[test]
+fn the_file_to_sign_keeps_the_words_beside_a_field_that_waits() {
+    let registry = Registry::build(&plugins()).unwrap();
+    let print = printer(&fonts()).unwrap();
+    let json = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Name: "},
+        {"type":"variable","attrs":{"id":"f","name":"Wanted","type":"text","width":160,"height":20}}]},
+        {"type":"paragraph","content":[{"type":"text","text":"الاسم: "},
+        {"type":"variable","attrs":{"id":"g","name":"Other","type":"text","width":160,"height":20}},
+        {"type":"text","text":" after"}]}]}"#;
+    let (doc, _) = ed_clm_import::import(json).unwrap();
+    let texts = |clean: bool| -> Vec<String> {
+        let wanted = ed_bind_server::Wanted { clean, ..ed_bind_server::Wanted::default() };
+        let file = print(&doc, &registry, &wanted).unwrap();
+        let dir = fresh(if clean { "clean-words" } else { "all-words" });
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("file.pdf");
+        std::fs::write(&path, &file).unwrap();
+        let read = std::process::Command::new("pdftotext").arg("-layout").arg(&path).arg("-").output();
+        let Ok(read) = read else { return vec!["no pdftotext".to_owned()] };
+        String::from_utf8_lossy(&read.stdout).split_whitespace().map(str::to_owned).collect()
+    };
+    let (all, clean) = (texts(false), texts(true));
+    if all == ["no pdftotext"] {
+        return;
+    }
+    let latin =
+        |words: &[String]| -> Vec<String> { words.iter().filter(|word| word.is_ascii()).cloned().collect() };
+    assert_eq!(latin(&all), ["Name:", "Wanted", "after", "Other"], "{all:?}");
+    assert_eq!(latin(&clean), ["Name:", "after"], "{clean:?}");
+    // The words in Arabic beside the second field are on the page both times.
+    assert_eq!(all.len() - latin(&all).len(), clean.len() - latin(&clean).len());
+    assert!(clean.len() > latin(&clean).len(), "{clean:?}");
+}
+
 /// A long table — forty rows, as in the old suite — is on as many pages in the file as on the
 /// pages a reader sees, and each page of the file holds the rows that page holds on the screen.
 #[test]

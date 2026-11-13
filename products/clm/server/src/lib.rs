@@ -531,8 +531,9 @@ fn cleaned(
         .collect();
     let within = |x: Au, y: Au| {
         boxes.iter().any(|rect| {
-            (rect.x.0..=rect.x.0.saturating_add(rect.width.0)).contains(&x.0)
-                && (rect.y.0..=rect.y.0.saturating_add(rect.height.0)).contains(&y.0)
+            // Words that start where the box ends stand beside it, not in it.
+            (rect.x.0..rect.x.0.saturating_add(rect.width.0)).contains(&x.0)
+                && (rect.y.0..rect.y.0.saturating_add(rect.height.0)).contains(&y.0)
         })
     };
     let mut kept = Vec::new();
@@ -540,7 +541,13 @@ fn cleaned(
     for (at, item) in std::mem::take(&mut list.items).into_iter().enumerate() {
         let gone = match &item {
             Item::Fill { color, .. } => marks.contains(color),
-            Item::Glyphs { x, y, .. } => within(*x, *y),
+            // By where its letters stand: a run's own start may lie elsewhere on its line.
+            Item::Glyphs { x, y, glyphs, .. } => {
+                !glyphs.is_empty()
+                    && glyphs.iter().all(|glyph| {
+                        within(Au(x.0.saturating_add(glyph.x.0)), Au(y.0.saturating_add(glyph.y.0)))
+                    })
+            }
             Item::Image { .. } => false,
         };
         if !gone {
@@ -819,13 +826,14 @@ mod tests {
             width: Au(width),
             height: Au(height),
         };
+        // A run of two letters that starts `x` across; its line starts at the page's edge.
         let words = |x: i32, y: i32| Item::Glyphs {
             font: 1,
             size: Au(640),
             color: Color(0x0000_00FF),
-            x: Au(x),
+            x: Au(0),
             y: Au(y),
-            glyphs: Vec::new(),
+            glyphs: [x, x + 50].map(|x| ed_api::display::GlyphAt { id: 7, x: Au(x), y: Au(0) }).to_vec(),
         };
         let text = |item: usize, text: &str| RunText { item, text: Arc::from(text), ranges: Vec::new() };
         let mut list = List {
@@ -851,7 +859,10 @@ mod tests {
         let stand: Vec<i32> = list
             .items
             .iter()
-            .filter_map(|item| if let Item::Glyphs { x, .. } = item { Some(x.0) } else { None })
+            .filter_map(|item| match item {
+                Item::Glyphs { glyphs, .. } => glyphs.first().map(|glyph| glyph.x.0),
+                _ => None,
+            })
             .collect();
         assert_eq!((list.items.len(), stand), (3, vec![0, 2100, 4000]));
         let told: Vec<(usize, &str)> = list.texts.iter().map(|text| (text.item, &*text.text)).collect();

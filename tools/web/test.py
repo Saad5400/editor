@@ -1708,12 +1708,22 @@ def app_checks(browser, url):
         await view.whenComplete();
         off();
         const pages = view.state.pages;
+        // A change far above a window at the end of the document leaves the window where it is,
+        // also while the pages below the change are made again.
+        view.host.scrollTop = view.host.scrollHeight;
+        const stood = view.host.scrollTop;
+        view.bring('<p>one more above</p>', {{ after: {ids[0]!r} }});
+        const during = view.host.scrollTop;
+        await view.whenComplete();
+        const kept = [stood > 1000, during >= stood - 2, view.host.scrollTop >= stood - 2];
+        view.undo();
         view.undo();
         await view.whenComplete();
-        return {{ pages, last: seen.at(-1), told: seen.length, after: seen.length }};
+        view.host.scrollTop = 0;
+        return {{ pages, last: seen.at(-1), told: seen.length, after: seen.length, kept }};
     }}""")
     check('pages the layout adds by itself after a change are told to who listens, to the last one',
-          paged['pages'] > 5 and paged['last'] == [paged['pages'], True] and paged['told'] >= 2, paged)
+          paged['pages'] > 5 and paged['last'] == [paged['pages'], True] and paged['told'] >= 2 and paged['kept'] == [True, True, True], paged)
     # A list whose numbers are closed by a bracket is copied as such and is such again when brought.
     closed = page.evaluate(f"""(() => {{
         const view = {view};
