@@ -583,6 +583,10 @@ direction is `rtl` — unless `sheet: { rtl }` in the options or the document's 
 otherwise. Tables start at the sheet's side.
 
 - `view.setZoom(1.25)`; the wheel with Ctrl/⌘ and a pinch do the same.
+- A document may say that its pages end loosely — `view.run('set-page', { 'page-ends': 'loose' })`:
+  a line may then stand alone at the foot of a page or the head of the next. Documents that come
+  over from the old editor say so, to keep the pages they had; one that says nothing keeps two
+  lines of a paragraph together at either end of a page, as Word does.
 - `cover` and `backdrop` options: a picture before the first page and one behind every page.
   The cover is your page: what stands on it — fields to fill among it — you draw over it
   yourselves, as a child of `view.pages` placed at `view.top(-1)` (where the cover's sheet

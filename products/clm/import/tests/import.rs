@@ -618,6 +618,8 @@ fn the_sheet_the_old_document_said_comes_over() {
     #[allow(clippy::cast_possible_truncation, reason = "small numbers of pixels")]
     let au = |pixels: f64| Some(AttrValue::Int((pixels * 48.0).round() as i64));
     assert_eq!(said(&doc, document::PAGE_DIRECTION), word("rtl"));
+    // Its pages end as the old pages ended: a line may stand alone at a page's foot or head.
+    assert_eq!(said(&doc, document::PAGE_ENDS), word("loose"));
     assert_eq!(
         (said(&doc, document::PAGE_WIDTH), said(&doc, document::PAGE_HEIGHT)),
         (au(793.733), au(1122.533))

@@ -31,6 +31,11 @@ pub const PAGE_DIRECTION: &str = "page-dir";
 /// The pages are set on one sheet to be read and written on; a file made of the document has
 /// each page as large as it was.
 pub const PAGE_SHEETS: &str = "page-sheets";
+/// On the document: `loose` where its pages end loosely — a line may stand alone at the foot of
+/// a page or at the head of the next: how the pages of a document ended where it was written
+/// before, so that it keeps them. A document that says nothing keeps two lines of a paragraph
+/// together at either end of a page. `set-page` says it.
+pub const PAGE_ENDS: &str = "page-ends";
 /// Set any of the above; an argument of nothing takes a setting away.
 pub const SET_PAGE: &str = "set-page";
 /// On the document: how many columns the text of its pages is set in — two to four; one without
@@ -503,6 +508,54 @@ pub fn plugin() -> Arc<dyn Plugin> {
     Arc::new(Document)
 }
 
+/// Set what a document says of its pages: any of their sides and margins, their columns, the
+/// side they start at, and whether they end loosely; an argument of nothing takes a setting away.
+fn set_page(tx: &mut ed_api::Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let mut changes = Vec::new();
+    for name in LENGTHS {
+        let (least, most) = if name.starts_with("page") { SIDE } else { (0, MARGIN) };
+        let value = match args.get(name) {
+            None => continue,
+            Some(AttrValue::Null) => None,
+            Some(AttrValue::Int(value)) if (least..=most).contains(value) => Some(AttrValue::Int(*value)),
+            Some(_) => return Err(CommandError::BadArg(Arc::from(name))),
+        };
+        changes.push((name, value));
+    }
+    for (name, least, most) in [(COLUMNS, 1, MOST_COLUMNS), (COLUMN_GAP, 0, MARGIN)] {
+        let value = match args.get(name) {
+            None => continue,
+            // One column is what a document that says nothing has.
+            Some(AttrValue::Null) => None,
+            Some(AttrValue::Int(1)) if name == COLUMNS => None,
+            Some(AttrValue::Int(value)) if (least..=most).contains(value) => Some(AttrValue::Int(*value)),
+            Some(_) => return Err(CommandError::BadArg(Arc::from(name))),
+        };
+        changes.push((name, value));
+    }
+    match args.get(PAGE_ENDS) {
+        None => {}
+        Some(AttrValue::Null) => changes.push((PAGE_ENDS, None)),
+        Some(AttrValue::Str(ends)) if &**ends == "loose" => {
+            changes.push((PAGE_ENDS, Some(AttrValue::Str(Arc::clone(ends)))));
+        }
+        Some(_) => return Err(CommandError::BadArg(Arc::from(PAGE_ENDS))),
+    }
+    match args.get(PAGE_DIRECTION) {
+        None => {}
+        Some(AttrValue::Null) => changes.push((PAGE_DIRECTION, None)),
+        Some(AttrValue::Str(dir)) if matches!(&**dir, "ltr" | "rtl") => {
+            changes.push((PAGE_DIRECTION, Some(AttrValue::Str(Arc::clone(dir)))));
+        }
+        Some(_) => return Err(CommandError::BadArg(Arc::from(PAGE_DIRECTION))),
+    }
+    let root = tx.doc().root().id();
+    for (name, value) in changes {
+        tx.set_attr(root, attr_key(&Name::new(name)), value)?;
+    }
+    Ok(Applied::Yes)
+}
+
 impl Plugin for Document {
     fn id(&self) -> Name {
         Name::new(ID)
@@ -528,6 +581,10 @@ impl Plugin for Document {
         }
         r.attr(AttrSpec { name: Name::new(PAGE_DIRECTION), value: ValueType::Str, on: on() })?;
         r.attr(AttrSpec { name: Name::new(PAGE_SHEETS), value: ValueType::Str, on: on() })?;
+        r.attr(AttrSpec { name: Name::new(PAGE_ENDS), value: ValueType::Str, on: on() })?;
+        r.loose_ends(|doc| {
+            matches!(doc.root().attr(attr_key(&Name::new(PAGE_ENDS))), Some(AttrValue::Str(ends)) if &**ends == "loose")
+        });
         r.sheet(|doc, otherwise| sheet(doc.root(), otherwise));
         for name in [COLUMNS, COLUMN_GAP] {
             r.attr(AttrSpec { name: Name::new(name), value: ValueType::Int, on: on() })?;
@@ -557,47 +614,7 @@ impl Plugin for Document {
                 Ok(Applied::Yes)
             })?;
         }
-        r.command(&Name::new(SET_PAGE), |tx, args| {
-            let mut changes = Vec::new();
-            for name in LENGTHS {
-                let (least, most) = if name.starts_with("page") { SIDE } else { (0, MARGIN) };
-                let value = match args.get(name) {
-                    None => continue,
-                    Some(AttrValue::Null) => None,
-                    Some(AttrValue::Int(value)) if (least..=most).contains(value) => {
-                        Some(AttrValue::Int(*value))
-                    }
-                    Some(_) => return Err(CommandError::BadArg(Arc::from(name))),
-                };
-                changes.push((name, value));
-            }
-            for (name, least, most) in [(COLUMNS, 1, MOST_COLUMNS), (COLUMN_GAP, 0, MARGIN)] {
-                let value = match args.get(name) {
-                    None => continue,
-                    // One column is what a document that says nothing has.
-                    Some(AttrValue::Null) => None,
-                    Some(AttrValue::Int(1)) if name == COLUMNS => None,
-                    Some(AttrValue::Int(value)) if (least..=most).contains(value) => {
-                        Some(AttrValue::Int(*value))
-                    }
-                    Some(_) => return Err(CommandError::BadArg(Arc::from(name))),
-                };
-                changes.push((name, value));
-            }
-            match args.get(PAGE_DIRECTION) {
-                None => {}
-                Some(AttrValue::Null) => changes.push((PAGE_DIRECTION, None)),
-                Some(AttrValue::Str(dir)) if matches!(&**dir, "ltr" | "rtl") => {
-                    changes.push((PAGE_DIRECTION, Some(AttrValue::Str(Arc::clone(dir)))));
-                }
-                Some(_) => return Err(CommandError::BadArg(Arc::from(PAGE_DIRECTION))),
-            }
-            let root = tx.doc().root().id();
-            for (name, value) in changes {
-                tx.set_attr(root, attr_key(&Name::new(name)), value)?;
-            }
-            Ok(Applied::Yes)
-        })?;
+        r.command(&Name::new(SET_PAGE), set_page)?;
         // A document left with nothing in it gets an empty paragraph.
         let (doc, para) = (kind_id(&node), kind_id(&Name::new(paragraph::NODE)));
         r.normaliser(0, move |tx| {

@@ -121,8 +121,12 @@ the window, the page keys by a window's height, F3). Left, all of them polish:
   sizes, lines and rooms were carried over; 767 was read on 2026-11-12 with another stand-in).
   With the families the contracts name set as the measuring machine's browser set them —
   Readex Pro at the weights 300 and 600 the old page used, Liberation Sans for Arial, DejaVu
-  Sans for a family the machine has not — 1,043 stand on their old page, and the longest
-  contract has its 33 pages. Where a paragraph still takes a line more here, the measuring
+  Sans for a family the machine has not — 1,043 stood on their old page, and the longest
+  contract had its 33 pages. Measured anew later that day (twenty contracts, 1,317 blocks; the
+  measurements and the command that takes them are kept outside the repository): 1,044 — and
+  1,140 since a document that comes over says its pages end loosely (`page-ends: loose`), for
+  the old page let a line stand alone at a page's foot or head and this editor, as Word does,
+  did not. Where a paragraph still takes a line more here, the measuring
   browser (Chromium on Linux) had set each letter a whole number of pixels wide — a line of
   105 letters came out 591 pixels there and is 605 by the font's own widths, which is what
   this editor sets on every machine, and what a browser on Windows or a Mac comes near to. Of the rest, three contracts hold a table Word had fixed to a

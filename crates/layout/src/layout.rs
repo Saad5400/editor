@@ -29,6 +29,15 @@ pub struct Policy {
     pub placeholder: Au,
 }
 
+impl Policy {
+    /// The policy for a document whose pages end loosely: a line may stand alone at the foot of
+    /// a page or at the head of the next.
+    #[must_use]
+    pub fn loosely(self) -> Self {
+        Self { orphans: 1, widows: 1, ..self }
+    }
+}
+
 impl Default for Policy {
     fn default() -> Self {
         Self { version: 1, collapse_spacing: false, orphans: 2, widows: 2, placeholder: Au::points(24) }
@@ -163,6 +172,8 @@ pub type LabelFn = dyn Fn(&[Arc<Node>]) -> Vec<Option<Arc<str>>> + Send + Sync;
 pub type SheetFn = dyn Fn(&Document, crate::Geometry) -> crate::Geometry + Send + Sync;
 /// How many columns the text of a document's pages is set in, and the room between two of them.
 pub type ColumnsFn = dyn Fn(&Document) -> Option<(usize, Au)> + Send + Sync;
+/// Whether a document's pages end loosely: see [`Policy::loosely`].
+pub type LooseFn = dyn Fn(&Document) -> bool + Send + Sync;
 
 /// Says how much room what stands on every page needs at the top of the sheet and at its bottom: the
 /// text of a page starts no higher and ends no lower.
@@ -280,6 +291,7 @@ pub struct Layouts {
     labellers: Vec<Arc<LabelFn>>,
     sheets: Vec<Arc<SheetFn>>,
     columns: Vec<Arc<ColumnsFn>>,
+    loose: Vec<Arc<LooseFn>>,
     furniture: Vec<Arc<FurnishFn>>,
     stands: Vec<Arc<StandFn>>,
     asides: Vec<Arc<AsideFn>>,
@@ -295,6 +307,7 @@ impl fmt::Debug for Layouts {
             .field("labellers", &self.labellers.len())
             .field("sheets", &self.sheets.len())
             .field("columns", &self.columns.len())
+            .field("loose", &self.loose.len())
             .field("furniture", &self.furniture.len())
             .field("stands", &self.stands.len())
             .field("asides", &self.asides.len())
@@ -394,6 +407,16 @@ impl Layouts {
     /// Add a say in how many columns a document's text is set in. The first that says so is heard.
     pub fn column(&mut self, columns: Arc<ColumnsFn>) {
         self.columns.push(columns);
+    }
+
+    /// Add a say in whether a document's pages end loosely. Any that says so is heard.
+    pub fn loose(&mut self, loose: Arc<LooseFn>) {
+        self.loose.push(loose);
+    }
+
+    /// Whether the document's pages end loosely: see [`Policy::loosely`].
+    pub fn ends_loosely(&self, doc: &Document) -> bool {
+        self.loose.iter().any(|loose| loose(doc))
     }
 
     /// How many columns the text of a document's pages is set in and the room between two: one

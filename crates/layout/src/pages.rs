@@ -135,7 +135,11 @@ fn signed(value: u64) -> i64 {
 /// Lays a document out into pages and keeps them right as the document changes.
 pub struct Paginator {
     layouts: Arc<Layouts>,
+    /// The policy in use: the one asked for, or — for a document whose pages end loosely — that
+    /// one loosened.
     policy: Policy,
+    /// The policy that was asked for.
+    asked: Policy,
     /// The sheet for a document that asks for none.
     base: Geometry,
     /// The sheet the pages are made on.
@@ -181,6 +185,7 @@ impl Paginator {
     pub fn new(layouts: Arc<Layouts>, policy: Policy, geometry: Geometry) -> Self {
         Self {
             layouts,
+            asked: policy.clone(),
             policy,
             base: geometry,
             geometry,
@@ -262,6 +267,15 @@ impl Paginator {
 
     /// Put the pages on the sheet the document asks for, or the one set when it asks for none.
     fn on_sheet(&mut self) {
+        // A document whose pages end loosely is laid out under the policy loosened: nothing made
+        // under another is kept.
+        let loosely = self.doc.as_ref().is_some_and(|doc| self.layouts.ends_loosely(doc));
+        let policy = if loosely { self.asked.clone().loosely() } else { self.asked.clone() };
+        if policy != self.policy {
+            self.policy = policy;
+            self.cache.clear();
+            self.forget_pages();
+        }
         let geometry = match &self.doc {
             // Read on a small screen, the document keeps the side it starts at and nothing else of
             // its sheet.
@@ -298,10 +312,9 @@ impl Paginator {
 
     /// Change the policy. Nothing made under the old one is kept.
     pub fn set_policy(&mut self, policy: Policy) {
-        if policy != self.policy {
-            self.policy = policy;
-            self.cache.clear();
-            self.forget_pages();
+        if policy != self.asked {
+            self.asked = policy;
+            self.on_sheet();
         }
     }
 

@@ -94,6 +94,7 @@ struct Build {
     labellers: Vec<Arc<ed_layout::LabelFn>>,
     sheets: Vec<Arc<ed_layout::SheetFn>>,
     columns: Vec<Arc<ed_layout::ColumnsFn>>,
+    loose: Vec<Arc<ed_layout::LooseFn>>,
     furniture: Vec<Arc<ed_layout::FurnishFn>>,
     rooms: Vec<Arc<ed_layout::RoomFn>>,
     stands: Vec<Arc<ed_layout::StandFn>>,
@@ -445,6 +446,15 @@ impl Registrar<'_> {
         self.build.columns.push(Arc::new(columns));
     }
 
+    /// A say in whether a document's pages end loosely — a line may stand alone at a page's
+    /// foot or head: how pages ended where the document was written before.
+    pub fn loose_ends<F>(&mut self, loose: F)
+    where
+        F: Fn(&ed_model::Document) -> bool + Send + Sync + 'static,
+    {
+        self.build.loose.push(Arc::new(loose));
+    }
+
     /// What properties of text do to its look. Runs for every stretch of text with one set of properties.
     pub fn text_style<F>(&mut self, change: F)
     where
@@ -683,6 +693,9 @@ impl Registry {
         }
         for columns in build.columns.drain(..) {
             layouts.column(columns);
+        }
+        for loose in build.loose.drain(..) {
+            layouts.loose(loose);
         }
         for furnish in build.furniture.drain(..) {
             layouts.furnish(furnish);

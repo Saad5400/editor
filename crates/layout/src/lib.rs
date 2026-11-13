@@ -13,8 +13,8 @@ pub use ed_base::{Au, Size};
 pub use fragment::{Fragment, Kept, Payload, Placed, Step, Stepped};
 pub use layout::{
     Appeal, Aside, AsideFn, BlockLayout, ColumnsFn, Cx, Flow, FurnishFn, Keep, LabelFn, Labels, LabelsKept,
-    Layouts, Model, Outcome, Paged, Policy, Prepared, Rest, RoomFn, Rules, Sheet, SheetFn, Space, StandFn,
-    Stats, Stood,
+    Layouts, LooseFn, Model, Outcome, Paged, Policy, Prepared, Rest, RoomFn, Rules, Sheet, SheetFn, Space,
+    StandFn, Stats, Stood,
 };
 pub use pages::{Geometry, Page, Paginator};
 pub use paint::{

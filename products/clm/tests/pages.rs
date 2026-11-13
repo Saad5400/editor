@@ -2660,6 +2660,42 @@ fn an_item_s_number_is_set_as_its_first_words_are() {
 }
 
 #[test]
+fn a_document_whose_pages_end_loosely_lets_a_line_stand_alone_at_a_page_s_end() {
+    // Short paragraphs, then one of several lines: with some number of short ones before it, it
+    // comes to the foot of the first page where only its first line has room.
+    let starts_on = |short: usize, loose: bool| {
+        let mut world = World::new(sheet(260, 400));
+        let mut lines: Vec<&str> = vec!["short"; short];
+        lines.push(LATIN);
+        world.write(&lines);
+        if loose {
+            world.run(document::SET_PAGE, &Args::new().with(document::PAGE_ENDS, word("loose")));
+        }
+        world.settle();
+        world.pages.frame(world.block(short)).unwrap().0
+    };
+    // A document that says nothing carries the paragraph whole to the next page where fewer
+    // than two of its lines fit; one whose pages end loosely starts it at the foot of the page.
+    let differs: Vec<usize> =
+        (1..40).filter(|short| starts_on(*short, false) != starts_on(*short, true)).collect();
+    assert!(!differs.is_empty(), "some number of short paragraphs leaves room for one line");
+    for short in differs {
+        assert_eq!((starts_on(short, true), starts_on(short, false)), (0, 1), "{short} before it");
+    }
+    // What it says is kept, taken away again, and nothing else is a way for pages to end.
+    let mut world = World::new(sheet(260, 400));
+    world.write(&["x"]);
+    world.run(document::SET_PAGE, &Args::new().with(document::PAGE_ENDS, word("loose")));
+    let said = |world: &World| world.doc().root().attr(attr_key(&Name::new(document::PAGE_ENDS))).cloned();
+    assert_eq!(said(&world), Some(word("loose")));
+    world.run(document::SET_PAGE, &Args::new().with(document::PAGE_ENDS, AttrValue::Null));
+    assert_eq!(said(&world), None);
+    assert!(
+        world.try_run(document::SET_PAGE, &Args::new().with(document::PAGE_ENDS, word("tight"))).is_err()
+    );
+}
+
+#[test]
 fn the_paragraph_after_a_title_keeps_what_a_paragraph_may_carry() {
     let mut world = World::new(sheet(260, 2000));
     world.write(&["Title"]);

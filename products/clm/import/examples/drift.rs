@@ -115,7 +115,8 @@ fn main() {
         let measured = measured.and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
         let (Some(measured), Ok((doc, _))) = (measured, import(line)) else { continue };
         let (then, sheets) = stood(&measured);
-        let mut pages = Paginator::new(Arc::clone(registry.layouts()), Policy::default(), sheet);
+        let policy = Policy::default();
+        let mut pages = Paginator::new(Arc::clone(registry.layouts()), policy, sheet);
         pages.set_resources(ed_api::layout::Resources::new().with(Arc::clone(&fonts)));
         pages.update(&doc);
         pages.run(usize::MAX);

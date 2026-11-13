@@ -1338,6 +1338,9 @@ impl Writer {
         if rtl {
             self.set(root, document::PAGE_DIRECTION, word("rtl"))?;
         }
+        // The old pages ended wherever the next line did not fit — a line alone at a page's foot
+        // or head: the document keeps the pages it had.
+        self.set(root, document::PAGE_ENDS, word("loose"))?;
         let Some(layout) = attrs.get("pageLayout").and_then(Value::as_object) else {
             return Ok(());
         };

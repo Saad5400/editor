@@ -55,7 +55,7 @@ Nothing in CLM itself uses this editor yet (`integrations/clm/README.md`). Every
 | Per-block direction with detection, lock, defaults | `met differently` | `set-direction`; a block that says none goes by its letters (`latin_starts_at_the_left_edge_and_arabic_at_the_right`); sheet side from the page | The old defect is not reproduced; stored `dir` values that carry it come over as set |
 | Markdown-style input rules, on Enter too; stock paste rules | `met differently` | ADR 0037; `a_marker_and_a_space_typed…`, `signs_typed_around_words_give_them_a_look`, `three_dashes…`; `[ ]` and `[x]` start a task; lines pasted as words that each start as an item does are a list (`listed` in `shell/editor.js`, a browser check); the same rules at the key that ends a paragraph, `+` for a dot, spaces before a marker, `__`/`_`; several pasted lines get their links and looks | No code fence and no `![]()` picture rule: there is no block of code here (code is a look of text). A rule is made by three dashes at once, and by three stars or low lines with a space or the key that ends a paragraph after them. Pasted words with a tab, two spaces together or an empty line between lines go in as they were written, without looks or links. Looks and links are made of words pasted as words alone, not of HTML that is pasted; `>` starts a quote in an empty paragraph only |
 | Trailing empty block; emptied block reset to default | `met differently` | `a_table_that_ends_the_document_has_a_paragraph_after_it_to_write_on_in`; `the_erase_key_makes_a_title_a_paragraph…` | — |
-| CSS rendering contract (App. B §5) | `partly` | ADR 0049, ADR 0051; `blocks_stand_and_are_set_as_the_old_style_sheet_had_them`; `import/examples/drift.rs`, run again on 2026-11-13 | Of 1,314 measured blocks 1,043 stand on their old page once the families the contracts name are set as the measuring browser set them (Readex Pro at weight 300 and 600, read from its one file: `weights.txt`, `weight` and `boldWeight`; `docs/hosting.md`). Left: lines that break a word earlier or later than the browser's, a clause title kept with its body, list step, cell padding; a table Word fixed to the page stands in the text |
+| CSS rendering contract (App. B §5) | `partly` | ADR 0049, ADR 0051; `blocks_stand_and_are_set_as_the_old_style_sheet_had_them`; `import/examples/drift.rs`, run again on 2026-11-13; run again on 2026-11-13 from measurements taken anew (kept outside the repository, with the command that takes them): 1,140 of 1,317 blocks on their old page | Of 1,317 measured blocks 1,140 stand on their old page once the families the contracts name are set as the measuring browser set them and the document's pages end loosely, as the old pages did (`page-ends: loose`, which every document that comes over says; without it 1,044). The rest: three of the twenty contracts measured are one long document, whose pages shift by a line here and there where words break otherwise (the measuring browser rounded letter widths to whole pixels); one document has a table whose row of one cell the old page drew as narrow as its first column; three have a table Word fixed to the page, which stands in the text here |
 
 ## Variables
 
@@ -222,7 +222,7 @@ Visible to a user, or blocking the move of CLM, most important first:
 8. Notes, AI findings and search rows are kept against a block's `id` (every block has one) or
    the name the application gave it; the rows CLM holds today name the old ids, which come over as
    `ref`.
-9. **Pages do not all stand where they stood**: 1,043 of 1,314 measured blocks do, with the fonts the
+9. **Pages do not all stand where they stood**: 1,140 of 1,317 measured blocks do, with the fonts the
    old page used; the application must give those fonts at the weights it showed them in.
 10. **A PDF contract whose pages are not all one size** has them fitted to one sheet on the
     screen; the file made of it has each page at its own size.
@@ -237,7 +237,8 @@ Not visible to a user and not blocking:
 Not determined, and why: table-cell-aware drop of a field, aspect lock of stamps, right-click
 keeping what is picked, undo depth, rotation and rastering of PDF pages — each needs the browser
 run or a longer read of `shell/editor.js` than this pass gave it. Figures quoted from the docs
-(767 of 1,314; 244 documents; check counts) were not re-run.
+(244 documents; check counts) were not re-run by the first audit; the drift measure was run again
+on 2026-11-13 and its figure in the table is that run's.
 
 ## Tally
 
