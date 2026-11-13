@@ -1050,6 +1050,16 @@ impl Writer {
             self.set(root, document::PAGE_WIDTH, AttrValue::Int(wide))?;
             self.set(root, document::PAGE_HEIGHT, AttrValue::Int(tall))?;
         }
+        // How large each page of the file was, where they are not all as the sheet: a file made
+        // of the document has them so again.
+        if self.pdf_sheets.iter().any(Option::is_some) {
+            let said: Vec<String> = self
+                .pdf_sheets
+                .iter()
+                .map(|page| page.map_or_else(String::new, |(wide, tall)| format!("{wide}x{tall}")))
+                .collect();
+            self.set(root, document::PAGE_SHEETS, word(&said.join(";")))?;
+        }
         for old_field in fields {
             let settings = old_field.get("settings");
             let share = |name: &str, of: i64| {

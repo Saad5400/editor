@@ -26,6 +26,11 @@ pub const MARGIN_START: &str = "margin-start";
 pub const MARGIN_END: &str = "margin-end";
 /// Whether the sheet starts at the right: `ltr` or `rtl`.
 pub const PAGE_DIRECTION: &str = "page-dir";
+/// On a document that is the pages of a file: how large each of the file's pages is, in points
+/// — `842x595;;612x792`, a page each in their order, nothing for a page as large as the sheet.
+/// The pages are set on one sheet to be read and written on; a file made of the document has
+/// each page as large as it was.
+pub const PAGE_SHEETS: &str = "page-sheets";
 /// Set any of the above; an argument of nothing takes a setting away.
 pub const SET_PAGE: &str = "set-page";
 /// On the document: how many columns the text of its pages is set in — two to four; one without
@@ -522,6 +527,7 @@ impl Plugin for Document {
             r.attr(AttrSpec { name: Name::new(name), value: ValueType::Int, on: on() })?;
         }
         r.attr(AttrSpec { name: Name::new(PAGE_DIRECTION), value: ValueType::Str, on: on() })?;
+        r.attr(AttrSpec { name: Name::new(PAGE_SHEETS), value: ValueType::Str, on: on() })?;
         r.sheet(|doc, otherwise| sheet(doc.root(), otherwise));
         for name in [COLUMNS, COLUMN_GAP] {
             r.attr(AttrSpec { name: Name::new(name), value: ValueType::Int, on: on() })?;

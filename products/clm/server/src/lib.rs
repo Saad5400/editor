@@ -355,8 +355,17 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
                 })
                 .collect(),
         };
-        ed_pdf::export_with(&lists, sheet.width, sheet.height, &sources, &marks)
-            .map_err(|error| format!("{error:?}"))
+        // A page of a file that was of another size than the sheet is as large as it was again:
+        // what stands on it is drawn from its picture's corner, as much larger as the picture is.
+        let own = own_sheets(doc);
+        let mut sizes = vec![(sheet.width, sheet.height); lists.len()];
+        for (list, size) in lists.iter_mut().zip(&mut sizes).skip(covered) {
+            if let Some((from, by, as_large)) = own_size(list, &own) {
+                resized(list, from, by);
+                *size = as_large;
+            }
+        }
+        ed_pdf::export_sized(&lists, &sizes, &sources, &marks).map_err(|error| format!("{error:?}"))
     }))
 }
 
@@ -386,6 +395,67 @@ fn unpaged(
                 author: wanted.author.as_deref(),
             };
             Some(ed_docx::export(&registry.prose(doc, a4()), &sources))
+        }
+    }
+}
+
+/// How large each page of the file a document is the pages of was, in points, by the page's
+/// number: what the document says of them (`page-sheets`).
+fn own_sheets(doc: &Document) -> Vec<Option<(f64, f64)>> {
+    let key = ed_api::attr_key(&ed_api::Name::new(ed_product_clm::document::PAGE_SHEETS));
+    let Some(ed_api::model::AttrValue::Str(said)) = doc.root().attr(key) else {
+        return Vec::new();
+    };
+    let size = |page: &str| {
+        let (wide, tall) = page.split_once('x')?;
+        let side = |side: &str| side.parse::<f64>().ok().filter(|points| (72.0..=4000.0).contains(points));
+        side(wide).zip(side(tall))
+    };
+    said.split(';').take(5000).map(size).collect()
+}
+
+/// The page of a file that a list of things drawn is, if it is one that was of a size of its
+/// own: where its picture lies on the sheet, how much larger the page was than the picture is
+/// drawn, and the page's own size.
+fn own_size(
+    list: &ed_api::display::List,
+    own: &[Option<(f64, f64)>],
+) -> Option<(ed_api::display::Rect, f64, (Au, Au))> {
+    let (number, rect) = list.items.iter().find_map(|item| match item {
+        Item::Image { src, rect } => {
+            let number: usize = src.strip_prefix(ed_clm_import::PDF_PAGE)?.parse().ok()?;
+            Some((number, *rect))
+        }
+        _ => None,
+    })?;
+    let (wide, tall) = own.get(number.checked_sub(1)?).copied().flatten()?;
+    let by = wide * 64.0 / f64::from(rect.width.0.max(1));
+    #[allow(clippy::cast_possible_truncation, reason = "a page's sides, checked to be at most 4000 points")]
+    let units = |points: f64| Au((points * 64.0).round() as i32);
+    Some((rect, by, (units(wide), units(tall))))
+}
+
+/// Draw a list from another corner and larger or smaller: every place and size in it.
+fn resized(list: &mut ed_api::display::List, from: ed_api::display::Rect, by: f64) {
+    #[allow(clippy::cast_possible_truncation, reason = "lengths on a page of at most 4000 points")]
+    let long = |length: Au| Au((f64::from(length.0) * by).round() as i32);
+    let across = |x: Au| long(Au(x.0.saturating_sub(from.x.0)));
+    let down = |y: Au| long(Au(y.0.saturating_sub(from.y.0)));
+    let moved = |rect: ed_api::display::Rect| ed_api::display::Rect {
+        x: across(rect.x),
+        y: down(rect.y),
+        width: long(rect.width),
+        height: long(rect.height),
+    };
+    for item in &mut list.items {
+        match item {
+            Item::Glyphs { size, x, y, glyphs, .. } => {
+                (*size, *x, *y) = (long(*size), across(*x), down(*y));
+                for glyph in glyphs {
+                    (glyph.x, glyph.y) = (long(glyph.x), long(glyph.y));
+                }
+            }
+            Item::Fill { rect, .. } | Item::Image { rect, .. } => *rect = moved(*rect),
         }
     }
 }

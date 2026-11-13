@@ -113,7 +113,7 @@ Nothing in CLM itself uses this editor yet (`integrations/clm/README.md`). Every
 | Page count, page and gap rects, "settled" promise, repagination notice | `met` | `view.state.pages`, `view.top(page)`, `pageWidth/pageHeight`, `view.spot`, `view.state.complete`, `await view.whenComplete()` | Listeners are told when the layout going on by itself adds pages or ends (a browser check); the promise is resolved when every page is made |
 | Letterhead, cover, backdrops, pages panel with thumbnails and outline | `met` | `backdrop`, `cover` (ADR 0032), `view.thumbnail`, `view.revealPage`, `ask('titles')` (clause titles are titles: `plugins/clause` `r.title`) | The panel itself is CLM's |
 | Zoom steps, fit-width, pinch/wheel, persisted | `met` | `view.setZoom`, `view.fitWidth`, wheel, pinch, keys | Remembering the preference is CLM's |
-| Imported-PDF mode: page aspect, rotation, lazy raster, overlays | `partly` | `profile: 'pages'`; fields at their shares of the page; a sheet of the file's own size (`pdfSheet`); a page of another size or turned a quarter (`pdfSheets`, a page each) is shown whole in its own shape, fitted to the sheet, its fields at their shares of it | **A third audit (2026-11-13):** the document has one sheet, so a page of another size is fitted to it — in the file that is signed too, where the old export kept every page at its own size. The application rasters the pages, when it likes |
+| Imported-PDF mode: page aspect, rotation, lazy raster, overlays | `met differently` | `profile: 'pages'`; fields at their shares of the page; a sheet of the file's own size (`pdfSheet`); a page of another size or turned a quarter (`pdfSheets`, a page each) is shown whole in its own shape, fitted to the sheet, its fields at their shares of it | On the screen the document has one sheet, and a page of another size or turned a quarter is shown whole, fitted to it; in the file made of the document every page is as large as the file's own page was (`page-sheets`; `a_contract_that_is_a_pdf_comes_out_a_page_for_a_page_as_large_as_its_own`). The application rasters the pages, when it likes |
 
 ## Editing surface and UI hooks
 
@@ -224,8 +224,8 @@ Visible to a user, or blocking the move of CLM, most important first:
    `ref`.
 9. **Pages do not all stand where they stood**: 1,043 of 1,314 measured blocks do, with the fonts the
    old page used; the application must give those fonts at the weights it showed them in.
-10. **A PDF contract whose pages are not all one size** has them fitted to one sheet, in the file
-    that is signed too.
+10. **A PDF contract whose pages are not all one size** has them fitted to one sheet on the
+    screen; the file made of it has each page at its own size.
 11. Smaller things a user would meet: lost `anchorId` and link `title`.
 
 Not visible to a user and not blocking:
@@ -241,5 +241,5 @@ run or a longer read of `shell/editor.js` than this pass gave it. Figures quoted
 
 ## Tally
 
-103 items: `met` 33, `met differently` 41, `replaced by design` 22, `partly` 3, `not met` 0,
+103 items: `met` 33, `met differently` 42, `replaced by design` 22, `partly` 2, `not met` 0,
 `application side` 4.

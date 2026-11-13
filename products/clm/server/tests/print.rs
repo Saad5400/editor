@@ -330,6 +330,16 @@ fn a_contract_that_is_a_pdf_comes_out_a_page_for_a_page_as_large_as_its_own() {
         let covered = print(&doc, &registry, &sent(true)).unwrap();
         assert_eq!(sizes(&covered), vec![size; 4], "a cover before them, as large as they are");
     }
+    // A file whose second page lay on its side: on the screen it is fitted to the sheet; in the
+    // file made of the document it is as large as it was, and the others as they were.
+    let mixed = r#""pdfSheets":[{"width":595,"height":842},{"width":842,"height":595},{"width":595,"height":842,"rotation":90}]"#;
+    let (doc, _) = ed_clm_import::import(&json(mixed)).unwrap();
+    let file = print(&doc, &registry, &sent(false)).unwrap();
+    assert_eq!(sizes(&file), [(595, 842), (842, 595), (842, 595)]);
+    assert_eq!(
+        sizes(&print(&doc, &registry, &sent(true)).unwrap()),
+        [(595, 842), (595, 842), (842, 595), (842, 595)]
+    );
     // A contract of words on a sheet of its own size: its pages, the cover before them and the
     // picture behind them are all as large as that sheet — none is set on A4 and none made smaller.
     let lines: Vec<String> = (0..90)

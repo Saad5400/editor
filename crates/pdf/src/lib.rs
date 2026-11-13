@@ -261,11 +261,26 @@ pub fn export_with(
     sources: &Sources<'_>,
     marks: &Marks,
 ) -> Result<Vec<u8>, ExportError> {
-    let settings = PageSettings::from_wh(pt(width), pt(height)).ok_or(ExportError::Sheet)?;
+    export_sized(pages, &vec![(width, height); pages.len()], sources, marks)
+}
+
+/// As [`export_with`], each page as large as `sizes` says for it — its width and its height;
+/// a page with no size said is as large as the first.
+pub fn export_sized(
+    pages: &[List],
+    sizes: &[(Au, Au)],
+    sources: &Sources<'_>,
+    marks: &Marks,
+) -> Result<Vec<u8>, ExportError> {
+    let sheet = |number: usize| {
+        let (width, height) =
+            sizes.get(number).or_else(|| sizes.first()).copied().ok_or(ExportError::Sheet)?;
+        PageSettings::from_wh(pt(width), pt(height)).ok_or(ExportError::Sheet)
+    };
     let mut writer = Writer { sources, fonts: BTreeMap::new(), images: BTreeMap::new() };
     let mut document = Document::new();
     for (number, list) in pages.iter().enumerate() {
-        let mut page = document.start_page_with(settings.clone());
+        let mut page = document.start_page_with(sheet(number)?);
         let mut surface = page.surface();
         writer.page(list, &mut surface)?;
         surface.finish();
