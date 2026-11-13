@@ -47,6 +47,10 @@ $check('and the document goes back to it', count($server->ask($doc, 'blocks')) =
 $copy = $doc.'-copy';
 $server->copy($doc, $copy);
 $check('a document is made out of another', ($server->ask($copy, 'blocks', ['ref' => 'opening'])[0]['text'] ?? '') === 'من جهة التطبيق');
+$old = ['type' => 'doc', 'content' => [['type' => 'paragraph', 'content' => [['type' => 'text', 'text' => 'من المحرر القديم']]], ['type' => 'mystery']]];
+$brought = $doc.'-old';
+$leftOut = $server->import($brought, $old);
+$check('a document is made from what the old editor stored', ($server->ask($brought, 'blocks')[0]['text'] ?? '') === 'من المحرر القديم' && array_sum($leftOut) === 1 && $server->remove($brought) === true, $leftOut);
 $word = $server->word($doc);
 $check('the document is handed over as a Word file', str_starts_with($word, 'PK'), substr($word, 0, 8));
 try {

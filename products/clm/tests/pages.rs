@@ -11233,3 +11233,52 @@ fn a_row_and_a_column_are_made_once_more_and_moved_a_place() {
     assert_eq!(world.try_run(table::MOVE_ROW, &Args::new().with("before", int(1))), bad);
     world.doc().check().unwrap();
 }
+
+#[test]
+fn a_block_nobody_named_is_known_by_its_own_id() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["one", "two words", "three"]);
+    let ask = |world: &World, args: &Args| {
+        world.registry.ask(&Name::new(paragraph::BLOCKS), world.doc(), args).unwrap()
+    };
+    let all = ask(&world, &Args::new());
+    let ids: Vec<String> = all.iter().map(|told| told.said.str("id").unwrap().to_owned()).collect();
+    assert_eq!(ids.len(), 3);
+    assert!(ids[0] != ids[1] && ids[1] != ids[2]);
+    let second = world.block(1);
+    assert_eq!(paragraph::find(world.doc(), &ids[1]), Some(second));
+    // An id that is no block's — a made-up one, or a part of a table — finds nothing.
+    assert_eq!(paragraph::find(world.doc(), "00000000-0000-7000-8000-000000000000"), None);
+    let only = ask(&world, &Args::new().with("ref", word(&ids[1])));
+    assert_eq!(only.len(), 1);
+    assert_eq!(only[0].said.str("text"), Ok("two words"));
+    // No block takes for its name what is another block's id.
+    world.caret(2, 0);
+    let taken = Err(CommandError::BadArg(Arc::from("value")));
+    assert_eq!(world.try_run(paragraph::SET_REF, &Args::new().with("value", word(&ids[0]))), taken);
+    // The id stays the block's when text is written before it, and names it to the commands.
+    world.caret(0, 0);
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    assert_eq!(paragraph::find(world.doc(), &ids[1]), Some(second));
+    let named = Args::new().with("ref", word(&ids[1]));
+    world.run(paragraph::PICK_BLOCK, &named);
+    assert_eq!((world.kept(), world.head()), ((2, 0), (2, 9)));
+    world.run(paragraph::PICK_BLOCK, &named.clone().with("from", int(4)).with("to", int(7)));
+    assert_eq!((world.kept(), world.head()), ((2, 4), (2, 7)));
+    world.run(paragraph::PICK_BLOCK, &named.clone().with("from", int(7)).with("to", int(4)));
+    assert_eq!((world.kept(), world.head()), ((2, 4), (2, 7)));
+    world.run(paragraph::PICK_BLOCK, &named.clone().with("from", int(3)));
+    assert_eq!((world.kept(), world.head()), ((2, 3), (2, 3)));
+    world.run(paragraph::PICK_BLOCK, &named.clone().with("from", int(2)).with("to", int(400)));
+    assert_eq!((world.kept(), world.head()), ((2, 2), (2, 9)));
+    let bad = Err(CommandError::BadArg(Arc::from("to")));
+    assert_eq!(world.try_run(paragraph::PICK_BLOCK, &named.clone().with("to", word("x"))), bad);
+    // What is picked is what the next command is about.
+    world.run(paragraph::PICK_BLOCK, &named);
+    world.run(heading::SET_HEADING, &Args::new().with("level", int(2)));
+    assert_eq!(world.attr(2, heading::LEVEL), Some(int(2)));
+    assert_eq!(world.attr(1, heading::LEVEL), None);
+    world.run(paragraph::REMOVE_BLOCK, &named);
+    assert_eq!(world.texts(), ["", "one", "three"]);
+    world.doc().check().unwrap();
+}

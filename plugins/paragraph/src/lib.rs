@@ -174,6 +174,7 @@ pub const WRITE_BLOCK: &str = "write-block";
 /// Put a paragraph after the block named `after` — or, where none is named, last in the document:
 /// with `text`, and known by the name `ref`, if said.
 pub const ADD_BLOCK: &str = "add-block";
+pub const PICK_BLOCK: &str = "pick-block";
 /// Take the block named `ref` out of the document.
 pub const REMOVE_BLOCK: &str = "remove-block";
 /// The character that stands in the text for an object: a field, a picture.
@@ -215,16 +216,20 @@ const LENGTHS: [&str; 6] = [INDENT_START, INDENT_END, FIRST_LINE, HANGING, SPACE
 const FLAGS: [&str; 3] = [KEEP_NEXT, KEEP_LINES, PAGE_BREAK];
 
 /// The block of text the application knows by a name, if there is one: the first in reading order.
+/// A block nobody named is known by its own `id`, as `BLOCKS` tells it.
 pub fn find(doc: &Document, name: &str) -> Option<NodeId> {
     let named = |node: &NodeId| {
         doc.node(*node)
             .is_some_and(|node| matches!(node.attr(key(REF)), Some(AttrValue::Str(said)) if &**said == name))
     };
-    ed_api::text_nodes(doc).into_iter().find(named)
+    let blocks = ed_api::text_nodes(doc);
+    let own = || name.parse::<NodeId>().ok().filter(|id| blocks.contains(id));
+    blocks.iter().copied().find(named).or_else(own)
 }
 
-/// A question: every block of text in reading order, each with its `text` and, if it has one, the
-/// name the application knows it by (`ref`). Asked with `ref`: only the block of that name. Each
+/// A question: every block of text in reading order, each with its `text`, its own `id` — which
+/// stays its while the document lives, and names it wherever a `ref` is asked for — and, if it has
+/// one, the name the application knows it by (`ref`). Asked with `ref`: only the block of that name. Each
 /// record is about the start of its block, so whoever lays the document out adds where it stands.
 pub const BLOCKS: &str = "blocks";
 
@@ -241,7 +246,7 @@ fn text_of(block: &Node) -> String {
 /// The answer to `BLOCKS`.
 fn told(doc: &Document, args: &Args) -> Vec<Told> {
     let only = match args.get("ref") {
-        Some(AttrValue::Str(name)) => Some(name),
+        Some(AttrValue::Str(name)) => Some(find(doc, name)),
         _ => None,
     };
     let mut found = Vec::new();
@@ -251,10 +256,12 @@ fn told(doc: &Document, args: &Args) -> Vec<Told> {
             Some(AttrValue::Str(name)) => Some(name),
             _ => None,
         };
-        if only.is_some_and(|only| name.as_ref() != Some(only)) {
+        if only.is_some_and(|only| only != Some(node)) {
             continue;
         }
-        let mut said = Args::new().with("text", AttrValue::Str(Arc::from(text_of(&block))));
+        let mut said = Args::new()
+            .with("text", AttrValue::Str(Arc::from(text_of(&block))))
+            .with("id", AttrValue::Str(Arc::from(node.to_string())));
         if let Some(name) = name {
             said = said.with("ref", AttrValue::Str(name));
         }
@@ -492,6 +499,30 @@ fn add_block(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
 fn remove_block(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let node = named(tx, args, "ref")?;
     tx.delete_node(node)?;
+    Ok(Applied::Yes)
+}
+
+/// Pick text of the block named `ref` — from `from` to `to`, in UTF-16 units; all of it with neither
+/// said, a caret at `from` with no `to` — so that the commands about what is picked are about it.
+fn pick_block(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let node = named(tx, args, "ref")?;
+    let end = tx.doc().text_len(node).unwrap_or(0);
+    let offset = |name: &str| match args.get(name) {
+        None | Some(AttrValue::Null) => Ok(None),
+        Some(AttrValue::Int(at)) => Ok(Some(u64::try_from(*at).unwrap_or(0).min(end))),
+        Some(_) => Err(CommandError::BadArg(Arc::from(name))),
+    };
+    let (from, to) = (offset("from")?, offset("to")?);
+    let (from, to) = match (from, to) {
+        (None, None) => (0, end),
+        (from, to) => (from.unwrap_or(0), to.or(from).unwrap_or(0)),
+    };
+    let at = |offset| {
+        let found = tx.doc().anchor_at(node, offset, ed_api::model::Side::After);
+        found.ok_or_else(|| CommandError::BadArg(Arc::from("from")))
+    };
+    let (anchor, head) = (at(from.min(to))?, at(from.max(to))?);
+    tx.select(Some(ed_api::Selection { anchor, head }));
     Ok(Applied::Yes)
 }
 
@@ -793,6 +824,7 @@ impl Plugin for Paragraph {
         r.answer(&Name::new(BLOCKS), told)?;
         r.command(&Name::new(WRITE_BLOCK), write_block)?;
         r.command(&Name::new(ADD_BLOCK), add_block)?;
+        r.command(&Name::new(PICK_BLOCK), pick_block)?;
         r.command(&Name::new(REMOVE_BLOCK), remove_block)?;
         r.block_style(set);
         r.command(&Name::new(MOVE_BLOCK), move_to)?;

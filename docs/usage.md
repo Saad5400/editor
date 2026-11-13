@@ -90,6 +90,7 @@ view.ask('suggestions');                 // open suggestions: who, what they wro
 view.ask('titles');                      // the outline: each title's level, text, number, page and place
 view.ask('comments');
 view.ask('blocks', { ref: 'opening' });  // a block your application knows by a name
+view.ask('blocks')[0].id;                // every block has an id of its own, good wherever a `ref` is asked for
 view.ask('cells', { 'on-page': 3 });    // any question, of one page only: what stands on it, each with its `index` among all
 ```
 
@@ -384,7 +385,25 @@ copied carries. The server gives the same of a stored document:
 The server keeps the documents. Your application keeps who may open which document (it signs the
 passes), and anything it wants to say *about* a document without it being part of it: for that,
 give blocks names (`set-ref`), ask where they stand (`ask('blocks')`), and lay your own colours
-over text (`view.mark(group, [{ ref, from, to, color }])`).
+over text (`view.mark(group, [{ ref, from, to, color }])`). A block nobody named is known by its
+`id`, which `ask('blocks')` tells and which stays the block's for as long as the document lives:
+notes, findings and search rows kept against it find it again.
+
+## What your application does to the document itself
+
+- `view.run('pick-block', { ref, from, to })` picks text of a block by its name or id — all of it
+  with neither end said, a caret with only `from` — so that any command about what is picked is
+  about it: `view.together(() => { view.run('pick-block', { ref }); view.run('set-heading', { level: 2 }); })`.
+- `view.run(name, args, { still: true })` leaves the window where it is scrolled to; otherwise it
+  follows the caret. `{ force: true }` runs the command though `setEditable(false)` was said: what
+  your application writes into a document its user may only look at.
+- `view.stops([{ ref, from, to }, …])` leads the user through places to fill, as the blanks of a
+  template: the first is picked, Tab picks the next and Shift+Tab the one before, and what is
+  typed over one moves the later ones of its block along. Escape, a press on the pages or the Tab
+  after the last ends it.
+- `view.snapshot()` gives the whole document as bytes, and `mount(host, { snapshot })` shows it
+  again: an editor with no server behind it — a clause in an admin page — is saved by keeping
+  those bytes.
 
 ## Keys
 
@@ -416,7 +435,8 @@ paragraph after it.
 - `view.can(name, args)` says whether a command would do anything now — where the caret is, and
   for this user: grey your button where it is `false`.
 - `view.setEditable(false)` shows the document to be read only, whatever seat the user holds;
-  `true` gives them their seat back.
+  `true` gives them their seat back. What your application runs with `{ force: true }` is still
+  done.
 - `view.fitWidth()` shows the pages as wide as the window; `setZoom`, the wheel and the keys
   change it from there.
 - `mount(host, { placeholder: 'اكتب نص العقد هنا' })` shows those words in grey while the
@@ -524,6 +544,6 @@ sign and keep.
 
 ## What is not there
 
-[`remaining.md`](remaining.md). The ones an application meets first: no menu on touch for copy
-and paste, text does not flow round a picture, and the Word file's lists are numbers written out,
-not Word's own.
+[`remaining.md`](remaining.md). The ones an application meets first: a table does not go
+round a floating picture (text does), a note taller than its page is not split, and nothing has
+been tried on a real telephone or in Word itself.

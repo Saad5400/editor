@@ -1309,6 +1309,30 @@ fn the_application_makes_a_document_out_of_another_and_takes_one_away() {
     std::thread::spawn(move || serve_api(&listener, &served));
     let made = http(address, "PUT", "/v1/docs/deal-11", Some(&owner("deal-11")), r#"{"copy_of":"model"}"#);
     assert_eq!(made, (200, serde_json::json!({ "made": true })));
+    // A file written another way: read by what the server was given for it, and by nothing else.
+    let old_file = r#"{"import":{"type":"doc"}}"#;
+    assert_eq!(http(address, "PUT", "/v1/docs/deal-13", Some(&owner("deal-13")), old_file).0, 404);
+    let reading: Arc<ed_bind_server::Reader> = Arc::new(|file: &[u8]| match file {
+        br#"{"type":"doc"}"# | b"as a string" => Ok((blank().unwrap(), [("mystery".to_owned(), 2)].into())),
+        _ => Err("not a file of that editor".to_owned()),
+    });
+    let reader_hub = Arc::new(guarded(&dir).with_reader(reading));
+    let reader_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let reader_address = reader_listener.local_addr().unwrap();
+    std::thread::spawn(move || serve_api(&reader_listener, &reader_hub));
+    let brought = |doc: &str, pass: &[u8], body: &str| {
+        http(reader_address, "PUT", &format!("/v1/docs/{doc}"), Some(pass), body)
+    };
+    let made = serde_json::json!({ "made": true, "left_out": { "mystery": 2 } });
+    assert_eq!(brought("deal-13", &owner("deal-13"), old_file), (200, made.clone()));
+    assert_eq!(brought("deal-14", &owner("deal-14"), r#"{"import":"as a string"}"#), (200, made));
+    assert_eq!(brought("deal-13", &owner("deal-13"), old_file).0, 422, "stored already");
+    assert_eq!(brought("deal-15", &owner("deal-15"), r#"{"import":[1]}"#).0, 422);
+    assert_eq!(brought("deal-15", &pass_for("deal-15", "u", "editor"), old_file).0, 401);
+    assert!(dir.join("deal-13").is_dir() && dir.join("deal-14").is_dir() && !dir.join("deal-15").exists());
+    for doc in ["deal-13", "deal-14"] {
+        assert_eq!(hub.remove(doc, &owner(doc)), Ok(true));
+    }
     let read =
         http(address, "POST", "/v1/docs/deal-11/ask", Some(&owner("deal-11")), r#"{"question":"blocks"}"#);
     assert_eq!(read.1["records"][0]["text"], "the model's words");

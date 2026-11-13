@@ -134,6 +134,7 @@ export class EditorView {
         // The seat the user holds, as the server named it; '' where everyone does everything.
         this.seat = options.seat ?? '';
         this.editable = true;
+        this.tour = null;
         // Words shown in grey where a document has nothing in it yet.
         this.placeholder = options.placeholder ?? '';
         // Words shown in the empty paragraph the caret stands in: what can be done there.
@@ -507,7 +508,7 @@ export class EditorView {
     /**
      * Let the user write, or only read: with `false` nothing they do changes the document, as in a
      * reader's seat; with `true` they are back in the seat they hold. What the application runs
-     * itself (`run`) is refused the same way while it is off.
+     * itself (`run`) is refused the same way while it is off, unless it says `force`.
      */
     setEditable(on) {
         this.engine.reseat(on ? this.seat : 'reader');
@@ -525,11 +526,77 @@ export class EditorView {
         this.setZoom((room / this.pageWidth) * this.zoom);
     }
 
-    /** Run a command of a plugin by its name. */
-    run(name, args = {}) {
+    /**
+     * Run a command of a plugin by its name. With `still` the window stays where it is scrolled to,
+     * where otherwise it follows the caret. With `force` the command runs in the seat the user
+     * holds though the view was set to be read only (`setEditable(false)`): what an application
+     * writes into a document its user may only look at.
+     */
+    run(name, args = {}, { still = false, force = false } = {}) {
         // What is typed after a command is a step of its own to take back.
         this.breakNext = true;
-        return this.send(new Request().run(name, args), true).results[0];
+        const locked = force && !this.editable;
+        if (locked) {
+            this.engine.reseat(this.seat);
+        }
+        try {
+            return this.send(new Request().run(name, args), !still).results[0];
+        } finally {
+            if (locked) {
+                this.engine.reseat('reader');
+            }
+        }
+    }
+
+    /**
+     * Lead the user through places to fill, as a template's blanks: each `{ ref, from, to }` — a
+     * block by its name or `id` and a stretch of its text in UTF-16 units. The first is picked now;
+     * the Tab key picks the next and with shift the one before, and what was typed over one moves
+     * the places after it in its block along. Over after the last, at Escape, at a press on the
+     * pages, or when called with no places. Says whether a place was picked.
+     */
+    stops(places = []) {
+        this.tour = places.length ? { places: places.map((place) => ({ ...place })), at: -1, length: 0 } : null;
+        return this.nextStop(1);
+    }
+
+    /** The place after the one the user is led to, or with `-1` the one before. */
+    nextStop(by = 1) {
+        const tour = this.tour;
+        if (!tour) {
+            return false;
+        }
+        const length = (ref) => this.ask('blocks', { ref })?.[0]?.text.length;
+        const now = tour.places[tour.at];
+        if (now) {
+            const was = now.to;
+            const grown = (length(now.ref) ?? tour.length) - tour.length;
+            now.to = Math.max(now.from, was + grown);
+            for (const later of tour.places) {
+                if (later !== now && later.ref === now.ref && later.from >= was) {
+                    later.from += now.to - was;
+                    later.to += now.to - was;
+                }
+            }
+        }
+        tour.at += by;
+        const next = tour.places[tour.at];
+        const whole = next && length(next.ref);
+        if (whole === undefined || whole === null) {
+            this.tour = null;
+            return false;
+        }
+        tour.length = whole;
+        this.run('pick-block', { ref: next.ref, from: next.from, to: next.to });
+        return true;
+    }
+
+    /**
+     * The whole document as it stands now, as bytes: what `mount` takes as `snapshot` to show it
+     * again. For an editor with no server behind it, whose application keeps the document itself.
+     */
+    snapshot() {
+        return this.engine.snapshot();
     }
 
     /**
@@ -1481,6 +1548,7 @@ export class EditorView {
 
     pointerDown(event) {
         this.linkBox(null);
+        this.tour = null;
         this.pressed = [event.clientX, event.clientY];
         if (event.button !== 0) {
             return;
@@ -2061,6 +2129,15 @@ export class EditorView {
         if (event.key === 'Escape' && this.brush) {
             event.preventDefault();
             this.dropLooks();
+            return;
+        }
+        // Led through places to fill, the Tab key goes to the next one and Escape ends it.
+        if (this.tour && event.key === 'Escape') {
+            this.tour = null;
+        }
+        if (this.tour && event.key === 'Tab' && !this.leaving && !event.ctrlKey && !event.metaKey && !event.altKey) {
+            event.preventDefault();
+            this.nextStop(event.shiftKey ? -1 : 1);
             return;
         }
         // A key is about the text again, not about the picture last pressed on; and a click after

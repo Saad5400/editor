@@ -171,6 +171,11 @@ pub struct Door {
 /// it sent along, each by the address the document names it with — and says why if it cannot.
 pub type Printer = dyn Fn(&Document, &Registry, &Wanted) -> Result<Vec<u8>, String> + Send + Sync;
 
+/// What reads a document written some other way — an older editor's file — for a server that was
+/// given one: the document, and what of the file had no place in it, each kind with how often it was
+/// met; or why the file cannot be read.
+pub type Reader = dyn Fn(&[u8]) -> Result<(Document, BTreeMap<String, usize>), String> + Send + Sync;
+
 /// What is told when a document changes: its name and the number of its new last commit. Called
 /// with the room held: it must hand the news on and return at once.
 pub type Heard = dyn Fn(&str, u64) + Send + Sync;
@@ -334,6 +339,7 @@ pub struct Hub {
     blank: Document,
     door: Option<Door>,
     printer: Option<Arc<Printer>>,
+    reader: Option<Arc<Reader>>,
     heard: Option<Arc<Heard>>,
     rooms: Mutex<BTreeMap<String, Open>>,
 }
@@ -388,6 +394,7 @@ impl Hub {
             blank,
             door: None,
             printer: None,
+            reader: None,
             heard: None,
             rooms: Mutex::new(BTreeMap::new()),
         })
@@ -405,6 +412,13 @@ impl Hub {
     #[must_use]
     pub fn with_printer(mut self, printer: Arc<Printer>) -> Self {
         self.printer = Some(printer);
+        self
+    }
+
+    /// Read documents written some other way with this, when the application sends one.
+    #[must_use]
+    pub fn with_reader(mut self, reader: Arc<Reader>) -> Self {
+        self.reader = Some(reader);
         self
     }
 
@@ -659,6 +673,24 @@ impl Hub {
         // The copy holds what the other's actors wrote: its own actors are numbered after them.
         std::fs::write(self.dir.join(doc).join("actors"), next_actor.to_le_bytes())
             .map_err(|error| Refusal::Room(error.to_string()))
+    }
+
+    /// Make the document `doc` from a file written some other way, and say what of the file had no
+    /// place in it. Refused if anything is stored under the name already, or the file cannot be
+    /// read. `Ok(None)` on a server that was given nothing to read such files with.
+    pub fn bring(
+        &self,
+        doc: &str,
+        pass: &[u8],
+        file: &[u8],
+    ) -> Result<Option<BTreeMap<String, usize>>, Refusal> {
+        self.keeper(doc, pass)?;
+        let Some(reader) = &self.reader else {
+            return Ok(None);
+        };
+        let (document, left_out) = reader(file).map_err(Refusal::Room)?;
+        seed(&self.dir, doc, document).map_err(Refusal::Room)?;
+        Ok(Some(left_out))
     }
 
     /// Take the document `doc` away for good. Refused while anyone is in its room. `Ok(false)` if

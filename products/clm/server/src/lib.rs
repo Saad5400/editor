@@ -104,6 +104,15 @@ pub fn named(file: &str) -> Option<(String, bool, bool)> {
     Some((family, bold, italic))
 }
 
+/// What reads a document as the old editor stored it — its JSON — into one of this editor's.
+pub fn reader() -> Arc<ed_bind_server::Reader> {
+    Arc::new(|file: &[u8]| {
+        let json = core::str::from_utf8(file).map_err(|error| error.to_string())?;
+        let (document, report) = ed_clm_import::import(json).map_err(|why| format!("{why:?}"))?;
+        Ok((document, report.left_out))
+    })
+}
+
 /// What makes a contract into a file. A Word file is the contract's text and tables as Word reads
 /// them. A PDF file is its pages, set in the fonts of a directory: each file a font, named as
 /// [`named`] reads names. Text in a family the directory has not is set in the first family, by name,

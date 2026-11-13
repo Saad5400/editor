@@ -114,6 +114,7 @@ Over HTTP on the application's address, the pass in `Authorization: Bearer <pass
 | `POST /v1/docs/<doc>/ask` `{"question": "suggestions"}` | the open suggestions: `id`, `who`, `inserted`, `deleted`; `run` `accept-suggestion` / `reject-suggestion` with `{"id": "…"}` (or none, for all) answers them |
 | `POST /v1/docs/<doc>/ask` `{"question": "comments"}` | the comments: `id`, `who`, `text`, `about`, `re` for an answer; `run` `add-comment` needs a caret, so the application's side uses `reply-comment`, `edit-comment`, `remove-comment` with `{"id": "…"}` |
 | `PUT /v1/docs/<doc>` `{"copy_of": "<other>"}` | a document made out of another (a contract from a template) |
+| `PUT /v1/docs/<doc>` `{"import": <the old editor's JSON>}` | a document made from what the old editor stored — what CLM's Word and PDF importers still write. Answers `{"made": true, "left_out": {"<kind>": <times>}}`: what of the file had no place in the document. Never over a document that is stored; 422 for what is no such file |
 | `DELETE /v1/docs/<doc>` | the document taken away, once nobody is in it |
 | `GET /v1/docs` | the documents stored, `{"documents": ["…"]}`; the pass is made out for `*` in the owner's seat |
 | `GET /v1/docs/<doc>` | how it stands: `{"stored": true, "seq": 41, "people": [{"who": "…", "seat": "…"}]}`; `seq` grows with every change |

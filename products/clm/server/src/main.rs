@@ -89,6 +89,7 @@ fn main() -> ExitCode {
     };
     let hub = match Hub::new(PathBuf::from(dir), &ed_product_clm::plugins(), blank) {
         Ok(hub) => {
+            let hub = hub.with_reader(ed_clm_server::reader());
             let hub = match printer {
                 Some(printer) => hub.with_printer(printer),
                 None => hub,

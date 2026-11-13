@@ -19,9 +19,10 @@ version shown on the pages, the Word file, handles for a finger — are built (A
   across two blocks, words at the head and foot of pages.
 - Picking: from outside a table into it as whole cells (ADR 0043 picks cells from corner to
   corner, and `pick-column` a column).
-- Tables: lines and padding of a single cell, a table wider than the page, a column of titles
-  (rows and columns are made once more and moved a place; rows at the head are titles; a table
-  may start at the other side than its page: `set-table-side`).
+- Tables: lines and padding of a single cell, a table wider than the page
+  (rows and columns are made once more and moved a place; rows at the head and a column at the
+  start are titles: `set-table-titles`; a table may start at the other side than its page:
+  `set-table-side`).
 - Pictures: a table, or text in another holder, going round a floating picture (ADR 0058: the
   text of its own block and of the blocks after it does; a picture is cut to a part of
   itself: `view.cropPicture`); its
@@ -160,9 +161,13 @@ a reader who had not written it. What it found and the groups above did not say,
   paragraph after a table that ends the document are built.)
 - **Smaller editors** are built (ADR 0054: `profile: 'text' | 'plain'`, or `without`): the
   server does not yet refuse what such an editor's user sends another way.
-- **For the application's code**: no
-  place of an offset asked from outside; the whole text with a separator of choice; no way
-  back to the old JSON. (Several commands are one step to undo: `view.together`.)
+- **For the application's code**: the whole text with a separator of choice; no way
+  back to the old JSON; `add-block` makes a paragraph (made anything else by `pick-block` and
+  the command for it, as one step with `view.together`). (Every block has an `id` that names
+  it; `pick-block` picks text by name and offsets; a view set read only takes what the
+  application runs with `force`; `view.snapshot()` takes the document out of the page; places
+  to fill are led through with `view.stops`; the server makes a document of the old JSON on
+  `PUT … {"import": …}`.)
 - **Notes of the old review**: put back by looking for their words (`view.find`, `pickFound`,
   then `add-comment`): no step of the move does it yet, and it is not tried on real notes.
 - **Not carried at all**: the old stored versions, the old Yjs state.
@@ -186,7 +191,7 @@ a reader who had not written it. What it found and the groups above did not say,
   reading layout, a tap and typing in WebKit set up as an iPhone).
 - Composing with a real Japanese, Chinese or telephone keyboard.
 - The contracts of production (244 local ones come over whole).
-- Safari itself on a telephone (`cargo xtask webkit-test` runs 171 of the browser's checks in
-  WebKit, the engine Safari is built on, and `cargo xtask firefox-test` 171 in Firefox; composing
+- Safari itself on a telephone (`cargo xtask webkit-test` runs 235 of the browser's checks in
+  WebKit, the engine Safari is built on, and `cargo xtask firefox-test` 235 in Firefox; composing
   and fingers that hold and draw are driven only in Chromium).
 - The Word file opened in Word itself (LibreOffice opens and prints it).

@@ -10,7 +10,9 @@
 //! the application keeps — signatures, uploads — are drawn where the document names those addresses,
 //! and with `"clean": true` the file is without the colours that mark fields; `.../docx` in place of
 //! `.../pdf` answers the same document as a Word file, asked for the same ways. `PUT /v1/docs/<document>` with `{"copy_of": "<another>"}` makes the document
-//! as a copy of another and answers `{"made": true}`; `DELETE /v1/docs/<document>` takes it away and
+//! as a copy of another and answers `{"made": true}`; with `{"import": <a file written another way>}`,
+//! on a server that was given what reads such files, it makes the document from the file and answers
+//! `{"made": true, "left_out": {"<kind>": <times>}}`; `DELETE /v1/docs/<document>` takes it away and
 //! answers `{"removed": true}`, or `false` if there was none; `GET` there says how it stands:
 //! `{"stored": true, "seq": 41, "people": [{"who": "…", "seat": "…"}]}` — `seq` grows with every change.
 //! `GET /v1/docs` lists the documents stored, `{"documents": ["…"]}`, for a pass made out for `*`. `GET /v1/docs/<document>/versions` lists
@@ -159,9 +161,13 @@ fn answer(hub: &Hub, asked: &Asked) -> (u16, Answer) {
         };
     }
     let (status, said) = match (parts.as_slice(), asked.method.as_str()) {
-        (["", "v1", "docs", doc], "PUT") => {
-            kept(hub.copy(&copied(&asked.body), doc, &asked.pass).map(|()| json!({ "made": true })))
-        }
+        (["", "v1", "docs", doc], "PUT") => match brought(&asked.body) {
+            Some(file) => match hub.bring(doc, &asked.pass, file.as_bytes()) {
+                Ok(None) => (404, json!({ "error": "this server reads no files written another way" })),
+                read => kept(read.map(|left_out| json!({ "made": true, "left_out": left_out }))),
+            },
+            None => kept(hub.copy(&copied(&asked.body), doc, &asked.pass).map(|()| json!({ "made": true }))),
+        },
         (["", "v1", "docs"], "GET") => kept(hub.list(&asked.pass).map(|names| json!({ "documents": names }))),
         (["", "v1", "docs", doc], "GET") => kept(hub.info(doc, &asked.pass).map(|info| {
             let people: Vec<Value> =
@@ -261,6 +267,15 @@ fn version(saved: &Saved) -> Value {
 }
 
 /// The document a request to make one says to copy; nothing if it says none.
+/// The file written another way that a request to make a document sends under `import`, as it is
+/// or as a string holding it.
+fn brought(body: &[u8]) -> Option<String> {
+    match serde_json::from_slice::<Value>(body).ok()?.get("import")? {
+        Value::String(file) => Some(file.clone()),
+        file => Some(file.to_string()),
+    }
+}
+
 fn copied(body: &[u8]) -> String {
     body_word(body, "copy_of").unwrap_or_default()
 }

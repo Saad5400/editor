@@ -109,6 +109,18 @@ final class EditorServer
         $this->json('PUT', "/v1/docs/{$to}", 'owner', $to, ['copy_of' => $from]);
     }
 
+    /**
+     * A new document made from what the old editor stored — its JSON, as the Word and PDF
+     * importers write it. Answers what of it had no place in the document, each kind with how often.
+     *
+     * @param  array<string, mixed>|string  $old
+     * @return array<string, int>
+     */
+    public function import(string $document, array|string $old): array
+    {
+        return $this->json('PUT', "/v1/docs/{$document}", 'owner', $document, ['import' => $old])['left_out'] ?? [];
+    }
+
     /** Take a document away; false if there was none. */
     public function remove(string $document): bool
     {

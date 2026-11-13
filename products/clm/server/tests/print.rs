@@ -489,3 +489,28 @@ fn what_the_application_is_told_is_sealed_and_told_again_when_it_is_not_taken() 
     plain("x", 1);
     assert!(!take("200 OK").contains("x-editor-signature"));
 }
+
+#[test]
+fn the_server_makes_a_document_of_a_file_the_old_editor_stored() {
+    let dir = fresh("brought");
+    let old = r#"{"type":"doc","content":[{"type":"paragraph","attrs":{"id":"p-1"},"content":[{"type":"text","text":"the first party"}]},{"type":"mystery"},{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Terms"}]}]}"#;
+    let plain = Hub::new(dir.clone(), &plugins(), blank().unwrap()).unwrap();
+    assert_eq!(plain.bring("deal", &[], old.as_bytes()), Ok(None), "a server given no reader reads no file");
+    assert!(!dir.join("deal").exists());
+    drop(plain);
+    let hub =
+        Hub::new(dir.clone(), &plugins(), blank().unwrap()).unwrap().with_reader(ed_clm_server::reader());
+    let left_out = hub.bring("deal", &[], old.as_bytes()).unwrap().unwrap();
+    assert_eq!(left_out.values().sum::<usize>(), 1, "{left_out:?}");
+    let blocks = hub.ask("deal", &[], "blocks", &Args::new()).unwrap().unwrap();
+    let texts: Vec<&str> = blocks.iter().map(|told| told.said.str("text").unwrap()).collect();
+    assert_eq!(texts, ["the first party", "Terms"]);
+    assert_eq!(blocks[0].said.str("ref"), Ok("p-1"));
+    // Never over a document that is stored, and not from what is no such file.
+    assert!(matches!(hub.bring("deal", &[], old.as_bytes()), Err(Refusal::Room(_))));
+    assert!(matches!(hub.bring("other", &[], b"not json"), Err(Refusal::Room(_))));
+    assert!(matches!(hub.bring("other", &[], &[0xff, 0xfe]), Err(Refusal::Room(_))));
+    assert!(matches!(hub.bring("../x", &[], old.as_bytes()), Err(Refusal::Room(_))));
+    assert!(!dir.join("other").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}

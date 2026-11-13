@@ -1319,6 +1319,84 @@ def put_checks(browser, url):
           and near(dropped['floats'], dropped['wanted']) and near(dropped['rtl'], dropped['wantedRtl']) and dropped['floats'][2] == 36 and not faults, (dropped, faults))
 
 
+def app_checks(browser, url):
+    """What an application does to the document itself: blocks by their ids, places to fill, a locked view written to, the document taken out."""
+    faults = []
+    element = "document.querySelector('ed-editor')"
+    view = f"{element}.view"
+    page = browser.new_page(viewport={'width': 1100, 'height': 700})
+    page.on('console', lambda m: faults.append(m.text) if m.type == 'error' else None)
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'element.html'))
+    page.wait_for_function("window.heard.includes('ready')")
+    page.evaluate(f"{view}.focus()")
+    page.keyboard.type('Dear NAME, pay SUM by DATE.')
+    page.keyboard.press('Enter')
+    page.keyboard.type('Signed: WHO')
+    blocks = page.evaluate(f"{view}.ask('blocks')")
+    ids = [block.get('id') for block in blocks]
+    one = page.evaluate(f"{view}.ask('blocks', {{ ref: {ids[1]!r} }}).map((block) => block.text)")
+    check('every block of text tells an id of its own, which finds it again',
+          len(ids) == 2 and all(isinstance(i, str) and len(i) == 36 for i in ids) and ids[0] != ids[1] and one == ['Signed: WHO'], (ids, one))
+    # Places to fill: the Tab key goes from one to the next, and what is typed moves the later ones along.
+    started = page.evaluate(f"{view}.stops([{{ ref: {ids[0]!r}, from: 5, to: 9 }}, {{ ref: {ids[0]!r}, from: 15, to: 18 }}, {{ ref: {ids[0]!r}, from: 22, to: 26 }}, {{ ref: {ids[1]!r}, from: 8, to: 11 }}])")
+    page.keyboard.type('Saad Batwa')
+    page.keyboard.press('Tab')
+    page.keyboard.type('90')
+    page.keyboard.press('Tab')
+    page.keyboard.press('Tab')
+    page.keyboard.type('me')
+    page.keyboard.press('Shift+Tab')
+    page.keyboard.type('Sunday')
+    page.keyboard.press('Shift+Tab')
+    page.keyboard.type('95')
+    page.keyboard.press('Tab')
+    page.keyboard.press('Tab')
+    page.keyboard.press('Tab')
+    over = page.evaluate(f"{view}.tour")
+    texts = page.evaluate(f"{view}.ask('blocks').map((block) => block.text)")
+    check('the Tab key leads through places to fill, each still in its place after the ones before it were typed over',
+          started is True and texts == ['Dear Saad Batwa, pay 95 by Sunday.', 'Signed: me'] and over is None, (started, texts, over))
+    # A view set to be read only: the user changes nothing, the application still may, and need not scroll.
+    page.evaluate(f"{view}.setEditable(false)")
+    page.keyboard.type('zzz')
+    refused = page.evaluate(f"{view}.run('write-block', {{ ref: {ids[1]!r}, text: 'no' }})")
+    forced = page.evaluate(f"{view}.run('write-block', {{ ref: {ids[1]!r}, text: 'Signed: the buyer' }}, {{ force: true }})")
+    typed = page.keyboard.type('zzz')
+    locked = page.evaluate(f"{view}.ask('blocks').map((block) => block.text)")
+    page.evaluate(f"{view}.setEditable(true)")
+    check('a view set to be read only takes what its application writes with force, and nothing else',
+          not (refused or {}).get('changed') and (forced or {}).get('changed') is True and locked == ['Dear Saad Batwa, pay 95 by Sunday.', 'Signed: the buyer'], (refused, forced, locked))
+    page.evaluate(f"(() => {{ for (let i = 0; i < 80; i += 1) {{ {view}.run('add-block', {{ text: 'line ' + i }}); }} }})()")
+    page.wait_for_function(f"{view}.state.complete")
+    page.evaluate(f"(() => {{ {view}.run('pick-block', {{ ref: {ids[0]!r}, from: 0 }}); }})()")
+    top = page.evaluate(f"{view}.host.scrollTop")
+    last = page.evaluate(f"{view}.ask('blocks').at(-1).id")
+    page.evaluate(f"{view}.run('pick-block', {{ ref: {last!r} }}, {{ still: true }})")
+    stayed = page.evaluate(f"{view}.host.scrollTop")
+    page.evaluate(f"{view}.run('pick-block', {{ ref: {last!r} }})")
+    followed = page.evaluate(f"{view}.host.scrollTop")
+    check('a command run with still leaves the window where it is, where otherwise it follows the caret',
+          stayed == top and followed > top + 200, (top, stayed, followed))
+    # The document taken out of the page and shown again in another editor with no server.
+    again = page.evaluate(f"""async () => {{
+        const {{ mount }} = await import('./mount.js');
+        const kept = {view}.snapshot();
+        const host = document.createElement('div');
+        host.style.cssText = 'height: 300px; overflow: auto';
+        document.body.append(host);
+        const other = await mount(host, {{ snapshot: kept }});
+        const texts = other.view.ask('blocks').map((block) => block.text);
+        other.view.destroy?.();
+        host.remove();
+        return [kept.length, texts.slice(0, 2), texts.length];
+    }}""")
+    check('the document is taken out of the page as bytes and shown again from them',
+          again[0] > 100 and again[1] == ['Dear Saad Batwa, pay 95 by Sunday.', 'Signed: the buyer'] and again[2] == 82, again)
+    check('nothing went wrong in the page while the application worked on it', not faults, faults)
+    page.close()
+
+
 def main():
     server = serve()
     url = f'http://127.0.0.1:{server.server_address[1]}/shell/index.html'
@@ -2738,6 +2816,7 @@ def main():
             picture_checks(browser, url)
             ruler_checks(browser, url)
             spell_checks(browser, url)
+            app_checks(browser, url)
             # Fingers that hold and draw are driven through Chromium's own tools: tried there only.
             browser.close()
             print(f"web-test: {checks} checks passed in {'Firefox' if asked == 'firefox' else 'WebKit'} {browser.version}")
@@ -2957,6 +3036,7 @@ def main():
         picture_checks(browser, url)
         ruler_checks(browser, url)
         spell_checks(browser, url)
+        app_checks(browser, url)
         browser.close()
     print(f'web-test: {checks} checks passed in a browser')
 

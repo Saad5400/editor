@@ -84,6 +84,9 @@ defineExpose({
     find: (words: string, options: Record<string, unknown> = {}) => view.value?.find(words, options) ?? 0,
     contents: () => view.value?.contents() ?? 0,
     count: () => view.value?.count() ?? null,
+    // The document as bytes to keep, for an editor with no server; places to fill, led through with Tab.
+    snapshot: () => view.value?.snapshot() ?? null,
+    stops: (places: { ref: string; from: number; to: number }[] = []) => view.value?.stops(places) ?? false,
 });
 
 onMounted(async () => {

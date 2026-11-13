@@ -1588,13 +1588,21 @@ fn the_application_reads_the_blocks_by_their_names_and_where_they_stand() {
     send(&mut session, name("tail"));
     let record =
         |pairs: &[(&str, &str)]| pairs.iter().map(|(name, value)| pair(name, value)).collect::<Vec<_>>();
-    let all = ask(&session, paragraph::BLOCKS, &[]).unwrap();
+    // Each tells an id of its own besides: left out here, where the records are read whole.
+    let plain = |told: Option<Vec<Vec<(String, String)>>>| {
+        let mut told = told?;
+        for record in &mut told {
+            record.retain(|(name, _)| name != "id");
+        }
+        Some(told)
+    };
+    let all = plain(ask(&session, paragraph::BLOCKS, &[])).unwrap();
     let head = record(&[("kind", "heading"), ("ref", "head"), ("text", "Title")]);
     let middle = record(&[("kind", "paragraph"), ("text", "first words")]);
     let tail = record(&[("kind", "paragraph"), ("ref", "tail"), ("text", "second words")]);
     assert_eq!(all, [head, middle, tail.clone()]);
     // By name: that block alone; a name no block has, none.
-    assert_eq!(ask(&session, paragraph::BLOCKS, &[("ref", Arg::Str("tail"))]), Some(vec![tail]));
+    assert_eq!(plain(ask(&session, paragraph::BLOCKS, &[("ref", Arg::Str("tail"))])), Some(vec![tail]));
     assert_eq!(ask(&session, paragraph::BLOCKS, &[("ref", Arg::Str("nobody"))]), Some(vec![]));
     // Each is told with where it starts: the box of a caret before its first letter.
     let places: Vec<Vec<(String, String)>> = ask_all(&session, paragraph::BLOCKS, &[])
@@ -2725,6 +2733,6 @@ fn a_line_is_drawn_under_stretches_of_text_and_no_colour_over_them() {
     let moved = own(&marks(&session).1);
     assert!(moved[0][0] > lines[0][0] && moved[0][2] == lines[0][2], "{moved:?} {lines:?}");
     assert_eq!(under(&mut session, &[]), 0);
-    assert!(own(&marks(&session).1).is_empty());
+    assert_eq!(own(&marks(&session).1).len(), 0);
     assert_eq!(session.underline(&[1, 2, 3]), 0, "a request that cannot be read");
 }
