@@ -1007,6 +1007,18 @@ fn fields_that_floated_over_the_page_float_from_the_first_block() {
     let of = |id: &str| held.iter().find(|(_, found)| found == id).unwrap().0;
     assert_eq!(landed(&doc, of("low"), 0, place, false, 100 * 48), (2, 120 * 48, (2500 - 2 * 1153) * 48));
     assert_eq!(landed(&doc, of("sent"), 0, place, false, 100 * 48), (1, 397 * 48, 13_476));
+    // Pages that lay on their side were 794 pixels tall: the second starts 824 pixels down.
+    let lying = r#"[{"id":"side","name":"Side","type":"text","x":50,"y":900,"width":100,"height":20}]"#;
+    let json = format!(
+        r#"{{"type":"doc","attrs":{{"blockVariables":{lying},"pageLayout":{{"orientation":"landscape","width":1123,"height":794}}}},"content":[{}]}}"#,
+        lines.join(",")
+    );
+    let (doc, _) = made(&json);
+    let block = text_blocks(&doc)
+        .into_iter()
+        .find(|block| prop(&doc, *block, 0, field::FIELD, false).is_some())
+        .unwrap();
+    assert_eq!(landed(&doc, block, 0, place, false, 100 * 48), (1, 50 * 48, 76 * 48));
 }
 
 #[test]
