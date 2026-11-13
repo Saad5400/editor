@@ -302,7 +302,13 @@ pub const FOUNDER: u64 = 1;
 
 /// A document with one empty paragraph. `None` never happens: the ids are small.
 pub fn blank() -> Option<Document> {
-    let founder = ActorId::new(FOUNDER);
+    blank_by(FOUNDER)
+}
+
+/// As [`blank`], its paragraph written by whoever is said: two documents started apart, each
+/// by a writer of its own, name their first blocks apart.
+pub fn blank_by(founder: u64) -> Option<Document> {
+    let founder = ActorId::new(founder);
     let (root, first) = (ElemId::new(founder, 1).ok()?, ElemId::new(founder, 2).ok()?);
     let doc = Document::new(root, kind_id(&Name::new(document::NODE)));
     let op = Op::InsertNode {

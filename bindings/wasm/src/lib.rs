@@ -1839,7 +1839,7 @@ impl Session {
 /// empty document for them, and `$seated` what the holder of a seat of the product may do. The crate that calls this depends on `wasm-bindgen` itself.
 #[macro_export]
 macro_rules! export {
-    ($plugins:path, $blank:path, $seated:path) => {
+    ($plugins:path, $blank:path, $blank_by:path, $seated:path) => {
         use wasm_bindgen::prelude::*;
 
         #[wasm_bindgen]
@@ -1902,6 +1902,12 @@ macro_rules! export {
             /// The snapshot of an empty document.
             pub fn blank() -> Vec<u8> {
                 $blank().map(|doc| doc.snapshot()).unwrap_or_default()
+            }
+
+            /// The snapshot of an empty document started by the writer said: what a page that
+            /// keeps its documents itself starts each new one from.
+            pub fn blank_by(founder: u64) -> Vec<u8> {
+                $blank_by(founder).map(|doc| doc.snapshot()).unwrap_or_default()
             }
 
             pub fn add_font(&mut self, family: &str, bold: bool, italic: bool, bytes: Vec<u8>) -> bool {

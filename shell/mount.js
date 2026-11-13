@@ -78,6 +78,26 @@ export const PROFILES = {
     pages: ['table', 'image', 'clause', 'rule', 'comment', 'suggest', 'note', 'heading', 'list', 'quote', 'marks', 'paste', 'editing', 'paragraph'],
 };
 
+/**
+ * Who writes in a document of the page alone: someone new each time, so that what is written
+ * now is told apart from what the document was opened with — also where that was written on
+ * such a page before — and two such documents name their blocks apart.
+ */
+function own() {
+    const some = new Uint32Array(2);
+    crypto.getRandomValues(some);
+    return (BigInt(some[0] & 0xffff) << 32n) + BigInt(some[1]) + 1000n;
+}
+
+/** A document of the page alone: the one handed over, or a new one its own writer starts. */
+function alone(Engine, options) {
+    const writer = own();
+    // A new document's first block is its writer's, written before anything the writer adds.
+    return options.snapshot
+        ? new Engine(writer, 1n, 0n, options.snapshot, options.seat ?? '')
+        : new Engine(writer, 16n, 0n, Engine.blank_by(writer), options.seat ?? '');
+}
+
 export async function mount(host, options = {}) {
     started ??= init();
     await started;
@@ -87,7 +107,7 @@ export async function mount(host, options = {}) {
         ? new Engine(room.actor, room.counter, room.seq, room.snapshot, room.seat)
         : options.against
           ? Engine.against(options.snapshot ?? Engine.blank(), options.against, options.seat ?? 'reader')
-          : new Engine(7n, 1n, 0n, options.snapshot ?? Engine.blank(), options.seat ?? '');
+          : alone(Engine, options);
     const fetched = await Promise.all(
         fonts.map(async (font) => new Uint8Array(await (await fetch(font.url)).arrayBuffer())),
     );

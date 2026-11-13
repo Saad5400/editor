@@ -141,6 +141,8 @@ class EdEditor extends HTMLElement {
                 placeholder: said('placeholder') ?? undefined,
                 hint: said('hint') ?? undefined,
                 profile: said('profile') ?? undefined,
+                // The plugins to keep quiet, by name with spaces between, where no profile fits.
+                without: said('without')?.split(/\s+/).filter(Boolean) ?? undefined,
                 seat: said('seat') ?? undefined,
                 onSeat: (seat) => {
                     this.seat = seat;

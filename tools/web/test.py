@@ -1017,6 +1017,36 @@ def said_checks(browser, url):
           and title == 'عنوان: First line here' and item.startswith('بند: word'),
           (live, letter, word, picked, line[:30], len(line), blank, block, told, back, onward, title, item[:20], nothing, over))
     check('telling a reader of screens raises no fault', not faults, faults)
+    # A document of the page alone that is opened again from what it wrote out is written in
+    # again, and two such documents name their blocks apart.
+    again = page.evaluate(f"""async () => {{
+        const first = document.querySelector('ed-editor');
+        const open = async (snapshot) => {{
+            const next = document.createElement('ed-editor');
+            next.setAttribute('fonts', first.getAttribute('fonts'));
+            next.style.cssText = 'display:block;height:200px';
+            if (snapshot) {{ next.snapshot = snapshot; }}
+            const ready = new Promise((done) => next.addEventListener('ready', done));
+            document.body.append(next);
+            await ready;
+            return next;
+        }};
+        const one = await open(null);
+        one.view.focus();
+        one.view.insert('written once');
+        const two = await open(one.view.snapshot());
+        two.view.focus();
+        two.view.run('pick-block', {{ ref: two.view.ask('blocks')[0].id, from: 0, to: 0 }});
+        two.view.insert('and again ');
+        const three = await open(two.view.snapshot());
+        three.view.run('pick-block', {{ ref: three.view.ask('blocks')[0].id, from: 0, to: 0 }});
+        three.view.insert('thrice ');
+        const fresh = await open(null);
+        const told = [three.view.text(), one.view.ask('blocks')[0].id !== fresh.view.ask('blocks')[0].id];
+        for (const made of [one, two, three, fresh]) {{ made.remove(); }}
+        return told;
+    }}""")
+    check('a document of the page alone is written in again after it is opened from what it wrote out', again == ['thrice and again written once', True], again)
     page.close()
 
 
