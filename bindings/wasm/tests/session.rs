@@ -1869,8 +1869,9 @@ fn a_version_read_against_an_earlier_one_shows_what_was_taken_out_struck_where_i
     assert!(send(&mut session, third.layout(4)).results.iter().all(Result::is_ok));
     assert_eq!(texts(&session), ["one two three", "gone whole", "last"]);
     let then = session.snapshot();
-    // Since then: a word taken out of the first block and one written at its end; the second block
-    // taken out whole; the last made bold.
+    // Since then, by someone else: a word taken out of the first block and one written at its
+    // end; the second block taken out whole; the last made bold.
+    let mut session = open_on(9, &then);
     let word = Request::default().press(DOC_START, false).press(3, false).press(3, true);
     let end = word.run(editing::DELETE_BACKWARD, &[]).press(5, false).typed(" four");
     let whole = end.press(DOWN, false).press(LINE_START, false).press(5, true);
@@ -1914,7 +1915,8 @@ fn a_version_read_against_an_earlier_one_shows_what_was_taken_out_struck_where_i
         differs.iter().filter(is).map(place).collect()
     };
     let (deleted, inserted, restyled) = (about("deleted"), about("inserted"), about("restyled"));
-    // What was written says whose writing it is — the number its letters carry; what went does not.
+    // What was written says whose writing it is — the number its letters carry — and what went
+    // says who took it out, whether letters went or their whole block.
     let actors = |what: &str| -> Vec<Option<String>> {
         let is = |record: &&Vec<(String, String)>| record.contains(&pair("what", what));
         let actor = |record: &Vec<(String, String)>| {
@@ -1923,7 +1925,8 @@ fn a_version_read_against_an_earlier_one_shows_what_was_taken_out_struck_where_i
         differs.iter().filter(is).map(actor).collect()
     };
     assert!(!actors("inserted").is_empty() && actors("inserted").iter().all(Option::is_some));
-    assert!(actors("deleted").iter().all(Option::is_none));
+    assert_eq!(actors("inserted"), vec![Some("9".to_owned())]);
+    assert_eq!(actors("deleted"), vec![Some("9".to_owned()); 4], "not who wrote it: who took it out");
     let words_of = |all: &[(String, i64, i64)]| all.iter().map(|(text, ..)| text.clone()).collect::<Vec<_>>();
     assert_eq!(words_of(&deleted), ["two", " ", "gone ", "whole"]);
     assert_eq!(

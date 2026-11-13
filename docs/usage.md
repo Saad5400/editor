@@ -388,8 +388,9 @@ copied carries. The server gives the same of a stored document:
 - **A version read against an earlier one**: `mount(host, { snapshot: newer, against: older,
   fonts })` shows the newer with what was taken out since struck through in red where it was and
   what was written since in green; `view.differences()` lists each with its page and place, and
-  of what was written, whose writing it is: `actor`, the number that writer's letters carry —
-  your application's side reads who that is from `GET /v1/docs/<doc>` (`writers`).
+  whose doing it is: `actor` — for what was written the number that writer's letters carry, for
+  what was taken out the number of whoever took it out. Your application's side reads who that
+  is from `GET /v1/docs/<doc>` (`writers`).
 - **Versions**: `link.saveVersion(name)`, `link.versions()`, `link.version(seq)`;
   `view.compare(snapshot)` shows what differs on the pages, `view.restoreTo(snapshot)` goes back.
 - **The connection**: `link.onState = (state) => …` with `live`, `away`, `refused`. A page whose

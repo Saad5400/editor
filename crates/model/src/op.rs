@@ -301,6 +301,30 @@ impl Document {
         found
     }
 
+    /// Who took characters out: the actor of the operation that first deleted the first of them
+    /// that is deleted, or — where the characters went with their block — that deleted the block.
+    /// None while they are all there, or where the document does not know them.
+    pub fn taken_out_by(&self, range: IdRange) -> Option<ed_base::ActorId> {
+        let first = |del: &crate::text::DelSet| {
+            del.stamps().min_by_key(|(op, seq)| (*seq, *op)).map(|(op, _)| op.actor())
+        };
+        for (_, loc) in self.runs_in(range.actor, range.start, range.end) {
+            let Ok(node) = self.fetch(loc.container) else {
+                continue;
+            };
+            let Body::Inline(runs) = &node.body else {
+                continue;
+            };
+            let run = run_index(runs, &loc.key).and_then(|index| runs.get(index));
+            if let Some(who) =
+                run.and_then(|run| first(run.deleted_by())).or_else(|| first(node.deleted_by()))
+            {
+                return Some(who);
+            }
+        }
+        None
+    }
+
     /// Where an anchor is now: its container and the UTF-16 offset in that container's visible text.
     pub fn anchor_offset(&self, anchor: &Anchor) -> Option<AnchorPos> {
         let place = self.resolve(anchor).ok()?;

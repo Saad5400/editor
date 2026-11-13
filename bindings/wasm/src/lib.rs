@@ -261,6 +261,11 @@ fn differences(now: &Document, old: &Document, strokes: bool) -> Differs {
         for (piece, props) in old.char_props(range) {
             let Some((text, block, offset)) = run(old, piece) else { continue };
             let said = Args::new().with("what", word("deleted")).with("text", word(&text));
+            // Who took it out: the number their writing carries, where the document still knows.
+            let said = match now.taken_out_by(piece) {
+                Some(who) => said.with("actor", AttrValue::Int(i64::try_from(who.get()).unwrap_or(i64::MAX))),
+                None => said,
+            };
             // Where it was, if the document still knows: a stroke there.
             let place = first_of(piece).map(|first| Anchor::Elem(first, Side::Before));
             let was = place.filter(|place| strokes && now.anchor_offset(place).is_some());
