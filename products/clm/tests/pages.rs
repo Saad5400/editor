@@ -11480,3 +11480,34 @@ proptest! {
         world.check_carets();
     }
 }
+
+#[test]
+fn the_document_tells_the_families_its_text_is_set_in() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["plain words", "set in two families", "code"]);
+    let fonts = |world: &World| {
+        let told = world.registry.ask(&Name::new(marks::FONTS), world.doc(), &Args::new()).unwrap();
+        let record = |told: &ed_api::Told| {
+            (told.said.str("family").unwrap().to_owned(), told.said.int("letters").unwrap())
+        };
+        told.iter().map(record).collect::<Vec<_>>()
+    };
+    assert_eq!(fonts(&world), []);
+    let family = |name: &str| Args::new().with("value", word(name));
+    world.pick(1, 0, 6);
+    world.run(marks::SET_FONT, &family("Amiri"));
+    world.pick(1, 7, 13);
+    world.run(marks::SET_FONT, &family("Cairo"));
+    world.pick(0, 0, 5);
+    world.run(marks::SET_FONT, &family("Cairo"));
+    // Each once, in the order they are first met, with how many letters say it.
+    assert_eq!(fonts(&world), [("Cairo".to_owned(), 11), ("Amiri".to_owned(), 6)]);
+    // Text set as code is set in the family code is set in.
+    world.pick(2, 0, 4);
+    world.run(marks::TOGGLE_CODE, &Args::new());
+    assert_eq!(fonts(&world).last(), Some(&(marks::CODE_FAMILY.to_owned(), 4)));
+    // What is erased says nothing any more.
+    world.pick(1, 0, 6);
+    world.run(editing::DELETE_BACKWARD, &Args::new());
+    assert_eq!(fonts(&world), [("Cairo".to_owned(), 11), (marks::CODE_FAMILY.to_owned(), 4)]);
+}

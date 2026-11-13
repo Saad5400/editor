@@ -97,6 +97,41 @@ pub fn key(name: &str) -> PropKey {
 
 /// Whether a look of text may have this value, as the commands that set it would take it: for
 /// whoever brings text with its looks from elsewhere.
+/// A question: the families of letters the document's text says it is set in, each once, in the
+/// order they are first met, with how many `letters` (UTF-16 units) say it: what an application
+/// must have the fonts of before it shows or prints the document. Text that says none is set in
+/// the family the editor starts from, and is not told.
+pub const FONTS: &str = "fonts";
+
+/// The answer to `FONTS`.
+fn fonts(doc: &ed_api::model::Document, _: &ed_api::Args) -> Vec<ed_api::Told> {
+    let mut found: Vec<(Arc<str>, u64)> = Vec::new();
+    for block in ed_api::text_blocks(doc) {
+        let ed_api::model::Body::Inline(runs) = block.body() else { continue };
+        for run in runs.iter().filter(|run| run.is_live()) {
+            let letters = u64::try_from(run.text().encode_utf16().count()).unwrap_or(u64::MAX);
+            let code = matches!(run.props().get(key(CODE)), Some(AttrValue::Bool(true)));
+            let said = match run.props().get(key(FONT)) {
+                Some(AttrValue::Str(family)) => Some(Arc::clone(family)),
+                _ => None,
+            };
+            for family in code.then(|| Arc::from(CODE_FAMILY)).into_iter().chain(said) {
+                match found.iter_mut().find(|(known, _)| *known == family) {
+                    Some((_, count)) => *count = count.saturating_add(letters),
+                    None => found.push((family, letters)),
+                }
+            }
+        }
+    }
+    let record = |(family, letters): (Arc<str>, u64)| {
+        let letters = AttrValue::Int(i64::try_from(letters).unwrap_or(i64::MAX));
+        ed_api::Told::from(
+            ed_api::Args::new().with("family", AttrValue::Str(family)).with("letters", letters),
+        )
+    };
+    found.into_iter().map(record).collect()
+}
+
 pub fn admits(name: &str, value: &AttrValue) -> bool {
     match name {
         BOLD | ITALIC | UNDERLINE | STRIKE | CODE => matches!(value, AttrValue::Bool(true)),
@@ -374,6 +409,7 @@ impl Plugin for Marks {
             r.prop(spec(name, ValueType::Bool))?;
         }
         r.prop(spec(FONT, ValueType::Str))?;
+        r.answer(&Name::new(FONTS), fonts)?;
         r.prop(spec(RAISE, ValueType::Str))?;
         r.command(&Name::new(SET_RAISE), |tx, args| {
             give(

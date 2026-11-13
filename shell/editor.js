@@ -137,6 +137,7 @@ export class EditorView {
         this.seat = options.seat ?? '';
         this.editable = true;
         this.tour = null;
+        this.awaited = [];
         // Words shown in grey where a document has nothing in it yet.
         this.placeholder = options.placeholder ?? '';
         // Words shown in the empty paragraph the caret stands in: what can be done there.
@@ -838,6 +839,11 @@ export class EditorView {
         this.draw();
         if (!answer.complete && !answer.gaveUp) {
             this.later();
+        } else if (this.awaited.length > 0) {
+            // Every page is made: whoever waited for that is told.
+            for (const told of this.awaited.splice(0)) {
+                told(answer.complete);
+            }
         }
         if (!request.empty) {
             for (const listener of this.listeners) {
@@ -856,6 +862,21 @@ export class EditorView {
             this.waiting = null;
             this.send(new Request().layout(8));
         }, 0);
+    }
+
+    /**
+     * Resolves once every page is made — with `true`, or `false` where the layout gave up on a
+     * document it cannot set: after it `state.pages` is the whole count, and every question is
+     * answered with places.
+     */
+    whenComplete() {
+        if (this.state.complete) {
+            return Promise.resolve(true);
+        }
+        return new Promise((told) => {
+            this.awaited.push(told);
+            this.later();
+        });
     }
 
     /** How large the pages are shown: 1 is their true size. */

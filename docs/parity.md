@@ -107,7 +107,7 @@ Nothing in CLM itself uses this editor yet (`integrations/clm/README.md`). Every
 | A4 portrait/landscape, margins 38–200 px with presets, live re-pagination, brand default | `met differently` | `set-page`; `shell/ruler.js`; `the_document_says_what_sheet_it_is_written_on` | The 38–200 clamp, the presets and the brand default are CLM's to apply |
 | Page model; identical breaks in editor and export | `met` | One layout engine for screen and PDF; the gap is the view's only (`view.gap`) | — |
 | Line-level breaks; whole-unit moves | `met differently` | `crates/layout`; widows, orphans and keep-with-next are added | Breaks therefore differ from the old ones on purpose |
-| Page count, page and gap rects, "settled" promise, repagination notice | `partly` | `view.state.pages`, `view.top(page)`, `pageWidth/pageHeight`, `view.spot`, `view.state.complete` | No promise and no event when the last pages are made: listeners are not called for layout-only steps |
+| Page count, page and gap rects, "settled" promise, repagination notice | `met` | `view.state.pages`, `view.top(page)`, `pageWidth/pageHeight`, `view.spot`, `view.state.complete`, `await view.whenComplete()` | Listeners are not called for layout-only steps; the promise is |
 | Letterhead, cover, backdrops, pages panel with thumbnails and outline | `met` | `backdrop`, `cover` (ADR 0032), `view.thumbnail`, `view.revealPage`, `ask('titles')` (clause titles are titles: `plugins/clause` `r.title`) | The panel itself is CLM's |
 | Zoom steps, fit-width, pinch/wheel, persisted | `met` | `view.setZoom`, `view.fitWidth`, wheel, pinch, keys | Remembering the preference is CLM's |
 | Imported-PDF mode: page aspect, rotation, lazy raster, overlays | `partly` | `profile: 'pages'`; fields at their shares of the page | A4 only. Rotation, and who rasters the pages and when: not determined |
@@ -138,7 +138,7 @@ Nothing in CLM itself uses this editor yet (`integrations/clm/README.md`). Every
 | Transactions, steps, mapping, `setNodeMarkup`, selection types | `replaced by design` | `Tx` in Rust; from JavaScript only commands | No replace/insert/delete by position from the application |
 | Commands with chaining and `can()`; the 102 commands | `replaced by design` | `view.run`, `view.can`, `view.together`; 110 commands in `docs/commands.md` | No one-to-one table from the 102 old names; every call site is rewritten |
 | Editor members and events; storage; custom events | `replaced by design` | `view.onChange`, `onFocus`, `onPeople`; the element's events (`shell/element.js`) | — |
-| Geometry API | `partly` | `view.spot`, `view.state.caret`, `fieldAt`, boxes in every `ask()` answer | No place asked for a block-and-offset from outside (`remaining.md` says the same) |
+| Geometry API | `met` | `view.spot`, `view.state.caret`, `fieldAt`, boxes in every `ask()` answer, `ask('blocks', { ref, offset })` for a place inside a block | — |
 | NodePos-style queries | `replaced by design` | `ask('blocks' / 'cells' / 'fields' / 'clauses' / 'titles' / 'images' / 'comments')` | — |
 | Text extraction with separator and leaf callback | `partly` | `view.text()`, `/text` | Fixed separators; a field is its shown words. The old review anchors' exact strings are not reproduced |
 
@@ -171,12 +171,12 @@ Nothing in CLM itself uses this editor yet (`integrations/clm/README.md`). Every
 
 | Item | Verdict | Evidence | Missing |
 | --- | --- | --- | --- |
-| Accept the Word importer's output | `partly` | The import reads `lineHeight`, data-URI block images, `textAlign: null`, doc `dir`, `colspan/colwidth/dir` | `anchorId` is lost. The only way in is the `ed-clm-migrate` program on the server's disk; no HTTP call makes a document from old JSON. `view.bringWord` reads a `.docx` in the browser instead; not on the server |
-| Accept the PDF importer's output | `partly` | `a_contract_that_is_pdf_pages_is_a_block_a_page_with_its_fields_on_them` | A4 only; same single way in |
+| Accept the Word importer's output | `met` | The import reads `lineHeight`, data-URI block images, `textAlign: null`, doc `dir`, `colspan/colwidth/dir`; `PUT /v1/docs/<doc>` with `{"import": …}` makes a document of it | `anchorId` is lost. `view.bringWord` reads a `.docx` in the browser besides |
+| Accept the PDF importer's output | `partly` | `a_contract_that_is_pdf_pages_is_a_block_a_page_with_its_fields_on_them`; the same `PUT … {"import": …}` | A4 only |
 | Headless PDF render with cover, letterhead, values, appendix, readiness | `partly` | `GET/POST /v1/docs/<doc>/pdf` (`cover`, `backdrop`, `pictures`, `clean`); no browser, so no readiness signal is needed | No validity appendix. Values are not injected per render: they must be in the document (`set-field`) |
 | Identical page breaks and boxes in editor and PDF | `met` | One engine; `shaping_of_a_fixed_text_has_not_changed` natively and in wasm | The server must hold the same font files |
 | Field geometry in PDF points | `met differently` | `ask('fields')` in 1/64 point from the sheet's top left | CLM adds the cover offset and flips the origin. The PDF itself has no form fields |
-| Fonts for every family; font usage per document | `partly` | The server's fonts directory; `fonts` at mount | CLM must supply all its families to both. No question tells which families a document uses |
+| Fonts for every family; font usage per document | `met differently` | The server's fonts directory; `fonts` at mount; `ask('fonts')` tells the families the text says | CLM must supply all its families to both |
 
 ## Read surfaces
 
@@ -223,13 +223,11 @@ Visible to a user, or blocking the move of CLM, most important first:
 
 Not visible to a user and not blocking:
 
-- No event when the last pages are laid out (`state.complete` is there to read).
-- No place of a block-and-offset asked from outside; text extraction with fixed separators.
+- Text extraction with fixed separators.
 - Profiles are four and are not enforced on the server.
 - The PDF checks and the drift measure are not part of `cargo xtask ci`.
 - Unknown attributes of old nodes are dropped; a legacy block image's `floating/x/y/align` is lost
   (none stands in the 244 local contracts, by `remaining.md`).
-- Which fonts a document uses cannot be asked.
 
 Not determined, and why: table-cell-aware drop of a field, aspect lock of stamps, right-click
 keeping what is picked, undo depth, rotation and rastering of PDF pages — each needs the browser
@@ -238,5 +236,5 @@ run or a longer read of `shell/editor.js` than this pass gave it. Figures quoted
 
 ## Tally
 
-103 items: `met` 28, `met differently` 28, `replaced by design` 22, `partly` 20, `not met` 1,
+103 items: `met` 31, `met differently` 29, `replaced by design` 22, `partly` 16, `not met` 1,
 `application side` 4.

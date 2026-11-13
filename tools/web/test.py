@@ -1433,6 +1433,23 @@ def app_checks(browser, url):
     }}""")
     check('the document is taken out of the page as bytes and shown again from them',
           again[0] > 100 and again[1] == ['Dear Saad Batwa, pay 95 by Sunday.', 'Signed: the buyer'] and again[2] == 82, again)
+    # The end of the layout is waited for; a place in a block is asked for; the families used are told.
+    asked = page.evaluate(f"""async () => {{
+        const view = {view};
+        const complete = await view.whenComplete();
+        const state = view.state.complete;
+        const [start] = view.ask('blocks', {{ ref: {ids[0]!r} }});
+        const [later] = view.ask('blocks', {{ ref: {ids[0]!r}, offset: 10 }});
+        const [past] = view.ask('blocks', {{ ref: {ids[0]!r}, offset: 4000 }});
+        view.run('pick-block', {{ ref: {ids[0]!r}, from: 0, to: 4 }}, {{ still: true }});
+        view.run('set-font', {{ value: 'Amiri' }}, {{ still: true }});
+        const fonts = view.ask('fonts');
+        view.undo();
+        return {{ complete, state, same: start.y === later.y && start.page === later.page, moved: later.x - start.x, further: past.x - later.x, fonts }};
+    }}""")
+    check('the end of the layout is waited for, a place inside a block is told, and the families the text says',
+          asked['complete'] is True and asked['state'] is True and asked['same'] and asked['moved'] > 64 * 20 and asked['further'] > 64 * 20
+          and asked['fonts'] == [{'family': 'Amiri', 'letters': 4}], asked)
     # Pictures that come in with pasted text from somewhere else are handed to the application to keep.
     pasted = page.evaluate(f"""async (base64) => {{
         const view = {view};

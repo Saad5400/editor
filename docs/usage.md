@@ -96,6 +96,9 @@ view.ask('titles');                      // the outline: each title's level, tex
 view.ask('comments');
 view.ask('blocks', { ref: 'opening' });  // a block your application knows by a name
 view.ask('blocks')[0].id;                // every block has an id of its own, good wherever a `ref` is asked for
+view.ask('blocks', { ref: 'opening', offset: 12 }); // where a place inside that block stands
+view.ask('fonts');                       // the families the text says it is set in: have their fonts
+await view.whenComplete();               // every page is made: the places above are all there
 view.ask('cells', { 'on-page': 3 });    // any question, of one page only: what stands on it, each with its `index` among all
 ```
 

@@ -229,7 +229,8 @@ pub fn find(doc: &Document, name: &str) -> Option<NodeId> {
 
 /// A question: every block of text in reading order, each with its `text`, its own `id` — which
 /// stays its while the document lives, and names it wherever a `ref` is asked for — and, if it has
-/// one, the name the application knows it by (`ref`). Asked with `ref`: only the block of that name. Each
+/// one, the name the application knows it by (`ref`). Asked with `ref`: only the block of that name
+/// — and with an `offset` besides, in UTF-16 units, the record is about that place in it. Each
 /// record is about the start of its block, so whoever lays the document out adds where it stands.
 pub const BLOCKS: &str = "blocks";
 
@@ -265,7 +266,14 @@ fn told(doc: &Document, args: &Args) -> Vec<Told> {
         if let Some(name) = name {
             said = said.with("ref", AttrValue::Str(name));
         }
-        found.push(Told { said, at: Some((node, 0)), of: None });
+        // Asked about a place in the one block: where that place stands, not the block's start.
+        let place = match (only, args.get("offset")) {
+            (Some(_), Some(AttrValue::Int(offset))) => {
+                u64::try_from(*offset).unwrap_or(0).min(doc.text_len(node).unwrap_or(0))
+            }
+            _ => 0,
+        };
+        found.push(Told { said, at: Some((node, place)), of: None });
     }
     found
 }
