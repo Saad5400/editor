@@ -1262,6 +1262,11 @@ impl Session {
         out.0
     }
 
+    /// Draw no caret, or draw it again: what a page says of a document its user only reads.
+    pub fn show_caret(&mut self, shown: bool) {
+        self.view.set_caretless(!shown);
+    }
+
     /// The two ends of what is picked, as blocks are named and counted in: the end that stays,
     /// then the end that moves — each its block's id and how far into the block's text, in
     /// UTF-16 units, with spaces between. Empty with no caret.
@@ -1977,6 +1982,10 @@ macro_rules! export {
 
             pub fn picked_ends(&self) -> String {
                 self.0.picked_ends()
+            }
+
+            pub fn show_caret(&mut self, shown: bool) {
+                self.0.show_caret(shown);
             }
 
             pub fn show_other(&mut self, who: u64, selection: &[u8], color: u32) -> bool {

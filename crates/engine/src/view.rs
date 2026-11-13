@@ -119,6 +119,8 @@ pub struct View {
     /// The word a second click picked last, from its start to its end: what a mouse still held
     /// picks more words from.
     kept_word: Option<(Hit, Hit)>,
+    /// No caret is drawn: the document is only read here. What is picked still shows.
+    caretless: bool,
 }
 
 /// The place an anchor stands at. An anchor that holds on to the character before it is on that
@@ -145,6 +147,7 @@ impl View {
             pages,
             goal: None,
             others: BTreeMap::new(),
+            caretless: false,
             marked: BTreeMap::new(),
             at_page: 0,
             found: Vec::new(),
@@ -728,9 +731,16 @@ impl View {
             }
         }
         if let (Some(head), Some(kept)) = (self.head(), self.anchor()) {
-            self.mark(page, head, kept, (PICKED, Color::BLACK), &mut overlay);
+            // Where the document is only read, a caret that waits for nothing is not drawn.
+            let caret = if self.caretless { Color(0) } else { Color::BLACK };
+            self.mark(page, head, kept, (PICKED, caret), &mut overlay);
         }
         overlay
+    }
+
+    /// Draw no caret from now on, or draw it again: for a document that is only read.
+    pub fn set_caretless(&mut self, caretless: bool) {
+        self.caretless = caretless;
     }
 
     /// Add one selection as it shows on a page: a colour behind what is picked, and the caret.

@@ -207,6 +207,9 @@ export class EditorView {
         // The seat the user holds, as the server named it; '' where everyone does everything.
         this.seat = options.seat ?? '';
         this.editable = true;
+        if (this.seat === 'reader') {
+            this.engine.show_caret(false);
+        }
         this.tour = null;
         this.marks = new Map();
         this.awaited = [];
@@ -600,6 +603,9 @@ export class EditorView {
     setEditable(on) {
         this.engine.reseat(on ? this.seat : 'reader');
         this.editable = on;
+        // A document that is only read shows no caret waiting to be written at.
+        this.engine.show_caret(on && this.seat !== 'reader');
+        this.draw();
         // Nothing of the document changed, but what a toolbar shows did.
         const told = { ...this.state, docChanged: false, selectionChanged: false, results: [] };
         for (const listener of this.listeners) {

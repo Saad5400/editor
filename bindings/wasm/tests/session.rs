@@ -1519,6 +1519,23 @@ fn marks(session: &Session) -> (Fills, Fills) {
     (fills(&overlay[4..4 + behind_len]), fills(&overlay[8 + behind_len..]))
 }
 
+/// A document that is only read shows no caret waiting to be written at; what is picked in it
+/// still shows.
+#[test]
+fn a_document_that_is_only_read_shows_no_caret() {
+    let mut session = open(7);
+    send(&mut session, Request::default().typed("one two three"));
+    send(&mut session, Request::default().press(LINE_START, false));
+    let solid = |session: &Session| marks(session).1.iter().filter(|(color, _)| color.0 & 0xFF != 0).count();
+    assert_eq!(solid(&session), 1, "the caret");
+    session.show_caret(false);
+    assert_eq!(solid(&session), 0);
+    send(&mut session, Request::default().press(RIGHT, true).press(RIGHT, true));
+    assert_eq!((session.picked_text().as_str(), marks(&session).0.len(), solid(&session)), ("on", 1, 0));
+    session.show_caret(true);
+    assert_eq!(solid(&session), 1);
+}
+
 #[test]
 fn the_others_carets_and_what_they_picked_show_on_the_pages() {
     let mut ann = open(7);
