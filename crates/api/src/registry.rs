@@ -329,6 +329,15 @@ impl Registrar<'_> {
         self.build.said.carries.push(Arc::new(carries));
     }
 
+    /// What a block says of how it is set, written out for a page of this editor to read back
+    /// where the block is put in again: `name=value` with `;` between.
+    pub fn sets<F>(&mut self, sets: F)
+    where
+        F: Fn(&ed_model::Node) -> Option<String> + Send + Sync + 'static,
+    {
+        self.build.said.sets.push(Arc::new(sets));
+    }
+
     /// Which of the children of one node are items of a list, and how each counts, for whoever
     /// reads the document as prose into a file that has lists of its own.
     pub fn lists<F>(&mut self, lists: F)

@@ -101,6 +101,7 @@ pub(crate) struct Said {
     pub(crate) grids: BTreeMap<KindId, Arc<GridFn>>,
     pub(crate) titles: Vec<Arc<TitleFn>>,
     pub(crate) carries: Vec<Arc<CarriesFn>>,
+    pub(crate) sets: Vec<Arc<CarriesFn>>,
     pub(crate) overs: Vec<Arc<OverFn>>,
     pub(crate) notes: Vec<Arc<NotesFn>>,
     pub(crate) links: Vec<Arc<LinkFn>>,
@@ -317,7 +318,8 @@ impl Walk<'_> {
         let label = self.labels.get(&node.id()).cloned();
         let title = self.registry.said().titles.iter().find_map(|title| title(node));
         let carried = self.registry.said().carries.iter().find_map(|carries| carries(node)).map(Arc::new);
-        Passage { block, rtl, room, look: start, label, list: None, title, carried, marks, text: found }
+        let set = self.registry.said().sets.iter().find_map(|sets| sets(node)).map(Arc::from);
+        Passage { block, rtl, room, look: start, label, list: None, title, carried, set, marks, text: found }
     }
 
     fn children(&self, node: &Node, room: Au) -> Vec<Piece> {

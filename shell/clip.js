@@ -220,8 +220,18 @@ function setOf(element, fromRight) {
             set['edge-color'] = ink;
         }
     }
+    // What a page of this editor wrote of the room around the block and of its lines.
+    for (const pair of (element.getAttribute('data-ed-set') ?? '').split(';')) {
+        const [name, value] = pair.split('=');
+        if (SET.includes(name) && /^\d{1,7}$/.test(value ?? '')) {
+            set[name] = Number(value);
+        }
+    }
     return Object.keys(set).length ? set : null;
 }
+
+/** The settings of a paragraph a page of this editor writes out with it. */
+const SET = ['space-before', 'space-after', 'line-percent', 'line-exact', 'line-of-size', 'line-least'];
 
 class Reader {
     constructor(tables) {

@@ -298,6 +298,7 @@ fn ends(doc: &ed_api::model::Document, sheet: &Geometry) -> Vec<ed_api::Ended> {
             list: None,
             title: None,
             carried: None,
+            set: None,
             marks: Vec::new(),
             text: vec![Stretch { text: Arc::from(text), look, link: None, change: None }],
         };

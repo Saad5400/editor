@@ -123,6 +123,9 @@ pub struct Passage {
     pub title: Option<u8>,
     /// What its plugin wrote of it for a clipboard, so that it is put in again as what it is.
     pub carried: Option<Arc<String>>,
+    /// What the block itself says of how it is set — the room around it, the height of its
+    /// lines — as its plugin wrote it for a page of this editor to read back.
+    pub set: Option<Arc<str>>,
     /// Where notes about its text start and end.
     pub marks: Vec<NoteMark>,
     pub text: Vec<Stretch>,

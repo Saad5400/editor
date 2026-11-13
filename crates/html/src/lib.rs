@@ -189,6 +189,11 @@ fn said(passage: &Passage) -> String {
     if !styles.is_empty() {
         let _ = write!(said, r#" style="{}""#, styles.trim_end_matches(';'));
     }
+    // What the block says of the room around it and of its lines, for a page of this editor
+    // that puts it in again.
+    if let Some(set) = &passage.set {
+        let _ = write!(said, r#" data-ed-set="{}""#, safe(set));
+    }
     // What the block's plugin wrote of it goes along, so that it is put in again as itself.
     if let Some(carried) = &passage.carried {
         let _ = write!(said, r#" data-ed-block="{}""#, safe(carried));
@@ -372,6 +377,7 @@ fn bare(all: &[Piece]) -> Vec<Piece> {
         Piece::Text(passage) => {
             let mut passage = (**passage).clone();
             passage.carried = None;
+            passage.set = None;
             for stretch in &mut passage.text {
                 if let Some(object) = &mut stretch.look.object {
                     object.carried = None;

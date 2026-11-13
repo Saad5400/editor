@@ -1741,6 +1741,21 @@ def app_checks(browser, url):
     check('a block is read with its looks, rewritten whole and put back as it was, each one step',
           rewritten['bold'] and rewritten['done'] and rewritten['now'] == 'Rewritten by the assistant' and rewritten['back']
           and rewritten['again'] == [rewritten['was'], True, True] and rewritten['two'] == 2 and rewritten['none'] == [None, False], rewritten)
+    # A paragraph written out and put in again keeps the room around it and the height of its lines.
+    spaced = page.evaluate(f"""(() => {{
+        const view = {view};
+        view.run('pick-block', {{ ref: {ids[1]!r}, from: 0, to: 0 }});
+        view.run('set-spacing', {{ 'space-before': 1280, 'space-after': 640 }});
+        view.run('set-line-height', {{ percent: 150 }});
+        const html = view.htmlOf({ids[1]!r});
+        view.bring(html, {{ after: true }});
+        const last = view.ask('blocks').at(-1).id;
+        view.run('pick-block', {{ ref: last, from: 0, to: 0 }});
+        const attrs = view.look().attrs;
+        view.undo(); view.undo(); view.undo();
+        return [/data-ed-set="space-before=1280;space-after=640;line-percent=150"/.test(html), attrs['space-before'], attrs['space-after'], attrs['line-percent'], /data-ed-set/.test(view.html())];
+    }})()""")
+    check('a paragraph put in again keeps the room around it and the height of its lines', spaced[:4] == [True, 1280, 640, 150], spaced)
     # Pages the layout adds by itself after a change are told to who listens, to the last one.
     paged = page.evaluate(f"""async () => {{
         const view = {view};
@@ -2932,6 +2947,8 @@ def main():
             again = re.sub(r'</?span[^>]*>', '', again)
             again = re.sub(r'<colgroup>.*?</colgroup>', '', again)
             again = re.sub(r'<td([^>]*) style="[^"]*"', r'<td\1', again)
+            # So does the room a Word file's paragraphs keep after them.
+            again = re.sub(r' data-ed-set="[^"]*"', '', again)
             again = again[again.rfind('Lease</h1>'):]
             check('with its looks, its link, and what its lists count with', '<b>tenant</b>' in again and '<a href="https://example.com/rent">the rent</a>' in again and '<ol><li dir="ltr">first</li><li dir="ltr">second</li></ol><ul><li dir="ltr">dot</li></ul>' in again and '<i>100</i>' in again and 'dir="rtl" style="text-align:center">عقد إيجار' in again and '<td colspan="2">' in again, again[:900])
             # The Word file this editor writes (`cargo xtask docx-test` leaves one) is read too.
@@ -3074,7 +3091,7 @@ def main():
         check('a Word file\'s paragraphs are set as its styles say', styled['done'] is True and styled['texts'][:3] == ['styled\tloud', 'usual', 'own'] and first.get('attrs') == expected_first and first.get('props', {}).get('bold') is True and second.get('attrs') == expected_second and third.get('attrs') == expected_third and styled['loud'].get('size') == 20 * 64 and styled['loud'].get('italic') is True and styled['loud'].get('bold') is True, styled)
         check('and a note of the file is a note here, with its words', styled['notes'] == [[1, 'Said in a note, in two paragraphs & = 100%.']] and any(text == 'noted\ufffc and on' for text in styled['texts']), (styled['notes'], styled['texts'][-4:]))
         check('and what stands at the head and the foot of its pages, the first page\'s own too, with the numbers it counts', styled['ends'] == [['head', False, False, 'Page {page}\nsecond line'], ['head', True, False, 'First only'], ['foot', False, True, 'of {pages}']], styled['ends'])
-        table_said = re.sub(r'</?span[^>]*>| dir="ltr"', '', styled.get('table', ''))
+        table_said = re.sub(r'</?span[^>]*>| dir="ltr"| data-ed-set="[^"]*"', '', styled.get('table', ''))
         check('and its page breaks, its capitals, and what its tables say of their cells, columns and rows', styled['texts'][3:9] == ['before a break', 'SHOUT', 'h1', 'h2', 'c1', 'c2'] and styled['broken'].get('page-break-before') is True and table_said.replace('<table dir="rtl">', '<table>').startswith('<table><colgroup><col style="width:100pt"><col style="width:150pt"></colgroup><tr><td style="background-color:#ffee00;"><p>h1</p></td><td style="vertical-align:middle;"><p>h2</p></td></tr>') and styled.get('head') == 2 and styled.get('whole') == 4 and styled.get('tall') == 30 * 64 and styled.get('fill') == 0xFFEE00FF and styled.get('stand') == 'middle', (styled['texts'], styled['broken'], table_said, styled.get('head'), styled.get('whole'), styled.get('tall'), styled.get('fill'), styled.get('stand')))
         # A saved version is shown on a page of its own, to be looked at and not written in, and how
         # it differs from another is shown there: two earlier versions compared.
