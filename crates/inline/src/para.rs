@@ -95,6 +95,9 @@ pub struct Para {
     pub height: Au,
     /// How wide the box is that the lines were set in.
     pub inline: Au,
+    /// Stretches of `text`, in order, that each stand for one character of the node's text: the
+    /// words of an object that flow with the line. No caret stands inside one.
+    stood: Vec<(usize, usize)>,
     /// The block's lines start at the right.
     pub rtl: bool,
     /// The room left empty before the text of the first line, from the edge where lines start.
@@ -323,6 +326,7 @@ impl Para {
             paints,
             height: top,
             inline,
+            stood: Vec::new(),
             rtl,
             lead,
             ruled: style.ruled,
@@ -332,22 +336,65 @@ impl Para {
         }
     }
 
-    /// A byte offset of the text as an offset in UTF-16 units.
-    pub fn units(&self, byte: usize) -> u64 {
-        let before = self.text.get(..byte).unwrap_or(&self.text);
-        u64::try_from(before.encode_utf16().count()).unwrap_or(u64::MAX)
+    /// The same text, in which these stretches each stand for one character of the node's.
+    #[must_use]
+    pub(crate) fn standing(mut self, stood: Vec<(usize, usize)>) -> Self {
+        self.stood = stood;
+        self
     }
 
-    /// An offset in UTF-16 units as a byte offset. `None` past the end or inside a character.
-    pub fn byte(&self, units: u64) -> Option<usize> {
-        let mut passed = 0u64;
-        for (at, c) in self.text.char_indices() {
-            if passed >= units {
-                return (passed == units).then_some(at);
+    /// Whether a byte offset is inside a stretch that stands for one character.
+    fn inside(&self, byte: usize) -> bool {
+        self.stood.iter().any(|(start, end)| *start < byte && byte < *end)
+    }
+
+    /// A byte offset of the text as an offset of the node's text in UTF-16 units. Inside a stretch
+    /// that stands for one character: the nearer of that character's two sides.
+    pub fn units(&self, byte: usize) -> u64 {
+        let count = |from: usize, to: usize| {
+            let part = self.text.get(from..to).unwrap_or_else(|| self.text.get(from..).unwrap_or(""));
+            u64::try_from(part.encode_utf16().count()).unwrap_or(u64::MAX)
+        };
+        let (mut units, mut at) = (0u64, 0usize);
+        for &(start, end) in &self.stood {
+            if byte <= start {
+                break;
             }
-            passed = passed.saturating_add(u64::try_from(c.len_utf16()).unwrap_or(2));
+            units = units.saturating_add(count(at, start));
+            at = end;
+            if byte < end {
+                let past = byte.saturating_sub(start) >= end.saturating_sub(byte);
+                return units.saturating_add(u64::from(past));
+            }
+            units = units.saturating_add(1);
         }
-        (passed == units).then_some(self.text.len())
+        units.saturating_add(count(at, byte.max(at)))
+    }
+
+    /// An offset of the node's text in UTF-16 units as a byte offset. `None` past the end or inside a
+    /// character.
+    pub fn byte(&self, units: u64) -> Option<usize> {
+        // The byte in a stretch of plain text that `left` units lead to, or how many units it holds.
+        let walk = |from: usize, to: usize, left: u64| -> Result<Option<usize>, u64> {
+            let mut passed = 0u64;
+            for (at, c) in self.text.get(from..to).unwrap_or("").char_indices() {
+                if passed >= left {
+                    return Ok((passed == left).then_some(from.saturating_add(at)));
+                }
+                passed = passed.saturating_add(u64::try_from(c.len_utf16()).unwrap_or(2));
+            }
+            if passed == left { Ok(Some(to)) } else { Err(passed) }
+        };
+        let (mut left, mut at) = (units, 0usize);
+        for &(start, end) in &self.stood {
+            match walk(at, start, left) {
+                Ok(found) => return found,
+                // Past the plain text and the one character the stretch stands for.
+                Err(passed) => left = left.saturating_sub(passed).saturating_sub(1),
+            }
+            at = end;
+        }
+        walk(at, self.text.len(), left).ok().flatten()
     }
 
     /// The bytes of the text a row holds.
@@ -381,12 +428,14 @@ impl Para {
         let byte = self.byte(units)?;
         let rtl = self.shaped.base_level % 2 == 1;
         // Among `stops`, the next one in the direction of the move; past the last, out of the node.
+        // No caret stops inside what stands for one character.
         let along = |stops: &[usize], forward: bool| {
+            let mut stops = stops.iter().copied().filter(|stop| !self.inside(*stop));
             if forward {
-                let next = stops.iter().copied().find(|stop| *stop > byte);
+                let next = stops.find(|stop| *stop > byte);
                 next.map_or(Stepped::After, |stop| Stepped::At(self.units(stop), Affinity::Before))
             } else {
-                let next = stops.iter().copied().rfind(|stop| *stop < byte);
+                let next = stops.rfind(|stop| *stop < byte);
                 next.map_or(Stepped::Before, |stop| Stepped::At(self.units(stop), Affinity::After))
             }
         };
@@ -519,6 +568,23 @@ impl Para {
                 let x = Au(at.x.0.saturating_add(row.x.0).saturating_add(seen.x.0));
                 let rect = Rect { x, y: drawn.top(baseline), width: drawn.width, height: drawn.height };
                 found.push((self.units(cluster.start), rect));
+            }
+            // An object whose words flow with the line: the room they take on this line, the line
+            // they start on first.
+            for &(start, end) in &self.stood {
+                let on_row = row.line.seen.iter().filter(|seen| {
+                    let cluster = self.shaped.clusters.get(seen.cluster);
+                    cluster.is_some_and(|cluster| start <= cluster.start && cluster.start < end)
+                });
+                let ends = on_row.fold(None, |ends: Option<(Au, Au)>, seen| {
+                    let (from, to) = (seen.x, seen.x.plus(seen.width));
+                    Some(ends.map_or((from, to), |(low, high)| (low.min(from), high.max(to))))
+                });
+                if let Some((from, to)) = ends {
+                    let x = Au(at.x.0.saturating_add(row.x.0).saturating_add(from.0));
+                    let y = at.y.plus(row.top.minus(first_top));
+                    found.push((self.units(start), Rect { x, y, width: to.minus(from), height: row.height }));
+                }
             }
         }
         if rows.start != 0 {

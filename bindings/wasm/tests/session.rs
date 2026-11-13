@@ -1405,6 +1405,7 @@ fn the_application_asks_a_plugin_about_the_document_and_is_told() {
     let who = record(&[
         ("filled", "true"),
         ("floats", "false"),
+        ("flows", "true"),
         ("id", "who"),
         ("kind", "paragraph"),
         ("name", "Buyer"),

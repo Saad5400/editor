@@ -1603,7 +1603,8 @@ export class EditorView {
             return;
         }
         const held = this.fieldAt(page, x, y);
-        const corner = held && atCorner(held);
+        // A field whose words flow with its line has no box to take by a corner.
+        const corner = held && !held.flows && atCorner(held);
         if (held && (corner || held.floats)) {
             this.grab = { field: held, corner, from: [event.clientX, event.clientY], moved: false, page };
             this.pages.setPointerCapture(event.pointerId);

@@ -126,7 +126,7 @@ impl Looks<'_> {
                     wrap: false,
                 })
             }
-            Shown::Boxed { text, fill } => {
+            Shown::Boxed { text, fill, .. } => {
                 let inner = TextStyle { object: None, highlight: None, ..look.clone() };
                 let pad = BOX_PAD.times(2);
                 let (line, across) = self.fitted(text, &inner, room.minus(pad));
@@ -234,6 +234,8 @@ impl TextBlock {
             paints: Vec::new(),
         };
         let mut text = String::new();
+        // The stretches of the text that each stand for one character of the node's.
+        let mut stood: Vec<(usize, usize)> = Vec::new();
         if let Body::Inline(runs) = node.body() {
             let mut last: Option<(&ed_model::Props, TextStyle)> = None;
             for run in runs.iter().filter(|run| run.is_live()) {
@@ -241,6 +243,22 @@ impl TextBlock {
                     Some((props, look)) if props == run.props() => look,
                     _ => self.styles.text(run.props(), &start),
                 };
+                // What stands for words that flow with the line is those words, in the line.
+                if let Some((words, flowing)) = flowing(&look, looks.reading) {
+                    for sign in run.text().chars() {
+                        let from = text.len();
+                        if sign == '\u{FFFC}' {
+                            text.push_str(&words);
+                            stood.push((from, text.len()));
+                            looks.push(&flowing, text.len());
+                        } else {
+                            text.push(sign);
+                            looks.push(&look, text.len());
+                        }
+                    }
+                    last = Some((run.props(), look));
+                    continue;
+                }
                 // Text set for one page says the page's number where it asks for it.
                 match cx.resources.get::<PageNumbers>() {
                     Some(numbers) => text.push_str(&numbers.written(run.text())),
@@ -254,7 +272,22 @@ impl TextBlock {
             looks.push(&start, 0);
         }
         Para::build(&text, &looks.spans, looks.paints, &block, inline, sane(start.size), cx.kept_out())
+            .standing(stood)
     }
+}
+
+/// The words a look's object stands for where they flow with the line, as they are set — on one
+/// line, whatever they hold — and the look they are set in. `None` for any other look.
+fn flowing(look: &TextStyle, reading: bool) -> Option<(String, TextStyle)> {
+    let object = look.object.as_ref()?;
+    let Shown::Boxed { text, fill, flows: true } = &object.shown else {
+        return None;
+    };
+    if text.is_empty() || (object.float.is_some() && !reading) {
+        return None;
+    }
+    let words: String = text.chars().map(|sign| if sign.is_control() { ' ' } else { sign }).collect();
+    Some((words, TextStyle { object: None, highlight: Some(*fill), ..look.clone() }))
 }
 
 /// One line of text in one look, not broken whatever its length: what stands outside the document's own

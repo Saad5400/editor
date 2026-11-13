@@ -54,8 +54,10 @@ pub enum Shown {
     /// A picture, fetched from this address, drawn as large as the object.
     Picture(Arc<str>),
     /// A box of one colour with a line of text in it, in the look of the text around it. The box grows
-    /// to hold its text as far as the line has room; text longer than that is cut short.
-    Boxed { text: Arc<str>, fill: Color },
+    /// to hold its text as far as the line has room; text longer than that is cut short. With
+    /// `flows`, and where it does not float, there is no box: its text stands in the line as the
+    /// text around it does, goes on over lines with it, and has the colour behind it.
+    Boxed { text: Arc<str>, fill: Color, flows: bool },
     /// A sign in the text that stands for something written elsewhere — a note's number: its text
     /// alone, as wide as it is, with no box around it.
     Mark(Arc<str>),

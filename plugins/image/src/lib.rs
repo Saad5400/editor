@@ -175,7 +175,7 @@ fn look(props: &Props, style: &mut TextStyle) {
             _ => None,
         };
         let shown = match colour(src) {
-            Some(fill) => Shown::Boxed { text: Arc::from(""), fill },
+            Some(fill) => Shown::Boxed { text: Arc::from(""), fill, flows: false },
             None => Shown::Picture(Arc::clone(src)),
         };
         style.object = Some(Object {

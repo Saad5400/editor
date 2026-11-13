@@ -779,7 +779,7 @@ impl<'a> Book<'a> {
                 let inner = TextStyle { object: None, ..look.clone() };
                 part.alone(text, around, &inner, None);
             }
-            Shown::Boxed { text, fill } => {
+            Shown::Boxed { text, fill, .. } => {
                 let inner = TextStyle { object: None, highlight: None, ..look.clone() };
                 let fill = self.fill(Some(*fill));
                 if object.float.is_none() {

@@ -20,7 +20,9 @@ chosen = spec['MUTANTS'][int(first or 0):int(last) if last else None]
 # A copy made again from the tree gets its files' old times back, and cargo would then take what it built
 # from the last planted bug of an earlier list for current. Mark every source file as changed now.
 for folder, _, files in os.walk(ROOT):
-    if '/target' in folder or '/.git' in folder:
+    # Told from the copy's own top: the copy itself may stand under a folder named target.
+    inside = '/' + os.path.relpath(folder, ROOT)
+    if '/target' in inside or '/.git' in inside:
         continue
     for file in files:
         if file.endswith('.rs'):

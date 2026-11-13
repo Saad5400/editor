@@ -168,18 +168,35 @@ pub fn date_text(value: &str, format: Option<&str>, from_left: bool) -> String {
     parts.join(separator)
 }
 
+/// A box no taller than this holds one line of words.
+const ONE_LINE: i64 = 30 * 64;
+
+/// Whether a field's words stand in its line as the text around them does and go on over lines
+/// with it: one that is filled with words, by whoever writes the document — no party fills it —,
+/// stands in its line and is a single line tall. Any other field is a box of the size it says.
+pub fn flows(props: &Props) -> bool {
+    let drawn = text(props, KIND).is_some_and(|kind| DRAWN.contains(&&**kind));
+    let floats = far(props, X).zip(far(props, Y)).is_some();
+    text(props, VALUE).is_some()
+        && !drawn
+        && !floats
+        && text(props, PARTY).is_none()
+        && i64::from(side(props, HEIGHT, FALLBACK.1).0) <= ONE_LINE
+}
+
 fn look(props: &Props, style: &mut TextStyle) {
     if text(props, FIELD).is_none() {
         return;
     }
     let value = text(props, VALUE);
     let drawn = text(props, KIND).is_some_and(|kind| DRAWN.contains(&&**kind));
+    let flows = flows(props);
     let shown = match value {
         Some(src) if drawn && picture_address(src) => Shown::Picture(Arc::clone(src)),
         Some(value) if text(props, KIND).is_some_and(|kind| &**kind == "date") => {
             let format = text(props, FORMAT).map(|format| &**format);
             let from_left = text(props, DIRECTION).is_some_and(|dir| &**dir == "ltr");
-            Shown::Boxed { text: Arc::from(date_text(value, format, from_left)), fill: FILLED }
+            Shown::Boxed { text: Arc::from(date_text(value, format, from_left)), fill: FILLED, flows }
         }
         // What was chosen of several is read as a list, in the script it is written in.
         Some(value)
@@ -189,14 +206,16 @@ fn look(props: &Props, style: &mut TextStyle) {
         {
             let arabic = value.chars().find_map(ed_api::inline::strong) == Some(true);
             let listed = value.split(BETWEEN).collect::<Vec<_>>().join(if arabic { "، " } else { ", " });
-            Shown::Boxed { text: Arc::from(listed), fill: FILLED }
+            Shown::Boxed { text: Arc::from(listed), fill: FILLED, flows }
         }
-        Some(value) => Shown::Boxed { text: Arc::clone(text(props, SHOWN).unwrap_or(value)), fill: FILLED },
+        Some(value) => {
+            Shown::Boxed { text: Arc::clone(text(props, SHOWN).unwrap_or(value)), fill: FILLED, flows }
+        }
         None => {
             let name = text(props, NAME).map_or_else(|| Arc::from(""), Arc::clone);
             // A field the document waits for stands out among the empty ones.
             let must = drawn || matches!(props.get(key(REQUIRED)), Some(AttrValue::Bool(true)));
-            Shown::Boxed { text: name, fill: if must { WAITED_FOR } else { EMPTY } }
+            Shown::Boxed { text: name, fill: if must { WAITED_FOR } else { EMPTY }, flows: false }
         }
     };
     style.object = Some(Object {
@@ -350,6 +369,10 @@ fn told(doc: &Document, args: &Args) -> Vec<Told> {
                 .with("required", AttrValue::Bool(must))
                 .with("filled", AttrValue::Bool(filled))
                 .with("floats", AttrValue::Bool(far(props, X).zip(far(props, Y)).is_some()));
+            // Only a field whose words flow with its line says so: it has no box to take by a corner.
+            if flows(props) {
+                field = field.with("flows", AttrValue::Bool(true));
+            }
             // Only a settled field says so.
             if settled(props) {
                 field = field.with("settled", AttrValue::Bool(true));

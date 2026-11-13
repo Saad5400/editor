@@ -1734,7 +1734,8 @@ def main():
         party = {'id': 'party', 'name': 'اسم الطرف', 'type': 'text', 'value': 'شركة المثال', 'required': False, 'filled': True, 'floats': False}
         check('the application is told the fields', len(told) == 2 and party.items() <= told[0].items() and told[1]['floats'] is True, told)
         stands = [told[0].get(side) for side in ('page', 'width', 'height')]
-        check('and where each stands on its page', stands == [last, 150 * 64, 30 * 64] and told[1].get('width') == 100 * 64 and told[0]['y'] > 0, told)
+        # A field its writer filled stands in its line as words: as wide as they are, as tall as the line.
+        check('and where each stands on its page', stands[0] == last and 0 < stands[1] < 150 * 64 and 0 < stands[2] < 30 * 64 and told[0].get('flows') is True and told[1].get('width') == 100 * 64 and told[0]['y'] > 0, told)
         waited = page.evaluate("[window.editor.ask('fields', { waiting: true }).map((field) => field.id), window.editor.ask('weather')]")
         check('and which of them the document waits for', waited == [['float'], None], waited)
         # A click on a field's box tells the application which field it is; a click beside it does not.
@@ -1777,7 +1778,9 @@ def main():
         page.mouse.move(left + wide + 27, top + tall + 12, steps=4)
         page.mouse.up()
         larger = place_of('float')
-        check('and made larger by its corner', abs(larger['width'] - now['width'] - 30 * scale) < 2 and abs(larger['height'] - now['height'] - 15 * scale) < 2 and (larger['x'], larger['y']) == (now['x'], now['y']), (now, larger))
+        # The side its block's lines start at stays: the block reads from the right once the Arabic
+        # words its other field was filled with stand in its line.
+        check('and made larger by its corner', abs(larger['width'] - now['width'] - 30 * scale) < 2 and abs(larger['height'] - now['height'] - 15 * scale) < 2 and larger['y'] == now['y'] and (larger['x'] == now['x'] or larger['x'] + larger['width'] == now['x'] + now['width']), (now, larger))
         page.keyboard.press('Control+End')
         page.evaluate("window.editor.run('remove-field', { id: 'float' })")
         if SHOTS:
