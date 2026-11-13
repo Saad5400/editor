@@ -28,6 +28,7 @@ use ed_testkit::text_blocks;
 #[derive(Default)]
 struct Request(Vec<u8>);
 
+#[derive(Clone, Copy)]
 enum Arg<'a> {
     Yes(bool),
     Int(i64),
@@ -3045,4 +3046,67 @@ fn the_old_editor_s_review_cases_hold_for_suggestions_and_comments() {
     pick(&mut left, 3, from, to);
     send(&mut left, Request::default().run(editing::DELETE_BACKWARD, &[]));
     assert_eq!(about(&left), [pair_of("second", "the month"), both, pair_of("how long", "")]);
+
+    // A block another writer took out whole: its words say who took them out.
+    let then = session.snapshot();
+    let mut other = open_as("owner", 19, &then);
+    let last = said(&ask_all(&other, paragraph::BLOCKS, &[]).unwrap()[3], "id");
+    assert_eq!(
+        send(&mut other, Request::default().run(paragraph::REMOVE_BLOCK, &[("ref", Arg::Str(&last))]))
+            .results,
+        [Ok(2)]
+    );
+    let against = Session::open_against(&plugins(), Arc::new(AllowAll), &other.snapshot(), &then).unwrap();
+    let went = self::told(&against.differences()).unwrap();
+    let went: Vec<_> = went.iter().filter(|record| said(record, "what") == "deleted").collect();
+    assert!(!went.is_empty() && went.iter().all(|record| said(record, "actor") == "19"), "{went:?}");
+
+    // Notes kept elsewhere by their words are found again in the block they were about: by the
+    // words around them, or by where they stood, where the words stand there more than once.
+    let mut session = open_as("owner", 18, &blank().unwrap().snapshot());
+    let words = split(Request::default().typed("Payment terms")).typed("x the fee 1 the fee 2 the fee 3");
+    send(&mut session, split(words).typed("Between  and the company"));
+    pick(&mut session, 2, 8, 8);
+    send(&mut session, Request::default().run(field::INSERT_FIELD, &made));
+    let ids: Vec<String> =
+        ask_all(&session, paragraph::BLOCKS, &[]).unwrap().iter().map(|block| said(block, "id")).collect();
+    let quote = |session: &mut Session, text: &str, block: &str, more: &[(&str, Arg<'_>)]| {
+        let mut args = vec![("text", Arg::Str(text)), ("who", Arg::Str("Ann")), ("ref", Arg::Str(block))];
+        args.extend(more.iter().copied());
+        send(session, Request::default().run(comment::ADD_COMMENT, &args)).results
+    };
+    let fee = ("quote", Arg::Str("the fee"));
+    assert_eq!(quote(&mut session, "last", &ids[1], &[fee, ("near", Arg::Int(22))]), [Ok(2)]);
+    let around =
+        [fee, ("before", Arg::Str("x the fee 1")), ("after", Arg::Str("2 the fee 3")), ("near", Arg::Int(0))];
+    assert_eq!(quote(&mut session, "middle", &ids[1], &around), [Ok(2)]);
+    assert_eq!(quote(&mut session, "first", &ids[1], &[fee]), [Ok(2)]);
+    send(&mut session, Request::default().layout(2));
+    let across = |session: &Session, text: &str| -> i64 {
+        let notes = ask_all(session, comment::COMMENTS, &[]).unwrap();
+        said(notes.iter().find(|note| said(note, "text") == text).unwrap(), "x").parse().unwrap()
+    };
+    assert!(across(&session, "first") < across(&session, "middle"), "{:?}", about(&session));
+    assert!(across(&session, "middle") < across(&session, "last"));
+    assert!(about(&session).iter().all(|(_, about)| about == "the fee"));
+    // Words of several paragraphs, as they were kept with a line each; and words said by where
+    // they stand.
+    let lines = [("quote", Arg::Str("terms\nx the fee 1 the fee 2 the fee 3\nBetween"))];
+    assert_eq!(quote(&mut session, "three", &ids[0], &lines), [Ok(2)]);
+    assert_eq!(
+        quote(&mut session, "placed", &ids[0], &[("from", Arg::Int(0)), ("to", Arg::Int(7))]),
+        [Ok(2)]
+    );
+    let told = about(&session);
+    assert!(told.contains(&pair_of("three", "terms\nx the fee 1 the fee 2 the fee 3\nBetween")), "{told:?}");
+    assert!(told.contains(&pair_of("placed", "Payment")));
+    // Words that are not in the block, words a field stands in the middle of, and lines that do
+    // not follow each other make no note; a block nobody knows is refused.
+    let notes = about(&session).len();
+    assert_eq!(quote(&mut session, "gone", &ids[0], &[("quote", Arg::Str("the company"))]), [Ok(0)]);
+    assert_eq!(quote(&mut session, "over", &ids[2], &[("quote", Arg::Str("Between  and"))]), [Ok(0)]);
+    assert_eq!(quote(&mut session, "apart", &ids[0], &[("quote", Arg::Str("terms\nBetween"))]), [Ok(0)]);
+    assert_eq!(quote(&mut session, "none", &ids[0], &[("from", Arg::Int(3)), ("to", Arg::Int(3))]), [Ok(0)]);
+    assert!(quote(&mut session, "lost", "nobody", &[fee])[0].is_err());
+    assert_eq!(about(&session).len(), notes);
 }

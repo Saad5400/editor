@@ -6,10 +6,11 @@ use std::sync::Arc;
 
 use ed_api::base::{ActorId, ElemId, IdRangeSet};
 use ed_api::display::Color;
-use ed_api::model::{Anchor, AttrValue, Document, Op, Range, RangeId, RangeKind, Side};
+use ed_api::model::{Anchor, AttrValue, Document, NodeId, Op, Range, RangeId, RangeKind, Side};
 use ed_api::{
     Applied, Args, CommandError, Laid, Name, Plugin, RegisterError, Registrar, Told, Tx, range_kind,
 };
+use ed_plugin_paragraph as paragraph;
 
 pub const ID: &str = "comment";
 /// The kind of range a comment is.
@@ -21,6 +22,15 @@ pub const RANGE: &str = "comment";
 /// comment starts at, so whoever lays the document out adds where it stands.
 pub const COMMENTS: &str = "comments";
 /// Write a comment about what is picked: `text`, and `who` writes it. Nothing picked, no comment.
+///
+/// With `ref` — the name an application gave a block, or the block's own id — the comment is
+/// about words of that block and no caret is needed: what an application's own side writes
+/// notes with, and what brings over notes kept elsewhere. The words are said by where they stand
+/// (`from` and `to`, in UTF-16 units) or by themselves (`quote`): found in the block, and where
+/// they stand there more than once, the stand whose words before and after are those said
+/// (`before`, `after`), or else the one nearest `near`. A quote of several lines is the end of
+/// that block, the blocks after it whole, and the start of the last. Words that are not found
+/// make no comment.
 pub const ADD_COMMENT: &str = "add-comment";
 /// Answer the comment of this `id`: `text`, and `who` writes it. The answer is about the same words.
 pub const REPLY_COMMENT: &str = "reply-comment";
@@ -187,12 +197,96 @@ fn asked<'a>(doc: &'a Document, args: &Args) -> Result<(RangeId, &'a Range), Com
     Ok((id, range))
 }
 
+/// How many UTF-16 units words are.
+fn units(words: &str) -> u64 {
+    u64::try_from(words.encode_utf16().count()).unwrap_or(u64::MAX)
+}
+
+/// Where a quote of one line stands in a block's text: of its stands, the one with the words
+/// said before and after it, or else the nearest to `near`, or else the first.
+fn stand(text: &str, quote: &str, args: &Args) -> Result<Option<(u64, u64)>, CommandError> {
+    let beside = |key: &str| match args.get(key) {
+        None | Some(AttrValue::Null) => Ok(""),
+        Some(AttrValue::Str(words)) => Ok(words.trim()),
+        Some(_) => Err(CommandError::BadArg(Arc::from(key))),
+    };
+    let (before, after) = (beside("before")?, beside("after")?);
+    let near = match args.get("near") {
+        None | Some(AttrValue::Null) => None,
+        Some(AttrValue::Int(near)) => Some(u64::try_from(*near).unwrap_or(0)),
+        Some(_) => return Err(CommandError::BadArg(Arc::from("near"))),
+    };
+    let stands = text.match_indices(quote).map(|(at, _)| {
+        let (head, tail) =
+            (text.get(..at).unwrap_or(""), text.get(at.saturating_add(quote.len())..).unwrap_or(""));
+        let fits = head.trim_end().ends_with(before) && tail.trim_start().starts_with(after);
+        let from = units(head);
+        // Those the words around fit come first, then by how far from where it was said to be.
+        ((!fits, near.map_or(0, |near| near.abs_diff(from))), from)
+    });
+    Ok(stands
+        .min_by_key(|(order, from)| (*order, *from))
+        .map(|(_, from)| (from, from.saturating_add(units(quote)))))
+}
+
+/// The words a command says a comment is about by a block's name: the block and the place the
+/// words start at, and the block and the place they end at. `None` where they are not found.
+fn quoted(tx: &Tx<'_>, args: &Args, name: &str) -> Result<Option<(NodeId, u64, NodeId, u64)>, CommandError> {
+    let bad = |key: &str| CommandError::BadArg(Arc::from(key));
+    let doc = tx.doc();
+    let block = paragraph::find(doc, name).ok_or_else(|| bad("ref"))?;
+    let text = doc.text(block).unwrap_or_default();
+    let quote = match args.get("quote") {
+        None | Some(AttrValue::Null) => None,
+        Some(AttrValue::Str(quote)) if !quote.trim().is_empty() => Some(&**quote),
+        Some(_) => return Err(bad("quote")),
+    };
+    let Some(quote) = quote else {
+        let place = |key: &str| match args.get(key) {
+            Some(AttrValue::Int(at)) => Ok(u64::try_from(*at).unwrap_or(0).min(units(&text))),
+            _ => Err(bad(key)),
+        };
+        let (from, to) = (place("from")?, place("to")?);
+        return Ok((from < to).then_some((block, from, block, to)));
+    };
+    let lines: Vec<&str> = quote.split('\n').collect();
+    let (Some(first), Some(last)) = (lines.first().copied(), lines.last().copied()) else {
+        return Ok(None);
+    };
+    if lines.len() == 1 {
+        return Ok(stand(&text, first, args)?.map(|(from, to)| (block, from, block, to)));
+    }
+    // Several lines: the end of this block, the blocks after it whole, the start of the last.
+    let blocks = ed_api::text_blocks(doc);
+    let Some(at) = blocks.iter().position(|found| found.id() == block) else {
+        return Ok(None);
+    };
+    let after = blocks.get(at.saturating_add(1)..at.saturating_add(lines.len())).unwrap_or_default();
+    let words_of = |node: &Arc<ed_api::model::Node>| doc.text(node.id()).unwrap_or_default();
+    let whole = lines.get(1..lines.len().saturating_sub(1)).unwrap_or_default();
+    let between = after.iter().zip(whole).all(|(node, line)| words_of(node).trim() == line.trim());
+    let end = after.last().filter(|_| after.len().saturating_add(1) == lines.len());
+    let fits = text.ends_with(first) && between && end.is_some_and(|node| words_of(node).starts_with(last));
+    let from = units(&text).saturating_sub(units(first));
+    Ok(end.filter(|_| fits).map(|node| (block, from, node.id(), units(last))))
+}
+
 fn add(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let (text, who) = (words(args, "text", LONGEST.0, false)?, words(args, "who", LONGEST.1, true)?);
+    let said_by_name = match args.get("ref") {
+        None | Some(AttrValue::Null) => None,
+        Some(AttrValue::Str(name)) => Some(quoted(tx, args, name)?),
+        Some(_) => return Err(CommandError::BadArg(Arc::from("ref"))),
+    };
     // From the first character picked to the last, whatever blocks lie between.
     let picked: Vec<_> = tx.spans().into_iter().filter(|(_, from, to)| to > from).collect();
-    let (Some((first, from, _)), Some((last, _, to))) = (picked.first().copied(), picked.last().copied())
-    else {
+    let picked = (picked.first().copied(), picked.last().copied());
+    let ends = match (said_by_name, picked) {
+        (Some(found), _) => found,
+        (None, (Some((first, from, _)), Some((last, _, to)))) => Some((first, from, last, to)),
+        (None, _) => None,
+    };
+    let Some((first, from, last, to)) = ends else {
         return Ok(Applied::NotApplicable);
     };
     let doc = tx.doc();

@@ -380,7 +380,10 @@ copied carries. The server gives the same of a stored document:
   puts another wording in the clause's place with its looks, lists, tables and fields (HTML as this
   editor copies it, or any other); `view.run('set-clause-wording', { id, text })` does so with
   plain lines.
-- **Comments**: `view.run('add-comment', { text, who })` about what is picked; `reply-comment`,
+- **Comments**: `view.run('add-comment', { text, who })` about what is picked — or, with no
+  caret, about words of a block you name: `{ ref, quote, before, after, near, text, who }` finds
+  the words in that block (the stand the words around fit, or the nearest), `{ ref, from, to }`
+  says where they are; `reply-comment`,
   `edit-comment`, `remove-comment` with `{ id }`.
 - **Two earlier versions side by side**: `mount(host, { snapshot: await link.version(seq),
   seat: 'reader', fonts })` shows a saved version on a page of its own, to be read and not

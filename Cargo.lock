@@ -462,6 +462,7 @@ name = "ed-plugin-comment"
 version = "0.0.0"
 dependencies = [
  "ed-api",
+ "ed-plugin-paragraph",
 ]
 
 [[package]]

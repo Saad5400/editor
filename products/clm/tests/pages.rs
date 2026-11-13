@@ -2643,15 +2643,18 @@ fn an_item_s_number_is_set_as_its_first_words_are() {
     // The first word in another family, larger and red: the number with it, and not the rest.
     let red = Color(0xFF00_00FF);
     world.pick(0, 0, 4);
-    world.run(marks::SET_FONT, &Args::new().with("value", word("Amiri")));
+    world.run(marks::SET_FONT, &Args::new().with("value", word("two")));
     world.run(marks::SET_SIZE, &Args::new().with("value", int(i64::from(pt(20).0))));
     world.run(marks::SET_COLOR, &Args::new().with("value", int(0xFF00_00FF)));
     world.run(marks::TOGGLE_BOLD, &Args::new());
     let looked = runs(&mut world);
-    let as_first =
+    // The family's bold file is another: the word is set in it, and the number — which is not
+    // bold because its item's first word is — in the family's plain one.
+    let word_runs =
         looked.iter().filter(|run| (run.0, run.1, run.2) == (arabic.digest(), pt(20), red)).count();
-    let number = looked.iter().filter(|run| run.3 == 2 && run.1 == pt(20)).count();
-    assert_eq!((as_first, number), (2, 1), "{looked:?}");
+    let number: Vec<_> = looked.iter().filter(|run| (run.1, run.2, run.3) == (pt(20), red, 2)).collect();
+    assert_eq!((word_runs, number.len()), (1, 1), "{looked:?}");
+    assert_eq!(number[0].0, latin.digest());
     // The rest of the item is as it was.
     assert!(looked.iter().any(|run| (run.0, run.1, run.2) == (latin.digest(), pt(12), Color::BLACK)));
 }
