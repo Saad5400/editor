@@ -1590,6 +1590,21 @@ def app_checks(browser, url):
           marked['inside']['id'] == ids[0] and 7 <= marked['inside']['offset'] <= 9 and marked['outside']['offset'] >= 23
           and marked['heard'] == [['search', None, 0], ['notes', 'n1', 5], ['search', None, 0], ['search', None, 0]] and marked['same'] is True
           and marked['was'] == [] and marked['now'] == ['notes:n1', 'search:'], marked)
+    # Content the application adds after a block it names: blocks of their own, the caret where it was.
+    added = page.evaluate(f"""(() => {{
+        const view = {view};
+        const before = JSON.stringify(view.where());
+        const count = view.ask('blocks').length;
+        const done = view.bring('<h2>Terms</h2><ul><li>first</li><li>second</li></ul>', {{ after: {ids[0]!r}, ref: 'terms' }});
+        const blocks = view.ask('blocks');
+        const at = blocks.findIndex((block) => block.ref === 'terms');
+        const told = {{ done, more: blocks.length - count, at, texts: blocks.slice(at, at + 3).map((block) => block.text), kind: blocks[at]?.kind,
+            same: JSON.stringify(view.where()) === before, none: view.bring('<p>x</p>', {{ after: 'nobody' }}) }};
+        view.undo();
+        return {{ ...told, back: view.ask('blocks').length - count }};
+    }})()""")
+    check('content an application adds after a block it names is blocks of their own, with the caret where it was and one step to take back',
+          added == {'done': True, 'more': 3, 'at': 1, 'texts': ['Terms', 'first', 'second'], 'kind': 'heading', 'same': True, 'none': False, 'back': 0}, added)
     # A font file of many weights is read at the weights the application says: lighter letters are narrower.
     weighed = page.evaluate("""async () => {
         const { mount } = await import('./mount.js');

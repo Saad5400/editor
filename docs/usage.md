@@ -483,6 +483,10 @@ tables and links; pasting HTML — from this editor, from Word, from a web page 
 those. Ctrl/⌘+Shift+V pastes the words alone. An address pasted over picked words makes them a
 link. To put content in yourself, run `paste` with the
 content as named values ([`commands.md`](commands.md) says how), or `view.bring(html)` with HTML.
+To add content somewhere else than at the caret — a title, a list, a table an assistant wrote —
+say the block it comes after: `view.bring(html, { after: 'opening', ref: 'terms' })` (a block's
+name or its id; `true` is the document's last block; `ref` names the first block brought). The
+caret stays where it was, and one step takes it all back.
 A picture in pasted HTML is put in by its address; where you gave an `upload`, a picture that
 came from somewhere else — written into the HTML, or at another site's address — is then fetched
 and handed to it, and the document names it by where you keep it (`mount(host, { keeps: (src) =>

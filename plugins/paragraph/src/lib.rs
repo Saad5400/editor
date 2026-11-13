@@ -402,7 +402,7 @@ fn move_to(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
 }
 
 /// Whether a block may be known by this name.
-fn nameable(name: &str) -> bool {
+pub fn nameable(name: &str) -> bool {
     !name.is_empty() && name.len() <= 128 && !name.chars().any(char::is_control)
 }
 

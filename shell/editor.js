@@ -3184,11 +3184,24 @@ export class EditorView {
         return results.slice(0, results.length - run.length).some((done) => done?.changed);
     }
 
-    /** Put what a clipboard holds as HTML in at the caret; false where nothing of it could go in. */
-    bring(html) {
+    /**
+     * Put what a clipboard holds as HTML in at the caret; false where nothing of it could go in.
+     * With `after` — the name an application gave a block, or the block's own id, or `true` for
+     * the document's last block — it is put in blocks of its own after that block and the caret
+     * stays where it was: what an application adds to the document (`view.bring('<h2>Terms</h2>
+     * <ul><li>…</li></ul>', { after: 'opening', ref: 'terms' })`; `ref` names the first block
+     * brought).
+     */
+    bring(html, { after, ref } = {}) {
         const content = brought(html, this.without);
         if (!content) {
             return false;
+        }
+        if (after !== undefined && after !== null && after !== false) {
+            content.after = after;
+            if (ref) {
+                content.ref = ref;
+            }
         }
         // Pictures the document had before are kept somewhere already.
         const had = this.upload ? new Set((this.ask('images', { whole: true }) ?? []).map((image) => image.src)) : null;

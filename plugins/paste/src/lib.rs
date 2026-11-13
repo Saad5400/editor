@@ -42,6 +42,12 @@ pub const ID: &str = "paste";
 /// With `into` — `head`, `foot`, `first-head`, `first-foot` — the content is what stands at the
 /// head or the foot of pages, of every page or of the first only, in place of what stood there.
 ///
+/// With `after` — the name an application gave a block, or the block's own id, or `true` for
+/// the document's last block — the content is put in blocks of its own after that block: what
+/// an application adds to a document that it did not write there by hand. The caret stays where
+/// it was, and no caret is needed. `ref`, if said, is the name the first block brought is known
+/// by from then on — a name no block has.
+///
 /// The first block of text goes into the caret's block, and gives it its kind if that block was
 /// empty; every block after it is a block of its own, and what stood after the caret ends the
 /// last one. A table goes after the caret's block — unless it is all that is brought and the
@@ -575,8 +581,55 @@ fn put_wording(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     Ok(Applied::Yes)
 }
 
+/// The block that content said to come `after` one comes after: none where nothing is said.
+fn stood_after(tx: &Tx<'_>, args: &Args) -> Result<Option<NodeId>, CommandError> {
+    match args.get("after") {
+        None | Some(AttrValue::Null | AttrValue::Bool(false)) => Ok(None),
+        Some(AttrValue::Bool(true)) => {
+            let ed_api::model::Body::Blocks(children) = tx.doc().root().body() else {
+                return Err(bad("after"));
+            };
+            let shown = children.iter().map(ed_api::model::Child::node).filter(|node| node.is_live());
+            shown.last().map(|node| Some(node.id())).ok_or_else(|| bad("after"))
+        }
+        Some(AttrValue::Str(name)) => paragraph::find(tx.doc(), name).map(Some).ok_or_else(|| bad("after")),
+        Some(_) => Err(bad("after")),
+    }
+}
+
+/// Content put in blocks of its own after a block, with the caret left where it was.
+fn put_after(tx: &mut Tx<'_>, args: &Args, all: &[Block], after: NodeId) -> Result<Applied, CommandError> {
+    let name = match args.get("ref") {
+        None | Some(AttrValue::Null) => None,
+        Some(AttrValue::Str(name))
+            if paragraph::nameable(name) && paragraph::find(tx.doc(), name).is_none() =>
+        {
+            Some(Arc::clone(name))
+        }
+        Some(_) => return Err(bad("ref")),
+    };
+    let before = tx.selection();
+    let first = tx.insert_node(kind_id(&Name::new(paragraph::NODE)), NodePos::After(after))?;
+    tx.place_caret(first, 0)?;
+    let mut brought = Brought::new();
+    put(tx, all, &mut brought)?;
+    clause::bring(tx, &brought)?;
+    // A table brought first stands after the block made for the caret: that block held nothing
+    // and goes, and the name is the table's first words' no more than anyone's.
+    if matches!(all.first(), Some(Block::Table(..))) && tx.doc().text_len(first) == Some(0) {
+        tx.delete_node(first)?;
+    } else if let Some(name) = name {
+        tx.set_attr(first, attr_key(&Name::new(paragraph::REF)), Some(AttrValue::Str(name)))?;
+    }
+    tx.select(before);
+    Ok(Applied::Yes)
+}
+
 fn paste(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let all = blocks(args, "", 0)?;
+    if let Some(after) = stood_after(tx, args)?.filter(|_| !all.is_empty()) {
+        return put_after(tx, args, &all, after);
+    }
     if all.is_empty() || tx.head().is_none() {
         return Ok(Applied::NotApplicable);
     }

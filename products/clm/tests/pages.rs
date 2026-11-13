@@ -10421,6 +10421,73 @@ fn content_brought_from_elsewhere_goes_in_with_its_looks_and_kinds() {
 }
 
 #[test]
+fn content_is_put_in_blocks_of_its_own_after_a_block_that_is_named() {
+    let mut world = World::new(sheet(260, 4000));
+    world.write(&["one", "two", "three"]);
+    world.caret(1, 0);
+    world.run(paragraph::SET_REF, &Args::new().with("value", word("second")));
+    world.caret(2, 2);
+    let content = |text: &str| {
+        vec![
+            ("n", int(2)),
+            ("0.kind", word("h")),
+            ("0.level", int(2)),
+            ("0.n", int(1)),
+            ("0.0.text", word(text)),
+            ("1.list", word("bullet")),
+            ("1.n", int(1)),
+            ("1.0.text", word("a point")),
+        ]
+    };
+    // After the block of that name: a title and an item, each a block, and the caret where it was.
+    let mut after = content("Added");
+    after.extend([("after", word("second")), ("ref", word("added"))]);
+    world.run(paste::PASTE, &brought(&after));
+    assert_eq!(world.texts(), ["one", "two", "Added", "a point", "three"]);
+    assert_eq!(world.head(), (4, 2));
+    let kind = |world: &World, block: usize| world.doc().node(world.block(block)).unwrap().kind();
+    assert_eq!(kind(&world, 2), kind_id(&Name::new(heading::NODE)));
+    assert_eq!(paragraph::find(world.doc(), "added"), Some(world.block(2)));
+    // One step back takes all of it out.
+    world.editor.undo().unwrap();
+    assert_eq!(world.texts(), ["one", "two", "three"]);
+    // After the last block, by `true`; after a block by its own id; with no caret anywhere.
+    let mut last = content("Last");
+    last.push(("after", AttrValue::Bool(true)));
+    world.editor.select(None);
+    world.run(paste::PASTE, &brought(&last));
+    assert_eq!(world.texts(), ["one", "two", "three", "Last", "a point"]);
+    let id = world.block(0).to_string();
+    let mut first = content("First");
+    first.push(("after", word(&id)));
+    world.run(paste::PASTE, &brought(&first));
+    assert_eq!(world.texts()[..3], ["one", "First", "a point"]);
+    // A table alone leaves no empty block before it.
+    let blocks = world.texts().len();
+    let table = [
+        ("n", int(1)),
+        ("0.kind", word("table")),
+        ("0.rows", int(1)),
+        ("0.cols", int(1)),
+        ("0.0.0.n", int(1)),
+        ("0.0.0.0.n", int(1)),
+        ("0.0.0.0.0.text", word("cell")),
+        ("after", word("second")),
+    ];
+    world.run(paste::PASTE, &brought(&table));
+    assert_eq!(world.texts().len(), blocks + 1, "{:?}", world.texts());
+    // A block nobody knows, a name that is taken, and nothing to put: refused or nothing done.
+    let bad = |name: &str| Some(CommandError::BadArg(Arc::from(name)));
+    let mut nowhere = content("x");
+    nowhere.push(("after", word("nobody")));
+    assert_eq!(world.try_run(paste::PASTE, &brought(&nowhere)).err(), bad("after"));
+    let mut taken = content("x");
+    taken.extend([("after", word("second")), ("ref", word("second"))]);
+    assert_eq!(world.try_run(paste::PASTE, &brought(&taken)).err(), bad("ref"));
+    world.settle();
+}
+
+#[test]
 fn a_table_brought_from_elsewhere_goes_in_after_the_carets_block() {
     let mut world = World::new(sheet(260, 4000));
     world.write(&["before", "after"]);
