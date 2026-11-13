@@ -10,6 +10,7 @@ license.workspace = true
 ed-api.workspace = true
 ed-base.workspace = true
 ed-bind-server.workspace = true
+ed-clm-export.workspace = true
 ed-clm-import.workspace = true
 ed-docx.workspace = true
 ed-html.workspace = true

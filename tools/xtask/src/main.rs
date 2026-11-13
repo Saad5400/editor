@@ -83,6 +83,7 @@ const LAYERS: &[(&str, &[&str], &[&str])] = &[
         &[],
     ),
     ("ed-clm-import", &["ed-api", "ed-html", "ed-product-clm"], &["serde_json"]),
+    ("ed-clm-export", &["ed-api", "ed-product-clm"], &["serde_json"]),
     ("ed-clm-migrate", &["ed-bind-server", "ed-clm-import", "ed-clm-server"], &[]),
     (
         "ed-clm-server",
@@ -90,6 +91,7 @@ const LAYERS: &[(&str, &[&str], &[&str])] = &[
             "ed-api",
             "ed-base",
             "ed-bind-server",
+            "ed-clm-export",
             "ed-clm-import",
             "ed-docx",
             "ed-html",
@@ -100,7 +102,7 @@ const LAYERS: &[(&str, &[&str], &[&str])] = &[
         ],
         &[],
     ),
-    ("ed-clm-wasm", &["ed-bind-wasm", "ed-product-clm"], &["wasm-bindgen"]),
+    ("ed-clm-wasm", &["ed-bind-wasm", "ed-clm-export", "ed-product-clm"], &["wasm-bindgen"]),
     ("ed-spell-wasm", &[], &["spellbook", "wasm-bindgen"]),
     ("xtask", &[], &["serde_json"]),
 ];
@@ -131,6 +133,8 @@ const CI_STEPS: &[&[&str]] = &[
         "ed-product-clm",
         "-p",
         "ed-bind-wasm",
+        "-p",
+        "ed-clm-export",
         "-p",
         "ed-clm-wasm",
         "--target",

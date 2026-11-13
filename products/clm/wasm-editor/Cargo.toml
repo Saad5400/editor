@@ -11,6 +11,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 ed-bind-wasm.workspace = true
+ed-clm-export.workspace = true
 ed-product-clm.workspace = true
 wasm-bindgen.workspace = true
 

@@ -60,6 +60,9 @@ $old = ['type' => 'doc', 'content' => [['type' => 'paragraph', 'content' => [['t
 $brought = $doc.'-old';
 $leftOut = $server->import($brought, $old);
 $check('a document is made from what the old editor stored', ($server->ask($brought, 'blocks')[0]['text'] ?? '') === 'من المحرر القديم' && array_sum($leftOut) === 1 && $server->remove($brought) === true, $leftOut);
+$server->import($brought, $old);
+$oldBack = $server->old($brought);
+$check('a document is written out as the old editor stored it', ($oldBack['type'] ?? '') === 'doc' && ($oldBack['content'][0]['type'] ?? '') === 'paragraph' && ($oldBack['content'][0]['content'][0]['text'] ?? '') === 'من المحرر القديم' && is_string($oldBack['content'][0]['attrs']['id'] ?? null) && $server->remove($brought) === true, $oldBack);
 try {
     $server->pdf($doc, [], false, null, null, null, null, null, ['nobody' => 'x']);
     $check('a value for a field there is none of is refused', false);

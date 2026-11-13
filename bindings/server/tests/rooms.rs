@@ -1392,6 +1392,25 @@ fn the_application_makes_a_document_out_of_another_and_takes_one_away() {
     assert_eq!(http(address, "GET", "/v1/docs/deal-18/snapshot", Some(&owner("deal-18")), "").0, 422);
     assert_eq!(http(address, "GET", "/v1/docs/deal-17/snapshot", None, "").0, 401);
     assert!(!dir.join("deal-18").exists());
+    // A document written out another way: by what the server was given for it, and by nothing
+    // else; any seat reads it so, nobody without a pass, and nothing where no document is.
+    let old = |at: std::net::SocketAddr, doc: &str, pass: Option<&[u8]>| {
+        http(at, "GET", &format!("/v1/docs/{doc}/old"), pass, "")
+    };
+    assert_eq!(old(address, "deal-17", Some(&owner("deal-17"))).0, 404);
+    let writing: Arc<ed_bind_server::Writer> = Arc::new(|doc: &ed_model::Document| {
+        let words: Vec<String> = text_blocks(doc).into_iter().filter_map(|block| doc.text(block)).collect();
+        serde_json::json!({ "type": "doc", "words": words })
+    });
+    let writer_hub = Arc::new(guarded(&dir).with_writer(writing));
+    let writer_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let writer_address = writer_listener.local_addr().unwrap();
+    std::thread::spawn(move || serve_api(&writer_listener, &writer_hub));
+    let written = serde_json::json!({ "type": "doc", "words": ["the model's words"] });
+    assert_eq!(old(writer_address, "deal-17", Some(&pass_for("deal-17", "u", "reader"))), (200, written));
+    assert_eq!(old(writer_address, "deal-17", None).0, 401);
+    assert_eq!(old(writer_address, "deal-17", Some(&owner("deal-18"))).0, 401);
+    assert_eq!(old(writer_address, "deal-18", Some(&owner("deal-18"))).0, 422);
     assert_eq!(hub.remove("deal-17", &owner("deal-17")), Ok(true));
     let status =
         |method: &str, path: &str, pass: Option<&[u8]>, body: &str| http(address, method, path, pass, body).0;

@@ -323,6 +323,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ed-clm-export"
+version = "0.0.0"
+dependencies = [
+ "ed-api",
+ "ed-clm-import",
+ "ed-product-clm",
+ "serde_json",
+]
+
+[[package]]
 name = "ed-clm-import"
 version = "0.0.0"
 dependencies = [
@@ -352,6 +362,7 @@ dependencies = [
  "ed-api",
  "ed-base",
  "ed-bind-server",
+ "ed-clm-export",
  "ed-clm-import",
  "ed-docx",
  "ed-html",
@@ -367,6 +378,7 @@ name = "ed-clm-wasm"
 version = "0.0.0"
 dependencies = [
  "ed-bind-wasm",
+ "ed-clm-export",
  "ed-product-clm",
  "wasm-bindgen",
 ]

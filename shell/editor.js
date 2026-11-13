@@ -1697,6 +1697,11 @@ export class EditorView {
         return this.engine.html();
     }
 
+    /** The whole document as the editor CLM used before stored one: `{ type: 'doc', attrs, content }`. */
+    old() {
+        return JSON.parse(this.engine.old_json());
+    }
+
     /**
      * The whole document as words alone: a block a line, a table's row a line with tabs between
      * its cells. With `between`, that stands between two lines in place of the line's end — a

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["bindings/server", "bindings/spell", "bindings/wasm", "crates/api", "crates/base", "crates/display", "crates/docx", "crates/engine", "crates/html", "crates/inline", "crates/layout", "crates/model", "crates/pdf", "crates/sync", "crates/text", "plugins/clause", "plugins/comment", "plugins/document", "plugins/editing", "plugins/field", "plugins/heading", "plugins/image", "plugins/list", "plugins/marks", "plugins/paragraph", "plugins/paste", "plugins/rule", "plugins/suggest", "plugins/table", "products/clm", "products/clm/import", "products/clm/migrate", "products/clm/server", "products/clm/wasm-editor", "tools/testkit", "tools/xtask"]
+members = ["bindings/server", "bindings/spell", "bindings/wasm", "crates/api", "crates/base", "crates/display", "crates/docx", "crates/engine", "crates/html", "crates/inline", "crates/layout", "crates/model", "crates/pdf", "crates/sync", "crates/text", "plugins/clause", "plugins/comment", "plugins/document", "plugins/editing", "plugins/field", "plugins/heading", "plugins/image", "plugins/list", "plugins/marks", "plugins/paragraph", "plugins/paste", "plugins/rule", "plugins/suggest", "plugins/table", "products/clm", "products/clm/export", "products/clm/import", "products/clm/migrate", "products/clm/server", "products/clm/wasm-editor", "tools/testkit", "tools/xtask"]
 
 [workspace.package]
 version = "0.0.0"
@@ -42,6 +42,7 @@ ed-plugin-paste = { path = "plugins/paste" }
 ed-plugin-suggest = { path = "plugins/suggest" }
 ed-plugin-table = { path = "plugins/table" }
 ed-product-clm = { path = "products/clm" }
+ed-clm-export = { path = "products/clm/export" }
 ed-clm-import = { path = "products/clm/import" }
 ed-clm-server = { path = "products/clm/server" }
 blake3 = { version = "1", default-features = false }

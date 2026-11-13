@@ -158,6 +158,18 @@ pub fn reader_in(fonts: Option<Arc<Fonts>>) -> Arc<ed_bind_server::Reader> {
     })
 }
 
+/// What writes a document out as the old editor stored it — its JSON — for what of the
+/// application still reads contracts so.
+pub fn writer() -> Arc<ed_bind_server::Writer> {
+    writer_in(None)
+}
+
+/// As [`writer`], with the fonts the documents are set in ([`fonts`]): what floats is said to
+/// stand on the page its block stands on in those fonts.
+pub fn writer_in(fonts: Option<Arc<Fonts>>) -> Arc<ed_bind_server::Writer> {
+    Arc::new(move |doc: &ed_api::model::Document| ed_clm_export::export_in(doc, fonts.as_ref()))
+}
+
 /// The fonts of a directory, as the files made of contracts are set in them: families, weights
 /// and those that stand in for others, as [`printer`] reads them.
 pub fn fonts(dir: &Path) -> Result<Arc<Fonts>, String> {

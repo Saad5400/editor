@@ -11,7 +11,9 @@
 //! and with `"clean": true` the file is without the colours that mark fields; `.../docx` in place of
 //! `.../pdf` answers the same document as a Word file, asked for the same ways. `PUT /v1/docs/<document>` with `{"copy_of": "<another>"}` makes the document
 //! as a copy of another and answers `{"made": true}`; with `{"snapshot": "<base64>"}` it makes it from a
-//! document as an editor wrote it out, and `GET /v1/docs/<document>/snapshot` answers one so; with `{"import": <a file written another way>}`,
+//! document as an editor wrote it out, and `GET /v1/docs/<document>/snapshot` answers one so;
+//! `GET /v1/docs/<document>/old`, on a server that was given what writes documents another way,
+//! answers the document as an older editor stored it — that JSON itself; with `{"import": <a file written another way>}`,
 //! on a server that was given what reads such files, it makes the document from the file and answers
 //! `{"made": true, "left_out": {"<kind>": <times>}}`; `DELETE /v1/docs/<document>` takes it away and
 //! answers `{"removed": true}`, or `false` if there was none; `GET` there says how it stands:
@@ -186,6 +188,10 @@ fn answer(hub: &Hub, asked: &Asked) -> (u16, Answer) {
             hub.snapshot(doc, &asked.pass)
                 .map(|snapshot| json!({ "snapshot": crate::pass::base64(&snapshot) })),
         ),
+        (["", "v1", "docs", doc, "old"], "GET") => match hub.old(doc, &asked.pass) {
+            Ok(None) => (404, json!({ "error": "this server writes no documents another way" })),
+            written => kept(written.map(|old| old.unwrap_or(Value::Null))),
+        },
         (["", "v1", "docs"], "GET") => kept(hub.list(&asked.pass).map(|names| json!({ "documents": names }))),
         (["", "v1", "docs", doc], "GET") => kept(hub.info(doc, &asked.pass).map(|info| {
             let people: Vec<Value> =

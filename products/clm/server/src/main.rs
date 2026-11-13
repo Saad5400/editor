@@ -97,6 +97,8 @@ fn main() -> ExitCode {
     };
     let hub = match Hub::new(PathBuf::from(dir), &ed_product_clm::plugins(), blank) {
         Ok(hub) => {
+            // And written out as the old editor stored it, for what of the application reads it so.
+            let hub = hub.with_writer(ed_clm_server::writer_in(set_in.clone()));
             let hub = hub.with_reader(ed_clm_server::reader_in(set_in));
             let hub = match printer {
                 Some(printer) => hub.with_printer(printer),

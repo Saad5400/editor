@@ -371,6 +371,11 @@ field again where it is pasted (its name for the application, who fills it), whi
 copied carries. The server gives the same of a stored document:
 `/v1/docs/<doc>/text` and `/html` (`docs/hosting.md`).
 
+`view.old()` gives the document as the editor CLM used before stored one — the object
+`{ type: 'doc', attrs, content }`, with fields as `variable` nodes, clauses, lists, tables and
+every block's name as `attrs.id` — for what of an application still reads documents so. The
+server gives the same of a stored document: `/v1/docs/<doc>/old`.
+
 ## Working with others
 
 - **Carets**: everyone sees where the others write, under the names `names` gives.

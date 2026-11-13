@@ -179,6 +179,10 @@ pub type Printer = dyn Fn(&Document, &Registry, &Wanted) -> Result<Vec<u8>, Stri
 /// met; or why the file cannot be read.
 pub type Reader = dyn Fn(&[u8]) -> Result<(Document, BTreeMap<String, usize>), String> + Send + Sync;
 
+/// What writes a document out some other way — as an older editor stored its documents, in JSON —
+/// for a server that was given one: for what of the application still reads documents so.
+pub type Writer = dyn Fn(&Document) -> serde_json::Value + Send + Sync;
+
 /// What is told when a document changes: its name and the number of its new last commit. Called
 /// with the room held: it must hand the news on and return at once.
 pub type Heard = dyn Fn(&str, u64) + Send + Sync;
@@ -366,6 +370,7 @@ pub struct Hub {
     door: Option<Door>,
     printer: Option<Arc<Printer>>,
     reader: Option<Arc<Reader>>,
+    writer: Option<Arc<Writer>>,
     heard: Option<Arc<Heard>>,
     rooms: Mutex<BTreeMap<String, Open>>,
 }
@@ -421,6 +426,7 @@ impl Hub {
             door: None,
             printer: None,
             reader: None,
+            writer: None,
             heard: None,
             rooms: Mutex::new(BTreeMap::new()),
         })
@@ -445,6 +451,13 @@ impl Hub {
     #[must_use]
     pub fn with_reader(mut self, reader: Arc<Reader>) -> Self {
         self.reader = Some(reader);
+        self
+    }
+
+    /// Write documents out some other way with this, when the application asks for one so.
+    #[must_use]
+    pub fn with_writer(mut self, writer: Arc<Writer>) -> Self {
+        self.writer = Some(writer);
         self
     }
 
@@ -752,6 +765,25 @@ impl Hub {
         let room = self.room(doc).map_err(Refusal::Room)?;
         let room = locked(&room);
         Ok(room.sequencer.state().snapshot())
+    }
+
+    /// The document `doc` as it stands, written out some other way: as an older editor stored
+    /// its documents. Any seat may ask. Refused if nothing is stored under the name. `Ok(None)`
+    /// on a server that was given nothing to write documents so with.
+    pub fn old(&self, doc: &str, pass: &[u8]) -> Result<Option<serde_json::Value>, Refusal> {
+        if !named(doc) {
+            return Err(Refusal::Room("a document's name is letters, digits, - and _".to_owned()));
+        }
+        self.admitted(doc, pass).map_err(Refusal::Door)?;
+        let Some(writer) = &self.writer else {
+            return Ok(None);
+        };
+        if !self.dir.join(doc).is_dir() {
+            return Err(Refusal::Room("no such document".to_owned()));
+        }
+        let room = self.room(doc).map_err(Refusal::Room)?;
+        let state = locked(&room).sequencer.state().clone();
+        Ok(Some(writer(&state)))
     }
 
     /// Take the document `doc` away for good. Refused while anyone is in its room. `Ok(false)` if

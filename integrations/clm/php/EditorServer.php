@@ -141,6 +141,15 @@ final class EditorServer
     }
 
     /**
+     * A document as it stands, in the JSON the editor used before stored documents as: for what
+     * of the application still reads contracts so (their fields, clauses, blocks and tables).
+     */
+    public function old(string $document): array
+    {
+        return $this->json('GET', "/v1/docs/{$document}/old", 'reader', $document);
+    }
+
+    /**
      * What a snapshot the application keeps itself reads as — HTML and words alone — without a
      * document being kept for it: a short text the application stores in its own tables.
      *
