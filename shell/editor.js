@@ -3251,8 +3251,26 @@ export class EditorView {
             }
         }
         // Lines that came as words alone and each start as an item does are the list they are.
-        const html = plain ? '' : event.clipboardData.getData('text/html') || listed(words);
-        if (!(html && this.bring(html))) {
+        const rich = plain ? '' : event.clipboardData.getData('text/html');
+        if (rich && this.bring(rich)) {
+            return;
+        }
+        // Words alone: what they say they are — a list, looks, links — is made of them; one
+        // line keeps the spaces at its ends, which a paragraph of HTML would lose.
+        const [, lead, core, trail] = /^(\s*)([\s\S]*?)(\s*)$/.exec(words);
+        const made = plain ? null : listed(core);
+        const line = !core.includes('\n');
+        const done = made && this.together(() => {
+            if (line && lead) {
+                this.insert(lead);
+            }
+            const put = this.bring(made);
+            if (put && line && trail) {
+                this.insert(trail);
+            }
+            return put;
+        });
+        if (!done) {
             this.insert(words);
         }
     }
