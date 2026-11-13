@@ -77,6 +77,13 @@ impl Args {
         self.0.get(key)
     }
 
+    /// These arguments without the one named, and what it said.
+    #[must_use]
+    pub fn without(mut self, key: &str) -> (Self, Option<AttrValue>) {
+        let said = self.0.remove(key);
+        (self, said)
+    }
+
     pub fn str(&self, key: &str) -> Result<&str, CommandError> {
         match self.0.get(key) {
             Some(AttrValue::Str(text)) => Ok(text),

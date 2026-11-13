@@ -406,6 +406,25 @@ fn onward(
 /// carried as.
 type Brought = Vec<(NodeId, Option<Args>)>;
 
+/// The name an object is put in under, and what its command is told: a name of its own, which
+/// no other object of the document has — the next number of the one who brings it — or, for a
+/// field that was cut out or whose block is written anew, the name it had; one copied beside
+/// itself is another field.
+fn named(tx: &mut Tx<'_>, command: &str, told: &Args) -> Result<(Args, Arc<str>), CommandError> {
+    let fresh = tx.fresh(1)?;
+    let made = format!("o{}-{}", fresh.actor().get(), fresh.counter());
+    let (told, had) = told.clone().without(field::WAS);
+    let name = match had {
+        Some(AttrValue::Str(had))
+            if command == field::INSERT_FIELD && field::find(tx.doc(), &had).is_none() =>
+        {
+            had
+        }
+        _ => Arc::from(made),
+    };
+    Ok((told, name))
+}
+
 /// Put blocks in at the caret, one after another; the caret is left after the last. `brought`
 /// takes the blocks that became what was brought.
 fn put(tx: &mut Tx<'_>, all: &[Block], brought: &mut Brought) -> Result<(), CommandError> {
@@ -442,10 +461,9 @@ fn put(tx: &mut Tx<'_>, all: &[Block], brought: &mut Brought) -> Result<(), Comm
                     if let Some((command, told)) = &run.object {
                         // A name of its own, which no other object of the document has: the next
                         // number of the one who brings it.
-                        let fresh = tx.fresh(1)?;
-                        let name = format!("o{}-{}", fresh.actor().get(), fresh.counter());
+                        let (told, name) = named(tx, command, told)?;
                         tx.place_caret(target, at)?;
-                        tx.run(command, &told.clone().with("id", AttrValue::Str(Arc::from(name))))?;
+                        tx.run(command, &told.with("id", AttrValue::Str(name)))?;
                         at = at.saturating_add(1);
                         continue;
                     }

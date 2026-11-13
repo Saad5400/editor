@@ -723,7 +723,7 @@ fn what_is_picked_is_copied_as_html_with_its_looks_titles_lists_and_tables() {
     assert_eq!(
         session.picked_html(),
         concat!(
-            r#"<h1 dir="ltr"><span data-ed-object="insert-field?type=s:text&amp;name=s:Name &lt;1&gt;">"#,
+            r#"<h1 dir="ltr"><span data-ed-object="insert-field?was=s:who&amp;type=s:text&amp;name=s:Name &lt;1&gt;">"#,
             "Name &lt;1&gt;</span></h1>"
         )
     );

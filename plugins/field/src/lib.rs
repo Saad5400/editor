@@ -266,6 +266,10 @@ fn carried(props: &Props) -> String {
         ("calendar", CALENDAR),
     ];
     let mut told: Vec<(&str, AttrValue)> = Vec::new();
+    // The name it had: it has it again where it is brought to a document with no field so named.
+    if let Some(id) = text(props, FIELD) {
+        told.push((WAS, AttrValue::Str(Arc::clone(id))));
+    }
     for (arg, prop) in words {
         if let Some(value) = text(props, prop) {
             told.push((arg, AttrValue::Str(Arc::clone(value))));
@@ -291,6 +295,9 @@ fn far(props: &Props, name: &str) -> Option<Au> {
         _ => None,
     }
 }
+
+/// What a field carried on a clipboard says of the name it had (`carried`).
+pub const WAS: &str = "was";
 
 /// Where the field with this name is: its node and the offsets it lies between.
 pub fn find(doc: &Document, id: &str) -> Option<(NodeId, u64, u64)> {

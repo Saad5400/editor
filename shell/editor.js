@@ -622,12 +622,22 @@ export class EditorView {
     run(name, args = {}, { still = false, force = false } = {}) {
         // What is typed after a command is a step of its own to take back.
         this.breakNext = true;
-        const locked = force && !this.editable;
+        const ran = () => this.send(new Request().run(name, args), !still).results[0];
+        return force ? this.forced(ran) : ran();
+    }
+
+    /**
+     * Do `work` as the application: what it writes holds though the view was set to be read
+     * only (`setEditable(false)`) — `view.forced(() => view.bring(html, { after: 'terms' }))`,
+     * for what an assistant writes while the user may only look. Answers what `work` does.
+     */
+    forced(work) {
+        const locked = !this.editable;
         if (locked) {
             this.engine.reseat(this.seat);
         }
         try {
-            return this.send(new Request().run(name, args), !still).results[0];
+            return work();
         } finally {
             if (locked) {
                 this.engine.reseat('reader');

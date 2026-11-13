@@ -1562,9 +1562,19 @@ def app_checks(browser, url):
     forced = page.evaluate(f"{view}.run('write-block', {{ ref: {ids[1]!r}, text: 'Signed: the buyer' }}, {{ force: true }})")
     typed = page.keyboard.type('zzz')
     locked = page.evaluate(f"{view}.ask('blocks').map((block) => block.text)")
+    # And what it brings: not as the user, but as itself.
+    brought_locked = page.evaluate(f"""(() => {{
+        const view = {view};
+        const as_user = view.bring('<p>not this</p>', {{ after: true }});
+        const as_itself = view.forced(() => view.bring('<p>brought by the application</p>', {{ after: true }}));
+        const texts = view.ask('blocks').map((block) => block.text);
+        view.forced(() => view.undo());
+        return [Boolean(as_user), Boolean(as_itself), texts.at(-1), view.ask('blocks').length];
+    }})()""")
     page.evaluate(f"{view}.setEditable(true)")
     check('a view set to be read only takes what its application writes with force, and nothing else',
-          not (refused or {}).get('changed') and (forced or {}).get('changed') is True and locked == ['Dear Saad Batwa, pay 95 by Sunday.', 'Signed: the buyer'], (refused, forced, locked))
+          not (refused or {}).get('changed') and (forced or {}).get('changed') is True and locked == ['Dear Saad Batwa, pay 95 by Sunday.', 'Signed: the buyer']
+          and brought_locked == [False, True, 'brought by the application', 2], (refused, forced, locked, brought_locked))
     page.evaluate(f"(() => {{ for (let i = 0; i < 80; i += 1) {{ {view}.run('add-block', {{ text: 'line ' + i }}); }} }})()")
     page.wait_for_function(f"{view}.state.complete")
     page.evaluate(f"(() => {{ {view}.run('pick-block', {{ ref: {ids[0]!r}, from: 0 }}); }})()")

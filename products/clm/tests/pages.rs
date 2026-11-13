@@ -11004,7 +11004,7 @@ fn a_field_brought_as_itself_is_a_field_again_with_a_name_of_its_own() {
     let carried = look.object.unwrap().carried.unwrap().to_string();
     assert_eq!(
         carried,
-        "insert-field?type=s:single&name=s:Payment&value=s:cash&party=s:buyer&choices=s:cash|card %26 more&width=i:3840&height=i:1280&required=b:1"
+        "insert-field?was=s:how&type=s:single&name=s:Payment&value=s:cash&party=s:buyer&choices=s:cash|card %26 more&width=i:3840&height=i:1280&required=b:1"
     );
     // Brought with words around it, it is a field again: the same in everything but its name.
     world.caret(1, 6);
@@ -11041,6 +11041,14 @@ fn a_field_brought_as_itself_is_a_field_again_with_a_name_of_its_own() {
     let ids: std::collections::BTreeSet<_> =
         fields.iter().map(|told| format!("{:?}", told.said.get("id"))).collect();
     assert_eq!((fields.len(), ids.len()), (3, 3));
+    // Taken out and brought again — cut and put elsewhere, its block written anew — it has the
+    // name it had: no other field has it then.
+    world.run(field::REMOVE_FIELD, &Args::new().with("id", word("how")));
+    world.caret(1, 0);
+    world.run(paste::PASTE, &brought(&[("n", int(1)), ("0.n", int(1)), ("0.0.object", word(&carried))]));
+    let fields = world.registry.ask(&Name::new(field::FIELDS), world.doc(), &Args::new()).unwrap();
+    let named: Vec<bool> = fields.iter().map(|told| told.said.get("id") == Some(&word("how"))).collect();
+    assert_eq!((fields.len(), named.iter().filter(|is| **is).count()), (3, 1), "{named:?}");
     // Only what brings an object is run, and only as its plugin takes it: any other command, a
     // name said for it, a value that makes no sense — nothing goes in.
     let before = world.texts();
