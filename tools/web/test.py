@@ -242,6 +242,307 @@ def narrow_bar_checks(browser, url):
     page.close()
 
 
+def more_bar_checks(browser, url):
+    """A bar kept to one row puts what has no room behind a button at its end, in a box where it all works as in the bar."""
+    faults = []
+    page = browser.new_page(viewport={'width': 560, 'height': 760})
+    page.on('console', lambda m: faults.append(m.text) if m.type == 'error' else None)
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'element.html?toolbar&rows=one'))
+    page.wait_for_function("window.heard.includes('ready')")
+    page.wait_for_timeout(200)
+    element = "document.querySelector('ed-editor')"
+    told = """(async () => {
+        const { STANDARD } = await import('./toolbar.js');
+        const bar = document.querySelector('.ed-bar');
+        const more = bar.querySelector('[data-more]');
+        const panel = bar.querySelector('.ed-bar-more');
+        const names = (of) => [...of.children].filter((one) => one.matches('[data-item],.ed-gap')).map((one) => one.dataset.item ?? '|');
+        const [inBar, behind] = [names(bar), names(panel)];
+        const box = panel.getBoundingClientRect();
+        const at = more.getBoundingClientRect();
+        return {
+            row: bar.offsetHeight < 60 && bar.scrollWidth <= bar.clientWidth && document.documentElement.scrollWidth <= innerWidth,
+            button: getComputedStyle(more).display !== 'none' && at.left >= 0 && at.right <= innerWidth,
+            title: more.title, expanded: more.getAttribute('aria-expanded'),
+            inBar: inBar.length, behind: behind.length, tools: panel.querySelectorAll('[data-item]').length, whole: JSON.stringify([...inBar, ...behind]) === JSON.stringify(STANDARD),
+            open: getComputedStyle(panel).display !== 'none',
+            inside: box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight && box.top >= bar.getBoundingClientRect().bottom - 8,
+            edges: [Math.round(box.left - at.left), Math.round(box.right - at.right)],
+            stops: bar.querySelectorAll('[tabindex="0"]').length,
+        };
+    })()"""
+    first = page.evaluate(told)
+    check('a bar kept to one row is one row whole in the window, with what has no room behind a named button, in order',
+          first['row'] and first['button'] and first['title'] == 'باقي أدوات التنسيق' and first['expanded'] == 'false' and first['inBar'] > 3
+          and first['behind'] > 10 and first['whole'] and not first['open'] and first['stops'] == 1, first)
+    page.evaluate(f"{element}.view.focus()")
+    page.keyboard.type('More')
+    page.click('.ed-bar [data-more]')
+    opened = page.evaluate(told)
+    # A button, a list, a colour and a file's box behind the button do what they do in the bar.
+    page.click('.ed-bar-more [data-item=bullets]')
+    page.keyboard.type('!')
+    page.select_option('.ed-bar-more [data-item=line]', '1500')
+    page.keyboard.press('ControlOrMeta+a')
+    page.click('.ed-bar-more [data-item=color]')
+    swatches = page.evaluate("(() => { const box = document.querySelector('.ed-bar-more .ed-bar-colors')?.getBoundingClientRect(); return Boolean(box) && box.left >= 0 && box.right <= innerWidth && box.height > 40; })()")
+    page.click('.ed-bar-colors [data-color="#ff0000"]')
+    with page.expect_file_chooser(timeout=3000) as chooser:
+        page.click('.ed-bar-more [data-item=picture]')
+    page.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
+    did = page.evaluate(f"""(() => {{
+        const view = {element}.view;
+        const look = view.look();
+        const panel = document.querySelector('.ed-bar-more');
+        return [view.ask('blocks').map((block) => block.text), look.attrs.list, look.attrs['line-of-size'], look.props.color,
+            panel.querySelector('[data-item=bullets]').getAttribute('aria-pressed'), panel.querySelector('[data-item=line]').value,
+            getComputedStyle(panel).display !== 'none', view.focused];
+    }})()""")
+    check('the box of the rest stands under its button inside the window, and what it holds works and lights as in the bar',
+          opened['open'] and opened['inside'] and opened['expanded'] == 'true' and opened['edges'][0] == 0 and swatches and chooser.value is not None
+          and did == [['More!'], 'bullet', 1500, 0xFF0000FF, 'true', '1500', True, True], (opened, swatches, did))
+    # Escape closes it, and so does a press anywhere else.
+    page.keyboard.press('Escape')
+    escaped = page.evaluate(told)['open']
+    page.click('.ed-bar [data-more]')
+    again = page.evaluate(told)['open']
+    canvas = page.locator('.ed-page canvas').first.bounding_box()
+    page.mouse.click(canvas['x'] + canvas['width'] / 2, canvas['y'] + 300)
+    pressed = page.evaluate(told)['open']
+    check('Escape closes the box of the rest, and a press outside it', [escaped, again, pressed] == [False, True, False], (escaped, again, pressed))
+    # From the keys: the bar is one stop; End goes to the button, Enter opens its box and goes in,
+    # the arrows walk what it holds, Escape closes it and is back on the button.
+    held = "(() => { const on = document.activeElement; return on?.dataset.item ?? (on?.hasAttribute('data-more') ? 'more' : on?.tagName); })()"
+    page.evaluate("document.querySelector('.ed-bar [tabindex=\"0\"]').focus()")
+    page.keyboard.press('End')
+    at_end = page.evaluate(held)
+    page.keyboard.press('Enter')
+    inside = page.evaluate(f"[{held}, document.activeElement.closest('.ed-bar-more') !== null, getComputedStyle(document.querySelector('.ed-bar-more')).display !== 'none']")
+    page.keyboard.press('ArrowLeft')
+    walked = page.evaluate(f"[{held}, document.activeElement.closest('.ed-bar-more') !== null]")
+    page.keyboard.press('ArrowRight')
+    page.keyboard.press('ArrowRight')
+    back = page.evaluate(held)
+    page.keyboard.press('Escape')
+    closed = page.evaluate(f"[{held}, getComputedStyle(document.querySelector('.ed-bar-more')).display !== 'none', document.querySelectorAll('.ed-bar [tabindex=\"0\"]').length]")
+    check('the keys reach the button of the rest, open its box, walk it and close it, and the bar stays one stop',
+          at_end == 'more' and inside[1:] == [True, True] and walked[1] is True and walked[0] != inside[0] and back == 'more' and closed == ['more', False, 1],
+          (at_end, inside, walked, back, closed))
+    # Wider, more of the bar has room; wide enough, all of it, and the button goes.
+    page.set_viewport_size({'width': 900, 'height': 760})
+    page.wait_for_function(f"document.querySelectorAll('.ed-bar-more [data-item]').length < {first['tools']}", timeout=3000)
+    wider = page.evaluate(told)
+    page.set_viewport_size({'width': 1700, 'height': 760})
+    page.wait_for_function("document.querySelectorAll('.ed-bar-more [data-item]').length === 0", timeout=3000)
+    widest = page.evaluate(told)
+    page.set_viewport_size({'width': 560, 'height': 760})
+    page.wait_for_function(f"document.querySelectorAll('.ed-bar-more [data-item]').length === {first['tools']}", timeout=3000)
+    narrow = page.evaluate(told)
+    check('the bar follows the window: wider, fewer items stand behind the button; with room for all, none and no button',
+          wider['row'] and wider['whole'] and 0 < wider['behind'] < first['behind'] and widest['behind'] == 0 and not widest['button'] and widest['whole']
+          and narrow['row'] and narrow['whole'] and narrow['button'], (wider, widest, narrow))
+    check('the bar of one row raises no fault', not faults, faults)
+    page.close()
+    # In a page read from the left the button is at the right, and its box inside the window still.
+    left = browser.new_page(viewport={'width': 560, 'height': 760})
+    left.goto(url.replace('index.html', 'element.html?toolbar&rows=one&lang=en'))
+    left.wait_for_function("window.heard.includes('ready')")
+    left.wait_for_timeout(200)
+    left.click('.ed-bar [data-more]')
+    english = left.evaluate(told)
+    check('read from the left, the box of the rest is inside the window under its button, named in English',
+          english['open'] and english['inside'] and english['edges'][1] == 0 and english['title'] == 'More formatting tools' and english['row'], english)
+    left.close()
+
+
+def table_bar_checks(browser, url):
+    """The table the caret is in has a small bar over it that does what the list at the other button does there."""
+    faults = []
+    page = browser.new_page(viewport={'width': 1100, 'height': 800})
+    page.on('console', lambda m: faults.append(m.text) if m.type == 'error' else None)
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'element.html?toolbar&menus'))
+    page.wait_for_function("window.heard.includes('ready')")
+    element = "document.querySelector('ed-editor')"
+    settle = "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))"
+    page.evaluate(f"{element}.view.focus()")
+    page.keyboard.type('Before')
+    none = page.evaluate("document.querySelector('.ed-at-table') === null")
+    page.evaluate(f"{element}.view.run('insert-table', {{ rows: 3, cols: 3 }})")
+    page.keyboard.type('cell')
+    # The bar's box and the table's in the window, what the bar holds, and the table as its cells tell it.
+    told = f"""(async () => {{
+        await {settle};
+        const view = {element}.view;
+        const bar = document.querySelector('.ed-at-table');
+        const cells = view.cellsOn(view.state.caret?.page ?? 0);
+        const boxes = cells.map((cell) => view.boxOf(cell));
+        const table = boxes.length ? {{ left: Math.min(...boxes.map((box) => box.left)), top: Math.min(...boxes.map((box) => box.top)),
+            right: Math.max(...boxes.map((box) => box.left + box.width)), bottom: Math.max(...boxes.map((box) => box.top + box.height)) }} : null;
+        const at = bar?.getBoundingClientRect();
+        const host = view.host.getBoundingClientRect();
+        const state = (name) => {{ const item = bar?.querySelector(`[data-item="${{name}}"]`); return !item ? null : item.disabled ? 'off' : item.getAttribute('aria-pressed') ?? 'plain'; }};
+        const first = cells.find((cell) => cell.row === 0 && cell.col === 0);
+        const second = cells.find((cell) => cell.row === 0 && cell.col === 1);
+        return {{
+            shown: Boolean(bar),
+            items: bar ? [...bar.querySelectorAll('.ed-bar > *')].map((item) => item.dataset.item ?? '|') : [],
+            over: Boolean(at && table) && at.bottom <= table.top + 1,
+            under: Boolean(at && table) && at.top >= table.bottom - 1,
+            sides: at && table ? [Math.round(at.left - table.left), Math.round(at.right - table.right)] : null,
+            seen: Boolean(at) && at.top >= host.top && at.bottom <= host.bottom && at.left >= host.left && at.right <= host.right,
+            rows: new Set(cells.map((cell) => cell.row)).size, cols: new Set(cells.map((cell) => cell.col)).size, count: cells.length,
+            fromRight: first && second ? second.x < first.x : null,
+            turned: bar ? [bar.classList.contains('ed-from-right'), getComputedStyle(bar.querySelector('[data-item="add-column"] svg')).transform !== 'none'] : null,
+            merge: state('merge-cells'), split: state('split-cell'), title: state('title-row'),
+            titled: cells.filter((cell) => cell.row === 0 && cell.fill === 0xf5f5f5ff).length,
+            caret: view.state.caret, focused: view.focused, inTable: view.can('delete-table'), text: view.before(),
+            words: bar ? ['add-row-above', 'add-column-before', 'delete-table'].map((name) => bar.querySelector(`[data-item="${{name}}"]`).title) : [],
+        }};
+    }})()"""
+    press = lambda name: page.click(f'.ed-at-table [data-item="{name}"]')
+    first = page.evaluate(told)
+    names = ['add-row-above', 'add-row', 'add-column-before', 'add-column', '|', 'delete-row', 'delete-column', '|', 'merge-cells', 'split-cell', 'title-row', '|', 'delete-table']
+    check('the table the caret is in has a bar over its top edge, clear of its first row, from the side the table starts at, with the list\'s words',
+          none and first['shown'] and first['items'] == names and first['over'] and first['seen'] and first['fromRight'] is True and first['sides'][1] == 0
+          and first['words'] == ['صف جديد فوق هذا الصف', 'عمود جديد قبل هذا العمود', 'حذف الجدول'] and [first['rows'], first['cols']] == [3, 3], first)
+    # Each button does its command and leaves the caret, and the keys, in the table.
+    sizes = []
+    for name in ['add-row', 'add-row-above', 'add-column', 'add-column-before', 'delete-row', 'delete-column']:
+        press(name)
+        now = page.evaluate(told)
+        sizes.append([now['rows'], now['cols'], now['shown'], now['focused'], now['inTable']])
+    page.keyboard.type('!')
+    kept = page.evaluate(told)
+    check('rows and columns are made and taken away by the bar, and the caret and the keys stay in the table',
+          sizes == [[4, 3, True, True, True], [5, 3, True, True, True], [5, 4, True, True, True], [5, 5, True, True, True], [4, 5, True, True, True], [4, 4, True, True, True]]
+          and kept['inTable'] and kept['text'].endswith('!'), (sizes, kept))
+    # A column before the caret's comes on the side the table starts at, and the sign says so:
+    # turned in a table that starts at the right, as it is in one that starts at the left.
+    page.evaluate(f"{element}.view.run('add-row')")
+    before = page.evaluate(told)
+    press('add-column-before')
+    after = page.evaluate(told)
+    moved = after['caret']['x'] - before['caret']['x']
+    page.evaluate(f"{element}.view.run('set-table-side', {{ value: 'other' }})")
+    other = page.evaluate(told)
+    press('add-column-before')
+    other_after = page.evaluate(told)
+    moved_other = other_after['caret']['x'] - other['caret']['x']
+    page.evaluate(f"{element}.view.run('set-table-side', {{}})")
+    check('a column before the caret\'s is put on the side the table starts at, and the sign of the button turns with the table',
+          before['turned'] == [True, True] and moved < 0 and other['fromRight'] is False and other['turned'] == [False, False] and other['sides'][0] == 0
+          and moved_other > 0 and other['over'], (before['turned'], moved, other, moved_other))
+    # Cells are made one where several are picked and one is made cells again; the first row is made titles and plain again.
+    plain = [kept['merge'], kept['split'], kept['title'], kept['titled']]
+    page.evaluate(f"{element}.view.run('pick-row')")
+    picked = page.evaluate(told)
+    press('merge-cells')
+    merged = page.evaluate(told)
+    press('split-cell')
+    split = page.evaluate(told)
+    press('title-row')
+    titled = page.evaluate(told)
+    press('title-row')
+    untitled = page.evaluate(told)
+    check('the bar merges picked cells and splits them again, and makes the first row titles and plain again, lit while it is',
+          plain == ['off', 'off', 'false', 0] and picked['merge'] == 'plain' and merged['count'] < picked['count'] and merged['split'] == 'plain'
+          and split['count'] == picked['count'] and titled['title'] == 'true' and titled['titled'] == titled['cols'] and untitled['title'] == 'false'
+          and untitled['titled'] == 0 and untitled['inTable'], (plain, picked['merge'], merged['count'], merged['split'], split['count'], titled['title'], titled['titled'], untitled['title']))
+    # It follows the size the pages are shown at, and the window as it is scrolled.
+    page.evaluate(f"{element}.view.setZoom(1.5)")
+    large = page.evaluate(told)
+    page.evaluate(f"{element}.view.setZoom(1)")
+    for _ in range(30):
+        page.evaluate(f"{element}.view.run('add-row')")
+    page.evaluate(f"(() => {{ const view = {element}.view; view.host.scrollTop += 320; }})()")
+    page.wait_for_timeout(100)
+    scrolled = page.evaluate(told)
+    check('the bar follows the size of the pages, and stays in the window when the table\'s top is scrolled out of it',
+          large['over'] and large['sides'][1] == 0 and large['seen'] and scrolled['shown'] and scrolled['seen'] and not scrolled['over'], (large, scrolled))
+    # It goes when the caret leaves the table, and where the document is only read.
+    page.evaluate(f"{element}.view.host.scrollTop = 0")
+    page.keyboard.press('ControlOrMeta+Home')
+    left = page.evaluate(told)
+    page.keyboard.press('ArrowDown')
+    back = page.evaluate(told)
+    page.evaluate(f"{element}.view.setEditable(false)")
+    read = page.evaluate(told)
+    page.evaluate(f"{element}.view.setEditable(true)")
+    written = page.evaluate(told)
+    # And it is a part of the menus that is left out by a word.
+    without = page.evaluate(f"""(async () => {{
+        const {{ menus }} = await import('./menus.js');
+        const editor = {element};
+        editor.menus.destroy();
+        const gone = document.querySelector('.ed-at-table') === null;
+        editor.menus = menus(editor.view, {{ table: false }});
+        editor.view.run('add-row');
+        await {settle};
+        return [gone, document.querySelector('.ed-at-table') === null, editor.view.can('delete-table')];
+    }})()""")
+    check('the bar goes when the caret leaves the table and in a document only read, and `table: false` leaves it out',
+          [left['shown'], left['inTable'], back['shown'], back['inTable'], read['shown'], written['shown']] == [False, False, True, True, False, True]
+          and without == [True, True, True], (left['shown'], back['shown'], read['shown'], written['shown'], without))
+    # The table taken away by its button takes the bar with it.
+    page.evaluate(f"""(async () => {{ const {{ menus }} = await import('./menus.js'); const editor = {element}; editor.menus.destroy(); editor.menus = menus(editor.view, {{}}); editor.view.run('add-row'); }})()""")
+    page.evaluate(settle)
+    press('delete-table')
+    gone = page.evaluate(told)
+    check('the bar takes the table away, and goes with it', gone['count'] == 0 and not gone['shown'] and gone['focused'] and not faults, (gone, faults))
+    page.close()
+
+
+def field_name_checks(browser, url):
+    """The name in an empty signature's box is no larger than text usually is, and fits the box, whatever text it stands in."""
+    faults = []
+    page = browser.new_page(viewport={'width': 1100, 'height': 800})
+    page.on('console', lambda m: faults.append(m.text) if m.type == 'error' else None)
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'element.html'))
+    page.wait_for_function("window.heard.includes('ready')")
+    element = "document.querySelector('ed-editor')"
+    page.evaluate(f"{element}.view.focus()")
+    page.keyboard.type('Title')
+    # The box of each field as it is told, and the box around the dark ink inside it, in CSS pixels.
+    told = f"""(async () => {{
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        const view = {element}.view;
+        const canvas = document.querySelector('.ed-page[data-page="0"] canvas');
+        const sheet = canvas.getBoundingClientRect();
+        const k = canvas.width / canvas.clientWidth;
+        return view.ask('fields').map((field) => {{
+            const box = view.boxOf(field);
+            const [left, top] = [Math.round((box.left - sheet.left) * k), Math.round((box.top - sheet.top) * k)];
+            const [width, height] = [Math.round(box.width * k), Math.round(box.height * k)];
+            const data = canvas.getContext('2d').getImageData(left, top, width, height).data;
+            let [first, last, from, to] = [height, -1, width, -1];
+            for (let y = 0; y < height; y += 1) for (let x = 0; x < width; x += 1) {{
+                const at = (y * width + x) * 4;
+                if (data[at] < 110 && data[at + 1] < 110 && data[at + 2] < 110) {{
+                    first = Math.min(first, y); last = Math.max(last, y); from = Math.min(from, x); to = Math.max(to, x);
+                }}
+            }}
+            return {{ id: field.id, width: field.width, height: field.height, ink: [(to - from + 1) / k, (last - first + 1) / k], box: [box.width, box.height] }};
+        }});
+    }})()"""
+    made = page.evaluate(f"""(() => {{
+        const view = {element}.view;
+        view.run('set-heading', {{ level: 1 }});
+        view.run('insert-field', {{ id: 'sig', name: 'Signature', type: 'signature' }});
+        view.run('insert-field', {{ id: 'ini', name: 'Initials of the first party', type: 'initials' }});
+        return view.look().size;
+    }})()""")
+    sig, ini = page.evaluate(told)
+    pt = 96 / 72
+    check('in a title, the name in an empty signature\'s box is no larger than text usually is, and the box is the size it says',
+          made > 12 * 64 and [sig['width'], sig['height']] == [12000, 3840] and 4 < sig['ink'][1] <= 12 * pt and sig['ink'][0] < sig['box'][0] / 2, (made, sig))
+    check('a name too long for its box is written smaller, on one line inside the box, which stays as wide as it says',
+          [ini['width'], ini['height']] == [6192, 2064] and 3 < ini['ink'][1] <= 10 * pt and ini['ink'][0] <= ini['box'][0] - 6 and not faults, (ini, faults))
+    page.close()
+
+
 def look_checks(browser, url):
     """Looks cleared, looks taken from one text to another, and the document counted, from the bar."""
     faults = []
@@ -3632,6 +3933,9 @@ def main():
             bar_checks(browser, url)
             look_checks(browser, url)
             narrow_bar_checks(browser, url)
+            more_bar_checks(browser, url)
+            table_bar_checks(browser, url)
+            field_name_checks(browser, url)
             menu_checks(browser, url)
             put_checks(browser, url)
             synth_checks(browser, url)
@@ -3857,6 +4161,9 @@ def main():
         bar_checks(browser, url)
         look_checks(browser, url)
         narrow_bar_checks(browser, url)
+        more_bar_checks(browser, url)
+        table_bar_checks(browser, url)
+        field_name_checks(browser, url)
         menu_checks(browser, url)
         put_checks(browser, url)
         synth_checks(browser, url)

@@ -512,7 +512,10 @@ fn text_is_cut_where_its_direction_turns() {
     let said: Vec<(&str, bool)> = cut.iter().map(|(text, rtl)| (text.as_str(), *rtl)).collect();
     assert_eq!(said, [("see ", false), ("عقد ", true), ("البيع", true), (" الجديد", true), (" here", false)]);
     // A field between two Arabic words: the spaces at its sides run as the words do.
-    let field = object(Shown::Boxed { text: Arc::from("علي"), fill: Color(0xE4EC_F7FF), flows: false }, None);
+    let field = object(
+        Shown::Boxed { text: Arc::from("علي"), fill: Color(0xE4EC_F7FF), flows: false, fits: false },
+        None,
+    );
     let cut = runs(&only(mixed(
         vec![stretch("السيد ", &normal), stretch("\u{FFFC}", &field), stretch(" المحترم", &normal)],
         false,
@@ -522,7 +525,10 @@ fn text_is_cut_where_its_direction_turns() {
     // from the right, colour and all, and an empty one runs as the words beside it.
     let cut = runs(&only(mixed(vec![stretch("Name: ", &normal), stretch("\u{FFFC}", &field)], false)));
     assert_eq!(cut, [("Name: ".to_owned(), false), ("\u{A0}علي\u{A0}".to_owned(), true)]);
-    let blank = object(Shown::Boxed { text: Arc::from(""), fill: Color(0xFFF1_C2FF), flows: false }, None);
+    let blank = object(
+        Shown::Boxed { text: Arc::from(""), fill: Color(0xFFF1_C2FF), flows: false, fits: false },
+        None,
+    );
     let cut = runs(&only(mixed(
         vec![stretch("السيد ", &normal), stretch("\u{FFFC}", &blank), stretch(" المحترم", &normal)],
         false,
@@ -1051,7 +1057,9 @@ fn pictures_are_carried_in_the_file() {
 #[test]
 fn a_field_is_its_text_on_its_colour() {
     let (empty, filled) = (Color(0xFFF1_C2FF), Color(0xE4EC_F7FF));
-    let boxed = |text: &str, fill| object(Shown::Boxed { text: Arc::from(text), fill, flows: false }, None);
+    let boxed = |text: &str, fill| {
+        object(Shown::Boxed { text: Arc::from(text), fill, flows: false, fits: false }, None)
+    };
     let said = only(with_objects(boxed("Ali", filled), 1));
     assert_eq!(runs(&said), [("\u{A0}Ali\u{A0}".to_owned(), false)], "{said}");
     assert!(said.contains(r#"<w:shd w:val="clear" w:color="auto" w:fill="E4ECF7"/>"#), "{said}");
@@ -1071,7 +1079,7 @@ fn a_field_is_its_text_on_its_colour() {
     assert!(clean(with_objects(boxed("x", other), 1)).contains(r#"w:fill="0000FF""#));
     // A field that floats is a box over the page with its text in it.
     let floating = object(
-        Shown::Boxed { text: Arc::from("توقيع"), fill: empty, flows: false },
+        Shown::Boxed { text: Arc::from("توقيع"), fill: empty, flows: false, fits: false },
         Some((Au::ZERO, Au::points(20))),
     );
     let said = only(Passage { rtl: true, ..with_objects(floating.clone(), 1) });

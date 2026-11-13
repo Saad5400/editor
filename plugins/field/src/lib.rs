@@ -250,7 +250,12 @@ fn look(props: &Props, style: &mut TextStyle) {
         Some(value) if text(props, KIND).is_some_and(|kind| &**kind == "date") => {
             let format = text(props, FORMAT).map(|format| &**format);
             let from_left = text(props, DIRECTION).is_some_and(|dir| &**dir == "ltr");
-            Shown::Boxed { text: Arc::from(date_text(value, format, from_left)), fill: filled, flows }
+            Shown::Boxed {
+                text: Arc::from(date_text(value, format, from_left)),
+                fill: filled,
+                flows,
+                fits: false,
+            }
         }
         // What was chosen of several is read as a list, in the script it is written in.
         Some(value)
@@ -260,11 +265,14 @@ fn look(props: &Props, style: &mut TextStyle) {
         {
             let arabic = value.chars().find_map(ed_api::inline::strong) == Some(true);
             let listed = value.split(BETWEEN).collect::<Vec<_>>().join(if arabic { "، " } else { ", " });
-            Shown::Boxed { text: Arc::from(listed), fill: filled, flows }
+            Shown::Boxed { text: Arc::from(listed), fill: filled, flows, fits: false }
         }
-        Some(value) => {
-            Shown::Boxed { text: Arc::clone(text(props, SHOWN).unwrap_or(value)), fill: filled, flows }
-        }
+        Some(value) => Shown::Boxed {
+            text: Arc::clone(text(props, SHOWN).unwrap_or(value)),
+            fill: filled,
+            flows,
+            fits: false,
+        },
         None => {
             let name = text(props, NAME).map_or_else(|| Arc::from(""), Arc::clone);
             // A field the document waits for stands out among the empty ones.
@@ -273,6 +281,8 @@ fn look(props: &Props, style: &mut TextStyle) {
                 text: name,
                 fill: own.unwrap_or(if must { WAITED_FOR } else { EMPTY }),
                 flows: false,
+                // What is drawn into its box later is as large as the box says: its name fits it.
+                fits: drawn,
             }
         }
     };

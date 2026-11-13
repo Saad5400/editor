@@ -152,8 +152,17 @@ const bar = toolbar(view, document.getElementById('bar'), {
 ```
 
 On a screen narrower than 640 pixels the bar is one row that is drawn through sideways, with
-its boxes whole in the window; `rows: 'wrap'` keeps it in rows there, `rows: 'one'` makes it one
-row everywhere.
+its boxes whole in the window; `rows: 'wrap'` keeps it in rows there, `rows: 'scroll'` makes it
+that one row everywhere.
+
+`rows: 'one'` (on the element: `toolbar-rows="one"`) keeps the bar to one row at any width and
+drops nothing: the items its width has no room for stand behind a button at the bar's end (⋯,
+`more` among the words) that opens a small box holding them, in their order. They are the very
+items — a list, a colour, a picture's file, a button lit while it is on — and do there what they
+do in the bar. The box follows the window as it is made wider or narrower, stays inside it
+whichever way the page reads, and closes at Escape or a press outside it. From the keys the
+button is the bar's last stop: Enter or the arrow down opens the box and goes into it, the
+arrows walk it, Escape comes back to the button.
 
 - **Ready items**: `undo`, `redo`, `block` (paragraph or a title of one of six levels), `font`
   (the families the page gave — `fonts` in the options, else `view.families` — showing the family
@@ -217,6 +226,15 @@ const menu = menus(view, {
 - **At the other button of the mouse** what can be done where it was pressed (`context`): cut,
   copy and paste, and in a table its rows, columns and cells — made, moved a place, made once
   more, taken away.
+- **At the table the caret is in** a small bar over the table's top edge (`table`, by default
+  `TABLE`; `table: false` leaves it out): a row above or below, a column before or after — before
+  is the side the table starts at, the right in a table read from the right —, the row or the
+  column taken out, the picked cells made one and a merged cell made cells again (grey where
+  there is nothing to merge or split), the first row made a row of titles or plain again, the
+  table taken out. They run the commands the list at the other button runs, by the same words,
+  and leave the caret and the keys in the table. The bar goes when the caret leaves the table or
+  the document is shown to be read only, follows the size of the pages, and where the table's
+  top is scrolled out of the window stands under the table, or at the window's edge.
 - An entry is a name from `ENTRIES` or of a toolbar button, `'|'` for a line between groups, or
   your own `{ name, label, run(view), can?(view) }`. `false` leaves a part out. Words by `lang`
   and `words`, as the toolbar's.
@@ -254,6 +272,11 @@ shift key turns the one into the other — and is given a name of its own where 
 put something in are run from a drag (`insert-field`, `insert-image`, `insert-clause`,
 `insert-table`, `insert-rule`; `mount(host, { droppable: [...] })` names others): a thing dragged
 from another page runs nothing else.
+
+An empty field shows its name in its box. In a field that is drawn into — a signature, initials,
+a stamp — the name is no larger than text usually is (12 points) whatever text the field stands
+in, and is written smaller, down to 6 points, to lie in the box on one line: the box is as large
+as it says, on the pages and in the PDF. Any other field's name is written as the text around it.
 
 ## Notes
 

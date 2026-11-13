@@ -47,6 +47,12 @@
             if (query.has('toolbar')) {
                 editor.setAttribute('toolbar', query.get('toolbar'));
             }
+            if (query.has('rows')) {
+                editor.setAttribute('toolbar-rows', query.get('rows'));
+            }
+            if (query.has('lang')) {
+                editor.setAttribute('lang', query.get('lang'));
+            }
             editor.setAttribute(
                 'fonts',
                 JSON.stringify([

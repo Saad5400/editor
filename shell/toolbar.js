@@ -11,6 +11,10 @@
 // `options` (`[[value, words], …]`) it is a list to choose from and `on` answers the value shown;
 // with `input: 'color'` a colour to choose. `words` replaces any of the words shown, by item name.
 // The look is the page's to give: the bar's colours are the CSS variables `--ed-bar-*`.
+// `rows` says what becomes of items the width has no room for: `'wrap'` puts them in further
+// rows, `'one'` keeps one row and puts them behind a button at its end (⋯) that opens a small
+// box holding them, `'scroll'` keeps one row that is drawn through sideways; said nothing, it is
+// rows on a wide screen and the row drawn through on one as narrow as a telephone's.
 //
 // Answers `{ element, refresh(), destroy() }`.
 
@@ -284,6 +288,7 @@ export const WORDS = {
         'count-picked': 'كلمات النص المحدد',
         table: 'إدراج جدول',
         picture: 'إدراج صورة',
+        more: 'باقي أدوات التنسيق',
     },
     en: {
         bar: 'Formatting',
@@ -348,6 +353,7 @@ export const WORDS = {
         'count-picked': 'Words in the picked text',
         table: 'Table',
         picture: 'Picture',
+        more: 'More formatting tools',
     },
 };
 
@@ -371,7 +377,14 @@ border-radius:var(--ed-bar-round,6px);background:none;color:inherit;font:inherit
 .ed-bar.ed-bar-row{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain}
 .ed-bar.ed-bar-row::-webkit-scrollbar{display:none}
 .ed-bar.ed-bar-row>*{flex:none}
-.ed-bar.ed-bar-row .ed-bar-says{position:fixed}
+.ed-bar.ed-bar-row .ed-bar-says,.ed-bar.ed-bar-fold .ed-bar-says{position:fixed}
+.ed-bar.ed-bar-fold{flex-wrap:nowrap;overflow:hidden}
+.ed-bar.ed-bar-fold>*{flex:none}
+.ed-bar-more{position:fixed;z-index:6;display:none;flex-wrap:wrap;align-items:center;gap:var(--ed-bar-gap,2px);
+max-width:min(330px,calc(100vw - 8px));padding:6px 8px;border:1px solid var(--ed-bar-line,#d0d4d9);border-radius:8px;
+background:var(--ed-bar-back,#f6f7f8);box-shadow:0 4px 14px rgb(0 0 0 / .16)}
+.ed-bar-more.ed-open{display:flex}
+.ed-bar-more>.ed-gap:first-child,.ed-bar-more>.ed-gap:last-child{display:none}
 .ed-bar-says{position:absolute;z-index:6;display:grid;gap:4px;min-width:190px;padding:8px 10px;border:1px solid var(--ed-bar-line,#d0d4d9);
 border-radius:8px;background:var(--ed-bar-back,#fff);color:var(--ed-bar-ink,#212529);box-shadow:0 4px 14px rgb(0 0 0 / .16);font-size:13px}
 .ed-bar-says div{display:flex;justify-content:space-between;gap:16px}
@@ -430,8 +443,9 @@ export function toolbar(view, host, options = {}) {
     // A box stands under its button, from the button's own edge, and inside the bar's width.
     const under = (box, element) => {
         // In a bar of one row, which is drawn through sideways, a box stands by the window: it
-        // is not cut off where the bar ends.
-        if (bar.classList.contains('ed-bar-row')) {
+        // is not cut off where the bar ends. So it is in a bar that keeps what has no room behind
+        // a button, and for an item that stands in that button's box.
+        if (bar.classList.contains('ed-bar-row') || bar.classList.contains('ed-bar-fold')) {
             const at = element.getBoundingClientRect();
             const room = bar.ownerDocument.defaultView.innerWidth;
             box.style.top = `${at.bottom + 4}px`;
@@ -650,6 +664,9 @@ export function toolbar(view, host, options = {}) {
         }
         if (!item.away) {
             view.focus();
+        } else {
+            // The keys went elsewhere: the box the item stood in is in nobody's way.
+            shut();
         }
     };
     const face = (item, into) => {
@@ -779,35 +796,171 @@ export function toolbar(view, host, options = {}) {
         bar.append(element);
         shown.push({ item, element });
     }
-    // The bar is one stop of the Tab key: the arrows walk it, as a toolbar's keys do everywhere,
-    // Home and End go to its ends, and Tab comes back to the item that was left.
-    let stop_at = null;
-    const rove = (to) => {
-        stop_at = to ?? stop_at;
-        const open = shown.map(({ element }) => element).filter((element) => !element.disabled && element.getAttribute('aria-disabled') !== 'true');
-        const held = open.includes(stop_at) ? stop_at : open[0];
-        for (const { element } of shown) {
-            element.tabIndex = element === held ? 0 : -1;
+    // What the bar's width has no room for, where the bar is kept to one row (`rows: 'one'`):
+    // a button at the bar's end, and under it a box that holds those items — the very ones, in
+    // their order, so that each does and shows there what it does and shows in the bar.
+    const pieces = [...bar.children];
+    let more = null;
+    // The box stands under its button, its far edge under the button's, and inside the window.
+    const stand = () => {
+        const at = more.button.getBoundingClientRect();
+        const room = page.defaultView.innerWidth;
+        const wide = more.panel.offsetWidth;
+        more.panel.style.top = `${at.bottom + 4}px`;
+        more.panel.style.left = `${Math.min(Math.max(bar.dir === 'rtl' ? at.left : at.right - wide, 4), Math.max(room - wide - 4, 4))}px`;
+    };
+    const outside = (event) => {
+        const path = event.composedPath();
+        if (!path.includes(more.panel) && !path.includes(more.button)) {
+            shut();
         }
     };
+    // Escape closes the box wherever the keys are; from inside it they go back to its button.
+    const escape = (event) => {
+        if (event.key === 'Escape') {
+            const within = more.panel.contains(bar.getRootNode().activeElement);
+            shut();
+            if (within) {
+                more.button.focus();
+            }
+        }
+    };
+    const follow = (event) => !more.panel.contains(event.target) && stand();
+    function shut() {
+        if (!more?.open) {
+            return;
+        }
+        more.open = false;
+        more.panel.classList.remove('ed-open');
+        more.button.setAttribute('aria-expanded', 'false');
+        more.button.setAttribute('aria-pressed', 'false');
+        page.removeEventListener('pointerdown', outside, true);
+        page.removeEventListener('keydown', escape, true);
+        page.defaultView.removeEventListener('scroll', follow, true);
+        rove();
+    }
+    const unfold = () => {
+        more.open = true;
+        more.panel.classList.add('ed-open');
+        more.button.setAttribute('aria-expanded', 'true');
+        more.button.setAttribute('aria-pressed', 'true');
+        stand();
+        page.addEventListener('pointerdown', outside, true);
+        page.addEventListener('keydown', escape, true);
+        // The bar may be carried along as something around it is scrolled: the box goes with its button.
+        page.defaultView.addEventListener('scroll', follow, true);
+        rove();
+    };
+    if (options.rows === 'one') {
+        const button = page.createElement('button');
+        button.type = 'button';
+        button.dataset.more = '';
+        button.textContent = '⋯';
+        button.title = say('more');
+        button.setAttribute('aria-label', say('more'));
+        button.setAttribute('aria-haspopup', 'true');
+        button.setAttribute('aria-expanded', 'false');
+        button.style.display = 'none';
+        const panel = page.createElement('div');
+        panel.className = 'ed-bar-more';
+        panel.setAttribute('role', 'group');
+        panel.setAttribute('aria-label', say('more'));
+        // As a button of the bar, a press in the box leaves the keys where they are.
+        panel.addEventListener('mousedown', (event) => event.target.tagName !== 'SELECT' && event.preventDefault());
+        button.addEventListener('mousedown', (event) => event.preventDefault());
+        more = { button, panel, open: false };
+        button.addEventListener('click', (event) => {
+            if (more.open) {
+                shut();
+                return;
+            }
+            unfold();
+            // Opened from the keys, the keys go on into it.
+            if (event.detail === 0) {
+                stops().find((element) => panel.contains(element))?.focus();
+            }
+        });
+        bar.append(button, panel);
+    }
+    // Each piece goes back into the bar, and from the bar's end as many go behind the button as
+    // must for the rest and the button to have room.
+    const fit = () => {
+        if (!more) {
+            return;
+        }
+        const held = bar.getRootNode().activeElement;
+        telling?.box.remove();
+        telling = null;
+        for (const piece of pieces) {
+            bar.insertBefore(piece, more.button);
+        }
+        more.button.style.display = 'none';
+        // A bar that is not shown has no width to measure by.
+        if (bar.clientWidth > 0 && bar.scrollWidth > bar.clientWidth) {
+            more.button.style.display = '';
+            let at = pieces.length;
+            const gap = () => pieces[at - 1].classList.contains('ed-gap');
+            while (at > 0 && (bar.scrollWidth > bar.clientWidth || gap())) {
+                at -= 1;
+                more.panel.prepend(pieces[at]);
+            }
+        }
+        if (!more.panel.querySelector('[data-item]')) {
+            shut();
+        } else if (more.open) {
+            stand();
+        }
+        if (held && held !== page.body && bar.contains(held) && held.isConnected) {
+            held.focus();
+        }
+        rove();
+    };
+    // The bar is one stop of the Tab key: the arrows walk it, as a toolbar's keys do everywhere,
+    // Home and End go to its ends, and Tab comes back to the item that was left. What stands
+    // behind the button for the rest is walked after that button, while its box is open.
+    let stop_at = null;
+    const live = (element) => !element.disabled && element.getAttribute('aria-disabled') !== 'true';
+    function stops() {
+        const items = shown.map(({ element }) => element).filter(live);
+        if (!more || more.button.style.display === 'none') {
+            return items;
+        }
+        const behind = (element) => more.panel.contains(element);
+        return [...items.filter((element) => !behind(element)), more.button, ...(more.open ? items.filter(behind) : [])];
+    }
+    function rove(to) {
+        stop_at = to ?? stop_at;
+        const open = stops();
+        const held = open.includes(stop_at) ? stop_at : open[0];
+        for (const element of [...shown.map((one) => one.element), ...(more ? [more.button] : [])]) {
+            element.tabIndex = element === held ? 0 : -1;
+        }
+    }
     bar.addEventListener('focusin', (event) => {
-        const item = event.target.closest('[data-item]');
+        const item = event.target.closest('[data-item],[data-more]');
         if (item && bar.contains(item)) {
             rove(item);
         }
     });
     bar.addEventListener('keydown', (event) => {
+        // The arrow down opens the box of the rest from its button, as it opens a list.
+        if (more && event.target === more.button && event.key === 'ArrowDown' && !more.open) {
+            event.preventDefault();
+            unfold();
+            stops().find((element) => more.panel.contains(element))?.focus();
+            return;
+        }
         const step = { ArrowRight: bar.dir === 'rtl' ? -1 : 1, ArrowLeft: bar.dir === 'rtl' ? 1 : -1 }[event.key];
         const edge = { Home: 0, End: -1 }[event.key];
         // A list of choices keeps its own arrows: only the sideways ones leave it.
         if ((!step && edge === undefined) || (event.target.tagName === 'SELECT' && edge !== undefined)) {
             return;
         }
-        const stops = shown.map(({ element }) => element).filter((element) => !element.disabled && element.getAttribute('aria-disabled') !== 'true');
-        const at = stops.indexOf(event.target.closest('[data-item]'));
+        const all = stops();
+        const at = all.indexOf(event.target.closest('[data-item],[data-more]'));
         if (at >= 0) {
             event.preventDefault();
-            const to = edge === undefined ? stops[(at + step + stops.length) % stops.length] : stops.at(edge);
+            const to = edge === undefined ? all[(at + step + all.length) % all.length] : all.at(edge);
             to.focus();
         }
     });
@@ -861,14 +1014,19 @@ export function toolbar(view, host, options = {}) {
     host.append(bar);
     refresh();
     // On a narrow screen — a telephone — the bar is one row, drawn through sideways, and not a
-    // third of the screen in rows: `rows: 'wrap'` keeps it in rows, `rows: 'one'` in one always.
+    // third of the screen in rows: `rows: 'wrap'` keeps it in rows, `rows: 'scroll'` in that one
+    // row always. `rows: 'one'` is one row at any width with the rest behind a button: a finger
+    // draws a row through sideways without thinking, a mouse does not.
     const narrow = () => {
         // Once it is one row it stays so until there is clearly room for rows: a host that is
         // as wide as what it holds would else turn it back and forth.
         const was = bar.classList.contains('ed-bar-row');
         const room = bar.parentElement?.clientWidth || bar.clientWidth;
-        const one = options.rows === 'one' || (options.rows !== 'wrap' && room > 0 && room < (was ? 700 : 640));
+        const folds = options.rows === 'one';
+        const one = options.rows === 'scroll' || (!folds && options.rows !== 'wrap' && room > 0 && room < (was ? 700 : 640));
         bar.classList.toggle('ed-bar-row', one);
+        bar.classList.toggle('ed-bar-fold', folds);
+        fit();
     };
     // A box under a button stands by the window in a bar of one row: drawn through sideways,
     // the bar leaves it behind, so it goes.
@@ -899,6 +1057,7 @@ export function toolbar(view, host, options = {}) {
         refresh,
         destroy() {
             stop();
+            shut();
             watched?.disconnect();
             cancelAnimationFrame(waiting);
             bar.remove();

@@ -6,7 +6,11 @@
 //   - a list at the other button of the mouse (`context`),
 //   - a small bar at the picture last pressed on (`picture`: names of `PICTURE`, or items of
 //     the application's own as the toolbar takes them): float it or put it back in its line,
-//     keep it as it is, say what it shows, cut it to a part of itself, take it out.
+//     keep it as it is, say what it shows, cut it to a part of itself, take it out,
+//   - a small bar at the table the caret is in (`table`: names of `TABLE`, or items of the
+//     application's own): a row above or below, a column before or after, the row or the column
+//     taken out, cells made one and one made cells again, the first row made titles, the table
+//     taken out — what the list at the other button of the mouse does there, by the same words.
 //
 //   const menu = menus(view);
 //   const menu = menus(view, { picked: ['bold', 'italic', 'link'], context: false, lang: 'en',
@@ -62,6 +66,7 @@ export const ENTRIES = {
 export const PICKED = ['bold', 'italic', 'underline', 'strike', 'link', 'color', 'highlight'];
 export const SLASH = ['paragraph', 'title-1', 'title-2', 'title-3', '|', 'bullets', 'numbers', 'checks', 'quote', '|', 'table', 'rule', 'picture', 'note'];
 export const PICTURE = ['picture-float', 'picture-wrap', 'picture-lock', 'picture-alt', 'picture-crop', '|', 'picture-remove'];
+export const TABLE = ['add-row-above', 'add-row', 'add-column-before', 'add-column', '|', 'delete-row', 'delete-column', '|', 'merge-cells', 'split-cell', 'title-row', '|', 'delete-table'];
 export const BLOCK = ['block-up', 'block-down', '|', 'paragraph', 'title-1', 'title-2', 'title-3', 'bullets', 'numbers', 'checks', 'quote', '|', 'block-remove'];
 export const CONTEXT = [
     'cut', 'copy', 'paste', '|',
@@ -150,8 +155,27 @@ export const WORDS = {
     },
 };
 
+/** The grey behind a cell of titles, as the table's plugin gives it. */
+const TITLES = 0xf5f5f5ff;
+
+/** What each button of a table's bar is drawn as: a row or a column with a sign beside it. */
+const TABLE_DRAWN = {
+    'add-row-above': 'M2 9h12v4.5H2zM8 2v5M5.5 4.5h5',
+    'add-row': 'M2 2.5h12V7H2zM8 9v5M5.5 11.5h5',
+    'add-column-before': 'M9 2h4.5v12H9zM4.5 5.5v5M2 8h5',
+    'add-column': 'M2.5 2H7v12H2.5zM11.5 5.5v5M9 8h5',
+    'delete-row': 'M2 5h12v6H2zM6.5 6.5l3 3M9.5 6.5l-3 3',
+    'delete-column': 'M5 2h6v12H5zM6.5 6.5l3 3M9.5 6.5l-3 3',
+    'merge-cells': 'M2 3.5h12v9H2zM3.5 8H7M5.5 6.5L7 8 5.5 9.5M12.5 8H9M10.5 6.5L9 8l1.5 1.5',
+    'split-cell': 'M2 3.5h12v9H2zM8 3.5v9M6.5 8h-3M5 6.5L3.5 8 5 9.5M9.5 8h3M11 6.5L12.5 8 11 9.5',
+    'title-row': 'M2 3h12v10H2zM2 6.5h12M6 6.5V13M10 6.5V13M4 4.75h8',
+    'delete-table': 'M3 4.5h10M6.5 4.5v-2h3v2M4.5 4.5l.7 9h5.6l.7-9',
+};
+
 const STYLE = `
 .ed-over{position:absolute;z-index:5}
+.ed-over.ed-at-table{z-index:4}
+.ed-at-table.ed-from-right svg.ed-turns{transform:scaleX(-1)}
 .ed-over .ed-bar{border:1px solid var(--ed-bar-line,#d0d4d9);border-radius:8px;flex-wrap:nowrap;
 box-shadow:var(--ed-list-shadow,0 4px 14px rgb(0 0 0 / .16));padding:3px 4px}
 .ed-list{min-width:190px;max-height:280px;overflow-y:auto;padding:4px;border-radius:8px;box-sizing:border-box;
@@ -549,6 +573,107 @@ export function menus(view, options = {}) {
         return true;
     };
 
+    // --- A small bar at the table the caret is in. ---
+    const tables = options.table === false ? null : (options.table ?? TABLE);
+    /**
+     * The table the caret is in, as its cells on the caret's page tell it: the box around them,
+     * whether its columns run from the right, and whether its first row is one of titles.
+     */
+    const tabled = () => {
+        const caret = view.state.caret;
+        if (!tables || !caret || view.touching || view.editable === false || !view.can('delete-table')) {
+            return null;
+        }
+        // The caret's cell is the one it stands in — the smallest, where a table is in a cell.
+        const [x, y] = [caret.x, caret.y + caret.height / 2];
+        const far = (cell) => Math.max(cell.x - x, x - cell.x - cell.width, 0) + Math.max(cell.y - y, y - cell.y - cell.height, 0);
+        const cells = view.cellsOn(caret.page);
+        const [own] = [...cells].sort((a, b) => far(a) - far(b) || a.width * a.height - b.width * b.height);
+        if (!own) {
+            return null;
+        }
+        const rest = cells.filter((cell) => cell.table === own.table);
+        const left = Math.min(...rest.map((cell) => cell.x));
+        const top = Math.min(...rest.map((cell) => cell.y));
+        const beside = rest.find((cell) => cell.row === own.row && cell.col > own.col) ?? rest.find((cell) => cell.row === own.row && cell.col < own.col);
+        return {
+            page: caret.page,
+            x: left,
+            y: top,
+            width: Math.max(...rest.map((cell) => cell.x + cell.width)) - left,
+            height: Math.max(...rest.map((cell) => cell.y + cell.height)) - top,
+            fromRight: beside ? beside.x < own.x === beside.col > own.col : dir === 'rtl',
+            titled: rest.some((cell) => cell.row === 0 && cell.fill === TITLES),
+        };
+    };
+    const TABLES = Object.fromEntries(Object.entries(TABLE_DRAWN).map(([name, draw]) => [name, { draw, command: ENTRIES[name].can, run: ENTRIES[name].run }]));
+    // The first row is made titles, or plain again where it is titles already.
+    Object.assign(TABLES['title-row'], {
+        on: () => tabled()?.titled === true,
+        can: () => view.can('set-table-titles', { row: tabled()?.titled !== true }),
+        run: () => view.run('set-table-titles', { row: tabled()?.titled !== true }),
+    });
+    let at_table = null;
+    const untable = () => {
+        at_table?.bar.destroy();
+        at_table?.box.remove();
+        at_table = null;
+    };
+    const table = () => {
+        const found = tabled();
+        if (!found) {
+            untable();
+            return;
+        }
+        if (!at_table) {
+            const box = page.createElement('div');
+            box.className = 'ed-over ed-float ed-at-table';
+            shield(box);
+            view.pages.append(box);
+            const items = tables.map((given) => (typeof given === 'string' && TABLES[given] ? { name: given, ...TABLES[given] } : given));
+            at_table = { box, bar: toolbar(view, box, { items, lang, dir, words }) };
+            // A column comes before another on the side the table starts at: its sign turns with the table.
+            for (const drawing of box.querySelectorAll('[data-item^="add-column"] svg')) {
+                drawing.classList.add('ed-turns');
+            }
+        }
+        at_table.box.classList.toggle('ed-from-right', found.fromRight);
+        const k = view.scale / 64;
+        const spot = view.spot(found);
+        const { offsetWidth, offsetHeight } = at_table.box;
+        // What of the pages the window shows, in the pages' own pixels.
+        const [seen, all] = [view.host.getBoundingClientRect(), view.pages.getBoundingClientRect()];
+        const top = seen.top - all.top + (view.covered?.() ?? 0);
+        const bottom = Math.min(seen.top - all.top + view.host.clientHeight, view.pages.clientHeight);
+        // Over the table's top edge, clear of its first row; under its last row where the window
+        // shows no room above; and where it shows neither, at the window's edge the caret is
+        // further from.
+        const above = spot.top - offsetHeight - 6;
+        const under = spot.top + found.height * k + 6;
+        const caret = view.spot(view.state.caret).top;
+        const edge = caret - top < bottom - caret ? bottom - offsetHeight - 4 : top + 4;
+        const down = above >= top ? above : under + offsetHeight <= bottom ? under : edge;
+        // From the side the table starts at, and inside what the window shows.
+        const from = found.fromRight ? spot.left + found.width * k - offsetWidth : spot.left;
+        const left = Math.max(seen.left - all.left, 0) + 4;
+        const right = Math.min(seen.left - all.left + view.host.clientWidth, view.pages.clientWidth) - offsetWidth - 4;
+        at_table.box.style.left = `${Math.min(Math.max(from, left), Math.max(right, left))}px`;
+        at_table.box.style.top = `${Math.max(down, 0)}px`;
+    };
+    if (tables) {
+        // The window shows another part of the table: the bar stays where it can be seen.
+        let moving = 0;
+        listen(view.host, 'scroll', () => {
+            if (at_table && !moving) {
+                moving = requestAnimationFrame(() => {
+                    moving = 0;
+                    table();
+                });
+            }
+        });
+        undo.push(() => cancelAnimationFrame(moving));
+    }
+
     const float = () => {
         // A picture that was pressed on has its own bar, and the text's stays away.
         // And while words are looked for, what is picked is a place found, not text to give looks to.
@@ -610,6 +735,7 @@ export function menus(view, options = {}) {
         }
         typed();
         float();
+        table();
     });
     return {
         close,
@@ -618,6 +744,7 @@ export function menus(view, options = {}) {
             close();
             lift();
             leave();
+            untable();
             for (const one of undo) {
                 one();
             }

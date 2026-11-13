@@ -6,7 +6,9 @@
 //              fonts='[{"family":"amiri","url":"/fonts/Amiri-Regular.ttf"}]'></ed-editor>
 //
 // Attributes: `toolbar` (the ready bar of buttons over the pages: alone for the usual ones, or the
-// names of those wanted with spaces between, `|` for a gap), `lang` (`ar` or `en`: the bar's words),
+// names of those wanted with spaces between, `|` for a gap), `toolbar-rows` (`one`: the bar is one
+// row and what has no room stands behind a button at its end; `wrap`, `scroll`: as `rows` of
+// `toolbar()` in `toolbar.js`), `lang` (`ar` or `en`: the bar's words),
 // `menus` (the ready menus on the pages: a bar over picked text, a list at a `/`, at a `+` beside
 // a block and at the other button of the mouse), `server`, `doc`, `who`, `zoom`, `placeholder` (words shown while the document is empty), `hint` (words shown in the empty paragraph the caret stands in), `profile` (`text` or `plain`: an editor that offers less), `reading` (`auto`, or `true`: the document shown to
 // be read on a small screen), `fonts` (JSON, as `mount` takes them), and one of
@@ -167,6 +169,7 @@ class EdEditor extends HTMLElement {
                 this.bar = toolbar(view, top, {
                     items: this.tools ?? (names.length ? names : undefined),
                     words: this.toolWords ?? undefined,
+                    rows: said('toolbar-rows'),
                     lang: said('lang'),
                     fonts: [...new Set(JSON.parse(said('fonts') ?? '[]').map((font) => font.family))],
                 });

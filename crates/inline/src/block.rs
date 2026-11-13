@@ -74,6 +74,10 @@ const BOX_PAD: Au = Au(4 * 64);
 const BOX_LINES: usize = 12;
 /// What ends a text cut short.
 const CUT: char = '\u{2026}';
+/// The name of what is to come into a box is no larger than this — the size of text where nothing
+/// says one — and is made no smaller than `NAME_LEAST` to lie in its box.
+const NAME_SIZE: Au = Au(12 * 64);
+const NAME_LEAST: Au = Au(6 * 64);
 
 impl Looks<'_> {
     fn style(&mut self, look: &TextStyle, drawn: Option<&Drawn>) -> Arc<Style> {
@@ -126,9 +130,12 @@ impl Looks<'_> {
                     wrap: false,
                 })
             }
-            Shown::Boxed { text, fill, .. } => {
-                let inner = TextStyle { object: None, highlight: None, ..look.clone() };
+            Shown::Boxed { text, fill, fits, .. } => {
+                let mut inner = TextStyle { object: None, highlight: None, ..look.clone() };
                 let pad = BOX_PAD.times(2);
+                if *fits {
+                    inner.size = self.named(text, &inner, asked.min(room).minus(pad), height);
+                }
                 let (line, across) = self.fitted(text, &inner, room.minus(pad));
                 // A box without text is as tall as it says: a bar of colour may be thinner than a line.
                 let tall = line
@@ -146,6 +153,38 @@ impl Looks<'_> {
                 })
             }
         }
+    }
+
+    /// The size a name is written in inside the box it names what is to come into, `room` wide
+    /// and `tall`: no larger than the text around it nor than text usually is, and smaller until
+    /// its one line lies inside the box — but never too small to read, where it goes on over lines
+    /// as any box's words do.
+    fn named(&self, text: &str, look: &TextStyle, room: Au, tall: Au) -> Au {
+        let mut size = sane(look.size).min(NAME_SIZE);
+        // The size that makes `had` no more than `room`, a hair under it: what was rounded on
+        // the way does not push the line out again.
+        let less = |size: Au, room: Au, had: Au| {
+            let scaled = i64::from(size.0).saturating_mul(i64::from(room.0.max(0)));
+            Au(i32::try_from(scaled.div_euclid(i64::from(had.0.max(1)))).unwrap_or(size.0).saturating_sub(1))
+        };
+        // Glyphs are not quite as wide at one size as at another by the sizes' share: twice is enough.
+        for _ in 0..2 {
+            let line = one_line(text, &TextStyle { size, ..look.clone() }, Base::Auto, self.fonts);
+            let wide = line.rows.iter().map(|row| row.line.width).max().unwrap_or(Au::ZERO);
+            let high = line.rows.first().map_or(Au::ZERO, |row| row.height);
+            let mut smaller = size;
+            if wide > room {
+                smaller = smaller.min(less(size, room, wide));
+            }
+            if high > tall {
+                smaller = smaller.min(less(size, tall, high));
+            }
+            if smaller >= size {
+                break;
+            }
+            size = smaller.max(NAME_LEAST);
+        }
+        size
     }
 
     /// `text` set no wider than `room`: one line where it fits, as many as it needs where it does
@@ -289,7 +328,7 @@ fn is_steering(sign: char) -> bool {
 /// line, whatever they hold — and the look they are set in. `None` for any other look.
 fn flowing(look: &TextStyle, reading: bool) -> Option<(String, TextStyle)> {
     let object = look.object.as_ref()?;
-    let Shown::Boxed { text, fill, flows: true } = &object.shown else {
+    let Shown::Boxed { text, fill, flows: true, .. } = &object.shown else {
         return None;
     };
     if text.is_empty() || (object.float.is_some() && !reading) {

@@ -4690,6 +4690,51 @@ fn a_field_s_own_colour_fills_its_box_until_it_is_taken_away() {
     assert_eq!(fills(&mut world), [Color(0x00FF_00FF), field::WAITED_FOR]);
 }
 
+#[test]
+fn the_name_in_an_empty_signature_fits_its_box_whatever_the_text_around_it() {
+    let mut world = World::new(sheet(400, 2000));
+    world.write(&["Title"]);
+    world.run(heading::SET_HEADING, &Args::new().with("level", int(1)));
+    let titled = glyph_runs(&world.drawn()[0]).iter().map(|run| run.1).max().unwrap();
+    assert!(titled > pt(12), "a title is larger than text usually is: {titled:?}");
+    // The box of each empty field on the page, and the sizes its page's letters are written in.
+    let seen = |world: &mut World| {
+        let list = world.drawn().remove(0);
+        let filled = |item: &Item| match item {
+            Item::Fill { rect, color } if *color == field::WAITED_FOR => Some((rect.width, rect.height)),
+            _ => None,
+        };
+        let boxes: Vec<(Au, Au)> = list.items.iter().filter_map(filled).collect();
+        let sizes: Vec<Au> = glyph_runs(&list).iter().map(|run| run.1).collect();
+        (boxes, sizes)
+    };
+    // In a title, the name of a signature to come is no larger than text usually is, and its box
+    // is the one a signature has.
+    let field = |id: &str, kind: &str, name: &str| {
+        Args::new().with("id", word(id)).with("type", word(kind)).with("name", word(name))
+    };
+    world.run(field::INSERT_FIELD, &field("sig", "signature", "Signature"));
+    let (boxes, sizes) = seen(&mut world);
+    let usual = field::usual(Some("signature"));
+    assert_eq!(boxes, [(Au(i32::try_from(usual.0).unwrap()), Au(i32::try_from(usual.1).unwrap()))]);
+    assert_eq!(sizes.iter().filter(|size| **size == titled).count(), 1, "{sizes:?}");
+    assert!(sizes.iter().all(|size| *size == titled || *size == pt(12)), "{sizes:?}");
+    // A name longer than its box at that size is written smaller, on one line, and the box stays
+    // as wide as it says.
+    world.run(field::REMOVE_FIELD, &Args::new().with("id", word("sig")));
+    world.run(field::INSERT_FIELD, &field("ini", "initials", "Initials of the first party"));
+    let (boxes, sizes) = seen(&mut world);
+    let usual = field::usual(Some("initials"));
+    assert_eq!(boxes, [(Au(i32::try_from(usual.0).unwrap()), Au(i32::try_from(usual.1).unwrap()))]);
+    let named: Vec<Au> = sizes.iter().copied().filter(|size| *size != titled).collect();
+    assert!(matches!(named[..], [size] if size < pt(12) && size >= pt(6)), "{named:?}");
+    // A field of words is a line of the text it stands in: its name is written as that text is.
+    world.run(field::REMOVE_FIELD, &Args::new().with("id", word("ini")));
+    world.run(field::INSERT_FIELD, &field("txt", "text", "Name").with("required", AttrValue::Bool(true)));
+    let (_, sizes) = seen(&mut world);
+    assert!(sizes.iter().all(|size| *size == titled), "{sizes:?}");
+}
+
 /// The runs of letters of a page: where each starts, its baseline, how many glyphs, and its text.
 fn lettered(list: &List) -> Vec<(Au, Au, usize, String)> {
     let mut found = Vec::new();
