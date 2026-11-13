@@ -1334,6 +1334,8 @@ def put_checks(browser, url):
             view.pages.dispatchEvent(new DragEvent('drop', at));
             return over.defaultPrevented;
         }};
+        const puts = [];
+        view.onPut = (put) => puts.push(put);
         const field = (name) => ({{ name: 'insert-field', args: {{ name, type: 'text', width: 3200, height: 960 }} }});
         const taken = drop(blocks[1], 20 * 64, 300, field('inline'), false);
         drop(blocks[1], 100 * 64, 30 * 64, field('floats'), true);
@@ -1346,7 +1348,8 @@ def put_checks(browser, url):
         const fields = view.ask('fields');
         const told = (name) => {{ const found = fields.find((one) => one.name === name); return found && [Math.round(found.x / 64), Math.round(found.y / 64), found.id.length]; }};
         const second = view.ask('blocks')[1];
-        return {{ taken, ignored: ignored.defaultPrevented, count: fields.length, texts: view.ask('blocks').map((block) => block.text),
+        const made = puts.map((put) => [put.name, put.changed, fields.find((one) => one.id === put.id)?.name]);
+        return {{ made, taken, ignored: ignored.defaultPrevented, count: fields.length, texts: view.ask('blocks').map((block) => block.text),
             inline: told('inline'), floats: told('floats'), rtl: told('rtl'),
             wanted: [Math.round((second.x + 100 * 64) / 64), Math.round((second.y + 30 * 64) / 64)],
             wantedRtl: [Math.round((arabic.x - 150 * 64) / 64), Math.round((arabic.y + 40 * 64) / 64)], line: Math.round(second.y / 64) }};
@@ -1481,7 +1484,7 @@ def put_checks(browser, url):
     check('a picture dropped on a page floats where it fell, where the application asks for that', fallen is not None and fallen[0] is True and abs(fallen[1] - 120) <= 1 and abs(fallen[2] - 70) <= 1, fallen)
     check('a field dragged from the application\'s list stands in the line where it is dropped, or floats there with the shift key, from either side',
           dropped['taken'] and not dropped['ignored'] and dropped['count'] == 3 and dropped['texts'][1].count('\ufffc') >= 1 and abs(dropped['inline'][1] - dropped['line']) <= 12 and abs(dropped['inline'][0] - 92) <= 6
-          and near(dropped['floats'], dropped['wanted']) and near(dropped['rtl'], dropped['wantedRtl']) and dropped['floats'][2] == 36 and not faults, (dropped, faults))
+          and near(dropped['floats'], dropped['wanted']) and near(dropped['rtl'], dropped['wantedRtl']) and dropped['floats'][2] == 36 and dropped['made'] == [['insert-field', True, 'inline'], ['insert-field', True, 'floats'], ['insert-field', True, 'rtl']] and not faults, (dropped, faults))
 
 
 def app_checks(browser, url):

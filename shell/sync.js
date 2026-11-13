@@ -158,7 +158,7 @@ export function join(url, doc, pass = '') {
                     return;
                 }
                 const color = COLOURS[Number(actor % BigInt(COLOURS.length))];
-                this.view.showOther(actor, at, this.nameOf(who, actor), color);
+                this.view.showOther(actor, at, this.nameOf(who, actor), color, who);
             },
             /** Nobody is shown anywhere: said when the connection goes, since nothing more is heard. */
             forgetOthers() {

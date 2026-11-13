@@ -470,7 +470,11 @@ export class EditorView {
                     const asked = JSON.parse(carried);
                     // Only what puts something in: a drag from elsewhere runs no other command.
                     if (this.droppable.includes(asked.name)) {
-                        this.putAt(page, x, y, { name: asked.name, args: asked.args ?? {}, float: Boolean(asked.float) !== event.shiftKey });
+                        const before = asked.name === 'insert-field' ? new Set((this.ask('fields') ?? []).map((field) => field.id)) : null;
+                        const put = this.putAt(page, x, y, { name: asked.name, args: asked.args ?? {}, float: Boolean(asked.float) !== event.shiftKey });
+                        // Whoever let it be dragged is told what came of it: the field it made, by its id.
+                        const made = before && (this.ask('fields') ?? []).find((field) => !before.has(field.id));
+                        this.onPut({ name: asked.name, changed: Boolean(put?.changed), id: made?.id ?? null });
                         this.focus();
                     }
                 } catch {
@@ -884,11 +888,11 @@ export class EditorView {
      * their name, in a colour of four bytes (red, green, blue, how solid). Nothing for a selection
      * shows them no longer.
      */
-    showOther(who, selection, name = '', color = 0x1c7ed6ff) {
+    showOther(who, selection, name = '', color = 0x1c7ed6ff, id = null) {
         const key = BigInt(who);
         const shown = selection.length > 0 && this.engine.show_other(key, selection, color);
         if (shown) {
-            this.others.set(key, { name, color });
+            this.others.set(key, { name, color, id });
         } else {
             this.engine.show_other(key, new Uint8Array(), 0);
             this.others.delete(key);
@@ -905,14 +909,17 @@ export class EditorView {
 
     /**
      * The others who are in the document now, as far as they have shown where they are: `[{ name,
-     * color }]`, the colour as their caret's (`#rrggbb`), in the order of their names. The user
+     * color, who }]`, the colour as their caret's (`#rrggbb`), `who` as their pass said, in the order of their names. The user
      * themself is not among them.
      */
     people() {
         const hex = (color) => `#${(color >>> 8).toString(16).padStart(6, '0')}`;
-        const found = [...this.others.values()].map((other) => ({ name: other.name, color: hex(other.color) }));
+        const found = [...this.others.values()].map((other) => ({ name: other.name, color: hex(other.color), who: other.id }));
         return found.sort((a, b) => a.name.localeCompare(b.name));
     }
+
+    /** Called after something dragged from the application's own list was dropped on a page: `{ name, changed, id }`, `id` the field it made. */
+    onPut() {}
 
     /** Called with `people()` whenever who is in the document changes. */
     onPeople() {}

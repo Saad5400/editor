@@ -191,6 +191,7 @@ class EdEditor extends HTMLElement {
             view.onField = (field) => this.tell('field', field);
             view.onFocus = (focused) => this.tell('focused', { focused });
             view.onPeople = (people) => this.tell('people', people);
+            view.onPut = (put) => this.tell('put', put);
             if (link) {
                 link.onState = (state, reason) => this.tell('state', { state, reason });
             }
