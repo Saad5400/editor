@@ -146,6 +146,9 @@ struct Walk<'a> {
     cuts: BTreeMap<ed_model::NodeId, Cuts>,
     /// Where only part of the document is read: the blocks of text read, each from where to where.
     only: Option<BTreeMap<ed_model::NodeId, (u64, u64)>>,
+    /// Of the blocks read so, how many stand under each node above them: a node with fewer under
+    /// it than there are is read together with something outside it.
+    under: BTreeMap<ed_model::NodeId, usize>,
 }
 
 /// A passage cut to the text from one place to another, counted in UTF-16 units: its label goes
@@ -176,8 +179,9 @@ fn cut(mut passage: Passage, from: u64, to: u64) -> Passage {
 
 /// Of a grid read in part, what is read: nothing where no cell holds anything, what the cell holds
 /// where only one does, and otherwise the grid's rows and columns from the first cell that holds
-/// something to the last.
-fn part(mut grid: Grid) -> Vec<Piece> {
+/// something to the last. A grid that has one cell and no more, read `with` something outside it,
+/// is itself among what is read — not a part of a table but a whole one — and stays a grid.
+fn part(mut grid: Grid, with: bool) -> Vec<Piece> {
     // The rows and columns the cells that hold something lie over.
     let mut edges: Option<(usize, usize, usize, usize)> = None;
     let mut holding = 0_usize;
@@ -197,7 +201,8 @@ fn part(mut grid: Grid) -> Vec<Piece> {
     let Some((top, bottom, first, last)) = edges else {
         return Vec::new();
     };
-    if holding == 1 {
+    let whole = with && grid.rows.iter().map(|line| line.cells.len()).sum::<usize>() == 1;
+    if holding == 1 && !whole {
         let cells = grid.rows.into_iter().flat_map(|line| line.cells);
         return cells.flat_map(|cell| cell.pieces).collect();
     }
@@ -382,8 +387,9 @@ impl Walk<'_> {
                 // that starts at the right, and the other way round.
                 let grid = Grid { rtl: self.rtl != grid.rtl, ..grid };
                 // Read in part, a grid is the cells that are read.
-                if self.only.is_some() {
-                    found.extend(part(grid));
+                if let Some(only) = &self.only {
+                    let inside = self.under.get(&node.id()).copied().unwrap_or(0);
+                    found.extend(part(grid, inside < only.len()));
                 } else {
                     found.push(Piece::Grid(grid));
                 }
@@ -499,9 +505,19 @@ impl Registry {
         otherwise: Geometry,
     ) -> Vec<Piece> {
         let sheet = self.layouts().geometry(doc, otherwise);
-        let only = spans.iter().map(|(node, from, to)| (*node, (*from, *to))).collect();
+        let only: BTreeMap<_, _> = spans.iter().map(|(node, from, to)| (*node, (*from, *to))).collect();
+        let mut under: BTreeMap<ed_model::NodeId, usize> = BTreeMap::new();
+        for block in only.keys() {
+            let mut above = doc.parent_of(*block);
+            while let Some(node) = above {
+                let count = under.entry(node).or_default();
+                *count = count.saturating_add(1);
+                above = doc.parent_of(node);
+            }
+        }
         let labels = self.layouts().labels(doc);
-        let walk = Walk { registry: self, labels, rtl: sheet.rtl, cuts: BTreeMap::new(), only: Some(only) };
+        let cuts = BTreeMap::new();
+        let walk = Walk { registry: self, labels, rtl: sheet.rtl, cuts, only: Some(only), under };
         let mut body = Vec::new();
         // The blocks at the head and the foot of pages are no part of the document's flow: what is
         // picked in them is read from them.
@@ -525,7 +541,7 @@ impl Registry {
         let sheet = self.layouts().geometry(doc, otherwise);
         let (cuts, notes) = review(self, doc);
         let labels = self.layouts().labels(doc);
-        let walk = Walk { registry: self, labels, rtl: sheet.rtl, cuts, only: None };
+        let walk = Walk { registry: self, labels, rtl: sheet.rtl, cuts, only: None, under: BTreeMap::new() };
         // In columns, the room a block's lines have is a column's.
         let columns = self.layouts().columns(doc);
         let (count, gap) = (i32::try_from(columns.0).unwrap_or(1).max(1), columns.1);

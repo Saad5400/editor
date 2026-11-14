@@ -2370,6 +2370,186 @@ def regular_title_checks(browser, url):
     page.close()
 
 
+def one_cell_checks(browser, url):
+    """A table of one cell stays a table through HTML — the document's, a clause's wording, what is picked across it — and words picked in its cell are words."""
+    faults = []
+    page = browser.new_page(viewport={'width': 1100, 'height': 900})
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'plain.html'))
+    page.wait_for_function('window.editor !== undefined')
+    # A table of one cell between two paragraphs: written whole, picked from outside it, and
+    # picked inside its cell.
+    read = page.evaluate("""() => {
+        const view = window.editor;
+        const { Request, MOTION } = window.wire;
+        view.run('insert-text', { text: 'Before' });
+        view.run('insert-table', { rows: 1, cols: 1 });
+        view.run('insert-text', { text: 'only cell' });
+        view.send(new Request().press(MOTION.docEnd, false));
+        view.run('insert-text', { text: 'After' });
+        const block = (text) => view.ask('blocks').find((found) => found.text === text).id;
+        const plain = (html) => html.replace(/ dir="(ltr|rtl)"/g, '');
+        const whole = plain(view.html());
+        const across = plain(view.htmlOf(block('Before'), block('After')));
+        view.send(view.request().run('pick-block', { ref: block('only cell'), from: 0, to: 4 }));
+        const some = plain(view.engine.picked_html());
+        const all = plain(view.htmlOf(block('only cell')));
+        return { whole, across, some, all, cells: view.ask('cells').length };
+    }""")
+    table = '<table><tr><td><p>only cell</p></td></tr></table>'
+    check('a table of one cell is a table in the document\'s HTML and in what is picked across it; words picked in its cell are words',
+          read == {'whole': f'<p>Before</p>{table}<p>After</p>', 'across': f'<p>Before</p>{table}<p>After</p>', 'some': '<p>only</p>', 'all': '<p>only cell</p>', 'cells': 1}, read)
+    # The document's HTML and what was picked across the table, each brought after the end: a
+    # table of one cell each time, not a paragraph.
+    again = page.evaluate("""() => {
+        const view = window.editor;
+        const block = (text) => view.ask('blocks').find((found) => found.text === text).id;
+        const tables = () => (view.html().match(/<table/g) ?? []).length;
+        const across = view.htmlOf(block('Before'), block('After'));
+        const done = [view.bring(view.html(), { after: true }), tables(), view.bring(across, { after: true }), tables()];
+        return { done, cells: view.ask('cells').length, text: view.text() };
+    }""")
+    once = 'Before\nonly cell\nAfter'
+    check('brought again — the whole document, and what was picked across the table — it is a table of one cell, not a paragraph',
+          again == {'done': [True, 2, True, 3], 'cells': 3, 'text': '\n'.join([once] * 3)}, again)
+    page.close()
+    # A clause whose body is a table of one cell, a paragraph and a table of one cell: read as a
+    # wording and put back, both are tables still.
+    page = browser.new_page(viewport={'width': 1100, 'height': 900})
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'plain.html'))
+    page.wait_for_function('window.editor !== undefined')
+    put = page.evaluate("""async () => {
+        const view = window.editor;
+        const { Request, MOTION } = window.wire;
+        const table = (text) => { view.run('insert-table', { rows: 1, cols: 1 }); view.run('insert-text', { text }); };
+        view.run('insert-text', { text: 'Before' });
+        view.run('split-block'); view.run('split-block');
+        view.run('insert-text', { text: 'After' });
+        view.send(new Request().press(MOTION.up, false));
+        view.run('insert-clause', { id: 'w', optional: true });
+        view.run('insert-text', { text: 'Title' });
+        view.send(new Request().press(MOTION.down, false));
+        view.run('insert-text', { text: 'one' });
+        table('last cell');
+        view.send(new Request().press(MOTION.up, false).press(MOTION.up, false));
+        table('first cell');
+        await view.whenComplete();
+        const stands = () => ({ text: view.text(), clauses: view.ask('clauses').map((clause) => clause.text), cells: view.ask('cells').length });
+        const made = stands();
+        const html = view.clauseHtml('w');
+        const done = view.putClauseWording(html, { id: 'w' });
+        const once = stands();
+        const same = view.clauseHtml('w') === html;
+        // A wording that is a table of one cell and nothing else.
+        const only = view.putClauseWording('<table><tr><td><p>alone</p></td></tr></table>', { id: 'w' });
+        const alone = stands();
+        const kept = view.clauseHtml('w');
+        view.putClauseWording(kept, { id: 'w' });
+        return { made, tables: (html.match(/<table/g) ?? []).length, starts: html.slice(0, 6), done, once, same, only, alone, kept: (kept.match(/<table/g) ?? []).length, twice: stands() };
+    }""")
+    check('a clause\'s wording with tables of one cell is read with them as tables and put back as it was',
+          put['made']['cells'] == 2 and put['made']['clauses'] == ['first cell\none\nlast cell'] and put['tables'] == 2 and put['starts'] == '<table' and put['done'] is True
+          and put['once'] == put['made'] and put['same'] is True, put)
+    check('a wording that is one table of one cell and no more is read as that table and put back as it',
+          put['only'] is True and put['alone']['cells'] == 1 and put['kept'] == 1 and put['twice'] == put['alone'] and not faults, (put, faults))
+    page.close()
+
+
+WORD_SHEET = """<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
+<head><meta http-equiv=Content-Type content="text/html; charset=utf-8"><meta name=Generator content="Microsoft Word 15">
+<style><!--
+ /* Font Definitions */
+ @font-face {font-family:"Cambria Math"; panose-1:2 4 5 3 5 4 6 3 2 4; mso-font-charset:0; mso-generic-font-family:roman;}
+ @font-face {font-family:"Calibri Light"; panose-1:2 15 3 2 2 2 4 3 2 4;}
+ /* Style Definitions */
+ p.MsoNormal, li.MsoNormal, div.MsoNormal {mso-style-unhide:no; mso-style-qformat:yes; mso-style-parent:""; margin:0in; mso-pagination:widow-orphan; font-size:11.0pt; font-family:"Calibri",sans-serif; mso-fareast-font-family:Calibri;}
+ h1 {mso-style-priority:9; mso-style-qformat:yes; mso-style-link:"Heading 1 Char"; mso-style-next:Normal; margin-top:12.0pt; margin-right:0in; margin-bottom:0in; margin-left:0in; page-break-after:avoid; mso-outline-level:1; font-size:16.0pt; font-family:"Calibri Light",sans-serif; color:#2F5496; font-weight:normal;}
+ a:link, span.MsoHyperlink {mso-style-priority:99; color:#0563C1; text-decoration:underline;}
+ span.Heading1Char {mso-style-name:"Heading 1 Char"; mso-style-link:"Heading 1"; font-family:"Calibri Light",sans-serif; color:#2F5496;}
+ span.Stress {mso-style-name:Stress; color:green;}
+ span.BoldRun {mso-style-name:BoldRun; mso-style-unhide:no; font-weight:bold;}
+ span.Stress {mso-style-name:Stress; color:red; font-style:italic;}
+ p.Middle, li.Middle, div.Middle {mso-style-name:Middle; margin:0in; text-align:center; font-size:11.0pt; font-family:"Calibri",sans-serif;}
+ .MsoChpDefault {mso-style-type:export-only; mso-default-props:yes; font-family:"Calibri",sans-serif;}
+ @page WordSection1 {size:8.5in 11.0in; margin:1.0in 1.0in 1.0in 1.0in; mso-header-margin:.5in;}
+ div.WordSection1 {page:WordSection1;}
+ /* List Definitions */
+ @list l0 {mso-list-id:1; mso-list-type:hybrid; mso-list-template-ids:1 2 3;}
+ @list l0:level1 {mso-level-number-format:bullet; mso-level-text:\\F0B7; mso-level-tab-stop:none; text-indent:-.25in; font-family:Symbol;}
+ ol {margin-bottom:0in;}
+--></style></head>
+<body lang=EN-US style='tab-interval:.5in;word-wrap:break-word'>
+<!--StartFragment-->
+<h1>Regular heading<o:p></o:p></h1>
+<p class=MsoNormal>Plain, <span class=BoldRun>bold by class</span>, <span class=Stress>red by class</span>, <span class=Stress style='color:#0000FF;font-style:normal'>blue of itself</span><o:p></o:p></p>
+<p class=Middle>In the middle<o:p></o:p></p>
+<!--EndFragment-->
+</body></html>"""
+
+DOCS_SHEET = """<html><head><meta content="text/html; charset=UTF-8" http-equiv="content-type"><style type="text/css">@import url(HOST/hostile-fonts.css?kit=abc);ol{margin:0;padding:0}table td,table th{padding:0}.c2{color:#ff0000;font-weight:700;text-decoration:none;vertical-align:baseline;font-size:11pt;font-family:"Arial";font-style:normal}.c0{padding-top:0pt;padding-bottom:0pt;line-height:1.15;orphans:2;widows:2;text-align:left}.c4{font-style:italic;text-decoration:underline}.c5{text-align:center}.c6{background-color:#ffff00}.c3{background-color:#ffffff;max-width:468pt;padding:72pt 72pt 72pt 72pt}.title{padding-top:0pt;color:#000000;font-size:26pt;padding-bottom:3pt;font-family:"Arial";line-height:1.15;page-break-after:avoid;orphans:2;widows:2;text-align:left}h2{padding-top:18pt;color:#000000;font-size:16pt;padding-bottom:6pt;font-family:"Arial";line-height:1.15;page-break-after:avoid;font-weight:400;orphans:2;widows:2;text-align:left}</style></head><body class="c3 doc-content"><h2 class="c0" id="h.abc"><span>Docs heading</span></h2><p class="c0 c5"><span class="c2">Red bold</span><span> then </span><span class="c4">slanted underlined</span><span> then </span><span class="c6">marked</span></p></body></html>"""
+
+
+def sheet_checks(browser, url):
+    """Looks that pasted HTML says in a style sheet of its own, by a kind of element or a class, are read; the sheet touches nothing of the page."""
+    faults = []
+    asked = []
+    page = browser.new_page(viewport={'width': 1100, 'height': 900})
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'plain.html'))
+    page.wait_for_function('window.editor !== undefined')
+    page.on('request', lambda request: asked.append(request.url))
+    host = url.rsplit('/shell/', 1)[0]
+    OF = """(html) => {
+        const view = window.editor;
+        const done = view.bring(html, { after: true });
+        const blocks = view.ask('blocks').filter((block) => block.text);
+        return { done, html: blocks.map((block) => view.htmlOf(block.id).replaceAll(' dir="ltr"', '')), kinds: blocks.map((block) => block.kind) };
+    }"""
+    # What Word puts on a clipboard: a title its sheet alone makes regular and gives a colour, a
+    # run made bold by its class, one coloured by its class — by the later of two rules — and one
+    # that says a colour of its own.
+    word = page.evaluate(OF, WORD_SHEET)
+    title, words, middle = (word['html'] + ['', '', ''])[:3]
+    run = lambda html, text: next((part for part in re.findall(r'<span style="[^"]*">(?:<[bi]>)*[^<]*', html) if part.endswith(text)), '')
+    check('a title Word made regular in its style sheet alone comes in regular, in the sheet\'s colour',
+          word['done'] is True and word['kinds'][0] == 'heading' and title.startswith('<h1') and 'font-weight:normal' in title and 'color:#2f5496' in title and '<b>' not in title, word)
+    check('a run Word made bold by its class is bold, one coloured by its class has the colour of the later rule, and what a run says itself stands',
+          '<b>bold by class</b>' in words and '<b>' not in words.replace('<b>bold by class</b>', '')
+          and 'color:#ff0000' in run(words, 'red by class') and '<i>' in run(words, 'red by class')
+          and 'color:#0000ff' in run(words, 'blue of itself') and '<i>' not in run(words, 'blue of itself')
+          and "font-family:'Calibri'" in words and 'text-align:center' in middle, word)
+    # What Google Docs writes of a document: looks by classes of a letter and a number, a title
+    # of regular weight by a rule about titles, and a sheet of fonts to fetch.
+    docs = page.evaluate(OF, DOCS_SHEET.replace('HOST', host))
+    title, words = (docs['html'][-2:] + ['', ''])[:2]
+    check('looks Google Docs says by class are read: a regular title, red bold words, slanted underlined ones, marked ones, the middle',
+          docs['done'] is True and title.startswith('<h2') and 'font-weight:normal' in title and '<b>' not in title
+          and 'color:#ff0000' in run(words, 'Red bold') and '<b>' in run(words, 'Red bold')
+          and '<i><u>slanted underlined</u></i>' in words and 'background-color:#ffff00' in run(words, 'marked') and 'text-align:center' in words, docs)
+    # A sheet that would hide the page and fetch another, in what is pasted: read as text, it is
+    # never the page's — nothing hidden, no sheet more, nothing asked of anyone.
+    hostile = page.evaluate("""(html) => {
+        const view = window.editor;
+        const seen = () => ({ body: getComputedStyle(document.body).display, html: getComputedStyle(document.documentElement).display,
+            page: getComputedStyle(document.querySelector('.ed-page')).display, ink: getComputedStyle(document.body).color,
+            sheets: document.styleSheets.length, written: document.querySelectorAll('style, link').length });
+        const before = seen();
+        const done = view.bring(html, { after: true });
+        const garbage = ['{', '}}}{{{', '@', '@import', 'p{', 'p{color', '/*', ';;;', 'p}{color:red', '@media x{p{color:red}', '{'.repeat(5000), 'p{color:red}'.repeat(5000)];
+        const through = garbage.map((css) => view.bring(`<style>${css}</style><p>kept</p>`, { after: true }));
+        return { before, after: seen(), done, through, last: view.ask('blocks').filter((block) => block.text).map((block) => block.text).slice(-13) };
+    }""", f'<style>@import url({host}/hostile-import.css); @import "{host}/hostile-quoted.css"; body{{display:none}} html, body, div, canvas, .ed-page {{display:none !important; color:red; background:url({host}/hostile-behind.png)}} '
+          f'@font-face {{font-family:x; src:url({host}/hostile-font.woff)}} p{{color:red; background:url({host}/hostile-p.png)}}</style>'
+          f'<link rel="stylesheet" href="{host}/hostile-link.css"><p>Hostile words</p>')
+    page.wait_for_timeout(500)
+    check('a hostile style sheet in what is pasted hides nothing of the page, adds no sheet to it and fetches nothing; a sheet that cannot be read stops nothing',
+          hostile['done'] is True and hostile['before'] == hostile['after'] and hostile['after']['body'] != 'none' and hostile['after']['page'] != 'none'
+          and hostile['through'] == [True] * 12 and hostile['last'] == ['Hostile words'] + ['kept'] * 12
+          and not [address for address in asked if 'hostile' in address] and not faults, (hostile, asked, faults))
+    page.close()
+
+
 def app_checks(browser, url):
     """What an application does to the document itself: blocks by their ids, places to fill, a locked view written to, the document taken out."""
     faults = []
@@ -4245,6 +4425,8 @@ def main():
             menu_checks(browser, url)
             put_checks(browser, url)
             regular_title_checks(browser, url)
+            one_cell_checks(browser, url)
+            sheet_checks(browser, url)
             synth_checks(browser, url)
             list_checks(browser, url)
             small_checks(browser, url)
@@ -4476,6 +4658,8 @@ def main():
         menu_checks(browser, url)
         put_checks(browser, url)
         regular_title_checks(browser, url)
+        one_cell_checks(browser, url)
+        sheet_checks(browser, url)
         synth_checks(browser, url)
         list_checks(browser, url)
         small_checks(browser, url)

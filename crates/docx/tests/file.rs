@@ -723,6 +723,20 @@ fn a_table_whose_rows_stay_whole_tells_word_not_to_break_them() {
 }
 
 #[test]
+fn a_table_of_one_cell_is_written_as_a_table() {
+    let one = Grid {
+        columns: vec![Au::points(100)],
+        ..grid(vec![GridRow { height: None, cells: vec![cell(0, 1, 1, "only")] }])
+    };
+    let said = body(&prose(vec![Piece::Grid(one)]));
+    assert!(said.starts_with("<w:tbl>"), "{said}");
+    assert_eq!((times(&said, "<w:tr>"), times(&said, "<w:tc>")), (1, 1), "{said}");
+    assert!(said.contains(r#"<w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid>"#), "{said}");
+    let cell = said.split("<w:tc>").nth(1).unwrap();
+    assert!(cell.contains("<w:t>only</w:t>") || cell.contains(">only</w:t>"), "{said}");
+}
+
+#[test]
 fn a_table_is_written_with_its_columns_and_its_merged_cells() {
     let rows = vec![
         GridRow { height: None, cells: vec![cell(0, 1, 2, "tall"), cell(1, 2, 1, "wide")] },

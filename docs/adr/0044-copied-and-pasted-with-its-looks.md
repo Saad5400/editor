@@ -67,13 +67,36 @@ Enforced by `a_clause_brought_as_itself_is_a_clause_again_with_a_name_of_its_own
 
 Of a table, the cells that are picked are copied and no more: a table of the rows and columns
 from the first picked cell to the last, an empty cell picked being a cell of it; words picked
-inside one cell are words. The columns that say how wide they are say so in what is copied
+inside one cell are words. A table that is one cell and no more, picked together with
+something outside it — a block before or after, the end of a clause's title — is not a part
+of a table but the table: it is copied as a table of one cell (`part` in
+`crates/api/src/prose.rs` is told whether what is read reaches outside the grid). Picked from
+inside alone — some of the cell's words, all of them, `pick-table` — it is words: nothing
+tells that from words picked in a cell. The columns that say how wide they are say so in what is copied
 (`<col style="width:…pt">`), and a table pasted — from here or from another program that writes
 `<col>` widths — has columns as wide as they said (`0.width.<col>` of the paste command); the
 columns that said nothing share the room as before. Enforced by
 `the_columns_of_a_table_brought_are_as_wide_as_they_say` in `products/clm/tests/pages.rs`,
-`of_a_table_the_cells_picked_are_copied_and_no_more` in `bindings/wasm/tests/session.rs`, one
-check in `web-test`, planted bugs in `tools/mutants/clip.py`.
+`of_a_table_the_cells_picked_are_copied_and_no_more` and
+`a_table_of_one_cell_is_copied_as_a_table_and_words_picked_in_it_as_words` in
+`bindings/wasm/tests/session.rs`, five checks in `web-test` (`one_cell_checks` four of them),
+planted bugs in `tools/mutants/clip.py`.
+
+## Looks said in a style sheet
+
+HTML from Word and from Google Docs says much of its looks in a `<style>` of its own, by the
+kind of an element or its class. The shell reads those rules as text (`rulesOf` in
+`shell/clip.js`) and writes what each says before the `style` of the elements it is about, in
+the document the browser parsed for reading — one that is shown nowhere, runs nothing and
+fetches nothing — so that the reader finds it where it finds what an element says itself.
+Read: rules about a kind of element, a class or both, several in one rule; of what they say,
+only weight, slant, lines, colour, the colour behind, size, family, standing and side, and
+nothing that names an address. What an element says itself stands over the sheet; of two
+rules the later stands, whichever is the more exact. Passed over: whatever starts with `@`,
+rules about a place or a state, `mso-` properties, `!important` (the word is dropped). A
+sheet that cannot be read stops nothing. Enforced by four checks in `web-test`
+(`sheet_checks`: Word's clipboard, Google Docs' HTML, a sheet that would hide the page and
+fetch another, sheets that are no sheets).
 
 ## Not built yet
 

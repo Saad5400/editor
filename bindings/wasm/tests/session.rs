@@ -608,6 +608,72 @@ fn a_clause_is_copied_with_what_makes_it_a_clause_again() {
 }
 
 #[test]
+fn a_table_of_one_cell_is_copied_as_a_table_and_words_picked_in_it_as_words() {
+    use ed_product_clm::paste;
+    let mut session = open(7);
+    let table = Request::default()
+        .typed("before")
+        .run(table::INSERT_TABLE, &[("rows", Arg::Int(1)), ("cols", Arg::Int(1))]);
+    send(&mut session, table.typed("cell"));
+    let grid = r#"<table><tr><td><p dir="ltr">cell</p></td></tr></table>"#;
+    // The whole document holds the table as one.
+    assert_eq!(session.html(), format!(r#"<p dir="ltr">before</p>{grid}<p dir="ltr"><br></p>"#));
+    // Picked from outside it, the table is among what is picked: it is copied as a table.
+    send(&mut session, Request::default().press(DOC_START, false).press(DOC_END, true));
+    assert_eq!(session.picked_html(), format!(r#"<p dir="ltr">before</p>{grid}"#));
+    // From the end of the block before it — none of that block's words — it is a table too.
+    send(
+        &mut session,
+        Request::default().press(DOC_START, false).press(LINE_END, false).press(DOC_END, true),
+    );
+    assert_eq!(session.picked_html(), format!(r#"<p dir="ltr"><br></p>{grid}"#));
+    // Words picked inside its cell — some of them, or all — are words, as in any cell.
+    let end = Request::default().press(DOC_END, false).press(LEFT, false);
+    send(&mut session, end.press(LEFT, true).press(LEFT, true));
+    assert_eq!(session.picked_html(), r#"<p dir="ltr">ll</p>"#);
+    let end = Request::default().press(DOC_END, false).press(LEFT, false);
+    send(&mut session, end.press(LINE_START, true));
+    assert_eq!(session.picked_html(), r#"<p dir="ltr">cell</p>"#);
+    send(
+        &mut session,
+        Request::default().press(DOC_END, false).press(LEFT, false).run(table::PICK_TABLE, &[]),
+    );
+    assert_eq!(session.picked_html(), r#"<p dir="ltr">cell</p>"#);
+    // From inside the cell to the block after the table, the table is among what is picked.
+    let end = Request::default().press(DOC_END, false).typed("after").press(LINE_START, false);
+    send(&mut session, end.press(LEFT, false).press(LEFT, false).press(LEFT, false).press(DOC_END, true));
+    let part = r#"<table><tr><td><p dir="ltr">ll</p></td></tr></table><p dir="ltr">after</p>"#;
+    assert_eq!(session.picked_html(), part);
+    // One cell of a table of more is words where what is picked reaches no other of its cells,
+    // from outside too: only a table that is one cell is a table whole.
+    let mut wide = open(8);
+    let two = Request::default()
+        .typed("before")
+        .run(table::INSERT_TABLE, &[("rows", Arg::Int(1)), ("cols", Arg::Int(2))]);
+    send(&mut wide, two.typed("first").run(editing::TAB, &[]).typed("second"));
+    let reach = Request::default().press(DOC_START, false).press(RIGHT, true);
+    send(&mut wide, (0..8).fold(reach, |reach, _| reach.press(RIGHT, true)));
+    assert_eq!(wide.picked_html(), r#"<p dir="ltr">before</p><p dir="ltr">fi</p>"#);
+    // Brought as a reader of the HTML says it — a table of one row and one column — it is a
+    // table of one cell again, and is written as it was.
+    let brought = [
+        ("n", Arg::Int(2)),
+        ("0.n", Arg::Int(1)),
+        ("0.0.text", Arg::Str("before")),
+        ("1.kind", Arg::Str("table")),
+        ("1.rows", Arg::Int(1)),
+        ("1.cols", Arg::Int(1)),
+        ("1.0.0.n", Arg::Int(1)),
+        ("1.0.0.0.n", Arg::Int(1)),
+        ("1.0.0.0.0.text", Arg::Str("cell")),
+    ];
+    let mut other = open(9);
+    let reply = send(&mut other, Request::default().run(paste::PASTE, &brought));
+    assert_eq!(reply.results, [Ok(2)]);
+    assert!(other.html().starts_with(&format!(r#"<p dir="ltr">before</p>{grid}"#)), "{}", other.html());
+}
+
+#[test]
 fn text_of_a_title_that_says_it_is_not_bold_is_copied_and_brought_so() {
     use ed_product_clm::{clause, paste};
     let mut session = open(7);

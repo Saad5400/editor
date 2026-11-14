@@ -86,8 +86,9 @@ Status: accepted, 2026-11-12. Source: `editor-study/study/07-current-editor-inve
   `the_file_to_sign_is_without_the_tables_and_the_clauses_inside_a_clause_that_was_left`
   (`products/clm/server/tests/print.rs`), six checks in `cargo xtask web-test`
   (`clause_table_checks`); planted bugs in `tools/mutants/clause_body.py` (22, all caught).
-  Given up: a table of one cell is copied as its words (ADR 0044), so a wording read with
-  such a table puts it back as a paragraph; documents moved before this say no clause on
+  A table of one cell in a wording is read as a table (ADR 0044: it is picked with the
+  blocks around it, or with the title's end, and so is among what is picked) and put back as
+  one. Given up: documents moved before this say no clause on
   their tables — one among a clause's blocks is the clause's by `among`, one that stood last
   in an old clause's body is not until the document is moved again or the table made anew.
 

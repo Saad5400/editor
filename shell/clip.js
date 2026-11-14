@@ -1,12 +1,15 @@
 // What a clipboard holds as HTML, read into the content the `paste` command is told: blocks of text
 // with their looks, titles, items of lists and tables. The browser reads the HTML; nothing in it is
-// run or shown.
+// run or shown. What its own style sheets say of an element by its kind or its class is read as
+// what the element says itself is.
 
 const SKIPPED = new Set(['SCRIPT', 'STYLE', 'HEAD', 'META', 'TITLE', 'LINK', 'NOSCRIPT', 'TEMPLATE', 'IFRAME', 'OBJECT', 'SVG']);
 const BLOCKS = new Set(['P', 'DIV', 'LI', 'BLOCKQUOTE', 'PRE', 'SECTION', 'ARTICLE', 'HEADER', 'FOOTER', 'MAIN', 'ASIDE', 'NAV', 'DD', 'DT', 'FIGURE', 'FIGCAPTION', 'ADDRESS', 'CENTER', 'UL', 'OL', 'DL', 'FORM', 'CAPTION']);
 const TITLES = { H1: 1, H2: 2, H3: 3, H4: 4, H5: 5, H6: 6 };
-/** As many as the command takes. */
-const MOST = { blocks: 5000, runs: 2000, rows: 100, cols: 20, depth: 8, tables: 3 };
+/** As many as the command takes; of a style sheet, as many signs and rules as are read, and as many elements as are given what they say. */
+const MOST = { blocks: 5000, runs: 2000, rows: 100, cols: 20, depth: 8, tables: 3, sheet: 1 << 20, rules: 2000, styled: 50000 };
+/** What a style sheet may say of an element: the looks and the standing this reader knows said on the element itself. */
+const SHEET = new Set(['font-weight', 'font-style', 'text-decoration', 'text-decoration-line', 'vertical-align', 'color', 'background', 'background-color', 'font-size', 'font-family', 'text-align', 'direction']);
 
 let painter = null;
 /** A colour's name as the six digits the browser knows it by; null for no colour's name. */
@@ -237,6 +240,112 @@ function setOf(element, fromRight) {
 
 /** The settings of a paragraph a page of this editor writes out with it. */
 const SET = ['space-before', 'space-after', 'line-percent', 'line-exact', 'line-of-size', 'line-least'];
+
+/** Where the braces opened at `open` are closed again: the place after the closing one, or the end of the text. */
+function closed(text, open) {
+    let depth = 0;
+    for (let at = open; at < text.length; at += 1) {
+        if (text[at] === '{') {
+            depth += 1;
+        } else if (text[at] === '}') {
+            depth -= 1;
+            if (depth === 0) {
+                return at + 1;
+            }
+        }
+    }
+    return text.length;
+}
+
+/**
+ * The rules of a style sheet this reader follows, in the order they are written: for each, the
+ * elements it is about — `P`, `.name` or `P.name` — and what it says of them, as a `style` says
+ * it. Only a rule about a kind of element, a class or both is one; whatever starts with `@` (a
+ * sheet to fetch, a font, a page), a rule about a state or a place (`a:link`, `td p`) and
+ * whatever cannot be read is passed over. Of what a rule says, only the looks in `SHEET` are
+ * kept, and nothing that names an address.
+ */
+export function rulesOf(css) {
+    // Word wraps its sheet in the signs of an HTML comment, and writes comments of its own.
+    const text = String(css ?? '').slice(0, MOST.sheet).replace(/\/\*[\s\S]*?(?:\*\/|$)/g, ' ').replace(/<!--|-->/g, ' ');
+    const rules = [];
+    let at = 0;
+    while (at < text.length && rules.length < MOST.rules) {
+        const open = text.indexOf('{', at);
+        // A brace closed that none opened is passed over.
+        const head = text.slice(at, open < 0 ? text.length : open).replace(/^[\s}]+/, '');
+        if (head.startsWith('@')) {
+            // What starts with `@` ends at its first `;`, or with the braces it opens.
+            const ends = text.indexOf(';', at);
+            if (ends >= 0 && (open < 0 || ends < open)) {
+                at = ends + 1;
+                continue;
+            }
+        }
+        if (open < 0) {
+            break;
+        }
+        const end = closed(text, open);
+        // A rule the sheet ends in the middle of says what it got to say.
+        const body = text.slice(open + 1, text[end - 1] === '}' ? end - 1 : end);
+        at = end;
+        if (head.includes('@') || body.includes('{')) {
+            continue;
+        }
+        const names = [];
+        for (const one of head.split(',')) {
+            const found = /^([a-z][a-z0-9]*)?(\.-?[_a-z][-_a-z0-9]*)?$/i.exec(one.trim());
+            if (found && (found[1] || found[2])) {
+                names.push((found[1] ?? '').toUpperCase() + (found[2] ?? ''));
+            }
+        }
+        const says = [];
+        for (const one of body.split(';')) {
+            const colon = one.indexOf(':');
+            const name = one.slice(0, Math.max(colon, 0)).trim().toLowerCase();
+            const value = one.slice(colon + 1).replace(/!\s*important\s*$/i, '').trim();
+            if (SHEET.has(name) && value && value.length <= 300 && !/url\s*\(|expression|[<>{}\\@]/i.test(value)) {
+                says.push(`${name}:${value}`);
+            }
+        }
+        if (names.length && says.length) {
+            rules.push({ names, says: says.join(';') });
+        }
+    }
+    return rules;
+}
+
+/**
+ * Give every element of a document that was read — one that is shown nowhere and fetches nothing
+ * — what the document's own style sheets say of it, written before what its `style` says: so that
+ * what the element says itself stands, and of two rules the later. The sheets are read as text
+ * and never put on a page.
+ */
+function sheeted(parsed) {
+    const rules = [];
+    for (const sheet of parsed.querySelectorAll('style')) {
+        if (rules.length < MOST.rules) {
+            rules.push(...rulesOf(sheet.textContent).slice(0, MOST.rules - rules.length));
+        }
+    }
+    if (!rules.length || !parsed.body) {
+        return;
+    }
+    const about = new Map();
+    rules.forEach((rule, order) => {
+        for (const name of rule.names) {
+            about.set(name, [...(about.get(name) ?? []), [order, rule.says]]);
+        }
+    });
+    for (const element of [...parsed.body.querySelectorAll('*')].slice(0, MOST.styled)) {
+        const tag = element.tagName.toUpperCase();
+        const names = [tag, ...[...element.classList].flatMap((name) => [`.${name}`, `${tag}.${name}`])];
+        const said = names.flatMap((name) => about.get(name) ?? []).sort((one, other) => one[0] - other[0]);
+        if (said.length) {
+            element.setAttribute('style', `${said.map(([, says]) => says).join(';')};${element.getAttribute('style') ?? ''}`);
+        }
+    }
+}
 
 class Reader {
     constructor(tables) {
@@ -626,6 +735,7 @@ export function said(given, under, args, without = []) {
  */
 export function brought(html, without = []) {
     const parsed = new DOMParser().parseFromString(html, 'text/html');
+    sheeted(parsed);
     const reader = new Reader(0);
     reader.walk(parsed.body, {}, { level: null, list: null, lists: null, depth: 0, align: null, dir: null }, false);
     reader.close();

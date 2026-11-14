@@ -420,6 +420,36 @@ const TABLE: &str = r##"{"type":"doc","content":[
 ]}"##;
 
 #[test]
+fn a_table_of_one_cell_comes_over_and_is_written_as_a_table() {
+    // One in the flow of the pages and one in a clause's body.
+    let old = round(CLAUSES);
+    let body = &old["content"][1]["content"][1]["content"];
+    let kinds: Vec<&str> = body.as_array().unwrap().iter().map(|b| b["type"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["paragraph", "table", "paragraph"]);
+    let alone = r#"{"type":"doc","content":[
+      {"type":"paragraph","content":[{"type":"text","text":"Before"}]},
+      {"type":"table","content":[{"type":"tableRow","content":[{"type":"tableCell","content":[{"type":"paragraph","content":[{"type":"text","text":"only"}]}]}]}]}]}"#;
+    let doc = made(alone);
+    let grids = |doc: &Document| match doc.root().body() {
+        Body::Blocks(blocks) => {
+            let live = blocks.iter().filter(|child| child.node().is_live());
+            live.filter(|child| matches!(child.node().body(), Body::Grid(_))).count()
+        }
+        _ => 0,
+    };
+    assert_eq!(grids(&doc), 1);
+    for table in [&body[1], &export(&doc)["content"][1]] {
+        assert_eq!(table["type"], "table", "{table}");
+        let rows = table["content"].as_array().unwrap();
+        assert_eq!(rows.len(), 1, "{table}");
+        let cells = rows[0]["content"].as_array().unwrap();
+        assert_eq!(cells.len(), 1, "{table}");
+        assert_eq!(cells[0]["content"][0]["type"], "paragraph", "{table}");
+    }
+    assert_eq!(words(&export(&doc)["content"][1]["content"][0]["content"][0]["content"][0]), "only");
+}
+
+#[test]
 fn tables_keep_their_rows_their_cells_and_what_lies_over_what() {
     let old = holds(TABLE);
     let table = &old["content"][0];

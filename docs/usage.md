@@ -442,7 +442,7 @@ server gives the same of a stored document: `/v1/docs/<doc>/old`.
   tables go with it), struck out and left out of the file to sign when the clause was left,
   taken out by `remove-clause`, and an ordinary table after `unwrap-clause`; so is a clause
   inside a clause. `view.run('pick-clause-body', { id })` picks the body whole. (A table of
-  one cell is copied as its words, as anywhere.) The wordings the
+  one cell is read as a table and put back as one.) The wordings the
   old editor kept come over in the clause's `data` with an `html` each, ready for it.
 - **A clause folded to its title**: `view.fold(id)` shows a clause as its title alone, set
   fainter, in this user's view; `view.fold(id, false)` shows it whole again (each answers whether
@@ -587,6 +587,17 @@ the list they are. Text of a title that was made not bold says so in the HTML
 (`font-weight:normal`) and is not bold where it is pasted; a title in HTML from elsewhere whose
 text says a regular weight — `font-weight: normal` or `400`, on the title or inside it, as Word
 and Google Docs write it — comes in not bold, and one that says nothing is bold as titles are.
+What pasted HTML says in a style sheet of its own (`<style>`) of a kind of element, of a class
+or of both — `h1 {…}`, `.c2 {…}`, `p.MsoNormal, li.MsoNormal {…}`, as Word and Google Docs
+write much of theirs — is read as if the element said it: weight, slant, lines under and
+through, colour and the colour behind, size, family, where lines stand and which side they
+start at. What the element says itself stands over the sheet, and of two rules the later.
+Rules about a place or a state (`td p`, `a:link`) and whatever starts with `@` are passed
+over. The sheet is read as text in a document that is shown nowhere: it is never the page's,
+and nothing it names is fetched.
+A table of one cell is a table where it is copied with anything outside it — the blocks
+around it, the whole document (`view.html()`), a clause's wording — and is pasted as one;
+words picked inside its cell are copied as words, as in any cell.
 To put content in yourself, run `paste` with the
 content as named values ([`commands.md`](commands.md) says how), or `view.bring(html)` with HTML.
 To add content somewhere else than at the caret — a title, a list, a table an assistant wrote —
