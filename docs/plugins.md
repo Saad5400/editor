@@ -86,6 +86,7 @@ refused as one if the user's seat may not make any part of it.
 | draw on every page, or leave room on it | `furniture`, `room`, `stands`, `sheet` | `plugins/document`: heads, feet, margins |
 | anchor something to text without changing it | `range` | `plugins/comment` |
 | lay a colour behind text on everyone's pages | `lays_over` | `plugins/comment` |
+| say what one user's view may fold away by a name, and what of it stays shown | `folds` (ADR 0064) | `plugins/clause` |
 | be read into Word and PDF files | `grid`, `page_ends`, `title`, `leads` | `plugins/table`, `plugins/document`, `plugins/heading`, `plugins/marks` |
 | be copied and pasted as what it is | `carries` for a block, `Object.carried` for an object in a line, both written with `ed_api::carried::write` | `plugins/clause`, `plugins/field` |
 | keep state of its own beside the document | `state` | `tools/testkit` |

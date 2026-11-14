@@ -175,8 +175,8 @@ fn run_inner(
         let child_ordinal = next_ordinal;
         next_ordinal = looked_at(cx, child, child_ordinal);
         // A child that says it is not shown is counted and left out; so is one that is set at
-        // the foot of a page.
-        if cx.layouts.hides(child) || cx.aside.contains(&child.id()) {
+        // the foot of a page, and one this view has folded away.
+        if cx.layouts.hides(child) || cx.aside.contains(&child.id()) || cx.folded.contains(&child.id()) {
             continue;
         }
         let rules = cx.layouts.rules(child);
@@ -265,7 +265,8 @@ fn whole(
 ) -> Outcome {
     let space = Space { inline, page: None };
     let mut after: Option<Au> = None;
-    let shown = |child: &&Arc<Node>| child.is_live() && !cx.layouts.hides(child);
+    let shown =
+        |child: &&Arc<Node>| child.is_live() && !cx.layouts.hides(child) && !cx.folded.contains(&child.id());
     let shown: Vec<&Arc<Node>> = children.iter().map(ed_model::Child::node).filter(shown).collect();
     let mut floats = Floats::default();
     for child in shown {

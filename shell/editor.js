@@ -4,7 +4,7 @@
 import { brought } from './clip.js';
 import { crop } from './crop.js';
 import { read as readWord } from './docx.js';
-import { MOTION, PICK, Request, answers, ends, list, look, others, outlines, overlay, reply } from './wire.js';
+import { MOTION, PICK, Request, answers, ends, list, look, names, others, outlines, overlay, reply } from './wire.js';
 
 const AU = 64;
 // The keys that move the caret: what they come to is said to a reader of screens.
@@ -519,7 +519,10 @@ export class EditorView {
         this.send(new Request().sheet(points));
     }
 
-    /** Called after every change with `{docChanged, selectionChanged, pages, caret, results}`. */
+    /**
+     * Called after every change with `{docChanged, selectionChanged, foldsChanged, pages, caret,
+     * results}`; `foldsChanged` says that the clauses folded in this view are others than before.
+     */
     onChange(listener) {
         this.listeners.add(listener);
         return () => this.listeners.delete(listener);
@@ -727,10 +730,37 @@ export class EditorView {
      * Ask a plugin about the document, which changes nothing: `ask('fields')` gives every field,
      * `ask('fields', { waiting: true })` those still to be filled before signing. A record about an
      * object whose page is made says where it stands: `page`, and `x`, `y`, `width`, `height` in 1/64
-     * point from the sheet's top left corner. Null for a question nobody answers.
+     * point from the sheet's top left corner. Null for a question nobody answers. Each record of
+     * `ask('clauses')` says besides whether the clause is `folded` in this view.
      */
     ask(name, args = {}) {
-        return answers(this.engine.ask(new Request().named(name, args).encode()));
+        const told = answers(this.engine.ask(new Request().named(name, args).encode()));
+        if (name === 'clauses' && told) {
+            const folded = new Set(this.folded());
+            for (const clause of told) {
+                clause.folded = folded.has(clause.id);
+            }
+        }
+        return told;
+    }
+
+    /**
+     * Fold a clause down to its title in this view, or with `false` show it whole again: the
+     * body takes no room on the pages, the title is set fainter, and the caret passes over what
+     * is folded. It is this view's alone — the document, what everyone else sees, `html()`,
+     * `text()` and every file made of the document stay whole. What the user does to a folded
+     * body — erasing into it, writing over it, a command about it — opens it first, and so does
+     * going to words a search found in it; what others write in it leaves it folded. A clause
+     * is named by its `id`; one whose title is hidden cannot be folded. True where that changed
+     * something. `onChange` says `foldsChanged` whenever the folded clauses are others.
+     */
+    fold(id, on = true) {
+        return this.send(new Request().fold(String(id), on !== false)).foldsChanged;
+    }
+
+    /** The ids of the clauses folded in this view. */
+    folded() {
+        return names(this.engine.folded());
     }
 
     /**

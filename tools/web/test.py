@@ -1864,6 +1864,129 @@ def spell_checks(browser, url):
     page.close()
 
 
+def fold_checks(browser, url):
+    """A clause folded down to its title in one view: off its pages, whole in the document."""
+    faults = []
+    page = browser.new_page(viewport={'width': 1100, 'height': 900})
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'plain.html'))
+    page.wait_for_function('window.editor !== undefined')
+    # A paragraph, a clause that may be left with a body of sixty lines, and a paragraph after it.
+    page.evaluate("""async () => {
+        const view = window.editor;
+        const { Request, MOTION } = window.wire;
+        view.run('insert-text', { text: 'Before the clause' });
+        view.run('split-block');
+        view.run('split-block');
+        view.run('insert-text', { text: 'After the clause' });
+        view.send(new Request().press(MOTION.up, false));
+        view.run('insert-clause', { id: 'fold-c', optional: true });
+        view.run('insert-text', { text: 'A clause that may be left' });
+        view.send(new Request().press(MOTION.down, false));
+        for (let n = 0; n < 60; n += 1) {
+            view.run('insert-text', { text: `Line ${n} of the body of the clause.` });
+            if (n < 59) view.run('split-block');
+        }
+        window.folds = 0;
+        view.onChange((told) => { window.folds += told.foldsChanged ? 1 : 0; });
+        await view.whenComplete();
+    }""")
+    # Everything that says how the document stands and how it is laid out, page by page.
+    stands = """async () => {
+        const view = window.editor;
+        await view.whenComplete();
+        document.getElementById('host').scrollTop = 0;
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        const after = view.ask('blocks').find((block) => block.text.endsWith('After the clause'));
+        // How dark the darkest stroke of the clause's title is drawn: 0 is black.
+        const title = view.ask('blocks').find((block) => block.kind === 'clause-title');
+        const k = (view.scale * (window.devicePixelRatio || 1)) / 64;
+        const canvas = document.querySelector('.ed-page[data-page="0"] canvas');
+        const inked = canvas.getContext('2d').getImageData(0, Math.floor(title.y * k), canvas.width, Math.ceil(title.height * k)).data;
+        let darkest = 255;
+        for (let at = 0; at < inked.length; at += 4) darkest = Math.min(darkest, inked[at]);
+        const { words, characters, spaced } = view.count();
+        return {
+            pages: view.state.pages,
+            digests: Array.from(view.engine.digests(0, view.state.pages)).join(','),
+            blocks: JSON.stringify(view.ask('blocks')),
+            after: [after.page, after.y],
+            html: view.html(), text: view.text(), old: JSON.stringify(view.old()), words: [words, characters, spaced].join(' '),
+            folded: view.folded(), told: view.ask('clauses').map((clause) => [clause.id, clause.folded]),
+            folds: window.folds, darkest,
+        };
+    }"""
+    whole = page.evaluate(stands)
+    ink = page.evaluate(INK, 0)['count']
+    done = page.evaluate("[window.editor.fold('no-such-clause'), window.editor.fold('fold-c'), window.editor.fold('fold-c')]")
+    folded = page.evaluate(stands)
+    less = page.evaluate(INK, 0)['count']
+    check('a clause folded shows its title alone: its body is off the pages, and what follows closes up',
+          done == [False, True, False] and whole['pages'] > 1 and folded['pages'] == 1 and whole['after'][0] > 0 and folded['after'][0] == 0
+          and less < ink / 2 and folded['folds'] == whole['folds'] + 1,
+          (done, whole['pages'], folded['pages'], whole['after'], folded['after'], ink, less, folded['folds']))
+    check('the view says which clauses it folded, and the title of one is set fainter',
+          whole['folded'] == [] and whole['told'] == [['fold-c', False]] and folded['folded'] == ['fold-c'] and folded['told'] == [['fold-c', True]]
+          and whole['darkest'] < 60 and folded['darkest'] > 120, (whole['told'], folded['told'], whole['darkest'], folded['darkest']))
+    other = [key for key in ('html', 'text', 'old', 'words') if whole[key] != folded[key]]
+    check('folding changes nothing in the document: its HTML, its text, the old editor\'s form and the count of words are what they were',
+          other == [] and 'Line 59 of the body' in folded['text'], other)
+    # The caret passes over what is folded, both ways.
+    page.evaluate('window.editor.focus()')
+    page.keyboard.press('Control+Home')
+    page.keyboard.press('ArrowDown')
+    page.keyboard.press('End')
+    title = page.evaluate('window.editor.where()')
+    page.keyboard.press('ArrowRight')
+    over = page.evaluate("(() => { const at = window.editor.where(); return [window.editor.ask('blocks').find((block) => block.id === at.id).text, at.offset]; })()")
+    page.keyboard.press('ArrowLeft')
+    back = page.evaluate('window.editor.where()')
+    check('the caret goes from the folded clause\'s title to the block after it and back',
+          over == ['After the clause', 0] and back == title and page.evaluate('window.editor.folded()') == ['fold-c'], (title, over, back))
+    # Who only reads may fold and unfold; shown again, every page is what it was to the last stroke.
+    reads = page.evaluate("""() => {
+        const view = window.editor;
+        view.setEditable(false);
+        const done = [view.fold('fold-c', false), view.fold('fold-c', true), view.fold('fold-c', false)];
+        view.setEditable(true);
+        return done;
+    }""")
+    again = page.evaluate(stands)
+    differs = [key for key in ('pages', 'digests', 'blocks', 'html', 'text', 'folded') if whole[key] != again[key]]
+    check('unfolded, the document is laid out exactly as before; a reader folds and unfolds too',
+          reads == [True, True, True] and differs == [] and again['darkest'] == whole['darkest'], (reads, differs, whole['darkest'], again['darkest']))
+    # Erasing backwards at the start of the block after a folded clause would join it to a body
+    # nobody sees: the clause is opened, and the join is seen.
+    page.evaluate("window.editor.fold('fold-c')")
+    page.keyboard.press('Control+Home')
+    page.keyboard.press('ArrowDown')
+    page.keyboard.press('End')
+    page.keyboard.press('ArrowRight')
+    before = page.evaluate('window.folds')
+    page.keyboard.press('Backspace')
+    joined = page.evaluate(stands)
+    check('erasing into a folded clause opens it first',
+          joined['folded'] == [] and joined['folds'] == before + 1 and 'Line 59 of the body of the clause.After the clause' in joined['text']
+          and joined['pages'] > 1, (joined['folded'], joined['folds'], before, joined['pages'], joined['text'][-80:]))
+    # Writing in the title leaves it folded; going to words found inside it opens it.
+    page.evaluate("window.editor.fold('fold-c')")
+    page.keyboard.press('Control+Home')
+    page.keyboard.press('ArrowDown')
+    page.keyboard.type('X')
+    kept = page.evaluate("[window.editor.folded(), window.editor.ask('clauses')[0].title]")
+    check('writing in the title of a folded clause leaves it folded', kept[0] == ['fold-c'] and kept[1].startswith('X'), kept)
+    found = page.evaluate("""() => {
+        const view = window.editor;
+        const count = view.find('Line 30 of');
+        const before = view.folded();
+        const went = view.pickFound(0);
+        return [count, before, went, view.folded(), view.engine.picked_text()];
+    }""")
+    check('going to words found in a folded clause opens it', found == [1, ['fold-c'], True, [], 'Line 30 of'], found)
+    check('folding reported no errors', not faults, faults)
+    page.close()
+
+
 def put_checks(browser, url):
     """What an application's user drags onto the pages, the words in an empty paragraph, and the keyboard taken and given up."""
     faults = []
@@ -3947,6 +4070,7 @@ def main():
             ruler_checks(browser, url)
             spell_checks(browser, url)
             app_checks(browser, url)
+            fold_checks(browser, url)
             # Fingers that hold and draw are driven through Chromium's own tools: tried there only.
             browser.close()
             print(f"web-test: {checks} checks passed in {'Firefox' if asked == 'firefox' else 'WebKit'} {browser.version}")
@@ -4175,6 +4299,7 @@ def main():
         ruler_checks(browser, url)
         spell_checks(browser, url)
         app_checks(browser, url)
+        fold_checks(browser, url)
         browser.close()
     print(f'web-test: {checks} checks passed in a browser')
 

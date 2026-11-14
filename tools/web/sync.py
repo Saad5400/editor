@@ -441,6 +441,15 @@ def main():
             second.wait_for_function('window.editor.state.pages > 0')
             second.wait_for_timeout(300)
             check('what is written in it reaches another page', 'ثم كُتب فيه' in whole(second), whole(second))
+            # A clause folded on one page is whole on the other, and stays folded while the other
+            # puts another wording in its place.
+            folded = second.evaluate("[window.editor.fold('c-1'), window.editor.folded()]")
+            old_page.evaluate("window.editor.run('set-clause-wording', { id: 'c-1', text: 'سنتان من تاريخ التوقيع.' })")
+            second.wait_for_function("window.editor.text().includes('سنتان')")
+            here = second.evaluate("[window.editor.folded(), window.editor.ask('clauses').map((clause) => clause.folded)]")
+            there = old_page.evaluate("[window.editor.folded(), window.editor.ask('clauses').map((clause) => clause.folded)]")
+            check('a clause folded on one page is folded on that page alone, also while another writes in it',
+                  folded == [True, ['c-1']] and here == [['c-1'], [True]] and there == [[], [False]], (folded, here, there))
             # While the server was stopped the pages' tries to come back were refused: that is no fault.
             errors = [error for error in errors if 'ERR_CONNECTION_REFUSED' not in error]
             check('the browsers reported no errors', not errors, errors)

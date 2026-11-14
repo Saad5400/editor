@@ -62,6 +62,11 @@ impl Cache {
         self.by_node.len()
     }
 
+    /// Forget what was kept of one node, whatever its content.
+    pub(crate) fn forget(&mut self, node: NodeId) {
+        self.by_node.remove(&node);
+    }
+
     pub(crate) fn clear(&mut self) {
         self.by_node.clear();
     }

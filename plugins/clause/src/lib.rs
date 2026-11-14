@@ -359,6 +359,16 @@ fn strike_body(tx: &mut Tx<'_>, id: &str) -> Result<(), CommandError> {
     Ok(())
 }
 
+/// What a view that folds a clause keeps of it and leaves out: the title stays, the blocks of the
+/// body go. A clause whose title is not shown cannot be folded: nothing of it would be left to
+/// unfold it by.
+fn fold(doc: &Document, id: &str) -> Option<ed_api::Fold> {
+    let blocks = members(doc, id);
+    let title = blocks.iter().find(|node| is_title(node)).filter(|title| !ed_api::is_hidden(title))?;
+    let body = blocks.iter().filter(|node| !is_title(node)).map(|node| node.id());
+    Some(ed_api::Fold { shown: vec![title.id()], left_out: body.collect() })
+}
+
 /// The answer to `CLAUSES`.
 fn told(doc: &Document, args: &Args) -> Vec<ed_api::Told> {
     let only = match args.get("id") {
@@ -613,6 +623,7 @@ impl Plugin for Clause {
         r.command(&Name::new(REMOVE_CLAUSE), remove)?;
         r.command(&Name::new(SET_CLAUSE_WORDING), set_wording)?;
         r.answer(&Name::new(CLAUSES), told)?;
+        r.folds(fold);
         r.before(&Name::new(editing::SPLIT_BLOCK), |tx, _| leave_title(tx));
         r.before(&Name::new(editing::DELETE_BACKWARD), |tx, _| erase_title(tx));
         Ok(())

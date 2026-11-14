@@ -360,6 +360,16 @@ impl Registrar<'_> {
         self.build.said.picks.push(Arc::new(picks));
     }
 
+    /// What one user's view may fold away by a name, and what of it then stays shown: a clause
+    /// folded to its title. A fold is that view's alone: it is no part of the document, and the
+    /// function only says which blocks the name means in the document as it stands (ADR 0064).
+    pub fn folds<F>(&mut self, folds: F)
+    where
+        F: Fn(&ed_model::Document, &str) -> Option<crate::Fold> + Send + Sync + 'static,
+    {
+        self.build.said.folds.push(Arc::new(folds));
+    }
+
     /// Stretches of text a plugin wants a colour laid behind on everyone's pages — what a comment is
     /// about, what a suggestion wrote and would take out — read from the document whenever it changes. No part of the document.
     pub fn lays_over<F>(&mut self, over: F)

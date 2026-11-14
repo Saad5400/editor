@@ -1,0 +1,27 @@
+"""Bugs planted in a clause folded in one view: what the pages leave out, where the caret goes, what opens a fold."""
+CMD = 'cargo test -q -p ed-engine --test layout fold && cargo test -q -p ed-product-clm --test pages fold && cargo test -q -p ed-bind-wasm --test session a_clause_folded'
+MUTANTS = [
+ ('flow leaves folded children in', 'crates/layout/src/flow.rs', " || cx.folded.contains(&child.id()) {", " {"),
+ ('a measured flow keeps folded children', 'crates/layout/src/flow.rs', " && !cx.folded.contains(&child.id());", ";"),
+ ('what holds a folded block is kept as laid out before', 'crates/layout/src/pages.rs', "                    self.cache.forget(holder);\n", ""),
+ ('pages are kept when the folded set changes', 'crates/layout/src/pages.rs', "        self.folded = folded;\n        self.forget_pages();", "        self.folded = folded;"),
+ ('side steps go into a fold', 'crates/engine/src/view.rs', "let all = self.shown(text_nodes_around(doc, head.node));\n            let here", "let all = text_nodes_around(doc, head.node);\n            let here"),
+ ('the end of the document is a folded block', 'crates/engine/src/view.rs', "        let all = self.shown(all);\n", ""),
+ ('block steps go into a fold', 'crates/engine/src/view.rs', "let all = self.shown(text_nodes_around(doc, head.node));\n                let here", "let all = text_nodes_around(doc, head.node);\n                let here"),
+ ('an own change never opens a fold', 'crates/engine/src/fold.rs', "if own && now != was(&name) {", "if false && own && now != was(&name) {"),
+ ('any change opens a fold', 'crates/engine/src/fold.rs', "if own && now != was(&name) {", "if now != was(&name) {"),
+ ('a caret left in a fold by an own change stays unseen', 'crates/engine/src/view.rs', "        if !Arc::ptr_eq(&before, self.editor.view().root()) {\n            self.open_at_ends();\n        }\n", ""),
+ ('a command that only picks opens the fold', 'crates/engine/src/view.rs', "        if !Arc::ptr_eq(&before, self.editor.view().root()) {\n            self.open_at_ends();\n        }\n", "        self.open_at_ends();\n"),
+ ('found words stay folded', 'crates/engine/src/view.rs', "            self.open_at_ends();\n        }\n        still", "        }\n        still"),
+ ('a key sets out from inside the fold', 'crates/engine/src/view.rs', "        self.surface();\n        let (Some(head), Some(kept))", "        let (Some(head), Some(kept))"),
+ ('folding leaves the caret inside', 'crates/engine/src/view.rs', "            self.goal = None;\n            self.surface();\n", "            self.goal = None;\n"),
+ ('a fold is not read again after a change', 'crates/engine/src/fold.rs', "            let now = held(doc, &fold.left_out);\n", "            let now = if own { held(doc, &fold.left_out) } else { was(&name) };\n"),
+ ('a fold whose name means nothing is kept', 'crates/engine/src/fold.rs', "let Some(fold) = registry.fold(doc, &name) else { continue };", "let fold = registry.fold(doc, &name).unwrap_or_default();"),
+ ('anything may be folded by any name', 'crates/engine/src/fold.rs', "registry.fold(doc, name).is_some() && self.names.insert", "self.names.insert"),
+ ('only the block itself is looked up, not what it stands in', 'crates/engine/src/fold.rs', "            above = doc.parent_of(id);\n        }\n        None", "            above = None;\n        }\n        None"),
+ ('the title is not set fainter', 'crates/engine/src/view.rs', "                list.push(Item::Fill { rect, color: FAINT });\n", ""),
+ ('the clause folds its title too', 'plugins/clause/src/lib.rs', "let body = blocks.iter().filter(|node| !is_title(node)).map(|node| node.id());", "let body = blocks.iter().map(|node| node.id());"),
+ ('the reply never says the folds changed', 'bindings/wasm/src/lib.rs', "        if self.view.folded() != folded {\n            flags |= FOLDS_CHANGED;\n        }\n", ""),
+ ('a step taken back is not the user\'s own', 'bindings/wasm/src/lib.rs', "let txn = self.view.write(Editor::undo);", "let txn = self.view.edit(Editor::undo);"),
+ ('the pages are not told what is folded', 'crates/engine/src/view.rs', "        self.pages.update(doc);\n        self.pages.set_folded(self.folds.blocks());\n", "        self.pages.update(doc);\n"),
+]

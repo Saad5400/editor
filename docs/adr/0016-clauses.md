@@ -48,6 +48,9 @@ Status: accepted, 2026-11-12. Source: `editor-study/study/07-current-editor-inve
   `another_wording_brought_with_its_looks_takes_the_place_of_a_clause_s` in
   `products/clm/tests/pages.rs`, one check in `web-test`, planted bugs in `tools/mutants/clip.py`.
 
+- Added 2026-11-14. A clause is folded down to its title in one user's view, in the document
+  as whole as before: ADR 0064.
+
 ## Enforced by
 
 | Decision | Enforcing artifact |

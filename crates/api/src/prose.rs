@@ -39,6 +39,20 @@ pub struct Picked {
     pub boxes: Vec<ed_model::NodeId>,
 }
 
+/// Says what a fold leaves out: handed the document and the name one user's view folds something
+/// by — a clause's — it answers with what stays shown of it and what does not, or with nothing
+/// where it knows no such thing. Asked again after every change, so that a fold follows what
+/// comes into it and what goes.
+pub type FoldsFn = dyn Fn(&Document, &str) -> Option<Fold> + Send + Sync;
+
+/// What a fold is in the document as it stands: the blocks that stay shown, set fainter in the
+/// view that folded it — a clause's title —, and the blocks that view leaves off its pages.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Fold {
+    pub shown: Vec<ed_model::NodeId>,
+    pub left_out: Vec<ed_model::NodeId>,
+}
+
 /// A question the registry answers itself, from what the plugins call titles: an outline of the
 /// document — every title that has words, in reading order, with its `level` counted from one, its
 /// `text`, and its `number` where it has one. Each record is about the title's start, so whoever
@@ -107,6 +121,7 @@ pub(crate) struct Said {
     pub(crate) links: Vec<Arc<LinkFn>>,
     pub(crate) ends: Vec<Arc<EndsFn>>,
     pub(crate) picks: Vec<Arc<PicksFn>>,
+    pub(crate) folds: Vec<Arc<FoldsFn>>,
     pub(crate) lists: Vec<Arc<ListsFn>>,
 }
 
@@ -460,6 +475,12 @@ impl Registry {
     /// says it is not everything between them.
     pub fn picked(&self, doc: &Document, first: ed_model::NodeId, last: ed_model::NodeId) -> Option<Picked> {
         self.said().picks.iter().find_map(|picks| picks(doc, first, last))
+    }
+
+    /// What the fold of a name leaves out of a view and what it keeps shown, as the first plugin
+    /// that knows the name says. `None` where nothing of that name can be folded.
+    pub fn fold(&self, doc: &Document, name: &str) -> Option<Fold> {
+        self.said().folds.iter().find_map(|folds| folds(doc, name))
     }
 
     /// What the plugins want laid behind the document's text: each stretch and its colour.

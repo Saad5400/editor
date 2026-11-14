@@ -16,7 +16,7 @@ use std::sync::Arc;
 use ed_api::display::{Color, Item, List, decode};
 use ed_api::{Applied, Name, Plugin, PropSpec, RegisterError, Registrar, Scope, ValueType};
 use ed_base::Au;
-use ed_bind_wasm::{DOC_CHANGED, NOWHERE, PAGES_COMPLETE, SELECTION_CHANGED, Session};
+use ed_bind_wasm::{DOC_CHANGED, FOLDS_CHANGED, NOWHERE, PAGES_COMPLETE, SELECTION_CHANGED, Session};
 use ed_engine::{CARET, PICKED};
 use ed_model::AttrValue;
 use ed_model::{AllowAll, Commit, Txn};
@@ -2208,6 +2208,93 @@ fn a_caret_whose_block_is_taken_away_goes_to_the_text_nearest_it() {
     send(&mut ann, Request::default().word(4));
     send(&mut ann, Request::default().word(4));
     assert!(texts(&ann).contains(&"Pay".to_owned()));
+}
+
+/// The names a session says it has folded.
+fn folded(session: &Session) -> Vec<String> {
+    let bytes = session.folded();
+    let all = words(&bytes);
+    let (mut at, mut names) = (1, Vec::new());
+    for _ in 0..all[0] {
+        let len = all[at] as usize;
+        names.push(String::from_utf8(bytes[(at + 1) * 4..(at + 1) * 4 + len].to_vec()).unwrap());
+        at += 1 + len.div_ceil(4);
+    }
+    assert_eq!(at, all.len(), "nothing follows the names");
+    names
+}
+
+#[test]
+fn a_clause_folded_on_one_page_is_whole_for_everyone_else_and_stays_folded_while_they_write_in_it() {
+    use ed_product_clm::clause;
+    let fold = |name: &str, on: bool| Request::default().word(19).bytes(name.as_bytes()).word(u32::from(on));
+    let mut server = Sequencer::new(blank().unwrap(), Arc::new(AllowAll));
+    let (mut ann, mut ben) = (open(7), open(8));
+    let made = [("id", Arg::Str("c1"))];
+    send(&mut ann, Request::default().typed("before").run(editing::SPLIT_BLOCK, &[]));
+    let clause = Request::default().run(clause::INSERT_CLAUSE, &made).typed("Pay").press(DOWN, false);
+    send(&mut ann, clause.typed("now").layout(8));
+    let all = commit(&mut server, &mut ann);
+    deliver(&mut ann, &all);
+    deliver(&mut ben, &all);
+    send(&mut ben, Request::default().layout(8));
+    let whole = glyphs(&shown(&ann, 0));
+    let (html, text, snapshot) = (ann.html(), ann.text(), ann.snapshot());
+    // Ann folds the clause: her page shows three letters fewer, the reply says the folds
+    // changed and the document did not, and nothing is there to send.
+    let done = send(&mut ann, fold("c1", true).layout(8));
+    assert_eq!(
+        (done.results, done.flags & (FOLDS_CHANGED | DOC_CHANGED)),
+        (vec![Ok(0), Ok(0)], FOLDS_CHANGED)
+    );
+    assert_eq!(folded(&ann), ["c1"]);
+    assert_eq!(glyphs(&shown(&ann, 0)), whole - 3);
+    assert_eq!((ann.html(), ann.text(), ann.snapshot()), (html, text, snapshot));
+    assert_eq!(ann.take_outbox(), [0_u8; 0]);
+    let again = send(&mut ann, fold("c1", true).word(19).bytes(b"nobody").word(1));
+    assert_eq!(again.flags & FOLDS_CHANGED, 0, "folded already, and a name nobody knows");
+    // Ben sees the clause whole, and writes in its body: a letter, and a new block.
+    assert_eq!((folded(&ben), glyphs(&shown(&ben, 0))), (Vec::new(), whole));
+    let more = Request::default().press(DOC_END, false).typed("!").run(editing::SPLIT_BLOCK, &[]);
+    send(&mut ben, more.typed("more").layout(8));
+    let his = commit(&mut server, &mut ben);
+    deliver(&mut ben, &his);
+    // With Ann it is in the document and off her page: the clause stays folded.
+    let told = deliver(&mut ann, &his);
+    send(&mut ann, Request::default().layout(8));
+    assert_eq!(told.flags & (FOLDS_CHANGED | DOC_CHANGED), DOC_CHANGED);
+    assert_eq!(texts(&ann), ["before", "Pay", "now!", "more"]);
+    assert_eq!((folded(&ann), glyphs(&shown(&ann, 0))), (vec!["c1".to_owned()], whole - 3));
+    assert_eq!(glyphs(&shown(&ben, 0)), whole + 5);
+    // Who only reads folds and unfolds as well: it is no change to the document.
+    let mut reader =
+        Session::open_as(&plugins(), ed_product_clm::seated("reader"), 9, 1, 0, &ann.snapshot()).unwrap();
+    assert_eq!(send(&mut reader, fold("c1", true)).flags & FOLDS_CHANGED, FOLDS_CHANGED);
+    assert_eq!(folded(&reader), ["c1"]);
+    assert_eq!(send(&mut reader, fold("c1", false)).flags & FOLDS_CHANGED, FOLDS_CHANGED);
+    // What Ann herself does to the body opens it: erasing forwards at the end of the title.
+    let erased = Request::default().press(DOC_END, false).run(editing::DELETE_FORWARD, &[]).layout(8);
+    let done = send(&mut ann, erased);
+    assert_eq!(done.flags & (FOLDS_CHANGED | DOC_CHANGED), FOLDS_CHANGED | DOC_CHANGED);
+    assert_eq!((texts(&ann), folded(&ann)), (vec!["before".into(), "Paynow!".into(), "more".into()], vec![]));
+    assert_eq!(glyphs(&shown(&ann, 0)), whole + 5);
+    // Folded again, the step she takes back changes the body: it is opened again.
+    send(&mut ann, fold("c1", true));
+    let back = send(&mut ann, Request::default().word(4).layout(8));
+    assert_eq!(back.flags & (FOLDS_CHANGED | DOC_CHANGED), FOLDS_CHANGED | DOC_CHANGED);
+    assert_eq!(
+        (texts(&ann), folded(&ann)),
+        (vec!["before".into(), "Pay".into(), "now!".into(), "more".into()], vec![])
+    );
+    // Folded again, and Ben takes the clause away: there is nothing left to be folded.
+    let hers = commit(&mut server, &mut ann);
+    deliver(&mut ann, &hers);
+    deliver(&mut ben, &hers);
+    send(&mut ann, fold("c1", true));
+    send(&mut ben, Request::default().run(clause::REMOVE_CLAUSE, &made));
+    let gone = commit(&mut server, &mut ben);
+    let told = deliver(&mut ann, &gone);
+    assert_eq!((told.flags & FOLDS_CHANGED, folded(&ann)), (FOLDS_CHANGED, vec![]));
 }
 
 #[test]

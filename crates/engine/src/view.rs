@@ -72,6 +72,10 @@ const STROKE: Au = Au::points(2);
 /// How thick the line through struck text is.
 const STRIKE: Au = Au::points(1);
 
+/// What is laid over the part of a fold that stays shown — a folded clause's title — to set it
+/// fainter than the text around it: the white of the sheet, most of the way solid.
+pub const FAINT: Color = Color(0xFFFF_FF99);
+
 /// How much of an other's colour shows behind the text they picked: an alpha of 255.
 const OTHERS_PICK: u32 = 0x40;
 
@@ -121,6 +125,8 @@ pub struct View {
     kept_word: Option<(Hit, Hit)>,
     /// No caret is drawn: the document is only read here. What is picked still shows.
     caretless: bool,
+    /// What this view has folded away: in the document, on none of these pages.
+    folds: crate::fold::Folds,
 }
 
 /// The place an anchor stands at. An anchor that holds on to the character before it is on that
@@ -152,6 +158,7 @@ impl View {
             at_page: 0,
             found: Vec::new(),
             kept_word: None,
+            folds: crate::fold::Folds::default(),
         }
     }
 
@@ -163,12 +170,113 @@ impl View {
         &self.pages
     }
 
-    /// Change the editor, by a command or by what arrives from the server; the pages follow.
+    /// Change the editor by something that is not the user's own writing — what arrives from the
+    /// server, a setting; the pages follow. What is folded stays folded, with whatever came into
+    /// it. A caret whose block came into a fold stays with its block, unseen, until the user
+    /// moves it or writes.
     pub fn edit<R>(&mut self, change: impl FnOnce(&mut Editor) -> R) -> R {
         let result = change(&mut self.editor);
-        self.pages.update(self.editor.view());
-        self.goal = None;
+        self.follow(false);
         result
+    }
+
+    /// Change the editor by something the user of this view does — a command, a step taken back;
+    /// the pages follow. Nobody changes what they cannot see: a fold whose blocks the change
+    /// touched, took away or added to is opened, and so is one the caret ends up inside. A
+    /// command that changes nothing and only picks leaves the folds as they are.
+    pub fn write<R>(&mut self, change: impl FnOnce(&mut Editor) -> R) -> R {
+        let before = Arc::clone(self.editor.view().root());
+        let result = change(&mut self.editor);
+        self.follow(true);
+        if !Arc::ptr_eq(&before, self.editor.view().root()) {
+            self.open_at_ends();
+        }
+        result
+    }
+
+    /// After any change: the folds are read from the document again, and the pages take the
+    /// document and what is left out of them.
+    fn follow(&mut self, own: bool) {
+        let doc = self.editor.view();
+        self.folds.follow(self.editor.registry(), doc, own);
+        self.pages.update(doc);
+        self.pages.set_folded(self.folds.blocks());
+        self.goal = None;
+    }
+
+    /// Fold what a name means to a plugin — a clause, down to its title — or show it whole again.
+    /// It is this view's alone: nothing in the document changes and nobody else is told. A caret
+    /// inside goes to the nearest text before it that is shown. `false` where nothing changed:
+    /// it stood so already, or nothing of that name can be folded.
+    pub fn fold(&mut self, name: &str, folded: bool) -> bool {
+        let changed = self.folds.set(self.editor.registry(), self.editor.view(), name, folded);
+        if changed {
+            self.pages.set_folded(self.folds.blocks());
+            self.goal = None;
+            self.surface();
+        }
+        changed
+    }
+
+    /// The names of what this view has folded.
+    pub fn folded(&self) -> Vec<Arc<str>> {
+        self.folds.names().cloned().collect()
+    }
+
+    /// Whether a block is left off this view's pages by a fold.
+    pub fn folds_away(&self, node: NodeId) -> bool {
+        self.folds.hides(self.editor.view(), node)
+    }
+
+    /// Of some blocks of text, those this view shows.
+    fn shown(&self, nodes: Vec<NodeId>) -> Vec<NodeId> {
+        let doc = self.editor.view();
+        nodes.into_iter().filter(|node| !self.folds.hides(doc, *node)).collect()
+    }
+
+    /// The nearest place that is shown to a place in a fold: the end of the text before it, or
+    /// else the start of the text after it. `None` for a place that is shown, or with no text shown.
+    fn outside(&self, at: Hit) -> Option<Hit> {
+        let doc = self.editor.view();
+        if !self.folds.hides(doc, at.node) {
+            return None;
+        }
+        let all = text_nodes_around(doc, at.node);
+        let here = all.iter().position(|node| *node == at.node)?;
+        let (before, after) = all.split_at_checked(here)?;
+        let open = |node: &&NodeId| !self.folds.hides(doc, **node);
+        if let Some(node) = before.iter().rev().find(open) {
+            return Some(Hit { node: *node, offset: doc.text_len(*node)?, affinity: Affinity::Before });
+        }
+        let node = after.iter().find(open)?;
+        Some(Hit { node: *node, offset: 0, affinity: Affinity::After })
+    }
+
+    /// Take the ends of what is picked out of the folds: each end that stands in one goes to the
+    /// nearest place that is shown.
+    fn surface(&mut self) {
+        let (Some(picked), Some(head), Some(kept)) = (self.editor.selection(), self.head(), self.anchor())
+        else {
+            return;
+        };
+        let doc = self.editor.view();
+        let moved = |at: Hit| self.outside(at).and_then(|to| anchor(doc, to));
+        let (head, kept) = (moved(head), moved(kept));
+        if head.is_some() || kept.is_some() {
+            let anchor = kept.unwrap_or(picked.anchor);
+            self.editor.select(Some(Selection { anchor, head: head.unwrap_or(picked.head) }));
+        }
+    }
+
+    /// Open the folds an end of what is picked stands in: what the user is at is shown.
+    fn open_at_ends(&mut self) {
+        let mut opened = false;
+        for end in [self.head(), self.anchor()].into_iter().flatten() {
+            opened |= self.folds.open_over(self.editor.registry(), self.editor.view(), end.node);
+        }
+        if opened {
+            self.pages.set_folded(self.folds.blocks());
+        }
     }
 
     /// Change the sheet, the policy or the resources.
@@ -177,7 +285,7 @@ impl View {
     }
 
     pub fn run(&mut self, name: &Name, args: &Args) -> Result<Ran, CommandError> {
-        self.edit(|editor| editor.run(name, args))
+        self.write(|editor| editor.run(name, args))
     }
 
     /// Make up to `budget` more pages. `true` once every page is made.
@@ -243,8 +351,9 @@ impl View {
         let geometry = self.pages.geometry();
         let stepped = ed_layout::step(self.pages.pages().get(page)?, &geometry, head, step)?;
         let doc = self.editor.view();
+        // From block to block over what is folded away, as over what is not shown at all.
         let beside = |forward: bool| {
-            let all = text_nodes_around(doc, head.node);
+            let all = self.shown(text_nodes_around(doc, head.node));
             let here = all.iter().position(|node| *node == head.node)?;
             let index = if forward { here.checked_add(1)? } else { here.checked_sub(1)? };
             let node = *all.get(index)?;
@@ -328,6 +437,7 @@ impl View {
         let doc = self.editor.view();
         // The ends of the part the caret is in: the document's text, or the head or foot of the pages.
         let all = self.head().map_or_else(|| text_nodes(doc), |head| text_nodes_around(doc, head.node));
+        let all = self.shown(all);
         let node = *(if end { all.last() } else { all.first() })?;
         Some(if end {
             Hit { node, offset: doc.text_len(node)?, affinity: Affinity::Before }
@@ -338,6 +448,8 @@ impl View {
 
     /// Move the caret, or with `extend` the moving end of the selection. `false` if nothing moved.
     pub fn press(&mut self, motion: Motion, extend: bool) -> bool {
+        // A caret a command left inside a fold sets out from the nearest place that is shown.
+        self.surface();
         let (Some(head), Some(kept)) = (self.head(), self.anchor()) else {
             // Nothing is picked yet: only the ends of the document can be gone to.
             let end = match motion {
@@ -374,7 +486,7 @@ impl View {
             Motion::DocEnd => self.doc_edge(true),
             Motion::BlockUp | Motion::BlockDown => {
                 let doc = self.editor.view();
-                let all = text_nodes_around(doc, head.node);
+                let all = self.shown(text_nodes_around(doc, head.node));
                 let here = all.iter().position(|node| *node == head.node);
                 let to = match (motion, here) {
                     (Motion::BlockUp, Some(_)) if head.offset > 0 => Some(head.node),
@@ -648,6 +760,9 @@ impl View {
         if still {
             self.editor.select(Some(Selection { anchor: from, head: to }));
             self.goal = None;
+            // Words found in a fold are shown: the fold is opened, as a search opens what is
+            // folded in any writing program.
+            self.open_at_ends();
         }
         still
     }
@@ -736,6 +851,21 @@ impl View {
             self.mark(page, head, kept, (PICKED, caret), &mut overlay);
         }
         overlay
+    }
+
+    /// Everything one page shows in this view: what the pages show, and over what stays shown
+    /// of a fold — a folded clause's title — the sheet's white, which sets it fainter. `None`
+    /// while the page is not made.
+    pub fn show(&self, page: usize) -> Option<List> {
+        let mut list = self.pages.show(page)?;
+        let geometry = self.pages.geometry();
+        let shown = self.pages.pages().get(page)?;
+        for node in self.folds.faint() {
+            if let Some(rect) = ed_layout::frame(shown, &geometry, *node) {
+                list.push(Item::Fill { rect, color: FAINT });
+            }
+        }
+        Some(list)
     }
 
     /// Draw no caret from now on, or draw it again: for a document that is only read.

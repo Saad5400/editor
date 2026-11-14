@@ -27,6 +27,7 @@ export const DOC_CHANGED = 1;
 export const SELECTION_CHANGED = 2;
 export const PAGES_COMPLETE = 4;
 export const PAGES_GAVE_UP = 8;
+export const FOLDS_CHANGED = 16;
 const NOWHERE = 0xffffffff;
 
 /** A request: a row of records, sent in one call. */
@@ -149,6 +150,14 @@ export class Request {
         return this.bytes(snapshot);
     }
 
+    /**
+     * Fold what a name means — a clause, down to its title — in this user's view alone, or with
+     * `on` false show it whole again. Nothing in the document changes.
+     */
+    fold(name, on) {
+        return this.word(19).str(name).word(on ? 1 : 0);
+    }
+
     /** Make the document read again as an earlier version of itself did: that version's snapshot. */
     restoreTo(snapshot) {
         return this.word(12).bytes(snapshot);
@@ -222,6 +231,7 @@ export function reply(bytes) {
         selectionChanged: (all[2] & SELECTION_CHANGED) !== 0,
         complete: (all[2] & PAGES_COMPLETE) !== 0,
         gaveUp: (all[2] & PAGES_GAVE_UP) !== 0,
+        foldsChanged: (all[2] & FOLDS_CHANGED) !== 0,
         pages: all[3],
         sheet: { width: signed[4], height: signed[5] },
         caret:
@@ -344,6 +354,19 @@ export function answers(bytes) {
         records.push(record);
     }
     return records;
+}
+
+/** Names as the engine writes a row of them: their count, then each as a string. */
+export function names(bytes) {
+    const all = words(bytes);
+    const found = [];
+    let at = 1;
+    for (let n = all[0]; n > 0; n -= 1) {
+        const length = all[at];
+        found.push(decoder.decode(new Uint8Array(bytes.buffer, bytes.byteOffset + (at + 1) * 4, length)));
+        at += 1 + Math.ceil(length / 4);
+    }
+    return found;
 }
 
 function hex(all, at) {

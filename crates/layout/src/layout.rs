@@ -221,6 +221,7 @@ impl Sheet<'_> {
             examined: 0,
             intruding: Vec::new(),
             aside: &NONE_ASIDE,
+            folded: &NONE_ASIDE,
         };
         match cx.place(node, &Space { inline, page: None }, None) {
             Outcome::Placed { fragment, .. } => Some(fragment),
@@ -615,6 +616,8 @@ pub struct Cx<'a> {
     pub(crate) intruding: Vec<crate::Kept>,
     /// The blocks that are set at the foot of pages: a flow leaves them out.
     pub(crate) aside: &'a std::collections::BTreeSet<NodeId>,
+    /// The blocks one user's view has folded away: a flow leaves them out and gives them no room.
+    pub(crate) folded: &'a std::collections::BTreeSet<NodeId>,
 }
 
 impl fmt::Debug for Cx<'_> {

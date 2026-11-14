@@ -439,6 +439,33 @@ server gives the same of a stored document: `/v1/docs/<doc>/old`.
   plain lines. `view.clauseHtml(id)` reads the clause's body as it stands, with its looks — what
   you keep of a wording the user changed before you put another in its place. The wordings the
   old editor kept come over in the clause's `data` with an `html` each, ready for it.
+- **A clause folded to its title**: `view.fold(id)` shows a clause as its title alone, set
+  fainter, in this user's view; `view.fold(id, false)` shows it whole again (each answers whether
+  that changed anything). `view.folded()` lists the ids folded, every record of
+  `view.ask('clauses')` says `folded`, and `onChange` hears `foldsChanged` whenever the folded
+  clauses are others — also when the editor itself opened one. Nothing of it is in the document:
+  the others, `html()`, `text()`, `old()`, the PDF and the Word file see the clause whole, and
+  whoever only reads may fold too. The caret passes over a folded body. What the user does to
+  it opens it first — erasing backwards from the block after it, erasing forwards at the end
+  of the title, Enter at the end of the title, writing over what is picked across it, a
+  command about its body, a step taken back that changes it —, and so does going to words a
+  search found in it; what the others write in it leaves it folded, and so does your own
+  `view.clauseHtml(id)`. A clause whose title is hidden cannot be folded. Folds are not kept
+  over a reload. The old editor's rule — a clause that may be left and is not decided yet
+  starts folded — and a control of your own beside each title:
+
+  ```js
+  for (const clause of view.ask('clauses')) {
+      if (clause.optional && clause.accepted === undefined) view.fold(clause.id);
+  }
+  view.onChange(({ docChanged, foldsChanged, pages }) => {
+      for (const clause of view.ask('clauses')) {
+          const at = view.boxOf(clause);      // null while the title's page is not made
+          // place a button at `at`; on a press: view.fold(clause.id, !clause.folded)
+      }
+  });
+  ```
+
 - **Comments**: `view.run('add-comment', { text, who })` about what is picked — or, with no
   caret, about words of a block you name: `{ ref, quote, before, after, near, text, who }` finds
   the words in that block (the stand the words around fit, or the nearest) — or, where they

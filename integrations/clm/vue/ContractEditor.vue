@@ -89,6 +89,9 @@ defineExpose({
     // The document as it would read with every suggestion taken (or left): bytes for a reader's editor.
     asIfAnswered: (taken = true) => view.value?.asIfAnswered(taken) ?? null,
     stops: (places: { ref: string; from: number; to: number }[] = []) => view.value?.stops(places) ?? false,
+    // A clause shown as its title alone to this user, or whole again; the ids of those folded.
+    fold: (id: string, on = true) => view.value?.fold(id, on) ?? false,
+    folded: () => view.value?.folded() ?? [],
 });
 
 onMounted(async () => {

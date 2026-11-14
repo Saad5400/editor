@@ -71,7 +71,9 @@ outside the application.
    look are CLM's to change); finding and replacing (Ctrl+F, Ctrl+H) is there unless
    `:find="false"`. The editor's own words are Arabic unless `lang="en"`. A contract that is the pages of a PDF takes `profile="pages"`, a saved
    message or what a clause is for `profile="text"`. Or drive it from CLM's own toolbar: `editor.value.run('toggle-bold')`,
-   `editor.value.ask('fields', { waiting: true })`. Every command and question:
+   `editor.value.ask('fields', { waiting: true })`. A clause is folded to its title for this
+   user alone with `editor.value.fold(id)` — the old editor's rule for clauses not decided yet
+   is three lines in `docs/usage.md`. Every command and question:
    [`docs/commands.md`](../../docs/commands.md).
 
 6. **Move the stored contracts** once: `ed-clm-migrate <file> <documents>` with the old editor's

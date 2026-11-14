@@ -11,7 +11,7 @@
     reason = "test code"
 )]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use ed_api::{Args, Content, Name, NodeSpec, Plugin, RegisterError, Registry, kind_id};
@@ -127,6 +127,7 @@ impl World {
         while !self.pages.run(3) {}
         let mut fresh =
             Paginator::new(Arc::clone(self.registry.layouts()), Policy::default(), self.pages.geometry());
+        fresh.set_folded(self.pages.folded().clone());
         fresh.update(self.editor.view());
         assert!(fresh.run(usize::MAX));
         let (kept, made) = (self.pages.pages(), fresh.pages());
@@ -134,7 +135,7 @@ impl World {
         for (number, (kept, made)) in kept.iter().zip(made).enumerate() {
             assert_eq!(show(kept), show(made), "page {number} differs from a layout from nothing");
         }
-        check_cover(self.editor.view(), made);
+        check_cover(self.editor.view(), made, self.pages.folded());
         made.to_vec()
     }
 }
@@ -178,8 +179,9 @@ fn page_of(pages: &[Page]) -> BTreeMap<NodeId, usize> {
 }
 
 /// Nothing is lost and nothing is shown twice: the pieces of every text node, taken page after page, are
-/// its lines from first to last and its characters from first to last.
-fn check_cover(doc: &Document, pages: &[Page]) {
+/// its lines from first to last and its characters from first to last. What a view folded away is
+/// on no page.
+fn check_cover(doc: &Document, pages: &[Page], folded: &BTreeSet<NodeId>) {
     let mut seen: BTreeMap<NodeId, (u32, u32)> = BTreeMap::new();
     for (_, node, piece) in pieces(pages) {
         let (line, chars) = seen.entry(node).or_insert((0, 0));
@@ -189,7 +191,8 @@ fn check_cover(doc: &Document, pages: &[Page]) {
         *line += piece.lines;
         *chars = piece.chars.1;
     }
-    let blocks = text_blocks(doc);
+    let mut blocks = text_blocks(doc);
+    blocks.retain(|block| !folded.contains(block));
     assert_eq!(seen.len(), blocks.len(), "a text node is missing from the pages, or one is there twice");
     for block in blocks {
         let len = doc.text(block).unwrap().chars().count() as u32;
@@ -934,6 +937,141 @@ fn a_new_sheet_or_policy_makes_every_page_again() {
     world.pages.update(world.editor.view());
     assert!(world.pages.run(usize::MAX));
     assert_eq!(since(before, world.pages.stats()).prepared, 30, "nothing kept from the old policy");
+}
+
+#[test]
+fn blocks_a_view_folds_away_take_no_room_and_come_back_where_they_stood() {
+    let mut world = World::new(31, sheet(300, 200));
+    let many: Vec<&str> = std::iter::repeat_n(LINE, 60).collect();
+    world.write(&many);
+    let whole = world.settle();
+    let shown: Vec<String> = whole.iter().map(show).collect();
+    let blocks = text_blocks(world.doc());
+    // Twenty blocks in the middle are folded away: nothing in the document changes, every page is
+    // made again, and the block after them stands where the first of them stood.
+    let folded: BTreeSet<NodeId> = blocks[10..30].iter().copied().collect();
+    let before = world.doc().clone();
+    world.pages.set_folded(folded.clone());
+    assert!(!world.pages.is_complete(), "the pages are made again");
+    let fewer = world.settle();
+    assert_eq!(world.doc().state_hash(), before.state_hash());
+    assert!(fewer.len() < whole.len(), "{} pages folded, {} whole", fewer.len(), whole.len());
+    let (on, was_on) = (page_of(&fewer), page_of(&whole));
+    assert!(folded.iter().all(|block| !on.contains_key(block)), "a folded block is on a page");
+    assert_eq!(on[&blocks[30]], was_on[&blocks[10]]);
+    assert_eq!(pieces(&fewer).len(), pieces(&whole).len() - 20, "everything else is there, once");
+    // The same blocks asked for again cost nothing.
+    let stats = world.pages.stats();
+    world.pages.set_folded(folded.clone());
+    assert!(world.pages.is_complete());
+    assert_eq!(since(stats, world.pages.stats()).pages, 0);
+    // An edit while they are folded: the pages kept are those a layout from nothing gives.
+    world.caret(40, 2);
+    world.type_text("a");
+    world.settle();
+    world.erase(40, 2, 3);
+    world.settle();
+    // Shown again, every page is what it was, to the last token; no paragraph is prepared again.
+    let stats = world.pages.stats();
+    world.pages.set_folded(BTreeSet::new());
+    let back = world.settle();
+    assert_eq!(back.iter().map(show).collect::<Vec<_>>(), shown);
+    assert_eq!(since(stats, world.pages.stats()).prepared, 0, "what the nodes are inside was kept");
+}
+
+/// A plugin that says what a view may fold: a name that is a number means the block of text of
+/// that number, counted from none, stays shown and the two blocks after it are left out; `last`
+/// means the block of the document the last block of text stands in — a table —, unless it
+/// stands in the document itself.
+fn folding() -> Arc<dyn Plugin> {
+    Toy::plugin(&Name::new("toy-folds"), &[], &[], |r| {
+        r.folds(|doc, name| {
+            let blocks = text_blocks(doc);
+            // Or, by the name `last`, what holds the last block of text is left out whole.
+            if name == "last" {
+                let (root, mut holder) = (doc.root().id(), doc.parent_of(*blocks.last()?)?);
+                while let Some(above) = doc.parent_of(holder).filter(|above| *above != root) {
+                    holder = above;
+                }
+                return (holder != root).then(|| ed_api::Fold { shown: Vec::new(), left_out: vec![holder] });
+            }
+            let at: usize = name.parse().ok()?;
+            let shown = vec![*blocks.get(at)?];
+            Some(ed_api::Fold { shown, left_out: blocks.iter().skip(at + 1).take(2).copied().collect() })
+        });
+        Ok(())
+    })
+}
+
+#[test]
+fn a_view_passes_over_what_it_folded_and_opens_it_for_what_its_user_does_to_it() {
+    use ed_engine::{Motion, View};
+    let mut world = World::with(41, sheet(300, 400), vec![folding()]);
+    world.write(&["zero", "one", "two", "three", "four"]);
+    world.caret(1, 3);
+    let (names, order) = (world.names.clone(), text_blocks(world.doc()));
+    let mut view = View::new(world.editor, world.pages);
+    view.layout(usize::MAX);
+    let at = |view: &View| {
+        let head = view.head().unwrap();
+        (order.iter().position(|block| *block == head.node).unwrap(), head.offset)
+    };
+    let shown = |view: &mut View| {
+        view.layout(usize::MAX);
+        let on = page_of(view.pages().pages());
+        order.iter().map(|block| on.contains_key(block)).collect::<Vec<_>>()
+    };
+    let block = |index: usize, more: Args| more.with("block", int(index));
+    assert!(!view.fold("9", true), "no plugin knows a ninth block");
+    assert!(view.fold("1", true));
+    assert_eq!(
+        (view.folded(), shown(&mut view)),
+        (vec![Arc::from("1")], vec![true, true, false, false, true])
+    );
+    // By blocks and by lines the caret goes from the block before the fold to the one after, and
+    // back. (Steps within a line are the text's own; the toy text has none.)
+    assert!(view.press(Motion::BlockDown, false));
+    assert_eq!(at(&view), (4, 0));
+    assert!(view.press(Motion::BlockUp, false));
+    assert_eq!(at(&view), (1, 0));
+    assert!(view.press(Motion::Down, false));
+    assert_eq!(at(&view).0, 4);
+    assert!(view.press(Motion::Up, false));
+    assert_eq!(at(&view).0, 1);
+    // A change that is not the user's, inside the fold: it stays folded.
+    view.edit(|editor| {
+        editor.run(&names.caret, &block(2, Args::new().with("offset", int(0)))).unwrap();
+        editor.run(&names.type_text, &Args::new().with("text", text("x"))).unwrap();
+    });
+    assert_eq!(view.editor().view().text(order[2]).unwrap(), "xtwo");
+    assert_eq!((view.folded().len(), shown(&mut view)), (1, vec![true, true, false, false, true]));
+    // The user's own command that only picks inside it leaves it folded; the next that changes
+    // what was picked opens it.
+    view.run(&names.pick, &block(3, Args::new().with("from", int(0)).with("to", int(2)))).unwrap();
+    assert_eq!(view.folded().len(), 1);
+    view.run(&names.erase, &Args::new()).unwrap();
+    assert_eq!(view.editor().view().text(order[3]).unwrap(), "ree");
+    assert_eq!((view.folded().len(), shown(&mut view)), (0, vec![true; 5]));
+    // A fold whose name comes to mean nothing — here, a block number past the last — is forgotten.
+    assert!(view.fold("4", true));
+    view.edit(|editor| {
+        editor.run(&names.caret, &block(4, Args::new().with("offset", int(0)))).unwrap();
+        editor.run(&names.drop_block, &Args::new()).unwrap();
+    });
+    assert_eq!((text_blocks(view.editor().view()).len(), view.folded().len()), (4, 0));
+    // A fold may leave out something that holds blocks of text — a table: the text in it is
+    // passed over like any other that is folded.
+    assert!(!view.fold("last", true), "the last block stands in the document itself");
+    view.run(&names.caret, &block(3, Args::new().with("offset", int(0)))).unwrap();
+    view.run(&names.add_table, &Args::new()).unwrap();
+    let all = text_blocks(view.editor().view());
+    let inside = *all.last().unwrap();
+    assert!(view.fold("last", true));
+    assert!(view.folds_away(inside) && !view.folds_away(all[0]));
+    assert!(view.press(Motion::DocStart, false) && view.press(Motion::DocEnd, false));
+    assert!(!view.folds_away(view.head().unwrap().node), "the text ends before the table for the keys");
+    view.layout(usize::MAX);
+    assert!(!page_of(view.pages().pages()).contains_key(&inside));
 }
 
 #[test]

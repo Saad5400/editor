@@ -162,6 +162,8 @@ pub struct Paginator {
     asides: Vec<crate::Aside>,
     aside_ids: BTreeSet<NodeId>,
     aside_key: Vec<(NodeId, u128)>,
+    /// The blocks this view has folded away: they are in the document and on no page.
+    folded: BTreeSet<NodeId>,
 }
 
 /// No blocks set at the foot of pages.
@@ -203,6 +205,7 @@ impl Paginator {
             asides: Vec::new(),
             aside_ids: BTreeSet::new(),
             aside_key: Vec::new(),
+            folded: BTreeSet::new(),
         }
     }
 
@@ -258,6 +261,32 @@ impl Paginator {
         self.cache.clear();
         self.forget_pages();
         self.on_sheet();
+    }
+
+    /// Leave blocks out of the pages of this view — they take no room and nothing of them is
+    /// drawn — in place of those left out before. Nothing in the document changes. Where the
+    /// blocks are others than before, every page is made again; what was worked out for the
+    /// nodes themselves is kept, but for those a block left out or shown again stands inside.
+    pub fn set_folded(&mut self, folded: BTreeSet<NodeId>) {
+        if folded == self.folded {
+            return;
+        }
+        if let Some(doc) = &self.doc {
+            for turned in folded.symmetric_difference(&self.folded) {
+                let mut above = doc.parent_of(*turned);
+                while let Some(holder) = above {
+                    self.cache.forget(holder);
+                    above = doc.parent_of(holder);
+                }
+            }
+        }
+        self.folded = folded;
+        self.forget_pages();
+    }
+
+    /// The blocks this view leaves out of its pages.
+    pub fn folded(&self) -> &BTreeSet<NodeId> {
+        &self.folded
     }
 
     /// Whether the document is laid out to be read on a small screen.
@@ -709,6 +738,7 @@ impl Paginator {
             examined: 0,
             intruding: Vec::new(),
             aside,
+            folded: &self.folded,
         };
         let root = doc.root();
         // The root lays its children one under another unless a plugin says otherwise.

@@ -12270,3 +12270,297 @@ fn the_ends_of_a_line_that_starts_or_ends_inside_a_field_s_words_are_on_that_lin
         }
     }
 }
+
+/// What a view with nothing folded says is folded.
+const NOTHING_FOLDED: [Arc<str>; 0] = [];
+
+/// A view of "before", a clause `c1` titled "Title" whose body is "one" and "two", and "after":
+/// blocks 0 to 4. The caret is at the very start.
+fn looking_at_a_clause() -> View {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["before", "", "after"]);
+    world.clause(1, 0, "c1");
+    world.type_text("Title");
+    world.caret(2, 0);
+    world.type_text("one");
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    world.type_text("two");
+    assert_eq!(world.clause_of(), ["", "c1", "c1", "c1", ""]);
+    world.caret(0, 0);
+    let mut view = View::new(world.editor, world.pages);
+    view.layout(usize::MAX);
+    view
+}
+
+fn texts_of(view: &View) -> Vec<String> {
+    let doc = view.editor().view();
+    text_blocks(doc).into_iter().map(|block| doc.text(block).unwrap()).collect()
+}
+
+fn caret_to(view: &mut View, block: usize, offset: usize) {
+    let args = Args::new().with("block", int(block as i64)).with("offset", int(offset as i64));
+    view.run(&Name::new(CARET), &args).unwrap();
+}
+
+fn does(view: &mut View, name: &str, args: &Args) {
+    let ran = view.run(&Name::new(name), args);
+    assert!(matches!(ran, Ok(Ran::Sent(_) | Ran::Selected)), "{name}: {ran:?}");
+}
+
+/// The blocks that have a box on the first page, by their number, top to bottom.
+fn on_the_page(view: &mut View) -> Vec<usize> {
+    view.layout(usize::MAX);
+    let geometry = view.pages().geometry();
+    let page = &view.pages().pages()[0];
+    let boxed = |block: &NodeId| ed_layout::frame(page, &geometry, *block).is_some();
+    blocks(view).iter().enumerate().filter(|(_, block)| boxed(block)).map(|(index, _)| index).collect()
+}
+
+fn drawn(view: &mut View) -> Vec<String> {
+    view.layout(usize::MAX);
+    view.pages().pages().iter().map(outline).collect()
+}
+
+#[test]
+fn a_clause_folded_in_a_view_is_its_title_there_and_whole_in_the_document() {
+    let mut view = looking_at_a_clause();
+    let (whole, hash) = (drawn(&mut view), view.editor().view().state_hash());
+    let geometry = view.pages().geometry();
+    let top = |view: &View, block: usize| {
+        ed_layout::frame(&view.pages().pages()[0], &geometry, blocks(view)[block]).unwrap().y
+    };
+    let after_whole = top(&view, 4);
+    // Nothing of an unknown name is folded; a clause is, once.
+    assert!(!view.fold("nobody", true));
+    assert!(view.fold("c1", true));
+    assert!(!view.fold("c1", true), "it is folded already");
+    assert_eq!(view.folded(), [Arc::from("c1")]);
+    // The body is on no page and takes no room; the title stays, with the sheet's white over it.
+    assert_eq!(on_the_page(&mut view), [0, 1, 4]);
+    assert!(top(&view, 4) < after_whole, "what follows the clause closes up under its title");
+    let title = ed_layout::frame(&view.pages().pages()[0], &geometry, blocks(&view)[1]).unwrap();
+    let veil = Item::Fill { rect: title, color: ed_engine::FAINT };
+    assert!(view.show(0).unwrap().items.contains(&veil), "the title is set fainter");
+    assert!(!view.pages().show(0).unwrap().items.contains(&veil), "in this view, not on the pages");
+    // The document is what it was: a fold is this view's alone.
+    assert_eq!(view.editor().view().state_hash(), hash);
+    assert_eq!(texts_of(&view), ["before", "Title", "one", "two", "after"]);
+    // Sideways, the caret goes from the title's end to the block after the clause and back.
+    caret_to(&mut view, 1, 5);
+    assert!(key(&mut view, Go::Right));
+    assert_eq!(at(&view), (4, 0, Affinity::After));
+    assert!(key(&mut view, Go::Left));
+    assert_eq!(at(&view), (1, 5, Affinity::Before));
+    // So it does by lines and by blocks.
+    assert!(view.press(Motion::Down, false));
+    assert_eq!(at(&view).0, 4);
+    assert!(view.press(Motion::Up, false));
+    assert_eq!(at(&view).0, 1);
+    assert!(view.press(Motion::BlockDown, false));
+    assert_eq!(at(&view), (4, 0, Affinity::After));
+    assert!(view.press(Motion::BlockUp, false));
+    assert_eq!(at(&view).0, 1);
+    // No click lands in the body, wherever on the sheet it falls.
+    for y in (0..400).step_by(3) {
+        view.click(0, pt(60), pt(y), false);
+        assert!(!view.folds_away(view.head().unwrap().node), "a click at {y} went into the fold");
+    }
+    // What is picked across the fold is everything between its ends: the document, not the view.
+    caret_to(&mut view, 1, 5);
+    assert!(view.press(Motion::Text(Go::Right), true));
+    assert_eq!(view.picked_text(), "\none\ntwo\n");
+    // Shown again, every page is as it was.
+    assert!(view.fold("c1", false));
+    assert_eq!(view.folded(), NOTHING_FOLDED);
+    assert_eq!(view.show(0), view.pages().show(0));
+    assert_eq!(drawn(&mut view), whole);
+    assert!(!view.fold("c1", false));
+}
+
+#[test]
+fn a_fold_takes_the_caret_out_and_the_ends_of_the_text_are_the_ends_shown() {
+    let mut view = looking_at_a_clause();
+    // The caret stood in the body: it goes to the end of the title.
+    caret_to(&mut view, 3, 1);
+    assert!(view.fold("c1", true));
+    assert_eq!(at(&view), (1, 5, Affinity::Before));
+    assert!(view.caret_box().is_some());
+    // A clause folded at the very end of the text: the text ends at its title for the keys.
+    assert!(view.fold("c1", false));
+    caret_to(&mut view, 4, 5);
+    for _ in 0..6 {
+        does(&mut view, editing::DELETE_BACKWARD, &Args::new());
+    }
+    assert_eq!(texts_of(&view), ["before", "Title", "one", "two"]);
+    assert!(view.fold("c1", true));
+    assert!(view.press(Motion::DocStart, false));
+    assert!(view.press(Motion::DocEnd, false));
+    assert_eq!(at(&view), (1, 5, Affinity::Before));
+    assert!(!view.press(Motion::BlockDown, false) && !key(&mut view, Go::Right), "nothing shown is after");
+    // Words are looked for in all of the document; going to words inside a fold opens it.
+    let wanted = ed_engine::Wanted { words: "two", ..ed_engine::Wanted::default() };
+    assert_eq!(view.find(&wanted, Color(0xFFE0_66FF)), 1);
+    assert_eq!(view.folded(), [Arc::from("c1")], "looking alone opens nothing");
+    assert!(view.pick_found(0));
+    assert_eq!(view.folded(), NOTHING_FOLDED);
+    assert_eq!((at(&view).0, view.picked_text()), (3, "two".to_owned()));
+    assert_eq!(on_the_page(&mut view), [0, 1, 2, 3]);
+}
+
+#[test]
+fn what_the_user_does_to_a_folded_clause_opens_it_first() {
+    let folded = || {
+        let mut view = looking_at_a_clause();
+        assert!(view.fold("c1", true));
+        view
+    };
+    let erase = |view: &mut View, name: &str| does(view, name, &Args::new());
+    // Writing in the title, before the clause and after it leaves it folded.
+    let mut view = folded();
+    for (block, offset) in [(1, 2), (0, 3), (4, 1)] {
+        caret_to(&mut view, block, offset);
+        does(&mut view, editing::INSERT_TEXT, &Args::new().with("text", word("x")));
+    }
+    assert_eq!(view.folded(), [Arc::from("c1")]);
+    assert_eq!(on_the_page(&mut view), [0, 1, 4]);
+    // Erasing backwards at the start of the block after the clause joins it to the last block of
+    // the body: the clause is opened, and the caret stands where the two met.
+    let mut view = folded();
+    caret_to(&mut view, 4, 0);
+    erase(&mut view, editing::DELETE_BACKWARD);
+    assert_eq!(texts_of(&view), ["before", "Title", "one", "twoafter"]);
+    assert_eq!(view.folded(), NOTHING_FOLDED);
+    assert_eq!((on_the_page(&mut view), at(&view).0, at(&view).1), (vec![0, 1, 2, 3], 3, 3));
+    // An empty block after the clause erased: the last block of the body is what it was, and the
+    // caret now stands at its end — it is shown.
+    let mut view = folded();
+    caret_to(&mut view, 4, 0);
+    for _ in 0..5 {
+        erase(&mut view, editing::DELETE_FORWARD);
+    }
+    assert_eq!((texts_of(&view)[4].as_str(), view.folded().len()), ("", 1));
+    erase(&mut view, editing::DELETE_BACKWARD);
+    assert_eq!(texts_of(&view), ["before", "Title", "one", "two"]);
+    assert_eq!(view.folded(), NOTHING_FOLDED);
+    assert_eq!((at(&view), view.caret_box().is_some()), ((3, 3, Affinity::Before), true));
+    // Erasing forwards at the end of the title pulls the first block of the body up into it.
+    let mut view = folded();
+    caret_to(&mut view, 1, 5);
+    erase(&mut view, editing::DELETE_FORWARD);
+    assert_eq!(texts_of(&view), ["before", "Titleone", "two", "after"]);
+    assert_eq!(view.folded(), NOTHING_FOLDED);
+    assert_eq!(on_the_page(&mut view), [0, 1, 2, 3]);
+    // A step taken back that changes the body opens it too.
+    assert!(view.fold("c1", true));
+    assert!(view.write(Editor::undo).is_some());
+    assert_eq!(texts_of(&view), ["before", "Title", "one", "two", "after"]);
+    assert_eq!(view.folded(), NOTHING_FOLDED);
+    // A new block asked for at the end of the title is the first of the body, with the caret.
+    let mut view = folded();
+    caret_to(&mut view, 1, 5);
+    erase(&mut view, editing::SPLIT_BLOCK);
+    assert_eq!(view.folded(), NOTHING_FOLDED);
+    assert_eq!((at(&view).0, on_the_page(&mut view)), (2, vec![0, 1, 2, 3, 4, 5]));
+    // What is picked across the clause and written over: the body went, and what is left of the
+    // clause is shown.
+    let mut view = folded();
+    caret_to(&mut view, 1, 5);
+    assert!(view.press(Motion::Text(Go::Right), true) && view.press(Motion::Text(Go::Right), true));
+    does(&mut view, editing::INSERT_TEXT, &Args::new().with("text", word("!")));
+    assert_eq!(texts_of(&view), ["before", "Title!fter"]);
+    assert_eq!(view.folded(), NOTHING_FOLDED);
+    // A command about the clause that changes its body opens it; one about its title alone does not.
+    let mut view = folded();
+    let named = || Args::new().with("id", word("c1"));
+    does(&mut view, clause::SET_CLAUSE, &named().with("optional", AttrValue::Bool(true)));
+    assert_eq!(view.folded(), [Arc::from("c1")]);
+    does(&mut view, clause::SET_CLAUSE_WORDING, &named().with("text", word("One\nTwo\nThree")));
+    assert_eq!(view.folded(), NOTHING_FOLDED);
+    assert_eq!(on_the_page(&mut view), [0, 1, 2, 3, 4, 5]);
+}
+
+#[test]
+fn a_fold_follows_what_comes_into_its_clause_and_goes_with_the_clause() {
+    let mut view = looking_at_a_clause();
+    assert!(view.fold("c1", true));
+    // A command that only picks leaves the fold as it is, though it picks inside: the
+    // application reads a folded clause so. No caret is shown; a key sets out from the title.
+    does(&mut view, PICK, &Args::new().with("block", int(2)).with("from", int(0)).with("to", int(3)));
+    assert_eq!((view.folded(), view.picked_text()), (vec![Arc::from("c1")], "one".to_owned()));
+    assert!(view.caret_box().is_none());
+    assert!(key(&mut view, Go::Right));
+    assert_eq!(at(&view), (4, 0, Affinity::After));
+    // A change that is not this user's — as one from the server is — adds a block to the
+    // clause: the fold takes it in, and the pages do not show it.
+    let block = blocks(&view)[3];
+    view.edit(|editor| {
+        let at = editor.view().anchor_at(block, 3, Side::After).unwrap();
+        editor.select(Some(Selection { anchor: at, head: at }));
+        editor.run(&Name::new(editing::SPLIT_BLOCK), &Args::new()).unwrap();
+        editor.run(&Name::new(editing::INSERT_TEXT), &Args::new().with("text", word("three"))).unwrap();
+    });
+    assert_eq!(texts_of(&view), ["before", "Title", "one", "two", "three", "after"]);
+    assert_eq!(view.folded(), [Arc::from("c1")]);
+    assert_eq!(on_the_page(&mut view), [0, 1, 5]);
+    assert!(view.folds_away(blocks(&view)[4]));
+    // The caret is with the block it was put in, unseen; what the user writes next opens the fold.
+    assert!(view.caret_box().is_none());
+    does(&mut view, editing::INSERT_TEXT, &Args::new().with("text", word("!")));
+    assert_eq!((texts_of(&view)[4].as_str(), view.folded().len()), ("three!", 0));
+    assert_eq!(on_the_page(&mut view), [0, 1, 2, 3, 4, 5]);
+    // The same change made by the user while the clause is folded opens it: nothing they put
+    // into a clause goes out of their sight.
+    assert!(view.fold("c1", true));
+    let title = blocks(&view)[1];
+    view.write(|editor| {
+        let at = editor.view().anchor_at(title, 5, Side::After).unwrap();
+        editor.select(Some(Selection { anchor: at, head: at }));
+        editor.run(&Name::new(editing::SPLIT_BLOCK), &Args::new()).unwrap();
+        editor.select(None);
+    });
+    assert_eq!(view.folded(), NOTHING_FOLDED);
+    // A block that leaves the clause is shown; a clause that is no clause any more is no fold.
+    assert!(view.fold("c1", true));
+    view.edit(|editor| editor.run(&Name::new(clause::UNWRAP_CLAUSE), &Args::new().with("id", word("c1"))))
+        .unwrap();
+    assert_eq!(view.folded(), NOTHING_FOLDED);
+    assert_eq!(on_the_page(&mut view).len(), blocks(&view).len());
+    assert!(!view.fold("c1", true), "there is no such clause");
+}
+
+#[test]
+fn a_clause_folded_inside_a_table_cell_makes_its_row_shorter() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["before"]);
+    world.table(0, 1, 2);
+    // The first cell holds a clause: its title and two blocks of body.
+    world.clause(1, 0, "c1");
+    world.type_text("Title");
+    world.caret(2, 0);
+    world.type_text("one");
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    world.type_text("two");
+    assert_eq!(world.clause_of()[1..4], ["c1", "c1", "c1"]);
+    world.caret(0, 0);
+    let (registry, geometry) = (Arc::clone(&world.registry), world.pages.geometry());
+    let mut view = View::new(world.editor, world.pages);
+    let whole = drawn(&mut view);
+    let tall = |view: &View| {
+        let cell = view.editor().view().parent_of(blocks(view)[1]).unwrap();
+        ed_layout::frame(&view.pages().pages()[0], &geometry, cell).unwrap().height
+    };
+    let before = tall(&view);
+    assert!(view.fold("c1", true));
+    let folded = drawn(&mut view);
+    assert!(tall(&view) < before, "the cell is as tall as the title alone");
+    // What was kept of the table from before the fold is not what is shown: the pages are those
+    // a layout from nothing gives with the same blocks left out.
+    let mut fresh = Paginator::new(Arc::clone(registry.layouts()), Policy::default(), geometry);
+    fresh.set_resources(Resources::new().with(book()));
+    fresh.set_folded(view.pages().folded().clone());
+    fresh.update(view.editor().view());
+    assert!(fresh.run(usize::MAX));
+    assert_eq!(folded, fresh.pages().iter().map(outline).collect::<Vec<_>>());
+    assert!(view.fold("c1", false));
+    assert_eq!(drawn(&mut view), whole);
+}

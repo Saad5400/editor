@@ -45,6 +45,8 @@ pub const DOC_CHANGED: u32 = 1;
 pub const SELECTION_CHANGED: u32 = 2;
 pub const PAGES_COMPLETE: u32 = 4;
 pub const PAGES_GAVE_UP: u32 = 8;
+/// What this view has folded away is other than it was before the request.
+pub const FOLDS_CHANGED: u32 = 16;
 
 /// No page: the caret is nowhere.
 pub const NOWHERE: u32 = u32::MAX;
@@ -1046,6 +1048,27 @@ impl Session {
         Some(if moved { Done::Selected } else { Done::Nothing })
     }
 
+    /// How this user's view shows the document, which changes nothing in it: laid out to be read
+    /// on a small screen (15), or with something folded away (19).
+    fn shows(&mut self, code: u32, input: &mut In<'_>) -> Option<Done> {
+        if code == 19 {
+            // Fold what a name means — a clause, down to its title — in this view alone, or
+            // with a flag of no show it whole again.
+            let (name, folded) = (input.str()?, input.flag()?);
+            self.view.fold(name, folded);
+            return Some(Done::Nothing);
+        }
+        // Lay the document out to be read on a small screen — one column on the sheet given,
+        // without what belongs to print — or, with a flag of no, as it is printed.
+        let reading = input.flag()?;
+        let geometry = sheet(input)?;
+        self.view.set_up(|pages| {
+            pages.set_reading(reading);
+            pages.set_geometry(geometry);
+        });
+        Some(Done::Changed)
+    }
+
     /// One record. `None` if it cannot be read.
     fn one(&mut self, input: &mut In<'_>) -> Option<Done> {
         let moved = |moved: bool| if moved { Done::Selected } else { Done::Nothing };
@@ -1080,11 +1103,11 @@ impl Session {
                 }
             }
             4 => {
-                let txn = self.view.edit(Editor::undo);
+                let txn = self.view.write(Editor::undo);
                 self.sent(txn)
             }
             5 => {
-                let txn = self.view.edit(Editor::redo);
+                let txn = self.view.write(Editor::redo);
                 self.sent(txn)
             }
             6 => {
@@ -1115,17 +1138,7 @@ impl Session {
             13 => moved(self.view.turn()),
             code @ (16 | 17) => self.picks(code, input)?,
             18 => self.replace_found(input)?,
-            15 => {
-                // Lay the document out to be read on a small screen — one column on the sheet
-                // given, without what belongs to print — or, with a flag of no, as it is printed.
-                let reading = input.flag()?;
-                let geometry = sheet(input)?;
-                self.view.set_up(|pages| {
-                    pages.set_reading(reading);
-                    pages.set_geometry(geometry);
-                });
-                Done::Changed
-            }
+            code @ (15 | 19) => self.shows(code, input)?,
             14 => {
                 // From now on what the user writes is suggested, under the name they give; or, with
                 // a flag of no, written as before.
@@ -1143,7 +1156,7 @@ impl Session {
                 let Ok(old) = Document::from_snapshot(input.bytes()?) else {
                     return Some(Done::Refused("a version that cannot be read".to_owned()));
                 };
-                let txn = self.view.edit(|editor| editor.restore(&old));
+                let txn = self.view.write(|editor| editor.restore(&old));
                 self.sent(txn)
             }
             11 => {
@@ -1164,6 +1177,7 @@ impl Session {
     pub fn dispatch(&mut self, request: &[u8]) -> Vec<u8> {
         let mut input = In(request);
         let selection = self.view.editor().selection();
+        let folded = self.view.folded();
         let mut done = Vec::new();
         while !input.is_empty() {
             let Some(one) = self.one(&mut input) else {
@@ -1189,6 +1203,9 @@ impl Session {
         }
         if pages.gave_up() {
             flags |= PAGES_GAVE_UP;
+        }
+        if self.view.folded() != folded {
+            flags |= FOLDS_CHANGED;
         }
         let mut out = Out::default();
         out.word(MAGIC);
@@ -1221,7 +1238,7 @@ impl Session {
     }
 
     fn painted(&self, page: u32) -> Option<List> {
-        self.view.pages().show(usize::try_from(page).ok()?)
+        self.view.show(usize::try_from(page).ok()?)
     }
 
     /// What one page shows, as the bytes of `ed-display`. Empty if there is no such page.
@@ -1262,6 +1279,18 @@ impl Session {
             out.au(at.x);
             out.au(at.y);
             out.au(at.height);
+        }
+        out.0
+    }
+
+    /// The names of what this view has folded away — clauses, each down to its title: their
+    /// count, then each name.
+    pub fn folded(&self) -> Vec<u8> {
+        let names = self.view.folded();
+        let mut out = Out::default();
+        out.count(names.len());
+        for name in names {
+            out.bytes(name.as_bytes());
         }
         out.0
     }
@@ -2001,6 +2030,10 @@ macro_rules! export {
 
             pub fn picked_ends(&self) -> String {
                 self.0.picked_ends()
+            }
+
+            pub fn folded(&self) -> Vec<u8> {
+                self.0.folded()
             }
 
             pub fn show_caret(&mut self, shown: bool) {
