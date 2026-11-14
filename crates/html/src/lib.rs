@@ -125,6 +125,11 @@ fn stretch(out: &mut String, stretch: &Stretch, start: &TextStyle, ends: (bool, 
     if let Some(behind) = look.highlight {
         let _ = write!(styles, "background-color:{};", hex(behind));
     }
+    // Text that is not bold in a block whose text is bold of itself — a title's — says so, or it
+    // would be read back as bold as the rest.
+    if start.bold && !look.bold {
+        styles.push_str("font-weight:normal;");
+    }
 
     let tags = [
         ("b", look.bold && !start.bold),

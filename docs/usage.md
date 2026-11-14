@@ -583,7 +583,11 @@ Copying puts the words on the clipboard and, beside them, HTML with their looks,
 tables and links; pasting HTML — from this editor, from Word, from a web page — puts it in with
 those. Ctrl/⌘+Shift+V pastes the words alone. An address pasted over picked words makes them a
 link. Lines pasted as words alone that each start as an item does — `1.`, `2)`, `-`, `•` — are
-the list they are. To put content in yourself, run `paste` with the
+the list they are. Text of a title that was made not bold says so in the HTML
+(`font-weight:normal`) and is not bold where it is pasted; a title in HTML from elsewhere whose
+text says a regular weight — `font-weight: normal` or `400`, on the title or inside it, as Word
+and Google Docs write it — comes in not bold, and one that says nothing is bold as titles are.
+To put content in yourself, run `paste` with the
 content as named values ([`commands.md`](commands.md) says how), or `view.bring(html)` with HTML.
 To add content somewhere else than at the caret — a title, a list, a table an assistant wrote —
 say the block it comes after: `view.bring(html, { after: 'opening', ref: 'terms' })` (a block's

@@ -94,6 +94,11 @@ function looksOf(element, looks) {
     const style = element.style;
     const weight = style.fontWeight;
     const name = element.tagName;
+    // A title is bold of itself, whatever stands around it says: a browser shows it so, and the
+    // weight said around it — the wrapper some writers put about everything — is not the title's.
+    if (/^H[1-6]$/.test(name)) {
+        delete next.bold;
+    }
     if (name === 'B' || name === 'STRONG') {
         next.bold = true;
     }
@@ -603,7 +608,10 @@ export function said(given, under, args, without = []) {
             for (const [look, value] of Object.entries(run.looks)) {
                 // A link's blue and its line are the link's own.
                 const own = run.looks.link && (look === 'color' || look === 'underline');
-                if (value !== false && value !== null && value !== undefined && !own) {
+                // Text said to be not bold, or upright, says so: in a title, whose text is bold
+                // of itself, saying nothing would make it bold. The engine keeps it only there.
+                const unsaid = value === false && (look === 'bold' || look === 'italic');
+                if ((value !== false || unsaid) && value !== null && value !== undefined && !own) {
                     args[`${here}${number}.${look}`] = value;
                 }
             }

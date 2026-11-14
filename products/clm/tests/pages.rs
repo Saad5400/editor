@@ -408,15 +408,15 @@ impl World {
     }
 }
 
-/// Every line of every text node is on exactly one page, in order, and nothing is placed below the page
-/// unless it is alone on it.
+/// Every line of every text node is on exactly one page, in order. What ends below the page is one
+/// line that no page holds, with the room it asks above it, set where a page starts: nothing stands
+/// above it there. It need not be alone on the page: the other cells of its row stand beside it.
 fn check(doc: &Document, pages: &[Page], geometry: &Geometry) {
     let mut next: std::collections::BTreeMap<NodeId, usize> = std::collections::BTreeMap::new();
     let mut total: std::collections::BTreeMap<NodeId, usize> = std::collections::BTreeMap::new();
     let bottom = geometry.top.plus(geometry.body().block);
     for (number, page) in pages.iter().enumerate() {
         let found = pieces(page, geometry);
-        let rows: usize = found.iter().map(|piece| piece.text.rows.len()).sum();
         for piece in &found {
             let at = next.entry(piece.node).or_insert(0);
             assert_eq!(piece.text.rows.start, *at, "page {number}: lines of {:?} out of order", piece.node);
@@ -425,9 +425,21 @@ fn check(doc: &Document, pages: &[Page], geometry: &Geometry) {
             assert_eq!(piece.fragment.size.block, piece.text.para.span(&piece.text.rows));
             assert_eq!(piece.fragment.continues, piece.text.rows.start > 0);
             assert_eq!(piece.fragment.more, piece.text.rows.end < piece.text.para.rows.len());
-            if rows > 1 {
-                let end = piece.y.plus(piece.fragment.size.block);
-                assert!(end <= bottom, "page {number}: {:?} ends at {end:?}, below {bottom:?}", piece.node);
+            let end = piece.y.plus(piece.fragment.size.block);
+            if end > bottom {
+                let lines = piece.text.rows.len();
+                assert_eq!(lines, 1, "page {number}: {:?} ends at {end:?}, below {bottom:?}", piece.node);
+                let across = |piece: &Piece<'_>| (piece.x, piece.x.plus(piece.fragment.size.inline));
+                let (from, to) = across(piece);
+                let above = found.iter().find(|other| {
+                    let (start, stop) = across(other);
+                    other.y < piece.y
+                        && other.y.plus(other.fragment.size.block) <= piece.y
+                        && start < to
+                        && from < stop
+                });
+                let above = above.map(|other| other.node);
+                assert_eq!(above, None, "page {number}: {:?} ends at {end:?}, below {bottom:?}", piece.node);
             }
         }
     }
@@ -2461,6 +2473,61 @@ proptest! {
         }
         world.settle();
     }
+}
+
+/// Found by the random test, which then asked that a line set below a page's end be alone on its
+/// page: in a table's row it is not, and cannot be.
+#[test]
+fn a_line_no_page_holds_stands_at_a_page_s_top_with_the_cells_of_its_row_beside_it() {
+    let geometry = sheet(120, 80);
+    let (top, bottom) = (geometry.top, geometry.top.plus(geometry.body().block));
+    let mut world = World::new(geometry);
+    world.caret(0, 0);
+    // Nine lines, three to a page: the table after them starts a page.
+    world.type_text(
+        "agreement في agreement agreement agreement agreement agreement agreement العقد agreement agreement",
+    );
+    world.run(table::INSERT_TABLE, &Args::new().with("rows", int(1)).with("cols", int(2)));
+    world.caret(1, 0);
+    world.type_text("العقد");
+    world.run(paragraph::SET_LINE_HEIGHT, &Args::new().with("percent", int(310)));
+    world.caret(2, 0);
+    world.type_text("beside");
+    // Where the two cells' text stands: its page, its top and its end.
+    let stood = |world: &mut World| -> Vec<(usize, Au, Au)> {
+        let (tall, beside) = (world.block(1), world.block(2));
+        let pages = world.settle();
+        let geometry = world.pages.geometry();
+        let on = |node: NodeId| {
+            let found = pages.iter().enumerate().find_map(|(number, page)| {
+                let pieces = pieces(page, &geometry);
+                let piece = pieces.iter().find(|piece| piece.node == node)?;
+                Some((number, piece.y, piece.y.plus(piece.fragment.size.block)))
+            });
+            found.unwrap()
+        };
+        vec![on(tall), on(beside)]
+    };
+    let found = stood(&mut world);
+    let (tall, beside) = (found[0], found[1]);
+    assert!(tall.2.minus(tall.1) > bottom.minus(top), "the line is taller than a page: {tall:?}");
+    // The row starts a page: the tall line at the top of its cell and running out below the page,
+    // the other cell's text beside it and on the page.
+    assert_eq!((tall.0, beside.0), (3, 3));
+    assert_eq!(tall.1, beside.1, "side by side");
+    assert!(tall.1 < top.plus(pt(6)) && tall.2 > bottom && beside.2 <= bottom, "{tall:?} {beside:?}");
+    // So too a line a bare page would hold and a cell's room on a page does not: the sheet's
+    // margins leave thirty-six points, the line takes thirty-five and its cell six around it.
+    world.caret(1, 0);
+    world.run(paragraph::SET_LINE_HEIGHT, &Args::new().with("exact", int(i64::from(pt(35).0))));
+    world.run(document::SET_PAGE, &Args::new().with(document::MARGIN_TOP, int(i64::from(pt(57).0))));
+    let found = stood(&mut world);
+    let (tall, beside) = (found[0], found[1]);
+    let geometry = world.pages.geometry();
+    let (top, bottom) = (geometry.top, geometry.top.plus(geometry.body().block));
+    assert_eq!((bottom.minus(top), tall.2.minus(tall.1)), (pt(36), pt(35)));
+    assert_eq!((tall.0, tall.1), (beside.0, beside.1), "{tall:?} {beside:?}");
+    assert!(tall.1 < top.plus(pt(6)) && tall.2 > bottom && beside.2 <= bottom, "{tall:?} {beside:?}");
 }
 
 #[test]

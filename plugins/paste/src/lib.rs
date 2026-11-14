@@ -27,7 +27,8 @@ pub const ID: &str = "paste";
 /// (`rtl`, `ltr`), `0.quote` (yes for a quote) and any of a paragraph's settings under its own
 /// name (`0.indent-start`, `0.space-after`, `0.line-percent`, `0.tabs`, …); its text is `0.n` stretches, each `0.0.text` with, where wanted, `0.0.bold`,
 /// `0.0.italic`, `0.0.underline`, `0.0.strike`, `0.0.code`, `0.0.raise` (`super`, `sub`), `0.0.color`, `0.0.highlight`, `0.0.size`,
-/// `0.0.font` and `0.0.link`. A stretch that says `0.0.object` is an object carried as itself —
+/// `0.0.font` and `0.0.link`. `0.0.bold` said to be not so is kept where the block's text is bold of
+/// itself — a title's, a clause's title's — and says nothing anywhere else. A stretch that says `0.0.object` is an object carried as itself —
 /// a field — written as its plugin wrote it out. A stretch that says `0.0.image` in place of text is a picture had
 /// from that address, `0.0.width` by `0.0.height` in 1/64 point, with `0.0.alt` for what it shows
 /// in words. A table says `0.rows` and `0.cols`, and each cell its own blocks
@@ -64,6 +65,9 @@ const DEEPEST: usize = 3;
 struct Run {
     text: Arc<str>,
     looks: Vec<(PropKey, Option<AttrValue>)>,
+    /// The text says it is not bold: kept only in a block whose text is bold of itself, a
+    /// title's, where saying nothing would mean being bold.
+    plain: bool,
     /// In place of text: an object put in by the command of the plugin whose it is, told this.
     object: Option<(&'static str, Args)>,
 }
@@ -167,7 +171,7 @@ fn run(args: &Args, under: &str) -> Result<Run, CommandError> {
             return Err(bad(&pictured));
         };
         let looks = image::brought(src, width, height, said("alt")).ok_or_else(|| bad(&pictured))?;
-        return Ok(Run { text: Arc::from(image::OBJECT.to_string()), looks, object: None });
+        return Ok(Run { text: Arc::from(image::OBJECT.to_string()), looks, plain: false, object: None });
     }
     // An object carried as itself: the command of its plugin puts it in.
     let carries = format!("{under}object");
@@ -176,7 +180,7 @@ fn run(args: &Args, under: &str) -> Result<Run, CommandError> {
             AttrValue::Str(said) => carried(said, &BRINGERS).ok_or_else(|| bad(&carries))?,
             _ => return Err(bad(&carries)),
         };
-        return Ok(Run { text: Arc::from(""), looks: Vec::new(), object: Some(object) });
+        return Ok(Run { text: Arc::from(""), looks: Vec::new(), plain: false, object: Some(object) });
     }
     let name = format!("{under}text");
     let text = match args.get(&name) {
@@ -197,15 +201,20 @@ fn run(args: &Args, under: &str) -> Result<Run, CommandError> {
         marks::FONT,
         marks::LINK,
     ];
+    let mut plain = false;
     for look in all {
         let name = format!("{under}{look}");
         match args.get(&name) {
             None | Some(AttrValue::Null) => {}
+            // Text said to be not bold, as HTML says it of text in a title. Said to be upright
+            // it says nothing: no block's text is slanted of itself.
+            Some(AttrValue::Bool(false)) if look == marks::BOLD => plain = true,
+            Some(AttrValue::Bool(false)) if look == marks::ITALIC => {}
             Some(value) if marks::admits(look, value) => looks.push((marks::key(look), Some(value.clone()))),
             Some(_) => return Err(bad(&name)),
         }
     }
-    Ok(Run { text, looks, object: None })
+    Ok(Run { text, looks, plain, object: None })
 }
 
 fn blocks(args: &Args, under: &str, depth: usize) -> Result<Vec<Block>, CommandError> {
@@ -425,6 +434,41 @@ fn named(tx: &mut Tx<'_>, command: &str, told: &Args) -> Result<(Args, Arc<str>)
     Ok((told, name))
 }
 
+/// Write the stretches of a block that was brought into `target` from `at` on, and say where
+/// they end. `carried` is what the block was carried as, where it took the kind of what was
+/// brought: a clause's title is made of it only once everything is written.
+fn write(
+    tx: &mut Tx<'_>,
+    target: NodeId,
+    mut at: u64,
+    runs: &[Run],
+    carried: Option<&Args>,
+) -> Result<u64, CommandError> {
+    // The look the block's text starts from: its kind's, or a clause's title's.
+    let becomes = carried.and_then(|told| clause::brought_look(&*tx.doc().node(target)?, told));
+    let bold_of_itself = becomes.or_else(|| tx.starts_as(target)).is_some_and(|start| start.bold);
+    for run in runs {
+        if let Some((command, told)) = &run.object {
+            // A name of its own, which no other object of the document has: the next
+            // number of the one who brings it.
+            let (told, name) = named(tx, command, told)?;
+            tx.place_caret(target, at)?;
+            tx.run(command, &told.with("id", AttrValue::Str(name)))?;
+            at = at.saturating_add(1);
+            continue;
+        }
+        let mut looks = Props::default().with(&run.looks);
+        // Text that says it is not bold says so where the block's text is bold of itself;
+        // anywhere else it is plain by saying nothing.
+        if run.plain && bold_of_itself {
+            looks = looks.with(&[(marks::key(marks::BOLD), Some(AttrValue::Bool(false)))]);
+        }
+        tx.insert_text(target, at, &run.text, TextProps::Set(looks))?;
+        at = at.saturating_add(units(&run.text));
+    }
+    Ok(at)
+}
+
 /// Put blocks in at the caret, one after another; the caret is left after the last. `brought`
 /// takes the blocks that became what was brought.
 fn put(tx: &mut Tx<'_>, all: &[Block], brought: &mut Brought) -> Result<(), CommandError> {
@@ -443,7 +487,7 @@ fn put(tx: &mut Tx<'_>, all: &[Block], brought: &mut Brought) -> Result<(), Comm
                     tx.split(node, 0)?;
                 }
                 strange = false;
-                let (target, mut at) = if here {
+                let (target, at) = if here {
                     // An empty block takes the kind of what is brought; one with text keeps its own.
                     if tx.doc().text_len(node) == Some(0) {
                         dress(tx, node, words)?;
@@ -457,20 +501,10 @@ fn put(tx: &mut Tx<'_>, all: &[Block], brought: &mut Brought) -> Result<(), Comm
                     brought.push((new, words.carried.clone()));
                     (new, 0)
                 };
-                for run in &words.runs {
-                    if let Some((command, told)) = &run.object {
-                        // A name of its own, which no other object of the document has: the next
-                        // number of the one who brings it.
-                        let (told, name) = named(tx, command, told)?;
-                        tx.place_caret(target, at)?;
-                        tx.run(command, &told.with("id", AttrValue::Str(name)))?;
-                        at = at.saturating_add(1);
-                        continue;
-                    }
-                    let looks = Props::default().with(&run.looks);
-                    tx.insert_text(target, at, &run.text, TextProps::Set(looks))?;
-                    at = at.saturating_add(units(&run.text));
-                }
+                // What it was carried as, where the block took the kind of what is brought.
+                let carried =
+                    brought.last().filter(|(node, _)| *node == target).and_then(|(_, told)| told.clone());
+                let at = write(tx, target, at, &words.runs, carried.as_ref())?;
                 tx.place_caret(target, at)?;
                 here = false;
             }

@@ -29,6 +29,10 @@ version shown on the pages, the Word file, handles for a finger — are built (A
   words (`alt`) are kept in the Word file and not yet in the PDF, which has no tags.
 - Titles: numbers in other shapes than `1.1.` (titles that say so are numbered by their levels;
   `ask('titles')` tells the outline for a panel beside the pages).
+- Pasted looks: a weight or a slant said in a style sheet of the HTML (`<style>`, a class), as
+  Word says some of its own, is not read — only what an element says itself (`style`, `<b>`,
+  `<i>`); so a title Word made regular by its style sheet alone comes in bold (a regular weight
+  said on a title or inside it is kept, and written out again: `font-weight:normal`).
 - Fonts: of a file that holds many weights, other axes than the weight (a width, a slant);
   more than a plain and a bold weight of one family (the two are said: `weights.txt`, and
   `weight` and `boldWeight` at mount).

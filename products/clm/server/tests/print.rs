@@ -312,7 +312,9 @@ fn a_contract_is_handed_over_as_its_words_and_as_html() {
     assert_eq!(asked(FileKind::Text, true), expected.rsplitn(3, '\n').nth(2).unwrap());
     // As HTML: titles, lists and tables as such, looks kept, what is written made safe.
     let html = asked(FileKind::Html, true);
-    assert!(html.contains("Sale</h2>") && html.contains("<ol") && html.contains("<table"), "{html}");
+    // A title of the old editor's is not bold, and says so to whoever reads the HTML.
+    let title = r#"<h2 dir="ltr"><span style="font-weight:normal;">Sale</span></h2>"#;
+    assert!(html.contains(title) && html.contains("<ol") && html.contains("<table"), "{html}");
     assert!(html.contains("Acme &lt;Ltd&gt;") && !html.contains("<Ltd>"), "{html}");
     // What only makes a field a field again where it is pasted — its name for the application, who
     // fills it — is not sent to a reader.

@@ -608,6 +608,77 @@ fn a_clause_is_copied_with_what_makes_it_a_clause_again() {
 }
 
 #[test]
+fn text_of_a_title_that_says_it_is_not_bold_is_copied_and_brought_so() {
+    use ed_product_clm::{clause, paste};
+    let mut session = open(7);
+    let bold = |request: Request| request.run(marks::TOGGLE_BOLD, &[]);
+    // A title whose last word was made plain, and a clause whose whole title was.
+    let title = Request::default().typed("Head rest").run(heading::SET_HEADING, &[("level", Arg::Int(1))]);
+    let mut title = title.press(LINE_END, false);
+    for _ in 0..4 {
+        title = title.press(LEFT, true);
+    }
+    let after = bold(title).press(LINE_END, false).run(editing::SPLIT_BLOCK, &[]);
+    let clause = after.run(clause::INSERT_CLAUSE, &[("id", Arg::Str("pay"))]).typed("Pay");
+    let plain = bold(clause.press(LINE_START, false).press(LINE_END, true));
+    send(&mut session, plain.press(DOWN, false).typed("now"));
+    send(&mut session, Request::default().press(DOC_START, false).press(DOC_END, true));
+    let regular = |words: &str| format!(r#"<span style="font-weight:normal;">{words}</span>"#);
+    let head = format!(r#"<h1 dir="ltr">Head {}</h1>"#, regular("rest"));
+    let written = |of: &str| {
+        format!(
+            r#"{head}<h2 dir="ltr" data-ed-block="clause?of=s:{of}&amp;title=b:1">{}</h2><p dir="ltr" data-ed-block="clause?of=s:{of}">now</p>"#,
+            regular("Pay"),
+        )
+    };
+    assert_eq!(session.picked_html(), written("pay"), "what is not bold in a title says so");
+    // Brought as a reader of that HTML says it — text that is not bold says `bold` is not so —
+    // it is the same again: plain in the two titles. A paragraph's text, said not to be bold as
+    // foreign HTML says it of everything, says nothing of it: it is plain by itself.
+    let no = Arg::Yes(false);
+    let brought = [
+        ("n", Arg::Int(3)),
+        ("0.kind", Arg::Str("h")),
+        ("0.level", Arg::Int(1)),
+        ("0.n", Arg::Int(2)),
+        ("0.0.text", Arg::Str("Head ")),
+        ("0.1.text", Arg::Str("rest")),
+        ("0.1.bold", no),
+        ("0.1.italic", no),
+        ("1.kind", Arg::Str("h")),
+        ("1.level", Arg::Int(2)),
+        ("1.block", Arg::Str("clause?of=s:pay&title=b:1")),
+        ("1.n", Arg::Int(1)),
+        ("1.0.text", Arg::Str("Pay")),
+        ("1.0.bold", no),
+        ("2.block", Arg::Str("clause?of=s:pay")),
+        ("2.n", Arg::Int(1)),
+        ("2.0.text", Arg::Str("now")),
+        ("2.0.bold", no),
+        ("2.0.italic", no),
+    ];
+    let mut other = open(8);
+    let reply = send(&mut other, Request::default().run(paste::PASTE, &brought));
+    assert_eq!(reply.results, [Ok(2)]);
+    send(&mut other, Request::default().press(DOC_START, false).press(DOC_END, true));
+    let html = other.picked_html();
+    let of =
+        html.split("of=s:").nth(1).and_then(|rest| rest.split('&').next()).unwrap_or_default().to_owned();
+    assert_eq!(html, written(&of));
+    // In the document, only the text of the two titles says anything of being bold.
+    let doc = other.view().editor().view();
+    let said: Vec<bool> = text_blocks(doc)
+        .into_iter()
+        .map(|block| {
+            let len = doc.text_len(block).unwrap();
+            let ids = doc.ids_between(block, 0, len).unwrap();
+            ids.iter().any(|range| doc.char_props(range).iter().any(|(_, props)| !props.is_empty()))
+        })
+        .collect();
+    assert_eq!(said, [true, true, false]);
+}
+
+#[test]
 fn quotes_that_follow_one_another_are_copied_as_one_quote() {
     use ed_product_clm::quote;
     let mut session = open(7);

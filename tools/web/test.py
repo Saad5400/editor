@@ -2313,6 +2313,63 @@ def put_checks(browser, url):
           and near(dropped['floats'], dropped['wanted']) and near(dropped['rtl'], dropped['wantedRtl']) and dropped['floats'][2] == 36 and dropped['made'] == [['insert-field', True, 'inline'], ['insert-field', True, 'floats'], ['insert-field', True, 'rtl']] and not faults, (dropped, faults))
 
 
+def regular_title_checks(browser, url):
+    """Text of a title that is not bold stays so through HTML: this editor's own, and what Word and Google Docs write."""
+    faults = []
+    page = browser.new_page(viewport={'width': 1100, 'height': 900})
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'plain.html'))
+    page.wait_for_function('window.editor !== undefined')
+    # A title whose last word was made plain and a clause whose whole title was, written as HTML
+    # and brought again after the document's last block.
+    kept = page.evaluate("""() => {
+        const view = window.editor;
+        view.run('insert-text', { text: 'Head rest' });
+        view.run('set-heading', { level: 1 });
+        const head = view.ask('blocks')[0].id;
+        view.run('pick-block', { ref: head, from: 5, to: 9 });
+        view.run('toggle-bold');
+        view.run('pick-block', { ref: head, from: 9, to: 9 });
+        view.run('split-block');
+        view.run('insert-clause', { id: 'pay' });
+        view.run('insert-text', { text: 'Pay' });
+        const title = view.ask('blocks')[1].id;
+        view.run('pick-block', { ref: title, from: 0, to: 3 });
+        view.run('toggle-bold');
+        const written = [view.htmlOf(head), view.htmlOf(title)];
+        const done = view.bring(written.join(''), { after: true });
+        const blocks = view.ask('blocks');
+        const last = (text) => blocks.filter((block) => block.text === text).pop();
+        const again = [view.htmlOf(last('Head rest').id), view.htmlOf(last('Pay').id)];
+        const named = (html) => html.replace(/of=s:[^&"]*/, 'of=s:x');
+        return { written, done, count: blocks.filter((block) => block.text === 'Pay').length, kinds: [last('Head rest').kind, last('Pay').kind],
+                 same: [again[0] === written[0], named(again[1]) === named(written[1])], again };
+    }""")
+    regular = '<span style="font-weight:normal;">'
+    check('text of a title and of a clause\'s title that is not bold says so in the HTML written, and is not bold when the HTML is brought again',
+          kept['done'] is True and kept['count'] == 2 and kept['written'][0].endswith(f'>Head {regular}rest</span></h1>') and f'>{regular}Pay</span></h2>' in kept['written'][1]
+          and kept['same'] == [True, True] and kept['kinds'][0] == 'heading' and kept['kinds'][1] != 'heading', kept)
+    # What others write: Google Docs a weight of 400 on the words of a title, Word `normal` on the
+    # title itself, and upright among slanted. A wrapper that says `normal` about everything — Docs
+    # puts one around what it copies — leaves a title bold, as a browser shows it, and makes a
+    # paragraph say nothing.
+    foreign = page.evaluate("""() => {
+        const view = window.editor;
+        const html = '<h2><span style="font-weight:400">Docs title</span></h2>'
+            + '<h1 style="font-weight:normal"><i>Word</i> <span style="font-style:normal">title</span></h1>'
+            + '<b style="font-weight:normal"><h3>Wrapped title</h3><p><span style="font-weight:400">plain words</span></p></b>'
+            + '<h4>Half <span style="font-weight:normal">regular</span>, <b>bold</b></h4>';
+        const done = view.bring(html, { after: true });
+        const blocks = view.ask('blocks');
+        const of = (text) => view.htmlOf(blocks.find((block) => block.text === text).id).replaceAll(' dir="ltr"', '');
+        return { done, docs: of('Docs title'), word: of('Word title'), wrapped: of('Wrapped title'), plain: of('plain words'), half: of('Half regular, bold') };
+    }""")
+    check('a title\'s text said to be of regular weight in the HTML of Word or Google Docs is not bold, and a title wrapped in something regular stays bold',
+          foreign == {'done': True, 'docs': f'<h2>{regular}Docs title</span></h2>', 'word': f'<h1>{regular}<i>Word</i></span>{regular} title</span></h1>',
+                      'wrapped': '<h3>Wrapped title</h3>', 'plain': '<p>plain words</p>', 'half': f'<h4>Half {regular}regular</span>, bold</h4>'} and not faults, (foreign, faults))
+    page.close()
+
+
 def app_checks(browser, url):
     """What an application does to the document itself: blocks by their ids, places to fill, a locked view written to, the document taken out."""
     faults = []
@@ -4187,6 +4244,7 @@ def main():
             field_name_checks(browser, url)
             menu_checks(browser, url)
             put_checks(browser, url)
+            regular_title_checks(browser, url)
             synth_checks(browser, url)
             list_checks(browser, url)
             small_checks(browser, url)
@@ -4417,6 +4475,7 @@ def main():
         field_name_checks(browser, url)
         menu_checks(browser, url)
         put_checks(browser, url)
+        regular_title_checks(browser, url)
         synth_checks(browser, url)
         list_checks(browser, url)
         small_checks(browser, url)

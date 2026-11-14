@@ -228,6 +228,28 @@ fn carried(node: &Node) -> Option<String> {
     Some(ed_api::carried::write(CARRIED, &told))
 }
 
+/// The look the text of a clause's title starts from: larger than a paragraph's, and bold.
+fn title_look() -> TextStyle {
+    TextStyle { bold: true, size: Au::points(14), ..TextStyle::default() }
+}
+
+/// Whether `bring` makes the title of a clause of a block that was brought, carried as this: a
+/// paragraph of no clause yet, carried as the title of one.
+fn heads(node: &Node, told: &Args) -> bool {
+    clause_of(node).is_none()
+        && matches!(told.get("of"), Some(AttrValue::Str(_)))
+        && told.get("title") == Some(&AttrValue::Bool(true))
+        && node.kind() == kind_id(&Name::new(paragraph::NODE))
+}
+
+/// The look the text of a block that was brought will start from once `bring` has made the
+/// title of a clause of it; nothing for a block it leaves the kind it is. Whoever writes the
+/// block's text before `bring` runs asks this, to know whether text in it is bold of itself.
+#[must_use]
+pub fn brought_look(node: &Node, told: &Args) -> Option<TextStyle> {
+    heads(node, told).then(title_look)
+}
+
 /// Make clauses of blocks that were brought, in their order, each with what it was carried as
 /// (`carried`, read back) or nothing. A paragraph carried as a title starts a clause with a name
 /// of its own; the blocks after it carried as of the same clause are its body. A block that is in
@@ -237,7 +259,7 @@ fn carried(node: &Node) -> Option<String> {
 /// # Errors
 /// Something a title says of its clause makes no sense.
 pub fn bring(tx: &mut Tx<'_>, brought: &[(NodeId, Option<Args>)]) -> Result<(), CommandError> {
-    let (title_kind, plain_kind) = (kind_id(&Name::new(TITLE)), kind_id(&Name::new(paragraph::NODE)));
+    let title_kind = kind_id(&Name::new(TITLE));
     // The clause being made: the name it was carried under, and its own.
     let mut open: Option<(Arc<str>, Arc<str>)> = None;
     for (node, told) in brought {
@@ -251,7 +273,7 @@ pub fn bring(tx: &mut Tx<'_>, brought: &[(NodeId, Option<Args>)]) -> Result<(), 
             continue;
         };
         if told.get("title") == Some(&AttrValue::Bool(true)) {
-            if found.kind() != plain_kind {
+            if !heads(&found, told) {
                 open = None;
                 continue;
             }
@@ -800,10 +822,9 @@ impl Plugin for Clause {
         for name in OF_TITLE {
             r.stays_at_split(&Name::new(name));
         }
-        let text = TextStyle { bold: true, size: Au::points(14), ..TextStyle::default() };
         let keep = Keep { with_next: true, ..Keep::default() };
         let rules = Rules { keep, space_before: Au::points(12), space_after: Au::points(6) };
-        r.text_layout(&title, text, BlockStyle { rules, ..BlockStyle::default() })?;
+        r.text_layout(&title, title_look(), BlockStyle { rules, ..BlockStyle::default() })?;
         // A title's number stands in room of its own before the title's text.
         r.block_style(|node, style| {
             if is_title(node) && counted(node) {
