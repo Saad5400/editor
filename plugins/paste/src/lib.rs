@@ -597,11 +597,40 @@ fn put_wording(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let body = clause::members(tx.doc(), &id).into_iter().find(|node| node.id() != title);
     let body = body.map(|node| node.id()).ok_or_else(nowhere)?;
     tx.place_caret(body, 0)?;
-    // What is written there is the clause's as the block it is written into is: struck out too,
-    // where the clause was left.
+    // Everything written from here to what stood after the body is the clause's: also the
+    // blocks that follow a table of the wording, which are written where a block of no clause
+    // stood. How many blocks stood after the body does not change.
+    let after = beside(tx.doc(), body).map_or(0, |(all, at)| all.len().saturating_sub(at).saturating_sub(1));
     put(tx, &all, &mut Brought::new())?;
+    if let Some((all, at)) = beside(tx.doc(), title) {
+        let name = attr_key(&Name::new(clause::CLAUSE));
+        let written = all.iter().take(all.len().saturating_sub(after)).skip(at.saturating_add(1));
+        for node in written.filter(|node| clause::clause_of(node).is_none()) {
+            tx.set_attr(node.id(), name, Some(AttrValue::Str(Arc::clone(&id))))?;
+        }
+    }
+    // A wording that starts with a table stands after the block the body was emptied to: that
+    // block holds nothing and goes.
+    if matches!(all.first(), Some(Block::Table(..))) && tx.doc().text_len(body) == Some(0) {
+        tx.delete_node(body)?;
+    }
+    // Struck out too, where the clause was left.
+    clause::strike_body(tx, &id)?;
     tx.place_caret(title, 0)?;
     Ok(Applied::Yes)
+}
+
+/// The blocks that stand side by side with a block, itself among them, and its place there.
+fn beside(doc: &ed_api::model::Document, block: NodeId) -> Option<(Vec<Arc<ed_api::model::Node>>, usize)> {
+    let (holder, _) = doc.index_in_parent(block)?;
+    let holder = doc.node(holder)?;
+    let ed_api::model::Body::Blocks(children) = holder.body() else {
+        return None;
+    };
+    let live = children.iter().map(ed_api::model::Child::node).filter(|node| node.is_live());
+    let all: Vec<Arc<ed_api::model::Node>> = live.cloned().collect();
+    let at = all.iter().position(|node| node.id() == block)?;
+    Some((all, at))
 }
 
 /// The block that content said to come `after` one comes after: none where nothing is said.

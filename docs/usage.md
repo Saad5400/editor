@@ -437,7 +437,12 @@ server gives the same of a stored document: `/v1/docs/<doc>/old`.
   puts another wording in the clause's place with its looks, lists, tables and fields (HTML as this
   editor copies it, or any other); `view.run('set-clause-wording', { id, text })` does so with
   plain lines. `view.clauseHtml(id)` reads the clause's body as it stands, with its looks — what
-  you keep of a wording the user changed before you put another in its place. The wordings the
+  you keep of a wording the user changed before you put another in its place. A table made in
+  a clause is the clause's: it is read and put back with the wording (once — the old wording's
+  tables go with it), struck out and left out of the file to sign when the clause was left,
+  taken out by `remove-clause`, and an ordinary table after `unwrap-clause`; so is a clause
+  inside a clause. `view.run('pick-clause-body', { id })` picks the body whole. (A table of
+  one cell is copied as its words, as anywhere.) The wordings the
   old editor kept come over in the clause's `data` with an `html` each, ready for it.
 - **A clause folded to its title**: `view.fold(id)` shows a clause as its title alone, set
   fainter, in this user's view; `view.fold(id, false)` shows it whole again (each answers whether
@@ -450,7 +455,8 @@ server gives the same of a stored document: `/v1/docs/<doc>/old`.
   of the title, Enter at the end of the title, writing over what is picked across it, a
   command about its body, a step taken back that changes it —, and so does going to words a
   search found in it; what the others write in it leaves it folded, and so does your own
-  `view.clauseHtml(id)`. A clause whose title is hidden cannot be folded. Folds are not kept
+  `view.clauseHtml(id)`. The tables of a clause are folded with it. A clause whose title is
+  hidden cannot be folded. Folds are not kept
   over a reload. The old editor's rule — a clause that may be left and is not decided yet
   starts folded — and a control of your own beside each title:
 

@@ -947,19 +947,27 @@ fn blocks_a_view_folds_away_take_no_room_and_come_back_where_they_stood() {
     let whole = world.settle();
     let shown: Vec<String> = whole.iter().map(show).collect();
     let blocks = text_blocks(world.doc());
-    // Twenty blocks in the middle are folded away: nothing in the document changes, every page is
+    // Eighteen blocks in the middle are folded away: nothing in the document changes, every page is
     // made again, and the block after them stands where the first of them stood.
-    let folded: BTreeSet<NodeId> = blocks[10..30].iter().copied().collect();
+    let folded: BTreeSet<NodeId> = blocks[12..30].iter().copied().collect();
     let before = world.doc().clone();
+    let stats = world.pages.stats();
     world.pages.set_folded(folded.clone());
     assert!(!world.pages.is_complete(), "the pages are made again");
     let fewer = world.settle();
+    // From the page the first of them stood on: the pages before it are kept as they are.
+    let (kept, made) = (page_of(&whole)[&blocks[12]], since(stats, world.pages.stats()).pages as usize);
+    assert!(
+        kept >= 2 && made == fewer.len() - kept,
+        "{made} of {} pages made again, {kept} before",
+        fewer.len()
+    );
     assert_eq!(world.doc().state_hash(), before.state_hash());
     assert!(fewer.len() < whole.len(), "{} pages folded, {} whole", fewer.len(), whole.len());
     let (on, was_on) = (page_of(&fewer), page_of(&whole));
     assert!(folded.iter().all(|block| !on.contains_key(block)), "a folded block is on a page");
-    assert_eq!(on[&blocks[30]], was_on[&blocks[10]]);
-    assert_eq!(pieces(&fewer).len(), pieces(&whole).len() - 20, "everything else is there, once");
+    assert_eq!(on[&blocks[30]], was_on[&blocks[12]]);
+    assert_eq!(pieces(&fewer).len(), pieces(&whole).len() - 18, "everything else is there, once");
     // The same blocks asked for again cost nothing.
     let stats = world.pages.stats();
     world.pages.set_folded(folded.clone());

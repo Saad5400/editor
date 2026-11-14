@@ -12564,3 +12564,291 @@ fn a_clause_folded_inside_a_table_cell_makes_its_row_shorter() {
     assert!(view.fold("c1", false));
     assert_eq!(drawn(&mut view), whole);
 }
+
+#[test]
+fn a_table_among_the_blocks_of_a_folded_clause_is_folded_with_them() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["before", "", "after"]);
+    world.clause(1, 0, "c1");
+    world.type_text("Title");
+    world.caret(2, 0);
+    world.type_text("one");
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    world.type_text("two");
+    // A table made after the first block of the body, and one after the last: blocks 3–4 and 6–7.
+    world.table(2, 1, 2);
+    world.table(5, 1, 2);
+    world.caret(3, 0);
+    world.type_text("inside");
+    world.caret(6, 0);
+    world.type_text("trailing");
+    assert_eq!(world.texts(), ["before", "Title", "one", "inside", "", "two", "trailing", "", "after"]);
+    assert_eq!(world.clause_of(), ["", "c1", "c1", "", "", "c1", "", "", ""], "cells say no clause");
+    world.caret(0, 0);
+    let mut view = View::new(world.editor, world.pages);
+    let whole = drawn(&mut view);
+    let (inside, between) = (blocks(&view)[3], view.editor().view().parent_of(blocks(&view)[1]).unwrap());
+    let table_of = |view: &View, cell_text: NodeId| {
+        let doc = view.editor().view();
+        let mut node = cell_text;
+        while doc.parent_of(node) != Some(between) {
+            node = doc.parent_of(node).unwrap();
+        }
+        node
+    };
+    let framed = |view: &mut View, node: NodeId| {
+        view.layout(usize::MAX);
+        ed_layout::frame(&view.pages().pages()[0], &view.pages().geometry(), node).is_some()
+    };
+    let (first, second) = (table_of(&view, inside), table_of(&view, blocks(&view)[6]));
+    assert!(view.fold("c1", true));
+    // Both tables were made in the clause and say so: the one between two of its blocks and
+    // the one after its last block are off the pages with them.
+    let says =
+        |view: &View, node: NodeId| clause::clause_of(&view.editor().view().node(node).unwrap()).cloned();
+    assert_eq!((says(&view, first), says(&view, second)), (Some(Arc::from("c1")), Some(Arc::from("c1"))));
+    assert_eq!(on_the_page(&mut view), [0, 1, 8]);
+    assert!(!framed(&mut view, first) && !framed(&mut view, second));
+    assert!(view.folds_away(inside) && view.folds_away(blocks(&view)[6]));
+    // The caret passes over it, no click lands in it.
+    caret_to(&mut view, 1, 5);
+    assert!(key(&mut view, Go::Right));
+    assert_eq!(at(&view).0, 8);
+    assert!(key(&mut view, Go::Left));
+    assert_eq!(at(&view), (1, 5, Affinity::Before));
+    for y in (0..400).step_by(3) {
+        view.click(0, pt(60), pt(y), false);
+        assert!(!view.folds_away(view.head().unwrap().node), "a click at {y} went into the fold");
+    }
+    // What someone else writes in a cell of it leaves the clause folded.
+    let write_in_cell = |editor: &mut Editor| {
+        let at = editor.view().anchor_at(inside, 0, Side::Before).unwrap();
+        editor.select(Some(Selection { anchor: at, head: at }));
+        editor.run(&Name::new(editing::INSERT_TEXT), &Args::new().with("text", word("x"))).unwrap();
+    };
+    view.edit(write_in_cell);
+    assert_eq!((texts_of(&view)[3].as_str(), view.folded().len()), ("xinside", 1));
+    assert_eq!(on_the_page(&mut view), [0, 1, 8]);
+    // What the user writes there opens it.
+    view.write(write_in_cell);
+    assert_eq!((texts_of(&view)[3].as_str(), view.folded().len()), ("xxinside", 0));
+    assert!(framed(&mut view, first));
+    // Words found in a cell of it open it too.
+    assert!(view.fold("c1", true));
+    let wanted = ed_engine::Wanted { words: "inside", ..ed_engine::Wanted::default() };
+    assert_eq!(view.find(&wanted, Color(0xFFE0_66FF)), 1);
+    assert!(view.pick_found(0));
+    assert_eq!(view.folded(), NOTHING_FOLDED);
+    // Folded and shown again, every page is as it was before anything was written.
+    view.write(|editor| (editor.undo(), editor.undo()));
+    assert!(view.fold("c1", true) && view.fold("c1", false));
+    assert_eq!(drawn(&mut view), whole);
+}
+
+#[test]
+fn a_folded_clause_ends_where_the_file_for_the_old_editor_ends_it() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["before", "", "", "after"]);
+    world.clause(1, 0, "c1");
+    world.type_text("First");
+    world.caret(2, 0);
+    world.type_text("one");
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    world.type_text("stray");
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    world.type_text("two");
+    world.clause(5, 0, "c2");
+    world.type_text("Second");
+    world.caret(6, 0);
+    world.type_text("three");
+    assert_eq!(world.texts(), ["before", "First", "one", "stray", "two", "Second", "three", "after"]);
+    let key = attr_key(&Name::new(clause::CLAUSE));
+    let said = |doc: &Document, block: usize, value: Option<AttrValue>, n: u64| {
+        let op = Op::SetAttr { op: id(7, 900 + n), node: text_blocks(doc)[block], key, value };
+        doc.apply(&op).unwrap().0
+    };
+    let folded = |doc: &Document| -> Vec<String> {
+        let fold = world.registry.fold(doc, "c1").unwrap();
+        fold.left_out.iter().map(|node| doc.text(*node).unwrap()).collect()
+    };
+    assert_eq!(folded(world.doc()), ["one", "stray", "two"]);
+    // A block of plain text among the clause's ends what stands among them; the blocks that say
+    // the clause's name after it are the clause's still, and it is not.
+    let apart = said(world.doc(), 3, None, 0);
+    assert_eq!(folded(&apart), ["one", "two"]);
+    // A clause inside the clause is folded with it, its title too.
+    let within = said(world.doc(), 7, Some(word("c1")), 1);
+    assert_eq!(folded(&within), ["one", "stray", "two", "Second", "three", "after"]);
+    // Another title that says the same name is no part of the body: it stays to be seen.
+    let twice = said(&said(world.doc(), 5, Some(word("c1")), 2), 6, Some(word("c1")), 3);
+    assert_eq!(folded(&twice), ["one", "stray", "two", "three"]);
+}
+
+/// "before", a clause `c1` — "Title", "one", a table made after it, "two", a table made after
+/// that — and "after": blocks 0 to 8, the cells being 3–4 and 6–7.
+fn a_clause_with_tables() -> World {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["before", "", "after"]);
+    world.clause(1, 0, "c1");
+    world.type_text("Title");
+    world.caret(2, 0);
+    world.type_text("one");
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    world.type_text("two");
+    world.table(2, 1, 2);
+    world.table(5, 1, 2);
+    world.caret(3, 0);
+    world.type_text("inside");
+    world.caret(6, 0);
+    world.type_text("last");
+    assert_eq!(world.texts(), ["before", "Title", "one", "inside", "", "two", "last", "", "after"]);
+    world
+}
+
+impl World {
+    /// The tables that stand in the document itself, each with the clause it says.
+    fn tables(&self) -> Vec<Option<String>> {
+        let ed_model::Body::Blocks(children) = self.doc().root().body() else { panic!("blocks expected") };
+        let live = children.iter().map(ed_model::Child::node).filter(|node| node.is_live());
+        let grids = live.filter(|node| matches!(node.body(), ed_model::Body::Grid(_)));
+        grids.map(|node| clause::clause_of(node).map(ToString::to_string)).collect()
+    }
+
+    fn left_out(&self) -> Vec<bool> {
+        let marked = |block: usize| self.attr(block, clause::LEFT_OUT) == Some(AttrValue::Bool(true));
+        (0..text_blocks(self.doc()).len()).map(marked).collect()
+    }
+}
+
+#[test]
+fn a_table_made_in_a_clause_is_the_clause_s_in_all_that_is_done_with_the_clause() {
+    let mut world = a_clause_with_tables();
+    let named = || Args::new().with("id", word("c1"));
+    let c1 = || Some("c1".to_owned());
+    // Both tables say the clause; one made after a block of no clause says none.
+    assert_eq!(world.tables(), [c1(), c1()]);
+    world.table(8, 1, 1);
+    assert_eq!(world.tables(), [c1(), c1(), None]);
+    world.editor.undo().unwrap();
+    // The clause is told with all its words, a cell a line, from its first block of text to its last.
+    let told = world.registry.ask(&Name::new(clause::CLAUSES), world.doc(), &named()).unwrap();
+    let said = |name: &str| told[0].said.get(name).cloned();
+    assert_eq!(said("text"), Some(word("one\ninside\n\ntwo\nlast\n")));
+    assert_eq!(said("first"), Some(word(&world.block(2).to_string())));
+    assert_eq!(
+        said("last"),
+        Some(word(&world.block(5).to_string())),
+        "the last that stands in the body itself"
+    );
+    // Picked whole, the body ends after the table that stands last in it: at the start of the
+    // block after. One that starts with a table is picked from the end of its title.
+    world.run(clause::PICK_CLAUSE_BODY, &named());
+    assert_eq!((world.kept(), world.head()), ((2, 0), (8, 0)));
+    world.caret(2, 0);
+    world.run(editing::DELETE_BACKWARD, &Args::new());
+    world.table(1, 1, 1);
+    assert_eq!(world.texts()[..3], ["before", "Titleone", ""]);
+    world.run(clause::PICK_CLAUSE_BODY, &named());
+    assert_eq!((world.kept(), world.head()), ((1, 8), (8, 0)));
+    world.editor.undo().unwrap();
+    world.editor.undo().unwrap();
+    assert_eq!(world.texts(), ["before", "Title", "one", "inside", "", "two", "last", "", "after"]);
+    // Left, every block of text of its body is struck out, those in the cells too; the title
+    // says so of itself. What is made in it then is struck out at once.
+    let left =
+        |on: bool| named().with("optional", AttrValue::Bool(true)).with("accepted", AttrValue::Bool(on));
+    world.run(clause::SET_CLAUSE, &left(false));
+    assert_eq!(world.left_out(), [false, false, true, true, true, true, true, true, false]);
+    let geometry = world.pages.geometry();
+    let list = paint(&world.settle()[0], &geometry);
+    let grey = glyph_runs(&list).iter().filter(|run| run.2 == clause::LEFT).count();
+    assert_eq!(grey, 5, "the title, two blocks and two cells with words");
+    world.table(5, 1, 1);
+    assert_eq!(world.tables(), [c1(), c1(), c1()]);
+    assert_eq!(world.left_out(), [false, false, true, true, true, true, true, true, true, false]);
+    world.editor.undo().unwrap();
+    // Taken after all, nothing is.
+    world.run(clause::SET_CLAUSE, &left(true));
+    assert!(world.left_out().iter().all(|marked| !marked));
+    world.run(clause::SET_CLAUSE, &left(false));
+    // Made plain blocks, the tables stay as tables of no clause, and nothing is struck out.
+    world.run(clause::UNWRAP_CLAUSE, &named());
+    assert_eq!(world.texts(), ["before", "Title", "one", "inside", "", "two", "last", "", "after"]);
+    assert_eq!((world.tables(), world.clause_of().concat()), (vec![None, None], String::new()));
+    assert!(world.left_out().iter().all(|marked| !marked));
+    world.editor.undo().unwrap();
+    // Another wording takes the place of all the clause held: the tables are of the old one.
+    world.run(clause::SET_CLAUSE_WORDING, &named().with("text", word("A\nB\nC")));
+    assert_eq!(
+        (world.texts(), world.tables()),
+        (["before", "Title", "A", "B", "C", "after"].map(String::from).to_vec(), vec![])
+    );
+    assert_eq!(world.left_out(), [false, false, true, true, true, false]);
+    world.editor.undo().unwrap();
+    assert_eq!(world.tables(), [c1(), c1()]);
+    // Taken out, the clause goes with its tables.
+    world.run(clause::REMOVE_CLAUSE, &named());
+    assert_eq!((world.texts(), world.tables()), (["before", "after"].map(String::from).to_vec(), vec![]));
+    world.doc().check().unwrap();
+}
+
+#[test]
+fn a_wording_with_tables_is_the_clause_s_whole_and_a_table_that_stood_there_stays_its_own() {
+    let mut world = a_clause_with_tables();
+    world
+        .run(clause::SET_CLAUSE, &Args::new().with("id", word("c1")).with("optional", AttrValue::Bool(true)));
+    world.run(
+        clause::SET_CLAUSE,
+        &Args::new().with("id", word("c1")).with("accepted", AttrValue::Bool(false)),
+    );
+    // A wording of a table, words, and a table: it takes the place of all the clause held, and
+    // all of it is the clause's — the words after its first table and the table at its end too.
+    let cell = |block: usize, text: &str| -> Vec<(String, AttrValue)> {
+        let at = |rest: &str| format!("{block}.0.0.{rest}");
+        vec![
+            (format!("{block}.kind"), word("table")),
+            (format!("{block}.rows"), int(1)),
+            (format!("{block}.cols"), int(1)),
+            (at("n"), int(1)),
+            (at("0.n"), int(1)),
+            (at("0.0.text"), word(text)),
+        ]
+    };
+    let mut said: Vec<(String, AttrValue)> = vec![("n".to_owned(), int(3)), ("id".to_owned(), word("c1"))];
+    said.extend(cell(0, "first cell"));
+    said.extend([("1.n".to_owned(), int(1)), ("1.0.text".to_owned(), word("words"))]);
+    said.extend(cell(2, "last cell"));
+    let mut args = Args::new();
+    for (name, value) in said {
+        args = args.with(&name, value);
+    }
+    world.run(paste::PUT_CLAUSE_WORDING, &args);
+    assert_eq!(world.texts(), ["before", "Title", "first cell", "words", "last cell", "after"]);
+    assert_eq!(world.tables(), [Some("c1".to_owned()), Some("c1".to_owned())]);
+    assert_eq!(world.clause_of(), ["", "c1", "", "c1", "", ""]);
+    let told = world.registry.ask(&Name::new(clause::CLAUSES), world.doc(), &Args::new()).unwrap();
+    assert_eq!(told[0].said.get("text"), Some(&word("first cell\nwords\nlast cell")));
+    // The clause was left: what was written is struck out with it, and the block after is not.
+    assert_eq!(world.left_out(), [false, false, true, true, true, false]);
+    // A table that stood after a block of no clause, and comes to stand after the clause's last
+    // block when that block goes, is not the clause's — also when a row is added to it.
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["before", "", "", "after"]);
+    world.clause(1, 0, "c1");
+    world.type_text("Title");
+    world.caret(2, 0);
+    world.type_text("one");
+    world.table(3, 1, 1);
+    assert_eq!(
+        (world.texts(), world.tables()),
+        (["before", "Title", "one", "", "", "after"].map(String::from).to_vec(), vec![None])
+    );
+    world.caret(3, 0);
+    world.run(editing::DELETE_BACKWARD, &Args::new());
+    assert_eq!(world.texts(), ["before", "Title", "one", "", "after"]);
+    world.caret(3, 0);
+    world.run(table::ADD_ROW, &Args::new());
+    assert_eq!(world.tables(), [None]);
+    let fold = world.registry.fold(world.doc(), "c1").unwrap();
+    assert_eq!(fold.left_out, [world.block(2)]);
+}

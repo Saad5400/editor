@@ -674,3 +674,56 @@ fn differs(a: &Value, b: &Value) -> String {
         ),
     }
 }
+
+/// What a view folds of a clause is what this file nests in the clause's body: a table the old
+/// document held in a clause's body is the clause's — among its blocks or last in it — and one
+/// that stood after the clause is not.
+#[test]
+fn what_is_folded_of_a_clause_is_what_is_written_in_its_body() {
+    let p = |text: &str| json!({"type": "paragraph", "content": [{"type": "text", "text": text}]});
+    let cell = |text: &str| json!({"type": "tableCell", "content": [p(text)]});
+    let table =
+        |text: &str| json!({"type": "table", "content": [{"type": "tableRow", "content": [cell(text)]}]});
+    let title = |text: &str| json!({"type": "clauseTitle", "content": [{"type": "text", "text": text}]});
+    let clause = |id: &str, body: Vec<Value>| json!({"type": "clause", "attrs": {"id": id}, "content": [title(id), {"type": "clauseBody", "content": body}]});
+    let old = json!({"type": "doc", "content": [
+        p("before"),
+        clause("among", vec![p("one"), table("inside"), p("two")]),
+        table("outside"),
+        clause("last", vec![p("three"), table("trailing")]),
+        p("after"),
+    ]});
+    let doc = made(&old.to_string());
+    let written = holds(&old.to_string());
+    let top: Vec<&str> =
+        written["content"].as_array().unwrap().iter().map(|part| part["type"].as_str().unwrap()).collect();
+    assert_eq!(top, ["paragraph", "clause", "table", "clause", "paragraph"], "as the old document was");
+    let registry = ed_api::Registry::build(&ed_product_clm::plugins()).unwrap();
+    for (id, kinds) in
+        [("among", vec!["paragraph", "table", "paragraph"]), ("last", vec!["paragraph", "table"])]
+    {
+        let found = all(&written, "clause");
+        let nested = found.iter().find(|clause| clause["attrs"]["id"] == id).unwrap();
+        let body: Vec<&str> = nested["content"][1]["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|part| part["type"].as_str().unwrap())
+            .collect();
+        assert_eq!(body, kinds, "the body of {id} as it is written");
+        // The fold leaves out the same blocks, in the same order.
+        let fold = registry.fold(&doc, id).unwrap();
+        let folded: Vec<&str> =
+            fold.left_out
+                .iter()
+                .map(|node| {
+                    if matches!(doc.node(*node).unwrap().body(), Body::Grid(_)) {
+                        "table"
+                    } else {
+                        "paragraph"
+                    }
+                })
+                .collect();
+        assert_eq!(folded, kinds, "the body of {id} as it is folded");
+    }
+}

@@ -264,16 +264,20 @@ impl Paginator {
     }
 
     /// Leave blocks out of the pages of this view — they take no room and nothing of them is
-    /// drawn — in place of those left out before. Nothing in the document changes. Where the
-    /// blocks are others than before, every page is made again; what was worked out for the
-    /// nodes themselves is kept, but for those a block left out or shown again stands inside.
+    /// drawn — in place of those left out before. Nothing in the document changes. The pages
+    /// before the first block that is now left out or shown again stay; the others are made
+    /// again. What was worked out for the nodes themselves is kept, but for those such a block
+    /// stands inside.
     pub fn set_folded(&mut self, folded: BTreeSet<NodeId>) {
         if folded == self.folded {
             return;
         }
+        let turned: Vec<NodeId> = folded.symmetric_difference(&self.folded).copied().collect();
+        // The first page that looked as far as any of them, by the pages as they still are.
+        let first = turned.iter().map(|node| self.pages_of(*node).start).min().unwrap_or(0);
         if let Some(doc) = &self.doc {
-            for turned in folded.symmetric_difference(&self.folded) {
-                let mut above = doc.parent_of(*turned);
+            for node in turned {
+                let mut above = doc.parent_of(node);
                 while let Some(holder) = above {
                     self.cache.forget(holder);
                     above = doc.parent_of(holder);
@@ -281,7 +285,13 @@ impl Paginator {
             }
         }
         self.folded = folded;
-        self.forget_pages();
+        let kept = if self.doc.is_some() { first } else { 0 };
+        if kept < self.pages.len() || self.tail.is_some() || !self.done {
+            self.pages.truncate(kept);
+            self.tail = None;
+            self.done = false;
+            self.gave_up = false;
+        }
     }
 
     /// The blocks this view leaves out of its pages.

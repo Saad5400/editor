@@ -1739,3 +1739,90 @@ fn a_field_in_the_text_that_said_it_stood_over_the_page_floats_there() {
     let head = head.iter().next().unwrap().node().id();
     assert_eq!(doc.text(head).unwrap(), "Head \u{FFFC}", "the field is in the head's line still");
 }
+
+/// A clause that was left is left with everything in its body: the text in the cells of its
+/// tables and a clause inside it are marked as left and its titles are not counted — until the
+/// outer clause is taken after all, when the inner one says of itself again.
+#[test]
+fn what_stands_in_a_clause_that_was_left_is_left_with_it() {
+    let json = r#"{"type":"doc","content":[
+      {"type":"clause","attrs":{"id":"outer","optional":true,"optionalValue":false},"content":[
+        {"type":"clauseTitle","content":[{"type":"text","text":"Outer"}]},
+        {"type":"clauseBody","content":[
+          {"type":"paragraph","content":[{"type":"text","text":"outer words"}]},
+          {"type":"table","content":[{"type":"tableRow","content":[
+            {"type":"tableCell","content":[{"type":"paragraph","content":[{"type":"text","text":"cell"}]}]}]}]},
+          {"type":"clause","attrs":{"id":"inner","optional":true,"optionalValue":true},"content":[
+            {"type":"clauseTitle","content":[{"type":"text","text":"Inner"}]},
+            {"type":"clauseBody","content":[{"type":"paragraph","content":[{"type":"text","text":"inner words"}]}]}]},
+          {"type":"table","content":[{"type":"tableRow","content":[
+            {"type":"tableCell","content":[{"type":"paragraph","content":[{"type":"text","text":"last cell"}]}]}]}]}
+        ]}]},
+      {"type":"clause","attrs":{"id":"next"},"content":[
+        {"type":"clauseTitle","content":[{"type":"text","text":"Next"}]},
+        {"type":"clauseBody","content":[{"type":"paragraph","content":[{"type":"text","text":"next words"}]}]}]}
+    ]}"#;
+    let (doc, _) = made(json);
+    assert_eq!(
+        texts(&doc),
+        ["Outer", "outer words", "cell", "Inner", "inner words", "last cell", "Next", "next words"]
+    );
+    let registry = registry().unwrap();
+    let marked = |doc: &Document| -> Vec<bool> {
+        let left = |block: &NodeId| attr(doc, *block, clause::LEFT_OUT) == Some(AttrValue::Bool(true));
+        text_blocks(doc).iter().map(left).collect()
+    };
+    let numbers = |doc: &Document| -> Vec<String> {
+        let labels = registry.layouts().labels(doc);
+        text_blocks(doc)
+            .iter()
+            .map(|node| labels.get(node).map_or(String::new(), ToString::to_string))
+            .collect()
+    };
+    // Everything under the outer title is marked; neither it nor the inner title is counted.
+    assert_eq!(marked(&doc), [false, true, true, true, true, true, false, false]);
+    assert_eq!(numbers(&doc), ["", "", "", "", "", "", "1.", ""]);
+    // Both tables say the outer clause, and the whole body is what a view folds of it.
+    let body = clause::body(&doc, "outer");
+    let said: Vec<Option<&str>> = body
+        .iter()
+        .map(|node| {
+            doc.node(*node)
+                .unwrap()
+                .attr(attr_key(&Name::new(clause::CLAUSE)))
+                .and_then(|value| match value {
+                    AttrValue::Str(name) => Some(&**name),
+                    _ => None,
+                })
+                .map(|name| if name == "outer" { "outer" } else { "inner" })
+        })
+        .collect();
+    assert_eq!(said, [Some("outer"), Some("outer"), Some("inner"), Some("inner"), Some("outer")]);
+    let run = |doc: &Document, name: &str, args: ed_api::Args| -> Document {
+        let actor = ed_api::base::ActorId::new(77);
+        let mut tx = ed_api::Tx::new(registry.schema(), &[], actor, doc, 1, None, None).within(&registry);
+        assert_eq!(tx.run(name, &args), Ok(ed_api::Applied::Yes), "{name}");
+        tx.doc().clone()
+    };
+    let about = |id: &str| ed_api::Args::new().with("id", AttrValue::Str(Arc::from(id)));
+    // The outer clause taken after all: nothing is marked, and both titles are counted.
+    let taken = run(&doc, clause::SET_CLAUSE, about("outer").with("accepted", AttrValue::Bool(true)));
+    assert_eq!(marked(&taken), [false; 8]);
+    assert_eq!(numbers(&taken), ["1.", "", "", "2.", "", "", "3.", ""]);
+    // Left again, everything in it is marked as before, the inner clause though it was taken.
+    let again = run(&taken, clause::SET_CLAUSE, about("outer").with("accepted", AttrValue::Bool(false)));
+    assert_eq!((marked(&again), numbers(&again)), (marked(&doc), numbers(&doc)));
+    // The inner one left while the outer is taken: its own words only; and when the outer is
+    // left again and then made plain blocks, the inner clause is as it says of itself.
+    let inner = run(&taken, clause::SET_CLAUSE, about("inner").with("accepted", AttrValue::Bool(false)));
+    assert_eq!(marked(&inner), [false, false, false, false, true, false, false, false]);
+    let both = run(&inner, clause::SET_CLAUSE, about("outer").with("accepted", AttrValue::Bool(false)));
+    assert_eq!(marked(&both), [false, true, true, true, true, true, false, false]);
+    let plain = run(&both, clause::UNWRAP_CLAUSE, about("outer"));
+    assert_eq!(marked(&plain), [false, false, false, false, true, false, false, false]);
+    assert_eq!(clause::clauses(&plain), [Arc::from("inner"), Arc::from("next")]);
+    // Taken out, the outer clause goes with its tables and the clause inside it.
+    let gone = run(&doc, clause::REMOVE_CLAUSE, about("outer"));
+    assert_eq!(texts(&gone), ["Next", "next words"]);
+    gone.check().unwrap();
+}

@@ -50,6 +50,46 @@ Status: accepted, 2026-11-12. Source: `editor-study/study/07-current-editor-inve
 
 - Added 2026-11-14. A clause is folded down to its title in one user's view, in the document
   as whole as before: ADR 0064.
+- Added 2026-11-14. The body of a clause is one thing for everything that is done with a
+  clause (`clause::body`): the blocks that carry its name, and what stands among them after
+  the title (`clause::among`, the rule the file for the old editor nests a body by) — a
+  table, and a clause inside the clause.
+  - A table says its clause too. One made where a block of a clause stands before it — by
+    the table command, by a wording put in, by a clause pasted — is claimed by the clause as
+    the change is made sound (`claim`, a normaliser; only what the change itself made, so a
+    table that stood after a clause stays its own); the import says it of every table in an
+    old clause's body, and the file for the old editor writes a table in the body of the
+    clause it says. So a table that stands last in a clause is the clause's.
+  - Left: every block of text in the body is marked (`clause-left`) and struck out in grey —
+    the clause's own, those in the cells of its tables, and a clause inside it from its title
+    down, whatever that one says of itself; a title so marked is not counted. The lines of a
+    table are drawn as before: it is its words that are struck out. Taken again, each is as
+    it says of itself. The marks are kept in step by the commands about clauses, by `claim`
+    and by a wording put in; what is done to the body by other means is marked at the next.
+  - `remove-clause` takes the whole body out, tables and the clause inside too — so the file
+    to sign, which is the document with the clauses that were left taken out, is without
+    them (PDF, Word, HTML, words). `unwrap-clause` leaves a table an ordinary table and a
+    clause inside a clause of its own.
+  - Another wording takes the place of the whole body: `set-clause-wording` rewrites the
+    clause's own blocks of text and takes out what else the body held; `put-clause-wording`
+    makes everything it writes the clause's, the words after a table and a table at the
+    start or the end too. `pick-clause-body` picks the body whole — from the end of the
+    title where a table stands first, to the start of the block after where one stands last
+    — and `view.clauseHtml` reads it so: a wording read and put back is the same wording,
+    with every table once.
+  - `ask('clauses')`: `text` is every block of text of the body, a cell a line; `first` and
+    `last` are the first and the last block of text that stand in the body themselves.
+  Enforced by `a_table_made_in_a_clause_is_the_clause_s_in_all_that_is_done_with_the_clause`,
+  `a_wording_with_tables_is_the_clause_s_whole_and_a_table_that_stood_there_stays_its_own`
+  (`products/clm/tests/pages.rs`), `what_stands_in_a_clause_that_was_left_is_left_with_it`
+  (import tests), `what_is_folded_of_a_clause_is_what_is_written_in_its_body` (export tests),
+  `the_file_to_sign_is_without_the_tables_and_the_clauses_inside_a_clause_that_was_left`
+  (`products/clm/server/tests/print.rs`), six checks in `cargo xtask web-test`
+  (`clause_table_checks`); planted bugs in `tools/mutants/clause_body.py` (22, all caught).
+  Given up: a table of one cell is copied as its words (ADR 0044), so a wording read with
+  such a table puts it back as a paragraph; documents moved before this say no clause on
+  their tables — one among a clause's blocks is the clause's by `among`, one that stood last
+  in an old clause's body is not until the document is moved again or the table made anew.
 
 ## Enforced by
 
@@ -61,8 +101,8 @@ Status: accepted, 2026-11-12. Source: `editor-study/study/07-current-editor-inve
 
 ## What this gives up, recorded
 
-- A table put inside a clause does not say its clause (only blocks of text carry the name); the
-  blocks after it still do, so the clause goes on after the table.
+- (Until 2026-11-14 a table put inside a clause did not say its clause; it does now, see
+  above.)
 - Nothing stops blocks of one clause from standing apart, with blocks of another between them. A
   clause is whatever carries its name.
 - Titles are counted among the children of one node: titles inside a table cell are counted on their

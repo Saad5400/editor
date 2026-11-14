@@ -38,7 +38,7 @@ MUTANTS = [
  ('unwrapping keeps the name on the blocks', C, '        tx.set_attr(block.id(), key(CLAUSE), None)?;\n', ''),
  ('unwrapping keeps the title a title', C, '            tx.set_kind(block.id(), kind_id(&Name::new(paragraph::NODE)))?;\n            for name in OF_TITLE {', '            for name in OF_TITLE {'),
  ('unwrapping keeps what the title carried', C, '            for name in OF_TITLE {\n                tx.set_attr(block.id(), key(name), None)?;\n            }\n', ''),
- ('removing leaves the title', C, '    for block in &blocks {\n        tx.delete_node(block.id())?;\n    }', '    for block in blocks.iter().skip(1) {\n        tx.delete_node(block.id())?;\n    }'),
+ ('removing leaves the title', 'plugins/clause/src/lib.rs', "    for block in blocks.iter().filter(|node| is_title(node)) {\n        tx.delete_node(block.id())?;\n    }", ""),
  ('a new block in a title cuts the title', C, '    let new = tx.split(node, end)?;', '    let new = tx.split(node, from)?;'),
  ('a new block in any block goes to its end', C, 'filter(|_| in_title && from == to)', 'filter(|_| from == to)'),
  ('the block after a title is a title', C, '    tx.set_kind(new, kind_id(&Name::new(paragraph::NODE)))?;\n    for name in OF_TITLE {', '    for name in OF_TITLE {'),

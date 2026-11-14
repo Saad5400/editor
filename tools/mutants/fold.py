@@ -1,10 +1,12 @@
 """Bugs planted in a clause folded in one view: what the pages leave out, where the caret goes, what opens a fold."""
-CMD = 'cargo test -q -p ed-engine --test layout fold && cargo test -q -p ed-product-clm --test pages fold && cargo test -q -p ed-bind-wasm --test session a_clause_folded'
+CMD = 'cargo test -q -p ed-engine --test layout fold && cargo test -q -p ed-product-clm --test pages fold && cargo test -q -p ed-bind-wasm --test session a_clause_folded && cargo test -q -p ed-clm-export --test export what_is_folded'
 MUTANTS = [
  ('flow leaves folded children in', 'crates/layout/src/flow.rs', " || cx.folded.contains(&child.id()) {", " {"),
  ('a measured flow keeps folded children', 'crates/layout/src/flow.rs', " && !cx.folded.contains(&child.id());", ";"),
  ('what holds a folded block is kept as laid out before', 'crates/layout/src/pages.rs', "                    self.cache.forget(holder);\n", ""),
- ('pages are kept when the folded set changes', 'crates/layout/src/pages.rs', "        self.folded = folded;\n        self.forget_pages();", "        self.folded = folded;"),
+ ('pages are kept when the folded set changes', 'crates/layout/src/pages.rs', "            self.pages.truncate(kept);\n            self.tail = None;", "            self.tail = None;"),
+ ('the page a folded block stood on is kept', 'crates/layout/src/pages.rs', "let kept = if self.doc.is_some() { first } else { 0 };", "let kept = if self.doc.is_some() { first.saturating_add(1) } else { 0 };"),
+ ('every page is made again at a fold', 'crates/layout/src/pages.rs', "let kept = if self.doc.is_some() { first } else { 0 };", "let kept = 0;"),
  ('side steps go into a fold', 'crates/engine/src/view.rs', "let all = self.shown(text_nodes_around(doc, head.node));\n            let here", "let all = text_nodes_around(doc, head.node);\n            let here"),
  ('the end of the document is a folded block', 'crates/engine/src/view.rs', "        let all = self.shown(all);\n", ""),
  ('block steps go into a fold', 'crates/engine/src/view.rs', "let all = self.shown(text_nodes_around(doc, head.node));\n                let here", "let all = text_nodes_around(doc, head.node);\n                let here"),
@@ -20,8 +22,11 @@ MUTANTS = [
  ('anything may be folded by any name', 'crates/engine/src/fold.rs', "registry.fold(doc, name).is_some() && self.names.insert", "self.names.insert"),
  ('only the block itself is looked up, not what it stands in', 'crates/engine/src/fold.rs', "            above = doc.parent_of(id);\n        }\n        None", "            above = None;\n        }\n        None"),
  ('the title is not set fainter', 'crates/engine/src/view.rs', "                list.push(Item::Fill { rect, color: FAINT });\n", ""),
- ('the clause folds its title too', 'plugins/clause/src/lib.rs', "let body = blocks.iter().filter(|node| !is_title(node)).map(|node| node.id());", "let body = blocks.iter().map(|node| node.id());"),
  ('the reply never says the folds changed', 'bindings/wasm/src/lib.rs', "        if self.view.folded() != folded {\n            flags |= FOLDS_CHANGED;\n        }\n", ""),
  ('a step taken back is not the user\'s own', 'bindings/wasm/src/lib.rs', "let txn = self.view.write(Editor::undo);", "let txn = self.view.edit(Editor::undo);"),
  ('the pages are not told what is folded', 'crates/engine/src/view.rs', "        self.pages.update(doc);\n        self.pages.set_folded(self.folds.blocks());\n", "        self.pages.update(doc);\n"),
+ ('a block of plain text does not end the clause', 'plugins/clause/src/lib.rs', '            None => break,\n            Some(other) if Some(other) != id => {}', '            None => {}\n            Some(other) if Some(other) != id => {}'),
+ ("what stands after the last block of the clause is the clause's", 'plugins/clause/src/lib.rs', '    after.iter().take(reach).map(|node| node.id()).collect()', '    after.iter().take(reach.saturating_add(1)).map(|node| node.id()).collect()'),
+ ('a second title of the name does not end the clause', 'plugins/clause/src/lib.rs', '            Some(_) if is_title(node) => break,\n            Some(_) => reach', '            Some(_) => reach'),
+ ('the clause folds its title too', 'plugins/clause/src/lib.rs', "Some(ed_api::Fold { shown: vec![title.id()], left_out: body(doc, id) })", "Some(ed_api::Fold { shown: Vec::new(), left_out: members(doc, id).iter().map(|node| node.id()).collect() })"),
 ]

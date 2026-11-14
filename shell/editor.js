@@ -3529,10 +3529,26 @@ export class EditorView {
         }
     }
 
-    /** The body of a clause as HTML, with its looks, lists and fields; null where there is none. */
+    /**
+     * The body of a clause as HTML, with its looks, lists, fields and tables — a table that
+     * stands first or last in it too; null where there is none. What `putClauseWording` takes.
+     */
     clauseHtml(id) {
-        const [clause] = this.ask('clauses', { id }) ?? [];
-        return clause?.first ? this.htmlOf(clause.first, clause.last) : null;
+        const kept = this.engine.selection();
+        const picked = this.send(this.request().run('pick-clause-body', { id })).results.at(-1);
+        let html = picked?.selected ? this.engine.picked_html() : null;
+        this.unpick(kept);
+        // Before a table that stands first the body is picked from the end of the title: the
+        // title itself, with none of its words, is no part of the body.
+        if (html) {
+            const read = new DOMParser().parseFromString(html, 'text/html');
+            const first = read.body.firstElementChild;
+            if (/^clause\?(.*&)?title=b:1/.test(first?.getAttribute('data-ed-block') ?? '') && first.textContent === '') {
+                first.remove();
+                html = read.body.innerHTML;
+            }
+        }
+        return html;
     }
 
     /**

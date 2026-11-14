@@ -481,6 +481,24 @@ impl Writer {
         self.apply(&Op::SetAttr { op, node, key: attr_key(&Name::new(name)), value: Some(value) })
     }
 
+    /// A table made among blocks that say a clause is the clause's and says so, also where it
+    /// stands last in it; in a clause that was left, the text in its cells is marked as left.
+    fn of_clause(&mut self, grid: Option<NodeId>, base: &Setting) -> Result<(), ImportError> {
+        let said =
+            |name: &str| base.attrs.iter().find(|(key, _)| *key == name).map(|(_, value)| value.clone());
+        let (Some(grid), Some(name)) = (grid, said(clause::CLAUSE)) else {
+            return Ok(());
+        };
+        self.set(grid, clause::CLAUSE, name)?;
+        if let Some(left) = said(clause::LEFT_OUT) {
+            let cells = self.doc.node(grid).map(|table| ed_api::text_within(&table)).unwrap_or_default();
+            for text in cells {
+                self.set(text, clause::LEFT_OUT, left.clone())?;
+            }
+        }
+        Ok(())
+    }
+
     /// A new block of text of a kind, with its settings; the place moves on to after it.
     fn block(&mut self, place: &mut Place, kind: &str, setting: &Setting) -> Result<NodeId, ImportError> {
         let id = self.fresh(1)?;
@@ -1265,12 +1283,14 @@ impl Writer {
                 "clauseBody" => self.blocks(place, node.get("content"), base)?,
                 "bulletList" | "orderedList" => self.list(place, node, 0, base)?,
                 "table" => {
-                    self.table(place, node)?;
+                    let grid = self.table(place, node)?;
+                    self.of_clause(grid, base)?;
                 }
                 // A row that stands outside any table is a table of one row.
                 "tableRow" => {
                     let table = serde_json::json!({ "type": "table", "content": [node] });
-                    self.table(place, &table)?;
+                    let grid = self.table(place, &table)?;
+                    self.of_clause(grid, base)?;
                 }
                 // Text set side by side, as a contract in two languages is: a table without lines, or
                 // with one line between its columns. Rows that follow one another are one table.
@@ -1293,10 +1313,12 @@ impl Writer {
                         })
                         .collect();
                     let table = serde_json::json!({ "type": "table", "content": rows });
-                    if let Some(grid) = self.table(place, &table)? {
+                    let made = self.table(place, &table)?;
+                    if let Some(grid) = made {
                         let lines = if divided { table::LINES_BETWEEN } else { table::NO_LINES };
                         self.set(grid, table::LINES, word(lines))?;
                     }
+                    self.of_clause(made, base)?;
                 }
                 "image" => self.loose_picture(place, node, base)?,
                 "pdfPage" => self.pdf_page(place, node)?,

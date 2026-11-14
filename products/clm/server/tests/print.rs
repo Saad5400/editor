@@ -196,6 +196,77 @@ fn the_file_to_sign_is_without_the_clauses_that_were_left() {
     assert_ne!(print(&agreed, &registry, &pdf(false)).unwrap(), print(&doc, &registry, &pdf(false)).unwrap());
 }
 
+/// A clause that was left is out of the file to sign with everything in its body: the tables
+/// among its blocks and at its end, and a clause inside it, though that one was taken.
+#[test]
+fn the_file_to_sign_is_without_the_tables_and_the_clauses_inside_a_clause_that_was_left() {
+    let p = |text: &str| format!(r#"{{"type":"paragraph","content":[{{"type":"text","text":"{text}"}}]}}"#);
+    let table = |text: &str| {
+        let cell = format!(r#"{{"type":"tableCell","content":[{}]}}"#, p(text));
+        format!(r#"{{"type":"table","content":[{{"type":"tableRow","content":[{cell}]}}]}}"#)
+    };
+    let clause = |attrs: &str, title: &str, body: &[String]| {
+        let title = format!(r#"{{"type":"clauseTitle","content":[{{"type":"text","text":"{title}"}}]}}"#);
+        let body = format!(r#"{{"type":"clauseBody","content":[{}]}}"#, body.join(","));
+        format!(r#"{{"type":"clause","attrs":{{{attrs}}},"content":[{title},{body}]}}"#)
+    };
+    let inner =
+        clause(r#""id":"inner","optional":true,"optionalValue":true"#, "Inner title", &[p("Inner wording.")]);
+    let left = clause(
+        r#""id":"left","optional":true,"optionalValue":false"#,
+        "Left title",
+        &[p("Left wording."), table("Left cell"), p("Left more."), inner, table("Left last cell")],
+    );
+    let kept = clause(r#""id":"kept""#, "Kept title", &[p("Kept wording."), table("Kept cell")]);
+    let whole = |parts: &[String]| format!(r#"{{"type":"doc","content":[{}]}}"#, parts.join(","));
+    let around = [p("Agreed opening."), table("Agreed cell"), p("Agreed end.")];
+    let with = whole(&[around[0].clone(), left, around[1].clone(), kept.clone(), around[2].clone()]);
+    let without = whole(&[around[0].clone(), around[1].clone(), kept, around[2].clone()]);
+    let (doc, never) = (ed_clm_import::import(&with).unwrap().0, ed_clm_import::import(&without).unwrap().0);
+    let registry = Registry::build(&plugins()).unwrap();
+    let print = printer(&fonts()).unwrap();
+    let asked = |doc: &Document, kind: FileKind, clean: bool| {
+        let wanted = ed_bind_server::Wanted { kind, clean, ..ed_bind_server::Wanted::default() };
+        print(doc, &registry, &wanted).unwrap()
+    };
+    let read =
+        |doc: &Document, kind: FileKind, clean: bool| String::from_utf8(asked(doc, kind, clean)).unwrap();
+    // Its words: nothing of the clause that was left, everything else, the kept clause counted first.
+    let expected = "Agreed opening.\nAgreed cell\n1. Kept title\nKept wording.\nKept cell\nAgreed end.";
+    assert_eq!(read(&doc, FileKind::Text, true), expected);
+    for gone in [
+        "Left title",
+        "Left wording.",
+        "Left cell",
+        "Left more.",
+        "Inner title",
+        "Inner wording.",
+        "Left last cell",
+    ] {
+        assert!(read(&doc, FileKind::Text, false).contains(gone), "{gone} is in the file under review");
+        assert!(!read(&doc, FileKind::Html, true).contains(gone), "{gone} is in the HTML to sign");
+    }
+    // As HTML two tables are left of four, and its words are those of a contract that never
+    // held the clause.
+    assert_eq!(read(&doc, FileKind::Html, true).matches("<table").count(), 2);
+    assert_eq!(read(&doc, FileKind::Html, false).matches("<table").count(), 4);
+    assert_eq!(read(&doc, FileKind::Text, true), read(&never, FileKind::Text, true));
+    // Every file to sign — the PDF and the Word file among them — is made of the document
+    // without the clause: two tables in it, and none of the clause's blocks.
+    let agreed = ed_clm_server::without_left(&doc, &registry);
+    let tables = |doc: &Document| {
+        let ed_api::model::Body::Blocks(children) = doc.root().body() else { panic!("blocks expected") };
+        let live = children.iter().map(ed_api::model::Child::node).filter(|node| node.is_live());
+        live.filter(|node| matches!(node.body(), ed_api::model::Body::Grid(_))).count()
+    };
+    assert_eq!((tables(&doc), tables(&agreed)), (4, 2));
+    for kind in [FileKind::Pdf, FileKind::Word, FileKind::Html, FileKind::Text] {
+        assert_eq!(asked(&doc, kind, true), asked(&agreed, kind, true), "{kind:?}");
+        assert!(asked(&doc, kind, true).len() < asked(&doc, kind, false).len(), "{kind:?}");
+    }
+    agreed.check().unwrap();
+}
+
 #[test]
 fn a_contract_is_handed_over_as_its_words_and_as_html() {
     let json = r#"{"type":"doc","content":[

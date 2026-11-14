@@ -157,7 +157,11 @@ impl Walk<'_> {
             match child.body() {
                 // A clause's title that is not shown is its clause's title still.
                 Body::Inline(_) if !hidden || child.kind() == title => found.push(self.words(child, place)),
-                Body::Grid(grid) if !hidden => found.push(Block::whole(self.table(child, grid), None)),
+                // A table says the clause it stands in: it is written in that clause's body.
+                Body::Grid(grid) if !hidden => {
+                    let of = clause::clause_of(child).cloned();
+                    found.push(Block::whole(self.table(child, grid), of));
+                }
                 Body::Blocks(_) if !hidden => found.extend(self.blocks(child, place)),
                 _ => {}
             }

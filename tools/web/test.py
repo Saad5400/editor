@@ -1983,7 +1983,133 @@ def fold_checks(browser, url):
         return [count, before, went, view.folded(), view.engine.picked_text()];
     }""")
     check('going to words found in a folded clause opens it', found == [1, ['fold-c'], True, [], 'Line 30 of'], found)
+    # A table among the blocks of a clause is the clause's: folded with it, shown with it, and what
+    # the user's own command writes in one of its cells opens the clause.
+    page.evaluate("""async () => {
+        const view = window.editor;
+        const { Request, MOTION } = window.wire;
+        view.fold('fold-c', false);
+        view.send(new Request().press(MOTION.docEnd, false));
+        view.run('split-block');
+        view.run('insert-clause', { id: 'fold-t' });
+        view.run('insert-text', { text: 'A clause with a table' });
+        view.send(new Request().press(MOTION.down, false));
+        view.run('insert-text', { text: 'Above the table' });
+        view.run('split-block');
+        view.run('insert-text', { text: 'Under the table' });
+        view.send(new Request().press(MOTION.up, false));
+        view.run('insert-table', { rows: 1, cols: 2 });
+        view.run('insert-text', { text: 'In a cell' });
+        await view.whenComplete();
+    }""")
+    placed = """async () => {
+        const view = window.editor;
+        await view.whenComplete();
+        const blocks = view.ask('blocks');
+        const on = (text) => Number.isInteger(blocks.find((block) => block.text === text)?.page);
+        const cell = blocks.find((block) => block.text.endsWith('In a cell'));
+        return { order: blocks.map((block) => block.text).slice(-4), cell: cell.id, text: cell.text,
+            shown: ['A clause with a table', 'Above the table', cell.text, 'Under the table'].map(on),
+            cells: view.ask('cells').filter((one) => Number.isInteger(one.page)).length, folded: view.folded() };
+    }"""
+    open_ = page.evaluate(placed)
+    page.evaluate("window.editor.fold('fold-t')")
+    shut = page.evaluate(placed)
+    check('the table stands between two blocks of its clause',
+          open_['order'] == ['Above the table', 'In a cell', '', 'Under the table'], open_['order'])
+    check('folded, the clause\'s table and its cells are on no page',
+          open_['shown'] == [True, True, True, True] and open_['cells'] == 2 and shut['shown'] == [True, False, False, False] and shut['cells'] == 0
+          and shut['folded'] == ['fold-t'], (open_, shut))
+    wrote = page.evaluate("(id) => window.editor.replaceWith('<p>Written in the cell</p>', id)", shut['cell'])
+    after = page.evaluate(placed.replace("endsWith('In a cell')", "endsWith('Written in the cell')"))
+    check('what the user\'s own command writes in a cell of the folded table opens the clause',
+          wrote is not False and after['folded'] == [] and after['cells'] == 2 and after['shown'][2] is True, (wrote, after))
     check('folding reported no errors', not faults, faults)
+    page.close()
+
+
+def clause_table_checks(browser, url):
+    """Tables in a clause's body are the clause's: read and put back as a wording, copied with it, left with it."""
+    faults = []
+    page = browser.new_page(viewport={'width': 1100, 'height': 900})
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'plain.html'))
+    page.wait_for_function('window.editor !== undefined')
+    # A clause whose body is a table, a paragraph, a table, a paragraph and a table: one stands
+    # first in it, one last.
+    made = page.evaluate("""async () => {
+        const view = window.editor;
+        const { Request, MOTION } = window.wire;
+        const table = (text) => { view.run('insert-table', { rows: 1, cols: 2 }); view.run('insert-text', { text }); };
+        view.run('insert-text', { text: 'Before' });
+        view.run('split-block'); view.run('split-block');
+        view.run('insert-text', { text: 'After' });
+        view.send(new Request().press(MOTION.up, false));
+        view.run('insert-clause', { id: 'w', optional: true });
+        view.run('insert-text', { text: 'Title' });
+        view.send(new Request().press(MOTION.down, false));
+        view.run('insert-text', { text: 'one' });
+        view.run('split-block');
+        view.run('insert-text', { text: 'two' });
+        table('last cell');
+        view.send(new Request().press(MOTION.up, false).press(MOTION.up, false));
+        table('mid cell');
+        view.send(new Request().press(MOTION.up, false).press(MOTION.up, false));
+        table('first cell');
+        await view.whenComplete();
+        window.stands = () => ({ text: view.text(), clauses: view.ask('clauses').map((clause) => clause.text), cells: view.ask('cells').length });
+        return window.stands();
+    }""")
+    body = 'first cell\n\none\nmid cell\n\ntwo\nlast cell\n'
+    check('a clause is told with the words of the tables made in it, first, among and last',
+          made['clauses'] == [body] and made['cells'] == 6 and made['text'].endswith('\nAfter'), made)
+    # Read as a wording and put back, twice: the same clause with the same three tables, none
+    # lost and none there twice; and a step back for each.
+    put = page.evaluate("""() => {
+        const view = window.editor;
+        const html = view.clauseHtml('w');
+        const done = view.putClauseWording(html, { id: 'w' });
+        const once = window.stands();
+        const again = view.clauseHtml('w');
+        view.putClauseWording(again, { id: 'w' });
+        return { tables: (html.match(/<table/g) ?? []).length, starts: html.slice(0, 6), done, once, same: again === html, twice: window.stands() };
+    }""")
+    check('a wording with tables is read whole and put back as it was: nothing lost, nothing twice',
+          put['tables'] == 3 and put['starts'] == '<table' and put['done'] is True and put['once'] == made and put['same'] is True and put['twice'] == made, put)
+    # Another wording put in its place takes the old tables away with the old words.
+    other = page.evaluate("""() => {
+        const view = window.editor;
+        view.putClauseWording('<p>Only words now</p>', { id: 'w' });
+        const plain = window.stands();
+        view.undo();
+        return { plain, back: window.stands() };
+    }""")
+    check('another wording takes the old one\'s tables away with it, and a step back brings them',
+          other['plain']['clauses'] == ['Only words now'] and other['plain']['cells'] == 0 and other['plain']['text'].endswith('Only words now\nAfter') and other['back'] == made, other)
+    # Copied with its tables and pasted after the document's end, it is a clause with the same body.
+    copied = page.evaluate("""() => {
+        const view = window.editor;
+        const { Request, MOTION } = window.wire;
+        const blocks = view.ask('blocks');
+        const title = blocks.find((block) => block.text === 'Title');
+        const after = blocks.find((block) => block.text === 'After');
+        view.send(view.request().run('pick-block', { ref: title.id, from: 0, through: after.id }));
+        const html = view.engine.picked_html();
+        view.send(new Request().press(MOTION.docEnd, false));
+        view.run('split-block');
+        view.bring(html);
+        return { ...window.stands(), left: null };
+    }""")
+    check('a clause copied with its tables is pasted as a clause with them',
+          copied['clauses'] == [body, body] and copied['cells'] == 12, copied)
+    # Left, the first clause is taken out with its tables by the command that takes a clause out.
+    gone = page.evaluate("""() => {
+        const view = window.editor;
+        view.run('remove-clause', { id: 'w' });
+        return window.stands();
+    }""")
+    check('a clause taken out goes with its tables', gone['clauses'] == [body] and gone['cells'] == 6 and gone['text'].startswith('Before\nAfter\n'), gone)
+    check('clauses with tables reported no errors', not faults, faults)
     page.close()
 
 
@@ -4071,6 +4197,7 @@ def main():
             spell_checks(browser, url)
             app_checks(browser, url)
             fold_checks(browser, url)
+            clause_table_checks(browser, url)
             # Fingers that hold and draw are driven through Chromium's own tools: tried there only.
             browser.close()
             print(f"web-test: {checks} checks passed in {'Firefox' if asked == 'firefox' else 'WebKit'} {browser.version}")
@@ -4300,6 +4427,7 @@ def main():
         spell_checks(browser, url)
         app_checks(browser, url)
         fold_checks(browser, url)
+        clause_table_checks(browser, url)
         browser.close()
     print(f'web-test: {checks} checks passed in a browser')
 

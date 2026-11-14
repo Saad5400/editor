@@ -1,0 +1,26 @@
+"""Bugs planted in what belongs to a clause's body: the tables in it and a clause inside it, left, taken out, made plain, written anew."""
+CMD = 'cargo test -q -p ed-product-clm --test pages clause && cargo test -q -p ed-product-clm --test pages a_wording && cargo test -q -p ed-clm-import --test import what_stands && cargo test -q -p ed-clm-export --test export what_is_folded && cargo test -q -p ed-clm-server --test print the_file_to_sign'
+MUTANTS = [
+ ('the whole body is only the blocks that say the name', 'plugins/clause/src/lib.rs', 'map_or_else(Vec::new, |title| among(doc, title))', 'map_or_else(Vec::new, |_| Vec::new())'),
+ ('a clause taken out leaves its body', 'plugins/clause/src/lib.rs', '    for node in whole {\n        take_out(tx, node)?;\n    }\n    Ok(if blocks.is_empty()', '    Ok(if blocks.is_empty()'),
+ ('a clause inside a left one is marked by itself alone', 'plugins/clause/src/lib.rs', 'strike(tx, other, gone, depth.saturating_add(1))?;', 'strike(tx, other, false, depth.saturating_add(1))?;'),
+ ('a title marked as left is counted', 'plugins/clause/src/lib.rs', ' && flag(title, LEFT_OUT) != Some(true)', ''),
+ ('text marked as left in a cell is not struck out', 'plugins/clause/src/lib.rs', '(is_title(node) && left(node)) || flag(node, LEFT_OUT) == Some(true)', '(is_title(node) && left(node)) || (flag(node, LEFT_OUT) == Some(true) && clause_of(node).is_some())'),
+ ('a table made in a clause says nothing', 'plugins/clause/src/lib.rs', 'if !matches!(node.body(), Body::Grid(_)) || clause_of(&node).is_some() {', 'if true {'),
+ ('a table that stood after a clause is claimed when it is changed', 'plugins/clause/src/lib.rs', 'let made = tx.before().node(id).is_none();', 'let made = true;'),
+ ('a table made in a left clause is not marked', 'plugins/clause/src/lib.rs', '        tx.set_attr(id, key(CLAUSE), Some(AttrValue::Str(Arc::clone(&name))))?;\n        strike_body(tx, &name)?;', '        tx.set_attr(id, key(CLAUSE), Some(AttrValue::Str(Arc::clone(&name))))?;'),
+ ('a table of a clause made plain still says the clause', 'plugins/clause/src/lib.rs', '        if clause_of(&node) == Some(&id) {\n            tx.set_attr(node.id(), key(CLAUSE), None)?;\n        }', ''),
+ ('cells of a clause made plain stay marked as left', 'plugins/clause/src/lib.rs', '        if text.attr(key(LEFT_OUT)).is_some() {\n            tx.set_attr(text.id(), key(LEFT_OUT), None)?;\n        }', ''),
+ ('a clause inside one made plain loses what it says of itself', 'plugins/clause/src/lib.rs', '        strike(tx, &other, false, 1)?;', ''),
+ ('another wording keeps the old tables', 'plugins/clause/src/lib.rs', '    for node in other {\n        take_out(tx, node)?;\n    }', ''),
+ ('a table is taken out with everything inside it', 'plugins/clause/src/lib.rs', 'tx.doc().node(id).is_some_and(|node| matches!(node.body(), Body::Inline(_)))', 'tx.doc().node(id).is_some()'),
+ ('the last block told is one in a cell', 'plugins/clause/src/lib.rs', '        let inside: Vec<NodeId> = inside.into_iter().filter(|node| whole.contains(node)).collect();', ''),
+ ('the words in cells are not told', 'plugins/clause/src/lib.rs', '        let inside: Vec<NodeId> = texts_of(doc, &whole).iter().map(|node| node.id()).collect();', '        let inside: Vec<NodeId> = whole.clone();'),
+ ('a body picked ends inside the table that stands last', 'plugins/clause/src/lib.rs', 'match next.filter(|_| doc.node(last).is_some_and(|node| !is_text(&node)))', 'match next.filter(|_| false)'),
+ ('a body picked starts inside the table that stands first', 'plugins/clause/src/lib.rs', 'match title.filter(|_| !is_text(&first))', 'match title.filter(|_| false)'),
+ ('a table of an old clause does not say its clause', 'products/clm/import/src/lib.rs', '        self.set(grid, clause::CLAUSE, name)?;', ''),
+ ('the cells of an old clause that was left are not marked', 'products/clm/import/src/lib.rs', '                self.set(text, clause::LEFT_OUT, left.clone())?;', ''),
+ ('a table is written out as of no clause', 'products/clm/export/src/lib.rs', 'let of = clause::clause_of(child).cloned();', 'let of: Option<std::sync::Arc<str>> = None;'),
+ ('what a wording writes after its first table is of no clause', 'plugins/paste/src/lib.rs', '        for node in written.filter(|node| clause::clause_of(node).is_none()) {\n            tx.set_attr(node.id(), name, Some(AttrValue::Str(Arc::clone(&id))))?;\n        }', ''),
+ ('a wording put into a left clause is not marked', 'plugins/paste/src/lib.rs', '    clause::strike_body(tx, &id)?;\n    tx.place_caret(title, 0)?;', '    tx.place_caret(title, 0)?;'),
+]

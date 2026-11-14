@@ -101,7 +101,7 @@ the window, the page keys by a window's height, F3). Left, all of them polish:
   numbers in levels and in Arabic letters, the library's panel. (A clause that was left is
   struck out on the pages and is not in the file that is signed; another wording is put in its
   place with its looks, lists and fields: `put-clause-wording`, `view.putClauseWording`. A clause
-  is folded to its title in one view: `view.fold`, ADR 0064 — a table inside it stays shown, and
+  is folded to its title in one view: `view.fold`, ADR 0064 — with its tables, which say their clause (ADR 0016), and
   the control beside the title is the application's.)
 - Fields: fields on the cover (the cover is the application's, ADR 0032; the old documents' cover
   fields are told as left out when they come over); a date checked against its calendar's own months (a field of

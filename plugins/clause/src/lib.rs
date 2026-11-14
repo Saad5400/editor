@@ -8,7 +8,7 @@ use ed_api::base::Au;
 use ed_api::display::Color;
 use ed_api::inline::{BlockStyle, TextStyle};
 use ed_api::layout::{Keep, Rules};
-use ed_api::model::{AttrKey, AttrValue, Document, Node, NodeId, NodePos};
+use ed_api::model::{AttrKey, AttrValue, Body, Child, Document, Node, NodeId, NodePos};
 use ed_api::{
     Applied, Args, AttrSpec, CommandError, Content, Name, NodeSpec, Plugin, RegisterError, Registrar, Scope,
     Tx, ValueType, attr_key, kind_id,
@@ -20,6 +20,7 @@ pub const ID: &str = "clause";
 /// The kind of block a clause's title is.
 pub const TITLE: &str = "clause-title";
 /// On the title and on every block of the clause: the name the application knows the clause by.
+/// A table made in a clause says it too (`claim`): it is the clause's also where it stands last.
 pub const CLAUSE: &str = "clause";
 /// On the title: `false` for a clause that is not counted and has no number.
 pub const NUMBERED: &str = "clause-numbered";
@@ -27,8 +28,10 @@ pub const NUMBERED: &str = "clause-numbered";
 pub const OPTIONAL: &str = "clause-optional";
 /// On the title of a clause that may be left: `true` once taken, `false` once left.
 pub const ACCEPTED: &str = "clause-accepted";
-/// On the blocks of a clause that was left, its title aside: `true`, so that they are struck out
-/// as the title is. Kept in step with the title by the commands about clauses.
+/// On every block of text in the body of a clause that was left — its own blocks, those in the
+/// cells of a table among them, and a clause inside it with its title: `true`, so that they are
+/// struck out as the title is, and a title so marked is not counted. Kept in step with the
+/// title by the commands about clauses.
 pub const LEFT_OUT: &str = "clause-left";
 /// On the title: the clause of the library this one came from, and which wording of it.
 pub const GROUP: &str = "clause-group";
@@ -58,6 +61,12 @@ pub const REMOVE_CLAUSE: &str = "remove-clause";
 /// it may be left — stay. Blocks the new wording has no use for go; one step back brings the old
 /// wording.
 pub const SET_CLAUSE_WORDING: &str = "set-clause-wording";
+/// Pick the body of the clause named by `id`, or of the caret's, whole — from before its first
+/// block to after its last, a table that stands first or last in it too — so that what is
+/// picked can be read with its looks and written over. Where the body starts with a table,
+/// what is picked starts at the end of the title; where it ends with one, it ends at the start
+/// of the block after it.
+pub const PICK_CLAUSE_BODY: &str = "pick-clause-body";
 /// A question: every clause in the order of their titles — its `id`, its `title`, its body as
 /// `text` (a paragraph a line), the ids of the `first` and the `last` block of its body, its `data`
 /// (what the application keeps about it, as it wrote it), `group`, `variant` and `explanation` where it says them, and whether
@@ -112,7 +121,7 @@ fn left(title: &Node) -> bool {
 
 /// A title that is counted and has a number before it.
 fn counted(title: &Node) -> bool {
-    flag(title, NUMBERED) != Some(false) && !left(title)
+    flag(title, NUMBERED) != Some(false) && !left(title) && flag(title, LEFT_OUT) != Some(true)
 }
 
 /// What the titles among the children of one node are labelled with.
@@ -345,28 +354,156 @@ fn set(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     Ok(Applied::Yes)
 }
 
-/// Say on every block of a clause, its title aside, whether the clause was left: what strikes
-/// them out.
-fn strike_body(tx: &mut Tx<'_>, id: &str) -> Result<(), CommandError> {
-    let blocks = members(tx.doc(), id);
-    let gone = blocks.iter().find(|node| is_title(node)).is_some_and(|title| left(title));
+/// The deepest clause inside a clause that is followed when marking what was left.
+const DEEPEST: usize = 8;
+
+/// Say on every block of text of a clause's body whether the clause was left — or stands in one
+/// that was (`outer`): what strikes them out. A clause inside it is marked from its title down
+/// by what it says of itself as well.
+fn strike(tx: &mut Tx<'_>, id: &str, outer: bool, depth: usize) -> Result<(), CommandError> {
+    let Some(title) = members(tx.doc(), id).into_iter().find(|node| is_title(node)) else {
+        return Ok(());
+    };
+    let gone = outer || left(&title);
     let said = gone.then_some(AttrValue::Bool(true));
-    for block in blocks.iter().filter(|node| !is_title(node)) {
-        if block.attr(key(LEFT_OUT)) != said.as_ref() {
-            tx.set_attr(block.id(), key(LEFT_OUT), said.clone())?;
+    let mut inside: Vec<Arc<str>> = Vec::new();
+    for text in texts_of(tx.doc(), &body(tx.doc(), id)) {
+        let other = clause_of(&text).filter(|named| &***named != id).cloned();
+        // The blocks of a clause inside this one are that clause's to mark, after its title.
+        if other.as_ref().is_some_and(|other| inside.contains(other)) {
+            continue;
         }
+        if text.attr(key(LEFT_OUT)) != said.as_ref() {
+            tx.set_attr(text.id(), key(LEFT_OUT), said.clone())?;
+        }
+        if let Some(other) = other.filter(|_| is_title(&text)) {
+            inside.push(other);
+        }
+    }
+    for other in inside.iter().filter(|_| depth < DEEPEST) {
+        strike(tx, other, gone, depth.saturating_add(1))?;
     }
     Ok(())
 }
 
-/// What a view that folds a clause keeps of it and leaves out: the title stays, the blocks of the
-/// body go. A clause whose title is not shown cannot be folded: nothing of it would be left to
-/// unfold it by.
+/// Mark the body of a clause as left or not, by its title and by whether the clause itself
+/// stands in one that was left: for whoever wrote into a clause by other means than its commands.
+///
+/// # Errors
+/// A block of the body cannot be marked.
+pub fn strike_body(tx: &mut Tx<'_>, id: &str) -> Result<(), CommandError> {
+    let title = members(tx.doc(), id).into_iter().find(|node| is_title(node));
+    let outer = title.is_some_and(|title| flag(&title, LEFT_OUT) == Some(true));
+    strike(tx, id, outer, 0)
+}
+
+/// The body of a clause, whole: what stands among its blocks after the title (`among`), then
+/// the blocks that carry its name anywhere else. Nothing twice, and nothing that stands inside
+/// something already there.
+pub fn body(doc: &Document, id: &str) -> Vec<NodeId> {
+    let blocks = members(doc, id);
+    let mut found =
+        blocks.iter().find(|node| is_title(node)).map_or_else(Vec::new, |title| among(doc, title));
+    let within = |found: &[NodeId], node: NodeId| {
+        let mut above = Some(node);
+        while let Some(at) = above {
+            if found.contains(&at) {
+                return true;
+            }
+            above = doc.parent_of(at);
+        }
+        false
+    };
+    for named in blocks.iter().filter(|node| !is_title(node)) {
+        if !within(&found, named.id()) {
+            found.push(named.id());
+        }
+    }
+    found
+}
+
+/// Take a block of a clause's body out of the document. A table goes alone: what is inside a
+/// deleted table is not shown, and stays as it was for the step back.
+fn take_out(tx: &mut Tx<'_>, id: NodeId) -> Result<(), CommandError> {
+    if tx.doc().node(id).is_some_and(|node| matches!(node.body(), Body::Inline(_))) {
+        tx.delete_node(id)?;
+        return Ok(());
+    }
+    let mut elems = ed_api::base::IdRangeSet::new();
+    elems.insert_id(id);
+    let op = tx.fresh(1)?;
+    tx.push(ed_api::model::Op::Delete { op, elems })?;
+    Ok(())
+}
+
+/// Every block of text some blocks hold or are, in their order: a table's are those of its cells.
+fn texts_of(doc: &Document, blocks: &[NodeId]) -> Vec<Arc<Node>> {
+    let nodes = blocks.iter().filter_map(|id| doc.node(*id));
+    let texts = nodes.flat_map(|node| ed_api::text_within(&node));
+    texts.filter_map(|id| doc.node(id)).collect()
+}
+
+/// A table made where a clause's block stands before it is the clause's, and says so: it is
+/// folded, left, removed and written out with the clause also where it is the last thing in it.
+/// Only what the change itself made is claimed; a table that stood after a clause stays its own.
+fn claim(tx: &mut Tx<'_>) -> Result<(), CommandError> {
+    let ed_api::Touched::Nodes(touched) = tx.touched().clone() else {
+        return Ok(());
+    };
+    for id in touched {
+        let made = tx.before().node(id).is_none();
+        let Some(node) = tx.doc().node(id).filter(|node| made && node.is_live()) else { continue };
+        if !matches!(node.body(), Body::Grid(_)) || clause_of(&node).is_some() {
+            continue;
+        }
+        let Some((holder, index)) = tx.doc().index_in_parent(id) else { continue };
+        let Some(Body::Blocks(children)) = tx.doc().node(holder).map(|holder| holder.body().clone()) else {
+            continue;
+        };
+        let before = children.iter().take(index).map(Child::node);
+        let before = before.filter(|node| node.is_live() && !ed_api::is_hidden(node)).last().cloned();
+        let Some(name) = before.as_ref().and_then(|node| clause_of(node)).cloned() else { continue };
+        tx.set_attr(id, key(CLAUSE), Some(AttrValue::Str(Arc::clone(&name))))?;
+        strike_body(tx, &name)?;
+    }
+    Ok(())
+}
+
+/// What stands in a clause's body among the blocks after its title, though it does not say so
+/// itself: everything up to the last block that carries the clause's name — a table among them,
+/// and a clause inside the clause — as the file for the old editor nests them in the clause's
+/// body. A block of plain text, or another title of the same name, ends the clause before it.
+pub fn among(doc: &Document, title: &Node) -> Vec<NodeId> {
+    let id = clause_of(title);
+    let Some((holder, index)) = doc.index_in_parent(title.id()) else {
+        return Vec::new();
+    };
+    let Some(Body::Blocks(children)) = doc.node(holder).map(|holder| holder.body().clone()) else {
+        return Vec::new();
+    };
+    let after = children.iter_from(index.saturating_add(1)).map(Child::node);
+    let after: Vec<&Arc<Node>> = after.filter(|node| node.is_live() && !ed_api::is_hidden(node)).collect();
+    let mut reach = 0usize;
+    for (at, node) in after.iter().enumerate() {
+        let text = matches!(node.body(), Body::Inline(_));
+        match clause_of(node) {
+            None if !text => {}
+            None => break,
+            Some(other) if Some(other) != id => {}
+            Some(_) if is_title(node) => break,
+            Some(_) => reach = at.saturating_add(1),
+        }
+    }
+    after.iter().take(reach).map(|node| node.id()).collect()
+}
+
+/// What a view that folds a clause keeps of it and leaves out: the title stays, and the body
+/// goes (`body`). A clause whose title is not shown cannot be folded: nothing of it would be
+/// left to unfold it by.
 fn fold(doc: &Document, id: &str) -> Option<ed_api::Fold> {
     let blocks = members(doc, id);
     let title = blocks.iter().find(|node| is_title(node)).filter(|title| !ed_api::is_hidden(title))?;
-    let body = blocks.iter().filter(|node| !is_title(node)).map(|node| node.id());
-    Some(ed_api::Fold { shown: vec![title.id()], left_out: body.collect() })
+    Some(ed_api::Fold { shown: vec![title.id()], left_out: body(doc, id) })
 }
 
 /// The answer to `CLAUSES`.
@@ -380,20 +517,20 @@ fn told(doc: &Document, args: &Args) -> Vec<ed_api::Told> {
     for id in clauses(doc).into_iter().filter(|id| only.is_none_or(|only| only == id)) {
         let blocks = members(doc, &id);
         let Some(title) = blocks.iter().find(|node| is_title(node)) else { continue };
-        let body: Vec<String> = blocks
-            .iter()
-            .filter(|node| !is_title(node))
-            .map(|node| doc.text(node.id()).unwrap_or_default())
-            .collect();
+        // Every block of text of the body, those in the cells of a table among them too.
+        let whole = body(doc, &id);
+        let inside: Vec<NodeId> = texts_of(doc, &whole).iter().map(|node| node.id()).collect();
+        let body: Vec<String> = inside.iter().map(|node| doc.text(*node).unwrap_or_default()).collect();
+        // Of those, the ones that stand in the body themselves and not in a cell.
+        let inside: Vec<NodeId> = inside.into_iter().filter(|node| whole.contains(node)).collect();
         let mut said = Args::new()
             .with("id", AttrValue::Str(Arc::clone(&id)))
             .with("title", word(&doc.text(title.id()).unwrap_or_default()))
             .with("text", word(&body.join("\n")))
             .with("numbered", AttrValue::Bool(flag(title, NUMBERED) != Some(false)))
             .with("optional", AttrValue::Bool(flag(title, OPTIONAL) == Some(true)));
-        // The blocks of its body, the first and the last: what picks the body whole, to read it
-        // with its looks.
-        let inside: Vec<_> = blocks.iter().filter(|node| !is_title(node)).map(|node| node.id()).collect();
+        // The first and the last block of text that stand in its body themselves: what lies
+        // between them is picked with them. `PICK_CLAUSE_BODY` picks the body whole.
         if let (Some(first), Some(last)) = (inside.first(), inside.last()) {
             said = said.with("first", word(&first.to_string())).with("last", word(&last.to_string()));
         }
@@ -467,9 +604,18 @@ fn set_wording(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     if let Some(variant) = variant {
         tx.set_attr(title, key(VARIANT), variant)?;
     }
+    // What the body holds besides the clause's own blocks of text — a table among them, a clause
+    // inside it — is of the old wording, and goes with it.
+    let own = |node: &NodeId| {
+        let found = tx.doc().node(*node);
+        found.is_some_and(|node| matches!(node.body(), Body::Inline(_)) && clause_of(&node) == Some(&id))
+    };
+    let (old, other): (Vec<NodeId>, Vec<NodeId>) = self::body(tx.doc(), &id).into_iter().partition(own);
+    for node in other {
+        take_out(tx, node)?;
+    }
     // Each line of the new wording takes the place of a block of the old; blocks that are left
     // over go, lines that are left over are new blocks after the last.
-    let old: Vec<NodeId> = blocks.iter().filter(|node| !is_title(node)).map(|node| node.id()).collect();
     let plain_kind = kind_id(&Name::new(paragraph::NODE));
     let name = Some(AttrValue::Str(Arc::clone(&id)));
     let mut last = title;
@@ -500,11 +646,61 @@ fn set_wording(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
 
 const OF_TITLE: [&str; 7] = [NUMBERED, OPTIONAL, ACCEPTED, GROUP, VARIANT, DATA, EXPLANATION];
 
+fn pick_body(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    use ed_api::model::Side;
+    let Some(id) = target(tx, args)? else {
+        return Ok(Applied::NotApplicable);
+    };
+    let doc = tx.doc();
+    let whole = body(doc, &id);
+    let (Some(first), Some(last)) = (whole.first().and_then(|id| doc.node(*id)), whole.last().copied())
+    else {
+        return Ok(Applied::NotApplicable);
+    };
+    let is_text = |node: &Node| matches!(node.body(), Body::Inline(_));
+    let title = members(doc, &id).into_iter().find(|node| is_title(node) && !ed_api::is_hidden(node));
+    // Before a table that stands first: the end of the title, or else the table's first words.
+    let anchor = match title.filter(|_| !is_text(&first)) {
+        Some(title) => doc.anchor_at(title.id(), doc.text_len(title.id()).unwrap_or(0), Side::After),
+        None => ed_api::text_within(&first).first().and_then(|text| doc.anchor_at(*text, 0, Side::Before)),
+    };
+    // After a table that stands last: the start of the block of text after it, or else the
+    // end of the table's last words.
+    let inside = doc.node(last).and_then(|node| ed_api::text_within(&node).last().copied());
+    let order = ed_api::text_nodes(doc);
+    let next = inside.and_then(|text| order.iter().skip_while(|found| **found != text).nth(1).copied());
+    let head = match next.filter(|_| doc.node(last).is_some_and(|node| !is_text(&node))) {
+        Some(next) => doc.anchor_at(next, 0, Side::Before),
+        None => inside.and_then(|text| doc.anchor_at(text, doc.text_len(text).unwrap_or(0), Side::After)),
+    };
+    let (Some(anchor), Some(head)) = (anchor, head) else {
+        return Ok(Applied::NotApplicable);
+    };
+    tx.select(Some(ed_api::Selection { anchor, head }));
+    Ok(Applied::Yes)
+}
+
 fn unwrap(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let Some(id) = target(tx, args)? else {
         return Ok(Applied::NotApplicable);
     };
     let blocks = members(tx.doc(), &id);
+    // Nothing of the body is marked as left any more; what a clause inside it says of itself
+    // is said again afterwards.
+    let whole = body(tx.doc(), &id);
+    let texts = texts_of(tx.doc(), &whole);
+    for text in &texts {
+        if text.attr(key(LEFT_OUT)).is_some() {
+            tx.set_attr(text.id(), key(LEFT_OUT), None)?;
+        }
+    }
+    // A table that said the clause is an ordinary table again.
+    let held: Vec<Arc<Node>> = whole.iter().filter_map(|node| tx.doc().node(*node)).collect();
+    for node in held {
+        if clause_of(&node) == Some(&id) {
+            tx.set_attr(node.id(), key(CLAUSE), None)?;
+        }
+    }
     for block in &blocks {
         tx.set_attr(block.id(), key(CLAUSE), None)?;
         tx.set_attr(block.id(), key(LEFT_OUT), None)?;
@@ -517,6 +713,10 @@ fn unwrap(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
             tx.set_attr(block.id(), key(ed_api::HIDDEN), None)?;
         }
     }
+    let inside = texts.iter().filter(|text| is_title(text)).filter_map(|title| clause_of(title).cloned());
+    for other in inside.filter(|other| **other != *id).collect::<Vec<_>>() {
+        strike(tx, &other, false, 1)?;
+    }
     Ok(if blocks.is_empty() { Applied::NotApplicable } else { Applied::Yes })
 }
 
@@ -524,9 +724,14 @@ fn remove(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let Some(id) = target(tx, args)? else {
         return Ok(Applied::NotApplicable);
     };
+    // The title and the whole body: the tables among its blocks and a clause inside it too.
     let blocks = members(tx.doc(), &id);
-    for block in &blocks {
+    let whole = body(tx.doc(), &id);
+    for block in blocks.iter().filter(|node| is_title(node)) {
         tx.delete_node(block.id())?;
+    }
+    for node in whole {
+        take_out(tx, node)?;
     }
     Ok(if blocks.is_empty() { Applied::NotApplicable } else { Applied::Yes })
 }
@@ -581,8 +786,9 @@ impl Plugin for Clause {
         let title = Name::new(TITLE);
         let groups = vec![Name::new(paragraph::BLOCK), Name::new(paragraph::TEXT_BLOCK)];
         r.node(NodeSpec { name: title.clone(), content: Content::Text, groups })?;
+        // Blocks of text say their clause; so does a table that stands in one.
         let blocks = Scope::Only(vec![Name::new(paragraph::TEXT_BLOCK)]);
-        r.attr(AttrSpec { name: Name::new(CLAUSE), value: ValueType::Str, on: blocks.clone() })?;
+        r.attr(AttrSpec { name: Name::new(CLAUSE), value: ValueType::Str, on: Scope::Everywhere })?;
         r.attr(AttrSpec { name: Name::new(LEFT_OUT), value: ValueType::Bool, on: blocks })?;
         let on = || Scope::Only(vec![title.clone()]);
         for name in [NUMBERED, OPTIONAL, ACCEPTED] {
@@ -604,10 +810,10 @@ impl Plugin for Clause {
                 style.indent_start = style.indent_start.plus(NUMBER_ROOM);
             }
         });
-        // The title of a clause that was left is struck out, and so are its blocks.
+        // The title of a clause that was left is struck out, and so is every block of text of
+        // its body: its own, those in a table of it, those of a clause inside it.
         r.node_text_style(|node, style| {
-            let body = !is_title(node) && flag(node, LEFT_OUT) == Some(true) && clause_of(node).is_some();
-            if (is_title(node) && left(node)) || body {
+            if (is_title(node) && left(node)) || flag(node, LEFT_OUT) == Some(true) {
                 style.strike = true;
                 style.color = LEFT;
             }
@@ -622,8 +828,10 @@ impl Plugin for Clause {
         r.command(&Name::new(UNWRAP_CLAUSE), unwrap)?;
         r.command(&Name::new(REMOVE_CLAUSE), remove)?;
         r.command(&Name::new(SET_CLAUSE_WORDING), set_wording)?;
+        r.command(&Name::new(PICK_CLAUSE_BODY), pick_body)?;
         r.answer(&Name::new(CLAUSES), told)?;
         r.folds(fold);
+        r.normaliser(0, claim);
         r.before(&Name::new(editing::SPLIT_BLOCK), |tx, _| leave_title(tx));
         r.before(&Name::new(editing::DELETE_BACKWARD), |tx, _| erase_title(tx));
         Ok(())
