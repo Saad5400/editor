@@ -15,6 +15,20 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         pass
 
 
+# A clipboard event made by a script carries the data it was made with in every browser:
+# Firefox makes such an event with a clipboard of its own, which a script cannot fill.
+CLIPBOARD = """(() => {
+    const Native = window.ClipboardEvent;
+    window.ClipboardEvent = function (type, init = {}) {
+        const event = new Native(type, init);
+        if (init.clipboardData) {
+            Object.defineProperty(event, 'clipboardData', { value: init.clipboardData });
+        }
+        return event;
+    };
+})()"""
+
+
 def serve():
     handler = functools.partial(Quiet, directory=ROOT)
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler)
@@ -2395,6 +2409,7 @@ def one_cell_checks(browser, url):
     """A table of one cell stays a table through HTML — the document's, a clause's wording, what is picked across it — and words picked in its cell are words."""
     faults = []
     page = browser.new_page(viewport={'width': 1100, 'height': 900})
+    page.add_init_script(CLIPBOARD)
     page.on('pageerror', lambda e: faults.append(str(e)))
     page.goto(url.replace('index.html', 'plain.html'))
     page.wait_for_function('window.editor !== undefined')
@@ -2433,6 +2448,35 @@ def one_cell_checks(browser, url):
     once = 'Before\nonly cell\nAfter'
     check('brought again — the whole document, and what was picked across the table — it is a table of one cell, not a paragraph',
           again == {'done': [True, 2, True, 3], 'cells': 3, 'text': '\n'.join([once] * 3)}, again)
+    # As in Word and Google Docs: all the cell's words picked inside it are words; picked with what is around it, the table.
+    copied = page.evaluate("""() => {
+        const view = window.editor;
+        const { Request, MOTION } = window.wire;
+        const block = (text) => view.ask('blocks').find((found) => found.text === text).id;
+        const copy = () => {
+            const data = new DataTransfer();
+            document.querySelector('.ed-input').dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, cancelable: true }));
+            return data;
+        };
+        const paste = (data) => {
+            view.send(new Request().press(MOTION.docEnd, false));
+            document.querySelector('.ed-input').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, cancelable: true }));
+        };
+        const cells = () => view.ask('cells').length;
+        view.send(view.request().run('pick-block', { ref: block('only cell'), from: 9, to: 9 }).press(MOTION.lineStart, true));
+        const words = copy();
+        const before = cells();
+        paste(words);
+        const fromWords = [cells() - before, view.ask('blocks').at(-1).text];
+        view.send(new Request().press(MOTION.docStart, false).press(MOTION.docEnd, true));
+        const whole = copy();
+        const was = cells();
+        paste(whole);
+        return { words: words.getData('text/html').replace(/ dir="(ltr|rtl)"/g, ''), fromWords, table: /<table/.test(whole.getData('text/html')), fromWhole: cells() - was };
+    }""")
+    check('every word of a table of one cell picked inside it is copied and pasted as words; picked with what is around it, as the table',
+          copied['words'].endswith('<p>only cell</p>') and '<table' not in copied['words'] and copied['fromWords'][0] == 0
+          and copied['table'] and copied['fromWhole'] >= 1, copied)
     page.close()
     # A clause whose body is a table of one cell, a paragraph and a table of one cell: read as a
     # wording and put back, both are tables still.
@@ -2954,18 +2998,6 @@ def main():
         asked = os.environ.get('ED_BROWSER') or (sys.argv[1:] + ['chromium'])[0]
         chromium = asked == 'chromium'
         browser = p.chromium.launch(executable_path=chrome) if chromium else p.firefox.launch() if asked == 'firefox' else p.webkit.launch()
-        # A clipboard event made by a script carries the data it was made with in every browser:
-        # Firefox makes such an event with a clipboard of its own, which a script cannot fill.
-        CLIPBOARD = """(() => {
-            const Native = window.ClipboardEvent;
-            window.ClipboardEvent = function (type, init = {}) {
-                const event = new Native(type, init);
-                if (init.clipboardData) {
-                    Object.defineProperty(event, 'clipboardData', { value: init.clipboardData });
-                }
-                return event;
-            };
-        })()"""
         page = browser.new_page(viewport={'width': 1100, 'height': 900}, device_scale_factor=2)
         page.add_init_script(CLIPBOARD)
         errors = []
