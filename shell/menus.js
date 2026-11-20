@@ -1231,7 +1231,7 @@ export function menus(view, options = {}) {
     const float = () => {
         // A picture that was pressed on has its own bar, and the text's stays away.
         // And while words are looked for, what is picked is a place found, not text to give looks to.
-        const found = picked && !held && !beside() && !view.touching && view.editable !== false && !list && !view.sought && !hushed && !view.fieldPicked?.() ? view.picked() : null;
+        const found = picked && !held && !beside() && !view.touching && view.editable !== false && !list && !view.sought && !hushed && !view.fieldPicked?.() && !view.caretHidden ? view.picked() : null;
         if (!found) {
             lift();
             return;

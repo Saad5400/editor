@@ -225,6 +225,9 @@ pub struct Wanted {
     /// Without what only helps whoever fills the document in — the colours that mark its fields:
     /// the file that is signed and kept.
     pub clean: bool,
+    /// As the document read before its open suggestions: what they would write left out and what
+    /// they would take out kept, until they are answered. The file that is signed and kept is so too.
+    pub as_before: bool,
     /// What the file is called and who wrote it, for a reader's window and a search of files.
     pub title: Option<String>,
     pub author: Option<String>,

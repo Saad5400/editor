@@ -1116,8 +1116,16 @@ fn the_application_is_handed_a_document_as_a_file_over_http() {
             for page in &wanted.appendix {
                 let _ = write!(about, " +{page}");
             }
-            Ok(format!("{kind} {blocks}{}{}{about}", if wanted.clean { " clean" } else { "" }, sent.concat())
-                .into_bytes())
+            Ok(format!(
+                "{kind} {blocks}{}{}{about}",
+                match (wanted.clean, wanted.as_before) {
+                    (true, _) => " clean",
+                    (false, true) => " before",
+                    _ => "",
+                },
+                sent.concat()
+            )
+            .into_bytes())
         }
     });
     let hub = Arc::new(guarded(&dir).with_printer(counting));
@@ -1202,6 +1210,8 @@ fn the_application_is_handed_a_document_as_a_file_over_http() {
     assert!(post(r#"{"clean":true}"#).ends_with("%PDF 2 clean"));
     assert!(post(r#"{"clean":false,"pictures":{"a":"aGk="}}"#).ends_with("%PDF 2 a=hi"));
     assert!(post(r#"{"clean":"yes"}"#).starts_with("HTTP/1.1 400 "));
+    assert!(post(r#"{"as_before":true}"#).ends_with("%PDF 2 before"));
+    assert!(post(r#"{"as_before":1}"#).starts_with("HTTP/1.1 400 "));
     // What the file is called and who wrote it go along, each a line of plain words.
     assert!(post(r#"{"title":"Lease","author":"Qanoniah"}"#).ends_with("%PDF 2 title=Lease author=Qanoniah"));
     assert!(post(r#"{"author":"عميل","title":null}"#).ends_with("%PDF 2 author=عميل"));

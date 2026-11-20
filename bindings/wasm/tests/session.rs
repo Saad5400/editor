@@ -4046,3 +4046,95 @@ fn two_documents_that_share_no_history_are_read_against_each_other_by_their_word
         ]
     );
 }
+
+/// A request to show words in place of stretches of blocks: each stretch's block, ends, words,
+/// ink, the colour behind them and whether they are struck through.
+fn stand_in_request(stretches: &[(&str, u32, u32, &str, u32, u32, bool)]) -> Vec<u8> {
+    let mut request = Request::default().word(stretches.len() as u32);
+    for (name, from, to, words, ink, behind, struck) in stretches {
+        request = request
+            .bytes(name.as_bytes())
+            .word(*from)
+            .word(*to)
+            .bytes(words.as_bytes())
+            .word(*ink)
+            .word(*behind)
+            .word(u32::from(*struck));
+    }
+    request.0
+}
+
+/// The text the runs of a page were shaped from, one after another.
+fn page_text(session: &Session) -> String {
+    let list = session.view().show(0).unwrap();
+    let text = list.texts.iter().map(|run| run.text.to_string()).collect::<Vec<_>>().join("|");
+    text.replace('\u{200B}', "")
+}
+
+#[test]
+fn a_view_shows_other_words_in_place_of_a_stretch_and_the_document_is_not_changed() {
+    let mut session = open(7);
+    send(
+        &mut session,
+        Request::default()
+            .typed("one two three")
+            .run(paragraph::SET_REF, &[("value", Arg::Str("a"))])
+            .layout(4),
+    );
+    let before = session.snapshot();
+    let _ = session.take_outbox();
+    assert!(page_text(&session).contains("one two three"), "{}", page_text(&session));
+    let (green, red) = (0x1E7F_4EFF, 0xC920_2AFF);
+    // "two" stands hidden with "four five" in its place; "zero " is put in before the first word,
+    // and " six", struck through, after the last.
+    let list = [
+        ("a", 4, 7, "four five", green, 0, false),
+        ("a", 0, 0, "zero ", 0, 0, false),
+        ("a", 13, 13, " six", red, 0, true),
+    ];
+    assert_eq!(session.stand_in(&stand_in_request(&list)), 3);
+    send(&mut session, Request::default().layout(4));
+    let text = page_text(&session);
+    assert!(text.contains("zero one four five"), "{text}");
+    assert!(text.contains("three six"), "{text}");
+    assert!(!text.contains("two"), "{text}");
+    let page = shown(&session, 0);
+    let inked = |color: u32| {
+        page.items
+            .iter()
+            .any(|item| matches!(item, Item::Glyphs { color: found, .. } if *found == Color(color)))
+    };
+    assert!(inked(green) && inked(red));
+    let struck =
+        page.items.iter().any(|item| matches!(item, Item::Fill { color, .. } if *color == Color(red)));
+    assert!(struck, "the words put in after the last are struck through");
+    // Nothing of it is the document's.
+    assert_eq!((session.snapshot(), session.take_outbox()), (before, vec![]));
+    // The caret still counts the document's own characters: eight steps from the start stand after
+    // "two ", where a letter typed goes in.
+    let mut walk = Request::default().press(DOC_START, false);
+    for _ in 0..8 {
+        walk = walk.press(RIGHT, false);
+    }
+    send(&mut session, walk.typed("X"));
+    assert_eq!(texts(&session), vec!["one two Xthree".to_owned()]);
+    // A font given later keeps them; none asked for shows the text as it is.
+    assert!(session.add_font("amiri", true, false, font("Amiri-Regular.ttf")));
+    send(&mut session, Request::default().layout(4));
+    assert!(page_text(&session).contains("four five"));
+    // A block not there, a stretch over another and nothing put in where nothing is taken out are
+    // not shown.
+    let some = [
+        ("a", 0, 3, "uno", 0, 0, false),
+        ("a", 1, 2, "x", 0, 0, false),
+        ("nobody", 0, 1, "y", 0, 0, false),
+        ("a", 5, 5, "", 0, 0, false),
+    ];
+    assert_eq!(session.stand_in(&stand_in_request(&some)), 1);
+    send(&mut session, Request::default().layout(4));
+    assert!(page_text(&session).contains("uno two Xthree"), "{}", page_text(&session));
+    assert_eq!(session.stand_in(&stand_in_request(&[])), 0);
+    send(&mut session, Request::default().layout(4));
+    assert!(page_text(&session).contains("one two Xthree"));
+    assert_eq!(session.stand_in(&[1, 0]), 0, "a request that cannot be read");
+}

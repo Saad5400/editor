@@ -31,7 +31,7 @@ use ed_api::inline::Fonts;
 use ed_api::{Args, Name, Plugin, Registry, Selection};
 use ed_base::{ActorId, Affinity, Au, ElemId};
 use ed_engine::{Editor, Marked, Motion, Other, Pick, Ran, Received, Replica, View};
-use ed_layout::{Geometry, Hit, Paginator, Policy, Resources, Step};
+use ed_layout::{Geometry, Hit, Paginator, Policy, Step};
 use ed_model::{AllowAll, Anchor, AttrValue, Commit, Document, Side, Txn};
 use ed_text::{Font, Seg};
 
@@ -914,7 +914,8 @@ impl Session {
 
     fn fonts_changed(&mut self) {
         let fonts = Arc::new(self.fonts.clone());
-        self.view.set_up(|pages| pages.set_resources(Resources::new().with(fonts)));
+        // The fonts change; what else the pages read — this view's stand-ins, a reading layout — stays.
+        self.view.set_up(|pages| pages.set_resources(pages.resources().clone().with(fonts)));
     }
 
     /// Give the editor a font file under a family name. `false` if the bytes are not a font.
@@ -1526,6 +1527,64 @@ impl Session {
         shown
     }
 
+    /// Show words in place of stretches of blocks in this view alone — what a reviewer proposed in
+    /// place of a paragraph's words, say — in place of those shown before. The request: a count,
+    /// and for each the name of its block (as the product's `blocks` question knows it), where the
+    /// stretch starts and ends in UTF-16 units (the same where words are put in and nothing taken
+    /// out), the words, their ink and the colour behind them (0 for the text's own), and 1 where
+    /// they are struck through. The answer is how many are shown. Nothing of it is the document's.
+    pub fn stand_in(&mut self, request: &[u8]) -> u32 {
+        let mut input = In(request);
+        let Some(count) = input.word() else {
+            return 0;
+        };
+        let editor = self.view.editor();
+        let doc = editor.view();
+        let mut all: BTreeMap<ed_model::NodeId, Vec<ed_layout::StandIn>> = BTreeMap::new();
+        let mut shown = 0_u32;
+        for _ in 0..count {
+            let Some((((name, from), (to, words)), ((ink, behind), struck))) = input
+                .str()
+                .zip(input.word())
+                .zip(input.word().zip(input.str()))
+                .zip(input.word().zip(input.word()).zip(input.word()))
+            else {
+                return 0;
+            };
+            let asked = Args::new().with("ref", AttrValue::Str(Arc::from(name)));
+            let found = editor.registry().ask(&Name::new("blocks"), doc, &asked).unwrap_or_default();
+            let Some((node, _)) = found.first().and_then(|block| block.at) else {
+                continue;
+            };
+            let end = doc.text_len(node).unwrap_or(0);
+            let (from, to) = (u64::from(from).min(end), u64::from(to).min(end));
+            if from > to || (from == to && words.is_empty()) {
+                continue;
+            }
+            let colour = |value: u32| (value != 0).then_some(Color(value));
+            let list = all.entry(node).or_default();
+            if list.iter().any(|one| {
+                (from < one.to && one.from < to) || (from == to && one.from == from && one.to == to)
+            }) {
+                continue;
+            }
+            list.push(ed_layout::StandIn {
+                from,
+                to,
+                words: Arc::from(words),
+                ink: colour(ink),
+                behind: colour(behind),
+                struck: struck & 1 != 0,
+            });
+            shown = shown.saturating_add(1);
+        }
+        for list in all.values_mut() {
+            list.sort_by_key(|one| (one.from, one.to));
+        }
+        self.view.set_up(|pages| pages.set_stand_ins(ed_layout::StandIns(all)));
+        shown
+    }
+
     /// Pick nothing and stand nowhere: what an application's own side puts back after it
     /// picked a block to read it, where no caret stood before.
     pub fn deselect(&mut self) {
@@ -2118,6 +2177,10 @@ macro_rules! export {
 
             pub fn marked_at(&self, group: &str) -> Vec<u32> {
                 self.0.marked_at(group)
+            }
+
+            pub fn stand_in(&mut self, request: &[u8]) -> u32 {
+                self.0.stand_in(request)
             }
 
             pub fn deselect(&mut self) {

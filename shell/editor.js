@@ -4,6 +4,7 @@
 import { brought } from './clip.js';
 import { crop } from './crop.js';
 import { tip } from './tip.js';
+import { iconOf } from './toolbar.js';
 import { read as readWord } from './docx.js';
 import { MOTION, PICK, Request, answers, ends, list, look, names, others, outlines, overlay, reply, rooms } from './wire.js';
 
@@ -61,6 +62,10 @@ const STYLE = `
 .ed-plus { position: absolute; box-sizing: border-box; width: var(--ed-plus-width, 16px); height: var(--ed-plus-height, 18px); display: flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: var(--ed-grip-radius, 3px); background: none;
   color: var(--ed-plus-ink, #6b7280); font: var(--ed-plus-font, 16px/18px system-ui, sans-serif); cursor: pointer; opacity: var(--ed-grip-rest, 0.55); z-index: 2; }
 .ed-plus:hover { opacity: 1; background-color: var(--ed-grip-hover, rgb(0 0 0 / 0.06)); }
+.ed-chip { position: absolute; box-sizing: border-box; display: inline-grid; place-items: center; width: var(--ed-chip-size, 22px); height: var(--ed-chip-size, 22px); padding: 0; border: 0; z-index: 3; cursor: pointer;
+  border-radius: var(--ed-chip-radius, 999px); background: var(--ed-chip-back, #f8f9fa); color: var(--ed-chip-ink, #e03131); box-shadow: var(--ed-chip-shadow, 0 1px 3px rgb(16 24 40 / 0.12)); }
+.ed-chip:hover { background: var(--ed-chip-hover, #f1f3f5); }
+.ed-chip .ed-icon { width: var(--ed-chip-icon-size, 12px); height: var(--ed-chip-icon-size, 12px); }
 .ed-block-handle { position: absolute; box-sizing: border-box; pointer-events: none; z-index: 1;
   background: var(--ed-block-handle-back, transparent); border: var(--ed-block-handle-border, 0 solid transparent); border-radius: var(--ed-block-handle-radius, 6px);
   box-shadow: var(--ed-block-handle-shadow, none); }
@@ -281,6 +286,8 @@ export class EditorView {
         // A field's box held by the mouse, and the box that shows where it would stand.
         this.grab = null;
         this.ghost = null;
+        // Whether the caret is drawn: an application's own box may hold the user's attention.
+        this.hideCaret = options.caretHidden === true;
         // Boxes shown faint — what is being carried — and how strong they still are.
         this.faded = null;
         this.fadedTo = 0.4;
@@ -641,6 +648,24 @@ export class EditorView {
             this.inks.said.set(name, ink);
         }
         return this.inks.said.get(name);
+    }
+
+    /**
+     * Whether the caret is drawn and the bar over picked text is offered: false while the
+     * application's own box holds the user — an answer about what is picked, say. What is picked
+     * stays picked and stays shown.
+     */
+    get caretHidden() {
+        return this.hideCaret === true;
+    }
+
+    set caretHidden(on) {
+        this.hideCaret = on === true;
+        for (const entry of this.shown?.values() ?? []) {
+            entry.drawn = null;
+        }
+        this.draw();
+        this.told();
     }
 
     /** Every field as `ask('fields')` tells it, kept until something changes. */
@@ -1110,6 +1135,112 @@ export class EditorView {
     }
 
     /**
+     * Show other words in place of stretches of blocks in this view alone — what a reviewer
+     * proposed, say — in place of those shown before; none shows the text as it is. Each stretch:
+     * `{ ref, from, to, words, ink, back, struck }` — the block (its name or id), where the
+     * stretch starts and ends in UTF-16 units (the same to put words in and take nothing out), the
+     * words, their ink and the colour behind them (four bytes, or a CSS colour; left out, the
+     * page's `--ed-stand-in-ink` and `--ed-stand-in-back`, or `--ed-stand-in-struck-ink` and
+     * `--ed-stand-in-struck-back` for words struck through, else the text's own), and whether they
+     * are struck through. The document is not changed and nobody else sees it; the caret counts
+     * the document's own characters. Says how many are shown.
+     */
+    standIn(stretches = []) {
+        const color = (value, name) => rgba(value ?? this.cssColor(name));
+        const request = new Request().word(stretches.length);
+        for (const { ref, from = 0, to = from, words = '', ink, back, struck = false } of stretches) {
+            const kind = struck ? '--ed-stand-in-struck' : '--ed-stand-in';
+            request
+                .str(String(ref))
+                .word(Math.max(0, Number(from) || 0))
+                .word(Math.max(0, Number(to) || 0))
+                .str(String(words))
+                .word(color(ink, `${kind}-ink`))
+                .word(color(back, `${kind}-back`))
+                .word(struck ? 1 : 0);
+        }
+        const shown = this.engine.stand_in(request.encode());
+        this.standIns = stretches.map((stretch) => ({ ...stretch }));
+        this.cells = null;
+        this.blocks = null;
+        this.send(new Request().layout(8));
+        this.draw();
+        return shown;
+    }
+
+    /**
+     * Small buttons of the application's at the start of blocks, outside their first line — a
+     * pencil where a reviewer proposed other words, say — in place of those shown before. Each:
+     * `{ ref, icon, label }` — the block (its name or id), the text of an SVG drawn in it
+     * (sanitised) and what a reader of screens and a tip say — with anything else of yours kept on
+     * it. A press calls `view.onChip(chip)` with the chip as given. Says how many are shown: a chip
+     * whose block is not on a page made is not.
+     */
+    chips(list = []) {
+        for (const one of this.chipList ?? []) {
+            one.element.remove();
+        }
+        const page = this.host.ownerDocument;
+        this.chipList = list.map((chip) => {
+            const element = page.createElement('button');
+            element.type = 'button';
+            element.className = 'ed-chip';
+            element.setAttribute('part', 'chip');
+            if (chip.label) {
+                element.setAttribute('aria-label', String(chip.label));
+                tip(this, element, String(chip.label));
+            }
+            const drawing = chip.icon ? iconOf(page, /\sxmlns=/.test(chip.icon) ? chip.icon : String(chip.icon).replace(/^\s*<svg\b/, '<svg xmlns="http://www.w3.org/2000/svg"')) : null;
+            if (drawing) {
+                element.append(drawing);
+            }
+            element.addEventListener('pointerdown', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+            });
+            element.addEventListener('click', (event) => {
+                event.stopPropagation();
+                this.onChip?.({ ...chip });
+            });
+            return { chip, element };
+        });
+        this.chipsFor = null;
+        this.placeChips();
+        return this.chipList.filter((one) => one.element.isConnected).length;
+    }
+
+    /** Each chip beside its block's first line, outside where the line starts; again when the pages change. */
+    placeChips() {
+        if (!this.chipList?.length) {
+            return;
+        }
+        this.blocks ??= new Map();
+        if (this.chipsFor === this.blocks && this.chipsAt === this.scale && this.chipsPages === this.state.pages) {
+            return;
+        }
+        [this.chipsFor, this.chipsAt, this.chipsPages] = [this.blocks, this.scale, this.state.pages];
+        const k = this.scale / AU;
+        for (const { chip, element } of this.chipList) {
+            const block = (this.ask('blocks', { ref: String(chip.ref) }) ?? [])[0];
+            const frame = block?.frames?.find((one) => one.page === block.page) ?? block;
+            if (!block || !Number.isInteger(block.page) || block.page >= this.state.pages || !frame) {
+                element.remove();
+                continue;
+            }
+            if (!element.isConnected) {
+                this.pages.append(element);
+            }
+            const fromRight = block.dir === 'rtl' || (block.dir !== 'ltr' && block.x > (this.sheet.width * AU) / 2);
+            const [wide, tall] = [element.offsetWidth || 22, element.offsetHeight || 22];
+            const gap = parseFloat(getComputedStyle(element).getPropertyValue('--ed-chip-gap')) || 8;
+            const edge = (fromRight ? Math.max(frame.x + (frame.width ?? 0), block.x) : Math.min(frame.x, block.x)) * k;
+            const line = (this.aim(block.page, block.x, block.y + AU)?.height ?? frame.height ?? 0) * k;
+            element.style.left = `${fromRight ? edge + gap : edge - gap - wide}px`;
+            element.style.top = `${this.top(block.page) + block.y * k + (line - tall) / 2}px`;
+        }
+    }
+
+    /**
      * What is picked, for an application that notes or asks about it: `{ text, from, to }` —
      * its words, and its two ends in reading order, each `{ id, offset }`: a block's id and how
      * far into the block's text, in UTF-16 units. Null where nothing is picked. Also in a
@@ -1371,9 +1502,19 @@ export class EditorView {
      * them). `ask('suggestions')` lists the open ones: `{ id, who, inserted, deleted, page, x, y, … }`.
      * With `on` false the user writes as before.
      */
-    suggest(on, who = '') {
+    suggest(on, who = this.suggester ?? '') {
         this.suggests = on === true;
-        return this.send(new Request().suggesting(this.suggests, who));
+        this.suggester = String(who ?? '');
+        return this.send(new Request().suggesting(this.suggests, this.suggester));
+    }
+
+    /** Whether what the user writes is a suggestion: `view.suggesting = true` is `suggest(true)` under the name given last. */
+    get suggesting() {
+        return this.suggests === true;
+    }
+
+    set suggesting(on) {
+        this.suggest(on === true);
     }
 
     /** Make the document read again as an earlier version did: one change, undone by one step. */
@@ -1643,6 +1784,7 @@ export class EditorView {
         this.placeHandles();
         this.placeFrame();
         this.placeFields();
+        this.placeChips();
     }
 
     /**
@@ -1997,7 +2139,7 @@ export class EditorView {
         const top = entry.front.getContext('2d');
         top.setTransform(1, 0, 0, 1, 0, 0);
         top.clearRect(0, 0, width, height);
-        if (this.focused) {
+        if (this.focused && !this.caretHidden) {
             this.paint(top, front, k);
         }
         // Start the blink over, so that a caret that just moved is seen.
@@ -4364,4 +4506,22 @@ function signature(bytes) {
         hash = Math.imul(hash ^ bytes[at], 0x01000193);
     }
     return `${bytes.length}:${hash >>> 0}`;
+}
+
+/** A colour as four bytes — red, green, blue, how solid — from four bytes or a CSS colour; 0 for none. */
+function rgba(value) {
+    if (typeof value === 'number') {
+        return value >>> 0;
+    }
+    const said = String(value ?? '').trim();
+    const hex = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(said);
+    if (hex) {
+        return ((parseInt(hex[1], 16) << 8) | parseInt(hex[2] ?? 'ff', 16)) >>> 0;
+    }
+    const parts = /^rgba?\(([^)]*)\)$/i.exec(said)?.[1].split(/[\s,/]+/).filter(Boolean).map(Number);
+    if (!parts || parts.length < 3 || parts.some(Number.isNaN)) {
+        return 0;
+    }
+    const [red, green, blue, alpha = 1] = parts;
+    return (((red & 255) << 24) | ((green & 255) << 16) | ((blue & 255) << 8) | Math.round(alpha * 255)) >>> 0;
 }

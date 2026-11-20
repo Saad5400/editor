@@ -1135,3 +1135,50 @@ fn a4_for_test() -> ed_api::layout::Geometry {
         rtl: false,
     }
 }
+
+#[test]
+fn a_file_asked_as_before_the_open_suggestions_leaves_out_what_they_would_write() {
+    use ed_base::{ActorId, ElemId};
+    use ed_model::{Op, Side, TextProps};
+    let doc = written(&["Agreed price."]);
+    let block = ed_api::text_blocks(&doc)[0].id();
+    let actor = ActorId::new(99);
+    let id = ElemId::new(actor, 1).unwrap();
+    let at = doc.anchor_at(block, 7, Side::Before).unwrap();
+    let insert = Op::InsertText {
+        id0: ElemId::new(actor, 2).unwrap(),
+        at,
+        text: Arc::from("FAIR "),
+        props: TextProps::Inherit,
+    };
+    let ops = [Op::OpenSuggestion { id, data: None }, Op::Suggest { id, op: Box::new(insert) }];
+    let suggested = doc.apply_all(&ops).unwrap();
+    let registry = Registry::build(&plugins()).unwrap();
+    let print = printer(&fonts()).unwrap();
+    let read = |doc: &Document, clean: bool, as_before: bool| {
+        let wanted = ed_bind_server::Wanted {
+            kind: FileKind::Text,
+            clean,
+            as_before,
+            ..ed_bind_server::Wanted::default()
+        };
+        String::from_utf8(print(doc, &registry, &wanted).unwrap()).unwrap()
+    };
+    assert_eq!(read(&suggested, false, false), "Agreed FAIR price.");
+    assert_eq!(read(&suggested, false, true), "Agreed price.");
+    assert_eq!(read(&suggested, true, false), "Agreed price.", "the file to sign is without it too");
+    assert_eq!(read(&doc, false, true), "Agreed price.", "a document with none reads as it is");
+    let html = |as_before: bool| {
+        let wanted =
+            ed_bind_server::Wanted { kind: FileKind::Html, as_before, ..ed_bind_server::Wanted::default() };
+        String::from_utf8(print(&suggested, &registry, &wanted).unwrap()).unwrap()
+    };
+    assert!(html(false).contains("FAIR") && !html(true).contains("FAIR"));
+    let pdf = |as_before: bool| {
+        let wanted = ed_bind_server::Wanted { as_before, ..ed_bind_server::Wanted::default() };
+        print(&suggested, &registry, &wanted).unwrap()
+    };
+    assert_ne!(pdf(false), pdf(true));
+    let plain = ed_bind_server::Wanted::default();
+    assert_eq!(pdf(true), print(&doc, &registry, &plain).unwrap());
+}

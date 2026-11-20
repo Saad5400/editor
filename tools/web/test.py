@@ -3163,6 +3163,134 @@ def sheet_checks(browser, url):
     page.close()
 
 
+def review_checks(browser, url):
+    """Words a view shows in place of others, chips at blocks' starts, a hidden caret, suggesting as a property, a picture kept in its shape in a field's box."""
+    faults = []
+    view = "document.querySelector('ed-editor').view"
+    page = browser.new_page(viewport={'width': 1100, 'height': 800})
+    page.on('console', lambda m: faults.append(m.text) if m.type == 'error' else None)
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'element.html?menus'))
+    page.wait_for_function("window.heard.includes('ready')")
+    settle = "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))"
+    page.evaluate(f"{view}.focus()")
+    page.keyboard.type('The price is high today')
+    page.evaluate(f"(() => {{ const v = {view}; v.run('set-ref', {{ value: 'terms' }}); }})()")
+    page.evaluate(settle)
+    green = [0x1e, 0x7f, 0x4e]
+    before = page.evaluate(COLOURED, [0, *green])
+    text = page.evaluate(f"{view}.text()")
+    shown = page.evaluate(f"""(() => {{
+        const v = {view};
+        document.querySelector('ed-editor').style.setProperty('--ed-stand-in-ink', 'rgb(30, 127, 78)');
+        return v.standIn([{{ ref: 'terms', from: 13, to: 17, words: 'fair and low' }}, {{ ref: 'terms', from: 23, words: ' indeed', ink: 0xc92a2aff, struck: true }}]);
+    }})()""")
+    page.evaluate(settle)
+    after = page.evaluate(COLOURED, [0, *green])
+    red = page.evaluate(COLOURED, [0, 0xc9, 0x2a, 0x2a])
+    check('a view shows words in place of others in the page\'s colour for them, and words put in struck through, and the document is not changed',
+          shown == 2 and before['count'] == 0 and after['count'] > 15 and red['count'] > 8 and page.evaluate(f"{view}.text()") == text, (shown, before, after, red))
+    page.evaluate(f"{view}.standIn([])")
+    page.evaluate(settle)
+    check('none asked for shows the text as it is', page.evaluate(COLOURED, [0, *green])['count'] == 0)
+    # A chip at the block's start, outside its first line; a press tells the application the chip it gave.
+    pencil = '<svg viewBox="0 0 16 16"><path d="M2 14l3-1 8-8-2-2-8 8z" fill="currentColor"/><script>window.bad = 1</script></svg>'
+    count = page.evaluate(f"(icon) => {{ const v = {view}; window.chipped = []; v.onChip = (chip) => window.chipped.push(chip); return v.chips([{{ ref: 'terms', icon, label: 'Proposed wording', edit: 'e1' }}, {{ ref: 'nowhere', label: 'x' }}]); }}", pencil)
+    page.evaluate(settle)
+    placed = page.evaluate(f"""(() => {{
+        const v = {view};
+        const chip = document.querySelector('.ed-chip');
+        const block = v.ask('blocks', {{ ref: 'terms' }})[0];
+        const line = v.boxOf(block.frames[0]);
+        const box = chip.getBoundingClientRect();
+        return {{ box: [box.left, box.top, box.width, box.height], line: [line.left, line.top, line.width, line.height], label: chip.getAttribute('aria-label'), svg: !!chip.querySelector('svg'), script: !!chip.querySelector('script') }};
+    }})()""")
+    box, line = placed['box'], placed['line']
+    page.mouse.click(box[0] + box[2] / 2, box[1] + box[3] / 2)
+    told = page.evaluate("window.chipped")
+    check('a chip stands outside where its block\'s first line starts, by its middle, with its icon and words; a press tells the chip given',
+          count == 1 and box[0] + box[2] <= line[0] and line[0] - (box[0] + box[2]) < 20 and abs((box[1] + box[3] / 2) - (line[1] + line[3] / 2)) < 8
+          and placed['label'] == 'Proposed wording' and placed['svg'] and not placed['script'] and told == [{'ref': 'terms', 'icon': pencil, 'label': 'Proposed wording', 'edit': 'e1'}],
+          (count, placed, told))
+    page.evaluate(f"{view}.setZoom(1.5)")
+    page.evaluate(settle)
+    zoomed = page.evaluate(f"(() => {{ const v = {view}; const line = v.boxOf(v.ask('blocks', {{ ref: 'terms' }})[0].frames[0]); const box = document.querySelector('.ed-chip').getBoundingClientRect(); return [box.right <= line.left, line.left - box.right]; }})()")
+    page.evaluate(f"{view}.setZoom(1)")
+    gone = page.evaluate(f"{view}.chips([]) === 0 && document.querySelectorAll('.ed-chip').length === 0")
+    check('a chip keeps beside its block at another size, and none asked for leaves none', zoomed[0] and zoomed[1] < 30 and gone, zoomed)
+    # The caret is hidden while the application's own box holds the user; what is picked offers no bar.
+    caret = "(() => { const c = document.querySelector('.ed-front'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) n += d[i] > 0; return n; })()"
+    page.evaluate(f"{view}.focus()")
+    page.keyboard.press('End')
+    page.evaluate(settle)
+    seen = page.evaluate(caret)
+    page.evaluate(f"{view}.caretHidden = true")
+    page.evaluate(settle)
+    hidden = page.evaluate(caret)
+    page.keyboard.press('Shift+Home')
+    page.wait_for_timeout(300)
+    bars = page.evaluate("document.querySelectorAll('.ed-float:not(.ed-at-picture)').length")
+    picked = page.evaluate(f"{view}.engine.picked_text()")
+    page.evaluate(f"{view}.caretHidden = false")
+    page.keyboard.press('End')
+    page.evaluate(settle)
+    back = page.evaluate(caret)
+    check('a caret hidden by the application is not drawn and picked text offers no bar, and it is drawn again when given back',
+          seen > 0 and hidden == 0 and bars == 0 and picked == 'The price is high today' and back > 0 and page.evaluate(f"{view}.caretHidden") is False, (seen, hidden, bars, picked, back))
+    # Suggesting as a property: what is written is a suggestion while it is true.
+    page.evaluate(f"{view}.suggest(false, 'Ann')")
+    page.evaluate(f"{view}.suggesting = true")
+    page.keyboard.type(' now')
+    open_ = page.evaluate(f"({view}.ask('suggestions') ?? []).map((one) => [one.who, one.inserted])")
+    page.evaluate(f"{view}.suggesting = false")
+    page.keyboard.type('!')
+    still = page.evaluate(f"[{view}.suggesting, ({view}.ask('suggestions') ?? []).length]")
+    check('view.suggesting = true makes what is written a suggestion under the name given before, false stops it',
+          open_ == [['Ann', ' now']] and still == [False, 1], (open_, still))
+    # A picture in a field's box of another shape keeps its own, in the box's middle.
+    page.evaluate(f"""(() => {{
+        const v = {view};
+        const canvas = Object.assign(document.createElement('canvas'), {{ width: 40, height: 10 }});
+        const paint = canvas.getContext('2d');
+        paint.fillStyle = '#ff0000'; paint.fillRect(0, 0, 40, 10);
+        v.run('split-block');
+        v.run('insert-field', {{ id: 'sig', name: 'Signature', type: 'signature', width: 100 * 64, height: 40 * 64 }});
+        v.run('set-field', {{ id: 'sig', value: canvas.toDataURL('image/png') }});
+    }})()""")
+    page.wait_for_timeout(500)
+    page.evaluate(settle)
+    fit = page.evaluate(f"""(() => {{
+        const v = {view};
+        const field = v.ask('fields').find((one) => one.id === 'sig');
+        const k = v.scale / 64;
+        const spot = v.spot(field);
+        const page = document.querySelector('.ed-page[data-page="0"]').getBoundingClientRect();
+        const pages = v.pages.getBoundingClientRect();
+        return {{ left: pages.left + spot.left - page.left, top: pages.top + spot.top - page.top, width: field.width * k, height: field.height * k }};
+    }})()""")
+    reds = page.evaluate("""([page, r, g, b]) => {
+        const canvas = document.querySelector(`.ed-page[data-page="${page}"] canvas`);
+        const { width, height } = canvas;
+        const data = canvas.getContext('2d').getImageData(0, 0, width, height).data;
+        let left = width, top = height, right = 0, bottom = 0, count = 0;
+        for (let y = 0; y < height; y += 1) for (let x = 0; x < width; x += 1) {
+            const at = (y * width + x) * 4;
+            if (Math.abs(data[at] - r) < 4 && Math.abs(data[at + 1] - g) < 4 && Math.abs(data[at + 2] - b) < 4) {
+                count += 1; left = Math.min(left, x); right = Math.max(right, x + 1); top = Math.min(top, y); bottom = Math.max(bottom, y + 1);
+            }
+        }
+        const k = canvas.clientWidth / width;
+        return { count, left: left * k, top: top * k, right: right * k, bottom: bottom * k };
+    }""", [0, 255, 0, 0])
+    centre = lambda one: ((one['left'] + one['right']) / 2, (one['top'] + one['bottom']) / 2)
+    drawn = reds['right'] - reds['left'], reds['bottom'] - reds['top']
+    check('a picture of another shape than its field\'s box keeps its shape, as wide as the box, in the box\'s middle',
+          reds['count'] > 100 and abs(drawn[0] / max(drawn[1], 1) - 4) < 0.5 and abs(drawn[0] - fit['width']) < 3
+          and abs(centre(reds)[0] - (fit['left'] + fit['width'] / 2)) < 3 and abs(centre(reds)[1] - (fit['top'] + fit['height'] / 2)) < 3 and not faults,
+          (reds, fit, faults))
+    page.close()
+
+
 def app_checks(browser, url):
     """What an application does to the document itself: blocks by their ids, places to fill, a locked view written to, the document taken out."""
     faults = []
@@ -5158,6 +5286,7 @@ def main():
             regular_title_checks(browser, url)
             one_cell_checks(browser, url)
             sheet_checks(browser, url)
+            review_checks(browser, url)
             synth_checks(browser, url)
             list_checks(browser, url)
             small_checks(browser, url)
@@ -5399,6 +5528,7 @@ def main():
         regular_title_checks(browser, url)
         one_cell_checks(browser, url)
         sheet_checks(browser, url)
+        review_checks(browser, url)
         synth_checks(browser, url)
         list_checks(browser, url)
         small_checks(browser, url)

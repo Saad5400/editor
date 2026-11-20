@@ -8,7 +8,8 @@
 //! or nothing. `GET /v1/docs/<document>/pdf` answers the document as a PDF file, on a server that was
 //! given what makes one; asked with `POST` and `{"pictures": {"<address>": "<base64>"}}` the pictures
 //! the application keeps — signatures, uploads — are drawn where the document names those addresses,
-//! and with `"clean": true` the file is without the colours that mark fields; `.../docx` in place of
+//! and with `"clean": true` the file is without the colours that mark fields and reads as before
+//! the open suggestions, as `"as_before": true` alone makes it; `.../docx` in place of
 //! `.../pdf` answers the same document as a Word file, asked for the same ways. `PUT /v1/docs/<document>` with `{"copy_of": "<another>"}` makes the document
 //! as a copy of another and answers `{"made": true}`; with `{"snapshot": "<base64>"}` it makes it from a
 //! document as an editor wrote it out, and `GET /v1/docs/<document>/snapshot` answers one so;
@@ -253,6 +254,11 @@ fn wanted(method: &str, body: &[u8]) -> Option<Wanted> {
         Some(Value::Bool(clean)) => *clean,
         Some(_) => return None,
     };
+    let as_before = match said.get("as_before") {
+        None => false,
+        Some(Value::Bool(before)) => *before,
+        Some(_) => return None,
+    };
     // What the file is called and who wrote it: a line of plain words each, if said.
     let mut about = [None, None, None, None];
     for (slot, name) in about.iter_mut().zip(["title", "author", "backdrop", "cover"]) {
@@ -292,6 +298,7 @@ fn wanted(method: &str, body: &[u8]) -> Option<Wanted> {
                 kind,
                 pictures: found,
                 clean,
+                as_before,
                 title,
                 author,
                 backdrop,
@@ -308,7 +315,7 @@ fn wanted(method: &str, body: &[u8]) -> Option<Wanted> {
         let written: String = file.as_str()?.trim_end_matches('=').replace('+', "-").replace('/', "_");
         found.insert(address.clone(), crate::pass::unbase64(&written)?);
     }
-    Some(Wanted { kind, pictures: found, clean, title, author, backdrop, cover, appendix, values })
+    Some(Wanted { kind, pictures: found, clean, as_before, title, author, backdrop, cover, appendix, values })
 }
 
 /// A word a request's body says under a name, if it says one.

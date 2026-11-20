@@ -524,6 +524,28 @@ server gives the same of a stored document: `/v1/docs/<doc>/old`.
   maker without a name), what it would take out struck through, waiting for
   `view.run('accept-suggestion', { id })` or `'reject-suggestion'`. In the seat `suggester` this is
   on from the start.
+  `view.suggesting` says whether it is on, and `view.suggesting = true` (or `false`) is
+  `view.suggest` under the name given last.
+- **Words shown in place of others, in one view**: `view.standIn([{ ref, from, to, words, ink,
+  back, struck }])` shows `words` where the block's text from `from` to `to` (UTF-16 units)
+  stands — the text there hidden — or, with `from` and `to` the same, puts them in there and
+  hides nothing: what a reviewer proposed, read in place on the page of whoever decides it. The
+  document is not changed, nothing is sent and nobody else sees it; the caret still counts the
+  document's own characters, and the words are drawn as part of the character they stand at.
+  Each call replaces what the last one showed; `view.standIn([])` shows the text as it is.
+  Without `ink` and `back` (four bytes, or a CSS colour) the words take `--ed-stand-in-ink` and
+  `--ed-stand-in-back` — or, `struck`, `--ed-stand-in-struck-ink` and `--ed-stand-in-struck-back`
+  —, read when you call, else the text's own. A stretch over another of its block is left out.
+  The offsets are of the text as it is when you call: when the block changes, call again.
+- **A chip at a block's start**: `view.chips([{ ref, icon, label, … }])` puts a small button of
+  yours outside where each block's first line starts — a pencil where a reviewer proposed other
+  words — with `icon` the text of an SVG (kept without scripts or anything fetched) and `label`
+  its tip and what a reader of screens says. A press calls `view.onChip(chip)` (the element's
+  `chip` event) with the chip as you gave it, whatever else you put in it. The chips follow
+  their blocks when the pages change or are shown at another size, and stand over the grip.
+  The look: `--ed-chip-size` (22px), `--ed-chip-gap` (from the line's start, 8px),
+  `--ed-chip-back`, `--ed-chip-ink`, `--ed-chip-hover`, `--ed-chip-radius`, `--ed-chip-shadow`,
+  `--ed-chip-icon-size` (12px). `view.chips([])` takes them away.
 - **A clause's wording from the library**: `view.putClauseWording(html, { id, title, variant })`
   puts another wording in the clause's place with its looks, lists, tables and fields (HTML as this
   editor copies it, or any other); `view.run('set-clause-wording', { id, text })` does so with
@@ -664,6 +686,9 @@ paragraph after it.
 
 - `view.can(name, args)` says whether a command would do anything now — where the caret is, and
   for this user: grey your button where it is `false`.
+- `view.caretHidden = true` (or mount `caretHidden: true`) hides the caret and offers no bar
+  over picked text while a box of yours holds the user — an answer about what is picked, say;
+  what is picked stays picked and shown. `false` gives them back.
 - `view.setEditable(false)` shows the document to be read only, whatever seat the user holds;
   `true` gives them their seat back. What your application runs with `{ force: true }` is still
   done.
@@ -815,7 +840,9 @@ otherwise. Tables start at the sheet's side.
 Ask the server from your application's own side: `GET /v1/docs/<doc>/pdf` and `…/docx`
 ([`hosting.md`](hosting.md), section 4). Pictures your application keeps (signatures, uploads) are
 sent along with the request; `"clean": true` leaves the colours that mark fields out — the file to
-sign and keep.
+sign and keep. `"as_before": true` makes any of the files — PDF, Word, HTML, text — as the
+document read before its open suggestions: what they would write left out, what they would take
+out still there, until someone answers them. The file to sign and keep is always so.
 
 ## What is not there
 

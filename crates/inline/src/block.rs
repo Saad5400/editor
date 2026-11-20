@@ -305,6 +305,21 @@ impl TextBlock {
         let mut text = String::new();
         // The stretches of the text that each stand for one character of the node's.
         let mut stood: Vec<(usize, usize)> = Vec::new();
+        // Words this view shows in place of stretches of the text, and where it has come to in them.
+        let stand_ins = cx
+            .resources
+            .get::<ed_layout::StandIns>()
+            .and_then(|all| all.0.get(&node.id()))
+            .filter(|list| !list.is_empty());
+        let mut at = 0_u64;
+        let whole: u64 = match node.body() {
+            Body::Inline(runs) if stand_ins.is_some() => runs
+                .iter()
+                .filter(|run| run.is_live())
+                .map(|run| u64::try_from(run.text().encode_utf16().count()).unwrap_or(0))
+                .fold(0, u64::saturating_add),
+            _ => 0,
+        };
         if let Body::Inline(runs) = node.body() {
             let mut last: Option<(&ed_model::Props, TextStyle)> = None;
             for run in runs.iter().filter(|run| run.is_live()) {
@@ -312,6 +327,19 @@ impl TextBlock {
                     Some((props, look)) if props == run.props() => look,
                     _ => self.styles.text(run.props(), &start),
                 };
+                if let Some(list) = stand_ins
+                    && flowing(&look, looks.reading).is_none()
+                {
+                    for sign in run.text().chars() {
+                        let units = u64::try_from(sign.len_utf16()).unwrap_or(1);
+                        let next = at.saturating_add(units);
+                        stand_in(list, (at, next >= whole), sign, &look, &mut text, &mut stood, &mut looks);
+                        at = next;
+                    }
+                    last = Some((run.props(), look));
+                    continue;
+                }
+                at = at.saturating_add(u64::try_from(run.text().encode_utf16().count()).unwrap_or(0));
                 // What stands for words that flow with the line is those words, in the line.
                 if let Some((words, flowing)) = flowing(&look, looks.reading) {
                     for sign in run.text().chars() {
@@ -342,6 +370,60 @@ impl TextBlock {
         }
         Para::build(&text, &looks.spans, looks.paints, &block, inline, sane(start.size), cx.kept_out())
             .standing(stood)
+    }
+}
+
+/// One character of a block's text where the view may show other words in place of some of it:
+/// the words in place of a stretch's first character and nothing seen for its others, words put
+/// in where nothing is taken out with the character after them (or, at the block's end, before
+/// them) — so that each character still stands for one, as a caret counts them.
+fn stand_in(
+    list: &[ed_layout::StandIn],
+    (at, closing): (u64, bool),
+    sign: char,
+    look: &TextStyle,
+    text: &mut String,
+    stood: &mut Vec<(usize, usize)>,
+    looks: &mut Looks<'_>,
+) {
+    let units = u64::try_from(sign.len_utf16()).unwrap_or(1);
+    let next = at.saturating_add(units);
+    let plain = TextStyle { object: None, ..look.clone() };
+    let written = |one: &ed_layout::StandIn| TextStyle {
+        color: one.ink.unwrap_or(look.color),
+        highlight: one.behind.or(look.highlight),
+        strike: one.struck,
+        object: None,
+        ..look.clone()
+    };
+    let from = text.len();
+    let mut joined = false;
+    let mut put = |one: &ed_layout::StandIn, text: &mut String, looks: &mut Looks<'_>| {
+        text.push_str(&one.words);
+        looks.push(&written(one), text.len());
+        joined = true;
+    };
+    for one in list.iter().filter(|one| one.from == one.to && one.from == at) {
+        put(one, text, looks);
+    }
+    match list.iter().find(|one| one.from <= at && at < one.to) {
+        None => {
+            text.push(sign);
+            looks.push(look, text.len());
+        }
+        Some(one) if one.from == at => put(one, text, looks),
+        Some(_) => {
+            text.push('\u{200B}');
+            looks.push(&plain, text.len());
+        }
+    }
+    if closing {
+        for one in list.iter().filter(|one| one.from == one.to && one.from == next) {
+            put(one, text, looks);
+        }
+    }
+    if joined {
+        stood.push((from, text.len()));
     }
 }
 

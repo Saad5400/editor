@@ -47,7 +47,7 @@
 // Once the editor stands: `element.view`, `element.link`, `element.seat`, `element.bar` (the bar,
 // if one was asked for), and the events `focused` (detail `{ focused }`: the pages took the keyboard, or gave it up), `ready`
 // (detail: `{ view, link, seat }`), `change` (what the view's `onChange` hands over), `field` (the
-// field that was clicked), `fieldover` (the field the mouse came over, or `null` when it left them), `zoom` (detail `{ zoom }`: the pages are shown at another size), `people` (who is in the document), `state` (`live`, `away`, `refused`)
+// field that was clicked), `fieldover` (the field the mouse came over, or `null` when it left them), `zoom` (detail `{ zoom }`: the pages are shown at another size), `chip` (the chip of `view.chips` pressed), `people` (who is in the document), `state` (`live`, `away`, `refused`)
 // and `failed` (the reason the editor could not be opened: a pass that was refused, a server that
 // cannot be reached).
 
@@ -210,6 +210,7 @@ class EdEditor extends HTMLElement {
             view.onZoom = (zoom) => this.tell('zoom', { zoom });
             view.onPeople = (people) => this.tell('people', people);
             view.onPut = (put) => this.tell('put', put);
+            view.onChip = (chip) => this.tell('chip', chip);
             if (link) {
                 link.onState = (state, reason) => this.tell('state', { state, reason });
             }

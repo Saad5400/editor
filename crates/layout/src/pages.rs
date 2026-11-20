@@ -410,6 +410,45 @@ impl Paginator {
         }
     }
 
+    /// What layouts read besides the document.
+    pub fn resources(&self) -> &Resources {
+        &self.resources
+    }
+
+    /// Show words in place of stretches of blocks in this view alone, in place of those shown
+    /// before. The pages from the first that holds a block whose stand-ins changed are made again.
+    pub fn set_stand_ins(&mut self, stand_ins: crate::StandIns) {
+        let before = self.resources.get::<crate::StandIns>().cloned().unwrap_or_default();
+        if before == stand_ins {
+            return;
+        }
+        let turned: Vec<NodeId> = stand_ins
+            .0
+            .iter()
+            .filter(|(node, list)| before.0.get(node) != Some(list))
+            .map(|(node, _)| *node)
+            .chain(before.0.keys().filter(|node| !stand_ins.0.contains_key(node)).copied())
+            .collect();
+        let first = turned.iter().map(|node| self.pages_of(*node).start).min().unwrap_or(0);
+        if let Some(doc) = &self.doc {
+            for node in &turned {
+                let mut above = Some(*node);
+                while let Some(holder) = above {
+                    self.cache.forget(holder);
+                    above = doc.parent_of(holder);
+                }
+            }
+        }
+        self.resources = self.resources.clone().with(Arc::new(stand_ins));
+        let kept = if self.doc.is_some() { first } else { 0 };
+        if kept < self.pages.len() || self.tail.is_some() || !self.done {
+            self.pages.truncate(kept);
+            self.tail = None;
+            self.done = false;
+            self.gave_up = false;
+        }
+    }
+
     /// Change what layouts read besides the document: fonts and the like. Nothing made before is kept.
     pub fn set_resources(&mut self, resources: Resources) {
         self.resources = resources;

@@ -50,6 +50,18 @@ pub fn without_left(doc: &Document, registry: &Registry) -> Document {
     tx.doc().clone()
 }
 
+/// The document as it read before its open suggestions: each of them left.
+pub fn unanswered_left(doc: &Document, registry: &Registry) -> Document {
+    let actor = ed_api::base::ActorId::new(PRINTER);
+    let mut tx = ed_api::Tx::new(registry.schema(), &[], actor, doc, 1, None, None).within(registry);
+    if tx.run(ed_product_clm::suggest::REJECT, &ed_api::Args::new()).is_err()
+        || registry.normalise(&mut tx).is_err()
+    {
+        return doc.clone();
+    }
+    tx.doc().clone()
+}
+
 /// The document with fields filled as a request for a file says, each by its name for the
 /// application. A field there is none of, or one that takes no such value — a date that is no
 /// date, a settled field — is said, not passed over: the file would not be what was asked for.
@@ -351,6 +363,14 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
         } else {
             filled = with_values(doc, registry, &wanted.values)?;
             &filled
+        };
+        // Suggestions not answered yet are no part of what is agreed: the file reads as before them.
+        let before;
+        let doc = if wanted.clean || wanted.as_before {
+            before = unanswered_left(doc, registry);
+            &before
+        } else {
+            doc
         };
         // The file to sign and keep is without the clauses that were left: they are no part of
         // what is agreed.

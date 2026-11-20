@@ -11,6 +11,25 @@ use std::sync::Arc;
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Reading;
 
+/// Words one view shows in place of a stretch of a block's text — what a reviewer proposed, say —
+/// and nothing of it in the document: from and to in UTF-16 units of the block's text (the same
+/// for words put in where nothing is taken out), the words, their ink and the colour behind them,
+/// and whether they are struck through.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct StandIn {
+    pub from: u64,
+    pub to: u64,
+    pub words: Arc<str>,
+    pub ink: Option<ed_display::Color>,
+    pub behind: Option<ed_display::Color>,
+    pub struck: bool,
+}
+
+/// Among the resources: the stand-ins of one view's blocks, each block's in the order of their
+/// stretches, none over another.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct StandIns(pub BTreeMap<ed_model::NodeId, Vec<StandIn>>);
+
 /// A set of shared things, at most one of each type. Cheap to copy.
 #[derive(Clone, Default)]
 pub struct Resources(BTreeMap<TypeId, Arc<dyn Any + Send + Sync>>);
