@@ -929,6 +929,50 @@ fn text_set_side_by_side_comes_over_as_a_table_without_lines() {
 }
 
 #[test]
+fn a_row_of_languages_keeps_its_widths_parts_and_the_way_each_language_reads() {
+    let cell = |lang: &str, text: &str| {
+        let content = if text.is_empty() {
+            r#"{"type":"paragraph"}"#.to_owned()
+        } else {
+            format!(r#"{{"type":"paragraph","content":[{{"type":"text","text":"{text}"}}]}}"#)
+        };
+        format!(r#"{{"type":"parallelCell","attrs":{{"lang":"{lang}"}},"content":[{content}]}}"#)
+    };
+    let row = |attrs: &str, cells: &[String]| {
+        format!(r#"{{"type":"parallelRow","attrs":{{{attrs}}},"content":[{}]}}"#, cells.join(","))
+    };
+    let json = format!(
+        r#"{{"type":"doc","attrs":{{"dir":"rtl"}},"content":[{},{},{},{}]}}"#,
+        row(r#""widths":"narrow-end""#, &[cell("ar", "أولاً"), cell("en", "")]),
+        row(r#""widths":"narrow-end""#, &[cell("ar", ""), cell("en", "Second")]),
+        row(r#""widths":"even""#, &[cell("ar", "ثالثاً"), cell("en", "Third")]),
+        row(r#""widths":"even""#, &[cell("ar", "1"), cell("en", "2"), cell("x-c1", "")]),
+    );
+    let (doc, report) = made(&json);
+    assert!(report.left_out.is_empty(), "{:?}", report.left_out);
+    let blocks = text_blocks(&doc);
+    assert_eq!(blocks.len(), 9);
+    let table_of = |at: usize| doc.parent_of(doc.parent_of(blocks[at]).unwrap()).unwrap();
+    // Rows of other widths, or as many columns, are tables of their own.
+    assert_eq!(table_of(0), table_of(3));
+    assert_ne!(table_of(3), table_of(4));
+    assert_ne!(table_of(4), table_of(6));
+    // A narrower end column takes a third of the line.
+    let width = |at: usize| match attr(&doc, doc.parent_of(blocks[at]).unwrap(), table::WIDTH) {
+        Some(AttrValue::Int(units)) => units,
+        other => panic!("{other:?}"),
+    };
+    assert!((width(0) - 2 * width(1)).abs() <= 1, "{} {}", width(0), width(1));
+    // An empty English cell, and a figure with no letters, read as their language; a custom column says nothing.
+    let dir = |at: usize| attr(&doc, blocks[at], paragraph::DIRECTION);
+    assert_eq!(
+        [dir(1), dir(2), dir(6), dir(7), dir(8)],
+        [word("ltr"), word("rtl"), word("rtl"), word("ltr"), None]
+    );
+    assert_eq!(dir(0), None, "the letters say it");
+}
+
+#[test]
 fn the_colour_behind_a_cell_where_its_content_stands_and_the_height_of_its_row_come_over() {
     let cell = |attrs: &str, text: &str| {
         format!(

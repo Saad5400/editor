@@ -1298,7 +1298,7 @@ impl Writer {
                     let run: Vec<&Value> = nodes
                         .iter()
                         .skip(at.saturating_sub(1))
-                        .take_while(|node| kind_of(node) == "parallelRow")
+                        .take_while(|row| kind_of(row) == "parallelRow" && same_columns(row, node))
                         .collect();
                     at = at.saturating_add(run.len()).saturating_sub(1);
                     let divided = run.iter().any(|row| {
@@ -1308,11 +1308,21 @@ impl Writer {
                     let rows: Vec<Value> = run
                         .iter()
                         .map(|row| {
-                            let cells = row.get("content").cloned().unwrap_or(Value::Array(Vec::new()));
+                            let cells: Vec<Value> = row
+                                .get("content")
+                                .and_then(Value::as_array)
+                                .map_or(&[][..], Vec::as_slice)
+                                .iter()
+                                .map(language_cell)
+                                .collect();
                             serde_json::json!({ "type": "tableRow", "content": cells })
                         })
                         .collect();
-                    let table = serde_json::json!({ "type": "table", "content": rows });
+                    let table = serde_json::json!({
+                        "type": "table",
+                        "attrs": { "columnSize": column_weights(node) },
+                        "content": rows
+                    });
                     let made = self.table(place, &table)?;
                     if let Some(grid) = made {
                         let lines = if divided { table::LINES_BETWEEN } else { table::NO_LINES };
@@ -1972,6 +1982,71 @@ fn address(src: &str) -> Option<String> {
 
 fn kind_of(node: &Value) -> &str {
     node.get("type").and_then(Value::as_str).unwrap_or("")
+}
+
+/// Languages written from the right, as the old editor's bilingual rows knew them.
+const RTL_LANGUAGES: [&str; 10] = ["ar", "he", "fa", "ur", "ps", "yi", "ckb", "sd", "ug", "dv"];
+
+/// Whether two rows of text set side by side are one table: of one part, as many columns, as wide.
+fn same_columns(row: &Value, first: &Value) -> bool {
+    let said = |node: &Value, name: &str| node.get("attrs").and_then(|attrs| attrs.get(name)).cloned();
+    let count = |node: &Value| node.get("content").and_then(Value::as_array).map_or(0, Vec::len);
+    count(row) == count(first)
+        && ["section", "widths"].iter().all(|name| said(row, name) == said(first, name))
+}
+
+/// How the room of a row of text set side by side is shared: the narrow column takes a third.
+fn column_weights(row: &Value) -> Vec<u32> {
+    let count = row.get("content").and_then(Value::as_array).map_or(0, Vec::len);
+    match (count, row.get("attrs").and_then(|attrs| attrs.get("widths")).and_then(Value::as_str)) {
+        (2, Some("narrow-start")) => vec![1, 2],
+        (2, Some("narrow-end")) => vec![2, 1],
+        _ => vec![1; count],
+    }
+}
+
+/// A cell of one language as a table's cell: a block of it with no letter to read its way from
+/// reads as its language does, as it did in the old editor.
+fn language_cell(cell: &Value) -> Value {
+    let lang = cell.get("attrs").and_then(|attrs| attrs.get("lang")).and_then(Value::as_str).unwrap_or("");
+    let custom = lang.starts_with("x-c");
+    let rtl = RTL_LANGUAGES.contains(&lang.split('-').next().unwrap_or(""));
+    let mut made = cell.clone();
+    if let Some(object) = made.as_object_mut() {
+        object.insert("type".to_owned(), Value::from("tableCell"));
+        if !custom && let Some(blocks) = object.get_mut("content") {
+            read_as(blocks, if rtl { "rtl" } else { "ltr" });
+        }
+    }
+    made
+}
+
+/// Give every block of text under `node` that says no way of its own, and has no letter to read
+/// one from, the way `dir`.
+fn read_as(node: &mut Value, dir: &str) {
+    if let Some(blocks) = node.as_array_mut() {
+        for block in blocks {
+            read_as(block, dir);
+        }
+        return;
+    }
+    if matches!(kind_of(node), "paragraph" | "heading" | "clauseTitle") {
+        let mut all = String::new();
+        gather(node, &mut all);
+        let stated = node.get("attrs").and_then(|attrs| attrs.get("dir")).and_then(Value::as_str);
+        if !matches!(stated, Some("ltr" | "rtl"))
+            && reads_rtl(&all).is_none()
+            && let Some(object) = node.as_object_mut()
+            && let Some(attrs) =
+                object.entry("attrs").or_insert_with(|| Value::Object(serde_json::Map::new())).as_object_mut()
+        {
+            attrs.insert("dir".to_owned(), Value::from(dir));
+        }
+        return;
+    }
+    if let Some(content) = node.get_mut("content") {
+        read_as(content, dir);
+    }
 }
 
 /// A kind of old node that stands in a line of text.
