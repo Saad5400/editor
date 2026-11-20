@@ -134,5 +134,9 @@ Seen live and still to do, in this order:
    `resources/js/lib/edBilingual.ts`), shown through `ToolsMenuGroup` on EditNext. Verify live,
    the PDF included.
 
+Pending with `tables-2` (their branch, look V5: rows of at least 30pt, cells centred): a language
+table must keep top-aligned cells and no least row height, as the old rows did; asked them on
+2026-11-20 whether the table plugin or the importer and `split-languages` see to it.
+
 Test data: `/home/saad/code/editor/target/bg/main-sync/make.php` (tinker) makes a two-language
 contract for QA user 2 and prints a session cookie; `shot.py` screenshots `?next=1` and `?next=0`.
