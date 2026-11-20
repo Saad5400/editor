@@ -7,13 +7,13 @@ mod para;
 mod prose;
 mod style;
 
-pub use block::{EMPTY_BOX, PageNumbers, TICKED_BOX, TextBlock, one_line};
+pub use block::{Digits, EMPTY_BOX, PageNumbers, TICKED_BOX, TextBlock, numeral, one_line};
 pub use ed_text::{Affinity, Base, Font, graphemes};
 pub use fonts::Fonts;
 pub use para::{BAR, LABEL_GAP, Para, RULE, Row, TextPiece};
 pub use prose::{
     Change, Counted, End, Grid, GridCell, GridLines, GridRow, Listed, Note, NoteMark, Passage, Piece, Prose,
-    Stand, Stretch, strong,
+    ProseSection, SectionNumbers, Stand, Stretch, strong,
 };
 pub use style::{
     Align, BlockFn, BlockStyle, Leading, NodeTextFn, Object, Shown, Styles, TextFn, TextStyle,

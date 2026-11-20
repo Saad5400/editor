@@ -82,6 +82,11 @@ pub type CarriesFn = dyn Fn(&Node) -> Option<String> + Send + Sync;
 /// Says where a stretch of text with these properties leads, if it leads somewhere.
 pub type LinkFn = dyn Fn(&ed_model::Props) -> Option<Arc<str>> + Send + Sync;
 
+/// Says where a section's pages show their numbers, in what words and digits: handed the document,
+/// the block the section starts at (none for the document's own) and its sheet.
+pub(crate) type NumbersFn =
+    dyn Fn(&Document, Option<ed_model::NodeId>, &Geometry) -> Option<ed_inline::SectionNumbers> + Send + Sync;
+
 /// Says what stands at the head and the foot of every page of a document on a sheet.
 pub type EndsFn = dyn Fn(&Document, &Geometry) -> Vec<Ended> + Send + Sync;
 
@@ -120,6 +125,7 @@ pub(crate) struct Said {
     pub(crate) notes: Vec<Arc<NotesFn>>,
     pub(crate) links: Vec<Arc<LinkFn>>,
     pub(crate) ends: Vec<Arc<EndsFn>>,
+    pub(crate) numbers: Vec<Arc<NumbersFn>>,
     pub(crate) picks: Vec<Arc<PicksFn>>,
     pub(crate) folds: Vec<Arc<FoldsFn>>,
     pub(crate) lists: Vec<Arc<ListsFn>>,
@@ -149,6 +155,9 @@ struct Walk<'a> {
     /// Of the blocks read so, how many stand under each node above them: a node with fewer under
     /// it than there are is read together with something outside it.
     under: BTreeMap<ed_model::NodeId, usize>,
+    /// The blocks sections start at, and where in what is read each was met.
+    starts: std::collections::BTreeSet<ed_model::NodeId>,
+    met: std::cell::RefCell<Vec<(ed_model::NodeId, usize)>>,
 }
 
 /// A passage cut to the text from one place to another, counted in UTF-16 units: its label goes
@@ -338,7 +347,9 @@ impl Walk<'_> {
         let label = self.labels.get(&node.id()).cloned();
         let title = self.registry.said().titles.iter().find_map(|title| title(node));
         let carried = self.registry.said().carries.iter().find_map(|carries| carries(node)).map(Arc::new);
-        let set = self.registry.said().sets.iter().find_map(|sets| sets(node)).map(Arc::from);
+        // Every plugin's say, one after another.
+        let said: Vec<String> = self.registry.said().sets.iter().filter_map(|sets| sets(node)).collect();
+        let set = (!said.is_empty()).then(|| Arc::from(said.join(";")));
         Passage { block, rtl, room, look: start, label, list: None, title, carried, set, marks, text: found }
     }
 
@@ -370,6 +381,9 @@ impl Walk<'_> {
         let layouts = self.registry.layouts();
         if !node.is_live() || layouts.hides(node) {
             return;
+        }
+        if self.starts.contains(&node.id()) {
+            self.met.borrow_mut().push((node.id(), found.len()));
         }
         if let Some((text, block)) = self.registry.said().texts.get(&node.kind()) {
             let whole = || Passage { list: listed, ..self.passage(node, text, block, room) };
@@ -418,7 +432,6 @@ impl Registry {
     /// which text leads somewhere and which blocks are titles. What stands on a page not made yet
     /// is left out.
     pub fn landmarks(&self, doc: &Document, pages: &ed_layout::Paginator) -> Landmarks {
-        let geometry = pages.geometry();
         let mut found = Landmarks::default();
         for id in crate::text_nodes(doc) {
             let Some(node) = doc.node(id) else { continue };
@@ -445,7 +458,7 @@ impl Registry {
             for (from, to, address) in stretches {
                 for number in pages.pages_of(id) {
                     let Some(page) = pages.pages().get(number) else { continue };
-                    for rect in ed_layout::cover(page, &geometry, id, from, to) {
+                    for rect in ed_layout::cover(page, id, from, to) {
                         found.links.push((number, rect, Arc::clone(&address)));
                     }
                 }
@@ -517,7 +530,16 @@ impl Registry {
         }
         let labels = self.layouts().labels(doc);
         let cuts = BTreeMap::new();
-        let walk = Walk { registry: self, labels, rtl: sheet.rtl, cuts, only: Some(only), under };
+        let walk = Walk {
+            registry: self,
+            labels,
+            rtl: sheet.rtl,
+            cuts,
+            only: Some(only),
+            under,
+            starts: std::collections::BTreeSet::default(),
+            met: std::cell::RefCell::default(),
+        };
         let mut body = Vec::new();
         // The blocks at the head and the foot of pages are no part of the document's flow: what is
         // picked in them is read from them.
@@ -541,7 +563,19 @@ impl Registry {
         let sheet = self.layouts().geometry(doc, otherwise);
         let (cuts, notes) = review(self, doc);
         let labels = self.layouts().labels(doc);
-        let walk = Walk { registry: self, labels, rtl: sheet.rtl, cuts, only: None, under: BTreeMap::new() };
+        let said = self.layouts().sections(doc, sheet);
+        let starts =
+            said.iter().map(|section| section.node).filter(|node| *node != doc.root().id()).collect();
+        let walk = Walk {
+            registry: self,
+            labels,
+            rtl: sheet.rtl,
+            cuts,
+            only: None,
+            under: BTreeMap::new(),
+            starts,
+            met: std::cell::RefCell::default(),
+        };
         // In columns, the room a block's lines have is a column's.
         let columns = self.layouts().columns(doc);
         let (count, gap) = (i32::try_from(columns.0).unwrap_or(1).max(1), columns.1);
@@ -573,6 +607,41 @@ impl Registry {
                 end.pieces.extend(pieces);
             }
         }
-        Prose { sheet, body, notes, head, foot, columns }
+        let sections = self.prose_sections(doc, &said, &walk.met.borrow());
+        Prose { sheet, body, notes, head, foot, columns, sections }
+    }
+
+    /// The sections of a document as prose: none where it is one section that shows no numbers.
+    fn prose_sections(
+        &self,
+        doc: &Document,
+        said: &[ed_layout::Section],
+        met: &[(ed_model::NodeId, usize)],
+    ) -> Vec<ed_inline::ProseSection> {
+        let numbers = |node: Option<ed_model::NodeId>, sheet: &Geometry| {
+            self.said().numbers.iter().find_map(|numbers| numbers(doc, node, sheet))
+        };
+        let root = doc.root().id();
+        let mut found: Vec<ed_inline::ProseSection> = Vec::new();
+        for section in said {
+            let node = (section.node != root).then_some(section.node);
+            let at = match node {
+                None => 0,
+                Some(node) => match met.iter().find(|(id, _)| *id == node) {
+                    Some((_, at)) => *at,
+                    None => continue,
+                },
+            };
+            let numbers = numbers(node, &section.geometry);
+            found.push(ed_inline::ProseSection {
+                at,
+                sheet: section.geometry,
+                first_number: section.first_number,
+                numbers,
+            });
+        }
+        let alone = found.len() == 1
+            && found.iter().all(|section| section.numbers.is_none() && section.first_number.is_none());
+        if alone { Vec::new() } else { found }
     }
 }

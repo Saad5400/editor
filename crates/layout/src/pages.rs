@@ -57,10 +57,10 @@ impl<'a> Places<'a> {
         node: NodeId,
         find: impl Fn(&[(&'a Fragment, ed_display::Rect)]) -> Option<R>,
     ) -> Option<(usize, R)> {
-        let (pages, geometry) = (self.pages, self.pages.geometry);
+        let pages = self.pages;
         pages.pages_of(node).find_map(|number| {
             let page = pages.pages.get(number)?;
-            let boxes = self.boxes.entry(number).or_insert_with(|| crate::boxes_of_page(page, &geometry));
+            let boxes = self.boxes.entry(number).or_insert_with(|| crate::boxes_of_page(page));
             Some((number, find(boxes)?))
         })
     }
@@ -91,12 +91,12 @@ impl<'a> Places<'a> {
 
     /// The box of each part of a node, on every page made that holds one, in their order.
     pub fn frames(&mut self, node: NodeId) -> Vec<(usize, ed_display::Rect)> {
-        let (pages, geometry) = (self.pages, self.pages.geometry);
+        let pages = self.pages;
         pages
             .pages_of(node)
             .filter_map(|number| {
                 let page = pages.pages.get(number)?;
-                let boxes = self.boxes.entry(number).or_insert_with(|| crate::boxes_of_page(page, &geometry));
+                let boxes = self.boxes.entry(number).or_insert_with(|| crate::boxes_of_page(page));
                 Some((number, crate::frame_in(boxes, node)?))
             })
             .collect()
@@ -116,6 +116,12 @@ pub struct Page {
     /// How many pages the document was taken to have when that was set: it may name their number.
     /// Nought where it must be set again whatever their number.
     stood_for: usize,
+    /// The sheet the page is made on: its section's (ADR 0068).
+    pub sheet: Geometry,
+    /// The block its section starts at; `None` in the document's own section.
+    pub section: Option<NodeId>,
+    /// The number the page shows, counted from where its section starts them again.
+    pub shown: usize,
     /// Where the page starts; `None` at the start of the document.
     pub token_in: Option<Arc<Token>>,
     /// Where the next page starts; `None` on the last page.
@@ -124,6 +130,19 @@ pub struct Page {
     first: u64,
     /// The last such node; everything, for the last page.
     examined: u64,
+}
+
+impl Page {
+    /// The block of the document itself the page's text starts in, and whether an earlier page
+    /// holds the start of that block. `None` on a page with no text.
+    pub fn first_block(&self) -> Option<(NodeId, bool)> {
+        let root = self.body.node;
+        let mut first = &self.body;
+        while first.node == root {
+            first = &first.children.first()?.fragment;
+        }
+        Some((first.node, first.continues))
+    }
 }
 
 /// Pages of an earlier version that may still be right from some point on.
@@ -155,8 +174,13 @@ pub struct Paginator {
     asked: Policy,
     /// The sheet for a document that asks for none.
     base: Geometry,
-    /// The sheet the pages are made on.
+    /// The sheet the pages of the document's own section are made on.
     geometry: Geometry,
+    /// The sections in reading order, the document's own first: where each starts, the sheet its
+    /// pages are made on, and the number its first page has where it starts them again.
+    sections: Vec<SectionAt>,
+    /// The blocks the sections after the first start at.
+    breaks: BTreeSet<NodeId>,
     /// How many columns the text of a page is set in, and the room between two.
     columns: (usize, Au),
     resources: Resources,
@@ -206,6 +230,8 @@ impl Paginator {
             policy,
             base: geometry,
             geometry,
+            sections: vec![SectionAt { node: None, ordinal: 0, geometry, first_number: None }],
+            breaks: BTreeSet::new(),
             columns: (1, Au::ZERO),
             resources: Resources::default(),
             cache: Cache::default(),
@@ -250,15 +276,30 @@ impl Paginator {
         self.stats
     }
 
+    /// The sheet of the document's own section: of every page, where it has no sections.
     pub fn geometry(&self) -> Geometry {
         self.geometry
+    }
+
+    /// The sheet a page made is on; the document's own where that page is not made.
+    pub fn sheet(&self, page: usize) -> Geometry {
+        self.pages.get(page).map_or(self.geometry, |page| page.sheet)
+    }
+
+    /// The sections, the document's own first: the block each starts at (`None` for the
+    /// document's own), the sheet its pages are on, and the number its first page shows where it
+    /// does not go on from the page before.
+    pub fn sections(&self) -> impl Iterator<Item = (Option<NodeId>, Geometry, Option<usize>)> + '_ {
+        self.sections.iter().map(|section| (section.node, section.geometry, section.first_number))
     }
 
     /// Change the sheet. Every page is made again; what was worked out per node at a width is kept.
     /// A document that asks for a sheet of its own keeps to it.
     pub fn set_geometry(&mut self, geometry: Geometry) {
         self.base = geometry;
-        self.on_sheet();
+        if self.on_sheet() {
+            self.on_sections();
+        }
     }
 
     /// Lay the document out to be read on a small screen, or — with `false` — as it is printed
@@ -276,7 +317,7 @@ impl Paginator {
         };
         self.cache.clear();
         self.forget_pages();
-        self.on_sheet();
+        let _ = self.on_sheet();
     }
 
     /// Leave blocks out of the pages of this view — they take no room and nothing of them is
@@ -358,7 +399,8 @@ impl Paginator {
     }
 
     /// Put the pages on the sheet the document asks for, or the one set when it asks for none.
-    fn on_sheet(&mut self) {
+    /// `true` where the sections are other than they were, though the document's own sheet is not.
+    fn on_sheet(&mut self) -> bool {
         // A document whose pages end loosely is laid out under the policy loosened: nothing made
         // under another is kept.
         let loosely = self.doc.as_ref().is_some_and(|doc| self.layouts.ends_loosely(doc));
@@ -368,45 +410,107 @@ impl Paginator {
             self.cache.clear();
             self.forget_pages();
         }
-        let geometry = match &self.doc {
+        let (geometry, sections) = match &self.doc {
             // Read on a small screen, the document keeps the side it starts at and nothing else of
-            // its sheet.
+            // its sheet, and has no sections.
             Some(doc) if self.reading() => {
-                Geometry { rtl: self.layouts.geometry(doc, self.base).rtl, ..self.base }
+                let geometry = Geometry { rtl: self.layouts.geometry(doc, self.base).rtl, ..self.base };
+                (geometry, vec![SectionAt { node: None, ordinal: 0, geometry, first_number: None }])
             }
             Some(doc) => {
-                let geometry = self.layouts.geometry(doc, self.base);
-                let sheet = crate::layout::Sheet {
-                    doc,
-                    resources: &self.resources,
-                    geometry,
-                    number: 1,
-                    pages: 1,
-                    layouts: &self.layouts,
-                    policy: &self.policy,
-                    labels: &self.labels,
+                let own = self.layouts.geometry(doc, self.base);
+                let roomed = |geometry: Geometry, section: Option<NodeId>| {
+                    let sheet = crate::layout::Sheet {
+                        doc,
+                        resources: &self.resources,
+                        geometry,
+                        number: 1,
+                        pages: 1,
+                        shown: 1,
+                        section,
+                        layouts: &self.layouts,
+                        policy: &self.policy,
+                        labels: &self.labels,
+                    };
+                    self.layouts.with_room(&sheet)
                 };
-                self.layouts.with_room(&sheet)
+                let geometry = roomed(own, None);
+                let mut sections = vec![SectionAt { node: None, ordinal: 0, geometry, first_number: None }];
+                for said in self.layouts.sections(doc, own) {
+                    if said.node == doc.root().id() {
+                        if let Some(first) = sections.first_mut() {
+                            first.first_number = said.first_number;
+                        }
+                        continue;
+                    }
+                    let Some(ordinal) = ordinal_of(doc, said.node) else { continue };
+                    let geometry = roomed(said.geometry, Some(said.node));
+                    sections.push(SectionAt {
+                        node: Some(said.node),
+                        ordinal,
+                        geometry,
+                        first_number: said.first_number,
+                    });
+                }
+                sections.sort_by_key(|section| section.ordinal);
+                (geometry, sections)
             }
-            None => self.base,
+            None => (
+                self.base,
+                vec![SectionAt { node: None, ordinal: 0, geometry: self.base, first_number: None }],
+            ),
         };
         // Read on a small screen there is one column, as there is one of everything.
         let columns = match &self.doc {
             Some(doc) if !self.reading() => self.layouts.columns(doc),
             _ => (1, Au::ZERO),
         };
+        let alike = |a: &[SectionAt], b: &[SectionAt]| {
+            a.len() == b.len()
+                && a.iter().zip(b).all(|(a, b)| {
+                    (a.node, a.geometry, a.first_number) == (b.node, b.geometry, b.first_number)
+                })
+        };
+        let turned = !alike(&sections, &self.sections);
+        self.breaks = sections.iter().filter_map(|section| section.node).collect();
+        self.sections = sections;
         if geometry != self.geometry || columns != self.columns {
             self.geometry = geometry;
             self.columns = columns;
             self.forget_pages();
+            return false;
         }
+        turned
+    }
+
+    /// The section a page starting at `token` is in, by where it starts: the last that starts no
+    /// later. A page whose first block is a section's start is in that section, wherever the
+    /// token says it starts (`page`).
+    fn section_at(&self, doc: &Document, token: Option<&Token>) -> usize {
+        let at = token.map_or(Some(0), |token| resume_ordinal(doc, &self.layouts, token)).unwrap_or(0);
+        self.sections.iter().rposition(|section| section.ordinal <= at).unwrap_or(0)
+    }
+
+    /// Keep the pages made on the sections as they now are: from the first whose sheet is no longer
+    /// that of its section, every page is made again, and none is taken over.
+    fn on_sections(&mut self) {
+        self.tail = None;
+        let fits = |page: &Page| {
+            self.sections.iter().any(|section| section.node == page.section && section.geometry == page.sheet)
+        };
+        let keep = self.pages.iter().position(|page| !fits(page)).unwrap_or(self.pages.len());
+        self.pages.truncate(keep);
+        self.done = false;
+        self.gave_up = false;
     }
 
     /// Change the policy. Nothing made under the old one is kept.
     pub fn set_policy(&mut self, policy: Policy) {
         if policy != self.asked {
             self.asked = policy;
-            self.on_sheet();
+            if self.on_sheet() {
+                self.on_sections();
+            }
         }
     }
 
@@ -455,7 +559,7 @@ impl Paginator {
         self.cache.clear();
         self.forget_pages();
         // What stands on every page may need other room in other fonts.
-        self.on_sheet();
+        let _ = self.on_sheet();
     }
 
     /// Whether a node stands on every page outside the flow: under something that is not shown in it.
@@ -503,14 +607,17 @@ impl Paginator {
     /// its head and foot. `None` while the page is not made. What stands on every page may name the
     /// number of pages, so it can change while pages are still being made.
     pub fn show(&self, page: usize) -> Option<ed_display::List> {
-        let mut list = crate::paint::paint(self.pages.get(page)?, &self.geometry);
+        let made = self.pages.get(page)?;
+        let mut list = crate::paint::paint(made);
         if let Some(doc) = self.doc.as_ref().filter(|_| !self.reading()) {
             let sheet = crate::layout::Sheet {
                 doc,
                 resources: &self.resources,
-                geometry: self.geometry,
+                geometry: made.sheet,
                 number: page.saturating_add(1),
                 pages: self.pages.len(),
+                shown: made.shown,
+                section: made.section,
                 layouts: &self.layouts,
                 policy: &self.policy,
                 labels: &self.labels,
@@ -533,7 +640,7 @@ impl Paginator {
         let later = on.clone().filter(|number| *number >= first);
         let earlier = on.filter(|number| *number < first);
         later.chain(earlier).find_map(|number| {
-            let found = crate::paint::caret(self.pages.get(number)?, &self.geometry, at)?;
+            let found = crate::paint::caret(self.pages.get(number)?, at)?;
             Some((number, found))
         })
     }
@@ -548,7 +655,7 @@ impl Paginator {
     /// is there, or while that page is not made.
     pub fn object(&self, node: NodeId, offset: u64) -> Option<(usize, ed_display::Rect)> {
         self.pages_of(node).find_map(|number| {
-            let found = crate::paint::object(self.pages.get(number)?, &self.geometry, node, offset)?;
+            let found = crate::paint::object(self.pages.get(number)?, node, offset)?;
             Some((number, found))
         })
     }
@@ -557,7 +664,7 @@ impl Paginator {
     /// is not made.
     pub fn frame(&self, node: NodeId) -> Option<(usize, ed_display::Rect)> {
         self.pages_of(node).find_map(|number| {
-            let found = crate::paint::frame(self.pages.get(number)?, &self.geometry, node)?;
+            let found = crate::paint::frame(self.pages.get(number)?, node)?;
             Some((number, found))
         })
     }
@@ -598,12 +705,15 @@ impl Paginator {
         let turned = key != self.aside_key;
         self.aside_key = key;
         // On a new sheet no page is kept, and there is nothing left for the change to drop.
-        self.on_sheet();
+        let sections = self.on_sheet();
         let Some(old) = old else {
             self.forget_pages();
             return;
         };
         self.changed(doc, &old);
+        if sections {
+            self.on_sections();
+        }
         if turned {
             self.forget_pages();
             return;
@@ -691,7 +801,8 @@ impl Paginator {
             }
             let mut page = self.page(&doc, token_in);
             let number = self.pages.len().saturating_add(1);
-            page.stood = self.stood_on(&doc, number, number);
+            page.shown = self.shown_after(self.pages.last(), &page);
+            page.stood = self.stood_on(&doc, number, number, &page);
             page.stood_for = number;
             self.stats.stood = self.stats.stood.saturating_add(1);
             // Every page takes at least one node or one character with it, so a document cannot fill more
@@ -715,17 +826,33 @@ impl Paginator {
         self.done
     }
 
+    /// The number a page shows after the page before it.
+    fn shown_after(&self, before: Option<&Page>, page: &Page) -> usize {
+        let starts = before.is_none_or(|before| before.section != page.section);
+        let restart = self.sections.iter().find(|section| section.node == page.section);
+        let again = restart.and_then(|section| section.first_number).filter(|_| starts);
+        again.unwrap_or_else(|| before.map_or(1, |before| before.shown.saturating_add(1)))
+    }
+
     /// What stands outside the flow on the page of a number, when there are `pages` of them.
-    fn stood_on(&self, doc: &Document, number: usize, pages: usize) -> Vec<crate::layout::Stood> {
+    fn stood_on(
+        &self,
+        doc: &Document,
+        number: usize,
+        pages: usize,
+        page: &Page,
+    ) -> Vec<crate::layout::Stood> {
         if self.reading() {
             return Vec::new();
         }
         let sheet = crate::layout::Sheet {
             doc,
             resources: &self.resources,
-            geometry: self.geometry,
+            geometry: page.sheet,
             number,
             pages,
+            shown: page.shown,
+            section: page.section,
             layouts: &self.layouts,
             policy: &self.policy,
             labels: &self.labels,
@@ -739,15 +866,22 @@ impl Paginator {
     /// a long document does not set the head of every page again.
     fn restand(&mut self, doc: &Document) {
         let pages = self.pages.len();
+        let mut before: Option<usize> = None;
         for number in 0..pages {
-            if self.pages.get(number).is_some_and(|page| page.stood_for == pages) {
+            let Some(page) = self.pages.get(number) else { break };
+            let shown = self.shown_after(before.and_then(|at| self.pages.get(at)), page);
+            before = Some(number);
+            if page.stood_for == pages && page.shown == shown {
                 continue;
             }
-            let stood = self.stood_on(doc, number.saturating_add(1), pages);
+            let mut page = page.clone();
+            page.shown = shown;
+            let stood = self.stood_on(doc, number.saturating_add(1), pages, &page);
             self.stats.stood = self.stats.stood.saturating_add(1);
-            if let Some(page) = self.pages.get_mut(number) {
-                page.stood = stood;
-                page.stood_for = pages;
+            if let Some(made) = self.pages.get_mut(number) {
+                made.stood = stood;
+                made.stood_for = pages;
+                made.shown = shown;
             }
         }
     }
@@ -815,8 +949,23 @@ impl Paginator {
         (count, wide, gap)
     }
 
+    /// The page that starts at `token_in`, on its section's sheet.
     fn page(&mut self, doc: &Document, token_in: Option<Arc<Token>>) -> Page {
-        let body = self.geometry.body();
+        let guess = self.section_at(doc, token_in.as_deref());
+        let page = self.page_on(doc, token_in.clone(), guess);
+        // A page whose first block starts a section other than the guess — after blocks folded
+        // away or not shown — is that section's.
+        let first = page.first_block().map(|(node, _)| node);
+        let starts = self.sections.iter().position(|section| section.node.is_some() && section.node == first);
+        match starts {
+            Some(index) if index != guess => self.page_on(doc, token_in, index),
+            _ => page,
+        }
+    }
+
+    fn page_on(&mut self, doc: &Document, token_in: Option<Arc<Token>>, section: usize) -> Page {
+        let (geometry, section) = self.sections.get(section).map_or((self.geometry, None), SectionAt::sheet);
+        let body = geometry.body();
         let (count, wide, gap) = self.column_plan(body);
         let space_of = |left: Au| Space {
             inline: if count == 1 { body.inline } else { wide },
@@ -842,6 +991,7 @@ impl Paginator {
             aside,
             folded: &self.folded,
             room_after: &self.room_after,
+            breaks: &self.breaks,
         };
         let root = doc.root();
         // The root lays its children one under another unless a plugin says otherwise.
@@ -880,7 +1030,7 @@ impl Paginator {
         let at_foot = |cx: &mut Cx<'_>, set: &[Arc<Fragment>]| -> (Vec<Arc<Fragment>>, Au) {
             let shown = |at: (NodeId, u64)| {
                 set.iter().any(|column| {
-                    let boxes = crate::paint::boxes_of(column, Au::ZERO, Au::ZERO, self.geometry.rtl);
+                    let boxes = crate::paint::boxes_of(column, Au::ZERO, Au::ZERO, geometry.rtl);
                     crate::paint::object_in(&boxes, at.0, at.1).is_some()
                 })
             };
@@ -902,8 +1052,8 @@ impl Paginator {
             (set, token_out) = columns(&mut cx, body.block.minus(kept));
             (laid, tall) = at_foot(&mut cx, &set);
         }
-        let left = if self.geometry.rtl { self.geometry.end } else { self.geometry.start };
-        let notes = stacked(laid, left, self.geometry.top.plus(body.block).minus(tall));
+        let left = if geometry.rtl { geometry.end } else { geometry.start };
+        let notes = stacked(laid, left, geometry.top.plus(body.block).minus(tall));
         let examined = cx.examined;
         self.stats.pages = self.stats.pages.saturating_add(1);
         let body =
@@ -914,6 +1064,9 @@ impl Paginator {
             stood: Vec::new(),
             notes,
             stood_for: 0,
+            sheet: geometry,
+            section,
+            shown: 0,
             token_in,
             token_out,
             first: first.unwrap_or(0),
@@ -927,7 +1080,21 @@ fn empty(node: NodeId, size: Size) -> Arc<Fragment> {
     Arc::new(Fragment { node, size, children: Vec::new(), payload: None, continues: false, more: false })
 }
 
-/// A node's count in reading order among shown nodes, the root being 0.
+/// Where a section starts, counted in reading order, and what its pages are made on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct SectionAt {
+    node: Option<NodeId>,
+    ordinal: u64,
+    geometry: Geometry,
+    first_number: Option<usize>,
+}
+
+impl SectionAt {
+    fn sheet(&self) -> (Geometry, Option<NodeId>) {
+        (self.geometry, self.node)
+    }
+}
+
 /// Fragments one under another from `top`, each with its left edge at `left`.
 fn stacked(laid: Vec<Arc<Fragment>>, left: Au, top: Au) -> Vec<crate::layout::Stood> {
     let mut down = top;
@@ -975,6 +1142,7 @@ fn composed(
     }
 }
 
+/// A node's count in reading order among shown nodes, the root being 0.
 fn ordinal_of(doc: &Document, id: NodeId) -> Option<u64> {
     let mut total = 0u64;
     let mut current = id;

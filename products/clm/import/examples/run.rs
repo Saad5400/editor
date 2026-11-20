@@ -55,14 +55,14 @@ fn write_pdf(
     let font =
         |digest: u128| by_digest.iter().find(|(found, _)| *found == digest).map(|(_, bytes)| bytes.clone());
     let picture = |src: &str| ed_clm_import::picture_bytes(src);
-    let sheet = pages.geometry();
+    let sizes: Vec<_> = (0..lists.len()).map(|page| pages.sheet(page)).map(|s| (s.width, s.height)).collect();
     // Bold and italic text of these families is drawn from their one file.
     let styled = |digest: u128| {
         let look = fonts.by_digest(digest)?.look()?;
         Some((look.of, look.heavy, look.slanted))
     };
     let sources = ed_pdf::Sources { font: &font, weight: &|_| None, styled: &styled, image: &picture };
-    let bytes = ed_pdf::export(&lists, sheet.width, sheet.height, &sources).ok()?;
+    let bytes = ed_pdf::export_sized(&lists, &sizes, &sources, &ed_pdf::Marks::default()).ok()?;
     std::fs::write(out, bytes).ok()?;
     Some(lists.len())
 }

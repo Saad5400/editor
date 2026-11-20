@@ -13,6 +13,12 @@ use ed_api::{
 };
 use ed_plugin_paragraph as paragraph;
 
+mod sections;
+pub use sections::{
+    INSERT_SECTION, NUMBERS, PAGE_NUMBER_DIGITS, PAGE_NUMBER_START, PAGE_NUMBER_TEXT, PAGE_NUMBERS,
+    REMOVE_SECTION, SECTION, SECTIONS, SET_SECTION, admits, digits, settings,
+};
+
 pub const ID: &str = "document";
 pub const NODE: &str = "doc";
 
@@ -227,7 +233,8 @@ fn shown_story(sheet: &Sheet<'_>, head: bool) -> Option<Arc<Node>> {
 /// sheet's edge.
 fn laid_story(sheet: &Sheet<'_>, node: &Arc<Node>) -> Option<(Arc<ed_api::layout::Fragment>, Au)> {
     // Their text may ask for the page's number.
-    let numbers = ed_api::inline::PageNumbers { number: sheet.number, pages: sheet.pages };
+    let digits = sections::digits(sheet.doc, sheet.section);
+    let numbers = ed_api::inline::PageNumbers { number: sheet.shown, pages: sheet.pages, digits };
     let resources = sheet.resources.clone().with(Arc::new(numbers));
     let fragment = sheet.lay_with(node, sheet.geometry.body().inline, &resources)?;
     Some((fragment, length(node, STORY_EDGE, 0, MARGIN).unwrap_or(EDGE)))
@@ -349,10 +356,22 @@ fn line_args(args: &Args) -> Result<(Option<AttrValue>, Option<AttrValue>), Comm
     Ok((text.clone(), align.filter(|_| text.is_some())))
 }
 
-const LENGTHS: [&str; 6] = [PAGE_WIDTH, PAGE_HEIGHT, MARGIN_TOP, MARGIN_BOTTOM, MARGIN_START, MARGIN_END];
+/// The sheet a document that says nothing of its own is on in a question's answer: A4, an inch round.
+pub const A4: Geometry = Geometry {
+    width: Au::points(595),
+    height: Au::points(842),
+    top: Au::points(72),
+    bottom: Au::points(72),
+    start: Au::points(72),
+    end: Au::points(72),
+    rtl: false,
+};
+
+pub(crate) const LENGTHS: [&str; 6] =
+    [PAGE_WIDTH, PAGE_HEIGHT, MARGIN_TOP, MARGIN_BOTTOM, MARGIN_START, MARGIN_END];
 /// The smallest and largest side of a sheet, and the largest margin, a command sets.
-const SIDE: (i64, i64) = (72 * 64, 5000 * 64);
-const MARGIN: i64 = 2000 * 64;
+pub(crate) const SIDE: (i64, i64) = (72 * 64, 5000 * 64);
+pub(crate) const MARGIN: i64 = 2000 * 64;
 /// The room for text a sheet always has, across and down, however large its margins.
 const ROOM: Au = Au::points(36);
 
@@ -386,7 +405,7 @@ pub fn columns(root: &Node) -> Option<(usize, Au)> {
 }
 
 /// The sheet a document asks for; what it does not say is as on the sheet it is given.
-fn sheet(root: &Node, otherwise: Geometry) -> Geometry {
+pub(crate) fn sheet(root: &Node, otherwise: Geometry) -> Geometry {
     let side = |name: &str, otherwise: Au| length(root, name, SIDE.0, SIDE.1).unwrap_or(otherwise);
     let margin = |name: &str, otherwise: Au| length(root, name, 0, MARGIN).unwrap_or(otherwise);
     let (width, height) = (side(PAGE_WIDTH, otherwise.width), side(PAGE_HEIGHT, otherwise.height));
@@ -577,9 +596,26 @@ impl Plugin for Document {
         r.root(&node)?;
         r.layout(&node, Model::Flow(Flow::default()))?;
         let on = || Scope::Only(vec![node.clone()]);
-        for name in LENGTHS {
-            r.attr(AttrSpec { name: Name::new(name), value: ValueType::Int, on: on() })?;
+        // The sheet's sides and margins, and its numbers, are said by the document and by a block
+        // of it that starts a section (ADR 0068).
+        for name in LENGTHS.into_iter().chain([PAGE_NUMBER_START]) {
+            r.attr(AttrSpec { name: Name::new(name), value: ValueType::Int, on: Scope::Everywhere })?;
         }
+        for name in [PAGE_NUMBERS, PAGE_NUMBER_DIGITS, PAGE_NUMBER_TEXT] {
+            r.attr(AttrSpec { name: Name::new(name), value: ValueType::Str, on: Scope::Everywhere })?;
+        }
+        r.attr(AttrSpec { name: Name::new(SECTION), value: ValueType::Bool, on: Scope::Everywhere })?;
+        // The half split off a block that starts a section starts none.
+        for name in settings().chain([SECTION]) {
+            r.stays_at_split(&Name::new(name));
+        }
+        r.sections(sections::said);
+        r.section_numbers(sections::prose);
+        r.sets(sections::carried);
+        r.command(&Name::new(SET_SECTION), sections::set)?;
+        r.command(&Name::new(INSERT_SECTION), sections::insert)?;
+        r.command(&Name::new(REMOVE_SECTION), sections::remove)?;
+        r.answer(&Name::new(SECTIONS), sections::told)?;
         r.attr(AttrSpec { name: Name::new(PAGE_DIRECTION), value: ValueType::Str, on: on() })?;
         r.attr(AttrSpec { name: Name::new(PAGE_SHEETS), value: ValueType::Str, on: on() })?;
         r.attr(AttrSpec { name: Name::new(PAGE_ENDS), value: ValueType::Str, on: on() })?;
@@ -603,6 +639,7 @@ impl Plugin for Document {
         r.furniture(|sheet, list| {
             furnish(sheet, true, list);
             furnish(sheet, false, list);
+            sections::furnish(sheet, list);
         });
         stories(r)?;
         for (command, text, align) in [(SET_HEADER, HEADER, HEADER_ALIGN), (SET_FOOTER, FOOTER, FOOTER_ALIGN)]

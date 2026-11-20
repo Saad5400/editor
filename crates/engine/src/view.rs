@@ -355,8 +355,7 @@ impl View {
 
     /// A click on a page: the caret goes to the nearest text, or the selection reaches to it.
     pub fn click(&mut self, page: usize, x: Au, y: Au, extend: bool) -> bool {
-        let geometry = self.pages.geometry();
-        let found = self.pages.pages().get(page).and_then(|page| ed_layout::hit(page, &geometry, x, y));
+        let found = self.pages.pages().get(page).and_then(|page| ed_layout::hit(page, x, y));
         self.goal = None;
         self.at_page = page;
         found.is_some_and(|at| self.select(at, extend))
@@ -389,8 +388,7 @@ impl View {
 
     fn in_text(&mut self, head: Hit, step: Step) -> Option<Hit> {
         let (page, _) = self.caret(head)?;
-        let geometry = self.pages.geometry();
-        let stepped = ed_layout::step(self.pages.pages().get(page)?, &geometry, head, step)?;
+        let stepped = ed_layout::step(self.pages.pages().get(page)?, head, step)?;
         let doc = self.editor.view();
         // From block to block over what is folded away, as over what is not shown at all.
         let beside = |forward: bool| {
@@ -414,16 +412,15 @@ impl View {
     fn up_or_down(&mut self, head: Hit, down: bool) -> Option<Hit> {
         let (page, from) = self.caret(head)?;
         let x = *self.goal.get_or_insert(from.x);
-        let geometry = self.pages.geometry();
         let here = self.pages.pages().get(page)?;
-        if let Some(found) = ed_layout::line_step(here, &geometry, from, x, down) {
+        if let Some(found) = ed_layout::line_step(here, from, x, down) {
             return Some(found);
         }
         // No line on that side of this page: the first line of the next page, or the last of the one before.
         let beside = if down { page.checked_add(1)? } else { page.checked_sub(1)? };
         while self.pages.pages().len() <= beside && !self.pages.run(1) {}
         let page = self.pages.pages().get(beside)?;
-        ed_layout::line_edge(page, &geometry, x, down)
+        ed_layout::line_edge(page, x, down)
     }
 
     /// The same place across and down the page, one page on or back.
@@ -432,17 +429,14 @@ impl View {
         let x = *self.goal.get_or_insert(from.x);
         let beside = if down { page.checked_add(1)? } else { page.checked_sub(1)? };
         while self.pages.pages().len() <= beside && !self.pages.run(1) {}
-        let geometry = self.pages.geometry();
         let middle = from.y.plus(Au(from.height.0 / 2));
-        ed_layout::hit(self.pages.pages().get(beside)?, &geometry, x, middle)
+        ed_layout::hit(self.pages.pages().get(beside)?, x, middle)
     }
 
     /// A click that picks the word or the block under it.
     pub fn pick(&mut self, page: usize, x: Au, y: Au, what: Pick) -> bool {
         self.at_page = page;
-        let geometry = self.pages.geometry();
-        let Some(at) = self.pages.pages().get(page).and_then(|page| ed_layout::hit(page, &geometry, x, y))
-        else {
+        let Some(at) = self.pages.pages().get(page).and_then(|page| ed_layout::hit(page, x, y)) else {
             return false;
         };
         self.goal = None;
@@ -719,8 +713,7 @@ impl View {
     /// Where a caret would stand at a place of a page, and whether that is inside the picked text:
     /// what a hand that takes picked text to another place needs, before anything is changed.
     pub fn aim(&mut self, page: usize, x: Au, y: Au) -> Option<(usize, Rect, bool)> {
-        let geometry = self.pages.geometry();
-        let at = self.pages.pages().get(page).and_then(|page| ed_layout::hit(page, &geometry, x, y))?;
+        let at = self.pages.pages().get(page).and_then(|page| ed_layout::hit(page, x, y))?;
         let inside = self.head().zip(self.anchor()).is_some_and(|(head, kept)| {
             let (first, last) = if self.order(head, kept).is_le() { (head, kept) } else { (kept, head) };
             self.order(first, last).is_lt() && self.order(first, at).is_le() && self.order(at, last).is_le()
@@ -732,8 +725,7 @@ impl View {
     /// The sign of the text a place of a page is on — its block and where in it the sign starts —
     /// if the place is on one: not beside the text, nor past a line's end.
     pub fn sign_at(&mut self, page: usize, x: Au, y: Au) -> Option<(NodeId, u64)> {
-        let geometry = self.pages.geometry();
-        let at = self.pages.pages().get(page).and_then(|page| ed_layout::hit(page, &geometry, x, y))?;
+        let at = self.pages.pages().get(page).and_then(|page| ed_layout::hit(page, x, y))?;
         let (on, caret) = self.caret(at)?;
         // The caret nearest the place stands at an edge of the sign: no further than a sign is wide.
         let near = Au::points(9).0;
@@ -836,12 +828,12 @@ impl View {
     /// Where each of the others' carets stands on one page: their number and the caret's box. One
     /// whose place is gone from the document, or on another page, is not there.
     pub fn others(&self, page: usize) -> Vec<(u64, Rect)> {
-        let (doc, geometry) = (self.editor.view(), self.pages.geometry());
+        let doc = self.editor.view();
         let Some(shown) = self.pages.pages().get(page) else {
             return Vec::new();
         };
         let caret = |other: &Other| {
-            let at = ed_layout::caret(shown, &geometry, place(doc, &other.selection.head)?)?;
+            let at = ed_layout::caret(shown, place(doc, &other.selection.head)?)?;
             Some(Rect { width: CARET, ..at })
         };
         self.others.iter().filter_map(|(who, other)| Some((*who, caret(other)?))).collect()
@@ -916,10 +908,9 @@ impl View {
     /// while the page is not made.
     pub fn show(&self, page: usize) -> Option<List> {
         let mut list = self.pages.show(page)?;
-        let geometry = self.pages.geometry();
         let shown = self.pages.pages().get(page)?;
         for node in self.folds.faint() {
-            if let Some(rect) = ed_layout::frame(shown, &geometry, *node) {
+            if let Some(rect) = ed_layout::frame(shown, *node) {
                 list.push(Item::Fill { rect, color: FAINT });
             }
         }
@@ -940,7 +931,6 @@ impl View {
         (behind, caret): (Color, Color),
         overlay: &mut Overlay,
     ) {
-        let geometry = self.pages.geometry();
         let Some(shown) = self.pages.pages().get(page) else {
             return;
         };
@@ -948,8 +938,8 @@ impl View {
         let (first, last) = if self.order(head, kept).is_le() { (head, kept) } else { (kept, head) };
         // Where a plugin says what is picked between the two, the boxes it names are covered whole.
         if let Some(picked) = self.editor.registry().picked(doc, first.node, last.node) {
-            let boxes = ed_layout::boxes_of_page(shown, &geometry);
-            let grids = ed_layout::grids_in(&boxes, geometry.rtl);
+            let boxes = ed_layout::boxes_of_page(shown);
+            let grids = ed_layout::grids_in(&boxes, shown.sheet.rtl);
             for node in picked.boxes {
                 if let Some(rect) = ed_layout::frame_in(&boxes, node) {
                     let color = if behind == PICKED { PICKED_CELLS } else { behind };
@@ -962,18 +952,18 @@ impl View {
         // With nothing picked the two ends are one place, and nothing is covered.
         let start = |node: NodeId| doc.position(&Anchor::Start(node));
         let (low, high) = (start(first.node), start(last.node));
-        for node in ed_layout::text_nodes_all(shown, &geometry) {
+        for node in ed_layout::text_nodes_all(shown) {
             let at = start(node);
             if at < low || at > high {
                 continue;
             }
             let from = if node == first.node { first.offset } else { 0 };
             let to = if node == last.node { last.offset } else { doc.text_len(node).unwrap_or(0) };
-            for rect in ed_layout::cover(shown, &geometry, node, from, to) {
+            for rect in ed_layout::cover(shown, node, from, to) {
                 overlay.behind.push(Item::Fill { rect, color: behind });
             }
         }
-        if let Some(at) = ed_layout::caret(shown, &geometry, head) {
+        if let Some(at) = ed_layout::caret(shown, head) {
             overlay.front.push(Item::Fill { rect: Rect { width: CARET, ..at }, color: caret });
         }
     }

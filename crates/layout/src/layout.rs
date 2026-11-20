@@ -174,6 +174,20 @@ pub type ThroughFn = dyn Fn(&Node) -> bool + Send + Sync;
 
 /// Says what sheet a document asks for, given the sheet it would be laid out on otherwise.
 pub type SheetFn = dyn Fn(&Document, crate::Geometry) -> crate::Geometry + Send + Sync;
+/// Says where a document's sections start after its first — the blocks that break it into them,
+/// in reading order — and the sheet and first page number each asks for, given the document's own
+/// sheet. An entry for the root says the first page number of the document's own section.
+pub type SectionsFn = dyn Fn(&Document, crate::Geometry) -> Vec<Section> + Send + Sync;
+
+/// Where a section of a document starts, the sheet its pages are made on, and the number its first
+/// page has where it does not go on from the page before.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Section {
+    pub node: NodeId,
+    pub geometry: crate::Geometry,
+    pub first_number: Option<usize>,
+}
+
 /// How many columns the text of a document's pages is set in, and the room between two of them.
 pub type ColumnsFn = dyn Fn(&Document) -> Option<(usize, Au)> + Send + Sync;
 /// Whether a document's pages end loosely: see [`Policy::loosely`].
@@ -192,6 +206,10 @@ pub struct Sheet<'a> {
     /// The page's number, from 1, and how many pages are made so far.
     pub number: usize,
     pub pages: usize,
+    /// The number the page shows, counted from where its section starts them again.
+    pub shown: usize,
+    /// The block its section starts at; `None` in the document's own section.
+    pub section: Option<NodeId>,
     pub(crate) layouts: &'a Layouts,
     pub(crate) policy: &'a Policy,
     pub(crate) labels: &'a Labels,
@@ -227,6 +245,7 @@ impl Sheet<'_> {
             aside: &NONE_ASIDE,
             folded: &NONE_ASIDE,
             room_after: &NO_ROOM,
+            breaks: &NONE_ASIDE,
         };
         match cx.place(node, &Space { inline, page: None }, None) {
             Outcome::Placed { fragment, .. } => Some(fragment),
@@ -299,6 +318,7 @@ pub struct Layouts {
     labellers: Vec<Arc<LabelFn>>,
     through: Vec<Arc<ThroughFn>>,
     sheets: Vec<Arc<SheetFn>>,
+    sections: Vec<Arc<SectionsFn>>,
     columns: Vec<Arc<ColumnsFn>>,
     loose: Vec<Arc<LooseFn>>,
     furniture: Vec<Arc<FurnishFn>>,
@@ -316,6 +336,7 @@ impl fmt::Debug for Layouts {
             .field("labellers", &self.labellers.len())
             .field("through", &self.through.len())
             .field("sheets", &self.sheets.len())
+            .field("sections", &self.sections.len())
             .field("columns", &self.columns.len())
             .field("loose", &self.loose.len())
             .field("furniture", &self.furniture.len())
@@ -412,6 +433,17 @@ impl Layouts {
     /// Add a say in the sheet a document is laid out on. Each is handed what the one before it gave.
     pub fn sheet(&mut self, sheet: Arc<SheetFn>) {
         self.sheets.push(sheet);
+    }
+
+    /// Add a say in where a document's sections start and what sheet each asks for.
+    pub fn section(&mut self, sections: Arc<SectionsFn>) {
+        self.sections.push(sections);
+    }
+
+    /// Where a document's sections start after its first, in reading order, and what each asks
+    /// for, `sheet` being the document's own; an entry for the root is about the first section.
+    pub fn sections(&self, doc: &Document, sheet: crate::Geometry) -> Vec<Section> {
+        self.sections.iter().flat_map(|sections| sections(doc, sheet)).collect()
     }
 
     /// Add a say in how many columns a document's text is set in. The first that says so is heard.
@@ -731,6 +763,8 @@ pub struct Cx<'a> {
     pub(crate) folded: &'a std::collections::BTreeSet<NodeId>,
     /// Room one user's view keeps after blocks: added to the room after each.
     pub(crate) room_after: &'a std::collections::BTreeMap<NodeId, Au>,
+    /// The blocks a section starts at: each starts a new page.
+    pub(crate) breaks: &'a std::collections::BTreeSet<NodeId>,
 }
 
 impl fmt::Debug for Cx<'_> {

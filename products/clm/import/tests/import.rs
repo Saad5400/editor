@@ -632,6 +632,19 @@ fn the_sheet_the_old_document_said_comes_over() {
     let counted: Vec<(&str, usize)> =
         report.left_out.iter().map(|(what, count)| (what.as_str(), *count)).collect();
     assert_eq!(counted, [("the page layout's orientation", 1)]);
+    // One sheet for the whole document: on the root, and no block starts a section of its own
+    // (ADR 0068).
+    let json = r#"{"type":"doc","attrs":{"pageLayout":{"width":1122.533,"height":793.733,"orientation":"landscape"}},
+      "content":[{"type":"paragraph","content":[{"type":"text","text":"a"}]},{"type":"paragraph","content":[{"type":"text","text":"b"}]}]}"#;
+    let (doc, _) = made(json);
+    assert_eq!(said(&doc, document::PAGE_WIDTH), au(1122.533));
+    let blocks = ed_api::text_nodes(&doc);
+    assert_eq!(blocks.len(), 2);
+    for block in blocks {
+        for name in std::iter::once(document::SECTION).chain(document::settings()) {
+            assert_eq!(attr(&doc, block, name), None, "{name}");
+        }
+    }
     // Without a direction the sheet starts at the left; what is not said is not set.
     let json = r#"{"type":"doc","attrs":{"dir":"ltr","pageLayout":{"width":0,"margins":{"left":120,"right":"x","bottom":0}}}}"#;
     let (doc, report) = made(json);

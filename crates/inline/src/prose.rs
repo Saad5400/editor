@@ -25,6 +25,30 @@ pub struct Prose {
     /// How many columns the text of its pages is set in and the room between two: one where it
     /// says nothing.
     pub columns: (usize, Au),
+    /// Its sections, the document's own first, where it has more than its own (ADR 0068); none
+    /// where it is one section on `sheet`.
+    pub sections: Vec<ProseSection>,
+}
+
+/// A stretch of a document whose pages are of a sheet and numbers of their own.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ProseSection {
+    /// The first piece of the body it holds.
+    pub at: usize,
+    pub sheet: Geometry,
+    /// The number its first page has, where it does not go on from the page before.
+    pub first_number: Option<usize>,
+    /// Where its pages show their number and in what words, and how the numbers are written.
+    pub numbers: Option<SectionNumbers>,
+}
+
+/// A section's page numbers: at the head or the foot, a line whose text says `{page}` and
+/// `{pages}` where the numbers stand.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SectionNumbers {
+    pub head: bool,
+    pub line: Box<Passage>,
+    pub digits: crate::Digits,
 }
 
 /// What stands at one end of every page.

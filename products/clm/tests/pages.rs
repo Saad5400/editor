@@ -370,21 +370,21 @@ impl World {
         let fresh = self.fresh();
         let (kept, made) = (self.pages.pages(), fresh.pages());
         assert_eq!(kept.len(), made.len(), "page count differs from a layout from nothing");
-        let geometry = self.pages.geometry();
         for (number, (kept, made)) in kept.iter().zip(made).enumerate() {
             assert_eq!(outline(kept), outline(made), "page {number} differs from a layout from nothing");
-            assert_eq!(paint(kept, &geometry), paint(made, &geometry), "page {number} is drawn differently");
+            let said = |page: &Page| (page.sheet, page.section, page.shown);
+            assert_eq!(said(kept), said(made), "page {number} is on another sheet or number");
+            assert_eq!(paint(kept), paint(made), "page {number} is drawn differently");
         }
-        check(self.doc(), made, &geometry);
+        check(self.doc(), made);
         self.check_carets();
         made.to_vec()
     }
 
     /// The caret of a place in the text, found by going through every page.
     fn caret_slowly(&self, at: Hit) -> Option<(usize, ed_display::Rect)> {
-        let geometry = self.pages.geometry();
         let mut pages = self.pages.pages().iter().enumerate();
-        pages.find_map(|(number, page)| Some((number, ed_layout::caret(page, &geometry, at)?)))
+        pages.find_map(|(number, page)| Some((number, ed_layout::caret(page, at)?)))
     }
 
     /// Every place in the text has a caret on one page; the quick way to it finds the same as the slow one.
@@ -404,19 +404,19 @@ impl World {
     }
 
     fn drawn(&mut self) -> Vec<List> {
-        let geometry = self.pages.geometry();
-        self.settle().iter().map(|page| paint(page, &geometry)).collect()
+        self.settle().iter().map(paint).collect()
     }
 }
 
 /// Every line of every text node is on exactly one page, in order. What ends below the page is one
 /// line that no page holds, with the room it asks above it, set where a page starts: nothing stands
 /// above it there. It need not be alone on the page: the other cells of its row stand beside it.
-fn check(doc: &Document, pages: &[Page], geometry: &Geometry) {
+fn check(doc: &Document, pages: &[Page]) {
     let mut next: std::collections::BTreeMap<NodeId, usize> = std::collections::BTreeMap::new();
     let mut total: std::collections::BTreeMap<NodeId, usize> = std::collections::BTreeMap::new();
-    let bottom = geometry.top.plus(geometry.body().block);
     for (number, page) in pages.iter().enumerate() {
+        let geometry = &page.sheet;
+        let bottom = geometry.top.plus(geometry.body().block);
         let found = pieces(page, geometry);
         for piece in &found {
             let at = next.entry(piece.node).or_insert(0);
@@ -584,7 +584,7 @@ fn latin_starts_at_the_left_edge_and_arabic_at_the_right() {
     }
     assert!(found.iter().all(|piece| piece.x == pt(10)));
     // What is drawn stays between the margins, but for a space at the end of a line.
-    let (left, right) = extent(&paint(&pages[0], &geometry));
+    let (left, right) = extent(&paint(&pages[0]));
     assert!(left > pt(5) && right <= pt(250), "{left:?} {right:?}");
 }
 
@@ -830,7 +830,7 @@ fn an_empty_paragraph_has_one_line_and_a_final_line_break_adds_one() {
     assert_eq!(found[1].fragment.size.block, tall.times(2));
     assert_eq!(found[1].text.para.rows[1].line.seen.len(), 0);
     // A line break is no glyph: two letters are drawn for "ab" and its break, four for the last block.
-    let drawn: usize = paint(&pages[0], &geometry)
+    let drawn: usize = paint(&pages[0])
         .items
         .iter()
         .map(|item| match item {
@@ -843,7 +843,7 @@ fn an_empty_paragraph_has_one_line_and_a_final_line_break_adds_one() {
     let mut marked = World::new(sheet(260, 2000));
     marked.write(&["a\u{200F}b\u{200E}", "\n", "\u{200F}"]);
     let pages = marked.settle();
-    let drawn: usize = paint(&pages[0], &geometry)
+    let drawn: usize = paint(&pages[0])
         .items
         .iter()
         .map(|item| match item {
@@ -1094,7 +1094,7 @@ fn a_mark_is_drawn_over_its_letter_and_a_later_part_at_the_top_of_its_page() {
     let first = &found[0];
     assert!(first.text.rows.start > 0, "the second page starts inside a paragraph");
     let row = &first.text.para.rows[first.text.rows.start];
-    let list = paint(&pages[1], &geometry);
+    let list = paint(&pages[1]);
     let Item::Glyphs { y, .. } = &list.items[0] else { panic!("glyphs expected") };
     assert_eq!(*y, pt(10).plus(row.baseline));
 }
@@ -1129,7 +1129,7 @@ fn every_place_in_the_text_has_a_caret_and_a_click_there_finds_it() {
                 // A click on the caret finds a place whose caret is the very same.
                 let page = &world.pages.pages()[number];
                 let middle = caret.y.plus(Au(caret.height.0 / 2));
-                let found = ed_layout::hit(page, &geometry, caret.x, middle).unwrap();
+                let found = ed_layout::hit(page, caret.x, middle).unwrap();
                 assert_eq!(found.node, node);
                 assert_eq!(world.pages.caret(found), Some((number, caret)), "{at:?} clicked gives {found:?}");
             }
@@ -1196,7 +1196,7 @@ fn a_click_beside_the_text_goes_to_the_nearest_text() {
     let geometry = world.pages.geometry();
     let page = world.pages.pages()[0].clone();
     let found = pieces(&page, &geometry);
-    let click = |x: i32, y: i32| ed_layout::hit(&page, &geometry, pt(x), pt(y)).unwrap();
+    let click = |x: i32, y: i32| ed_layout::hit(&page, pt(x), pt(y)).unwrap();
     // Above everything: the first line. Left of a Latin line: its start. Right of it: its end.
     assert_eq!(click(0, 0), Hit { node: found[0].node, offset: 0, affinity: Affinity::After });
     assert_eq!(click(0, 12).offset, 0);
@@ -1209,13 +1209,13 @@ fn a_click_beside_the_text_goes_to_the_nearest_text() {
     assert_eq!(click(259, at), Hit { node: arabic.node, offset: 0, affinity: Affinity::After });
     // Where two paragraphs meet, the point belongs to the lower one.
     let meet = found[1].y;
-    assert_eq!(ed_layout::hit(&page, &geometry, pt(100), meet).unwrap().node, found[1].node);
-    assert_eq!(ed_layout::hit(&page, &geometry, pt(100), Au(meet.0 - 1)).unwrap().node, found[0].node);
+    assert_eq!(ed_layout::hit(&page, pt(100), meet).unwrap().node, found[1].node);
+    assert_eq!(ed_layout::hit(&page, pt(100), Au(meet.0 - 1)).unwrap().node, found[0].node);
     // Below the last line of the page: that line, not the next page.
     let last = found.last().unwrap();
     let row = &last.text.para.rows[last.text.rows.end - 1];
     let below = click(0, 10_000);
-    let caret = ed_layout::caret(&page, &geometry, below).unwrap();
+    let caret = ed_layout::caret(&page, below).unwrap();
     assert_eq!(below.node, last.node);
     assert_eq!(caret.y, last.y.plus(last.fragment.size.block).minus(row.height));
 }
@@ -1229,15 +1229,14 @@ fn what_is_picked_is_covered_by_boxes_line_by_line() {
     let all: Vec<_> = world.pages.pages().to_vec();
     let cover = |block: usize, from: u64, to: u64| {
         let node = world.block(block);
-        all.iter().map(|page| ed_layout::cover(page, &geometry, node, from, to)).collect::<Vec<_>>()
+        all.iter().map(|page| ed_layout::cover(page, node, from, to)).collect::<Vec<_>>()
     };
     let found = pieces(&all[0], &geometry);
     let para = Arc::clone(&found[0].text.para);
     // Inside one line: one box from caret to caret.
     let one = cover(0, 2, 9);
     let caret = |offset| {
-        ed_layout::caret(&all[0], &geometry, Hit { node: world.block(0), offset, affinity: Affinity::After })
-            .unwrap()
+        ed_layout::caret(&all[0], Hit { node: world.block(0), offset, affinity: Affinity::After }).unwrap()
     };
     assert_eq!(one[0].len(), 1);
     assert_eq!((one[0][0].x, one[0][0].x.plus(one[0][0].width)), (caret(2).x, caret(9).x));
@@ -1253,7 +1252,7 @@ fn what_is_picked_is_covered_by_boxes_line_by_line() {
     arabic.caret(0, 0);
     arabic.run(paragraph::SET_INDENT, &Args::new().with(paragraph::INDENT_START, int(i64::from(pt(30).0))));
     let pages = arabic.settle();
-    let boxes = ed_layout::cover(&pages[0], &geometry, arabic.block(0), 0, 5);
+    let boxes = ed_layout::cover(&pages[0], arabic.block(0), 0, 5);
     assert_eq!(boxes.len(), 1);
     assert_eq!(boxes[0].x.plus(boxes[0].width), pt(220));
     // Nothing picked, nothing covered.
@@ -1321,8 +1320,7 @@ fn a_sheet_that_starts_at_the_right_is_drawn_from_the_right() {
     world.write(&[ARABIC, LATIN]);
     world.pages.update(world.editor.view());
     assert!(world.pages.run(usize::MAX));
-    let geometry = world.pages.geometry();
-    let (left, right) = extent(&paint(&world.pages.pages()[0], &geometry));
+    let (left, right) = extent(&paint(&world.pages.pages()[0]));
     // The wide margin is on the right; the text fills the room between the margins.
     assert!(left >= pt(10) && left < pt(20), "{left:?}");
     assert!(right <= pt(240) && right > pt(225), "{right:?}");
@@ -1341,7 +1339,7 @@ fn without_fonts_text_still_takes_room_and_fonts_that_arrive_change_the_pages() 
     // Nothing can be measured, so each paragraph is one line as tall as its text size, and nothing is drawn.
     assert_eq!(found.len(), 3);
     assert!(found.iter().all(|piece| piece.fragment.size.block == pt(12)));
-    assert_eq!(paint(&bare[0], &geometry).items.len(), 0);
+    assert_eq!(paint(&bare[0]).items.len(), 0);
     world.pages.set_resources(Resources::new().with(book()));
     assert!(world.pages.pages().is_empty());
     let pages = world.settle();
@@ -1390,7 +1388,7 @@ fn values_no_command_would_store_still_give_sane_pages() {
     pages.update(&doc);
     assert!(pages.run(usize::MAX));
     assert!(!pages.gave_up());
-    check(&doc, pages.pages(), &sheet(260, 200));
+    check(&doc, pages.pages());
     // What is read is the nearest value that makes sense: the tallest and the smallest text there is.
     let all = pages.pages().iter().flat_map(|page| pieces(page, &sheet(260, 200)));
     let mixed: Vec<Au> =
@@ -1440,7 +1438,7 @@ fn a_plugin_that_asks_for_a_senseless_size_gets_a_sane_one() {
         let found = pieces(&pages.pages()[0], &sheet(260, 200));
         let row = &found[0].text.para.rows[0];
         assert_eq!(row.height, latin.ascent(expected).plus(latin.descent(expected)), "size {size}");
-        let Item::Glyphs { size: drawn, .. } = &paint(&pages.pages()[0], &sheet(260, 200)).items[0] else {
+        let Item::Glyphs { size: drawn, .. } = &paint(&pages.pages()[0]).items[0] else {
             panic!("glyphs expected")
         };
         assert_eq!(*drawn, expected);
@@ -1945,7 +1943,6 @@ fn up_and_down_go_line_by_line_and_keep_to_where_they_set_out() {
 #[test]
 fn held_keys_and_clicks_pick_text_and_the_marks_follow() {
     let mut view = looking_at(sheet(260, 20 + 7 * 16), &["abcdef", LATIN, LATIN, "end"]);
-    let geometry = view.pages().geometry();
     let nodes = blocks(&view);
     // Nothing picked: a caret on its page only, one point wide, nothing behind the text.
     let overlay = view.overlay(0);
@@ -1970,7 +1967,7 @@ fn held_keys_and_clicks_pick_text_and_the_marks_follow() {
         view.overlay(page).behind.items.iter().map(fill).collect()
     };
     let page = view.pages().pages()[0].clone();
-    assert_eq!(picked(&view, 0), ed_layout::cover(&page, &geometry, nodes[0], 0, 2));
+    assert_eq!(picked(&view, 0), ed_layout::cover(&page, nodes[0], 0, 2));
     assert_eq!(view.overlay(0).front.items.len(), 1);
     // A step without holding lets go of what is picked, at the end the step goes towards.
     assert!(view.press(Motion::Text(Go::Left), false));
@@ -1991,7 +1988,6 @@ fn held_keys_and_clicks_pick_text_and_the_marks_follow() {
             let from = if index == 0 { 3 } else { 0 };
             expected.extend(ed_layout::cover(
                 page,
-                &geometry,
                 *node,
                 from,
                 1000.min(view.editor().view().text_len(*node).unwrap()),
@@ -2160,6 +2156,14 @@ enum Step {
     },
     /// Make some pages and stop.
     Pages(u8),
+    /// Give the whole document, or the pages from one block to another, another sheet or other
+    /// numbers; put a section break in, or take one away (ADR 0068).
+    Section {
+        block: Index,
+        until: Index,
+        what: u8,
+        value: u8,
+    },
     /// Make a table after a block, or change the one the block is in.
     Table {
         block: Index,
@@ -2189,6 +2193,8 @@ fn step() -> impl Strategy<Value = Step> {
             .prop_map(|(block, from, to, what, value)| Step::Look { block, from, to, what, value }),
         3 => (index(), 0u8..13, any::<u8>()).prop_map(|(block, what, value)| Step::Setting { block, what, value }),
         1 => (0u8..4).prop_map(Step::Pages),
+        1 => (index(), index(), 0u8..6, any::<u8>())
+            .prop_map(|(block, until, what, value)| Step::Section { block, until, what, value }),
         1 => (index(), 0u8..13, any::<u8>()).prop_map(|(block, what, value)| Step::Table { block, what, value }),
         1 => (index(), index(), index(), index(), any::<u8>())
             .prop_map(|(block, at, to_block, to, shape)| Step::Bring { block, at, to_block, to, shape }),
@@ -2196,6 +2202,42 @@ fn step() -> impl Strategy<Value = Step> {
 }
 
 impl World {
+    /// A step of [`Step::Section`]: what it does is refused where it makes no sense, and that is
+    /// as good.
+    fn section(&mut self, blocks: usize, (block, until): (Index, Index), what: u8, value: u8) {
+        let value = i64::from(value);
+        let (from, to) = (self.block(block.index(blocks)), self.block(until.index(blocks)));
+        let side = |base: i64| int((base + value % 5 * 40) * 64);
+        let settings = match value % 4 {
+            0 => Args::new().with(document::PAGE_WIDTH, side(120)).with(document::PAGE_HEIGHT, side(80)),
+            1 => Args::new()
+                .with(document::MARGIN_TOP, int(value % 30 * 64))
+                .with(document::MARGIN_START, int(value % 20 * 64)),
+            2 => Args::new()
+                .with(document::PAGE_NUMBERS, word("foot-center"))
+                .with(document::PAGE_NUMBER_START, int(value % 7)),
+            _ => Args::new()
+                .with(document::PAGE_WIDTH, AttrValue::Null)
+                .with(document::PAGE_NUMBER_DIGITS, word("arabic")),
+        };
+        let id = |node: NodeId| word(&node.to_string());
+        let _ = match what {
+            0 => self.try_run(document::SET_SECTION, &settings),
+            1 => self.try_run(document::SET_SECTION, &settings.with("from", id(from)).with("until", id(to))),
+            2 => self.try_run(document::SET_SECTION, &settings.with("from", id(from))),
+            3 => {
+                self.caret(block.index(blocks), 0);
+                self.try_run(document::INSERT_SECTION, &Args::new())
+            }
+            4 => self.try_run(document::REMOVE_SECTION, &Args::new().with("id", id(from))),
+            _ => {
+                let place = self.place(block.index(blocks), until);
+                self.caret(block.index(blocks), place);
+                self.try_run(document::INSERT_SECTION, &Args::new())
+            }
+        };
+    }
+
     /// One of the places of a block where a caret can stand, as an offset in UTF-16 units.
     fn place(&self, block: usize, pick: Index) -> usize {
         let text = self.doc().text(self.block(block)).unwrap();
@@ -2453,6 +2495,9 @@ impl World {
             Step::Pages(budget) => {
                 self.pages.update(self.editor.view());
                 self.pages.run(usize::from(*budget));
+            }
+            Step::Section { block, until, what, value } => {
+                self.section(blocks, (*block, *until), *what, *value);
             }
         }
     }
@@ -2758,7 +2803,7 @@ fn a_title_is_set_in_the_bold_font_of_its_family() {
     let (latin, arabic) = files();
     let font_of = |world: &mut World| {
         let pages = world.settle();
-        glyph_runs(&paint(&pages[0], &world.pages.geometry()))[0].0
+        glyph_runs(&paint(&pages[0]))[0].0
     };
     // The family's plain font is the Latin file and its bold one the Arabic file.
     assert_eq!(font_of(&mut world), latin.digest());
@@ -2776,7 +2821,7 @@ fn an_item_s_number_is_set_as_its_first_words_are() {
     world.list(0, list::DECIMAL);
     let runs = |world: &mut World| {
         let pages = world.settle();
-        glyph_runs(&paint(&pages[0], &world.pages.geometry()))
+        glyph_runs(&paint(&pages[0]))
     };
     // As the text starts, so the number: the family every text falls back to, black, at 12 points.
     let plain = runs(&mut world);
@@ -3139,7 +3184,7 @@ fn a_label_stands_before_the_first_line_of_its_item_on_the_side_lines_start() {
     assert!(arabic.text.para.rtl && !latin.text.para.rtl);
     // What is drawn first for each block is its label: one run of two glyphs, on the first line's
     // baseline, ending a gap before the text on the left and starting a gap after it on the right.
-    let list = paint(&pages[0], &geometry);
+    let list = paint(&pages[0]);
     let runs: Vec<(Au, Au, usize)> = list
         .items
         .iter()
@@ -3175,7 +3220,7 @@ fn a_label_stands_before_the_first_line_of_its_item_on_the_side_lines_start() {
     assert_eq!(found[0].text.para.lead, list::STEP.plus(pt(20)));
     let label = found[0].text.label.as_ref().unwrap();
     assert_eq!(label.shaped.items[0].size, pt(20));
-    let runs = glyph_runs(&paint(&pages[0], &geometry));
+    let runs = glyph_runs(&paint(&pages[0]));
     assert_eq!(runs[0].1, pt(20), "the label is drawn first, in the title's size");
 }
 
@@ -3330,8 +3375,7 @@ fn a_look_is_given_to_all_the_text_picked_over_several_blocks() {
     assert_eq!(bad, Err(CommandError::BadArg(Arc::from("value"))));
     world.run(marks::SET_SIZE, &Args::new().with("value", int(i64::from(pt(20).0))));
     let pages = world.settle();
-    let sizes: Vec<Au> =
-        glyph_runs(&paint(&pages[0], &world.pages.geometry())).iter().map(|run| run.1).collect();
+    let sizes: Vec<Au> = glyph_runs(&paint(&pages[0])).iter().map(|run| run.1).collect();
     assert!(sizes.len() >= 4 && sizes.iter().all(|size| *size == pt(20)), "{sizes:?}");
 }
 
@@ -3463,7 +3507,7 @@ fn a_table_puts_its_cells_in_columns_of_equal_width_between_its_lines() {
     }
     assert_eq!(found[7].y, top.plus(row.times(2)).plus(pt(6)), "six points below the table");
     // Three lines across and four down, each as long as the table.
-    let lines = rules(&paint(&pages[0], &geometry));
+    let lines = rules(&paint(&pages[0]));
     let across: Vec<_> = lines.iter().filter(|rule| rule.height == table::RULE).collect();
     let down: Vec<_> = lines.iter().filter(|rule| rule.width == table::RULE).collect();
     assert_eq!((across.len(), down.len()), (3, 4));
@@ -3639,7 +3683,7 @@ fn a_table_goes_over_pages_row_by_row_and_a_tall_row_cell_by_cell() {
     // Every part of the table is ruled: a line above each of its rows and one below the last.
     let mut rows = 0;
     for page in &pages {
-        let lines = rules(&paint(page, &geometry));
+        let lines = rules(&paint(page));
         let across = lines.iter().filter(|rule| rule.height == table::RULE).count();
         let down = lines.iter().filter(|rule| rule.width == table::RULE).count();
         if across > 0 {
@@ -3693,7 +3737,7 @@ fn the_document_says_what_sheet_it_is_written_on() {
     world.run(document::SET_PAGE, &Args::new().with(document::PAGE_DIRECTION, word("rtl")));
     world.pages.update(world.editor.view());
     assert!(world.pages.run(usize::MAX) && world.pages.geometry().rtl);
-    let list = paint(&world.pages.pages()[0], &world.pages.geometry());
+    let list = paint(&world.pages.pages()[0]);
     assert_eq!(extent(&list).0, pt(10), "Latin text starts at the left of the box, after the end margin");
     world.run(document::SET_PAGE, &Args::new().with(document::PAGE_DIRECTION, word("ltr")));
     // A setting taken away is as on the sheet the pages were given; one of nothing changes nothing.
@@ -3752,7 +3796,7 @@ fn a_sheet_that_makes_no_sense_is_read_as_one_with_room_on_it() {
     pages.update(&doc);
     assert!(pages.run(usize::MAX) && !pages.gave_up());
     assert_eq!(pages.geometry(), found);
-    check(&doc, pages.pages(), &found);
+    check(&doc, pages.pages());
     // The sheet given from outside changes only what the document does not say.
     pages.set_geometry(Geometry { rtl: true, ..sheet(300, 300) });
     assert_eq!(pages.geometry(), Geometry { rtl: true, ..found });
@@ -3777,7 +3821,7 @@ fn a_colour_behind_text_fills_its_line_and_a_link_is_blue_and_underlined() {
     let pages = world.settle();
     let geometry = world.pages.geometry();
     let found = pieces(&pages[0], &geometry);
-    let list = paint(&pages[0], &geometry);
+    let list = paint(&pages[0]);
     // The colour is drawn before the letters of its line, from the top of the line to its bottom, and
     // as wide as the marked letters.
     let fills: Vec<(usize, ed_display::Rect, Color)> = list
@@ -3806,15 +3850,15 @@ fn a_colour_behind_text_fills_its_line_and_a_link_is_blue_and_underlined() {
     // A colour of its own has the last word over the link's; taking the link away takes the line.
     world.run(marks::SET_COLOR, &Args::new().with("value", int(0xAA00_00FF)));
     let pages = world.settle();
-    let runs = glyph_runs(&paint(&pages[0], &geometry));
+    let runs = glyph_runs(&paint(&pages[0]));
     assert_eq!(runs[4].2, Color(0xAA00_00FF));
     world.run(marks::SET_LINK, &Args::new());
     world.run(marks::SET_COLOR, &Args::new());
     world.pick(0, 6, 12);
     world.run(marks::SET_HIGHLIGHT, &Args::new());
     let pages = world.settle();
-    assert_eq!(rules(&paint(&pages[0], &geometry)).len(), 0);
-    assert_eq!(paint(&pages[0], &geometry).items.len(), 2, "one run of letters to a line again");
+    assert_eq!(rules(&paint(&pages[0])).len(), 0);
+    assert_eq!(paint(&pages[0]).items.len(), 2, "one run of letters to a line again");
 }
 
 #[test]
@@ -3907,7 +3951,7 @@ fn a_link_leads_only_where_an_address_can() {
     pages.set_resources(Resources::new().with(book()));
     pages.update(&doc);
     assert!(pages.run(usize::MAX));
-    let list = paint(&pages.pages()[0], &sheet(260, 2000));
+    let list = paint(&pages.pages()[0]);
     assert_eq!(glyph_runs(&list).iter().map(|run| run.2).collect::<Vec<_>>(), [Color::BLACK]);
     assert_eq!(rules(&list).len(), 0);
 }
@@ -4015,7 +4059,7 @@ fn a_picture_is_a_character_of_its_line_and_stands_on_the_baseline() {
     assert_eq!(row.baseline, pt(30));
     assert_eq!(row.height, pt(30).plus(plain.height.minus(plain.baseline)));
     assert_eq!(found[1].y, found[0].y.plus(row.height));
-    let list = paint(&pages[0], &geometry);
+    let list = paint(&pages[0]);
     let shown = pictures(&list);
     assert_eq!(shown.len(), 1);
     let (src, rect) = &shown[0];
@@ -4031,16 +4075,16 @@ fn a_picture_is_a_character_of_its_line_and_stands_on_the_baseline() {
     assert_eq!(caret(&world, 2, Affinity::After), rect.x);
     assert_eq!(caret(&world, 3, Affinity::Before), rect.x.plus(pt(40)));
     // A click on its left half goes before it, on its right half after it.
-    let click = |x: Au| ed_layout::hit(&pages[0], &geometry, x, rect.y.plus(pt(5))).unwrap().offset;
+    let click = |x: Au| ed_layout::hit(&pages[0], x, rect.y.plus(pt(5))).unwrap().offset;
     assert_eq!((click(rect.x.plus(pt(5))), click(rect.x.plus(pt(35)))), (2, 3));
     // Text typed after it is text; erasing backwards takes the picture whole.
     world.type_text("x");
     assert_eq!(world.texts()[0], "ab\u{FFFC}xcd");
-    assert_eq!(pictures(&paint(&world.settle()[0], &geometry)).len(), 1);
+    assert_eq!(pictures(&paint(&world.settle()[0])).len(), 1);
     world.run(editing::DELETE_BACKWARD, &Args::new());
     world.run(editing::DELETE_BACKWARD, &Args::new());
     assert_eq!(world.texts()[0], "abcd");
-    assert_eq!(pictures(&paint(&world.settle()[0], &geometry)).len(), 0);
+    assert_eq!(pictures(&paint(&world.settle()[0])).len(), 0);
 }
 
 #[test]
@@ -4051,7 +4095,7 @@ fn a_picture_wider_than_its_line_is_set_as_wide_as_the_line_and_keeps_its_shape(
     world.list(0, list::DECIMAL);
     let pages = world.settle();
     let geometry = world.pages.geometry();
-    let shown = pictures(&paint(&pages[0], &geometry));
+    let shown = pictures(&paint(&pages[0]));
     // The line has 240 points less the item's 24: the picture is set to that, at the same shape.
     assert_eq!((shown[0].1.width, shown[0].1.height), (pt(216), pt(45)));
     assert_eq!(pieces(&pages[0], &geometry)[0].text.para.rows.len(), 2, "on a line of its own");
@@ -4059,7 +4103,7 @@ fn a_picture_wider_than_its_line_is_set_as_wide_as_the_line_and_keeps_its_shape(
     world.pick(0, 1, 2);
     let length = |points: i32| int(i64::from(pt(points).0));
     world.run(image::SET_IMAGE_SIZE, &Args::new().with("width", length(20)).with("height", length(10)));
-    let shown = pictures(&paint(&world.settle()[0], &geometry));
+    let shown = pictures(&paint(&world.settle()[0]));
     assert_eq!((shown[0].1.width, shown[0].1.height), (pt(20), pt(10)));
     world.pick(0, 0, 2);
     let both = Args::new().with("width", length(20)).with("height", length(10));
@@ -4110,7 +4154,7 @@ fn a_picture_is_fetched_only_from_where_one_can_be_and_has_a_size_that_makes_sen
     for src in ["https://example.com/a.png", "HTTP://example.com/a.png", "/media/1/a.png"] {
         world.run(image::INSERT_IMAGE, &sized().with("src", word(src)));
     }
-    assert_eq!(pictures(&paint(&world.settle()[0], &world.pages.geometry())).len(), 3);
+    assert_eq!(pictures(&paint(&world.settle()[0])).len(), 3);
     // A picture written into the document itself, of a kind that is only a picture.
     let mut inside = World::new(sheet(260, 2000));
     inside.write(&["a"]);
@@ -4122,7 +4166,7 @@ fn a_picture_is_fetched_only_from_where_one_can_be_and_has_a_size_that_makes_sen
     ] {
         inside.run(image::INSERT_IMAGE, &sized().with("src", word(src)));
     }
-    assert_eq!(pictures(&paint(&inside.settle()[0], &inside.pages.geometry())).len(), 4);
+    assert_eq!(pictures(&paint(&inside.settle()[0])).len(), 4);
     let huge = format!("data:image/png;base64,{}", "A".repeat(4 << 20));
     let bad = inside.try_run(image::INSERT_IMAGE, &sized().with("src", word(&huge)));
     assert_eq!(bad, Err(CommandError::BadArg(Arc::from("src"))), "more than four million letters");
@@ -4140,7 +4184,7 @@ fn a_picture_is_fetched_only_from_where_one_can_be_and_has_a_size_that_makes_sen
     pages.set_resources(Resources::new().with(book()));
     pages.update(&doc);
     assert!(pages.run(usize::MAX) && !pages.gave_up());
-    let shown = pictures(&paint(&pages.pages()[0], &sheet(260, 9000)));
+    let shown = pictures(&paint(&pages.pages()[0]));
     let found: Vec<_> = shown.iter().map(|(_, rect)| (rect.width, rect.height)).collect();
     assert_eq!(found, [(pt(1), pt(4000)), (pt(100), pt(100))]);
 }
@@ -4159,7 +4203,7 @@ fn an_object_of_no_size_or_any_size_is_set_at_one_that_can_be_drawn() {
         pages.set_resources(Resources::new().with(book()));
         pages.update(&doc);
         assert!(pages.run(usize::MAX) && !pages.gave_up());
-        let shown = pictures(&paint(&pages.pages()[0], &sheet(260, 200)));
+        let shown = pictures(&paint(&pages.pages()[0]));
         assert_eq!((shown[0].1.width, shown[0].1.height), (expected, pt(1)), "width {width}");
     }
 }
@@ -4182,7 +4226,7 @@ fn a_picture_takes_the_look_beside_it_and_two_pictures_are_not_one() {
         Ok(Ran::NotApplicable),
         "two pictures are picked"
     );
-    assert_eq!(pictures(&paint(&world.settle()[0], &world.pages.geometry())).len(), 2);
+    assert_eq!(pictures(&paint(&world.settle()[0])).len(), 2);
 }
 
 /// The left and right edge of the letters of a row, white space not counted, from the left of its box.
@@ -4490,7 +4534,7 @@ fn every_page_has_its_line_at_the_head_and_the_foot_with_its_number() {
     assert!(count >= 3);
     let plain: Vec<List> = (0..count).map(|page| world.pages.show(page).unwrap()).collect();
     for (shown, page) in plain.iter().zip(&pages) {
-        assert_eq!(*shown, paint(page, &world.pages.geometry()), "nothing but the content");
+        assert_eq!(*shown, paint(page), "nothing but the content");
     }
     let line = |text: &str, align: &str| Args::new().with("text", word(text)).with("align", word(align));
     world.run(document::SET_HEADER, &line("Agreement", "start"));
@@ -4545,7 +4589,7 @@ fn every_page_has_its_line_at_the_head_and_the_foot_with_its_number() {
     world.pages.update(world.editor.view());
     assert!(world.pages.run(usize::MAX));
     let page = &world.pages.pages()[0];
-    assert_eq!(world.pages.show(0).unwrap(), paint(page, &world.pages.geometry()));
+    assert_eq!(world.pages.show(0).unwrap(), paint(page));
     assert_eq!(world.pages.show(count + 5), None);
     let long = "x".repeat(501);
     for (text, align, name) in [
@@ -4719,9 +4763,8 @@ fn a_field_s_own_colour_fills_its_box_until_it_is_taken_away() {
     let mut world = World::new(sheet(260, 2000));
     world.write(&["abcd"]);
     world.field(0, 2, "f1", "Name", "text");
-    let geometry = world.pages.geometry();
     let fills = |world: &mut World| -> Vec<Color> {
-        let list = paint(&world.settle()[0], &geometry);
+        let list = paint(&world.settle()[0]);
         let fill = |item: &Item| match item {
             Item::Fill { color, .. } => Some(*color),
             _ => None,
@@ -4834,8 +4877,7 @@ fn a_field_in_a_cell_is_told_where_it_is_drawn() {
         world.pages.update(world.editor.view());
         while !world.pages.run(2) {}
         let pages = world.pages.pages().to_vec();
-        let geometry = world.pages.geometry();
-        let drawn = boxes(&paint(&pages[0], &geometry));
+        let drawn = boxes(&paint(&pages[0]));
         let node = world.block(cell);
         let told = world.pages.object(node, 0).map(|(_, rect)| rect);
         assert_eq!(drawn.len(), 1, "{words}");
@@ -4858,7 +4900,7 @@ fn a_signature_s_box_is_centred_on_its_line() {
     let found = pieces(&pages[0], &geometry);
     let row = &found[0].text.para.rows[0];
     let baseline = found[0].y.plus(row.top).plus(row.baseline);
-    let shown = boxes(&paint(&pages[0], &geometry));
+    let shown = boxes(&paint(&pages[0]));
     let rect = shown[0].1;
     // Its middle is a quarter of its name's size (ten and a half points) above the baseline, and
     // the line holds all of it.
@@ -4874,7 +4916,7 @@ fn a_signature_s_box_is_centred_on_its_line() {
     let pages = world.settle();
     let found = pieces(&pages[0], &geometry);
     let row = &found[0].text.para.rows[0];
-    let rect = boxes(&paint(&pages[0], &geometry))[0].1;
+    let rect = boxes(&paint(&pages[0]))[0].1;
     assert!(rect.y.plus(rect.height) < found[0].y.plus(row.top).plus(row.baseline).plus(pt(6)), "{rect:?}");
 }
 
@@ -4891,13 +4933,10 @@ fn a_field_in_a_nested_or_split_cell_is_told_where_it_is_drawn() {
             world.run(field::INSERT_FIELD, &args.with("width", int(2400)).with("height", int(960)));
         }
         let pages = world.settle();
-        let geometry = world.pages.geometry();
         let drawn: Vec<(usize, ed_display::Rect)> = pages
             .iter()
             .enumerate()
-            .flat_map(|(number, page)| {
-                boxes(&paint(page, &geometry)).into_iter().map(move |(_, rect)| (number, rect))
-            })
+            .flat_map(|(number, page)| boxes(&paint(page)).into_iter().map(move |(_, rect)| (number, rect)))
             .collect();
         for block in [3, 4] {
             let told = world.pages.object(world.block(block), 1);
@@ -5010,7 +5049,7 @@ fn a_field_is_a_box_in_its_line_that_shows_its_name_until_it_is_filled() {
     // a line of its text, twenty to fourteen of its size.
     assert_eq!(row.line.width, plain.line.width.plus(pt(60)));
     assert_eq!(row.baseline, Au(1097));
-    let list = paint(&pages[0], &geometry);
+    let list = paint(&pages[0]);
     let shown = boxes(&list);
     assert_eq!(shown.len(), 1);
     let (color, rect) = shown[0];
@@ -5036,7 +5075,7 @@ fn a_field_is_a_box_in_its_line_that_shows_its_name_until_it_is_filled() {
     // Filled by a party, it shows what it was filled with, in another colour.
     world.pick(0, 2, 3);
     world.run(field::SET_FIELD, &Args::new().with("value", word("Saad")).with("party", word("p")));
-    let list = paint(&world.settle()[0], &geometry);
+    let list = paint(&world.settle()[0]);
     assert_eq!(boxes(&list), [(field::FILLED, rect)]);
     let inside: Vec<_> =
         lettered(&list).into_iter().filter(|run| run.3 == "Saad" && run.0 >= rect.x).collect();
@@ -5044,10 +5083,10 @@ fn a_field_is_a_box_in_its_line_that_shows_its_name_until_it_is_filled() {
     // Emptied again by its name, wherever the caret is, it shows its name again.
     world.caret(1, 0);
     world.fill("f1", "");
-    assert_eq!(boxes(&paint(&world.settle()[0], &geometry)), [(field::EMPTY, rect)]);
+    assert_eq!(boxes(&paint(&world.settle()[0])), [(field::EMPTY, rect)]);
     // A box grows to hold its text, with four points on each side.
     world.fill("f1", "A much longer value");
-    let wide = boxes(&paint(&world.settle()[0], &geometry))[0].1;
+    let wide = boxes(&paint(&world.settle()[0]))[0].1;
     assert_eq!(wide.width, rows[3].line.width.plus(pt(8)));
     assert_eq!((wide.x, wide.height), (rect.x, rect.height));
     // Text typed after it is text; erasing backwards takes the field whole.
@@ -5058,7 +5097,7 @@ fn a_field_is_a_box_in_its_line_that_shows_its_name_until_it_is_filled() {
     world.run(editing::DELETE_BACKWARD, &Args::new());
     world.run(editing::DELETE_BACKWARD, &Args::new());
     assert_eq!(world.texts()[0], "abcd");
-    assert_eq!(boxes(&paint(&world.settle()[0], &geometry)).len(), 0);
+    assert_eq!(boxes(&paint(&world.settle()[0])).len(), 0);
 }
 
 #[test]
@@ -5071,10 +5110,10 @@ fn a_field_too_long_for_its_line_goes_on_over_lines_in_its_box_and_a_signature_i
     // A field a party fills is a box, whatever it is filled with.
     world.run(field::SET_FIELD, &Args::new().with("id", word("long")).with("party", word("p")));
     world.fill("long", "one line");
-    let one = boxes(&paint(&world.settle()[0], &geometry))[0].1;
+    let one = boxes(&paint(&world.settle()[0]))[0].1;
     world.fill("long", &LATIN.repeat(2));
     let pages = world.settle();
-    let list = paint(&pages[0], &geometry);
+    let list = paint(&pages[0]);
     // Nothing of it is cut: every word is on the page, on as many lines as it needs, in a box no
     // wider than a line and as tall as its lines.
     let shown = boxes(&list);
@@ -5098,7 +5137,7 @@ fn a_field_too_long_for_its_line_goes_on_over_lines_in_its_box_and_a_signature_i
     // a box is set whole on a page, and one taller than its page would hide its end.
     world.fill("long", &LATIN.repeat(40)[..3500]);
     let pages = world.settle();
-    let list = paint(&pages[0], &geometry);
+    let list = paint(&pages[0]);
     let tall = boxes(&list)[0].1;
     let lines: Vec<_> = lettered(&list)
         .into_iter()
@@ -5113,13 +5152,13 @@ fn a_field_too_long_for_its_line_goes_on_over_lines_in_its_box_and_a_signature_i
     // A box asked wider than its line is as wide as the line.
     let wide = Args::new().with("id", word("long")).with("value", word("x"));
     world.run(field::SET_FIELD, &wide.with("width", int(i64::from(pt(480).0))));
-    assert_eq!(boxes(&paint(&world.settle()[0], &geometry))[0].1.width, pt(240));
+    assert_eq!(boxes(&paint(&world.settle()[0]))[0].1.width, pt(240));
     world.fill("long", &LATIN.repeat(2));
     // A signature waits as a box with its name; signed, it is the picture it was signed with.
     assert_eq!((shown.len(), shown[1].0), (2, field::WAITED_FOR), "a signature is waited for");
     assert_eq!(pictures(&list).len(), 0);
     world.fill("sign", "/signatures/1.png");
-    let list = paint(&world.settle()[0], &geometry);
+    let list = paint(&world.settle()[0]);
     let signed = pictures(&list);
     assert_eq!(signed.len(), 1);
     assert_eq!(
@@ -5130,7 +5169,7 @@ fn a_field_too_long_for_its_line_goes_on_over_lines_in_its_box_and_a_signature_i
     // What is no address of a picture is shown as text, and so is an address in a field of text.
     world.fill("sign", "signed by hand");
     world.fill("long", "/signatures/1.png");
-    let list = paint(&world.settle()[0], &geometry);
+    let list = paint(&world.settle()[0]);
     assert_eq!(pictures(&list).len(), 0);
     assert_eq!(boxes(&list).iter().map(|shown| shown.0).collect::<Vec<_>>(), [field::FILLED, field::FILLED]);
 }
@@ -5248,8 +5287,7 @@ fn commands_about_fields_refuse_what_makes_no_sense() {
     assert_eq!(said(&world, field::DATA), Some(word(r#"{"required":true}"#)));
     world.run(field::SET_FIELD, &Args::new().with("id", word("b")).with("party", word("")));
     assert_eq!(said(&world, field::PARTY), None);
-    let geometry = world.pages.geometry();
-    let shown = boxes(&paint(&world.settle()[0], &geometry));
+    let shown = boxes(&paint(&world.settle()[0]));
     // Thirty points is still one line of words: the box is as tall as its text's line.
     assert_eq!((shown[1].1.width, shown[1].1.height), (pt(90), Au(1097)));
     assert_eq!(shown[0].0, field::FILLED);
@@ -5282,7 +5320,7 @@ fn a_field_with_nothing_sensible_stored_still_has_a_box() {
     pages.set_resources(Resources::new().with(book()));
     pages.update(&doc);
     assert!(pages.run(usize::MAX));
-    let list = paint(&pages.pages()[0], &sheet(260, 2000));
+    let list = paint(&pages.pages()[0]);
     // No picture is fetched from what is no address; the box has the width nobody said and is no
     // shorter than its text.
     assert_eq!(pictures(&list).len(), 0);
@@ -5380,7 +5418,7 @@ fn a_clause_is_a_numbered_title_and_the_blocks_that_say_they_belong_to_it() {
     assert_eq!(world.labels()[1], "1.");
     world.run(clause::SET_CLAUSE, &named().with("accepted", AttrValue::Bool(false)));
     assert_eq!(world.labels(), ["", "", "", "1.", "", "", ""]);
-    let list = paint(&world.settle()[0], &geometry);
+    let list = paint(&world.settle()[0]);
     let grey: Vec<_> = list
         .items
         .iter()
@@ -5395,7 +5433,7 @@ fn a_clause_is_a_numbered_title_and_the_blocks_that_say_they_belong_to_it() {
     world.run(editing::SPLIT_BLOCK, &Args::new());
     world.type_text("More");
     let struck = |world: &mut World| -> (usize, usize) {
-        let list = paint(&world.settle()[0], &geometry);
+        let list = paint(&world.settle()[0]);
         let lines = list
             .items
             .iter()
@@ -5662,7 +5700,7 @@ fn a_rule_is_an_empty_paragraph_with_a_line_across_it() {
     assert!(is_rule(&world, 1) && !is_rule(&world, 0) && !is_rule(&world, 2));
     let pages = world.settle();
     let found = pieces(&pages[0], &geometry);
-    let lines = ruled(&paint(&pages[0], &geometry));
+    let lines = ruled(&paint(&pages[0]));
     assert_eq!(lines.len(), 1);
     // The line goes across the whole text area, through the middle of the rule's one line.
     let row = &found[1].text.para.rows[0];
@@ -5674,7 +5712,7 @@ fn a_rule_is_an_empty_paragraph_with_a_line_across_it() {
     assert_eq!(world.texts(), ["above", "", "", "", "below"]);
     assert!(is_rule(&world, 2) && !is_rule(&world, 3));
     assert_eq!(world.head(), (3, 0));
-    assert_eq!(ruled(&paint(&world.settle()[0], &geometry)).len(), 2);
+    assert_eq!(ruled(&paint(&world.settle()[0])).len(), 2);
     // A new block asked for on a rule is a paragraph, not a second rule.
     world.caret(1, 0);
     world.run(editing::SPLIT_BLOCK, &Args::new());
@@ -5691,7 +5729,7 @@ fn a_rule_is_an_empty_paragraph_with_a_line_across_it() {
     world.run(editing::DELETE_BACKWARD, &Args::new());
     assert_eq!(world.texts(), ["above", "x", "", "below"]);
     assert!(!is_rule(&world, 2), "then the rule");
-    assert_eq!(ruled(&paint(&world.settle()[0], &geometry)).len(), 0);
+    assert_eq!(ruled(&paint(&world.settle()[0])).len(), 0);
     // An empty title is not made a rule of: the rule goes after it.
     world.caret(2, 0);
     world.run(heading::SET_HEADING, &Args::new().with("level", int(1)));
@@ -5740,7 +5778,7 @@ fn cells_of_a_row_are_made_one_cell_and_cells_again() {
     assert_eq!(found[4].x, plain[4].x, "the last cell stays where it was");
     assert_eq!(found[5].y, found[2].y.plus(line.times(2)).plus(table::PAD_V.times(2)), "a taller row");
     // No line goes down through the cell: the line between the two columns starts at the second row.
-    let (across, down) = ruled_both(&paint(&pages[0], &geometry));
+    let (across, down) = ruled_both(&paint(&pages[0]));
     assert_eq!((across.len(), down.len()), (3, 5));
     let top = across[0].y;
     let starts: Vec<_> = down.iter().map(|rule| (rule.x, rule.y)).collect();
@@ -5816,7 +5854,7 @@ fn merging_reaches_whole_cells_and_refuses_what_is_no_row_of_cells() {
     let found = pieces(&pages[0], &geometry);
     assert!(found[1..6].iter().all(|piece| piece.x == found[1].x));
     assert_eq!(found[1].fragment.size.inline, pt(240).minus(table::PAD.times(2)));
-    let (_, down) = ruled_both(&paint(&pages[0], &geometry));
+    let (_, down) = ruled_both(&paint(&pages[0]));
     assert_eq!(down.len(), 5, "two lines at the sides, three more in the second row");
     // Made cells again: the first keeps everything, the others come back empty.
     world.caret(3, 0);
@@ -5825,7 +5863,7 @@ fn merging_reaches_whole_cells_and_refuses_what_is_no_row_of_cells() {
     assert_eq!(texts[1..9], ["c1", "c2", "c3", "more", "c4", "", "", ""]);
     assert_eq!(texts.len(), 14);
     let pages = world.settle();
-    let (_, down) = ruled_both(&paint(&pages[0], &geometry));
+    let (_, down) = ruled_both(&paint(&pages[0]));
     assert_eq!(down.len(), 5, "five lines down the whole table");
     assert!(down.iter().all(|rule| rule.y == down[0].y));
 }
@@ -5842,7 +5880,7 @@ fn a_column_is_as_wide_as_it_says_and_the_others_share_what_is_left() {
     let starts = |world: &mut World| {
         let pages = world.settle();
         let found = pieces(&pages[0], &geometry);
-        let (across, _) = ruled_both(&paint(&pages[0], &geometry));
+        let (across, _) = ruled_both(&paint(&pages[0]));
         let x = |at: usize| found[at].x.minus(pt(10)).minus(table::PAD);
         ([x(1), x(2), x(3)], across[0].width.minus(table::RULE))
     };
@@ -5903,7 +5941,7 @@ fn a_cell_over_several_columns_keeps_its_place_when_columns_come_and_go() {
         let pages = world.settle();
         let found = pieces(&pages[0], &geometry);
         let merged = world.texts().iter().position(|text| text == "c2").unwrap();
-        let (_, down) = ruled_both(&paint(&pages[0], &geometry));
+        let (_, down) = ruled_both(&paint(&pages[0]));
         let mut stands: Vec<Au> = down.iter().map(|rule| rule.x).collect();
         stands.sort();
         stands.dedup();
@@ -5948,7 +5986,7 @@ fn a_cell_over_several_columns_keeps_its_place_when_columns_come_and_go() {
     assert!(!texts.contains(&"c2".to_owned()) && !texts.contains(&"c4".to_owned()));
     // What it held went with its first column; it still lies over the columns that are left.
     let pages = world.settle();
-    let (_, down) = ruled_both(&paint(&pages[0], &geometry));
+    let (_, down) = ruled_both(&paint(&pages[0]));
     assert_eq!(down.len(), 6, "five columns");
     assert_eq!(
         down.iter().filter(|rule| rule.y != down[0].y).count(),
@@ -5978,7 +6016,7 @@ fn cells_are_merged_down_and_across_and_rows_under_one_cell_stay_on_one_page() {
     assert_eq!((found[3].x, found[3].y), (found[2].x, found[2].y.plus(line)));
     assert_eq!((found[5].y, found[7].y), (plain[4].y, plain[7].y), "the rows are as tall as they were");
     // The line between the two rows stops at the cell; every line down is whole.
-    let (across, down) = ruled_both(&paint(&pages[0], &geometry));
+    let (across, down) = ruled_both(&paint(&pages[0]));
     assert_eq!((across.len(), down.len()), (5, 4));
     let second: Vec<_> = across.iter().filter(|rule| rule.y == across[0].y.plus(row)).collect();
     assert_eq!(second.len(), 2);
@@ -6012,7 +6050,7 @@ fn cells_are_merged_down_and_across_and_rows_under_one_cell_stay_on_one_page() {
     let pages = world.settle();
     let found = pieces(&pages[0], &geometry);
     assert!(found[1..7].iter().all(|piece| piece.x == found[1].x), "one cell holds them all");
-    let (across, down) = ruled_both(&paint(&pages[0], &geometry));
+    let (across, down) = ruled_both(&paint(&pages[0]));
     assert_eq!((across.len(), down.len()), (3, 4), "no line across or down goes through it");
     // Made cells again: six cells, the first holding everything.
     world.caret(3, 0);
@@ -6020,7 +6058,7 @@ fn cells_are_merged_down_and_across_and_rows_under_one_cell_stay_on_one_page() {
     let texts = world.texts();
     assert_eq!(texts[7..12], ["", "", "", "", ""]);
     assert_eq!(texts.len(), 16);
-    let (across, down) = ruled_both(&paint(&world.settle()[0], &geometry));
+    let (across, down) = ruled_both(&paint(&world.settle()[0]));
     assert_eq!((across.len(), down.len()), (4, 4));
 }
 
@@ -6115,7 +6153,7 @@ fn rows_a_cell_lies_over_start_a_page_together() {
     let geometry = world.pages.geometry();
     let bottom = geometry.top.plus(geometry.body().block);
     for (number, page) in pages.iter().enumerate() {
-        let lowest = rules(&paint(page, &geometry)).iter().map(|rule| rule.y.plus(rule.height)).max();
+        let lowest = rules(&paint(page)).iter().map(|rule| rule.y.plus(rule.height)).max();
         assert!(lowest.is_none_or(|lowest| lowest <= bottom.plus(table::RULE)), "page {number}: {lowest:?}");
     }
 }
@@ -6128,7 +6166,7 @@ fn a_table_is_drawn_with_all_its_lines_or_those_between_its_columns_or_none() {
     world.name_cells();
     let geometry = world.pages.geometry();
     let count = |world: &mut World| {
-        let (across, down) = ruled_both(&paint(&world.settle()[0], &geometry));
+        let (across, down) = ruled_both(&paint(&world.settle()[0]));
         (across.len(), down.len())
     };
     let cells = |world: &mut World| {
@@ -6141,7 +6179,7 @@ fn a_table_is_drawn_with_all_its_lines_or_those_between_its_columns_or_none() {
     world.caret(3, 0);
     world.run(table::SET_TABLE_LINES, &lines(table::LINES_BETWEEN));
     assert_eq!(count(&mut world), (0, 2), "the two lines between three columns");
-    let (_, down) = ruled_both(&paint(&world.settle()[0], &geometry));
+    let (_, down) = ruled_both(&paint(&world.settle()[0]));
     assert_eq!([down[0].x, down[1].x], [pt(90), pt(170)]);
     world.run(table::SET_TABLE_LINES, &lines(table::NO_LINES));
     assert_eq!(count(&mut world), (0, 0));
@@ -6169,7 +6207,7 @@ fn a_table_is_drawn_with_all_its_lines_or_those_between_its_columns_or_none() {
     pages.set_resources(Resources::new().with(book()));
     pages.update(&doc);
     assert!(pages.run(usize::MAX));
-    let (across, down) = ruled_both(&paint(&pages.pages()[0], &sheet(260, 2000)));
+    let (across, down) = ruled_both(&paint(&pages.pages()[0]));
     assert_eq!((across.len(), down.len()), ruled);
 }
 
@@ -6195,7 +6233,7 @@ fn lines_down_stand_where_cells_start_and_cells_are_as_wide_as_their_columns() {
     assert_eq!(found[place(&world, "c8")].x, pt(50).plus(table::PAD));
     // The line after the first column stands in the first row, stops for the middle one, and stands
     // again in the last: two lines there, not one from top to bottom.
-    let (across, down) = ruled_both(&paint(&pages[0], &geometry));
+    let (across, down) = ruled_both(&paint(&pages[0]));
     let tops: Vec<Au> = across.iter().map(|rule| rule.y).collect();
     let at = |x: i32| -> Vec<(Au, Au)> {
         down.iter()
@@ -6223,9 +6261,7 @@ fn lines_down_stand_where_cells_start_and_cells_are_as_wide_as_their_columns() {
     let under = last.y.plus(last.fragment.size.block).plus(table::PAD_V.times(2));
     assert_eq!(found[place(&world, "c7")].y, under);
     // Text in a cell that is not shown takes no room: the rows are as tall as they were.
-    let rows = |pages: &[Page]| {
-        ruled_both(&paint(&pages[0], &geometry)).0.iter().map(|rule| rule.y).collect::<Vec<_>>()
-    };
+    let rows = |pages: &[Page]| ruled_both(&paint(&pages[0])).0.iter().map(|rule| rule.y).collect::<Vec<_>>();
     let before = rows(&pages);
     let hidden = ed_model::cell_child_id(
         world.doc().parent_of(world.doc().parent_of(world.block(1)).unwrap()).unwrap(),
@@ -6292,7 +6328,7 @@ fn widths_stored_by_hand_still_give_a_table_that_fits() {
     narrow.table(0, 1, 4);
     let geometry = narrow.pages.geometry();
     let pages = narrow.settle();
-    let (across, _) = ruled_both(&paint(&pages[0], &geometry));
+    let (across, _) = ruled_both(&paint(&pages[0]));
     let found = pieces(&pages[0], &geometry);
     let column = found[2].x.minus(found[1].x);
     assert!(column < pt(10), "narrower than ten points, since there is no more room");
@@ -6348,9 +6384,8 @@ fn a_part_of_a_table_on_a_new_page_has_its_top_line_whole_and_a_split_row_keeps_
         })
         .unwrap();
     let mut world = made(height);
-    let geometry = world.pages.geometry();
     let pages = world.settle();
-    let (across, _) = ruled_both(&paint(&pages[page], &geometry));
+    let (across, _) = ruled_both(&paint(&pages[page]));
     let top = across.iter().map(|rule| rule.y).min().unwrap();
     let first: Vec<_> = across.iter().filter(|rule| rule.y == top).collect();
     assert_eq!(first.len(), 1);
@@ -6373,7 +6408,7 @@ fn merging_widens_until_no_cell_lies_half_inside_and_splitting_takes_the_caret_s
     // The last two cells of the first row are one cell; the third and fourth of the second row another.
     merge(&mut world, "c4", "c5");
     merge(&mut world, "c8", "c9");
-    let downs = |world: &mut World| ruled_both(&paint(&world.settle()[0], &geometry)).1.len();
+    let downs = |world: &mut World| ruled_both(&paint(&world.settle()[0])).1.len();
     assert_eq!(downs(&mut world), 6, "six lines, two of them in one row only");
     let wide = |world: &mut World, text: &str| {
         let pages = world.settle();
@@ -6556,13 +6591,13 @@ fn a_cell_has_a_colour_behind_it_and_its_content_stands_where_it_says() {
     let (green, grey) = (Color(0xE2EF_DAFF), Color(0xF9FA_FBFF));
     let fill = |color: Color| Args::new().with("value", int(i64::from(color.0)));
     let tops = |world: &mut World| -> Vec<Au> {
-        ruled_both(&paint(&world.settle()[0], &geometry)).0.iter().map(|rule| rule.y).collect()
+        ruled_both(&paint(&world.settle()[0])).0.iter().map(|rule| rule.y).collect()
     };
     let rows = tops(&mut world);
     // The first cell, with a colour: behind the whole cell, as tall as its row, drawn before its text.
     world.caret(1, 0);
     world.run(table::SET_CELL_FILL, &fill(green));
-    let list = paint(&world.settle()[0], &geometry);
+    let list = paint(&world.settle()[0]);
     let behind = shades(&list, green);
     assert_eq!(behind.len(), 1);
     assert_eq!((behind[0].x, behind[0].y), (pt(10), rows[0]));
@@ -6575,13 +6610,13 @@ fn a_cell_has_a_colour_behind_it_and_its_content_stands_where_it_says() {
     // Every cell that what is picked reaches into; a merged cell has its colour behind all of it.
     world.across((3, 0), (4, 1));
     world.run(table::SET_CELL_FILL, &fill(grey));
-    assert_eq!(shades(&paint(&world.settle()[0], &geometry), grey).len(), 2);
+    assert_eq!(shades(&paint(&world.settle()[0]), grey).len(), 2);
     world.run(table::MERGE_CELLS, &Args::new());
-    let wide = shades(&paint(&world.settle()[0], &geometry), grey);
+    let wide = shades(&paint(&world.settle()[0]), grey);
     assert_eq!((wide.len(), wide[0].width, wide[0].y), (1, pt(240), rows[1]));
     world.run(table::SET_CELL_FILL, &Args::new());
-    assert_eq!(shades(&paint(&world.settle()[0], &geometry), grey).len(), 0);
-    assert_eq!(shades(&paint(&world.settle()[0], &geometry), green).len(), 1, "the other cell keeps its own");
+    assert_eq!(shades(&paint(&world.settle()[0]), grey).len(), 0);
+    assert_eq!(shades(&paint(&world.settle()[0]), green).len(), 1, "the other cell keeps its own");
     // The merged cell holds two blocks now: the second row is taller than it was.
     let rows = tops(&mut world);
     // What is no colour.
@@ -6662,7 +6697,7 @@ fn what_cells_say_by_hand_still_gives_a_table_and_a_cell_over_pages_keeps_its_co
         pages.set_resources(Resources::new().with(book()));
         pages.update(doc);
         assert!(pages.run(usize::MAX));
-        let list = paint(&pages.pages()[0], &sheet(260, 3000));
+        let list = paint(&pages.pages()[0]);
         let found = pieces(&pages.pages()[0], &sheet(260, 3000));
         let across = ruled_both(&list).0;
         (list.items.len(), found[1].y, across[1].y.minus(across[0].y))
@@ -6694,7 +6729,7 @@ fn what_cells_say_by_hand_still_gives_a_table_and_a_cell_over_pages_keeps_its_co
     let pages = world.settle();
     assert!(pages.len() > 2);
     for (number, page) in pages.iter().enumerate() {
-        let list = paint(page, &geometry);
+        let list = paint(page);
         let behind = shades(&list, pink);
         let cell = pieces(page, &geometry).into_iter().find(|piece| piece.node == world.block(1));
         assert_eq!(behind.len(), usize::from(cell.is_some()), "page {number}");
@@ -6771,7 +6806,7 @@ fn a_field_that_floats_takes_no_room_and_is_drawn_over_the_page_from_its_block_s
     );
     assert_eq!((found[1].y, found[2].y), (plain[1].0, plain[2].0));
     // Its box stands a hundred points across and thirty down from the corner of its block.
-    let list = paint(&pages[0], &geometry);
+    let list = paint(&pages[0]);
     let shown = boxes(&list);
     assert_eq!(shown.len(), 1);
     let rect = shown[0].1;
@@ -6794,18 +6829,18 @@ fn a_field_that_floats_takes_no_room_and_is_drawn_over_the_page_from_its_block_s
     // In a block that starts at the right, across is from the right.
     world.caret(0, 0);
     world.run(paragraph::SET_DIRECTION, &Args::new().with("value", word("rtl")));
-    let rtl = boxes(&paint(&world.settle()[0], &geometry))[0].1;
+    let rtl = boxes(&paint(&world.settle()[0]))[0].1;
     assert_eq!((rtl.x, rtl.y), (pt(10 + 240 - 100 - 60), rect.y));
     world.run(paragraph::SET_DIRECTION, &Args::new());
     // Moved by its name; a field floats only if it says both how far across and how far down.
     let named = || Args::new().with("id", word("sign"));
     world.run(field::SET_FIELD, &named().with("x", far(-5)).with("y", far(0)));
-    let moved = boxes(&paint(&world.settle()[0], &geometry))[0].1;
+    let moved = boxes(&paint(&world.settle()[0]))[0].1;
     assert_eq!((moved.x, moved.y), (found[0].x.minus(pt(5)), found[0].y));
     // Signed, it is the picture it was signed with, where it floats.
     world.run(field::SET_FIELD, &named().with("value", word("/signatures/1.png")));
     let pages = world.settle();
-    let signed = pictures(&paint(&pages[0], &geometry));
+    let signed = pictures(&paint(&pages[0]));
     assert_eq!((signed.len(), signed[0].1.x, signed[0].1.y), (1, moved.x, moved.y));
     assert_eq!(pieces(&pages[0], &geometry)[0].text.para.rows[0].line.width, plain[0].1.line.width);
     world.run(field::SET_FIELD, &named().with("value", word("")));
@@ -6843,7 +6878,7 @@ fn a_field_floats_once_from_a_block_on_two_pages_and_stored_by_hand_stays_near()
     let geometry = world.pages.geometry();
     let pages = world.settle();
     assert!(pages.len() > 1);
-    let counts: Vec<usize> = pages.iter().map(|page| boxes(&paint(page, &geometry)).len()).collect();
+    let counts: Vec<usize> = pages.iter().map(|page| boxes(&paint(page)).len()).collect();
     assert_eq!(counts.iter().sum::<usize>(), 1);
     assert_eq!(counts[0], 1);
     // Stored further than a field may float: brought back to as far as it may.
@@ -6857,7 +6892,7 @@ fn a_field_floats_once_from_a_block_on_two_pages_and_stored_by_hand_stays_near()
     assert!(other.run(usize::MAX));
     let block =
         pieces(&other.pages()[0], &geometry).into_iter().find(|piece| piece.node == world.block(1)).unwrap();
-    let rect = boxes(&paint(&other.pages()[0], &geometry))[0].1;
+    let rect = boxes(&paint(&other.pages()[0]))[0].1;
     assert_eq!((rect.x, rect.y), (block.x.plus(pt(4000)), Au(block.y.0 - pt(4000).0)));
     // What is no number is not said: the field is in its line.
     let changes = vec![(key(field::X), Some(word("far")))];
@@ -6866,7 +6901,7 @@ fn a_field_floats_once_from_a_block_on_two_pages_and_stored_by_hand_stays_near()
     other.set_resources(Resources::new().with(book()));
     other.update(&doc);
     assert!(other.run(usize::MAX));
-    let list = paint(&other.pages()[0], &sheet(260, 2000));
+    let list = paint(&other.pages()[0]);
     let found = pieces(&other.pages()[0], &sheet(260, 2000));
     let rect = boxes(&list)[0].1;
     assert!(
@@ -6967,12 +7002,8 @@ fn blocks_at_the_head_and_the_foot_of_every_page_are_no_part_of_the_text() {
         // The page's own content first, as without them; then the head, then the foot.
         let mut bare = page.clone();
         bare.stood.clear();
-        let content = paint(&bare, &geometry);
-        assert_eq!(
-            paint(page, &geometry).items,
-            world.pages.show(number).unwrap().items,
-            "they are of the page"
-        );
+        let content = paint(&bare);
+        assert_eq!(paint(page).items, world.pages.show(number).unwrap().items, "they are of the page");
         let shown = world.pages.show(number).unwrap();
         assert_eq!(shown.items[..content.items.len()], content.items[..], "page {number}");
         let extra = List { items: shown.items[content.items.len()..].to_vec(), texts: shown.texts.clone() };
@@ -7015,11 +7046,10 @@ fn the_blocks_at_the_head_of_pages_are_taken_away_and_say_they_are_not_shown() {
     assert_eq!((runs.len(), runs[0].3.as_str(), runs[0].0), (3, "HEAD LINE", pt(30)));
     let mut world = with_stories(false);
     world.write(&["text"]);
-    let geometry = world.pages.geometry();
     world.settle();
     let mut bare = world.pages.pages()[0].clone();
     bare.stood.clear();
-    let content = lettered(&paint(&bare, &geometry)).len();
+    let content = lettered(&paint(&bare)).len();
     assert_eq!(lettered(&world.pages.show(0).unwrap()).len(), content + 3);
     assert!(document::story(world.doc(), true).is_some() && document::story(world.doc(), false).is_some());
     // Taken away one at a time; twice is nothing to do.
@@ -7080,7 +7110,7 @@ fn a_picture_may_float_and_may_be_one_colour() {
     let pages = world.settle();
     let found = pieces(&pages[0], &geometry);
     assert_eq!(found[0].text.para.rows[0].line.width, plain.line.width);
-    let shown = pictures(&paint(&pages[0], &geometry));
+    let shown = pictures(&paint(&pages[0]));
     assert_eq!(shown.len(), 1);
     assert_eq!((shown[0].1.x, shown[0].1.y), (found[0].x.plus(pt(150)), Au(found[0].y.0 - pt(20).0)));
     assert_eq!((shown[0].1.width, shown[0].1.height), (pt(40), pt(30)));
@@ -7097,7 +7127,7 @@ fn a_picture_may_float_and_may_be_one_colour() {
     assert_eq!(told(&world), [(true, Some(far(150)), Some(far(-20)))]);
     let place = |index: i64| Args::new().with("index", int(index));
     world.run(image::SET_IMAGE_PLACE, &place(0).with("x", far(10)).with("y", far(40)));
-    let moved = pictures(&paint(&world.settle()[0], &geometry));
+    let moved = pictures(&paint(&world.settle()[0]));
     assert_eq!((moved[0].1.x, moved[0].1.y), (found[0].x.plus(pt(10)), found[0].y.plus(pt(40))));
     assert_eq!(told(&world), [(true, Some(far(10)), Some(far(40)))]);
     let same = world.try_run(image::SET_IMAGE_PLACE, &place(0).with("x", far(10)).with("y", far(40)));
@@ -7110,7 +7140,7 @@ fn a_picture_may_float_and_may_be_one_colour() {
     // Named by its number it is given another size too: one that floats cannot be picked.
     let sized_as = place(0).with("width", far(50)).with("height", far(20));
     world.run(image::SET_IMAGE_SIZE, &sized_as);
-    let larger = pictures(&paint(&world.settle()[0], &geometry));
+    let larger = pictures(&paint(&world.settle()[0]));
     assert_eq!((larger[0].1.width, larger[0].1.height), (pt(50), pt(20)));
     assert_eq!(
         world.try_run(image::SET_IMAGE_SIZE, &place(3).with("width", far(50)).with("height", far(20))),
@@ -7141,7 +7171,7 @@ fn a_picture_may_float_and_may_be_one_colour() {
             .with("x", far(-100))
             .with("y", far(0)),
     );
-    let wide = pictures(&paint(&world.settle()[0], &geometry));
+    let wide = pictures(&paint(&world.settle()[0]));
     let wide = wide.iter().find(|shown| shown.0 == "/wide.png").unwrap();
     assert_eq!((wide.1.width, wide.1.height), (pt(600), pt(300)));
     world.run(editing::DELETE_BACKWARD, &Args::new());
@@ -7158,7 +7188,7 @@ fn a_picture_may_float_and_may_be_one_colour() {
     );
     let pages = world.settle();
     let found = pieces(&pages[0], &geometry);
-    let list = paint(&pages[0], &geometry);
+    let list = paint(&pages[0]);
     assert_eq!(pictures(&list).len(), 2, "no third picture to fetch");
     let boxes = shades(&list, green);
     assert_eq!(boxes.len(), 1);
@@ -7169,7 +7199,7 @@ fn a_picture_may_float_and_may_be_one_colour() {
     // A bar of colour may be thinner than a line of text: it is as tall as it says.
     let thin = Args::new().with("width", far(100)).with("height", far(2)).with("src", word("fill:007A51FF"));
     world.run(image::INSERT_IMAGE, &thin.with("x", far(0)).with("y", far(40)));
-    let bars = shades(&paint(&world.settle()[0], &geometry), green);
+    let bars = shades(&paint(&world.settle()[0]), green);
     assert!(bars.iter().any(|bar| (bar.width, bar.height) == (pt(100), pt(2))), "{bars:?}");
     // How far is no further than four thousand points; what is no number is refused.
     for (arg, value) in [("x", int(4000 * 64 + 1)), ("y", word("down"))] {
@@ -7185,7 +7215,7 @@ fn a_picture_may_float_and_may_be_one_colour() {
     other.set_resources(Resources::new().with(book()));
     other.update(&doc);
     assert!(other.run(usize::MAX));
-    let far_boxes = shades(&paint(&other.pages()[0], &geometry), green);
+    let far_boxes = shades(&paint(&other.pages()[0]), green);
     let corner = (found[1].x.plus(pt(4000)), Au(found[1].y.0 - pt(4000).0));
     assert!(far_boxes.iter().any(|far_box| (far_box.x, far_box.y) == corner), "{far_boxes:?}");
 }
@@ -7214,7 +7244,7 @@ fn on_a_sheet_that_starts_at_the_right_a_table_s_lines_stand_where_its_cells_do(
     pages.set_resources(Resources::new().with(book()));
     pages.update(world.doc());
     assert!(pages.run(usize::MAX));
-    let list = paint(&pages.pages()[0], &geometry);
+    let list = paint(&pages.pages()[0]);
     // The first column is at the right: its two lines stand forty points apart from the right edge of
     // the text, and the colour behind its cell lies between them.
     let (_, down) = ruled_both(&list);
@@ -7382,7 +7412,7 @@ fn a_table_in_a_cell_is_written_in_and_laid_out_like_any_table() {
     assert_eq!(found[4].x, found[3].x.plus(Au(inner.0 / 2)));
     assert!(found[3].y > found[2].y && found[3].y == found[4].y);
     // Lines for both tables: three across and three down for each, the inner ones inside the outer cell.
-    let (across, down) = ruled_both(&paint(&pages[0], &geometry));
+    let (across, down) = ruled_both(&paint(&pages[0]));
     assert_eq!((across.len(), down.len()), (4, 6));
     // The tab key goes through the cells of the table the caret is in; past its last a row is made in it.
     world.caret(3, 0);
@@ -7428,11 +7458,10 @@ fn a_field_of_dates_shows_its_date_in_the_order_and_from_the_side_it_says() {
     let mut world = World::new(sheet(260, 2000));
     world.write(&["on "]);
     world.field(0, 3, "day", "Date", "date");
-    let geometry = world.pages.geometry();
     let named = || Args::new().with("id", word("day"));
     world.run(field::SET_FIELD, &named().with("party", word("p")));
     let inside = |world: &mut World| {
-        let list = paint(&world.settle()[0], &geometry);
+        let list = paint(&world.settle()[0]);
         lettered(&list).into_iter().find(|run| !run.3.starts_with("on")).unwrap().3
     };
     world.run(field::SET_FIELD, &named().with("value", word("2026-09-08")));
@@ -7445,9 +7474,8 @@ fn a_field_of_dates_shows_its_date_in_the_order_and_from_the_side_it_says() {
     assert_eq!(inside(&mut world), "08-09-2026", "from the right when it says so");
     world.run(field::SET_FIELD, &named().with("format", AttrValue::Null).with("dir", AttrValue::Null));
     assert_eq!(inside(&mut world), "2026/09/08");
-    let colours = |world: &mut World| {
-        boxes(&paint(&world.settle()[0], &geometry)).iter().map(|found| found.0).collect::<Vec<_>>()
-    };
+    let colours =
+        |world: &mut World| boxes(&paint(&world.settle()[0])).iter().map(|found| found.0).collect::<Vec<_>>();
     assert_eq!(colours(&mut world), [field::FILLED], "a date filled in is a field filled in");
     // Each thing a field says is a property of the text this plugin owns.
     let owned = [
@@ -7487,10 +7515,9 @@ fn a_field_says_what_it_shows_and_whether_the_document_waits_for_it() {
     world.field(0, 3, "file", "Licence", "attachment");
     world.field(0, 5, "note", "Note", "text");
     world.field(0, 7, "sign", "Sign", "signature");
-    let geometry = world.pages.geometry();
     let named = |id: &str| Args::new().with("id", word(id));
     let inside = |world: &mut World| {
-        let list = paint(&world.settle()[0], &geometry);
+        let list = paint(&world.settle()[0]);
         let texts = lettered(&list).into_iter().map(|run| run.3).filter(|text| !text.starts_with("on"));
         texts.collect::<Vec<_>>()
     };
@@ -7513,7 +7540,7 @@ fn a_field_says_what_it_shows_and_whether_the_document_waits_for_it() {
     // Filled, it shows them in place of what it was filled with — in its line, as the words
     // around it stand — and is waited for no longer.
     world.run(field::SET_FIELD, &named("file").with("value", word("b2a08be6")));
-    let list = paint(&world.settle()[0], &geometry);
+    let list = paint(&world.settle()[0]);
     assert!(
         lettered(&list).iter().any(|run| run.3.starts_with("on \u{2068}\u{a0}licence.pdf")),
         "{:?}",
@@ -7558,7 +7585,7 @@ fn a_field_says_what_it_shows_and_whether_the_document_waits_for_it() {
     assert_eq!(told(&world)[0], file.with("floats", yes(true)).with("across", int(640)).with("down", int(0)));
     world.run(field::SET_FIELD, &named("file").with("x", AttrValue::Null).with("y", AttrValue::Null));
     world.run(field::SET_FIELD, &named("file").with("shown", word("")));
-    let list = paint(&world.settle()[0], &geometry);
+    let list = paint(&world.settle()[0]);
     assert!(
         lettered(&list).iter().any(|run| run.3.starts_with("on \u{2068}\u{a0}b2a08be6")),
         "{:?}",
@@ -7617,10 +7644,8 @@ fn the_layout_says_where_each_object_of_the_text_stands() {
         let geometry = world.pages.geometry();
         assert_eq!(geometry.rtl, rtl_sheet);
         assert!(pages.len() > 1, "{}", pages.len());
-        let painted: Vec<Vec<ed_display::Rect>> = pages
-            .iter()
-            .map(|page| boxes(&paint(page, &geometry)).into_iter().map(|found| found.1).collect())
-            .collect();
+        let painted: Vec<Vec<ed_display::Rect>> =
+            pages.iter().map(|page| boxes(&paint(page)).into_iter().map(|found| found.1).collect()).collect();
         let fields = world.registry.ask(&Name::new(field::FIELDS), world.doc(), &Args::new()).unwrap();
         assert_eq!(fields.len(), 8);
         let mut stood: Vec<Vec<ed_display::Rect>> = vec![Vec::new(); pages.len()];
@@ -7661,7 +7686,7 @@ fn the_layout_says_where_each_object_of_the_text_stands() {
         let (hangs, deep) = (place("hangs"), place("deep"));
         assert_eq!((hangs.0, deep.0), (long, long));
         assert_eq!(world.pages.object(long, hangs.1).map(|found| found.0), Some(on.start));
-        assert_eq!(ed_api::layout::object(&pages[on.start + 1], &geometry, long, hangs.1), None);
+        assert_eq!(ed_api::layout::object(&pages[on.start + 1], long, hangs.1), None);
         assert_eq!(world.pages.object(long, deep.1).map(|found| found.0), Some(on.start + 1));
         // A letter is no object, and a block without pages has none.
         assert_eq!(world.pages.object(world.block(0), 0), None);
@@ -8324,10 +8349,9 @@ fn a_note_is_a_number_in_the_text_and_its_words_at_the_document_s_end() {
     // A paragraph of a note whose sign is gone is no one's: a note's last paragraph erased leaves
     // the note an empty one.
     world.doc().check().unwrap();
-    let geometry = world.pages.geometry();
     let pages = world.settle();
     // The sign is drawn small above the line: its number is among what the page shows.
-    let shown = lettered(&paint(&pages[0], &geometry));
+    let shown = lettered(&paint(&pages[0]));
     // — once in the text, once before the note's words.
     let ones = shown.iter().filter(|run| run.3 == "1").count();
     assert_eq!(ones, 2, "{:?}", shown.iter().map(|run| &run.3).collect::<Vec<_>>());
@@ -8371,11 +8395,11 @@ fn notes_stand_at_the_foot_of_the_page_their_number_is_on_where_the_document_say
     let note_foot = note_top.plus(page.notes[0].fragment.size.block);
     assert_eq!(note_foot, geometry.height.minus(geometry.bottom));
     assert!(geometry.top.plus(page.body.size.block) <= note_top, "the text ends above the note");
-    let list = paint(&page, &geometry);
+    let list = paint(&page);
     let line = list.items.iter().any(|item| matches!(item, Item::Fill { rect, .. } if rect.y < note_top && rect.y > note_top.minus(pt(8)) && rect.height < pt(1)));
     assert!(line, "a short line over the notes");
     // Its words are written in where they stand: a click there puts the caret in the note.
-    let found = ed_layout::hit(&page, &geometry, page.notes[0].x.plus(pt(40)), note_top.plus(pt(5))).unwrap();
+    let found = ed_layout::hit(&page, page.notes[0].x.plus(pt(40)), note_top.plus(pt(5))).unwrap();
     assert_eq!(world.doc().text(found.node).unwrap(), "about the first");
     // Every letter of the document is on some page, as before.
     let letters = |world: &mut World| -> usize {
@@ -8809,13 +8833,12 @@ fn links_and_titles_are_found_where_they_stand_on_the_pages() {
     world.pick(1, 6, 10);
     world.run(marks::SET_LINK, &Args::new().with("value", word(address)));
     let pages = world.settle();
-    let geometry = world.pages.geometry();
     let found = world.registry.landmarks(world.doc(), &world.pages);
     // The link is one box, where its four letters are drawn: after the word before it, in its line.
     let block = world.block(1);
     let at = |offset: u64| {
         let hit = Hit { node: block, offset, affinity: Affinity::After };
-        ed_layout::caret(&pages[0], &geometry, hit).unwrap()
+        ed_layout::caret(&pages[0], hit).unwrap()
     };
     let (from, to) = (at(6), at(10));
     assert_eq!(found.links.len(), 1, "{:?}", found.links);
@@ -9258,7 +9281,7 @@ fn the_text_of_the_blocks_after_a_floating_picture_goes_round_it_too() {
     world.run(image::SET_IMAGE_WRAP, &nth().with("value", AttrValue::Bool(true)));
     let round = starts(&mut world);
     // The picture's top is its block's; its foot is sixty points further down the page.
-    let top = paint(&world.settle()[0], &world.pages.geometry())
+    let top = paint(&world.settle()[0])
         .items
         .iter()
         .find_map(|item| match item {
@@ -9457,7 +9480,7 @@ fn the_text_of_a_page_is_set_in_columns_side_by_side() {
     let pages = world.settle();
     let page_rects = pieces(&pages[0], &geometry);
     let there = page_rects.iter().find(|piece| piece.x > pt(10)).unwrap();
-    let hit = ed_layout::hit(&pages[0], &geometry, there.x.plus(pt(20)), there.y.plus(pt(4))).unwrap();
+    let hit = ed_layout::hit(&pages[0], there.x.plus(pt(20)), there.y.plus(pt(4))).unwrap();
     assert_eq!(hit.node, second.3);
     // The files are told how many columns there are, and that a block's lines have a column's room.
     let prose = world.registry.prose(world.doc(), geometry);
@@ -9501,7 +9524,7 @@ fn a_table_s_lines_have_a_colour_and_its_sizes_may_be_kept() {
     let red = Color(0xCC00_00FF);
     let fills = |world: &mut World, color: Color| {
         let pages = world.settle();
-        let list = paint(&pages[0], &geometry);
+        let list = paint(&pages[0]);
         list.items
             .iter()
             .filter(|item| matches!(item, Item::Fill { color: found, .. } if *found == color))
@@ -9577,7 +9600,7 @@ fn a_table_may_start_at_the_other_side_than_its_page() {
             .take(5)
             .map(|piece| (world.doc().text(piece.node).unwrap(), piece.x, piece.fragment.size.inline))
             .collect();
-        let (across, down) = ruled_both(&paint(&pages[0], &geometry));
+        let (across, down) = ruled_both(&paint(&pages[0]));
         let mut lines: Vec<(Au, Au)> = across.iter().map(|rule| (rule.x, rule.width)).collect();
         lines.extend(down.iter().map(|rule| (rule.x, rule.height)));
         lines.sort_unstable();
@@ -9608,7 +9631,7 @@ fn a_table_may_start_at_the_other_side_than_its_page() {
     // With lines only between its columns, the two at its sides are still the ones left out.
     world.run(table::SET_TABLE_LINES, &Args::new().with("value", word(table::LINES_BETWEEN)));
     let pages = world.settle();
-    let (_, down) = ruled_both(&paint(&pages[0], &geometry));
+    let (_, down) = ruled_both(&paint(&pages[0]));
     assert!(
         !down.is_empty() && down.iter().all(|rule| rule.x > edges.0 && rule.x < edges.1.minus(pt(2))),
         "{down:?}"
@@ -9737,7 +9760,7 @@ fn the_rows_at_a_table_s_head_are_shown_again_on_every_page_it_goes_on_to() {
     }
     // A click on the row shown again goes to the text of the page, not into the head's cell.
     let below = pieces(&pages[1], &geometry)[0].node;
-    let at = ed_layout::hit(&pages[1], &geometry, pt(40), first_row_before.plus(pt(2))).unwrap();
+    let at = ed_layout::hit(&pages[1], pt(40), first_row_before.plus(pt(2))).unwrap();
     assert_eq!(at.node, below);
     // What is written in the head's cell shows on every page.
     world.caret(1, 2);
@@ -10028,9 +10051,9 @@ fn the_first_page_has_a_head_of_its_own_where_the_document_gives_it_one() {
     let own = document::first_story(world.doc(), true).unwrap();
     let every = document::story(world.doc(), true).unwrap();
     assert_ne!(own.id(), every.id());
-    let at = ed_layout::hit(&after[0], &geometry, pt(40), pt(40)).unwrap();
+    let at = ed_layout::hit(&after[0], pt(40), pt(40)).unwrap();
     assert_eq!(world.doc().parent_of(at.node), Some(own.id()));
-    let at = ed_layout::hit(&after[1], &geometry, pt(40), pt(40)).unwrap();
+    let at = ed_layout::hit(&after[1], pt(40), pt(40)).unwrap();
     assert_eq!(world.doc().parent_of(at.node), Some(every.id()));
     // It stands as far from the sheet's edge as it says, and the text starts under it — on every
     // page alike, so that the pages have one room for their text.
@@ -10099,7 +10122,7 @@ fn the_head_of_pages_is_left_off_the_first_page_where_it_says_so() {
     assert!(has(&world, 1, "HEAD") && has(&world, 2, "HEAD"));
     assert_eq!(pieces(&after[0], &world.pages.geometry())[0].y, first_line);
     // A click where the head would stand on the first page finds the page's own text.
-    let at = ed_layout::hit(&after[0], &world.pages.geometry(), pt(40), pt(2)).unwrap();
+    let at = ed_layout::hit(&after[0], pt(40), pt(2)).unwrap();
     assert_eq!(at.node, world.block(0));
     // Read as prose it says so, for a Word file.
     let prose = world.registry.prose(world.doc(), sheet(260, 300));
@@ -10132,8 +10155,7 @@ fn an_empty_field_the_document_waits_for_stands_out() {
     world
         .run(field::SET_FIELD, &Args::new().with("id", word("must")).with("required", AttrValue::Bool(true)));
     let colours = |world: &mut World| -> Vec<Color> {
-        let geometry = world.pages.geometry();
-        boxes(&paint(&world.settle()[0], &geometry)).into_iter().map(|(color, _)| color).collect()
+        boxes(&paint(&world.settle()[0])).into_iter().map(|(color, _)| color).collect()
     };
     // One that may stay empty, one that must be filled, a signature: which always must.
     assert_eq!(colours(&mut world), [field::EMPTY, field::WAITED_FOR, field::WAITED_FOR]);
@@ -10296,7 +10318,7 @@ fn the_document_is_laid_out_to_be_read_on_a_small_screen_and_as_printed_again() 
     // box is inside the column.
     let read_line = line_of(&read, &sheet_now);
     assert!(read_line > one_line && read_line >= pt(20), "{read_line:?} {one_line:?}");
-    let shown = boxes(&paint(&read[0], &sheet_now));
+    let shown = boxes(&paint(&read[0]));
     assert_eq!(shown.len(), 1);
     assert!(shown[0].1.x >= pt(10) && shown[0].1.x.plus(shown[0].1.width) <= pt(150), "{:?}", shown[0].1);
     // The document itself is as it was: not a letter, not a setting.
@@ -10328,7 +10350,7 @@ fn a_field_that_floats_keeps_its_place_by_its_block_through_changes() {
     let places = |world: &mut World| {
         let geometry = world.pages.geometry();
         let pages = world.settle();
-        let rect = boxes(&paint(&pages[0], &geometry))[0].1;
+        let rect = boxes(&paint(&pages[0]))[0].1;
         let block =
             pieces(&pages[0], &geometry).into_iter().find(|piece| piece.node == world.block(1)).unwrap();
         ((rect.x, rect.y), (block.x, block.y))
@@ -10363,14 +10385,14 @@ fn a_field_that_floats_keeps_its_place_by_its_block_through_changes() {
     pages.set_resources(Resources::new().with(book()));
     pages.update(&opened);
     assert!(pages.run(usize::MAX));
-    let again = boxes(&paint(&pages.pages()[0], &pages.geometry()))[0].1;
+    let again = boxes(&paint(&pages.pages()[0]))[0].1;
     assert_eq!((again.x, again.y), at);
     // Its block split in two before its anchor: it goes with the half that holds its anchor.
     world.caret(1, 5);
     world.run(editing::SPLIT_BLOCK, &Args::new());
     let geometry = world.pages.geometry();
     let pages = world.settle();
-    let rect = boxes(&paint(&pages[0], &geometry))[0].1;
+    let rect = boxes(&paint(&pages[0]))[0].1;
     let holder = pieces(&pages[0], &geometry).into_iter().find(|piece| piece.node == world.block(2)).unwrap();
     assert_eq!((rect.x, rect.y), (holder.x.plus(pt(120)), holder.y.plus(pt(25))));
 }
@@ -10379,7 +10401,7 @@ fn a_field_that_floats_keeps_its_place_by_its_block_through_changes() {
 fn places_after_blocks(world: &mut World, number: usize) -> ((Au, Au), (Au, Au)) {
     let geometry = world.pages.geometry();
     let pages = world.settle();
-    let rect = boxes(&paint(&pages[0], &geometry))[0].1;
+    let rect = boxes(&paint(&pages[0]))[0].1;
     let block =
         pieces(&pages[0], &geometry).into_iter().find(|piece| piece.node == world.block(number)).unwrap();
     ((rect.x, rect.y), (block.x, block.y))
@@ -10527,7 +10549,7 @@ fn a_quote_is_set_in_with_a_line_down_the_side_its_lines_start_at() {
     // Its text starts further in, and a line as tall as the block stands in that room.
     let pages = world.settle();
     let found = pieces(&pages[0], &geometry);
-    let lines = bars(&paint(&pages[0], &geometry));
+    let lines = bars(&paint(&pages[0]));
     assert_eq!(lines.len(), 1);
     let row = &found[1].text.para.rows[0];
     assert_eq!(row.x, found[0].text.para.rows[0].x.plus(quote::ROOM));
@@ -10544,7 +10566,7 @@ fn a_quote_is_set_in_with_a_line_down_the_side_its_lines_start_at() {
     world.run(paragraph::SET_DIRECTION, &Args::new().with("value", word("rtl")));
     let pages = world.settle();
     let found = pieces(&pages[0], &geometry);
-    let lines = bars(&paint(&pages[0], &geometry));
+    let lines = bars(&paint(&pages[0]));
     let right = found[0].x.plus(pt(240));
     assert_eq!(lines[0].x.plus(lines[0].width), right.minus(quote::LINE_AT));
     world.run(paragraph::SET_DIRECTION, &Args::new());
@@ -10740,7 +10762,7 @@ fn tabs_go_to_the_stops_a_block_says() {
         let mut seen: Vec<(usize, Au, Au)> =
             row.line.seen.iter().map(|seen| (seen.cluster, seen.x, seen.width)).collect();
         seen.sort_by_key(|(cluster, ..)| *cluster);
-        let dots = paint(&pages[0], &geometry).items.iter().filter(|item| matches!(item, Item::Fill { rect, .. } if rect.width == Au(48) && rect.height == Au(48))).count();
+        let dots = paint(&pages[0]).items.iter().filter(|item| matches!(item, Item::Fill { rect, .. } if rect.width == Au(48) && rect.height == Au(48))).count();
         (seen, row.line.dotted.clone(), dots)
     };
     let stops = |world: &mut World, said: &str| {
@@ -10871,7 +10893,7 @@ fn text_is_set_small_above_or_below_its_line() {
     );
     // On the page the raised figure's glyph stands above the baseline of its line, the lowered one below.
     let pages = world.settle();
-    let list = paint(&pages[0], &geometry);
+    let list = paint(&pages[0]);
     let mut tops: Vec<(Au, Au)> = Vec::new();
     for item in &list.items {
         if let Item::Glyphs { glyphs, y, size, .. } = item {
@@ -10917,7 +10939,7 @@ fn a_block_has_a_colour_behind_it_and_lines_along_its_edges() {
             Item::Fill { rect, color: found } if i64::from(found.0) == color => Some(*rect),
             _ => None,
         };
-        paint(&pages[0], &geometry).items.iter().filter_map(fill).collect()
+        paint(&pages[0]).items.iter().filter_map(fill).collect()
     };
     let pages = world.settle();
     let found = pieces(&pages[0], &geometry);
@@ -12183,7 +12205,7 @@ fn a_field_its_writer_filled_is_words_in_its_line_that_go_on_over_lines_with_it(
         (typed[1].rows[0].height, typed[1].rows[0].baseline)
     );
     // The colour of a filled field stands behind its words, as tall as the line.
-    let list = paint(&pages[0], &geometry);
+    let list = paint(&pages[0]);
     let behind = boxes(&list);
     assert_eq!(behind.len(), 1);
     let (color, rect) = behind[0];
@@ -12196,13 +12218,12 @@ fn a_field_its_writer_filled_is_words_in_its_line_that_go_on_over_lines_with_it(
     assert_eq!(caret(&world, 3, Affinity::After), rect.x);
     assert_eq!(caret(&world, 4, Affinity::Before), rect.x.plus(rect.width));
     assert!(caret(&world, 5, Affinity::Before) > rect.x.plus(rect.width));
-    let step = |offset: u64, how| {
-        ed_layout::step(&pages[0], &geometry, Hit { node, offset, affinity: Affinity::After }, how)
-    };
+    let step =
+        |offset: u64, how| ed_layout::step(&pages[0], Hit { node, offset, affinity: Affinity::After }, how);
     assert_eq!(step(3, Go::Right), Some(ed_layout::Stepped::At(4, Affinity::Before)));
     assert_eq!(step(4, Go::Left), Some(ed_layout::Stepped::At(3, Affinity::After)));
     assert_eq!(step(2, Go::WordRight), Some(ed_layout::Stepped::At(3, Affinity::Before)));
-    let hit = |x: Au| ed_layout::hit(&pages[0], &geometry, x, rect.y.plus(pt(2))).unwrap();
+    let hit = |x: Au| ed_layout::hit(&pages[0], x, rect.y.plus(pt(2))).unwrap();
     assert_eq!((hit(rect.x.plus(pt(1))).node, hit(rect.x.plus(pt(1))).offset), (node, 3));
     assert_eq!(hit(rect.x.plus(rect.width).minus(pt(1))).offset, 4);
     // A place inside the words is told as the nearer of the two sides of the one character
@@ -12217,7 +12238,7 @@ fn a_field_its_writer_filled_is_words_in_its_line_that_go_on_over_lines_with_it(
     assert_eq!(hit(rect.x.plus(rect.width).minus(quarter)).offset, 4);
     // Asked where it stands, it is where its words are; picked, they are covered.
     assert_eq!(world.pages.object(node, 3), Some((0, rect)));
-    assert_eq!(ed_layout::cover(&pages[0], &geometry, node, 3, 4), [rect]);
+    assert_eq!(ed_layout::cover(&pages[0], node, 3, 4), [rect]);
     // Long words go on over lines as the same words typed do.
     world.field(3, 3, "term", "Term", "text");
     world.fill("term", LATIN);
@@ -12232,7 +12253,7 @@ fn a_field_its_writer_filled_is_words_in_its_line_that_go_on_over_lines_with_it(
         assert!(row.line.width.0.abs_diff(like.line.width.0) < pt(6).0.unsigned_abs(), "{row:?} {like:?}");
     }
     let term = world.block(3);
-    let covered = ed_layout::cover(&pages[0], &geometry, term, 3, 4);
+    let covered = ed_layout::cover(&pages[0], term, 3, 4);
     assert_eq!(covered.len(), flowing.rows.len(), "{covered:?}");
     let first = world.pages.object(term, 3).unwrap().1;
     assert_eq!((first.y, first.height), (covered[0].y, covered[0].height), "where it starts");
@@ -12245,7 +12266,7 @@ fn a_field_its_writer_filled_is_words_in_its_line_that_go_on_over_lines_with_it(
     let boxed = |world: &mut World, args: Args| {
         world.field(4, 3, "odd", "Odd", "text");
         world.run(field::SET_FIELD, &args.with("id", word("odd")).with("value", word("x")));
-        let list = paint(&world.settle()[0], &geometry);
+        let list = paint(&world.settle()[0]);
         let sixty = boxes(&list).iter().filter(|(_, rect)| rect.width == pt(60)).count();
         world.run(field::REMOVE_FIELD, &Args::new().with("id", word("odd")));
         sixty
@@ -12257,7 +12278,7 @@ fn a_field_its_writer_filled_is_words_in_its_line_that_go_on_over_lines_with_it(
     // A signature is drawn, whatever it was filled with: a box, and it says nothing of flowing.
     world.field(4, 3, "sign", "Sign", "signature");
     world.fill("sign", "typed");
-    let list = paint(&world.settle()[0], &geometry);
+    let list = paint(&world.settle()[0]);
     assert_eq!(boxes(&list).iter().filter(|(_, rect)| rect.width == pt(60)).count(), 1);
     let told = world.registry.ask(&Name::new(field::FIELDS), world.doc(), &Args::new()).unwrap();
     let flowing: Vec<&str> = told
@@ -12275,7 +12296,7 @@ fn a_field_its_writer_filled_is_words_in_its_line_that_go_on_over_lines_with_it(
     world.fill("who", "Saad");
     // Emptied, it is a box that shows its name again; one step brings the words back.
     world.fill("who", "");
-    let list = paint(&world.settle()[0], &geometry);
+    let list = paint(&world.settle()[0]);
     assert_eq!(
         boxes(&list)[0],
         (field::EMPTY, ed_display::Rect { width: pt(60), height: Au(1097), ..boxes(&list)[0].1 })
@@ -12305,11 +12326,10 @@ proptest! {
         world.write(&[texts[base]]);
         // A walk from one end of the text for as long as it stays in it: the places it stops at.
         let walk = |world: &World, pages: &[Page], how, from: u64| {
-            let geometry = world.pages.geometry();
             let node = world.block(0);
             let mut seen = vec![from];
             let mut at = Hit { node, offset: from, affinity: Affinity::After };
-            while let Some(ed_layout::Stepped::At(offset, affinity)) = ed_layout::step(&pages[0], &geometry, at, how) {
+            while let Some(ed_layout::Stepped::At(offset, affinity)) = ed_layout::step(&pages[0], at, how) {
                 seen.push(offset);
                 at = Hit { node, offset, affinity };
                 if seen.len() > 5000 {
@@ -12332,7 +12352,6 @@ proptest! {
             world.fill(&id, values[*value]);
         }
         let pages = world.settle();
-        let geometry = world.pages.geometry();
         let node = world.block(0);
         let len = world.doc().text_len(node).unwrap();
         let (on, back) = ways(&world, &pages);
@@ -12358,7 +12377,7 @@ proptest! {
                 let caret = world.pages.caret(Hit { node, offset: *offset, affinity });
                 prop_assert!(caret.is_some(), "{offset}");
                 let (page, rect) = caret.unwrap();
-                let hit = ed_layout::hit(&world.pages.pages()[page], &geometry, rect.x, rect.y.plus(Au(64)));
+                let hit = ed_layout::hit(&world.pages.pages()[page], rect.x, rect.y.plus(Au(64)));
                 prop_assert!(hit.is_some_and(|hit| hit.offset <= len));
             }
         }
@@ -12401,21 +12420,20 @@ fn the_document_tells_the_families_its_text_is_set_in() {
 fn a_field_that_says_no_size_is_as_large_as_its_kind_usually_is() {
     let mut world = World::new(sheet(400, 2000));
     world.write(&["a", "b", "c", "d", "e"]);
-    let geometry = world.pages.geometry();
     let kinds = ["text", "date", "signature", "stamp", "initials"];
     for (block, kind) in kinds.iter().enumerate() {
         world.caret(block, 1);
         let args = Args::new().with("id", word(kind)).with("name", word("N")).with("type", word(kind));
         world.run(field::INSERT_FIELD, &args);
     }
-    let list = paint(&world.settle()[0], &geometry);
+    let list = paint(&world.settle()[0]);
     let sizes: Vec<(i32, i32)> = boxes(&list).iter().map(|(_, rect)| (rect.width.0, rect.height.0)).collect();
     // Boxes of words are as tall as a line of their text; what is drawn into a box keeps its size.
     assert_eq!(sizes, [(9600, 1097), (4416, 1097), (12_000, 3840), (12_000, 3840), (6192, 2064)]);
     assert_eq!(field::usual(None), field::usual(Some("choice")));
     // A size it says is its size, whatever its kind.
     world.run(field::SET_FIELD, &Args::new().with("id", word("date")).with("width", int(6400)));
-    let list = paint(&world.settle()[0], &geometry);
+    let list = paint(&world.settle()[0]);
     assert_eq!(boxes(&list)[1].1.width.0, 6400);
 }
 
@@ -12427,14 +12445,13 @@ fn the_words_of_a_field_that_flows_keep_their_own_direction_in_a_line_from_the_r
         let drawn = |boxed: bool| {
             let mut world = World::new(sheet(400, 2000));
             world.write(&["السيد  المحترم"]);
-            let geometry = world.pages.geometry();
             world.field(0, 6, "who", "Name", "text");
             if boxed {
                 world.run(field::SET_FIELD, &Args::new().with("id", word("who")).with("party", word("p")));
             }
             world.fill("who", value);
             let pages = world.settle();
-            let list = paint(&pages[0], &geometry);
+            let list = paint(&pages[0]);
             let behind = boxes(&list)[0].1;
             // The glyphs drawn over the field's colour, from the left, as how far each stands from the first.
             let mut glyphs: Vec<(Au, u32)> = Vec::new();
@@ -12467,10 +12484,9 @@ fn the_words_of_a_field_that_flows_keep_their_own_direction_in_a_line_from_the_r
         assert_eq!(flowing, boxed, "{value}");
         // In a line from the right, the side before the field is its right: a press on its right
         // half goes before it, on its left half after it, and each caret stands at that side.
-        let geometry = world.pages.geometry();
         let node = world.block(0);
         let quarter = Au(behind.width.0 / 4);
-        let press = |x: Au| ed_layout::hit(&pages[0], &geometry, x, behind.y.plus(pt(2))).unwrap();
+        let press = |x: Au| ed_layout::hit(&pages[0], x, behind.y.plus(pt(2))).unwrap();
         let (right, left) =
             (press(behind.x.plus(behind.width).minus(quarter)), press(behind.x.plus(quarter)));
         assert_eq!((right.offset, left.offset), (6, 7), "{value}");
@@ -12514,9 +12530,7 @@ fn the_ends_of_a_line_that_starts_or_ends_inside_a_field_s_words_are_on_that_lin
                 let here = line(offset, affinity);
                 for how in [Go::LineStart, Go::LineEnd] {
                     let from = Hit { node, offset, affinity };
-                    let Some(ed_layout::Stepped::At(to, side)) =
-                        ed_layout::step(&pages[0], &geometry, from, how)
-                    else {
+                    let Some(ed_layout::Stepped::At(to, side)) = ed_layout::step(&pages[0], from, how) else {
                         panic!("{offset} {how:?}: out of the block");
                     };
                     assert_eq!(
@@ -12524,8 +12538,7 @@ fn the_ends_of_a_line_that_starts_or_ends_inside_a_field_s_words_are_on_that_lin
                         here,
                         "{text:?} from {offset} {affinity:?} {how:?} to {to} {side:?}"
                     );
-                    let again =
-                        ed_layout::step(&pages[0], &geometry, Hit { node, offset: to, affinity: side }, how);
+                    let again = ed_layout::step(&pages[0], Hit { node, offset: to, affinity: side }, how);
                     assert_eq!(again, Some(ed_layout::Stepped::At(to, side)), "{offset} {how:?} twice");
                 }
             }
@@ -12572,9 +12585,8 @@ fn does(view: &mut View, name: &str, args: &Args) {
 /// The blocks that have a box on the first page, by their number, top to bottom.
 fn on_the_page(view: &mut View) -> Vec<usize> {
     view.layout(usize::MAX);
-    let geometry = view.pages().geometry();
     let page = &view.pages().pages()[0];
-    let boxed = |block: &NodeId| ed_layout::frame(page, &geometry, *block).is_some();
+    let boxed = |block: &NodeId| ed_layout::frame(page, *block).is_some();
     blocks(view).iter().enumerate().filter(|(_, block)| boxed(block)).map(|(index, _)| index).collect()
 }
 
@@ -12587,9 +12599,8 @@ fn drawn(view: &mut View) -> Vec<String> {
 fn a_clause_folded_in_a_view_is_its_title_there_and_whole_in_the_document() {
     let mut view = looking_at_a_clause();
     let (whole, hash) = (drawn(&mut view), view.editor().view().state_hash());
-    let geometry = view.pages().geometry();
     let top = |view: &View, block: usize| {
-        ed_layout::frame(&view.pages().pages()[0], &geometry, blocks(view)[block]).unwrap().y
+        ed_layout::frame(&view.pages().pages()[0], blocks(view)[block]).unwrap().y
     };
     let after_whole = top(&view, 4);
     // Nothing of an unknown name is folded; a clause is, once.
@@ -12600,7 +12611,7 @@ fn a_clause_folded_in_a_view_is_its_title_there_and_whole_in_the_document() {
     // The body is on no page and takes no room; the title stays, with the sheet's white over it.
     assert_eq!(on_the_page(&mut view), [0, 1, 4]);
     assert!(top(&view, 4) < after_whole, "what follows the clause closes up under its title");
-    let title = ed_layout::frame(&view.pages().pages()[0], &geometry, blocks(&view)[1]).unwrap();
+    let title = ed_layout::frame(&view.pages().pages()[0], blocks(&view)[1]).unwrap();
     let veil = Item::Fill { rect: title, color: ed_engine::FAINT };
     assert!(view.show(0).unwrap().items.contains(&veil), "the title is set fainter");
     assert!(!view.pages().show(0).unwrap().items.contains(&veil), "in this view, not on the pages");
@@ -12809,7 +12820,7 @@ fn a_clause_folded_inside_a_table_cell_makes_its_row_shorter() {
     let whole = drawn(&mut view);
     let tall = |view: &View| {
         let cell = view.editor().view().parent_of(blocks(view)[1]).unwrap();
-        ed_layout::frame(&view.pages().pages()[0], &geometry, cell).unwrap().height
+        ed_layout::frame(&view.pages().pages()[0], cell).unwrap().height
     };
     let before = tall(&view);
     assert!(view.fold("c1", true));
@@ -12860,7 +12871,7 @@ fn a_table_among_the_blocks_of_a_folded_clause_is_folded_with_them() {
     };
     let framed = |view: &mut View, node: NodeId| {
         view.layout(usize::MAX);
-        ed_layout::frame(&view.pages().pages()[0], &view.pages().geometry(), node).is_some()
+        ed_layout::frame(&view.pages().pages()[0], node).is_some()
     };
     let (first, second) = (table_of(&view, inside), table_of(&view, blocks(&view)[6]));
     assert!(view.fold("c1", true));
@@ -13021,8 +13032,7 @@ fn a_table_made_in_a_clause_is_the_clause_s_in_all_that_is_done_with_the_clause(
         |on: bool| named().with("optional", AttrValue::Bool(true)).with("accepted", AttrValue::Bool(on));
     world.run(clause::SET_CLAUSE, &left(false));
     assert_eq!(world.left_out(), [false, false, true, true, true, true, true, true, false]);
-    let geometry = world.pages.geometry();
-    let list = paint(&world.settle()[0], &geometry);
+    let list = paint(&world.settle()[0]);
     let grey = glyph_runs(&list).iter().filter(|run| run.2 == clause::LEFT).count();
     assert_eq!(grey, 5, "the title, two blocks and two cells with words");
     world.table(5, 1, 1);
@@ -13113,4 +13123,154 @@ fn a_wording_with_tables_is_the_clause_s_whole_and_a_table_that_stood_there_stay
     assert_eq!(world.tables(), [None]);
     let fold = world.registry.fold(world.doc(), "c1").unwrap();
     assert_eq!(fold.left_out, [world.block(2)]);
+}
+
+/// The page a block's first line is on.
+fn page_of(pages: &[Page], node: NodeId) -> usize {
+    pages.iter().position(|page| ed_layout::frame(page, node).is_some()).unwrap()
+}
+
+fn sections_world() -> World {
+    let mut world = World::new(sheet(260, 400));
+    world.write(&["one", "two", "three", "four", "five"]);
+    world
+}
+
+fn from_block(world: &World, from: usize, until: Option<usize>) -> Args {
+    let args = Args::new().with("from", word(&world.block(from).to_string()));
+    match until {
+        Some(until) => args.with("until", word(&world.block(until).to_string())),
+        None => args,
+    }
+}
+
+#[test]
+fn a_section_break_starts_a_page_on_its_own_sheet() {
+    let mut world = sections_world();
+    let wide = from_block(&world, 2, None)
+        .with(document::PAGE_WIDTH, int(400 * 64))
+        .with(document::PAGE_HEIGHT, int(260 * 64));
+    world.run(document::SET_SECTION, &wide.with(document::MARGIN_START, int(30 * 64)));
+    let pages = world.settle();
+    assert_eq!(pages.len(), 2);
+    assert_eq!(page_of(&pages, world.block(1)), 0);
+    assert_eq!(page_of(&pages, world.block(2)), 1);
+    assert_eq!(page_of(&pages, world.block(4)), 1);
+    assert_eq!(pages[0].sheet, sheet(260, 400));
+    assert_eq!(
+        (pages[1].sheet.width, pages[1].sheet.height, pages[1].sheet.start),
+        (pt(400), pt(260), pt(30))
+    );
+    assert_eq!(pages[1].section, Some(world.block(2)));
+    // A click on the wide page finds the text where that page has it, past the narrow page's edge.
+    let frame = ed_layout::frame(&pages[1], world.block(2)).unwrap();
+    assert_eq!(frame.x, pt(30));
+    assert_eq!(frame.width, pt(400 - 30 - 10));
+    let hit = ed_layout::hit(&pages[1], pt(300), frame.y.plus(pt(2))).unwrap();
+    assert_eq!(hit.node, world.block(2));
+    // Taken back, the document is one sheet again.
+    world.editor.undo().unwrap();
+    let pages = world.settle();
+    assert_eq!(pages.len(), 1);
+    assert!(world.attr(2, document::SECTION).is_none());
+    // A section that starts at the first block has the first page.
+    world.run(
+        document::SET_SECTION,
+        &from_block(&world, 0, Some(1)).with(document::PAGE_WIDTH, int(300 * 64)),
+    );
+    let pages = world.settle();
+    assert_eq!((pages.len(), pages[0].sheet.width, pages[1].sheet.width), (2, pt(300), pt(260)));
+}
+
+#[test]
+fn set_section_for_one_page_gives_back_the_sheet_after_it() {
+    let mut world = sections_world();
+    world.run(document::SET_PAGE, &Args::new().with(document::MARGIN_TOP, int(20 * 64)));
+    let wide = from_block(&world, 1, Some(3)).with(document::PAGE_WIDTH, int(500 * 64));
+    world.run(document::SET_SECTION, &wide.with(document::PAGE_HEIGHT, int(300 * 64)));
+    let pages = world.settle();
+    assert_eq!(pages.len(), 3);
+    let on = |world: &World, block| page_of(&pages, world.block(block));
+    assert_eq!((on(&world, 0), on(&world, 1), on(&world, 2), on(&world, 3), on(&world, 4)), (0, 1, 1, 2, 2));
+    assert_eq!((pages[1].sheet.width, pages[1].sheet.height, pages[1].sheet.top), (pt(500), pt(300), pt(20)));
+    assert_eq!(pages[2].sheet, pages[0].sheet);
+    assert_eq!(world.attr(3, document::SECTION), Some(AttrValue::Bool(true)));
+    // Copied, the block that starts the section says so, for a page of this editor to read back.
+    let prose = world.registry.prose(world.doc(), sheet(260, 400));
+    let ed_api::inline::Piece::Text(second) = &prose.body[1] else { panic!("a paragraph") };
+    let set = second.set.as_deref().unwrap_or_default();
+    assert!(set.contains("section=1;page-width=32000;page-height=19200"), "{set}");
+    // A margin set from the second section on holds there and after it, not before.
+    world
+        .run(document::SET_SECTION, &from_block(&world, 1, None).with(document::MARGIN_BOTTOM, int(40 * 64)));
+    let pages = world.settle();
+    let bottoms: Vec<Au> = pages.iter().map(|page| page.sheet.bottom).collect();
+    assert_eq!(bottoms, [pt(10), pt(40), pt(40)]);
+    // Against a block before the start, or the start itself, the command is refused.
+    let wrong = from_block(&world, 3, Some(1)).with(document::MARGIN_TOP, int(0));
+    assert!(world.try_run(document::SET_SECTION, &wrong).is_err());
+}
+
+#[test]
+fn the_whole_document_takes_away_what_sections_said() {
+    let mut world = sections_world();
+    let wide = from_block(&world, 1, Some(3)).with(document::PAGE_WIDTH, int(500 * 64));
+    world.run(document::SET_SECTION, &wide);
+    assert_eq!(world.settle().len(), 3);
+    world.run(document::SET_SECTION, &Args::new().with(document::PAGE_WIDTH, int(300 * 64)));
+    let pages = world.settle();
+    assert_eq!(pages.len(), 1);
+    assert_eq!(pages[0].sheet.width, pt(300));
+    assert!((0..5).all(|block| world.attr(block, document::SECTION).is_none()));
+    assert!((0..5).all(|block| world.attr(block, document::PAGE_WIDTH).is_none()));
+    // A break put in at the caret cuts the paragraph there and starts a page with its second half.
+    world.caret(2, 2);
+    world.run(document::INSERT_SECTION, &Args::new());
+    assert_eq!(world.doc().text(world.block(2)).unwrap(), "th");
+    assert_eq!(world.attr(3, document::SECTION), Some(AttrValue::Bool(true)));
+    let pages = world.settle();
+    assert_eq!(page_of(&pages, world.block(3)), 1);
+    let id = word(&world.block(3).to_string());
+    world.run(document::REMOVE_SECTION, &Args::new().with("id", id));
+    assert_eq!(world.settle().len(), 1);
+}
+
+#[test]
+fn page_numbers_restart_in_a_section_and_are_written_in_its_digits() {
+    let mut world = World::new(sheet(260, 120));
+    let long = "agreement ".repeat(40);
+    world.write(&[&long, &long, &long, &long]);
+    world.run(document::SET_SECTION, &Args::new().with(document::PAGE_NUMBERS, word("foot-center")));
+    let restart = from_block(&world, 2, None).with(document::PAGE_NUMBER_START, int(1));
+    world.run(document::SET_SECTION, &restart.with(document::PAGE_NUMBER_DIGITS, word("roman")));
+    let pages = world.settle();
+    let second = page_of(&pages, world.block(2));
+    let shown: Vec<usize> = pages.iter().map(|page| page.shown).collect();
+    let expected: Vec<usize> = (1..=second).chain(1..=pages.len() - second).collect();
+    assert_eq!(shown, expected);
+    // Each page draws its number: the section's pages more marks than the first's in Roman.
+    let drawn = |page: usize| world.pages.show(page).unwrap().items.len() - paint(&pages[page]).items.len();
+    assert!(drawn(0) > 0 && drawn(second) > 0);
+    assert_eq!(ed_api::inline::numeral(14, ed_api::inline::Digits::Roman), "xiv");
+    assert_eq!(ed_api::inline::numeral(2026, ed_api::inline::Digits::RomanUpper), "MMXXVI");
+    assert_eq!(ed_api::inline::numeral(105, ed_api::inline::Digits::Arabic), "١٠٥");
+    assert_eq!(ed_api::inline::numeral(0, ed_api::inline::Digits::Roman), "0");
+    // A section that shows none leaves its pages without.
+    world.run(document::SET_SECTION, &from_block(&world, 2, None).with(document::PAGE_NUMBERS, word("none")));
+    let pages = world.settle();
+    let second = page_of(&pages, world.block(2));
+    assert_eq!(world.pages.show(second).unwrap().items.len(), paint(&pages[second]).items.len());
+    // The question tells both sections.
+    let told =
+        world.editor.registry().ask(&Name::new(document::SECTIONS), world.doc(), &Args::new()).unwrap();
+    assert_eq!(told.len(), 2);
+    assert_eq!(told[1].of, Some(world.block(2)));
+    assert_eq!(told[1].said.get(document::PAGE_NUMBERS), Some(&word("none")));
+    assert_eq!(told[0].said.get(document::PAGE_NUMBERS), Some(&word("foot-center")));
+    // Read as prose, each section starts at its block and says its numbers.
+    let prose = world.registry.prose(world.doc(), sheet(260, 120));
+    let starts: Vec<usize> = prose.sections.iter().map(|section| section.at).collect();
+    assert_eq!(starts, [0, 2]);
+    assert!(prose.sections[0].numbers.is_some() && prose.sections[1].numbers.is_none());
+    assert_eq!(prose.sections[1].first_number, Some(1));
 }

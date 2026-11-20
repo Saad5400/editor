@@ -90,7 +90,15 @@ fn plain(text: &str) -> Passage {
 }
 
 fn prose(body: Vec<Piece>) -> Prose {
-    Prose { sheet: a4(false), body, notes: Vec::new(), head: None, foot: None, columns: (1, Au::ZERO) }
+    Prose {
+        sheet: a4(false),
+        body,
+        notes: Vec::new(),
+        head: None,
+        foot: None,
+        columns: (1, Au::ZERO),
+        sections: Vec::new(),
+    }
 }
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n and the rest of a picture";
@@ -1184,4 +1192,45 @@ fn what_is_under_review_is_written_as_word_shows_it() {
     assert!(document.contains(">high </w:t>") && document.contains(">fair</w:t>"));
     // A document without notes has no part for them.
     assert!(!self::parts(&self::prose(vec![Piece::text(plain("x"))])).contains_key("word/comments.xml"));
+}
+
+#[test]
+fn each_section_is_a_sect_pr_of_its_own() {
+    let landscape = Geometry { width: Au::points(842), height: Au::points(595), ..a4(false) };
+    let letter = Geometry { width: Au::points(612), height: Au::points(792), ..a4(false) };
+    let numbers = ed_inline::SectionNumbers {
+        head: false,
+        line: Box::new(plain("{page} / {pages}")),
+        digits: ed_inline::Digits::Roman,
+    };
+    let sections = vec![
+        ed_inline::ProseSection { at: 0, sheet: a4(false), first_number: None, numbers: None },
+        ed_inline::ProseSection { at: 1, sheet: landscape, first_number: Some(1), numbers: Some(numbers) },
+        ed_inline::ProseSection { at: 2, sheet: letter, first_number: None, numbers: None },
+    ];
+    let body = vec![Piece::text(plain("one")), Piece::text(plain("two")), Piece::text(plain("three"))];
+    let said = parts(&Prose { sections, ..prose(body) });
+    let document = &said["word/document.xml"];
+    assert_eq!(document.matches("<w:sectPr>").count(), 3, "{document}");
+    let at = |text: &str| document.find(text).unwrap();
+    // A section ends with an empty paragraph that holds its properties, after its last block.
+    assert!(at(">one<") < at(r#"<w:pgSz w:w="11900" w:h="16840"/>"#));
+    assert!(at(r#"<w:pgSz w:w="11900" w:h="16840"/>"#) < at(">two<"));
+    assert!(document.contains("<w:p><w:pPr><w:sectPr>"), "{document}");
+    let second = &document[at(">two<")..at(">three<")];
+    assert!(second.contains(r#"<w:footerReference w:type="default" r:id="rIdFootS1"/>"#), "{second}");
+    assert!(second.contains(r#"<w:pgSz w:w="16840" w:h="11900" w:orient="landscape"/>"#), "{second}");
+    assert!(second.contains(r#"<w:pgNumType w:fmt="lowerRoman" w:start="1"/>"#), "{second}");
+    // The last section names an empty foot, or Word would give it the numbers of the one before.
+    let last = &document[at(">three<")..];
+    assert!(last.contains(r#"<w:footerReference w:type="default" r:id="rIdFootNone"/>"#), "{last}");
+    assert!(last.contains(r#"<w:pgSz w:w="12240" w:h="15840"/>"#), "{last}");
+    assert!(last.ends_with("</w:sectPr></w:body></w:document>"), "{last}");
+    let foot = &said["word/footer4.xml"];
+    assert!(foot.contains(" PAGE ") && foot.contains(" NUMPAGES "), "{foot}");
+    assert!(said["word/_rels/document.xml.rels"].contains(r#"Id="rIdFootS1""#));
+    assert!(said["[Content_Types].xml"].contains("/word/footer9.xml"));
+    // A document of one section is written as before: one at the end of the body.
+    let one = parts(&prose(vec![Piece::text(plain("one"))]));
+    assert_eq!(one["word/document.xml"].matches("<w:sectPr>").count(), 1);
 }
