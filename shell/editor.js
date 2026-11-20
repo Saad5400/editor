@@ -2017,7 +2017,11 @@ export class EditorView {
                 const picture = this.picture(item.image);
                 context.setTransform(k, 0, 0, k, 0, 0);
                 if (picture.ready) {
-                    context.drawImage(picture.element, item.x, item.y, item.width, item.height);
+                    // A picture keeps its own shape inside its box, in its middle, as the PDF draws it.
+                    const [iw, ih] = [picture.element.naturalWidth || item.width, picture.element.naturalHeight || item.height];
+                    const fit = Math.min(item.width / iw, item.height / ih);
+                    const [w, h] = [iw * fit, ih * fit];
+                    context.drawImage(picture.element, item.x + (item.width - w) / 2, item.y + (item.height - h) / 2, w, h);
                 } else {
                     // Until it arrives, or if it never does, its place is shown.
                     context.fillStyle = '#eef0f2';

@@ -219,11 +219,25 @@ impl Writer<'_> {
                     surface.set_stroke(None);
                 }
                 Item::Image { src, rect } => {
-                    let size = Size::from_wh(pt(rect.width), pt(rect.height));
-                    if let (Some(image), Some(size)) = (self.image(src), size) {
-                        surface.push_transform(&Transform::from_translate(pt(rect.x), pt(rect.y)));
-                        surface.draw_image(image, size);
-                        surface.pop();
+                    if let Some(image) = self.image(src) {
+                        // A picture keeps its own shape inside its box, in its middle: a signature drawn wider
+                        // than its box is not stretched out of it.
+                        let (wide, tall) = (pt(rect.width), pt(rect.height));
+                        let side = |pixels: u32| f32::from(u16::try_from(pixels).unwrap_or(u16::MAX));
+                        let (iw, ih) = image.size();
+                        let (iw, ih) = (side(iw), side(ih));
+                        let scale = if iw <= 0.0 || ih <= 0.0 { 1.0 } else { f32::min(wide / iw, tall / ih) };
+                        let (w, h) =
+                            if iw <= 0.0 || ih <= 0.0 { (wide, tall) } else { (iw * scale, ih * scale) };
+                        if let Some(size) = Size::from_wh(w, h) {
+                            let at = Transform::from_translate(
+                                pt(rect.x) + (wide - w) / 2.0,
+                                pt(rect.y) + (tall - h) / 2.0,
+                            );
+                            surface.push_transform(&at);
+                            surface.draw_image(image, size);
+                            surface.pop();
+                        }
                     }
                 }
             }
