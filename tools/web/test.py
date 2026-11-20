@@ -2876,6 +2876,16 @@ def put_checks(browser, url):
         const spot = view.spot({{ page: field.page, x: field.x + field.width / 2, y: field.y + field.height / 2 }});
         return {{ written, fields: view.ask('fields').map((one) => [one.id, one.value, one.floats]), at: [pages.left + spot.left, pages.top + spot.top] }};
     }})()""")
+    pdf.mouse.move(placed['at'][0], placed['at'][1])
+    corners = pdf.evaluate("(() => { const f = document.querySelector('.ed-field.ed-hover'); return f ? [...f.querySelectorAll('i')].filter((i) => getComputedStyle(i).display !== 'none').length : null; })()")
+    se = pdf.evaluate("(() => { const r = document.querySelector('.ed-field.ed-hover i[data-at=se]').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
+    wide = pdf.evaluate(f"{view}.ask('fields')[0].width")
+    pdf.mouse.move(se[0], se[1])
+    pdf.mouse.down()
+    pdf.mouse.move(se[0] + 30, se[1] + 10, steps=5)
+    pdf.mouse.up()
+    wider = pdf.evaluate(f"{view}.ask('fields')[0].width")
+    check('a field floating on the pages of a PDF has its four corners under the mouse, and one draws it larger', corners == 4 and wider > wide, (corners, wide, wider))
     pdf.mouse.click(placed['at'][0], placed['at'][1])
     pdf.keyboard.press('Delete')
     left_over = pdf.evaluate(f"[({view}.ask('fields') ?? []).length, {view}.ask('blocks').length]")

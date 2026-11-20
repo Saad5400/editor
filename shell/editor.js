@@ -764,7 +764,7 @@ export class EditorView {
             const spot = this.spot(field);
             frame.classList.toggle('ed-hover', id === this.fieldOver);
             frame.classList.toggle('ed-small', !field.floats);
-            frame.classList.toggle('ed-still', Boolean(field.flows) || !this.editable || this.without.includes('editing'));
+            frame.classList.toggle('ed-still', Boolean(field.flows) || !this.editable || (!field.floats && this.without.includes('editing')));
             Object.assign(frame.style, { left: `${spot.left}px`, top: `${spot.top}px`, width: `${field.width * k}px`, height: `${field.height * k}px` });
         }
     }
@@ -1799,7 +1799,8 @@ export class EditorView {
      */
     placeFrame() {
         const found = this.pictured && this.editable && !this.grab ? this.pictureHeld() : null;
-        if (!found || found.page === undefined) {
+        // Where the text is not written, a page kept as it is (a PDF's) is no thing to pick.
+        if (!found || found.page === undefined || (found.locked && this.without.includes('editing'))) {
             this.frame?.remove();
             this.frame = null;
             return;
