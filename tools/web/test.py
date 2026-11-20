@@ -4450,8 +4450,8 @@ def main():
                     document.querySelector('.ed-input').dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, cancelable: true }));
                     return data.getData('text/html');
                 }""")
-                copied = copied[copied.rfind('counted one') - 80:]
                 shape = re.sub(r' (dir|style|data-ed-set)="[^"]*"', '', copied)
+                shape = shape[max(shape.rfind('counted one') - 80, 0):]
                 check('and its lists as lists, of the kinds and depths they had', '<ol><li>counted one</li><li>counted two</li><ol type="a" data-list="alpha"><li>lettered</li></ol></ol>' in shape, shape[:400])
                 # Opened as a new document, the file also gives its sheet and the foot of its pages,
                 # the numbers Word counts as numbers this editor counts.
