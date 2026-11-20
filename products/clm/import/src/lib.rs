@@ -1707,10 +1707,9 @@ impl Writer {
                 let Some(col_id) = col_ids.get(cell.col) else { continue };
                 let holder = cell_id(grid, *row_id, *col_id);
                 for (under, under_id) in col_ids.iter().enumerate().skip(cell.col).take(cell.over) {
-                    // What the cell says, or else the column's share of the table's room where the
-                    // table says shares: in a narrower place the columns keep them.
-                    let part = shares.get(under).map(|part| Au(i32::try_from(*part).unwrap_or(i32::MAX)));
-                    let width = cell.widths.get(under.saturating_sub(cell.col)).copied().flatten().or(part);
+                    // The column's share of the table's room where the table says shares, as the old
+                    // page laid it out; a cell's `colwidth` the old page never read, and neither is it here.
+                    let width = shares.get(under).map(|part| Au(i32::try_from(*part).unwrap_or(i32::MAX)));
                     if let (Some(width), Some(false)) = (width, said.get(under)) {
                         self.set(cell_id(grid, *row_id, *under_id), table::WIDTH, length(width))?;
                         if let Some(said) = said.get_mut(under) {
@@ -1798,8 +1797,6 @@ struct Cell<'a> {
     col: usize,
     over: usize,
     down: usize,
-    /// How wide each column under it is, where the old cell said.
-    widths: Vec<Option<Au>>,
 }
 
 /// Where each old cell stands. The old editor wrote a cell that lay over several columns or rows once,
@@ -1842,9 +1839,7 @@ fn placed(rows: &[Vec<Value>]) -> Vec<Vec<Cell<'_>>> {
             let free = (col..).take_while(|col| taken.get(*col).is_none_or(|rows| *rows == 0));
             let over = free.take(count("colspan", 64)).count().max(1);
             let down = count("rowspan", 1000).min(rows.len().saturating_sub(at));
-            let said = attrs.and_then(|attrs| attrs.get("colwidth")).and_then(Value::as_array);
-            let widths = (0..over).map(|at| pixels(said.and_then(|said| said.get(at)))).collect();
-            cells.push(Cell { old, col, over, down, widths });
+            cells.push(Cell { old, col, over, down });
             if taken.len() < col.saturating_add(over) {
                 taken.resize(col.saturating_add(over), 0);
             }

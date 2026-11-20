@@ -735,7 +735,7 @@ fn a_table_that_is_not_built_as_one_keeps_all_its_text() {
 }
 
 #[test]
-fn cells_that_lay_over_others_stand_where_they_stood_and_columns_keep_their_widths() {
+fn cells_that_lay_over_others_stand_where_they_stood_and_their_columns_share_the_room() {
     let cell = |attrs: &str, text: &str| {
         format!(
             r#"{{"type":"tableCell","attrs":{{{attrs}}},"content":[{{"type":"paragraph","content":[{{"type":"text","text":"{text}"}}]}}]}}"#
@@ -768,11 +768,9 @@ fn cells_that_lay_over_others_stand_where_they_stood_and_columns_keep_their_widt
     let blocks = text_blocks(&doc);
     let cell_of = |at: usize| doc.parent_of(blocks[at]).unwrap();
     assert!(report.left_out.is_empty());
-    // Each column is as wide as the first cell that said so: 100, 60, 80 and 40 pixels.
+    // A cell's `colwidth` the old page never read: its columns shared the table's room, and here too.
     let width = |at: usize| attr(&doc, cell_of(at), table::WIDTH);
-    let au = |pixels: i64| Some(AttrValue::Int(pixels * 48));
-    assert_eq!((width(0), width(1), width(5)), (au(100), au(80), au(40)));
-    assert_eq!((width(3), width(4), width(2)), (None, None, None), "said already, or not said");
+    assert!((0..9).all(|at| width(at).is_none()));
     // The second column's width is on the cell the first lies over, which is there and not shown.
     let table = doc.node(doc.parent_of(cell_of(0)).unwrap()).unwrap();
     let ed_api::model::Body::Grid(grid) = table.body() else { panic!("a table") };
@@ -781,7 +779,7 @@ fn cells_that_lay_over_others_stand_where_they_stood_and_columns_keep_their_widt
     assert_eq!((rows.len(), cols.len()), (4, 4));
     let under = grid.cell(rows[0], cols[1]).unwrap();
     assert!(ed_api::is_hidden(under));
-    assert_eq!(under.attr(attr_key(&Name::new(table::WIDTH))), au(60).as_ref());
+    assert_eq!(under.attr(attr_key(&Name::new(table::WIDTH))), None);
     let hidden =
         |r: usize| cols.iter().filter(|col| ed_api::is_hidden(grid.cell(rows[r], **col).unwrap())).count();
     assert_eq!([hidden(0), hidden(1), hidden(2), hidden(3)], [1, 1, 2, 3]);
@@ -866,8 +864,8 @@ fn cells_merged_the_old_editor_s_own_way_and_columns_that_say_their_share_come_o
         .collect();
     merged.sort_unstable();
     assert_eq!(merged, [(0, 0, 0, 1), (1, 0, 2, 0)], "one cell over two columns, one over two rows");
-    // The columns are half and three tenths of the text's room on the page, 451 points; the third
-    // is as wide as its cell says.
+    // The columns are half, three tenths and a fifth of the text's room on the page, 451 points,
+    // whatever a cell says of its `colwidth`, as the old page laid them out.
     let width = |row: usize, col: usize| {
         grid.cell(rows[row], cols[col]).unwrap().attr(attr_key(&Name::new(table::WIDTH))).cloned()
     };
@@ -875,7 +873,7 @@ fn cells_merged_the_old_editor_s_own_way_and_columns_that_say_their_share_come_o
     let share = |hundredths: i64| Some(AttrValue::Int((room * hundredths + 50) / 100));
     assert_eq!(
         [width(0, 0), width(0, 1), width(0, 2)],
-        [share(50), share(30), Some(AttrValue::Int(70 * 48))]
+        [share(50), share(30), share(20)]
     );
     // The colour of its lines and that its sizes were kept come over; the other table says neither.
     assert_eq!(table.attr(attr_key(&Name::new(table::LINE_COLOR))), Some(&AttrValue::Int(0xCC00_00FF)));
@@ -883,9 +881,9 @@ fn cells_merged_the_old_editor_s_own_way_and_columns_that_say_their_share_come_o
     let second = doc.node(doc.parent_of(cell_of(7)).unwrap()).unwrap();
     assert_eq!(second.attr(attr_key(&Name::new(table::LINE_COLOR))), None);
     assert_eq!(second.attr(attr_key(&Name::new(table::LOCKED))), None);
-    // A table whose shares are not one for each column says nothing of them; a cell's own width stays.
+    // A table whose shares are not one for each column says nothing of them: its columns share alike.
     let other = |at: usize| attr(&doc, cell_of(at), table::WIDTH);
-    assert_eq!([other(7), other(8), other(9)], [Some(AttrValue::Int(100 * 48)), None, None]);
+    assert_eq!([other(7), other(8), other(9)], [None, None, None]);
 }
 
 #[test]
