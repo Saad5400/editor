@@ -3,6 +3,7 @@
 
 import { brought } from './clip.js';
 import { crop } from './crop.js';
+import { tip } from './tip.js';
 import { read as readWord } from './docx.js';
 import { MOTION, PICK, Request, answers, ends, list, look, names, others, outlines, overlay, reply } from './wire.js';
 
@@ -50,12 +51,15 @@ const STYLE = `
 .ed-page canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .ed-host.ed-reading { background: #fff; }
 .ed-reading .ed-page { box-shadow: none; }
-.ed-grip { position: absolute; width: 14px; height: 18px; margin-top: 1px; border-radius: 3px; cursor: grab; z-index: 2;
-  background: radial-gradient(circle, #868e96 1.2px, transparent 1.6px) 0 0 / 7px 6px; opacity: 0.55; touch-action: none; }
-.ed-grip:hover { opacity: 1; background-color: rgb(0 0 0 / 0.06); }
-.ed-plus { position: absolute; width: 16px; height: 18px; margin-top: 1px; padding: 0; border: 0; border-radius: 3px; background: none;
-  color: #6b7280; font: 16px/18px system-ui, sans-serif; cursor: pointer; opacity: 0.55; z-index: 2; }
-.ed-plus:hover { opacity: 1; background-color: rgb(0 0 0 / 0.06); }
+.ed-grip { position: absolute; width: 14px; height: 18px; margin-top: 1px; border-radius: var(--ed-grip-radius, 3px); cursor: grab; z-index: 2;
+  background: radial-gradient(circle, var(--ed-grip-ink, #868e96) 1.2px, transparent 1.6px) 0 0 / 7px 6px; opacity: var(--ed-grip-rest, 0.55); touch-action: none; }
+.ed-grip:hover { opacity: 1; background-color: var(--ed-grip-hover, rgb(0 0 0 / 0.06)); }
+.ed-plus { position: absolute; width: 16px; height: 18px; margin-top: 1px; padding: 0; border: 0; border-radius: var(--ed-grip-radius, 3px); background: none;
+  color: var(--ed-plus-ink, #6b7280); font: var(--ed-plus-font, 16px/18px system-ui, sans-serif); cursor: pointer; opacity: var(--ed-grip-rest, 0.55); z-index: 2; }
+.ed-plus:hover { opacity: 1; background-color: var(--ed-grip-hover, rgb(0 0 0 / 0.06)); }
+.ed-handle { position: absolute; height: 22px; margin-top: -1px; box-sizing: border-box; pointer-events: none; z-index: 1;
+  background: var(--ed-handle-back, transparent); border: var(--ed-handle-border, 0 solid transparent); border-radius: var(--ed-handle-radius, 6px);
+  box-shadow: var(--ed-handle-shadow, none); }
 .ed-frame { position: absolute; box-sizing: border-box; border: 1.5px solid #1c7ed6; pointer-events: none; z-index: 2; }
 .ed-frame i { position: absolute; width: 10px; height: 10px; margin: -6px; box-sizing: border-box; background: #fff; border: 1.5px solid #1c7ed6;
   border-radius: 2px; pointer-events: auto; touch-action: none; }
@@ -1456,10 +1460,10 @@ export class EditorView {
         }
     }
 
-    /** Put what the clipboard holds in at the caret: with its looks where it has them, else its words. */
-    async fromClipboard() {
+    /** Put what the clipboard holds in at the caret: with its looks where it has them, else — or `plain` — its words. */
+    async fromClipboard({ plain = false } = {}) {
         try {
-            for (const item of await navigator.clipboard.read()) {
+            for (const item of plain ? [] : await navigator.clipboard.read()) {
                 if (item.types.includes('text/html')) {
                     const html = await (await item.getType('text/html')).text();
                     if (this.bring(html)) {
@@ -2371,13 +2375,13 @@ export class EditorView {
         if (!block) {
             this.grip?.remove();
             this.plus?.remove();
+            this.handle?.remove();
             return;
         }
         if (!this.grip) {
             this.grip = this.host.ownerDocument.createElement('div');
             this.grip.className = 'ed-grip';
-            this.grip.title = this.words.grip;
-            this.grip.setAttribute('aria-label', this.words.grip);
+            this.grip.setAttribute('part', 'grip');
             this.grip.addEventListener('pointerdown', (event) => {
                 event.preventDefault();
                 event.stopPropagation();
@@ -2395,8 +2399,7 @@ export class EditorView {
         }
         this.gripped = block;
         const says = this.onGrip ? this.words.gripMenu : this.words.grip;
-        this.grip.title = says;
-        this.grip.setAttribute('aria-label', says);
+        tip(this, this.grip, says);
         const k = this.scale / AU;
         const fromRight = block.x > (this.sheet.width * AU) / 2;
         // Beside a thing to tick the grip stands further out: its box is pressed, not the grip.
@@ -2407,6 +2410,7 @@ export class EditorView {
         if (room < GRIP_WIDE + 2 + boxed) {
             this.grip.remove();
             this.plus?.remove();
+            this.handle?.remove();
             return;
         }
         const gripAt = block.x * k + (fromRight ? Math.min(6 + boxed, room - GRIP_WIDE - 1) : -Math.min(20 + boxed, room - 1));
@@ -2425,8 +2429,8 @@ export class EditorView {
                 this.plus = this.host.ownerDocument.createElement('button');
                 this.plus.type = 'button';
                 this.plus.className = 'ed-plus';
-                this.plus.title = this.words.plus;
-                this.plus.setAttribute('aria-label', this.words.plus);
+                this.plus.setAttribute('part', 'plus');
+                tip(this, this.plus, this.words.plus);
                 this.plus.textContent = '+';
                 this.plus.addEventListener('pointerdown', (event) => {
                     event.preventDefault();
@@ -2632,6 +2636,12 @@ export class EditorView {
         } else {
             this.say(letters.slice(Math.min(from.offset, to.offset), Math.max(from.offset, to.offset)));
         }
+        // What the grip and the sign stand on together: drawn as the page's CSS says, nothing by itself.
+        this.handle ??= Object.assign(this.host.ownerDocument.createElement('div'), { className: 'ed-handle' });
+        this.handle.setAttribute('part', 'handle');
+        const ends = this.plus?.isConnected ? [Math.min(gripAt, plusAt), Math.max(gripAt + GRIP_WIDE, plusAt + 16)] : [gripAt, gripAt + GRIP_WIDE];
+        Object.assign(this.handle.style, { left: `${ends[0] - 3}px`, width: `${ends[1] - ends[0] + 6}px`, top: this.grip.style.top });
+        this.pages.insertBefore(this.handle, this.grip);
     }
 
     /** The words of the line a place of a block stands in. */

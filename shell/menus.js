@@ -25,8 +25,16 @@
 //
 // Answers `{ close(), destroy() }`.
 
-import { ITEMS, spoken, toolbar, WORDS as BAR_WORDS } from './toolbar.js';
+import { DRAWN, iconOf, ITEMS, KEYS as BAR_KEYS, spoken, toolbar, WORDS as BAR_WORDS } from './toolbar.js';
+import { keysOf } from './tip.js';
 import { Request } from './wire.js';
+
+/** A colour as a small square, drawn as the text of an SVG; `null` for none, a square struck through. */
+function swatch(color) {
+    const inside = color ? `fill="${color}"` : 'fill="#fff"';
+    const struck = color ? '' : '<path d="M3 13L13 3" stroke="#e03131" stroke-width="1.5"/>';
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" rx="3" ${inside} stroke="#adb5bd"/>${struck}</svg>`;
+}
 
 const title = (level) => ({ can: ['set-heading', { level }], run: (view) => view.run('set-heading', { level }) });
 const does = (name, args = {}) => ({ can: [name, args], run: (view) => view.run(name, args) });
@@ -60,21 +68,42 @@ export const ENTRIES = {
     'merge-cells': does('merge-cells'),
     'split-cell': does('split-cell'),
     'delete-table': does('delete-table'),
+    'paste-plain': { run: (view) => view.fromClipboard({ plain: true }) },
+    'table-lock': { can: (view) => view.can('set-table-lock', { value: true }), run: (view) => view.run('set-table-lock', { value: true }) },
+    'cell-top': { ...does('set-cell-align'), draw: 'M2 2.5h12M8 13V5.5M5.5 8L8 5.5 10.5 8' },
+    'cell-middle': { ...does('set-cell-align', { value: 'middle' }), draw: 'M2 8h12M8 2v4M6.5 4.5L8 6l1.5-1.5M8 14v-4M6.5 11.5L8 10l1.5 1.5' },
+    'cell-bottom': { ...does('set-cell-align', { value: 'bottom' }), draw: 'M2 13.5h12M8 3v7.5M5.5 8L8 10.5 10.5 8' },
+    'cell-fill-none': { ...does('set-cell-fill'), icon: swatch(null) },
 };
+
+/** The colours a cell may have behind it, by name; each is an entry `cell-fill-<name>`. */
+export const CELL_FILLS = { grey: '#f1f3f5', blue: '#e7f0ff', green: '#e6f6ea', yellow: '#fff8db', red: '#fde8e8', orange: '#fff0e0', purple: '#f1ebff' };
+for (const [name, color] of Object.entries(CELL_FILLS)) {
+    ENTRIES[`cell-fill-${name}`] = { ...does('set-cell-fill', { value: (parseInt(color.slice(1), 16) * 256 + 255) >>> 0 }), icon: swatch(color) };
+}
+ENTRIES['cell-fill'] = { items: ['cell-fill-none', '|', ...Object.keys(CELL_FILLS).map((name) => `cell-fill-${name}`)], draw: 'M3 9l5-5 5 5-5 5zM8 4V1.5M13.5 12a1 1 0 0 0 2 0c0-1-1-2-1-2s-1 1-1 2' };
+ENTRIES['cell-align'] = { items: ['cell-top', 'cell-middle', 'cell-bottom'], draw: 'M2 2.5h12M2 13.5h12M8 5v6M6 7l2-2 2 2M6 9l2 2 2-2' };
+ENTRIES['table-menu'] = {
+    items: [
+        'add-row-above', 'add-row', 'add-column-before', 'add-column', '|',
+        'row-up', 'row-down', 'column-back', 'column-on', 'duplicate-row', 'duplicate-column', '|',
+        'cell-fill', 'cell-align', '|',
+        'delete-row', 'delete-column', '|',
+        'merge-cells', 'split-cell', 'title-row', 'title-column', 'delete-table',
+    ],
+    draw: 'M2 3h12v10H2zM2 6.5h12M2 10h12M6 3v10M10 3v10',
+};
+
+/** The keys that do what a ready entry does, as `Mod+X` says them. */
+export const KEYS = { ...BAR_KEYS, cut: 'Mod+X', copy: 'Mod+C', paste: 'Mod+V', 'paste-plain': 'Mod+Shift+V' };
 
 /** What stands in the bar over picked text, the list at a `/` and the list at the other button. */
 export const PICKED = ['bold', 'italic', 'underline', 'strike', 'link', 'color', 'highlight'];
 export const SLASH = ['paragraph', 'title-1', 'title-2', 'title-3', '|', 'bullets', 'numbers', 'checks', 'quote', '|', 'table', 'rule', 'picture', 'note'];
-export const PICTURE = ['picture-float', 'picture-wrap', 'picture-lock', 'picture-alt', 'picture-crop', '|', 'picture-remove'];
+export const PICTURE = ['picture-float', 'picture-wrap', 'picture-lock', 'picture-alt', 'picture-crop', '|', 'picture-start', 'picture-center', 'picture-end', '|', 'picture-remove'];
 export const TABLE = ['add-row-above', 'add-row', 'add-column-before', 'add-column', '|', 'delete-row', 'delete-column', '|', 'merge-cells', 'split-cell', 'title-row', '|', 'delete-table'];
 export const BLOCK = ['block-up', 'block-down', '|', 'paragraph', 'title-1', 'title-2', 'title-3', 'bullets', 'numbers', 'checks', 'quote', '|', 'block-remove'];
-export const CONTEXT = [
-    'cut', 'copy', 'paste', '|',
-    'add-row-above', 'add-row', 'add-column-before', 'add-column', '|',
-    'row-up', 'row-down', 'column-back', 'column-on', 'duplicate-row', 'duplicate-column', '|',
-    'delete-row', 'delete-column', '|',
-    'merge-cells', 'split-cell', 'title-row', 'title-column', 'delete-table',
-];
+export const CONTEXT = ['cut', 'copy', 'paste', 'paste-plain', '|', 'table-menu'];
 
 export const WORDS = {
     ar: {
@@ -106,12 +135,31 @@ export const WORDS = {
         'split-cell': 'فك دمج الخلية',
         'delete-table': 'حذف الجدول',
         'spell-ignore': 'تجاهل هذه الكلمة',
+        'paste-plain': 'لصق النص بدون تنسيق',
+        'table-menu': 'الجدول',
+        'cell-fill': 'لون خلفية الخلية',
+        'cell-fill-none': 'بدون لون',
+        'cell-fill-grey': 'رمادي فاتح',
+        'cell-fill-blue': 'أزرق فاتح',
+        'cell-fill-green': 'أخضر فاتح',
+        'cell-fill-yellow': 'أصفر فاتح',
+        'cell-fill-red': 'أحمر فاتح',
+        'cell-fill-orange': 'برتقالي فاتح',
+        'cell-fill-purple': 'بنفسجي فاتح',
+        'cell-align': 'موضع النص داخل الخلية',
+        'cell-top': 'أعلى الخلية',
+        'cell-middle': 'وسط الخلية',
+        'cell-bottom': 'أسفل الخلية',
+        'table-lock': 'تثبيت حجم الجدول',
         'picture-float': 'صورة حرة فوق النص، أو داخل السطر',
         'picture-wrap': 'التفاف النص حول الصورة الحرة',
         'picture-lock': 'تثبيت حجم الصورة ومكانها',
         'picture-alt': 'وصف الصورة بالكلمات',
         'picture-crop': 'قص جزء من الصورة',
         'picture-remove': 'حذف الصورة',
+        'picture-start': 'الصورة في بداية السطر',
+        'picture-center': 'الصورة في وسط السطر',
+        'picture-end': 'الصورة في نهاية السطر',
         list: 'قائمة الإدراج',
         none: 'لا شيء بهذا الاسم',
     },
@@ -144,12 +192,31 @@ export const WORDS = {
         'split-cell': 'Unmerge the cell',
         'delete-table': 'Delete table',
         'spell-ignore': 'Ignore this word',
+        'paste-plain': 'Paste without formatting',
+        'table-menu': 'Table',
+        'cell-fill': 'Cell background colour',
+        'cell-fill-none': 'No colour',
+        'cell-fill-grey': 'Light grey',
+        'cell-fill-blue': 'Light blue',
+        'cell-fill-green': 'Light green',
+        'cell-fill-yellow': 'Light yellow',
+        'cell-fill-red': 'Light red',
+        'cell-fill-orange': 'Light orange',
+        'cell-fill-purple': 'Light purple',
+        'cell-align': 'Where text stands in the cell',
+        'cell-top': 'Top of the cell',
+        'cell-middle': 'Middle of the cell',
+        'cell-bottom': 'Bottom of the cell',
+        'table-lock': 'Keep the table\'s sizes',
         'picture-float': 'Float over the text, or back in the line',
         'picture-wrap': 'Text goes round the floating picture',
         'picture-lock': 'Keep the picture\'s size and place',
         'picture-alt': 'Describe the picture in words',
         'picture-crop': 'Cut the picture to a part of it',
         'picture-remove': 'Delete the picture',
+        'picture-start': 'Picture at the start of the line',
+        'picture-center': 'Picture in the middle of the line',
+        'picture-end': 'Picture at the end of the line',
         list: 'Things to put in',
         none: 'Nothing by that name',
     },
@@ -183,8 +250,16 @@ box-shadow:var(--ed-list-shadow,0 4px 14px rgb(0 0 0 / .16));padding:3px 4px}
 .ed-list{min-width:190px;max-height:280px;overflow-y:auto;padding:4px;border-radius:8px;box-sizing:border-box;
 background:var(--ed-list-back,#fff);color:var(--ed-list-ink,#1f2329);border:1px solid var(--ed-list-line,#d0d4d9);
 box-shadow:var(--ed-list-shadow,0 4px 14px rgb(0 0 0 / .16));font:var(--ed-list-font,13px system-ui,sans-serif)}
-.ed-list button{display:block;width:100%;padding:6px 10px;border:0;border-radius:6px;background:none;color:inherit;
+.ed-list button{display:flex;align-items:center;gap:8px;width:100%;padding:6px 10px;border:0;border-radius:var(--ed-list-item-radius,6px);background:none;color:inherit;
 font:inherit;text-align:start;cursor:pointer;white-space:nowrap}
+.ed-list .ed-list-words{flex:1}
+.ed-list .ed-list-icon{display:inline-flex;width:16px;height:16px;flex:none;color:var(--ed-list-icon,currentColor)}
+.ed-list .ed-list-icon svg{width:16px;height:16px}
+.ed-list .ed-list-icon svg:not(.ed-icon){fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.ed-list kbd{font:inherit;font-size:.9em;color:var(--ed-list-keys,#868e96);margin-inline-start:16px}
+.ed-list .ed-list-more{color:var(--ed-list-keys,#868e96)}
+.ed-list[dir="rtl"] .ed-list-more{transform:scaleX(-1)}
+.ed-list button[aria-expanded="true"]{background:var(--ed-list-on,#e6edff)}
 .ed-list button[aria-selected="true"]{background:var(--ed-list-on,#e6edff)}
 .ed-list button:disabled{opacity:.4;cursor:default}
 .ed-list hr{border:0;border-top:1px solid var(--ed-list-line,#d0d4d9);margin:4px 2px}
@@ -212,16 +287,21 @@ export function menus(view, options = {}) {
         target.addEventListener(name, heard, how);
         undo.push(() => target.removeEventListener(name, heard, how));
     };
-    // An entry as the list shows it: its words, what it does, whether it may be done now.
+    // An entry as the list shows it: its words, its picture and keys, what it does or the entries
+    // it opens, whether it may be done now.
     const entry = (given) => {
         if (given === '|') {
             return given;
         }
         const known = typeof given === 'string' ? { name: given, ...(ENTRIES[given] ?? ITEMS[given]) } : given;
-        if (!known.run) {
+        const items = known.items ? known.items.map(entry) : null;
+        if (!known.run && !items) {
             throw new Error(`the menus know no entry named ${known.name}`);
         }
         const can = () => {
+            if (items) {
+                return items.some((one) => one !== '|' && one.can());
+            }
             if (view.editable === false) {
                 return known.name === 'copy' && view.picked() !== null;
             }
@@ -231,7 +311,18 @@ export function menus(view, options = {}) {
             const command = known.can ?? known.command;
             return typeof command === 'function' ? command(view) : command ? view.can(...command) : true;
         };
-        return { name: known.name, label: known.label ?? words[known.name] ?? known.name, file: known.file, run: known.run, can };
+        const label = known.label ?? words[known.name] ?? known.name;
+        return { name: known.name, label, icon: known.icon, draw: known.draw, keys: keysOf(known.keys ?? KEYS[known.name]), file: known.file, run: known.run, can, items };
+    };
+
+    const drawing = (path) => {
+        const svg = page.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('viewBox', '0 0 16 16');
+        svg.setAttribute('aria-hidden', 'true');
+        const line = page.createElementNS('http://www.w3.org/2000/svg', 'path');
+        line.setAttribute('d', DRAWN[path] ?? path);
+        svg.append(line);
+        return svg;
     };
 
     // What stands over the pages keeps its presses to itself: the pages under it put no caret.
@@ -247,13 +338,21 @@ export function menus(view, options = {}) {
     };
 
     // --- The list: at a `/`, at the `+` beside a block, at the other button of the mouse. ---
+    // `list` is the list opened and, under `levels`, it and the lists its entries opened, each beside the last.
     let list = null;
     const close = () => {
-        list?.box.remove();
+        for (const level of list?.levels ?? []) {
+            level.box.remove();
+        }
         list = null;
     };
+    const top = () => list.levels.at(-1);
     let busy = false;
     const choose = (found) => {
+        if (found.items) {
+            unfold(list.levels.find((level) => level.shown.includes(found)), found, true);
+            return;
+        }
         const before = list?.before;
         close();
         // What could be done when the list opened may not be now.
@@ -274,22 +373,29 @@ export function menus(view, options = {}) {
         }
         view.focus();
     };
-    const mark = (at) => {
-        list.at = at;
-        list.buttons.forEach((button, index) => button.setAttribute('aria-selected', String(index === at)));
-        list.buttons[at]?.scrollIntoView({ block: 'nearest' });
+    const mark = (level, at) => {
+        level.at = at;
+        level.buttons.forEach((button, index) => button.setAttribute('aria-selected', String(index === at)));
+        level.buttons[at]?.scrollIntoView({ block: 'nearest' });
     };
-    /** Show `entries` at a place of `view.pages`; `before` is done before the one chosen. */
-    const open = (entries, spot, { before = null, hides = false } = {}) => {
-        close();
+    // Lists opened from a level's entries go; the level is the last again.
+    const fold = (level) => {
+        while (list && list.levels.at(-1) !== level && list.levels.length > 1) {
+            const gone = list.levels.pop();
+            gone.box.remove();
+            gone.from?.setAttribute('aria-expanded', 'false');
+        }
+    };
+    /** A box of entries, as a list shows them; `hides` leaves out those that cannot be done. */
+    const filled = (entries, hides) => {
         const box = page.createElement('div');
         box.className = 'ed-over ed-list';
         box.dir = dir;
-        box.setAttribute('role', 'listbox');
+        box.setAttribute('role', 'menu');
         box.setAttribute('aria-label', words.list);
         shield(box);
-        const buttons = [];
-        const shown = [];
+        const level = { box, buttons: [], shown: [], at: -1, from: null };
+        const pictured = entries.some((found) => found !== '|' && (found.icon || found.draw));
         let lined = true;
         for (const found of entries) {
             if (found === '|') {
@@ -308,16 +414,49 @@ export function menus(view, options = {}) {
             const button = page.createElement('button');
             button.type = 'button';
             button.dataset.entry = found.name;
-            button.setAttribute('role', 'option');
-            button.textContent = found.label;
+            button.setAttribute('role', 'menuitem');
+            if (pictured) {
+                const picture = page.createElement('span');
+                picture.className = 'ed-list-icon';
+                const drawn = found.icon ? iconOf(page, found.icon) : found.draw ? drawing(found.draw) : null;
+                if (drawn) {
+                    picture.append(drawn);
+                }
+                button.append(picture);
+            }
+            const said = page.createElement('span');
+            said.className = 'ed-list-words';
+            said.textContent = found.label;
+            button.append(said);
+            if (found.keys) {
+                const keys = page.createElement('kbd');
+                keys.textContent = found.keys;
+                button.append(keys);
+            }
+            if (found.items) {
+                button.setAttribute('aria-haspopup', 'menu');
+                button.setAttribute('aria-expanded', 'false');
+                const more = page.createElement('span');
+                more.className = 'ed-list-more';
+                more.textContent = '›';
+                button.append(more);
+            }
             button.disabled = !may;
             button.addEventListener('pointerdown', (event) => event.preventDefault());
             button.addEventListener('click', () => choose(found));
-            button.addEventListener('pointermove', () => !button.disabled && mark(buttons.indexOf(button)));
+            button.addEventListener('pointerenter', () => {
+                if (!button.disabled && list) {
+                    fold(level);
+                    mark(level, level.buttons.indexOf(button));
+                    if (found.items) {
+                        unfold(level, found, false);
+                    }
+                }
+            });
             box.append(button);
             if (may) {
-                buttons.push(button);
-                shown.push(found);
+                level.buttons.push(button);
+                level.shown.push(found);
             }
             lined = false;
         }
@@ -329,6 +468,52 @@ export function menus(view, options = {}) {
             none.textContent = words.none;
             box.append(none);
         }
+        return level;
+    };
+    // What the window shows of the pages, in their pixels: from its top to its bottom.
+    const seenOf = () => {
+        const [pages, host] = [view.pages.getBoundingClientRect(), view.host.getBoundingClientRect()];
+        return [Math.max(host.top, 0) - pages.top + 4, Math.min(host.bottom, page.defaultView.innerHeight) - pages.top - 4];
+    };
+    /** Open the entries of `found`, of a list's `level`, beside its entry; with `keyed`, the keys go into it. */
+    const unfold = (level, found, keyed) => {
+        if (!level) {
+            return;
+        }
+        fold(level);
+        const button = level.buttons[level.shown.indexOf(found)];
+        if (!button || button.getAttribute('aria-expanded') === 'true') {
+            if (keyed && list.levels.at(-1) !== level) {
+                mark(top(), 0);
+            }
+            return;
+        }
+        const next = filled(found.items, true);
+        next.from = button;
+        button.setAttribute('aria-expanded', 'true');
+        view.pages.append(next.box);
+        list.levels.push(next);
+        // Beside its entry, on the side the lists read toward; on the other where the pages have no room there.
+        const pages = view.pages.getBoundingClientRect();
+        const at = button.getBoundingClientRect();
+        const wide = next.box.offsetWidth;
+        const after = dir === 'rtl' ? at.left - pages.left - wide + 2 : at.right - pages.left - 2;
+        const before = dir === 'rtl' ? at.right - pages.left - 2 : at.left - pages.left - wide + 2;
+        const fits = (left) => left >= 4 && left + wide <= view.pages.clientWidth - 4;
+        next.box.style.left = `${fits(after) ? after : fits(before) ? before : Math.max(4, view.pages.clientWidth - wide - 4)}px`;
+        const seen = seenOf();
+        next.box.style.maxHeight = `${Math.max(seen[1] - seen[0], 80)}px`;
+        const tall = next.box.offsetHeight;
+        next.box.style.top = `${Math.max(Math.min(at.top - pages.top - 5, seen[1] - tall), seen[0])}px`;
+        if (keyed) {
+            mark(next, 0);
+        }
+    };
+    /** Show `entries` at a place of `view.pages`; `before` is done before the one chosen. */
+    const open = (entries, spot, { before = null, hides = false } = {}) => {
+        close();
+        const level = filled(entries, hides);
+        const box = level.box;
         view.pages.append(box);
         // Kept inside the pages: turned to the other side of its place where it would run out.
         const wide = view.pages.clientWidth;
@@ -336,17 +521,16 @@ export function menus(view, options = {}) {
         box.style.left = `${Math.min(Math.max(left, 4), Math.max(wide - box.offsetWidth - 4, 4))}px`;
         // And inside what the window shows of them: over its place where there is no room under
         // it, and no taller than the window, with the rest scrolled to.
-        const [pages, host] = [view.pages.getBoundingClientRect(), view.host.getBoundingClientRect()];
-        const seen = [Math.max(host.top, 0) - pages.top + 4, Math.min(host.bottom, page.defaultView.innerHeight) - pages.top - 4];
+        const seen = seenOf();
         box.style.maxHeight = `${Math.max(seen[1] - seen[0], 80)}px`;
         box.style.overflowY = 'auto';
         const tall = box.offsetHeight;
         const over = (spot.over ?? spot.top - 24) - tall - 4;
-        const top = spot.top + tall <= seen[1] ? spot.top : over >= seen[0] ? over : Math.max(seen[0], seen[1] - tall);
-        box.style.top = `${top}px`;
-        list = { box, buttons, shown, before, at: -1 };
-        if (buttons.length) {
-            mark(0);
+        const down = spot.top + tall <= seen[1] ? spot.top : over >= seen[0] ? over : Math.max(seen[0], seen[1] - tall);
+        box.style.top = `${down}px`;
+        list = { box, levels: [level], before };
+        if (level.buttons.length) {
+            mark(level, 0);
         }
     };
     view.onKey = (event) => {
@@ -360,21 +544,34 @@ export function menus(view, options = {}) {
         if (!list) {
             return false;
         }
-        if (event.key === 'Escape') {
+        const level = top();
+        const [inward, outward] = dir === 'rtl' ? ['ArrowLeft', 'ArrowRight'] : ['ArrowRight', 'ArrowLeft'];
+        if (event.key === 'Escape' || (event.key === outward && list.levels.length > 1)) {
+            if (list.levels.length > 1) {
+                fold(list.levels.at(-2));
+                return true;
+            }
             close();
             dismissed = view.before();
             return true;
         }
-        if (!list.buttons.length) {
+        if (!level.buttons.length) {
             return false;
         }
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
             const step = event.key === 'ArrowDown' ? 1 : -1;
-            mark((list.at + step + list.buttons.length) % list.buttons.length);
+            mark(level, (level.at + step + level.buttons.length) % level.buttons.length);
+            return true;
+        }
+        const found = level.shown[level.at];
+        if (event.key === inward && found?.items) {
+            unfold(level, found, true);
             return true;
         }
         if (event.key === 'Enter' || event.key === 'Tab') {
-            choose(list.shown[list.at]);
+            if (found) {
+                choose(found);
+            }
             return true;
         }
         return false;
@@ -382,7 +579,7 @@ export function menus(view, options = {}) {
     // A list the mouse opened is about a place the window showed: scrolled away from, it closes.
     listen(view.host, 'scroll', () => list && !slashed && close());
     // A press anywhere else closes the list — also from inside a part of the page with a root of its own.
-    listen(page, 'pointerdown', (event) => list && !event.composedPath().includes(list.box) && close(), true);
+    listen(page, 'pointerdown', (event) => list && !list.levels.some((level) => event.composedPath().includes(level.box)) && close(), true);
 
     // --- A `/` where a block starts: the list of things to put in, narrowed by what follows. ---
     const slash = options.slash === false ? null : (options.slash ?? SLASH).map(entry);
@@ -537,6 +734,17 @@ export function menus(view, options = {}) {
             can: about((found) => !found.locked && found.width !== undefined),
             run: about(({ index }) => view.cropPicture(index)),
         },
+        // A picture in its line stands where its line's text does: at the start, in the middle, at the end.
+        ...Object.fromEntries(['start', 'center', 'end'].map((side) => [`picture-${side}`, {
+            draw: `align-${side}`,
+            flips: side !== 'center',
+            on: about((found) => !found.floats && (view.look().attrs.align ?? 'start') === side),
+            can: about((found) => !found.floats && !found.locked),
+            run: about((found) => {
+                const k = 64;
+                view.send(new Request().click(found.page, found.x + k, found.y + found.height / 2, false).run('set-align', side === 'start' ? {} : { value: side }));
+            }),
+        }])),
         'picture-remove': {
             draw: 'M3 4.5h10M6.5 4.5v-2h3v2M4.5 4.5l.7 9h5.6l.7-9',
             run: about(({ index }) => {
@@ -710,7 +918,7 @@ export function menus(view, options = {}) {
     const float = () => {
         // A picture that was pressed on has its own bar, and the text's stays away.
         // And while words are looked for, what is picked is a place found, not text to give looks to.
-        const found = picked && !held && !beside() && !view.touching && view.editable !== false && !list && !view.sought && !hushed ? view.picked() : null;
+        const found = picked && !held && !beside() && !view.touching && view.editable !== false && !list && !view.sought && !hushed && !view.fieldPicked?.() ? view.picked() : null;
         if (!found) {
             lift();
             return;

@@ -143,7 +143,7 @@ def bar_checks(browser, url):
             return item.tagName === 'SELECT' ? item.value : item.disabled ? 'off' : item.getAttribute('aria-pressed') ?? 'plain';
         });
     }"""
-    first = barred.evaluate(f"(async () => {{ await {settle}; const bar = document.querySelector('ed-editor .ed-bar'); return [bar.dir, bar.getAttribute('role'), bar.querySelectorAll('[data-item]').length, bar.querySelectorAll('.ed-gap').length, bar.querySelector('[data-item=bold]').title, bar.getBoundingClientRect().bottom <= document.querySelector('ed-editor canvas').getBoundingClientRect().top + 1]; }})()")
+    first = barred.evaluate(f"(async () => {{ await {settle}; const bar = document.querySelector('ed-editor .ed-bar'); return [bar.dir, bar.getAttribute('role'), bar.querySelectorAll('[data-item]').length, bar.querySelectorAll('.ed-gap').length, bar.querySelector('[data-item=bold]').getAttribute('aria-label'), bar.getBoundingClientRect().bottom <= document.querySelector('ed-editor canvas').getBoundingClientRect().top + 1]; }})()")
     before = barred.evaluate(state, ['undo', 'redo', 'bold', 'block'])
     barred.evaluate(f"{element}.view.focus()")
     barred.keyboard.type('Bar')
@@ -177,7 +177,7 @@ def bar_checks(browser, url):
         }});
         bar.element.querySelector('[data-item=stamp]').click();
         bar.refresh();
-        const told = [bar.element.dir, bar.element.querySelector('[data-item=italic]').title, bar.element.querySelector('[data-item=stamp]').textContent, bar.element.querySelector('[data-item=stamp]').getAttribute('aria-pressed'), ran];
+        const told = [bar.element.dir, bar.element.querySelector('[data-item=italic]').getAttribute('aria-label'), bar.element.querySelector('[data-item=stamp]').textContent, bar.element.querySelector('[data-item=stamp]').getAttribute('aria-pressed'), ran];
         bar.destroy();
         let refused = '';
         try {{ toolbar(editor.view, home, {{ items: ['no-such'] }}); }} catch (reason) {{ refused = reason.message; }}
@@ -196,7 +196,7 @@ def bar_checks(browser, url):
         document.body.append(home);
         const told = ['ar-SA', 'en-US', 'fr'].map((lang) => {{
             const bar = toolbar({element}.view, home, {{ items: ['bold'], lang }});
-            const found = [bar.element.dir, bar.element.querySelector('[data-item=bold]').title];
+            const found = [bar.element.dir, bar.element.querySelector('[data-item=bold]').getAttribute('aria-label')];
             bar.destroy();
             return found;
         }});
@@ -278,7 +278,7 @@ def more_bar_checks(browser, url):
         return {
             row: bar.offsetHeight < 60 && bar.scrollWidth <= bar.clientWidth && document.documentElement.scrollWidth <= innerWidth,
             button: getComputedStyle(more).display !== 'none' && at.left >= 0 && at.right <= innerWidth,
-            title: more.title, expanded: more.getAttribute('aria-expanded'),
+            title: more.getAttribute('aria-label'), expanded: more.getAttribute('aria-expanded'),
             inBar: inBar.length, behind: behind.length, tools: panel.querySelectorAll('[data-item]').length, whole: JSON.stringify([...inBar, ...behind]) === JSON.stringify(STANDARD),
             open: getComputedStyle(panel).display !== 'none',
             inside: box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight && box.top >= bar.getBoundingClientRect().bottom - 8,
@@ -423,7 +423,7 @@ def table_bar_checks(browser, url):
             merge: state('merge-cells'), split: state('split-cell'), title: state('title-row'),
             titled: cells.filter((cell) => cell.row === 0 && cell.fill === 0xf5f5f5ff).length,
             caret: view.state.caret, focused: view.focused, inTable: view.can('delete-table'), text: view.before(),
-            words: bar ? ['add-row-above', 'add-column-before', 'delete-table'].map((name) => bar.querySelector(`[data-item="${{name}}"]`).title) : [],
+            words: bar ? ['add-row-above', 'add-column-before', 'delete-table'].map((name) => bar.querySelector(`[data-item="${{name}}"]`).getAttribute('aria-label')) : [],
         }};
     }})()"""
     press = lambda name: page.click(f'.ed-at-table [data-item="{name}"]')
@@ -526,6 +526,55 @@ def table_bar_checks(browser, url):
     top = page.evaluate(told)
     check('over a table with free room above it the bar stands flat on its top edge, from the side the table starts at, on no text',
           top['shown'] and top['over'] and not top['upright'] and top['sides'][1] == 0 and top['clear'] and top['seen'] and not faults, (top, faults))
+    page.close()
+
+
+def tip_checks(browser, url):
+    """A button of the shell says what it is in a tip of the editor's, with its keys; or by the browser's own; or as the application shows it."""
+    faults = []
+    page = browser.new_page(viewport={'width': 1100, 'height': 800})
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'element.html?toolbar&menus'))
+    page.wait_for_function("window.heard.includes('ready')")
+    page.evaluate("document.querySelector('ed-editor').view.focus()")
+    bold = page.locator('ed-editor .ed-bar [data-item=bold]').first
+    told = "(() => { const tip = document.querySelector('.ed-tip'); const bold = document.querySelector('ed-editor .ed-bar [data-item=bold]'); return [tip?.textContent ?? null, tip?.querySelector('kbd')?.textContent ?? null, bold.hasAttribute('title'), bold.getAttribute('aria-label')]; })()"
+    bold.hover()
+    page.wait_for_timeout(700)
+    shown = page.evaluate(told)
+    page.mouse.move(2, 400)
+    gone = page.evaluate("document.querySelector('.ed-tip') === null")
+    # The browser's own, by `view.tooltips = false`: the bar made again says it by `title`.
+    native = page.evaluate("""(async () => {
+        const { toolbar } = await import('./toolbar.js');
+        const editor = document.querySelector('ed-editor');
+        editor.view.tooltips = false;
+        const host = document.createElement('div');
+        document.body.prepend(host);
+        const bar = toolbar(editor.view, host, { items: ['bold'] });
+        const said = host.querySelector('[data-item=bold]').title;
+        bar.destroy(); host.remove();
+        return said;
+    })()""")
+    # The application's: called with the element, the words and the keys, and with null when it is to go.
+    page.evaluate("""(async () => {
+        const { toolbar } = await import('./toolbar.js');
+        const editor = document.querySelector('ed-editor');
+        window.tipped = [];
+        editor.view.tooltips = (element, words, keys) => window.tipped.push([element.dataset.item, words, keys ?? null]);
+        const host = document.createElement('div');
+        host.id = 'own';
+        document.body.prepend(host);
+        window.ownBar = toolbar(editor.view, host, { items: ['italic'] });
+    })()""")
+    page.hover('#own [data-item=italic]')
+    page.wait_for_timeout(700)
+    page.mouse.move(2, 400)
+    own = page.evaluate("[window.tipped, document.querySelector('.ed-tip') === null]")
+    check('a button says what it is in a tip with its keys, by the browser where asked, or as the application shows it',
+          shown[0] is not None and shown[0].startswith(shown[3]) and shown[1] is not None and 'B' in shown[1] and shown[2] is False and gone
+          and native.startswith(shown[3]) and 'B' in native and own[1] and len(own[0]) == 2 and own[0][0][0] == 'italic' and 'I' in own[0][0][2] and own[0][1][1] is None and not faults,
+          (shown, gone, native, own, faults))
     page.close()
 
 
@@ -1088,6 +1137,8 @@ def menu_checks(browser, url):
     page.evaluate(settle)
     cell = page.evaluate(f"(() => {{ const cell = {view}.ask('cells')[0]; const spot = {view}.spot(cell); const pages = {view}.pages.getBoundingClientRect(); return [pages.left + spot.left + 8, pages.top + spot.top + 8]; }})()")
     page.mouse.click(cell[0], cell[1], button='right')
+    root = page.evaluate(entries)
+    page.hover('.ed-list [data-entry=table-menu]')
     in_table = page.evaluate(entries)
     page.click('.ed-list [data-entry=add-row]')
     rows = page.evaluate(f"[new Set({view}.ask('cells').map((cell) => cell.row)).size, document.querySelectorAll('.ed-list').length]")
@@ -1097,6 +1148,7 @@ def menu_checks(browser, url):
     first_rows = f"{view}.ask('blocks').filter((block) => block.text === 'A').length + ':' + {view}.ask('cells').findIndex((one) => one.row === 0 && one.col === 0)"
     row_of = f"(() => {{ const view = {view}; const caret = view.state.caret; const cell = view.ask('cells').find((one) => one.page === caret.page && caret.y >= one.y && caret.y < one.y + one.height && caret.x >= one.x && caret.x <= one.x + one.width); return cell ? cell.row : null; }})()"
     page.mouse.click(cell[0], cell[1], button='right')
+    page.hover('.ed-list [data-entry=table-menu]')
     offered_rows = [name.removesuffix(' *') for name in page.evaluate(entries)]
     page.click('.ed-list [data-entry=row-down]')
     page.evaluate(settle)
@@ -1111,8 +1163,57 @@ def menu_checks(browser, url):
     in_text = page.evaluate(entries)
     page.mouse.click(box[0] + 300, box[1] + 400)
     shut = page.evaluate("document.querySelectorAll('.ed-list').length")
-    check('the other button of the mouse lists what can be done where it was pressed',
-          in_table[0] == 'paste *' and 'add-row' in in_table and 'delete-table' in in_table and 'merge-cells' not in in_table and rows == [3, 0] and in_text == ['paste *'] and shut == 0, (in_table, rows, in_text, shut))
+    check('the other button of the mouse lists what can be done where it was pressed, what is done to a table in a list of its own',
+          root == ['paste *', 'paste-plain', 'table-menu'] and [name.removesuffix(' *') for name in in_table[:3]] == ['paste', 'paste-plain', 'table-menu'] and 'add-row' in in_table and 'delete-table' in in_table and 'cell-fill' in in_table
+          and 'merge-cells' not in in_table and rows == [3, 0] and in_text == ['paste *', 'paste-plain'] and shut == 0, (root, in_table, rows, in_text, shut))
+    # The keys walk into the table's list and into the list of a cell's colours, and back out; a colour chosen lies behind the cell.
+    page.mouse.click(cell[0], cell[1], button='right')
+    page.mouse.move(2, 2)
+    walk = []
+    for key in ['ArrowDown', 'ArrowDown', 'ArrowLeft']:
+        page.keyboard.press(key)
+    walk.append(page.evaluate("[...document.querySelectorAll('.ed-list')].length"))
+    picked_entry = "[...document.querySelectorAll('.ed-list')].at(-1)?.querySelector('[aria-selected=true]')?.dataset.entry ?? null"
+    walk.append(page.evaluate(picked_entry))
+    page.keyboard.press('ArrowRight')
+    walk.append(page.evaluate("[...document.querySelectorAll('.ed-list')].length"))
+    page.keyboard.press('ArrowLeft')
+    for _ in range(12):
+        if page.evaluate(picked_entry) == 'cell-fill':
+            break
+        page.keyboard.press('ArrowDown')
+    page.keyboard.press('ArrowLeft')
+    page.keyboard.press('ArrowDown')
+    walk.append(page.evaluate(picked_entry))
+    page.keyboard.press('Enter')
+    filled_cell = page.evaluate(f"[{view}.ask('cells').find((one) => one.row === 0 && one.col === 0).fill ?? null, document.querySelectorAll('.ed-list').length]")
+    page.evaluate(f"{view}.undo()")
+    check('the keys walk into a list of the list and out again, and a colour chosen from it lies behind the cell',
+          walk == [2, 'add-row-above', 1, 'cell-fill-blue'] and filled_cell == [0xe7f0ffff, 0], (walk, filled_cell))
+    # An application's entries: a picture of its own as SVG text, keys to show, a list of its own, and what it runs.
+    told = page.evaluate(f"""(async () => {{
+        const {{ menus }} = await import('./menus.js');
+        const editor = {element};
+        editor.menus.destroy();
+        window.ran = [];
+        const icon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="currentColor" onload="window.ran.push(1)"/><script>window.ran.push(2)</script></svg>';
+        editor.menus = menus(editor.view, {{ context: ['copy', '|', {{ name: 'mine', label: 'Mine', icon, keys: 'Mod+M', run: () => window.ran.push('mine') }},
+            {{ name: 'group', label: 'Group', items: [{{ name: 'inner', label: 'Inner', run: () => window.ran.push('inner') }}, {{ name: 'never', label: 'Never', can: () => false, run: () => window.ran.push('never') }}] }}] }});
+        return true;
+    }})()""")
+    page.mouse.click(box[0] + 20, box[1], button='right')
+    shown_own = page.evaluate("""(() => { const mine = document.querySelector('.ed-list [data-entry=mine]');
+        return [mine.querySelector('.ed-list-icon svg circle') !== null, mine.querySelector('[onload], script') === null, mine.querySelector('kbd').textContent.includes('M'),
+            document.querySelector('.ed-list [data-entry=group]').getAttribute('aria-haspopup')]; })()""")
+    page.click('.ed-list [data-entry=mine]')
+    page.mouse.click(box[0] + 20, box[1], button='right')
+    page.hover('.ed-list [data-entry=group]')
+    inner = page.evaluate(entries)
+    page.click('.ed-list [data-entry=inner]')
+    ran = page.evaluate('window.ran')
+    page.evaluate(f"""(async () => {{ const {{ menus }} = await import('./menus.js'); const editor = {element}; editor.menus.destroy(); editor.menus = menus(editor.view, {{}}); }})()""")
+    check('an application\'s entries show its picture without what would run, its keys and its own lists, and run what it gives',
+          told and shown_own == [True, True, True, 'menu'] and 'inner' in inner and 'never' not in inner and ran == ['mine', 'inner'], (shown_own, inner, ran))
     # A sign beside the block under the mouse offers the same list for that block.
     page.mouse.move(box[0] + 30, box[1])
     page.mouse.move(box[0] + 40, box[1])
@@ -1667,7 +1768,14 @@ def picture_checks(browser, url):
     page.mouse.click(box[0] + box[2] / 2, box[1] + box[3] / 2)
     shown = page.evaluate("[document.querySelectorAll('.ed-at-picture').length, document.querySelectorAll('.ed-float:not(.ed-at-picture)').length, [...document.querySelectorAll('.ed-at-picture button')].map((b) => b.dataset.item)]")
     check('a picture that is pressed on has a bar of its own, and the bar of picked text stays away',
-          none == 0 and shown == [1, 0, ['picture-float', 'picture-wrap', 'picture-lock', 'picture-alt', 'picture-crop', 'picture-remove']], (none, shown))
+          none == 0 and shown == [1, 0, ['picture-float', 'picture-wrap', 'picture-lock', 'picture-alt', 'picture-crop', 'picture-start', 'picture-center', 'picture-end', 'picture-remove']], (none, shown))
+    # In its line it is put at the line's middle and end, and at its start again; the bar says where it is.
+    placed = []
+    for side in ['center', 'end', 'start']:
+        press(side)
+        placed.append([page.evaluate(f"Math.round({images}[0].x / 64)"), page.evaluate(f"{view}.look().attrs.align ?? 'start'"), page.evaluate(state(side))])
+    check('a picture in its line is put at the middle, the end and the start of its line from its bar, lit where it is',
+          [one[1] for one in placed] == ['center', 'end', 'start'] and all(one[2] == [True, False] for one in placed) and len({one[0] for one in placed}) == 3, placed)
     # A frame stands round it with a handle at each corner; the upper one drawn outward makes it larger.
     frame = page.evaluate("(() => { const f = document.querySelector('.ed-frame'); if (!f) return null; const r = f.getBoundingClientRect(); return [r.left, r.top, r.width, r.height, [...f.querySelectorAll('i')].filter((i) => getComputedStyle(i).display !== 'none').length]; })()")
     page.mouse.move(frame[0], frame[1])
@@ -4094,7 +4202,7 @@ def main():
                     return data.getData('text/html');
                 }""")
                 copied = copied[copied.rfind('counted one') - 80:]
-                shape = re.sub(r' (dir|style)="[^"]*"', '', copied)
+                shape = re.sub(r' (dir|style|data-ed-set)="[^"]*"', '', copied)
                 check('and its lists as lists, of the kinds and depths they had', '<ol><li>counted one</li><li>counted two</li><ol type="a" data-list="alpha"><li>lettered</li></ol></ol>' in shape, shape[:400])
                 # Opened as a new document, the file also gives its sheet and the foot of its pages,
                 # the numbers Word counts as numbers this editor counts.
@@ -4713,6 +4821,7 @@ def main():
         narrow_bar_checks(browser, url)
         more_bar_checks(browser, url)
         table_bar_checks(browser, url)
+        tip_checks(browser, url)
         field_name_checks(browser, url)
         menu_checks(browser, url)
         put_checks(browser, url)

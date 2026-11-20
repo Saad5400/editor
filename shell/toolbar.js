@@ -7,7 +7,7 @@
 //       run: (view) => view.run('insert-field', {...}) }] });
 //
 // `items` are names of the ready ones (`ITEMS`), `'|'` for a gap, or items of your own:
-// `{ name, label, title?, run(view, value), on?(look), can?(view), options?, input? }` — with
+// `{ name, label, title?, keys?, icon?, run(view, value), on?(look), can?(view), options?, input? }` — with
 // `options` (`[[value, words], …]`) it is a list to choose from and `on` answers the value shown;
 // with `input: 'color'` a colour to choose. `words` replaces any of the words shown, by item name.
 // The look is the page's to give: the bar's colours are the CSS variables `--ed-bar-*`.
@@ -16,13 +16,18 @@
 // box holding them, `'scroll'` keeps one row that is drawn through sideways; said nothing, it is
 // rows on a wide screen and the row drawn through on one as narrow as a telephone's.
 //
+// `keys` (as `Mod+B`) are shown in the item's tip (`tip.js`); `icon` is an SVG of the application's,
+// as text, drawn in place of the item's words.
+//
 // Answers `{ element, refresh(), destroy() }`.
+
+import { tip } from './tip.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 
 // Each drawing is the `d` of one path on a 16 by 16 square.
 const lines = (rows) => rows.map(([x, y, w]) => `M${x} ${y}h${w}`).join('');
-const DRAWN = {
+export const DRAWN = {
     'align-start': lines([[2, 3, 12], [2, 6.5, 7], [2, 10, 12], [2, 13.5, 7]]),
     'align-center': lines([[2, 3, 12], [4.5, 6.5, 7], [2, 10, 12], [4.5, 13.5, 7]]),
     'align-end': lines([[2, 3, 12], [7, 6.5, 7], [2, 10, 12], [7, 13.5, 7]]),
@@ -53,6 +58,45 @@ const mark = (prop) => (look) => look.props[prop] === true && !look.mixed.includ
 const attr = (name, value) => (look) => look.attrs[name] === value;
 const command = (name, args = {}) => ({ command: [name, args], run: (view) => view.run(name, args) });
 const given = (name, key = 'value', none = '') => (view, value) => view.run(name, value === none ? {} : { [key]: value });
+/**
+ * An application's icon, given as the text of an SVG, as an element of `page`: without scripts,
+ * what an event runs or anything fetched. Null where the text is no SVG.
+ */
+export function iconOf(page, text) {
+    const parsed = new DOMParser().parseFromString(String(text), 'image/svg+xml').documentElement;
+    if (!parsed || parsed.localName !== 'svg' || parsed.namespaceURI !== NS) {
+        return null;
+    }
+    for (const one of [parsed, ...parsed.querySelectorAll('*')]) {
+        if (['script', 'foreignObject', 'iframe', 'use', 'image'].includes(one.localName)) {
+            one.remove();
+            continue;
+        }
+        for (const { name, value } of [...one.attributes]) {
+            if (/^on/i.test(name) || /^\s*(javascript|data):/i.test(value) || /href$/i.test(name)) {
+                one.removeAttribute(name);
+            }
+        }
+    }
+    const drawing = page.importNode(parsed, true);
+    drawing.setAttribute('aria-hidden', 'true');
+    drawing.classList.add('ed-icon');
+    return drawing;
+}
+
+/** The keys that do what a ready item does. */
+export const KEYS = {
+    bold: 'Mod+B',
+    italic: 'Mod+I',
+    underline: 'Mod+U',
+    strike: 'Mod+Shift+S',
+    code: 'Mod+E',
+    undo: 'Mod+Z',
+    redo: 'Mod+Shift+Z',
+    bullets: 'Mod+Shift+8',
+    numbers: 'Mod+Shift+7',
+    quote: 'Mod+Shift+B',
+};
 const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48];
 
 /** The colour a look holds (red, green, blue, how solid) as `#rrggbb`. */
@@ -370,7 +414,8 @@ border-radius:var(--ed-bar-round,6px);background:none;color:inherit;font:inherit
 .ed-bar button[aria-pressed="true"]{background:var(--ed-bar-on,#dbe7ff);border-color:var(--ed-bar-on-line,#7da2e8)}
 .ed-bar :disabled{opacity:.4;cursor:default}
 .ed-bar :focus-visible{outline:2px solid var(--ed-bar-focus,#3b74e0);outline-offset:1px}
-.ed-bar svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.ed-bar svg{width:16px;height:16px}
+.ed-bar svg:not(.ed-icon){fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
 .ed-bar[dir="rtl"] svg.ed-flips{transform:scaleX(-1)}
 .ed-bar .ed-gap{width:1px;align-self:stretch;margin:3px 4px;background:var(--ed-bar-line,#d0d4d9)}
 .ed-bar{position:relative}
@@ -516,8 +561,7 @@ export function toolbar(view, host, options = {}) {
             const one = page.createElement('button');
             one.type = 'button';
             one.dataset.color = color;
-            one.title = color;
-            one.setAttribute('aria-label', color);
+            tip(view, one, color);
             one.style.background = color;
             grid.append(one);
         }
@@ -670,7 +714,10 @@ export function toolbar(view, host, options = {}) {
         }
     };
     const face = (item, into) => {
-        if (item.draw) {
+        const given = item.icon ? iconOf(page, item.icon) : null;
+        if (given) {
+            into.append(given);
+        } else if (item.draw) {
             const drawing = page.createElementNS(NS, 'svg');
             drawing.setAttribute('viewBox', '0 0 16 16');
             drawing.setAttribute('aria-hidden', 'true');
@@ -689,9 +736,7 @@ export function toolbar(view, host, options = {}) {
         }
     };
     const named = (item, element) => {
-        const title = item.title ?? item.label ?? say(item.name);
-        element.title = title;
-        element.setAttribute('aria-label', title);
+        tip(view, element, item.title ?? item.label ?? say(item.name), item.keys ?? KEYS[item.name]);
         element.dataset.item = item.name;
     };
     for (const entry of options.items ?? STANDARD) {
@@ -856,8 +901,7 @@ export function toolbar(view, host, options = {}) {
         button.type = 'button';
         button.dataset.more = '';
         button.textContent = '⋯';
-        button.title = say('more');
-        button.setAttribute('aria-label', say('more'));
+        tip(view, button, say('more'));
         button.setAttribute('aria-haspopup', 'true');
         button.setAttribute('aria-expanded', 'false');
         button.style.display = 'none';
