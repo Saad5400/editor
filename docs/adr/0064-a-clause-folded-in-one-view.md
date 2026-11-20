@@ -102,7 +102,7 @@ may also leave out what it keeps shown — the clause's title — so that none o
 room on this view's pages (`view.fold(id, true, { whole: true })`; record 21 of the binding).
 Everything above holds of it: it is this view's alone, read again after every change, not kept
 over a reload, told by `foldsChanged`, and the caret passes over it. `ask('clauses')` says
-`hidden`. Enforced by `a_clause_folded_whole_takes_no_room_title_and_all_and_the_caret_passes_over_it`
+`foldedWhole` (its `hidden` is the clause's own: its title hidden in the document). Enforced by `a_clause_folded_whole_takes_no_room_title_and_all_and_the_caret_passes_over_it`
 in `bindings/wasm/tests/session.rs` and one check in `fold_checks`.
 
 ## Not built yet

@@ -533,7 +533,7 @@ server gives the same of a stored document: `/v1/docs/<doc>/old`.
   old editor kept come over in the clause's `data` with an `html` each, ready for it.
 - **A clause folded to its title**: `view.fold(id)` shows a clause as its title alone, set
   fainter, in this user's view — or, with `view.fold(id, true, { whole: true })`, not at all,
-  title included (a clause the user declined; `ask('clauses')` says `hidden`, `view.foldedWhole()`
+  title included (a clause the user declined; `ask('clauses')` says `foldedWhole` — `hidden` there is the clause's own title hidden —, `view.foldedWhole()`
   lists them); `view.fold(id, false)` shows it whole again (each answers whether
   that changed anything). `view.folded()` lists the ids folded, every record of
   `view.ask('clauses')` says `folded`, and `onChange` hears `foldsChanged` whenever the folded

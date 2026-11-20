@@ -2569,7 +2569,7 @@ def fold_checks(browser, url):
         const html = view.html().includes('A clause that may be left');
         view.fold('fold-c', false);
         await view.whenComplete();
-        return [done, window.folds - was, clause.folded, clause.hidden, moved.page === title.page && Math.abs(moved.y - title.y) < 64 * 24 && moved.y < titled.y, html, view.foldedWhole().length, after().y > title.y];
+        return [done, window.folds - was, clause.folded, clause.foldedWhole && !clause.hidden, moved.page === title.page && Math.abs(moved.y - title.y) < 64 * 24 && moved.y < titled.y, html, view.foldedWhole().length, after().y > title.y];
     }""")
     check('a clause folded whole takes no room in this view, title and all, is told so, and is shown again',
           whole == [True, 2, True, True, True, True, 0, True] and not faults, (whole, faults))

@@ -963,7 +963,7 @@ export class EditorView {
             const whole = new Set(this.foldedWhole());
             for (const clause of told) {
                 clause.folded = folded.has(clause.id);
-                clause.hidden = whole.has(clause.id);
+                clause.foldedWhole = whole.has(clause.id);
             }
         }
         return told;
@@ -979,7 +979,7 @@ export class EditorView {
      * is named by its `id`; one whose title is hidden cannot be folded. True where that changed
      * something. `onChange` says `foldsChanged` whenever the folded clauses are others. With
      * `{ whole: true }` the title goes too: none of the clause takes room on this view's pages
-     * (`ask('clauses')` says `hidden`); `fold(id, false)` shows it again.
+     * (`ask('clauses')` says `foldedWhole`); `fold(id, false)` shows it again.
      */
     fold(id, on = true, { whole = false } = {}) {
         return this.send(new Request().fold(String(id), on !== false, whole === true)).foldsChanged;
