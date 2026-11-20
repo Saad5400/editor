@@ -946,9 +946,11 @@ impl View {
         let (first, last) = if self.order(head, kept).is_le() { (head, kept) } else { (kept, head) };
         // Where a plugin says what is picked between the two, the boxes it names are covered whole.
         if let Some(picked) = self.editor.registry().picked(doc, first.node, last.node) {
+            let boxes = ed_layout::boxes_of_page(shown, &geometry);
+            let grids = ed_layout::grids_in(&boxes, geometry.rtl);
             for node in picked.boxes {
-                if let Some(rect) = ed_layout::frame(shown, &geometry, node) {
-                    overlay.behind.push(Item::Fill { rect, color: behind });
+                if let Some(rect) = ed_layout::frame_in(&boxes, node) {
+                    overlay.behind.push(Item::Fill { rect: ruled(&grids, rect), color: behind });
                 }
             }
             if let Some(at) = ed_layout::caret(shown, &geometry, head) {
@@ -973,5 +975,27 @@ impl View {
         if let Some(at) = ed_layout::caret(shown, &geometry, head) {
             overlay.front.push(Item::Fill { rect: Rect { width: CARET, ..at }, color: caret });
         }
+    }
+}
+
+/// A box in a ruled grid made as tall as from the line above it to the line under it, in the
+/// smallest grid that holds it: a picked cell covered whole, not only where its text stands.
+fn ruled(grids: &[(NodeId, Rect, ed_layout::Grid)], rect: Rect) -> Rect {
+    let bottom = rect.y.plus(rect.height);
+    let holds = |at: &Rect| {
+        rect.x >= at.x
+            && rect.x.plus(rect.width) <= at.x.plus(at.width).plus(Au(1))
+            && rect.y >= at.y
+            && bottom <= at.y.plus(at.height)
+    };
+    let smallest = grids.iter().filter(|(_, at, _)| holds(at)).min_by_key(|(_, at, _)| at.height);
+    let Some((_, at, grid)) = smallest else {
+        return rect;
+    };
+    let top = grid.tops.iter().map(|top| at.y.plus(*top)).filter(|top| *top <= rect.y).max();
+    let under = grid.tops.iter().map(|top| at.y.plus(*top)).filter(|top| *top >= bottom).min();
+    match (top, under) {
+        (Some(top), Some(under)) => Rect { y: top, height: under.minus(top), ..rect },
+        _ => rect,
     }
 }

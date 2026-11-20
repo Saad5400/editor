@@ -572,7 +572,8 @@ fn cells_picked_from_corner_to_corner_are_covered_whole_and_copied_cell_by_cell(
     let column = covered(&session);
     assert_eq!(column.len(), 2, "{column:?}");
     assert_eq!((column[0][0], column[0][2]), (column[1][0], column[1][2]), "one under the other, as wide");
-    assert!(column[1][1] >= column[0][1] + column[0][3], "{column:?}");
+    // Each covers its cell from the line above it to the line under it: the cells touch.
+    assert_eq!(column[1][1], column[0][1] + column[0][3], "{column:?}");
     // Each cell is covered whole, far wider than its one letter.
     assert!(column[0][2] > Au::points(100).0, "{column:?}");
     // The caret's row: side by side.
