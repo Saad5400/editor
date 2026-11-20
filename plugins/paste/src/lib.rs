@@ -234,6 +234,13 @@ fn run(args: &Args, under: &str) -> Result<Run, CommandError> {
     Ok(Run { text, looks, plain, object: None })
 }
 
+// How wide its columns, or tall its rows, say they are, where they say.
+fn sizes(args: &Args, under: &str, count: i64, range: (i64, i64)) -> Result<Vec<Option<i64>>, CommandError> {
+    (0..count)
+        .map(|at| Ok(Some(number(args, &format!("{under}{at}"), range, Some(0))?).filter(|said| *said > 0)))
+        .collect()
+}
+
 fn blocks(args: &Args, under: &str, depth: usize) -> Result<Vec<Block>, CommandError> {
     let count = number(args, &format!("{under}n"), (0, MOST_BLOCKS), None)?;
     let mut found = Vec::new();
@@ -272,17 +279,8 @@ fn blocks(args: &Args, under: &str, depth: usize) -> Result<Vec<Block>, CommandE
                 }
                 all.push(cells);
             }
-            // How wide its columns say they are, where they say.
-            let mut widths = Vec::new();
-            for col in 0..cols {
-                let said = number(args, &format!("{under}width.{col}"), table::WIDTHS, Some(0))?;
-                widths.push(Some(said).filter(|said| *said > 0));
-            }
-            let mut heights = Vec::new();
-            for row in 0..rows {
-                let said = number(args, &format!("{under}height.{row}"), table::HEIGHTS, Some(0))?;
-                heights.push(Some(said).filter(|said| *said > 0));
-            }
+            let widths = sizes(args, &format!("{under}width."), cols, table::WIDTHS)?;
+            let heights = sizes(args, &format!("{under}height."), rows, table::HEIGHTS)?;
             let header = number(args, &format!("{under}header"), (1, table::MOST_HEADER.min(rows)), Some(0))?;
             let header = Some(header).filter(|header| *header > 0);
             let name = format!("{under}whole");
