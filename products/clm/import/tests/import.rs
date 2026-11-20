@@ -871,10 +871,7 @@ fn cells_merged_the_old_editor_s_own_way_and_columns_that_say_their_share_come_o
     };
     let room = i64::from(ed_api::base::Au::points(595 - 144).0);
     let share = |hundredths: i64| Some(AttrValue::Int((room * hundredths + 50) / 100));
-    assert_eq!(
-        [width(0, 0), width(0, 1), width(0, 2)],
-        [share(50), share(30), share(20)]
-    );
+    assert_eq!([width(0, 0), width(0, 1), width(0, 2)], [share(50), share(30), share(20)]);
     // The colour of its lines and that its sizes were kept come over; the other table says neither.
     assert_eq!(table.attr(attr_key(&Name::new(table::LINE_COLOR))), Some(&AttrValue::Int(0xCC00_00FF)));
     assert_eq!(table.attr(attr_key(&Name::new(table::LOCKED))), Some(&AttrValue::Bool(true)));
