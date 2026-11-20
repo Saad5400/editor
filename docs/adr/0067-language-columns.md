@@ -108,6 +108,11 @@ says its languages is counted through, each cell of a row from the same number, 
 as its cell that went furthest. A holder with such a table is not kept between versions (its
 labels are worked out again).
 
+Why it was urgent: before these changes, opening an old two-language contract on CLM's new page
+saved it back as an ordinary table (the export wrote `table`), losing its languages for good.
+CLM's `tests/Feature/EditorDocumentsTest.php` ("keeps a contract in two languages…") pins the
+round trip through the server.
+
 To do, in order: 3 (show and stacked) → 5 and 6 (commands, keys, questions) → 7 (files) → 9 (fonts) → 10 (CLM,
 after origin/main is merged into `feat/new-editor`, because main's Vue files are needed).
 Decisions 1, 2 and 5 touch the table plugin and need agreement with whoever owns tables.
