@@ -2925,8 +2925,8 @@ def put_checks(browser, url):
         const made = puts.map((put) => [put.name, put.changed, fields.find((one) => one.id === put.id)?.name]);
         return {{ made, taken, ignored: ignored.defaultPrevented, count: fields.length, texts: view.ask('blocks').map((block) => block.text),
             inline: told('inline'), floats: told('floats'), rtl: told('rtl'),
-            wanted: [Math.round((second.x + 100 * 64) / 64), Math.round((second.y + 30 * 64) / 64)],
-            wantedRtl: [Math.round((arabic.x - 150 * 64) / 64), Math.round((arabic.y + 40 * 64) / 64)], line: Math.round(second.y / 64) }};
+            wanted: [Math.round((second.x + 100 * 64 - 1600) / 64), Math.round((second.y + 30 * 64 - 480) / 64)],
+            wantedRtl: [Math.round((arabic.x - 150 * 64 - 1600) / 64), Math.round((arabic.y + 40 * 64 - 480) / 64)], line: Math.round(second.y / 64) }};
     }}""")
     near = lambda got, want: got is not None and abs(got[0] - want[0]) <= 1 and abs(got[1] - want[1]) <= 1
     # An editor for a contract that is the pages of a PDF: nothing is written, fields are put on
@@ -3875,6 +3875,9 @@ def field_hands(page, place_of, screen, scale):
     page.mouse.move(left + wide / 2, top + tall / 2)
     framed = page.evaluate("""(() => { const f = document.querySelector('.ed-field.ed-hover');
         return f && [f.dataset.field, f.querySelectorAll('i').length, getComputedStyle(document.querySelector('.ed-pages')).cursor]; })()""")
+    deeper = page.evaluate("""(() => { const v = window.editor; v.dress({ moved: { tint: 0xfff3d6ff } }); v.placeFields();
+        const f = document.querySelector('.ed-field.ed-hover'); const said = [f.style.background, f.style.mixBlendMode]; v.dress(); v.placeFields(); return [...said, f.style.background]; })()""")
+    check('under the mouse a field of a colour of its own is drawn deeper in that colour, not greyed', deeper == ['rgb(255, 249, 231)', 'multiply', ''], deeper)
     page.evaluate("() => { window.clicked = []; window.editor.onField = (field) => window.clicked.push(field.id); }")
     page.mouse.down()
     page.mouse.up()
@@ -3931,6 +3934,24 @@ def field_hands(page, place_of, screen, scale):
           cursor == 'nwse-resize' and abs(grown['width'] - floated['width'] - 20 * scale) < 64 and abs(grown['height'] - floated['height'] - 10 * scale) < 64
           and abs(grown['x'] + grown['width'] - floated['x'] - floated['width']) < 64 and abs(grown['y'] + grown['height'] - floated['y'] - floated['height']) < 64,
           (cursor, floated, grown))
+    # Carried back onto the words of a line, a field that floats goes into the line, keeping its name and size: one step to take back.
+    left, top, wide, tall = page.evaluate(screen, grown)
+    first = page.evaluate("(() => { const b = window.editor.ask('blocks').at(-2); return window.editor.boxOf({ ...b, width: 0, height: 0 }); })()")
+    page.mouse.move(left + wide / 2, top + tall / 2)
+    page.mouse.down()
+    page.mouse.move(left + wide / 2 + 5, top + tall / 2 + 5, steps=2)
+    copied = page.evaluate("(() => { const c = document.querySelector('.ed-carried canvas'); return c ? [c.width > 0, [...c.getContext('2d').getImageData(0, 0, c.width, c.height).data].some((v, i) => i % 4 < 3 && v < 250)] : null; })()")
+    page.mouse.move(first['left'] + 70, first['top'] + 6 * page.evaluate('window.editor.scale'), steps=4)
+    chip = page.evaluate("document.querySelector('.ed-drop-caret') !== null && document.querySelector('.ed-drop-chip') !== null")
+    page.mouse.up()
+    inline = place_of('moved')
+    lined = texts()
+    page.evaluate("window.editor.undo()")
+    unlined = place_of('moved')
+    check('a field that floats carried onto the words of a line goes into it, its copy following the mouse and an outline beside the caret, keeping its name and size, one step to take back',
+          copied == [True, True] and chip and inline['floats'] is False and '￼' in lined[0] and inline['width'] == grown['width'] and inline['said-height'] == grown['said-height']
+          and unlined['floats'] is True and abs(unlined['x'] - grown['x']) < 64 and abs(unlined['y'] - grown['y']) < 64,
+          (copied, chip, inline, lined, unlined, grown))
     # What an application adds to the step taken last is taken back with it.
     amended = page.evaluate("""(() => { const v = window.editor; const had = v.ask('blocks').at(-1).text;
         v.run('insert-text', { text: 'x' }); v.amend(() => v.run('insert-text', { text: 'y' })); const both = v.ask('blocks').at(-1).text;
@@ -3942,10 +3963,11 @@ def field_hands(page, place_of, screen, scale):
         const view = window.editor;
         const pages = view.pages.getBoundingClientRect();
         const block = view.ask('blocks').at(-2);
-        const drop = (x, y) => {
+        const short = view.ask('blocks').at(-1);
+        const drop = (x, y, type = 'signature', on = block) => {
             const carried = new DataTransfer();
-            carried.setData(DRAGGED, JSON.stringify({ name: 'insert-field', args: { name: 'Auto', type: 'signature' }, float: 'auto' }));
-            const spot = view.spot({ page: block.page, x, y });
+            carried.setData(DRAGGED, JSON.stringify({ name: 'insert-field', args: { name: 'Auto', type }, float: 'auto' }));
+            const spot = view.spot({ page: on.page, x, y });
             const at = { clientX: pages.left + spot.left, clientY: pages.top + spot.top, bubbles: true, cancelable: true, dataTransfer: carried };
             view.pages.dispatchEvent(new DragEvent('dragover', at));
             view.pages.dispatchEvent(new DragEvent('drop', at));
@@ -3953,9 +3975,12 @@ def field_hands(page, place_of, screen, scale):
             view.undo();
             return made?.floats ?? null;
         };
-        return [drop(block.x + 30 * 64, block.y + 6 * 64), drop(block.x + 30 * 64, block.y + 200 * 64)];
+        const beyond = [short.x + 300 * 64, short.y + 6 * 64];
+        return [drop(block.x + 30 * 64, block.y + 6 * 64), drop(block.x + 30 * 64, block.y + 200 * 64),
+            drop(...beyond, 'text', short), drop(...beyond, 'signature', short), drop(short.x + 30 * 64, short.y + 200 * 64, 'text', short)];
     }""")
-    check('a field dragged in to stand on words stands in their line, and floats off them', dropped == [False, True], dropped)
+    check('a field dragged in to stand on words stands in their line, and floats off them; one of words stands in the line anywhere in its block, as the old page put it',
+          dropped == [False, True, False, True, True], dropped)
     page.evaluate("() => { window.editor.onField = () => {}; for (let n = 0; n < 8; n += 1) window.editor.undo(); }")
     page.wait_for_timeout(100)
     check('and all of it is taken back', 'moved' not in page.evaluate("window.editor.ask('fields').map((field) => field.id)"), texts())
@@ -4253,15 +4278,18 @@ def main():
         }"""
         was = place_of('float')
         left, top, wide, tall = page.evaluate(screen, was)
+        # Away from the window's edges, where the pages would scroll under it.
+        page.evaluate("(top) => { const host = document.getElementById('host'); const box = host.getBoundingClientRect(); host.scrollTop += top - (box.top + box.bottom) / 2 + 60; }", top)
+        left, top, wide, tall = page.evaluate(screen, was)
         page.mouse.move(left + wide / 2, top + tall / 2)
         page.mouse.down()
         page.mouse.move(left + wide / 2 + 20, top + tall / 2 + 10, steps=4)
-        ghost = page.evaluate("document.querySelector('.ed-ghost') !== null")
+        ghost = page.evaluate("document.querySelector('.ed-carried') !== null")
         page.mouse.move(left + wide / 2 + 60, top + tall / 2 + 30, steps=4)
         page.mouse.up()
         now = place_of('float')
         scale = page.evaluate('64 / window.editor.scale')
-        check('a field that floats is moved by the mouse', ghost and abs(now['x'] - was['x'] - 60 * scale) < 2 and abs(now['y'] - was['y'] - 30 * scale) < 2 and now['width'] == was['width'] and page.evaluate("document.querySelector('.ed-ghost')") is None, (was, now))
+        check('a field that floats is moved by the mouse', ghost and abs(now['x'] - was['x'] - 60 * scale) < 2 and abs(now['y'] - was['y'] - 30 * scale) < 2 and now['width'] == was['width'] and page.evaluate("document.querySelector('.ed-carried')") is None, (was, now))
         # Its corner may have left the window: the window follows.
         page.evaluate("document.getElementById('host').scrollTop += 200")
         page.wait_for_timeout(100)

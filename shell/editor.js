@@ -29,7 +29,8 @@ const WORD = /\.docx$/i;
 /** The largest file kept in the document itself, in bytes: as its address it is a third longer. */
 const KEPT_INSIDE = 2_900_000;
 /** The least and the most a field's box is drawn to by its corner, across and down, in 1/64 point. */
-const FIELD_LEAST = [24 * 64, 12 * 64];
+// The least a field is drawn to by its corner, as the old page had it: 120 by 60 pixels for a signature or a stamp, 64 by 28 for initials, 100 wide for the rest.
+const FIELD_LEAST = { signature: [90 * 64, 45 * 64], stamp: [90 * 64, 45 * 64], initials: [48 * 64, 21 * 64], words: [75 * 64, 12 * 64] };
 const FIELD_MOST = [600 * 64, 450 * 64];
 /** No picture is put in wider than this, in points. */
 const WIDEST = 420;
@@ -100,8 +101,10 @@ const STYLE = `
 .ed-field i[data-at='sw']::before { left: calc(50% - 2px); bottom: calc(50% - 2px); border-bottom-width: 2px; border-left-width: 2px; border-bottom-left-radius: 4px; }
 .ed-field i[data-at='se']::before { right: calc(50% - 2px); bottom: calc(50% - 2px); border-bottom-width: 2px; border-right-width: 2px; border-bottom-right-radius: 4px; }
 .ed-field.ed-still i { display: none; }
-.ed-carried { position: absolute; box-sizing: border-box; border-radius: 3px; background: var(--ed-field-carried, rgb(28 126 214 / 0.18));
-  border: 1px solid var(--ed-field-frame, #1c7ed6); opacity: 0.6; pointer-events: none; z-index: 3; }
+.ed-carried { position: absolute; box-sizing: border-box; border-radius: 3px; background: var(--ed-field-carried, transparent);
+  border: 1px solid var(--ed-field-frame, #1c7ed6); opacity: var(--ed-field-carried-opacity, 0.6); pointer-events: none; z-index: 3; overflow: hidden; }
+.ed-drop-chip { position: absolute; box-sizing: border-box; border: 1px solid var(--ed-drop-chip-line, rgb(74 114 187 / 0.4)); border-radius: 4px;
+  background: var(--ed-drop-chip, rgb(74 114 187 / 0.12)); pointer-events: none; z-index: 3; }
 .ed-drop-caret { position: absolute; width: 2px; margin-left: -1px; background: var(--ed-drop-caret, #1c7ed6); pointer-events: none; z-index: 3; }
 .ed-drop { position: absolute; height: 2px; background: #1c7ed6; pointer-events: none; z-index: 2; }
 .ed-carry-ghost { position: absolute; box-sizing: border-box; pointer-events: none; z-index: 3; opacity: var(--ed-carry-ghost-opacity, 0.5); overflow: hidden;
@@ -555,8 +558,10 @@ export class EditorView {
                     // Only what puts something in: a drag from elsewhere runs no other command.
                     if (this.droppable.includes(asked.name)) {
                         const before = asked.name === 'insert-field' ? new Set((this.ask('fields') ?? []).map((field) => field.id)) : null;
-                        // `float: 'auto'`: on a line's words it stands there, off them it floats.
-                        const float = asked.float === 'auto' ? event.shiftKey || !this.overWords(page, x, y) : Boolean(asked.float) !== event.shiftKey;
+                        // `float: 'auto'`: on a line's words it stands there, off them it floats; a field of words stands in the line anywhere in a block's box, as the old page put it.
+                        const drawn = ['signature', 'initials', 'stamp'].includes(asked.args?.type);
+                        const off = drawn ? !this.overWords(page, x, y) : !this.inBlock(page, x, y) && !this.overWords(page, x, y);
+                        const float = asked.float === 'auto' ? event.shiftKey || off : Boolean(asked.float) !== event.shiftKey;
                         const put = this.putAt(page, x, y, { name: asked.name, args: asked.args ?? {}, float });
                         // Whoever let it be dragged is told what came of it: the field it made, by its id.
                         const made = before && (this.ask('fields') ?? []).find((field) => !before.has(field.id));
@@ -764,10 +769,26 @@ export class EditorView {
             }
             const spot = this.spot(field);
             frame.classList.toggle('ed-hover', id === this.fieldOver);
+            frame.style.background = id === this.fieldOver ? this.fieldOverGround(field) : '';
+            frame.style.mixBlendMode = frame.style.background ? 'multiply' : '';
             frame.classList.toggle('ed-small', !field.floats);
             frame.classList.toggle('ed-still', Boolean(field.flows) || !this.editable || (!field.floats && this.without.includes('editing')));
             Object.assign(frame.style, { left: `${spot.left}px`, top: `${spot.top}px`, width: `${field.width * k}px`, height: `${field.height * k}px` });
         }
+    }
+
+    /**
+     * Under the mouse a field of a colour of its own is drawn a little deeper in that colour, as the old page drew 15 parts
+     * in a hundred of it where it drew 10: what multiplies its ground to that. Empty for a field of the usual colours.
+     */
+    fieldOverGround(field) {
+        const tint = this.dressed?.looks.get(field.id)?.tint ?? field.tint;
+        if (!Number.isInteger(tint) || getComputedStyle(this.host).getPropertyValue('--ed-field-over').trim()) {
+            return '';
+        }
+        const parts = [24, 16, 8].map((shift) => (tint >>> shift) & 255);
+        const deeper = parts.map((part) => Math.round(Math.min(255, Math.max(0, (255 - 1.5 * (255 - part)) / Math.max(part, 1)) * 255)));
+        return `rgb(${deeper.join(' ')})`;
     }
 
     /** The boxes of a page's fields are drawn with round corners: `view.fieldRadius` in 1/64 point, three points unless set. */
@@ -844,7 +865,9 @@ export class EditorView {
         event.stopPropagation();
         this.focus();
         const sides = [at.includes('w') ? -1 : 1, at.includes('n') ? -1 : 1];
-        this.grab = { field, corner: true, sides, from: [event.clientX, event.clientY], moved: false, page: field.page };
+        // Its box as the document has it now, not as it was last told.
+        const now = (this.ask('fields') ?? []).find((known) => known.id === id);
+        this.grab = { field: now && Number.isFinite(now.x) ? { ...field, ...now } : field, corner: true, sides, from: [event.clientX, event.clientY], moved: false, page: field.page };
         this.pages.setPointerCapture(event.pointerId);
     }
 
@@ -2332,13 +2355,9 @@ export class EditorView {
             const where = () => (this.ask('fields') ?? []).find((other) => other.id === given.id);
             const first = where();
             if (first && first.page === page) {
-                const [across, down] = [Math.round(x - first.x), Math.round(y - first.y)];
-                this.run('set-field', { id: given.id, x: across, y: down });
-                // In a block that reads from the right, further across is further left.
-                const then = where();
-                if (then && (then.x - first.x) * across < 0) {
-                    this.run('set-field', { id: given.id, x: -across, y: down });
-                }
+                // Its box stands centred on the place, wholly on its sheet.
+                const keep = (value, most) => Math.min(Math.max(value, 0), Math.max(most, 0));
+                this.shift(given.id, keep(x - first.width / 2, this.sheet.width * AU - first.width), keep(y - first.height / 2, this.sheet.height * AU - first.height));
             }
             return done;
         });
@@ -2490,7 +2509,9 @@ export class EditorView {
         if (held && (corner || held.floats || movable)) {
             const start = this.boxOf(held);
             const at = start ? [start.left, start.top] : [event.clientX, event.clientY];
-            this.grab = { field: held, corner, sides: [1, 1], inline: !held.floats && !corner, from: [event.clientX, event.clientY], at, moved: false, page };
+            // Carried, a field that floats goes into a line let go on its words, as one in its line does.
+            const carries = !corner && (!held.floats || (this.editable && !this.without.includes('editing')));
+            this.grab = { field: held, corner, sides: [1, 1], inline: carries, from: [event.clientX, event.clientY], at, hold: [x - held.x, y - held.y], moved: false, page };
             this.pages.setPointerCapture(event.pointerId);
             return;
         }
@@ -2548,6 +2569,17 @@ export class EditorView {
         const id = this.clicked;
         this.clicked = null;
         return request.run('remove-field', id ? { id } : {});
+    }
+
+    /** Whether a place of a page lies in the box of a block's lines. */
+    inBlock(page, x, y) {
+        return (this.ask('blocks') ?? []).some((block) => (block.frames ?? []).some((frame) => frame.page === page && x >= frame.x && x <= frame.x + frame.width && y >= frame.y && y <= frame.y + frame.height));
+    }
+
+    /** Whether the field clicked last floats: a click on one leaves the caret in the text, and the erase keys take the field. */
+    floatClicked() {
+        const id = this.clicked;
+        return Boolean(id && this.editable && this.fieldsKnown().find((known) => known.id === id)?.floats);
     }
 
     /** Put the caret at a place of a page, and tell the application if a field's box is there. */
@@ -2776,11 +2808,14 @@ export class EditorView {
             // The corner across from the one held stays where it is.
             const drawn = ['signature', 'initials', 'stamp'].includes(field.type);
             const [sx, sy] = this.grab.sides ?? [1, 1];
-            let width = Math.min(FIELD_MOST[0], Math.max(FIELD_LEAST[0], field.width + sx * across));
-            let height = field.type === 'text' || drawn ? Math.min(FIELD_MOST[1], Math.max(FIELD_LEAST[1], field.height + sy * down)) : field.height;
+            const least = FIELD_LEAST[field.type] ?? FIELD_LEAST.words;
+            let width = Math.min(FIELD_MOST[0], Math.max(least[0], field.width + sx * across));
+            let height = field.type === 'text' || drawn ? Math.min(FIELD_MOST[1], Math.max(least[1], field.height + sy * down)) : field.height;
             if (field.type === 'stamp' || field.type === 'initials') {
+                // At its least it is as small as the old page let it be either way, its shape given up there.
                 height = Math.min(FIELD_MOST[1], (width * field.height) / field.width);
-                width = (height * field.width) / field.height;
+                width = Math.max(least[0], (height * field.width) / field.height);
+                height = Math.max(least[1], height);
             }
             const x = sx < 0 ? field.x + field.width - width : field.x;
             const y = sy < 0 ? field.y + field.height - height : field.y;
@@ -2895,18 +2930,19 @@ export class EditorView {
      * a line's words, between blocks, in a margin. `null` where it would stay where it is.
      */
     landing(event) {
-        const { field, from, at } = this.grab;
+        const { field, hold } = this.grab;
         const { page, x, y } = this.place(event);
-        const k = AU / this.scale;
         // What floats stays on its sheet: no part of it is carried off the paper.
         const [wide, tall] = [this.sheet.width * AU, this.sheet.height * AU];
         const clamp = (value, most) => Math.round(Math.min(Math.max(value, 0), Math.max(most, 0)));
-        const corner = { page, x: clamp(x - (from[0] - at[0]) * k, wide - field.width), y: clamp(y - (from[1] - at[1]) * k, tall - field.height) };
-        const to = this.overWords(page, x, y, field.id);
+        const corner = { page, x: clamp(x - hold[0], wide - field.width), y: clamp(y - hold[1], tall - field.height) };
+        // With the shift key it floats wherever it is let go; with the command key it goes into the nearest line.
+        const forced = MAC ? event.metaKey : event.ctrlKey;
+        const to = event.shiftKey ? null : forced ? this.aim(page, x, y) : this.overWords(page, x, y, field.id);
         if (!to) {
             return { float: corner };
         }
-        const own = to.page === field.page && to.x >= field.x - AU && to.x <= field.x + field.width + AU && to.y < field.y + field.height && to.y + to.height > field.y;
+        const own = !field.floats && to.page === field.page && to.x >= field.x - AU && to.x <= field.x + field.width + AU && to.y < field.y + field.height && to.y + to.height > field.y;
         return own ? null : { at: to };
     }
 
@@ -2931,24 +2967,56 @@ export class EditorView {
     showCarried(event) {
         const { field, from, at } = this.grab;
         const landing = this.landing(event);
-        this.showDrop(landing?.at ?? null);
+        this.showDrop(landing?.at ?? null, landing?.at ? field : null);
         this.pages.style.cursor = 'grabbing';
         if (!this.carriedBox) {
             this.carriedBox = this.host.ownerDocument.createElement('div');
             this.carriedBox.className = 'ed-carried';
+            this.carriedBox.append(this.pageCopy(field) ?? '');
             this.pages.append(this.carriedBox);
         }
         const k = this.scale / AU;
         const { page, x, y } = this.place(event);
         const box = this.pages.getBoundingClientRect();
+        // Off the text it is shown where it would float: on its sheet, never in the room between pages.
+        const spot = landing?.float ? this.spot(landing.float) : null;
         Object.assign(this.carriedBox.style, {
-            left: `${event.clientX - box.left - (from[0] - at[0])}px`,
-            top: `${event.clientY - box.top - (from[1] - at[1])}px`,
+            left: `${spot ? spot.left : event.clientX - box.left - (from[0] - at[0])}px`,
+            top: `${spot ? spot.top : event.clientY - box.top - (from[1] - at[1])}px`,
             width: `${field.width * k}px`,
             height: `${field.height * k}px`,
         });
         this.carriedBox.dataset.page = String(page);
         this.carriedBox.dataset.lands = landing?.at ? 'line' : landing ? `float ${x} ${y}` : 'stays';
+    }
+
+    /** Near the window's upper or lower edge the pages scroll under a carried field, faster nearer it. */
+    rollField(event) {
+        const { clientX, clientY, shiftKey, ctrlKey, metaKey } = event;
+        this.grab.pointer = { clientX, clientY, shiftKey, ctrlKey, metaKey };
+        if (this.fieldScroll) {
+            return;
+        }
+        const roll = () => {
+            this.fieldScroll = 0;
+            const held = this.grab?.inline && this.grab.moved ? this.grab.pointer : null;
+            if (!held) {
+                return;
+            }
+            const box = this.host.getBoundingClientRect();
+            const near = 40;
+            const past = held.clientY < box.top + near ? held.clientY - box.top - near : held.clientY > box.bottom - near ? held.clientY - box.bottom + near : 0;
+            if (past === 0) {
+                return;
+            }
+            const before = this.host.scrollTop;
+            this.host.scrollTop = before + Math.sign(past) * Math.min(40, 4 + Math.abs(past) / 2);
+            if (this.host.scrollTop !== before) {
+                this.showCarried(held);
+            }
+            this.fieldScroll ||= requestAnimationFrame(roll);
+        };
+        this.fieldScroll = requestAnimationFrame(roll);
     }
 
     /**
@@ -2957,6 +3025,10 @@ export class EditorView {
      * field keeps its name.
      */
     moveField(field, landing) {
+        if (field.floats) {
+            this.moveFloating(field, landing);
+            return;
+        }
         const target = landing.at ?? this.aim(landing.float.page, landing.float.x, landing.float.y);
         if (!target) {
             return;
@@ -2974,8 +3046,45 @@ export class EditorView {
             this.send(new Request().select(place));
             this.bring(html);
             if (landing.float) {
-                this.run('set-field', { id: field.id, x: 0, y: 0 });
+                // It floats as large as it stood in its line, as the old page kept it.
+                const size = field.flows ? {} : { width: Math.round(field.width), height: Math.round(field['said-height'] ?? field.height) };
+                this.run('set-field', { id: field.id, x: 0, y: 0, ...size });
                 this.shift(field.id, landing.float.x, landing.float.y);
+            }
+        });
+    }
+
+    /**
+     * A field that floats let go where the mouse carried it: on a line's words it goes into the
+     * line at the caret's place; off them it floats there, held by the text under it where that is
+     * on another page. One step to take back, and the field keeps its name and all it says.
+     */
+    moveFloating(field, landing) {
+        const { float } = landing;
+        if (float && float.page === field.page) {
+            this.shift(field.id, float.x, float.y);
+            return;
+        }
+        this.together(() => {
+            if (!this.pickField(field.id)) {
+                return;
+            }
+            const html = this.engine.picked_html();
+            // A field that floats takes no room: the text stays where it was when it leaves.
+            if (!html || !this.run('remove-field', { id: field.id })?.changed) {
+                return;
+            }
+            const target = landing.at ?? this.aim(float.page, float.x, float.y);
+            if (!target) {
+                return;
+            }
+            this.send(new Request().click(target.page, target.x, Math.round(target.y + target.height / 2), false));
+            this.bring(html);
+            if (float) {
+                this.run('set-field', { id: field.id, x: 0, y: 0 });
+                this.shift(field.id, float.x, float.y);
+            } else {
+                this.run('set-field', { id: field.id, x: null, y: null });
             }
         });
     }
@@ -2996,7 +3105,8 @@ export class EditorView {
     shift(id, x, y) {
         const where = () => (this.ask('fields') ?? []).find((other) => other.id === id);
         const was = where();
-        if (!was?.floats) {
+        // A place not known is no place to put it: the field stays.
+        if (!was?.floats || !Number.isFinite(x) || !Number.isFinite(y)) {
             return;
         }
         const [across, down] = [Math.round(x - was.x), Math.round(y - was.y)];
@@ -3042,6 +3152,7 @@ export class EditorView {
                 });
             } else if (this.grab.moved && this.grab.inline) {
                 this.showCarried(event);
+                this.rollField(event);
             } else if (this.grab.moved) {
                 this.showGrab(event);
             }
@@ -3432,6 +3543,10 @@ export class EditorView {
             return;
         }
         this.linkBox(null);
+        // A field that floats, clicked last, is what the erase keys take until another key is pressed.
+        if (!['Backspace', 'Delete', 'Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) {
+            this.clicked = null;
+        }
         // Escape, then Tab: the keyboard leaves the pages for what stands after them on the page.
         const left = this.escaped === true;
         this.escaped = event.key === 'Escape' || (left && ['Shift', 'Control', 'Alt', 'Meta'].includes(event.key));
@@ -3736,7 +3851,11 @@ export class EditorView {
     }
 
     /** The line that shows where text carried by the mouse would go; nothing takes it away. */
-    showDrop(at) {
+    showDrop(at, field = null) {
+        if (!at || !field) {
+            this.dropChip?.remove();
+            this.dropChip = null;
+        }
         if (!at) {
             this.dropLine?.remove();
             this.dropLine = null;
@@ -3748,7 +3867,21 @@ export class EditorView {
             this.pages.append(this.dropLine);
         }
         const spot = this.spot(at);
-        Object.assign(this.dropLine.style, { left: `${spot.left}px`, top: `${spot.top}px`, height: `${(at.height * this.scale) / AU}px` });
+        const tall = (at.height * this.scale) / AU;
+        Object.assign(this.dropLine.style, { left: `${spot.left}px`, top: `${spot.top}px`, height: `${tall}px` });
+        if (field) {
+            // A field carried into a line: an outline of it stands beside the caret, on the side the line goes on.
+            if (!this.dropChip) {
+                this.dropChip = this.host.ownerDocument.createElement('div');
+                this.dropChip.className = 'ed-drop-chip';
+                this.pages.append(this.dropChip);
+            }
+            const k = this.scale / AU;
+            const wide = Math.min(Math.max(field.width * k, 24), 110);
+            const high = Math.min(Math.max(field.height * k, 12), tall);
+            const left = this.sheet.rtl ? spot.left - 5 - wide : spot.left + 5;
+            Object.assign(this.dropChip.style, { left: `${left}px`, top: `${spot.top + (tall - high) / 2}px`, width: `${wide}px`, height: `${high}px` });
+        }
     }
 
     /**
@@ -4249,9 +4382,9 @@ export class EditorView {
                 // Where nothing is written — the pages of a contract that is a PDF — the erase keys
                 // still take away the field that is picked.
                 // With the word key held, a whole word goes.
-                return this.without.includes('editing') ? this.eraseField(request) : request.run('delete-backward', word ? { word: true } : {});
+                return this.without.includes('editing') || this.floatClicked() ? this.eraseField(request) : request.run('delete-backward', word ? { word: true } : {});
             case 'Delete':
-                return this.without.includes('editing') ? this.eraseField(request) : request.run('delete-forward', word ? { word: true } : {});
+                return this.without.includes('editing') || this.floatClicked() ? this.eraseField(request) : request.run('delete-forward', word ? { word: true } : {});
             case 'Tab':
                 // A tab in the text, a level in a list, the next cell in a table: the plugins decide.
                 // Right after Escape the key is the page's own again: it leaves the editor.
