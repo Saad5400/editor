@@ -236,6 +236,8 @@ struct Writer {
     loose_fields: Vec<Value>,
     /// How large the pages of a contract that is a PDF are.
     pdf_sheet: (Au, Au),
+    /// The last PDF page made was a section of its own size: the next starts one again.
+    pdf_own_before: bool,
     /// While the blocks for the head or the foot of pages are written: the block made of each of the
     /// old paragraphs, by the number Word gave the paragraph.
     story: Option<BTreeMap<u64, NodeId>>,
@@ -1030,11 +1032,27 @@ impl Writer {
         if !self.pdf_pages.is_empty() {
             setting.attrs.push((paragraph::PAGE_BREAK, AttrValue::Bool(true)));
         }
-        let block = self.block(place, paragraph::NODE, &setting)?;
-        // A page of another size than the sheet is shown whole, as large as the sheet takes.
+        // A page of another size than the sheet is a section of its own, as large as the page
+        // was, its picture over the whole of it; the page after it starts a section again
+        // (ADR 0068).
         let own = usize::try_from(number).ok().and_then(|number| number.checked_sub(1));
         let own = own.and_then(|at| self.pdf_sheets.get(at).copied().flatten());
-        let lies = fitted(self.pdf_sheet, own);
+        #[allow(clippy::cast_possible_truncation, reason = "a page's side checked to be at most 4000 points")]
+        let units = |points: f64| i64::from((points * 64.0).round() as i32);
+        let sheet = (i64::from(self.pdf_sheet.0.0), i64::from(self.pdf_sheet.1.0));
+        let sized = own.map(|(wide, tall)| (units(wide), units(tall)));
+        let apart = |a: i64, b: i64| a.abs_diff(b) > 64;
+        let other = sized.filter(|(wide, tall)| apart(*wide, sheet.0) || apart(*tall, sheet.1));
+        if let Some((wide, tall)) = other {
+            setting.attrs.push((document::SECTION, AttrValue::Bool(true)));
+            setting.attrs.push((document::PAGE_WIDTH, AttrValue::Int(wide)));
+            setting.attrs.push((document::PAGE_HEIGHT, AttrValue::Int(tall)));
+        } else if self.pdf_own_before {
+            setting.attrs.push((document::SECTION, AttrValue::Bool(true)));
+        }
+        self.pdf_own_before = other.is_some();
+        let block = self.block(place, paragraph::NODE, &setting)?;
+        let lies = other.map_or_else(|| fitted(self.pdf_sheet, own), |(wide, tall)| (0, 0, wide, tall));
         self.pdf_pages.insert(number, (block, lies));
         let key = |name: &str| prop_key(&Name::new(name), false);
         let (x, y, wide, tall) = lies;
@@ -2300,6 +2318,7 @@ pub fn import_in(
         loose: Vec::new(),
         loose_fields: Vec::new(),
         pdf_sheet: pdf_sheet(&old),
+        pdf_own_before: false,
         pdf_sheets: pdf_sheets(&old),
         fonts,
         floated: BTreeMap::new(),

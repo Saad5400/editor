@@ -1738,16 +1738,23 @@ fn a_contract_that_is_pdf_pages_of_another_size_is_set_on_a_sheet_of_that_size()
         assert_eq!(usual.0, (None, None), "{sheet}");
         assert_eq!(usual.1, (Some(595 * 64), Some(842 * 64)), "{sheet}");
     }
-    // A page that is not as the sheet is — one that lies on its side — is shown whole, as wide
-    // as the sheet, and its field stands at its shares of the page's own picture.
+    // A page that is not as the sheet is — one that lies on its side — is a section of its own
+    // size, its picture over the whole of it, and its field stands at its shares of that page
+    // (ADR 0068).
     let lying = read(r#","pdfSheets":[{"width":842,"height":595}]"#);
-    assert_eq!(lying.0, (None, None), "the sheet is as it was");
-    let tall = lying.1.1.unwrap();
-    assert_eq!(lying.1.0, Some(595 * 64));
-    assert!((26_900..26_920).contains(&tall), "595 points wide, in the page's own shape: {tall}");
-    assert_eq!(lying.2, (Some(595 * 32), Some(595 * 16)), "half across the picture, a quarter of it wide");
-    // A page the file says is turned a quarter is as wide as it is tall; one that says no size
-    // is as large as the sheet.
+    assert_eq!(lying.0, (None, None), "the document's own sheet is as it was");
+    assert_eq!(lying.1, (Some(842 * 64), Some(595 * 64)));
+    assert_eq!(lying.2, (Some(421 * 64), Some(842 * 16)), "half across the page, a quarter of it wide");
+    let (doc, _) = made(&json(r#","pdfSheets":[{"width":842,"height":595}]"#));
+    let block = text_blocks(&doc)[0];
+    assert_eq!(attr(&doc, block, document::SECTION), Some(AttrValue::Bool(true)));
+    assert_eq!(attr(&doc, block, document::PAGE_WIDTH), Some(AttrValue::Int(842 * 64)));
+    // The page after one of its own size starts a section again, on the document's sheet.
+    let two = r#"{"type":"doc","attrs":{"pdfSheets":[{"width":842,"height":595},{"width":595,"height":842}]},"content":[{"type":"pdfPage","attrs":{"number":1}},{"type":"pdfPage","attrs":{"number":2}}]}"#;
+    let (doc, _) = made(two);
+    let blocks = text_blocks(&doc);
+    assert_eq!(attr(&doc, blocks[1], document::SECTION), Some(AttrValue::Bool(true)));
+    assert_eq!(attr(&doc, blocks[1], document::PAGE_WIDTH), None);
     assert_eq!(read(r#","pdfSheets":[{"width":595,"height":842,"rotation":270}]"#), lying);
     assert_eq!(read(r#","pdfSheets":[{"width":5,"height":595}]"#).1, (Some(595 * 64), Some(842 * 64)));
 }

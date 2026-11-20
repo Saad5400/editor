@@ -87,6 +87,12 @@ numbers, as Word's sections do. Before this a document had one sheet (ADR 0003, 
     `view.ask('pages')` tells each page's sheet, orientation, shown number, section, first block
     and its section's numbers; `view.pageSetup(settings, { apply: 'document' | 'section' | 'from' |
     'page', page })` runs `set-section` for those pages.
+12. **A contract that is a PDF** (ADR 0014): a page whose own size (`pdfSheets`) is not the
+    sheet's is a section of that size, its picture over the whole page, and the page after it
+    starts a section again on the document's sheet; its fields stand at their shares of the page
+    as before. Before this such a page was drawn smaller inside the sheet, and a field put in the
+    sheet's empty part landed at the page's edge in the signed file. Enforced by
+    `a_contract_that_is_pdf_pages_of_another_size_is_set_on_a_sheet_of_that_size`.
 
 ## Not built
 
