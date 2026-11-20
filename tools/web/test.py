@@ -4790,7 +4790,7 @@ def main():
             const again = window.editor.putClauseWording(read, { id: 'carry-c' });
             const after = window.editor.ask('clauses').find((found) => found.id === 'carry-c');
             return { done, none, title: clause.title, text: clause.text, variant: clause.variant, group: clause.group,
-                read: [/<b>bold<\/b>/.test(read), (read.match(/<li/g) ?? []).length, window.editor.clauseHtml('no-such-clause')], again, same: after.text === clause.text };
+                read: [/<b>bold<\\/b>/.test(read), (read.match(/<li/g) ?? []).length, window.editor.clauseHtml('no-such-clause')], again, same: after.text === clause.text };
         }""")
         check('another wording with its looks takes the place of a clause\'s, and the body is read back with them',
               swapped == {'done': True, 'none': False, 'title': 'Swapped', 'text': 'New bold wording\nfirst\nsecond', 'variant': 'v2', 'group': 'carried',
