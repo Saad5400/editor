@@ -309,14 +309,29 @@ fn look(props: &Props, style: &mut TextStyle) {
             }
         }
     };
+    let said = side(props, HEIGHT, usual(kind(props)).1);
+    // A box of one line of words in its line is as tall as the line of its text, whatever height it says,
+    // as the old chips were: twenty for text of fourteen. What is drawn, a box that floats and a taller
+    // box keep theirs.
+    let floats = far(props, X).zip(far(props, Y)).is_some();
+    let words = !drawn && !floats;
+    let height = if words && i64::from(said.0) <= ONE_LINE {
+        Au(i32::try_from(i64::from(style.size.0).saturating_mul(20).div_euclid(14)).unwrap_or(said.0))
+            .max(Au(64))
+    } else {
+        said
+    };
     style.object = Some(Object {
         shown,
         width: side(props, WIDTH, usual(kind(props)).0),
-        height: side(props, HEIGHT, usual(kind(props)).1),
+        height,
         float: far(props, X).zip(far(props, Y)),
         wrap: false,
         said: None,
         carried: Some(Arc::from(carried(props))),
+        // What is drawn into a box — a signature, initials, a stamp — stands in the middle of its line,
+        // as the old editor set such boxes.
+        middle: drawn,
     });
 }
 

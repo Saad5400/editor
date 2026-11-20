@@ -750,6 +750,58 @@ export class EditorView {
         }
     }
 
+    /**
+     * Give fields looks of this view's own, written nowhere: `{ [id]: { tint, ink } }`, each colour
+     * as red, green, blue and opacity in one whole number, as `set-field` takes them — what a page
+     * that only shows a document colours its fields by; `view.dress()` takes them away.
+     */
+    dress(looks = {}) {
+        const kept = Object.entries(looks ?? {}).filter(([, look]) => look && (Number.isInteger(look.tint) || Number.isInteger(look.ink)));
+        this.dressed = kept.length ? { looks: new Map(kept), stamp: JSON.stringify(kept) } : null;
+        this.draw();
+    }
+
+    /** The colours `dress` gave, laid over what the page draws of each field: its box, and its words. */
+    dressFields(page, items) {
+        const css = (color) => `rgb(${(color >>> 24) & 255} ${(color >>> 16) & 255} ${(color >>> 8) & 255} / ${(color & 255) / 255})`;
+        const near = (a, b) => Math.abs(a - b) <= AU;
+        const boxes = this.dressed ? this.fieldsKnown().filter((field) => field.page === page && this.dressed.looks.has(field.id)) : [];
+        const parts = boxes.map((field) => {
+            const lines = (field.lines ?? '').split(';').filter(Boolean).map((line) => line.split(' ').map(Number));
+            const rects = [[field.x, field.y, field.width, field.height], ...lines];
+            return { look: this.dressed.looks.get(field.id), rects };
+        });
+        for (const item of items) {
+            if (item.image !== undefined) {
+                continue;
+            }
+            const color = item.fill ? 'fill' : 'color';
+            item.undressed ??= item[color];
+            item[color] = item.undressed;
+            for (const { look, rects } of parts) {
+                if (item.fill && Number.isInteger(look.tint) && rects.some(([x, y, w, h]) => near(item.x, x) && near(item.y, y) && near(item.width, w) && near(item.height, h))) {
+                    item.fill = css(look.tint);
+                } else if (!item.fill && Number.isInteger(look.ink) && rects.some(([x, y, w, h]) => this.runWithin(item, x, y, w, h))) {
+                    item.color = css(look.ink);
+                }
+            }
+        }
+    }
+
+    /** Whether every glyph of a run of letters stands inside a box: the words a field shows, not those beside it. */
+    runWithin(item, x, y, w, h) {
+        if (item.y < y || item.y > y + h || !item.count) {
+            return false;
+        }
+        for (let n = 0; n < item.count; n += 1) {
+            const at = item.x + item.at[n * 3 + 1];
+            if (at < x - AU || at > x + w + AU) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /** A corner of a field's frame pressed: the box is drawn larger or smaller by it, the corner across from it staying. */
     cornerDown(event, id, at) {
         const field = this.fieldsKnown().find((known) => known.id === id);
@@ -1873,7 +1925,7 @@ export class EditorView {
         const faded = (this.faded ?? []).filter((box) => box.page === page);
         // The colour of what is picked and of the caret, where the page's CSS says them.
         const [pickedInk, caretInk] = [this.cssColor('--ed-selection'), this.cssColor('--ed-caret')];
-        const stamp = `${pickedInk} ${caretInk} ${width}x${height} ${digest} ${signature(marks)} ${this.focused} ${this.othersStamp} ${this.backdrop} ${paper?.ready} ${lined ? `${under.x}-${caret.x}` : ''} ${hinted} ${whole?.id ?? ''} ${JSON.stringify(faded)}`;
+        const stamp = `${pickedInk} ${caretInk} ${width}x${height} ${digest} ${signature(marks)} ${this.focused} ${this.othersStamp} ${this.backdrop} ${paper?.ready} ${lined ? `${under.x}-${caret.x}` : ''} ${hinted} ${whole?.id ?? ''} ${JSON.stringify(faded)} ${this.dressed?.stamp ?? ''}`;
         if (entry.drawn === stamp) {
             return;
         }
@@ -1915,6 +1967,7 @@ export class EditorView {
         const over = (item) => whole && whole.page === page && item.fill && item.x < whole.x + whole.width && item.x + item.width > whole.x && item.y < whole.y + whole.height && item.y + item.height > whole.y;
         this.paint(main, whole ? behind.filter((item) => !over(item)) : behind, k);
         this.roundFields(page, items);
+        this.dressFields(page, items);
         this.paint(main, items, k);
         if (faded.length) {
             main.setTransform(1, 0, 0, 1, 0, 0);

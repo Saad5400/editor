@@ -90,13 +90,27 @@ impl Looks<'_> {
             Some(_) => (Au::ZERO, Au::ZERO),
             None => (drawn.width, drawn.height),
         });
-        let style = Arc::new(Style { fonts: fonts.unwrap_or_default(), size: sane(look.size), object });
+        let under = drawn.filter(|drawn| drawn.float.is_none()).map_or(Au::ZERO, |drawn| drawn.under);
+        let style =
+            Arc::new(Style { fonts: fonts.unwrap_or_default(), size: sane(look.size), object, under });
         self.made.push((look.clone(), Arc::clone(&style)));
         style
     }
 
     /// What a look stands for, as large as it is set: never of no size and no wider than a line.
     fn object(&self, look: &TextStyle) -> Option<Drawn> {
+        let mut drawn = self.drawn(look)?;
+        let middle = look.object.as_ref().is_some_and(|object| object.middle);
+        if middle && drawn.float.is_none() {
+            // Centred where a small letter's middle is, a quarter of the text's size above the baseline.
+            drawn.under =
+                Au(drawn.height.0.div_euclid(2).saturating_sub(sane(look.size).0.div_euclid(4)).max(0));
+        }
+        Some(drawn)
+    }
+
+    /// What a look stands for, as large as it is set, standing on the baseline.
+    fn drawn(&self, look: &TextStyle) -> Option<Drawn> {
         let object = look.object.as_ref()?;
         let least = Au::points(1);
         let float = object.float.filter(|_| !self.reading);
@@ -111,12 +125,26 @@ impl Looks<'_> {
                     i64::from(height.0).saturating_mul(i64::from(width.0)).div_euclid(i64::from(asked.0));
                 let height = Au(i32::try_from(scaled).unwrap_or(i32::MAX)).max(least);
                 let wrap = object.wrap && float.is_some();
-                Some(Drawn { what: What::Picture(Arc::clone(src)), width, height, float, wrap })
+                Some(Drawn {
+                    what: What::Picture(Arc::clone(src)),
+                    width,
+                    height,
+                    float,
+                    wrap,
+                    under: Au::ZERO,
+                })
             }
             // A square to tick is three quarters as large as its text, whatever was asked.
             Shown::Tick(ticked) => {
                 let side = Au(look.size.0.saturating_mul(3).div_euclid(4)).max(least);
-                Some(Drawn { what: What::Tick(*ticked), width: side, height: side, float: None, wrap: false })
+                Some(Drawn {
+                    what: What::Tick(*ticked),
+                    width: side,
+                    height: side,
+                    float: None,
+                    wrap: false,
+                    under: Au::ZERO,
+                })
             }
             Shown::Mark(text) => {
                 let inner = TextStyle { object: None, ..look.clone() };
@@ -128,6 +156,7 @@ impl Looks<'_> {
                     height: tall,
                     float: None,
                     wrap: false,
+                    under: Au::ZERO,
                 })
             }
             Shown::Boxed { text, fill, fits, .. } => {
@@ -150,6 +179,7 @@ impl Looks<'_> {
                     height: height.max(tall),
                     float,
                     wrap: false,
+                    under: Au::ZERO,
                 })
             }
         }
@@ -399,6 +429,7 @@ impl TextBlock {
                 wrap: false,
                 said: None,
                 carried: None,
+                middle: false,
             };
             let look = TextStyle { object: Some(object), ..start };
             return one_line("\u{FFFC}", &look, base, cx.resources.get::<Fonts>());

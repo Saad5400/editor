@@ -21,6 +21,9 @@ pub struct Style {
     /// Each character of the stretch is an object of this width and height standing on the baseline: a
     /// picture in a line. It is not shaped and has no glyphs.
     pub object: Option<(Au, Au)>,
+    /// How far such an object reaches below the baseline, of its height: nothing for one that stands on
+    /// it, half less a little for one centred on the line.
+    pub under: Au,
 }
 
 /// A style and the byte offset where it stops applying. Spans follow one another; the last reaches the end
@@ -60,6 +63,8 @@ pub struct Item {
     pub glyphs: Vec<Glyph>,
     /// The height of the objects this stretch is made of, if it is made of objects.
     pub object: Option<Au>,
+    /// How far below the baseline they reach, of that height.
+    pub under: Au,
 }
 
 /// The smallest piece a line can be cut at and a caret can stand beside: one or more whole characters
@@ -326,7 +331,8 @@ impl Maker<'_> {
             cluster.tatweel_safe |= *tatweel_safe;
         }
         let object = object.map(|(_, height)| height);
-        self.items.push(Item { font, size, level: first.level, glyphs, object });
+        let under = style.map_or(Au::ZERO, |style| style.under);
+        self.items.push(Item { font, size, level: first.level, glyphs, object, under });
     }
 }
 

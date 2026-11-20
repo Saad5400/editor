@@ -38,6 +38,7 @@ fn style(points: i32) -> Arc<Style> {
         fonts: vec![Arc::clone(latin), Arc::clone(arabic)],
         size: Au::points(points),
         object: None,
+        under: Au::ZERO,
     })
 }
 

@@ -24,6 +24,7 @@ fn main() {
         fonts: vec![font("CrimsonText-Regular.ttf"), font("Amiri-Regular.ttf")],
         size: Au::points(12),
         object: None,
+        under: Au::ZERO,
     });
     let arabic = "يلتزم الطرف الثاني بسداد كامل المبلغ المتفق عليه خلال ثلاثين يوماً من تاريخ توقيع هذا العقد. "
         .repeat(3);

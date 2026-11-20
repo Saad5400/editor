@@ -47,6 +47,9 @@ pub struct Object {
     /// What the object is, written out by the plugin whose it is, for whoever copies it: what a
     /// clipboard carries so that the object is put in again as itself.
     pub carried: Option<Arc<str>>,
+    /// In its line, the object is centred on the line's middle, where a small letter's middle is,
+    /// instead of standing on the baseline.
+    pub middle: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]

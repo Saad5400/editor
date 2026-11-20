@@ -963,6 +963,7 @@ fn object(shown: Shown, float: Option<(Au, Au)>) -> TextStyle {
         wrap: false,
         said: None,
         carried: None,
+        middle: false,
     };
     TextStyle { object: Some(object), ..TextStyle::default() }
 }

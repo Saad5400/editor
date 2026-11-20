@@ -191,6 +191,7 @@ fn look(props: &Props, style: &mut TextStyle) {
                 _ => None,
             },
             carried: None,
+            middle: false,
         });
     }
 }

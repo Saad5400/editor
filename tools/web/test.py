@@ -3555,6 +3555,19 @@ def field_hands(page, place_of, screen, scale):
         return [at(field.x + 16, field.y + 16), at(field.x + 6 * 64, field.y + field.height / 2)];
     }""", was)
     check('a field\'s box has round corners', corners[0] == [255, 255, 255] and corners[1] != [255, 255, 255], corners)
+    # Dressed by this view alone, it is drawn in the colours given, and the document does not change.
+    dressed = page.evaluate("""(field) => {
+        const view = window.editor;
+        const canvas = document.querySelector(`.ed-page[data-page="${field.page}"] canvas`);
+        const k = view.scale / 64 * (window.devicePixelRatio || 1);
+        const at = () => [...canvas.getContext('2d').getImageData(Math.round((field.x + 6 * 64) * k), Math.round((field.y + field.height / 2) * k), 1, 1).data.slice(0, 3)];
+        const steps = view.engine.steps();
+        view.dress({ moved: { tint: 0xff0000ff, ink: 0x00ff00ff } });
+        const red = at();
+        view.dress();
+        return [red, at(), view.engine.steps() === steps, view.ask('fields').find((one) => one.id === 'moved').tint ?? null];
+    }""", was)
+    check('a field dressed by one view alone is drawn in the colours given, and the document is as it was', dressed[0] == [255, 0, 0] and dressed[1] != [255, 0, 0] and dressed[2] is True and dressed[3] is None, dressed)
     page.evaluate("() => { window.overs = []; window.editor.onFieldOver = (field) => window.overs.push(field?.id ?? null); window.editor.fieldCursor = (field) => field.id === 'moved' ? 'help' : null; }")
     page.mouse.move(left + wide / 2, top + tall / 2)
     framed = page.evaluate("""(() => { const f = document.querySelector('.ed-field.ed-hover');
@@ -3890,7 +3903,7 @@ def main():
         page.evaluate("window.editor.run('insert-field', { id: 'party', name: 'اسم الطرف', type: 'text', width: 150 * 64, height: 30 * 64 })")
         last = state()['pages'] - 1
         waits = page.evaluate(COLOURED, [last, 0xFF, 0xF1, 0xC2])
-        check('an empty field is a box of its size', abs(waits['width'] - 150 * pt) < 3 and abs(waits['height'] - 30 * pt) < 3, waits)
+        check('an empty field is a box of its width, and of one line of words as tall as its line', abs(waits['width'] - 150 * pt) < 3 and 12 * pt < waits['height'] < 30 * pt, waits)
         check('its name is written in it', waits['count'] < 150 * pt * 30 * pt * page.evaluate('devicePixelRatio ** 2') * 0.97, waits)
         page.keyboard.press('Shift+ArrowLeft')
         seen = page.evaluate('window.editor.look()')['props']

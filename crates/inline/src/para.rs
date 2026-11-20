@@ -36,6 +36,8 @@ pub(crate) struct Drawn {
     pub(crate) float: Option<(Au, Au)>,
     /// Floating, it takes room from the lines of its block.
     pub(crate) wrap: bool,
+    /// Centred on its line: how far it reaches below the baseline. Nothing for one that stands on it.
+    pub(crate) under: Au,
 }
 
 /// Room in a block that its lines keep out of: what floats there and asks the text to go round
@@ -796,6 +798,9 @@ impl Drawn {
 
     /// Where the object's top is on a line with this baseline.
     fn top(&self, baseline: Au) -> Au {
+        if self.under > Au::ZERO {
+            return baseline.plus(self.under).minus(self.height);
+        }
         let under = match &self.what {
             // A picture and a box to tick stand on the line.
             What::Picture(_) | What::Tick(_) => Au::ZERO,

@@ -209,6 +209,7 @@ fn tools() -> Arc<dyn Plugin> {
                     wrap: false,
                     said: None,
                     carried: None,
+                    middle: false,
                 });
             }
         });
@@ -523,8 +524,12 @@ fn the_set_of_plugins_builds() {
 #[test]
 fn a_paragraph_breaks_where_the_text_engine_breaks() {
     let (latin, arabic) = files();
-    let style =
-        Arc::new(Style { fonts: vec![Arc::clone(latin), Arc::clone(arabic)], size: pt(12), object: None });
+    let style = Arc::new(Style {
+        fonts: vec![Arc::clone(latin), Arc::clone(arabic)],
+        size: pt(12),
+        object: None,
+        under: Au::ZERO,
+    });
     for text in [LATIN, ARABIC, MIXED] {
         let mut world = World::new(sheet(260, 2000));
         world.write(&[text]);
@@ -4805,6 +4810,101 @@ fn the_name_of_a_waiting_field_is_written_in_its_own_ink() {
     );
 }
 
+/// A field in a table's cell is told where it is drawn: its box is where its colour is painted,
+/// in a line from the left and from the right.
+#[test]
+fn a_field_in_a_cell_is_told_where_it_is_drawn() {
+    for (words, rtl, typed) in
+        [("before", false, true), ("قبل", false, true), ("قبل", true, false), ("before", true, false)]
+    {
+        let mut world = World::new(Geometry { rtl, ..sheet(400, 2000) });
+        world.write(&[words]);
+        world.table(0, 2, 2);
+        let cell =
+            (0..text_blocks(world.doc()).len()).find(|block| world.texts()[*block].is_empty()).unwrap();
+        world.caret(cell, 0);
+        if typed {
+            world.type_text(words);
+        }
+        world.caret(cell, 0);
+        let args = Args::new().with("id", word("f")).with("name", word("Name")).with("type", word("text"));
+        world.run(field::INSERT_FIELD, &args.with("width", int(9600)).with("height", int(960)));
+        // On a sheet read from the right the checks of `settle` do not hold: the pages are made by hand.
+        world.pages.update(world.editor.view());
+        while !world.pages.run(2) {}
+        let pages = world.pages.pages().to_vec();
+        let geometry = world.pages.geometry();
+        let drawn = boxes(&paint(&pages[0], &geometry));
+        let node = world.block(cell);
+        let told = world.pages.object(node, 0).map(|(_, rect)| rect);
+        assert_eq!(drawn.len(), 1, "{words}");
+        assert_eq!(told, Some(drawn[0].1), "{words}");
+    }
+}
+
+/// What is drawn into a box — a signature, initials, a stamp — is centred on its line, where a small
+/// letter's middle is, and the line makes room for it above and below; a box of words stands on the
+/// baseline as before.
+#[test]
+fn a_signature_s_box_is_centred_on_its_line() {
+    let mut world = World::new(sheet(400, 2000));
+    world.write(&["abcd"]);
+    world.caret(0, 2);
+    let args = Args::new().with("id", word("s")).with("name", word("Sign")).with("type", word("signature"));
+    world.run(field::INSERT_FIELD, &args);
+    let geometry = world.pages.geometry();
+    let pages = world.settle();
+    let found = pieces(&pages[0], &geometry);
+    let row = &found[0].text.para.rows[0];
+    let baseline = found[0].y.plus(row.top).plus(row.baseline);
+    let shown = boxes(&paint(&pages[0], &geometry));
+    let rect = shown[0].1;
+    // Its middle is a quarter of its name's size (ten and a half points) above the baseline, and
+    // the line holds all of it.
+    assert_eq!(rect.y.plus(Au(rect.height.0 / 2)), baseline.minus(Au(672 / 4)));
+    assert!(
+        rect.y >= found[0].y.plus(row.top)
+            && rect.y.plus(rect.height) <= found[0].y.plus(row.top).plus(row.height)
+    );
+    assert_eq!(world.pages.object(world.block(0), 2).map(|(_, rect)| rect), Some(rect));
+    // A box of words stands as it did: its bottom under the baseline by no more than its text's.
+    world.run(field::REMOVE_FIELD, &Args::new().with("id", word("s")));
+    world.field(0, 2, "t", "Name", "text");
+    let pages = world.settle();
+    let found = pieces(&pages[0], &geometry);
+    let row = &found[0].text.para.rows[0];
+    let rect = boxes(&paint(&pages[0], &geometry))[0].1;
+    assert!(rect.y.plus(rect.height) < found[0].y.plus(row.top).plus(row.baseline).plus(pt(6)), "{rect:?}");
+}
+
+/// So in a table inside a cell, and in a cell whose row goes on over two pages.
+#[test]
+fn a_field_in_a_nested_or_split_cell_is_told_where_it_is_drawn() {
+    for height in [2000, 100] {
+        let mut world = with_a_table_in_a_cell(sheet(260, height));
+        world.name_cells();
+        for block in [3, 4] {
+            world.caret(block, 1);
+            let id = format!("f{block}");
+            let args = Args::new().with("id", word(&id)).with("name", word("N")).with("type", word("text"));
+            world.run(field::INSERT_FIELD, &args.with("width", int(2400)).with("height", int(960)));
+        }
+        let pages = world.settle();
+        let geometry = world.pages.geometry();
+        let drawn: Vec<(usize, ed_display::Rect)> = pages
+            .iter()
+            .enumerate()
+            .flat_map(|(number, page)| {
+                boxes(&paint(page, &geometry)).into_iter().map(move |(_, rect)| (number, rect))
+            })
+            .collect();
+        for block in [3, 4] {
+            let told = world.pages.object(world.block(block), 1);
+            assert!(told.is_some_and(|told| drawn.contains(&told)), "{height} {block}: {told:?} {drawn:?}");
+        }
+    }
+}
+
 /// A field is picked whole by its name, in its line or floating: what a command on the picked
 /// field is about next.
 #[test]
@@ -4905,14 +5005,15 @@ fn a_field_is_a_box_in_its_line_that_shows_its_name_until_it_is_filled() {
     let pages = world.settle();
     let found = pieces(&pages[0], &geometry);
     let row = &found[0].text.para.rows[0];
-    // The line is sixty points wider and as tall above its baseline as the box.
+    // The line is sixty points wider and as tall above its baseline as the box, which is as tall as
+    // a line of its text, twenty to fourteen of its size.
     assert_eq!(row.line.width, plain.line.width.plus(pt(60)));
-    assert_eq!(row.baseline, pt(20));
+    assert_eq!(row.baseline, Au(1097));
     let list = paint(&pages[0], &geometry);
     let shown = boxes(&list);
     assert_eq!(shown.len(), 1);
     let (color, rect) = shown[0];
-    assert_eq!((color, rect.width, rect.height), (field::EMPTY, pt(60), pt(20)));
+    assert_eq!((color, rect.width, rect.height), (field::EMPTY, pt(60), Au(1097)));
     // The box reaches as far under the baseline as letters do.
     let baseline = found[0].y.plus(row.baseline);
     assert_eq!(rect.y.plus(rect.height), baseline.plus(under));
@@ -4923,7 +5024,7 @@ fn a_field_is_a_box_in_its_line_that_shows_its_name_until_it_is_filled() {
     let (x, y, count, _) = inside[0];
     assert_eq!((inside.len(), *count), (1, 4));
     assert_eq!(*x, rect.x.plus(half(pt(60).minus(rows[1].line.width))));
-    assert_eq!(*y, rect.y.plus(half(pt(20).minus(plain.height))).plus(plain.baseline));
+    assert_eq!(*y, rect.y.plus(half(rect.height.minus(plain.height))).plus(plain.baseline));
     // A caret stands on each side of it.
     let caret = |world: &World, offset: u64, affinity| {
         let at = Hit { node: world.block(0), offset, affinity };
@@ -5148,7 +5249,8 @@ fn commands_about_fields_refuse_what_makes_no_sense() {
     assert_eq!(said(&world, field::PARTY), None);
     let geometry = world.pages.geometry();
     let shown = boxes(&paint(&world.settle()[0], &geometry));
-    assert_eq!((shown[1].1.width, shown[1].1.height), (pt(90), pt(30)));
+    // Thirty points is still one line of words: the box is as tall as its text's line.
+    assert_eq!((shown[1].1.width, shown[1].1.height), (pt(90), Au(1097)));
     assert_eq!(shown[0].0, field::FILLED);
 }
 
@@ -12174,7 +12276,7 @@ fn a_field_its_writer_filled_is_words_in_its_line_that_go_on_over_lines_with_it(
     let list = paint(&world.settle()[0], &geometry);
     assert_eq!(
         boxes(&list)[0],
-        (field::EMPTY, ed_display::Rect { width: pt(60), height: pt(20), ..boxes(&list)[0].1 })
+        (field::EMPTY, ed_display::Rect { width: pt(60), height: Au(1097), ..boxes(&list)[0].1 })
     );
     world.editor.undo();
     assert_eq!(
@@ -12306,7 +12408,8 @@ fn a_field_that_says_no_size_is_as_large_as_its_kind_usually_is() {
     }
     let list = paint(&world.settle()[0], &geometry);
     let sizes: Vec<(i32, i32)> = boxes(&list).iter().map(|(_, rect)| (rect.width.0, rect.height.0)).collect();
-    assert_eq!(sizes, [(9600, 1152), (4416, 1152), (12_000, 3840), (12_000, 3840), (6192, 2064)]);
+    // Boxes of words are as tall as a line of their text; what is drawn into a box keeps its size.
+    assert_eq!(sizes, [(9600, 1097), (4416, 1097), (12_000, 3840), (12_000, 3840), (6192, 2064)]);
     assert_eq!(field::usual(None), field::usual(Some("choice")));
     // A size it says is its size, whatever its kind.
     world.run(field::SET_FIELD, &Args::new().with("id", word("date")).with("width", int(6400)));

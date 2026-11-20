@@ -163,6 +163,7 @@ fn look(props: &Props, style: &mut TextStyle) {
         carried: named(props).map(|id| {
             Arc::from(ed_api::carried::write(INSERT_NOTE, &[("from", AttrValue::Str(Arc::clone(id)))]))
         }),
+        middle: false,
     });
 }
 

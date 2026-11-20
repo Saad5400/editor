@@ -350,9 +350,12 @@ impl Line {
             let Some(item) = shaped.items.get(cluster.item) else {
                 continue;
             };
-            // An object stands on the baseline: the line is at least as tall above it as the object.
+            // An object stands on the baseline, or reaches below it by what it says: the line is as tall
+            // above and below it as the object is.
             if let Some(height) = item.object {
-                ascent = ascent.max(height);
+                let under = item.under.min(height).max(Au::ZERO);
+                ascent = ascent.max(height.minus(under));
+                descent = descent.max(under);
                 tall = tall.max(height);
             } else {
                 size = size.max(item.size);
