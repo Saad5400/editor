@@ -4757,6 +4757,54 @@ fn a_field_s_own_colour_fills_its_box_until_it_is_taken_away() {
     assert_eq!(fills(&mut world), [Color(0x00FF_00FF), field::WAITED_FOR]);
 }
 
+/// The name of a field that waits is written in the field's own ink (`ink`) where it has one, and
+/// what it was filled with in the text's colour; the name of an empty signature is plain words,
+/// neither bold nor larger than the application wrote it.
+#[test]
+fn the_name_of_a_waiting_field_is_written_in_its_own_ink() {
+    let mut world = World::new(sheet(400, 2000));
+    world.write(&["abcd"]);
+    world.field(0, 2, "f1", "Name", "text");
+    let colours = |world: &mut World| -> Vec<Color> {
+        let mut seen: Vec<Color> = glyph_runs(&world.drawn()[0]).iter().map(|run| run.2).collect();
+        seen.dedup();
+        seen
+    };
+    assert_eq!(colours(&mut world), [Color::BLACK]);
+    let plain = glyph_runs(&world.drawn()[0])[0].0;
+    let ink = Color(0x4B55_63FF);
+    let set = |name: &str, value: AttrValue| Args::new().with("id", word("f1")).with(name, value);
+    world.run(field::SET_FIELD, &set("ink", int(i64::from(ink.0))));
+    let told = world.registry.ask(&Name::new(field::FIELDS), world.doc(), &Args::new()).unwrap();
+    assert_eq!(told[0].said.get("ink"), Some(&int(i64::from(ink.0))));
+    assert!(colours(&mut world).contains(&ink), "{:?}", colours(&mut world));
+    // Filled, its words are the text's.
+    world.fill("f1", "Saad");
+    assert_eq!(colours(&mut world), [Color::BLACK]);
+    world.fill("f1", "");
+    for bad in [word("grey"), int(-1), AttrValue::Bool(true)] {
+        assert_eq!(
+            world.try_run(field::SET_FIELD, &set("ink", bad)),
+            Err(CommandError::BadArg(Arc::from("ink")))
+        );
+    }
+    world.run(field::SET_FIELD, &set("ink", AttrValue::Null));
+    assert_eq!(colours(&mut world), [Color::BLACK]);
+    // In bold words, a signature's name is not bold and no larger than the application wrote it.
+    world.pick(0, 0, 5);
+    world.run(marks::TOGGLE_BOLD, &Args::new());
+    world.caret(0, 4);
+    let sig = Args::new().with("id", word("s1")).with("type", word("signature")).with("name", word("Sign"));
+    world.run(field::INSERT_FIELD, &sig);
+    let runs = glyph_runs(&world.drawn()[0]);
+    let named: Vec<_> = runs.iter().filter(|run| run.1 == Au(672)).map(|run| run.0).collect();
+    assert!(!named.is_empty() && named.iter().all(|font| *font == plain), "{runs:?}");
+    assert!(
+        runs.iter().any(|run| run.1 == pt(12) && run.0 != plain),
+        "the words around it are bold: {runs:?}"
+    );
+}
+
 #[test]
 fn the_name_in_an_empty_signature_fits_its_box_whatever_the_text_around_it() {
     let mut world = World::new(sheet(400, 2000));
@@ -4785,7 +4833,7 @@ fn the_name_in_an_empty_signature_fits_its_box_whatever_the_text_around_it() {
     let usual = field::usual(Some("signature"));
     assert_eq!(boxes, [(Au(i32::try_from(usual.0).unwrap()), Au(i32::try_from(usual.1).unwrap()))]);
     assert_eq!(sizes.iter().filter(|size| **size == titled).count(), 1, "{sizes:?}");
-    assert!(sizes.iter().all(|size| *size == titled || *size == pt(12)), "{sizes:?}");
+    assert!(sizes.iter().all(|size| *size == titled || *size == Au(672)), "{sizes:?}");
     // A name longer than its box at that size is written smaller, on one line, and the box stays
     // as wide as it says.
     world.run(field::REMOVE_FIELD, &Args::new().with("id", word("sig")));

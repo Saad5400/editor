@@ -3261,6 +3261,88 @@ def app_checks(browser, url):
     page.close()
 
 
+def field_hands(page, place_of, screen, scale):
+    """A field under the mouse is framed, a press picks it whole, the mouse carries it along the text
+    or off it, and any corner of its frame draws it larger. Everything made here is taken back."""
+    page.keyboard.press('Control+End')
+    page.evaluate("""(() => { const v = window.editor; v.run('split-block'); v.run('insert-text', { text: 'one two three four five six seven eight nine ten' });
+        v.run('split-block'); v.run('insert-text', { text: 'before ' }); v.run('insert-field', { id: 'moved', name: 'Name', type: 'text', width: 60 * 64, height: 14 * 64 });
+        v.run('insert-text', { text: ' after' }); })()""")
+    page.wait_for_timeout(100)
+    texts = lambda: page.evaluate("window.editor.ask('blocks').map((block) => block.text).slice(-2)")
+    made = texts()
+    was = place_of('moved')
+    left, top, wide, tall = page.evaluate(screen, was)
+    page.evaluate("() => { window.overs = []; window.editor.onFieldOver = (field) => window.overs.push(field?.id ?? null); window.editor.fieldCursor = (field) => field.id === 'moved' ? 'help' : null; }")
+    page.mouse.move(left + wide / 2, top + tall / 2)
+    framed = page.evaluate("""(() => { const f = document.querySelector('.ed-field.ed-hover');
+        return f && [f.dataset.field, f.querySelectorAll('i').length, getComputedStyle(document.querySelector('.ed-pages')).cursor]; })()""")
+    page.evaluate("() => { window.clicked = []; window.editor.onField = (field) => window.clicked.push(field.id); }")
+    page.mouse.down()
+    page.mouse.up()
+    picked = page.evaluate("[window.editor.fieldPicked()?.id ?? null, window.clicked]")
+    check('a field in its line is framed under the mouse, with the pointer the application says, and a press picks it whole and tells the application',
+          framed == ['moved', 4, 'help'] and picked == ['moved', ['moved']], (framed, picked))
+    page.evaluate("window.editor.fieldCursor = () => null")
+    page.evaluate("window.editor.holdField('moved')")
+    page.mouse.move(left + wide / 2, top + tall + 120)
+    kept = page.evaluate("[...document.querySelectorAll('.ed-field')].map((f) => [f.dataset.field, f.classList.contains('ed-hover')])")
+    page.evaluate("window.editor.holdField(null)")
+    gone = page.evaluate("document.querySelectorAll('.ed-field').length")
+    overs = page.evaluate("window.overs")
+    page.keyboard.press('ArrowLeft')
+    repicked = page.evaluate("[window.editor.fieldPicked(), window.editor.pickField('moved'), window.editor.fieldPicked()?.id]")
+    check('the application is told the field the mouse comes over and leaves, and may pick a field whole',
+          overs == ['moved', None] and repicked == [None, True, 'moved'], (overs, repicked))
+    check('a field the application holds open keeps its frame when the mouse leaves it, until it is let go', kept == [['moved', False]] and gone == 0, (kept, gone))
+    # Carried among the words of the line above, it stands there and keeps its name: one step to take back.
+    first = page.evaluate("(() => { const b = window.editor.ask('blocks').at(-2); return window.editor.boxOf({ ...b, width: 0, height: 0 }); })()")
+    page.mouse.move(left + wide / 2, top + tall / 2)
+    page.mouse.down()
+    page.mouse.move(left + wide / 2, top - 10, steps=3)
+    ghost = page.evaluate("document.querySelector('.ed-carried') !== null")
+    page.mouse.move(first['left'] + 70, first['top'] + 6 * page.evaluate('window.editor.scale'), steps=4)
+    line = page.evaluate("document.querySelector('.ed-drop-caret') !== null")
+    page.mouse.up()
+    along = texts()
+    ids = page.evaluate("window.editor.ask('fields').map((field) => field.id)")
+    page.evaluate("window.editor.undo()")
+    back = texts()
+    check('a field in its line is carried by the mouse into another line, keeping its name, one step to take back',
+          ghost and line and '￼' in along[0] and along[1] == 'before  after' and 'moved' in ids and back == made, (ghost, line, made, along, ids, back))
+    # Let go off the text, it floats with its box where it was let go.
+    was = place_of('moved')
+    left, top, wide, tall = page.evaluate(screen, was)
+    page.mouse.move(left + wide / 2, top + tall / 2)
+    page.mouse.down()
+    page.mouse.move(left + wide / 2 + 40, top + tall / 2 + 120, steps=5)
+    page.mouse.up()
+    floated = place_of('moved')
+    check('a field in its line let go off the text floats where it was let go',
+          floated['floats'] is True and abs(floated['x'] - was['x'] - 40 * scale) < 64 and abs(floated['y'] - was['y'] - 120 * scale) < 64, (was, floated))
+    # Drawn by its upper corner at the start, the box grows that way and its other corner stays.
+    left, top, wide, tall = page.evaluate(screen, floated)
+    page.mouse.move(left + wide / 2, top + tall / 2)
+    page.mouse.move(left + 1, top + 1, steps=2)
+    cursor = page.evaluate("getComputedStyle(document.elementFromPoint(%f, %f)).cursor" % (left + 1, top + 1))
+    page.mouse.down()
+    page.mouse.move(left - 19, top - 9, steps=4)
+    page.mouse.up()
+    grown = place_of('moved')
+    check('a field is drawn larger by the corner across from its usual one, that corner moving and the other staying',
+          cursor == 'nwse-resize' and abs(grown['width'] - floated['width'] - 20 * scale) < 64 and abs(grown['height'] - floated['height'] - 10 * scale) < 64
+          and abs(grown['x'] + grown['width'] - floated['x'] - floated['width']) < 64 and abs(grown['y'] + grown['height'] - floated['y'] - floated['height']) < 64,
+          (cursor, floated, grown))
+    # What an application adds to the step taken last is taken back with it.
+    amended = page.evaluate("""(() => { const v = window.editor; const had = v.ask('blocks').at(-1).text;
+        v.run('insert-text', { text: 'x' }); v.amend(() => v.run('insert-text', { text: 'y' })); const both = v.ask('blocks').at(-1).text;
+        v.undo(); return [had, both, v.ask('blocks').at(-1).text]; })()""")
+    check('what is amended to the last step is taken back with it', 'xy' in amended[1] and amended[1].replace('xy', '') == amended[0] and amended[2] == amended[0], amended)
+    page.evaluate("() => { window.editor.onField = () => {}; for (let n = 0; n < 8; n += 1) window.editor.undo(); }")
+    page.wait_for_timeout(100)
+    check('and all of it is taken back', 'moved' not in page.evaluate("window.editor.ask('fields').map((field) => field.id)"), texts())
+
+
 def main():
     server = serve()
     url = f'http://127.0.0.1:{server.server_address[1]}/shell/index.html'
@@ -3597,6 +3679,7 @@ def main():
               (date_was, date_now, seal_was, seal_now))
         page.keyboard.press('Control+End')
         page.evaluate("window.editor.run('remove-field', { id: 'float' })")
+        field_hands(page, place_of, screen, scale)
         if SHOTS:
             page.screenshot(path=f'{SHOTS}/field.png')
         page.keyboard.press('Control+End')

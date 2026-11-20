@@ -76,6 +76,12 @@ pub const OTHER: &str = "field-other";
 /// filled with it whether it waits or was filled, in place of the usual colours — what an
 /// application colours each field with by who fills it.
 pub const TINT: &str = "field-tint";
+/// The colour the name of a field that waits to be filled is written in, as `TINT` is told; without
+/// it the name takes the colour of the text it stands in.
+pub const INK: &str = "field-ink";
+/// The size the name of an empty signature, initials or stamp is written in, at most: what the
+/// application wrote it in before; smaller where the box needs it.
+const DRAWN_NAME: Au = Au(672);
 
 /// On a field that floats: how far its box stands across from the edge where its block's lines start,
 /// and how far down from the block's top, in 1/64 point. A field that says both takes no room in its
@@ -88,9 +94,10 @@ pub const Y: &str = "field-y";
 /// kind usually is (`usual`).
 pub const INSERT_FIELD: &str = "insert-field";
 /// Change the field named by `id`, or the one field that is picked: any of `name`, `type`, `value`,
-/// `party`, `data`, `shown`, `required`, `width`, `height`, `x`, `y`, `format`, `dir`, `tint`. An empty
+/// `party`, `data`, `shown`, `required`, `width`, `height`, `x`, `y`, `format`, `dir`, `tint`, `ink`. An empty
 /// `value`, `party`, `data` or `shown` takes it away; nothing for `x` or `y` puts a field that floats
-/// back into its line; nothing for `tint` gives the field the usual colours again.
+/// back into its line; nothing for `tint` gives the field the usual colours again, nothing for `ink`
+/// the colour of the text around it.
 pub const SET_FIELD: &str = "set-field";
 /// Take the field named by `id` out of the text.
 pub const REMOVE_FIELD: &str = "remove-field";
@@ -171,7 +178,12 @@ fn side(props: &Props, name: &str, fallback: i64) -> Au {
 
 /// The colour a field says for itself, whatever is stored.
 fn tint(props: &Props) -> Option<Color> {
-    match props.get(key(TINT)) {
+    colour(props, TINT)
+}
+
+/// A colour a field keeps under this name, whatever is stored.
+fn colour(props: &Props, name: &str) -> Option<Color> {
+    match props.get(key(name)) {
         Some(AttrValue::Int(color)) => u32::try_from(*color).ok().map(Color),
         _ => None,
     }
@@ -275,6 +287,15 @@ fn look(props: &Props, style: &mut TextStyle) {
         },
         None => {
             let name = text(props, NAME).map_or_else(|| Arc::from(""), Arc::clone);
+            if let Some(ink) = colour(props, INK) {
+                style.color = ink;
+            }
+            // The name of what is drawn into its box later is plain words, not the looks of the line.
+            if drawn {
+                style.bold = false;
+                style.italic = false;
+                style.size = style.size.min(DRAWN_NAME);
+            }
             // A field the document waits for stands out among the empty ones.
             let must = drawn || matches!(props.get(key(REQUIRED)), Some(AttrValue::Bool(true)));
             Shown::Boxed {
@@ -323,7 +344,9 @@ fn carried(props: &Props) -> String {
             told.push((arg, AttrValue::Str(Arc::clone(value))));
         }
     }
-    for (arg, prop) in [("width", WIDTH), ("height", HEIGHT), ("x", X), ("y", Y), ("tint", TINT)] {
+    for (arg, prop) in
+        [("width", WIDTH), ("height", HEIGHT), ("x", X), ("y", Y), ("tint", TINT), ("ink", INK)]
+    {
         if let Some(AttrValue::Int(value)) = props.get(key(prop)) {
             told.push((arg, AttrValue::Int(*value)));
         }
@@ -480,6 +503,9 @@ fn told(doc: &Document, args: &Args) -> Vec<Told> {
             if let Some(own) = tint(props) {
                 field = field.with("tint", AttrValue::Int(i64::from(own.0)));
             }
+            if let Some(ink) = colour(props, INK) {
+                field = field.with("ink", AttrValue::Int(i64::from(ink.0)));
+            }
             found.push(Told { said: field, at: Some((node, at)), of: None });
         }
     }
@@ -530,15 +556,15 @@ fn plain(text: &str, longest: usize) -> bool {
     text.len() <= longest && !text.chars().any(char::is_control)
 }
 
-/// What a command says of a field's own colour, checked: a colour, or nothing to take it away.
-fn tinted(args: &Args) -> Result<Option<(PropKey, Option<AttrValue>)>, CommandError> {
-    match args.get("tint") {
+/// What a command says of one of a field's own colours, checked: a colour, or nothing to take it away.
+fn tinted(args: &Args, arg: &str, prop: &str) -> Result<Option<(PropKey, Option<AttrValue>)>, CommandError> {
+    match args.get(arg) {
         None => Ok(None),
-        Some(AttrValue::Null) => Ok(Some((key(TINT), None))),
+        Some(AttrValue::Null) => Ok(Some((key(prop), None))),
         Some(AttrValue::Int(color)) if u32::try_from(*color).is_ok() => {
-            Ok(Some((key(TINT), Some(AttrValue::Int(*color)))))
+            Ok(Some((key(prop), Some(AttrValue::Int(*color)))))
         }
-        Some(_) => Err(CommandError::BadArg(Arc::from("tint"))),
+        Some(_) => Err(CommandError::BadArg(Arc::from(arg))),
     }
 }
 
@@ -629,7 +655,8 @@ fn said(args: &Args) -> Result<Vec<(PropKey, Option<AttrValue>)>, CommandError> 
             Some(_) => return Err(bad(arg)),
         }
     }
-    changes.extend(tinted(args)?);
+    changes.extend(tinted(args, "tint", TINT)?);
+    changes.extend(tinted(args, "ink", INK)?);
     for (arg, prop) in [("width", WIDTH), ("height", HEIGHT)] {
         match args.get(arg) {
             None => {}
@@ -805,7 +832,7 @@ impl Plugin for Field {
         r.prop(spec(OTHER, ValueType::Bool))?;
         r.prop(spec(SETTLED, ValueType::Bool))?;
         r.command(&Name::new(SETTLE_FIELDS), settle)?;
-        for name in [WIDTH, HEIGHT, X, Y, TINT] {
+        for name in [WIDTH, HEIGHT, X, Y, TINT, INK] {
             r.prop(spec(name, ValueType::Int))?;
         }
         r.text_style(look);
