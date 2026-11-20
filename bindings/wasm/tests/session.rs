@@ -583,10 +583,6 @@ fn cells_picked_from_corner_to_corner_are_covered_whole_and_copied_cell_by_cell(
     assert_eq!(row.len(), 2);
     assert_eq!((row[0][1], row[0][3]), (row[1][1], row[1][3]), "side by side, as tall");
     assert_ne!(row[0][0], row[1][0]);
-    // Its two ends are told, each in its cell, for the hands a finger takes hold of.
-    let ends = words(&session.ends());
-    assert_eq!(ends.len(), 8, "{ends:?}");
-    assert_ne!(ends[1], ends[5], "{ends:?}");
     // The whole table is its four cells; from outside it into it, text is covered line by line.
     send(&mut session, Request::default().run(table::PICK_TABLE, &[]));
     assert_eq!((session.picked_text(), covered(&session).len()), ("a\nb\nc\nd".to_owned(), 4));

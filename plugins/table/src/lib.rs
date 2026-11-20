@@ -1296,7 +1296,14 @@ fn pick(tx: &mut Tx<'_>, what: Pick) -> Applied {
         };
         inside.into_iter().rfind(under)
     };
-    let from = at.text(first_row, at.slot(first_row, first_col).col);
+    // The first block of text under a cell, in reading order: a cell brought from elsewhere may hold
+    // no block of the name a new cell's first has.
+    let first_text = |cell: &Arc<Node>| ed_api::text_within(cell).first().copied();
+    let first_cell = at.slot(first_row, first_col).col;
+    let from = at
+        .cell(first_row, first_cell)
+        .and_then(|cell| first_text(&cell))
+        .or_else(|| at.text(first_row, first_cell));
     let to =
         at.cell(last_row, last_col).and_then(|cell| last_text(&cell)).or_else(|| at.text(last_row, last_col));
     let (Some(from), Some(to)) = (from, to) else {
