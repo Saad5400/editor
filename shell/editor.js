@@ -278,6 +278,13 @@ export class EditorView {
         this.fadedTo = 0.4;
         // Whether a block in a table's cell has a grip and a sign beside it.
         this.gripsInCells = options.gripsInCells === true;
+        // The room above the first page, between pages, and at their sides when fitted to the window.
+        this.gaps = { top: GAP, between: GAP, side: GAP };
+        for (const side of ['top', 'between', 'side']) {
+            if (Number.isFinite(options.gaps?.[side]) && options.gaps[side] >= 0) {
+                this.gaps[side] = options.gaps[side];
+            }
+        }
         // The picture last pressed on: its number among the document's and where it is had from;
         // and the frame that stands round it.
         this.pictured = null;
@@ -789,13 +796,13 @@ export class EditorView {
 
     /** Show the pages as wide as the window is, less a little room at their sides. */
     fitWidth() {
-        const room = this.host.clientWidth - 2 * this.gap;
+        const room = this.host.clientWidth - 2 * (this.reading ? 0 : this.gaps.side);
         this.setZoom((room / this.pageWidth) * this.zoom);
     }
 
     /** Show the pages so small, or so large, that a whole page is in the window, with a little room around it. */
     fitPage() {
-        const across = (this.host.clientWidth - 2 * this.gap) / this.pageWidth;
+        const across = (this.host.clientWidth - 2 * (this.reading ? 0 : this.gaps.side)) / this.pageWidth;
         const down = (this.host.clientHeight - 2 * this.gap) / this.pageHeight;
         this.setZoom(Math.min(across, down) * this.zoom);
     }
@@ -1356,7 +1363,7 @@ export class EditorView {
         }
         // The page at the top of the window and how far down it the window starts, in points.
         const step = this.pageHeight + this.gap;
-        const page = Math.max(0, Math.floor((this.host.scrollTop - this.gap - this.lead) / step));
+        const page = Math.max(0, Math.floor((this.host.scrollTop - this.topGap - this.lead) / step));
         const down = (this.host.scrollTop - this.top(page)) / this.scale;
         this.scale = next;
         this.size();
@@ -1372,7 +1379,26 @@ export class EditorView {
 
     /** The room between two pages: none where the document is read as one column. */
     get gap() {
-        return this.reading ? 0 : GAP;
+        return this.reading ? 0 : this.gaps.between;
+    }
+
+    /** The room above the first page: none where the document is read as one column. */
+    get topGap() {
+        return this.reading ? 0 : this.gaps.top;
+    }
+
+    /**
+     * Set the room around the pages, in the window's pixels: `top` above the first page, `between`
+     * two pages and under the last, `side` at their sides when they are fitted to the window. Each
+     * left out stays as it was (16 at first; `gaps` of the options).
+     */
+    setGaps(gaps = {}) {
+        for (const side of ['top', 'between', 'side']) {
+            if (Number.isFinite(gaps[side]) && gaps[side] >= 0) {
+                this.gaps[side] = gaps[side];
+            }
+        }
+        this.draw();
     }
 
     /**
@@ -1448,7 +1474,7 @@ export class EditorView {
             picture.setAttribute('src', address);
         }
         picture.style.cssText = 'width:100%;height:100%;object-fit:cover;display:block';
-        this.coverSheet.style.top = `${this.gap}px`;
+        this.coverSheet.style.top = `${this.topGap}px`;
         this.coverSheet.style.width = `${this.pageWidth}px`;
         this.coverSheet.style.height = `${this.pageHeight}px`;
     }
@@ -1462,7 +1488,7 @@ export class EditorView {
     }
 
     top(page) {
-        return this.gap + this.lead + page * (this.pageHeight + this.gap);
+        return this.topGap + this.lead + page * (this.pageHeight + this.gap);
     }
 
     /** Scroll so that the caret is in the window. */
@@ -1497,7 +1523,7 @@ export class EditorView {
         this.size();
         const step = this.pageHeight + this.gap;
         const from = this.host.scrollTop - this.lead;
-        const first = Math.max(0, Math.floor((from - this.gap) / step));
+        const first = Math.max(0, Math.floor((from - this.topGap) / step));
         const last = Math.min(pages - 1, Math.floor((from + this.host.clientHeight) / step));
         this.placeCover();
         for (const [page, entry] of this.shown) {
@@ -2087,7 +2113,7 @@ export class EditorView {
         const box = this.pages.getBoundingClientRect();
         const y = event.clientY - box.top - this.lead;
         const step = this.pageHeight + this.gap;
-        const page = Math.min(Math.max(Math.floor(y / step), 0), Math.max(this.state.pages - 1, 0));
+        const page = Math.min(Math.max(Math.floor((y - this.topGap + this.gap) / step), 0), Math.max(this.state.pages - 1, 0));
         const k = AU / this.scale;
         return {
             page,
@@ -2795,14 +2821,18 @@ export class EditorView {
         const [gripWide, gripTall] = [this.grip.offsetWidth || GRIP_WIDE, this.grip.offsetHeight || 18];
         // It stands in the page's margin, never off the page: where the margin is too narrow for
         // it — pages shown small — it comes nearer the text, and with no room at all it is not shown.
-        const room = fromRight ? this.pageWidth - block.x * k : block.x * k;
+        // Beyond the block's whole box, its number or sign with it, by `--ed-grip-gap`.
+        const frame = block.frames?.find((one) => one.page === block.page);
+        const edge = frame ? (fromRight ? Math.max(frame.x + frame.width, block.x) : Math.min(frame.x, block.x)) * k : block.x * k;
+        const gap = parseFloat(getComputedStyle(this.grip).getPropertyValue('--ed-grip-gap')) || 6;
+        const room = fromRight ? this.pageWidth - edge : edge;
         if (celled || room < gripWide + 2 + boxed) {
             this.grip.remove();
             this.plus?.remove();
             this.handle?.remove();
             return;
         }
-        const gripAt = block.x * k + (fromRight ? Math.min(6 + boxed, room - gripWide - 1) : -Math.min(gripWide + 6 + boxed, room - 1));
+        const gripAt = edge + (fromRight ? Math.min(gap + boxed, room - gripWide - 1) : -Math.min(gripWide + gap + boxed, room - 1));
         // Beside the block's first line, in its middle.
         const line = (this.aim(block.page, block.x, block.y + AU)?.height ?? 0) * k;
         const top = this.top(block.page) + block.y * k + Math.max((line - gripTall) / 2, 0);

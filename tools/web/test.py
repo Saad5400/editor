@@ -757,6 +757,44 @@ def round_three_checks(browser, url):
     page.close()
 
 
+def grip_gap_checks(browser, url):
+    """The grip beside a numbered item stands beyond its number, by `--ed-grip-gap`, from either side; the room around the pages is the application's to set."""
+    faults = []
+    page = browser.new_page(viewport={'width': 1100, 'height': 800})
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'element.html?menus'))
+    page.wait_for_function("window.heard.includes('ready')")
+    view = "document.querySelector('ed-editor').view"
+    page.evaluate(f"(() => {{ const v = {view}; v.focus(); v.run('insert-text', {{ text: 'Numbered item text' }}); v.run('toggle-list', {{ kind: 'decimal' }}); }})()")
+    def pill(gap):
+        page.evaluate(f"document.querySelector('ed-editor').style.setProperty('--ed-grip-gap', '{gap}px')")
+        at = page.evaluate(f"(() => {{ const v = {view}; const b = v.ask('blocks')[0]; const f = v.boxOf(b.frames[0]); return [f.left, f.left + f.width, f.top + 6]; }})()")
+        page.mouse.move(at[0] + 40, at[2])
+        page.mouse.move(at[0] + 42, at[2])
+        g = page.evaluate("(() => { const g = document.querySelector('.ed-grip').getBoundingClientRect(); return [g.left, g.right]; })()")
+        return at, g
+    # The ink of the line: where the number starts.
+    ink = f"""(() => {{ const v = {view}; const c = document.querySelector('.ed-page canvas'); const b = v.ask('blocks')[0]; const r = c.width / c.clientWidth, k = v.scale / 64 * r;
+        const d = c.getContext('2d').getImageData(0, b.y * k, c.width, b.height * k).data; let left = c.width, right = 0;
+        for (let i = 0; i < d.length; i += 4) {{ if (d[i] < 120) {{ const x = (i / 4) % c.width; left = Math.min(left, x); right = Math.max(right, x); }} }}
+        const box = c.getBoundingClientRect(); return [box.left + left / r, box.left + right / r]; }})()"""
+    at, ltr = pill(6)
+    marks = page.evaluate(ink)
+    at, wide = pill(20)
+    page.evaluate(f"{view}.run('set-direction', {{ value: 'rtl' }})")
+    page.wait_for_timeout(100)
+    at_r, rtl = pill(6)
+    marks_r = page.evaluate(ink)
+    check('the grip beside a numbered item stands beyond its number, by the gap the page says, from either side',
+          ltr[1] <= marks[0] - 4 and abs((ltr[1] - wide[1]) - 14) <= 1 and rtl[0] >= marks_r[1] + 4, (ltr, wide, marks, rtl, marks_r))
+    gaps = page.evaluate(f"""(() => {{ const v = {view}; const first = () => document.querySelector('.ed-page[data-page="0"]').getBoundingClientRect().top - v.pages.getBoundingClientRect().top;
+        const before = first(); v.setGaps({{ top: 32, side: 8 }}); const after = first(); v.fitWidth(); const page = document.querySelector('.ed-page').getBoundingClientRect(); const host = v.host.getBoundingClientRect();
+        v.setGaps({{ top: 16, side: 16 }}); v.setZoom(1); return [before, after, Math.round((v.host.clientWidth - page.width) / 2)]; }})()""")
+    check('the room above the first page and at the sides of fitted pages is the application\'s to set',
+          gaps[0] == 16 and gaps[1] == 32 and abs(gaps[2] - 8) <= 1 and not faults, (gaps, faults))
+    page.close()
+
+
 def table_grip_checks(browser, url):
     """The table under the mouse or the caret has grips for its row, its column, itself and the caret's cell, signs that add a row and a column at its end, and an outline round the cells picked."""
     faults = []
@@ -5169,6 +5207,7 @@ def main():
         theme_checks(browser, url)
         room_checks(browser, url)
         round_three_checks(browser, url)
+        grip_gap_checks(browser, url)
         field_name_checks(browser, url)
         menu_checks(browser, url)
         put_checks(browser, url)
