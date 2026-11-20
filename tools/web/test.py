@@ -389,6 +389,17 @@ def table_bar_checks(browser, url):
             shown: Boolean(bar),
             items: bar ? [...bar.querySelectorAll('.ed-bar > *')].map((item) => item.dataset.item ?? '|') : [],
             over: Boolean(at && table) && at.bottom <= table.top + 1,
+            upright: Boolean(bar?.classList.contains('ed-upright')),
+            beside: at && table ? [at.right <= table.left + 1, at.left >= table.right - 1] : null,
+            clear: Boolean(at) && !view.ask('blocks').some((block) => {{
+                // A line of text outside the table, across the text's column: the bar must not stand on it.
+                const page = view.boxOf({{ page: block.page, x: 0, y: 0 }});
+                const sheet = view.sheet;
+                const [from, to] = [page.left + (sheet.rtl ? sheet.end : sheet.start) * view.scale, page.left + (sheet.width - (sheet.rtl ? sheet.start : sheet.end)) * view.scale];
+                const line = view.boxOf(view.aim(block.page, block.x, block.y + 64) ?? block);
+                const inTable = cells.some((cell) => cell.y <= block.y && block.y < cell.y + cell.height && cell.x <= block.x && block.x <= cell.x + cell.width);
+                return line && !inTable && line.top < at.bottom && line.top + line.height > at.top && at.left < to && at.right > from;
+            }}),
             under: Boolean(at && table) && at.top >= table.bottom - 1,
             sides: at && table ? [Math.round(at.left - table.left), Math.round(at.right - table.right)] : null,
             seen: Boolean(at) && at.top >= host.top && at.bottom <= host.bottom && at.left >= host.left && at.right <= host.right,
@@ -404,8 +415,8 @@ def table_bar_checks(browser, url):
     press = lambda name: page.click(f'.ed-at-table [data-item="{name}"]')
     first = page.evaluate(told)
     names = ['add-row-above', 'add-row', 'add-column-before', 'add-column', '|', 'delete-row', 'delete-column', '|', 'merge-cells', 'split-cell', 'title-row', '|', 'delete-table']
-    check('the table the caret is in has a bar over its top edge, clear of its first row, from the side the table starts at, with the list\'s words',
-          none and first['shown'] and first['items'] == names and first['over'] and first['seen'] and first['fromRight'] is True and first['sides'][1] == 0
+    check('the table the caret is in has a bar; with a line of text just above it, upright in the margin at the side the table ends at, on no text, with the list\'s words',
+          none and first['shown'] and first['items'] == names and first['upright'] and first['beside'] == [True, False] and first['clear'] and first['seen'] and first['fromRight'] is True
           and first['words'] == ['صف جديد فوق هذا الصف', 'عمود جديد قبل هذا العمود', 'حذف الجدول'] and [first['rows'], first['cols']] == [3, 3], first)
     # Each button does its command and leaves the caret, and the keys, in the table.
     sizes = []
@@ -432,8 +443,8 @@ def table_bar_checks(browser, url):
     moved_other = other_after['caret']['x'] - other['caret']['x']
     page.evaluate(f"{element}.view.run('set-table-side', {{}})")
     check('a column before the caret\'s is put on the side the table starts at, and the sign of the button turns with the table',
-          before['turned'] == [True, True] and moved < 0 and other['fromRight'] is False and other['turned'] == [False, False] and other['sides'][0] == 0
-          and moved_other > 0 and other['over'], (before['turned'], moved, other, moved_other))
+          before['turned'] == [True, True] and moved < 0 and other['fromRight'] is False and other['turned'] == [False, False] and other['beside'] == [False, True]
+          and moved_other > 0 and other['clear'], (before['turned'], moved, other, moved_other))
     # Cells are made one where several are picked and one is made cells again; the first row is made titles and plain again.
     plain = [kept['merge'], kept['split'], kept['title'], kept['titled']]
     page.evaluate(f"{element}.view.run('pick-row')")
@@ -460,7 +471,7 @@ def table_bar_checks(browser, url):
     page.wait_for_timeout(100)
     scrolled = page.evaluate(told)
     check('the bar follows the size of the pages, and stays in the window when the table\'s top is scrolled out of it',
-          large['over'] and large['sides'][1] == 0 and large['seen'] and scrolled['shown'] and scrolled['seen'] and not scrolled['over'], (large, scrolled))
+          large['clear'] and large['beside'] == [True, False] and large['seen'] and scrolled['shown'] and scrolled['seen'] and scrolled['clear'], (large, scrolled))
     # It goes when the caret leaves the table, and where the document is only read.
     page.evaluate(f"{element}.view.host.scrollTop = 0")
     page.keyboard.press('ControlOrMeta+Home')
@@ -491,6 +502,16 @@ def table_bar_checks(browser, url):
     press('delete-table')
     gone = page.evaluate(told)
     check('the bar takes the table away, and goes with it', gone['count'] == 0 and not gone['shown'] and gone['focused'] and not faults, (gone, faults))
+    # A table with room enough above it, free of text: the bar stands there, over its top edge, flat.
+    page.evaluate(f"{element}.view.focus()")
+    page.keyboard.press('ControlOrMeta+a')
+    page.keyboard.press('Delete')
+    page.keyboard.type('Before')
+    page.evaluate(f"{element}.view.run('insert-table', {{ rows: 2, cols: 2 }})")
+    page.evaluate(f"{element}.view.run('set-table-room', {{ before: 40 * 64 }})")
+    top = page.evaluate(told)
+    check('over a table with free room above it the bar stands flat on its top edge, from the side the table starts at, on no text',
+          top['shown'] and top['over'] and not top['upright'] and top['sides'][1] == 0 and top['clear'] and top['seen'] and not faults, (top, faults))
     page.close()
 
 

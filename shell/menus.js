@@ -176,6 +176,8 @@ const STYLE = `
 .ed-over{position:absolute;z-index:5}
 .ed-over.ed-at-table{z-index:4}
 .ed-at-table.ed-from-right svg.ed-turns{transform:scaleX(-1)}
+.ed-at-table.ed-upright .ed-bar{flex-direction:column}
+.ed-at-table.ed-upright .ed-bar .ed-gap{width:auto;height:1px;align-self:stretch;margin:4px 3px}
 .ed-over .ed-bar{border:1px solid var(--ed-bar-line,#d0d4d9);border-radius:8px;flex-wrap:nowrap;
 box-shadow:var(--ed-list-shadow,0 4px 14px rgb(0 0 0 / .16));padding:3px 4px}
 .ed-list{min-width:190px;max-height:280px;overflow-y:auto;padding:4px;border-radius:8px;box-sizing:border-box;
@@ -637,28 +639,59 @@ export function menus(view, options = {}) {
                 drawing.classList.add('ed-turns');
             }
         }
-        at_table.box.classList.toggle('ed-from-right', found.fromRight);
+        const box = at_table.box;
+        box.classList.toggle('ed-from-right', found.fromRight);
+        box.classList.remove('ed-upright');
         const k = view.scale / 64;
         const spot = view.spot(found);
-        const { offsetWidth, offsetHeight } = at_table.box;
+        let { offsetWidth, offsetHeight } = box;
         // What of the pages the window shows, in the pages' own pixels.
         const [seen, all] = [view.host.getBoundingClientRect(), view.pages.getBoundingClientRect()];
         const top = seen.top - all.top + (view.covered?.() ?? 0);
         const bottom = Math.min(seen.top - all.top + view.host.clientHeight, view.pages.clientHeight);
-        // Over the table's top edge, clear of its first row; under its last row where the window
-        // shows no room above; and where it shows neither, at the window's edge the caret is
-        // further from.
+        const left = Math.max(seen.left - all.left, 0) + 4;
+        const right = () => Math.min(seen.left - all.left + view.host.clientWidth, view.pages.clientWidth) - offsetWidth - 4;
+        const put = (x, y) => {
+            box.style.left = `${Math.min(Math.max(x, left), Math.max(right(), left))}px`;
+            box.style.top = `${Math.max(y, 0)}px`;
+        };
+        // Whether a line of text of the table's page reaches into the band from `from` to `to`, outside the table.
+        const end = found.y + found.height;
+        const texted = (from, to) => [from, (from + to) / 2, to].some((y) => {
+            const line = view.aim(found.page, found.x + found.width / 2, y);
+            return line && line.page === found.page && (line.y + line.height <= found.y + 64 || line.y >= end - 64) && line.y < to && line.y + line.height > from;
+        });
+        const need = (offsetHeight + 8) / k;
+        const roomAbove = !texted(found.y - need, found.y - 1);
+        const roomUnder = !texted(end + 1, end + need);
         const above = spot.top - offsetHeight - 6;
         const under = spot.top + found.height * k + 6;
+        const from = found.fromRight ? spot.left + found.width * k - offsetWidth : spot.left;
+        // Over the table's top edge, or under its last row, where no line of text is there and the window shows it.
+        if (roomAbove && above >= top) {
+            put(from, above);
+            return;
+        }
+        if (roomUnder && under + offsetHeight <= bottom) {
+            put(from, under);
+            return;
+        }
+        // Text stands close around it: upright in the margin at the side the table ends at, beside the rows shown.
+        box.classList.add('ed-upright');
+        ({ offsetWidth, offsetHeight } = box);
+        const outside = found.fromRight ? spot.left : view.pageWidth - spot.left - found.width * k;
+        if (outside >= offsetWidth + 8) {
+            const x = found.fromRight ? spot.left - offsetWidth - 4 : spot.left + found.width * k + 4;
+            box.style.left = `${x}px`;
+            box.style.top = `${Math.max(Math.min(Math.max(spot.top, top + 4), bottom - 4 - offsetHeight), top + 4, 0)}px`;
+            return;
+        }
+        // A margin too narrow for it: over the table's top edge, under it, or at the window's edge further from the caret.
+        box.classList.remove('ed-upright');
+        ({ offsetWidth, offsetHeight } = box);
         const caret = view.spot(view.state.caret).top;
         const edge = caret - top < bottom - caret ? bottom - offsetHeight - 4 : top + 4;
-        const down = above >= top ? above : under + offsetHeight <= bottom ? under : edge;
-        // From the side the table starts at, and inside what the window shows.
-        const from = found.fromRight ? spot.left + found.width * k - offsetWidth : spot.left;
-        const left = Math.max(seen.left - all.left, 0) + 4;
-        const right = Math.min(seen.left - all.left + view.host.clientWidth, view.pages.clientWidth) - offsetWidth - 4;
-        at_table.box.style.left = `${Math.min(Math.max(from, left), Math.max(right, left))}px`;
-        at_table.box.style.top = `${Math.max(down, 0)}px`;
+        put(from, above >= top ? above : under + offsetHeight <= bottom ? under : edge);
     };
     if (tables) {
         // The window shows another part of the table: the bar stays where it can be seen.

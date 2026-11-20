@@ -226,15 +226,18 @@ const menu = menus(view, {
 - **At the other button of the mouse** what can be done where it was pressed (`context`): cut,
   copy and paste, and in a table its rows, columns and cells — made, moved a place, made once
   more, taken away.
-- **At the table the caret is in** a small bar over the table's top edge (`table`, by default
+- **At the table the caret is in** a small bar (`table`, by default
   `TABLE`; `table: false` leaves it out): a row above or below, a column before or after — before
   is the side the table starts at, the right in a table read from the right —, the row or the
   column taken out, the picked cells made one and a merged cell made cells again (grey where
   there is nothing to merge or split), the first row made a row of titles or plain again, the
   table taken out. They run the commands the list at the other button runs, by the same words,
   and leave the caret and the keys in the table. The bar goes when the caret leaves the table or
-  the document is shown to be read only, follows the size of the pages, and where the table's
-  top is scrolled out of the window stands under the table, or at the window's edge.
+  the document is shown to be read only, follows the size of the pages, and never stands on a
+  line of text: over the table's top edge where the room above it is free of text, under its last
+  row where the room there is, and otherwise upright in the page's margin at the side the table
+  ends at, beside the rows the window shows (`.ed-at-table.ed-upright`). Only where that margin is
+  too narrow for it does it stand over the table's top edge, or at the window's edge.
 - An entry is a name from `ENTRIES` or of a toolbar button, `'|'` for a line between groups, or
   your own `{ name, label, run(view), can?(view) }`. `false` leaves a part out. Words by `lang`
   and `words`, as the toolbar's.
