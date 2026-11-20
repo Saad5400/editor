@@ -17,7 +17,7 @@ use ed_api::display::{Color, Item, List, decode};
 use ed_api::{Applied, Name, Plugin, PropSpec, RegisterError, Registrar, Scope, ValueType};
 use ed_base::Au;
 use ed_bind_wasm::{DOC_CHANGED, FOLDS_CHANGED, NOWHERE, PAGES_COMPLETE, SELECTION_CHANGED, Session};
-use ed_engine::{CARET, PICKED};
+use ed_engine::{CARET, PICKED, PICKED_CELLS};
 use ed_model::AttrValue;
 use ed_model::{AllowAll, Commit, Txn};
 use ed_product_clm::{blank, document, editing, field, heading, marks, paragraph, plugins, table};
@@ -561,7 +561,7 @@ fn cells_picked_from_corner_to_corner_are_covered_whole_and_copied_cell_by_cell(
         marks(session)
             .0
             .into_iter()
-            .filter(|(color, _)| color.0 == 0x3390_FF55)
+            .filter(|(color, _)| *color == PICKED || *color == PICKED_CELLS)
             .map(|(_, rect)| rect)
             .collect()
     };
@@ -571,6 +571,8 @@ fn cells_picked_from_corner_to_corner_are_covered_whole_and_copied_cell_by_cell(
     assert_eq!(session.picked_text(), "b\nd");
     let column = covered(&session);
     assert_eq!(column.len(), 2, "{column:?}");
+    // Cells picked whole have a colour of their own, which a page may say otherwise than picked text's.
+    assert!(marks(&session).0.iter().filter(|(color, _)| *color == PICKED_CELLS).count() == 2);
     assert_eq!((column[0][0], column[0][2]), (column[1][0], column[1][2]), "one under the other, as wide");
     // Each covers its cell from the line above it to the line under it: the cells touch.
     assert_eq!(column[1][1], column[0][1] + column[0][3], "{column:?}");

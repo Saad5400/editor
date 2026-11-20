@@ -51,6 +51,7 @@ export const WORDS = {
 
 /** How the engine colours what is picked, and the caret, as the display list says them. */
 const PICKED_INK = 'rgb(51 144 255 / 0.333)';
+const CELLS_INK = 'rgb(51 144 255 / 0.337)';
 const CARET_INK = 'rgb(0 0 0)';
 
 const A4 = { width: 595, height: 842, top: 72, bottom: 72, start: 72, end: 72, rtl: false };
@@ -2074,7 +2075,9 @@ export class EditorView {
         const faded = (this.faded ?? []).filter((box) => box.page === page);
         // The colour of what is picked and of the caret, where the page's CSS says them.
         const [pickedInk, caretInk] = [this.cssColor('--ed-selection'), this.cssColor('--ed-caret')];
-        const stamp = `${pickedInk} ${caretInk} ${width}x${height} ${digest} ${signature(marks)} ${this.focused} ${this.othersStamp} ${this.backdrop} ${paper?.ready} ${lined ? `${under.x}-${caret.x}` : ''} ${hinted} ${whole?.id ?? ''} ${JSON.stringify(faded)} ${this.dressed?.stamp ?? ''}`;
+        // Cells picked whole may have a colour of their own; else as picked text.
+        const cellsInk = this.cssColor('--ed-cells-picked') || pickedInk || PICKED_INK;
+        const stamp = `${pickedInk} ${caretInk} ${cellsInk} ${width}x${height} ${digest} ${signature(marks)} ${this.focused} ${this.othersStamp} ${this.backdrop} ${paper?.ready} ${lined ? `${under.x}-${caret.x}` : ''} ${hinted} ${whole?.id ?? ''} ${JSON.stringify(faded)} ${this.dressed?.stamp ?? ''}`;
         if (entry.drawn === stamp) {
             return;
         }
@@ -2084,11 +2087,11 @@ export class EditorView {
             entry.items = list(this.engine.page(page));
         }
         const { behind, front } = overlay(marks);
-        if (pickedInk) {
-            for (const item of behind) {
-                if (item.fill === PICKED_INK) {
-                    item.fill = pickedInk;
-                }
+        for (const item of behind) {
+            if (item.fill === PICKED_INK && pickedInk) {
+                item.fill = pickedInk;
+            } else if (item.fill === CELLS_INK) {
+                item.fill = cellsInk;
             }
         }
         if (caretInk) {

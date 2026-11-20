@@ -68,6 +68,8 @@ pub struct Overlay {
 
 /// The colour laid behind picked text.
 pub const PICKED: Color = Color(0x3390_FF55);
+/// The colour laid behind cells picked whole: as picked text's, told apart so a page may say another.
+pub const PICKED_CELLS: Color = Color(0x3390_FF56);
 /// How wide a caret is drawn.
 pub const CARET: Au = Au::points(1);
 /// How wide the stroke of a mark that is only a place is drawn.
@@ -950,7 +952,8 @@ impl View {
             let grids = ed_layout::grids_in(&boxes, geometry.rtl);
             for node in picked.boxes {
                 if let Some(rect) = ed_layout::frame_in(&boxes, node) {
-                    overlay.behind.push(Item::Fill { rect: ruled(&grids, rect), color: behind });
+                    let color = if behind == PICKED { PICKED_CELLS } else { behind };
+                    overlay.behind.push(Item::Fill { rect: ruled(&grids, rect), color });
                 }
             }
             if let Some(at) = ed_layout::caret(shown, &geometry, head) {
