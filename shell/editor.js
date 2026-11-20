@@ -2445,6 +2445,12 @@ export class EditorView {
             this.plus.style.top = this.grip.style.top;
             this.pages.append(this.plus);
         }
+        // What the grip and the sign stand on together: drawn as the page's CSS says, nothing by itself.
+        this.handle ??= Object.assign(this.host.ownerDocument.createElement('div'), { className: 'ed-block-handle' });
+        this.handle.setAttribute('part', 'block-handle');
+        const ends = this.plus?.isConnected ? [Math.min(gripAt, plusAt), Math.max(gripAt + GRIP_WIDE, plusAt + 16)] : [gripAt, gripAt + GRIP_WIDE];
+        Object.assign(this.handle.style, { left: `${ends[0] - 3}px`, width: `${ends[1] - ends[0] + 6}px`, top: this.grip.style.top });
+        this.pages.insertBefore(this.handle, this.grip);
     }
 
     /** While a block is carried: the block the pointer is over, and the line where it would go. */
@@ -2636,12 +2642,6 @@ export class EditorView {
         } else {
             this.say(letters.slice(Math.min(from.offset, to.offset), Math.max(from.offset, to.offset)));
         }
-        // What the grip and the sign stand on together: drawn as the page's CSS says, nothing by itself.
-        this.handle ??= Object.assign(this.host.ownerDocument.createElement('div'), { className: 'ed-handle' });
-        this.handle.setAttribute('part', 'handle');
-        const ends = this.plus?.isConnected ? [Math.min(gripAt, plusAt), Math.max(gripAt + GRIP_WIDE, plusAt + 16)] : [gripAt, gripAt + GRIP_WIDE];
-        Object.assign(this.handle.style, { left: `${ends[0] - 3}px`, width: `${ends[1] - ends[0] + 6}px`, top: this.grip.style.top });
-        this.pages.insertBefore(this.handle, this.grip);
     }
 
     /** The words of the line a place of a block stands in. */
@@ -2859,12 +2859,6 @@ export class EditorView {
             this.pages.style.cursor = '';
             this.told();
         }
-        // What the grip and the sign stand on together: drawn as the page's CSS says, nothing by itself.
-        this.handle ??= Object.assign(this.host.ownerDocument.createElement('div'), { className: 'ed-block-handle' });
-        this.handle.setAttribute('part', 'block-handle');
-        const ends = this.plus?.isConnected ? [Math.min(gripAt, plusAt), Math.max(gripAt + GRIP_WIDE, plusAt + 16)] : [gripAt, gripAt + GRIP_WIDE];
-        Object.assign(this.handle.style, { left: `${ends[0] - 3}px`, width: `${ends[1] - ends[0] + 6}px`, top: this.grip.style.top });
-        this.pages.insertBefore(this.handle, this.grip);
     }
 
     /** Tell the listeners that what a toolbar shows changed, though the document did not. */
