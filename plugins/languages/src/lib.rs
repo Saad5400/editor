@@ -72,6 +72,8 @@ impl Plugin for Languages {
                 r.attr(AttrSpec { name: Name::new(name), value: ValueType::Str, on })?;
             }
         }
+        // A clause and its translations beside it have one number.
+        r.label_through(|node| !languages(node).is_empty());
         Ok(())
     }
 }

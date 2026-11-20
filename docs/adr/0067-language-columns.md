@@ -99,11 +99,15 @@ follows its source.
 
 ## Status
 
-Done: the importer keeps rows of other widths, parts or numbers of columns as tables of their
-own, shares a narrow column's room (a third), and makes a block with no letters read as its
-cell's language (branch `main-sync/language-columns`).
+Done (branch `main-sync/language-columns`): the importer keeps rows of other widths, parts or
+numbers of columns as tables of their own, shares a narrow column's room (a third), and makes a
+block with no letters read as its cell's language; 2 — `plugins/languages` says the attributes,
+the importer reads them all and the CLM export writes a table of languages back as
+`parallelRow`s; 4 — `Registrar::label_through` (core `Layouts::label_through`): a table that
+says its languages is counted through, each cell of a row from the same number, the row as far
+as its cell that went furthest. A holder with such a table is not kept between versions (its
+labels are worked out again).
 
-To do, in order: 2 (attributes, importer reads all, export writes `parallelRow`) → 4 (numbers)
-→ 3 (show and stacked) → 5 and 6 (commands, keys, questions) → 7 (files) → 9 (fonts) → 10 (CLM,
+To do, in order: 3 (show and stacked) → 5 and 6 (commands, keys, questions) → 7 (files) → 9 (fonts) → 10 (CLM,
 after origin/main is merged into `feat/new-editor`, because main's Vue files are needed).
 Decisions 1, 2 and 5 touch the table plugin and need agreement with whoever owns tables.

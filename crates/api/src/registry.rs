@@ -93,6 +93,7 @@ struct Build {
     states: Vec<(Name, Arc<StateInit>)>,
     layouts: BTreeMap<KindId, (Name, Name, Laid)>,
     labellers: Vec<Arc<ed_layout::LabelFn>>,
+    through: Vec<Arc<ed_layout::ThroughFn>>,
     sheets: Vec<Arc<ed_layout::SheetFn>>,
     columns: Vec<Arc<ed_layout::ColumnsFn>>,
     loose: Vec<Arc<ed_layout::LooseFn>>,
@@ -417,6 +418,16 @@ impl Registrar<'_> {
         self.build.labellers.push(Arc::new(label));
     }
 
+    /// Which tables are labelled through: what their cells hold is labelled as part of what holds
+    /// the table, each cell of a row counting on from the same place and the row as far as its
+    /// cell that went furthest (a contract's passages side by side in their languages).
+    pub fn label_through<F>(&mut self, through: F)
+    where
+        F: Fn(&ed_model::Node) -> bool + Send + Sync + 'static,
+    {
+        self.build.through.push(Arc::new(through));
+    }
+
     /// Something drawn on every page besides the document's content: the function is handed the page
     /// and adds to its list.
     pub fn furniture<F>(&mut self, furnish: F)
@@ -715,6 +726,9 @@ impl Registry {
         }
         for labeller in build.labellers.drain(..) {
             layouts.label(labeller);
+        }
+        for through in build.through.drain(..) {
+            layouts.label_through(through);
         }
         for sheet in build.sheets.drain(..) {
             layouts.sheet(sheet);

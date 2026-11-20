@@ -1898,3 +1898,44 @@ fn what_stands_in_a_clause_that_was_left_is_left_with_it() {
     assert_eq!(texts(&gone), ["Next", "next words"]);
     gone.check().unwrap();
 }
+
+#[test]
+fn a_clause_and_its_translations_beside_it_have_one_number() {
+    let clause = |id: &str, title: &str| {
+        format!(
+            r#"{{"type":"clause","attrs":{{"id":"{id}","ordered":true}},"content":[{{"type":"clauseTitle","content":[{{"type":"text","text":"{title}"}}]}},{{"type":"clauseBody","content":[{{"type":"paragraph","content":[{{"type":"text","text":"{title} body"}}]}}]}}]}}"#
+        )
+    };
+    let cell = |lang: &str, inner: &str| {
+        format!(r#"{{"type":"parallelCell","attrs":{{"lang":"{lang}"}},"content":[{inner}]}}"#)
+    };
+    let row = |ar: &str, en: &str| {
+        format!(r#"{{"type":"parallelRow","content":[{},{}]}}"#, cell("ar", ar), cell("en", en))
+    };
+    let json = format!(
+        r#"{{"type":"doc","content":[{},{},{},{}]}}"#,
+        clause("c0", "Before"),
+        row(&format!("{},{}", clause("a1", "AR one"), clause("a2", "AR two")), &clause("e1", "EN one")),
+        row(&clause("a3", "AR three"), &clause("e3", "EN three")),
+        clause("c9", "After")
+    );
+    let (doc, report) = made(&json);
+    assert!(report.left_out.is_empty(), "{:?}", report.left_out);
+    let labels = registry().unwrap().layouts().labels(&doc);
+    let numbered: Vec<(String, String)> = text_blocks(&doc)
+        .into_iter()
+        .filter_map(|block| Some((doc.text(block).unwrap(), labels.get(&block)?.to_string())))
+        .collect();
+    let expected = [
+        ("Before", "1."),
+        ("AR one", "2."),
+        ("AR two", "3."),
+        ("EN one", "2."),
+        ("AR three", "4."),
+        ("EN three", "4."),
+        ("After", "5."),
+    ];
+    let expected: Vec<(String, String)> =
+        expected.iter().map(|(a, b)| ((*a).to_owned(), (*b).to_owned())).collect();
+    assert_eq!(numbered, expected);
+}
