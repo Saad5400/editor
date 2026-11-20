@@ -504,6 +504,7 @@ fn the_set_of_plugins_builds() {
         heading::ID,
         list::ID,
         table::ID,
+        ed_product_clm::languages::ID,
         marks::ID,
         image::ID,
         field::ID,

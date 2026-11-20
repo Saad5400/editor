@@ -758,3 +758,54 @@ fn what_is_folded_of_a_clause_is_what_is_written_in_its_body() {
         assert_eq!(folded, kinds, "the body of {id} as it is folded");
     }
 }
+
+#[test]
+fn rows_of_languages_go_back_as_rows_of_languages() {
+    let cell = |lang: &str, text: &str, extra: &str| {
+        format!(
+            r#"{{"type":"parallelCell","attrs":{{"lang":"{lang}"{extra}}},"content":[{{"type":"paragraph","content":[{{"type":"text","text":"{text}"}}]}}]}}"#
+        )
+    };
+    let json = format!(
+        r#"{{"type":"doc","content":[
+          {{"type":"parallelRow","attrs":{{"divider":true,"widths":"narrow-end","gap":"lg","section":"s-1","show":"en"}},"content":[{},{}]}},
+          {{"type":"parallelRow","attrs":{{"divider":true,"widths":"narrow-end","gap":"lg","section":"s-1"}},"content":[{},{}]}},
+          {{"type":"paragraph","content":[{{"type":"text","text":"after"}}]}}]}}"#,
+        cell("ar", "أول", ""),
+        cell("en", "First", r#","translatedFrom":"ar","sourceDigest":"a","ownDigest":"b""#),
+        cell("ar", "ثان", ""),
+        cell("en", "Second", "")
+    );
+    let written = round(&json);
+    let top: Vec<&str> =
+        written["content"].as_array().unwrap().iter().map(|node| node["type"].as_str().unwrap()).collect();
+    assert_eq!(top, ["parallelRow", "parallelRow", "paragraph"]);
+    let first = &written["content"][0];
+    for (name, value) in [
+        ("divider", json!(true)),
+        ("widths", json!("narrow-end")),
+        ("gap", json!("lg")),
+        ("section", json!("s-1")),
+        ("show", json!("en")),
+    ] {
+        assert_eq!(first["attrs"][name], value, "{name}");
+    }
+    assert_eq!(written["content"][1]["attrs"]["show"], Value::Null);
+    let langs: Vec<&str> = first["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|cell| cell["attrs"]["lang"].as_str().unwrap())
+        .collect();
+    assert_eq!(langs, ["ar", "en"]);
+    let english = &first["content"][1];
+    assert_eq!(
+        (
+            &english["attrs"]["translatedFrom"],
+            &english["attrs"]["sourceDigest"],
+            &english["attrs"]["ownDigest"]
+        ),
+        (&json!("ar"), &json!("a"), &json!("b"))
+    );
+    assert_eq!(words(&english["content"][0]), "First");
+}

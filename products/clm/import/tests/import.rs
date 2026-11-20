@@ -15,7 +15,9 @@ use ed_api::layout::{Geometry, Paginator, Policy};
 use ed_api::model::{AttrValue, Document, NodeId};
 use ed_api::{Name, attr_key, kind_id, prop_key};
 use ed_clm_import::{ImportError, Report, import, registry};
-use ed_product_clm::{clause, document, field, heading, image, list, marks, paragraph, quote, rule, table};
+use ed_product_clm::{
+    clause, document, field, heading, image, languages, list, marks, paragraph, quote, rule, table,
+};
 use ed_testkit::text_blocks;
 
 /// The document a JSON text makes, checked: sound, within the rules of the plugins, and laid out.
@@ -970,6 +972,37 @@ fn a_row_of_languages_keeps_its_widths_parts_and_the_way_each_language_reads() {
         [word("ltr"), word("rtl"), word("rtl"), word("ltr"), None]
     );
     assert_eq!(dir(0), None, "the letters say it");
+}
+
+#[test]
+fn a_table_of_languages_says_its_languages_part_gap_what_each_row_shows_and_each_translation() {
+    let json = r#"{"type":"doc","content":[
+      {"type":"parallelRow","attrs":{"section":"s-1","gap":"lg","show":"en"},"content":[
+        {"type":"parallelCell","attrs":{"lang":"ar"},"content":[{"type":"paragraph","content":[{"type":"text","text":"نص"}]}]},
+        {"type":"parallelCell","attrs":{"lang":"en","translatedFrom":"ar","sourceDigest":"d1","ownDigest":"d2"},"content":[{"type":"paragraph","content":[{"type":"text","text":"Text"}]}]}]},
+      {"type":"parallelRow","attrs":{"section":"s-1","gap":"lg"},"content":[
+        {"type":"parallelCell","attrs":{"lang":"ar"},"content":[{"type":"paragraph"}]},
+        {"type":"parallelCell","attrs":{"lang":"en"},"content":[{"type":"paragraph"}]}]}]}"#;
+    let (doc, report) = made(json);
+    assert!(report.left_out.is_empty(), "{:?}", report.left_out);
+    let blocks = text_blocks(&doc);
+    let cell = |at: usize| doc.parent_of(blocks[at]).unwrap();
+    let grid = doc.parent_of(cell(0)).unwrap();
+    assert_eq!(grid, doc.parent_of(cell(3)).unwrap());
+    assert_eq!(attr(&doc, grid, languages::LANGUAGES), word("ar en"));
+    assert_eq!(attr(&doc, grid, languages::PART), word("s-1"));
+    assert_eq!(attr(&doc, grid, languages::GAP), word("lg"));
+    let langs: Vec<_> = (0..4).map(|at| attr(&doc, cell(at), languages::LANG)).collect();
+    assert_eq!(langs, [word("ar"), word("en"), word("ar"), word("en")]);
+    // What a row shows is said on its first cell.
+    let shows: Vec<_> = (0..4).map(|at| attr(&doc, cell(at), languages::SHOW)).collect();
+    assert_eq!(shows, [word("en"), None, None, None]);
+    let said = |name: &str| attr(&doc, cell(1), name);
+    assert_eq!(
+        [said(languages::FROM), said(languages::SOURCE_DIGEST), said(languages::OWN_DIGEST)],
+        [word("ar"), word("d1"), word("d2")]
+    );
+    assert_eq!(attr(&doc, cell(0), languages::FROM), None);
 }
 
 #[test]

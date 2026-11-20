@@ -15,6 +15,7 @@ pub use ed_plugin_editing as editing;
 pub use ed_plugin_field as field;
 pub use ed_plugin_heading as heading;
 pub use ed_plugin_image as image;
+pub use ed_plugin_languages as languages;
 pub use ed_plugin_list as list;
 pub use ed_plugin_marks as marks;
 pub use ed_plugin_note as note;
@@ -175,6 +176,7 @@ pub fn plugins() -> Vec<Arc<dyn Plugin>> {
         heading::plugin(),
         list::plugin(),
         table::plugin_lined(TABLE_LINES),
+        languages::plugin(),
         marks::plugin(),
         image::plugin(),
         field::plugin(),

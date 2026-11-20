@@ -11,7 +11,8 @@ use ed_api::model::{
 };
 use ed_api::{Name, Registry, attr_key, kind_id, prop_key};
 use ed_product_clm::{
-    FOUNDER, clause, document, field, heading, image, list, marks, paragraph, plugins, quote, rule, table,
+    FOUNDER, clause, document, field, heading, image, languages, list, marks, paragraph, plugins, quote,
+    rule, table,
 };
 use serde_json::Value;
 
@@ -1245,6 +1246,59 @@ impl Writer {
         Ok(())
     }
 
+    /// Rows of text set side by side, as a contract in two languages is: a table of languages
+    /// without lines, or with one line between its columns.
+    fn language_rows(
+        &mut self,
+        place: &mut Place,
+        run: &[&Value],
+        base: &Setting,
+    ) -> Result<(), ImportError> {
+        let Some(node) = run.first().copied() else { return Ok(()) };
+        let divided = run.iter().any(|row| {
+            row.get("attrs").and_then(|attrs| attrs.get("divider")).and_then(Value::as_bool) == Some(true)
+        });
+        let rows: Vec<Value> = run
+            .iter()
+            .map(|row| {
+                let cells: Vec<Value> = row
+                    .get("content")
+                    .and_then(Value::as_array)
+                    .map_or(&[][..], Vec::as_slice)
+                    .iter()
+                    .enumerate()
+                    .map(|(at, cell)| language_cell(cell, (at == 0).then(|| said(row, "show")).flatten()))
+                    .collect();
+                serde_json::json!({ "type": "tableRow", "content": cells })
+            })
+            .collect();
+        let table = serde_json::json!({
+            "type": "table",
+            "attrs": { "columnSize": column_weights(node) },
+            "content": rows
+        });
+        let made = self.table(place, &table)?;
+        if let Some(grid) = made {
+            let lines = if divided { table::LINES_BETWEEN } else { table::NO_LINES };
+            self.set(grid, table::LINES, word(lines))?;
+            let langs: Vec<&str> = node
+                .get("content")
+                .and_then(Value::as_array)
+                .map_or(&[][..], Vec::as_slice)
+                .iter()
+                .map(|cell| said(cell, "lang").unwrap_or("ar"))
+                .collect();
+            self.set(grid, languages::LANGUAGES, word(&langs.join(" ")))?;
+            for (name, old) in [(languages::PART, "section"), (languages::GAP, "gap")] {
+                if let Some(value) = said(node, old) {
+                    self.set(grid, name, word(value))?;
+                }
+            }
+        }
+        self.of_clause(made, base)?;
+        Ok(())
+    }
+
     /// The blocks of a list of old nodes, written one after another from `place`.
     fn blocks(
         &mut self,
@@ -1301,34 +1355,7 @@ impl Writer {
                         .take_while(|row| kind_of(row) == "parallelRow" && same_columns(row, node))
                         .collect();
                     at = at.saturating_add(run.len()).saturating_sub(1);
-                    let divided = run.iter().any(|row| {
-                        row.get("attrs").and_then(|attrs| attrs.get("divider")).and_then(Value::as_bool)
-                            == Some(true)
-                    });
-                    let rows: Vec<Value> = run
-                        .iter()
-                        .map(|row| {
-                            let cells: Vec<Value> = row
-                                .get("content")
-                                .and_then(Value::as_array)
-                                .map_or(&[][..], Vec::as_slice)
-                                .iter()
-                                .map(language_cell)
-                                .collect();
-                            serde_json::json!({ "type": "tableRow", "content": cells })
-                        })
-                        .collect();
-                    let table = serde_json::json!({
-                        "type": "table",
-                        "attrs": { "columnSize": column_weights(node) },
-                        "content": rows
-                    });
-                    let made = self.table(place, &table)?;
-                    if let Some(grid) = made {
-                        let lines = if divided { table::LINES_BETWEEN } else { table::NO_LINES };
-                        self.set(grid, table::LINES, word(lines))?;
-                    }
-                    self.of_clause(made, base)?;
+                    self.language_rows(place, &run, base)?;
                 }
                 "image" => self.loose_picture(place, node, base)?,
                 "pdfPage" => self.pdf_page(place, node)?,
@@ -1618,6 +1645,13 @@ impl Writer {
             Some("middle") => self.set(holder, table::ALIGN, word(table::MIDDLE))?,
             Some("bottom") => self.set(holder, table::ALIGN, word(table::BOTTOM))?,
             _ => {}
+        }
+        for name in languages::ON_CELL {
+            if let Some(value) =
+                old.get(LANGUAGE_SAYS).and_then(|says| says.get(name)).and_then(Value::as_str)
+            {
+                self.set(holder, name, word(value))?;
+            }
         }
         Ok(())
     }
@@ -1984,9 +2018,6 @@ fn kind_of(node: &Value) -> &str {
     node.get("type").and_then(Value::as_str).unwrap_or("")
 }
 
-/// Languages written from the right, as the old editor's bilingual rows knew them.
-const RTL_LANGUAGES: [&str; 10] = ["ar", "he", "fa", "ur", "ps", "yi", "ckb", "sd", "ug", "dv"];
-
 /// Whether two rows of text set side by side are one table: of one part, as many columns, as wide.
 fn same_columns(row: &Value, first: &Value) -> bool {
     let said = |node: &Value, name: &str| node.get("attrs").and_then(|attrs| attrs.get(name)).cloned();
@@ -2005,16 +2036,39 @@ fn column_weights(row: &Value) -> Vec<u32> {
     }
 }
 
-/// A cell of one language as a table's cell: a block of it with no letter to read its way from
-/// reads as its language does, as it did in the old editor.
-fn language_cell(cell: &Value) -> Value {
-    let lang = cell.get("attrs").and_then(|attrs| attrs.get("lang")).and_then(Value::as_str).unwrap_or("");
-    let custom = lang.starts_with("x-c");
-    let rtl = RTL_LANGUAGES.contains(&lang.split('-').next().unwrap_or(""));
+/// Where a cell of one language, made a table's cell, keeps what it said of its language.
+const LANGUAGE_SAYS: &str = "ed-languages";
+
+/// What an old node said of itself, as words.
+fn said<'a>(node: &'a Value, name: &str) -> Option<&'a str> {
+    node.get("attrs").and_then(|attrs| attrs.get(name)).and_then(Value::as_str)
+}
+
+/// A cell of one language as a table's cell, `show` being what its row shows where it is the
+/// row's first: a block of it with no letter to read its way from reads as its language does, as
+/// it did in the old editor.
+fn language_cell(cell: &Value, show: Option<&str>) -> Value {
+    let lang = said(cell, "lang").unwrap_or("ar");
+    let mut says = serde_json::Map::new();
+    let olds = [
+        (languages::FROM, "translatedFrom"),
+        (languages::SOURCE_DIGEST, "sourceDigest"),
+        (languages::OWN_DIGEST, "ownDigest"),
+    ];
+    for (name, old) in olds {
+        if let Some(value) = said(cell, old) {
+            says.insert(name.to_owned(), Value::from(value));
+        }
+    }
+    says.insert(languages::LANG.to_owned(), Value::from(lang));
+    if let Some(show) = show {
+        says.insert(languages::SHOW.to_owned(), Value::from(show));
+    }
     let mut made = cell.clone();
     if let Some(object) = made.as_object_mut() {
         object.insert("type".to_owned(), Value::from("tableCell"));
-        if !custom && let Some(blocks) = object.get_mut("content") {
+        object.insert(LANGUAGE_SAYS.to_owned(), Value::Object(says));
+        if let (Some(rtl), Some(blocks)) = (languages::rtl(lang), object.get_mut("content")) {
             read_as(blocks, if rtl { "rtl" } else { "ltr" });
         }
     }

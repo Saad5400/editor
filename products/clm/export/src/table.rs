@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use ed_api::model::{AttrValue, Body, Child, GridBody, LineId, Node};
-use ed_product_clm::{marks, table};
+use ed_product_clm::{languages, marks, table};
 use serde_json::{Map, Value, json};
 
 use crate::{Place, Walk, colour, count, exact, flow, pixels, prop_named, said};
@@ -106,6 +106,75 @@ impl Walk<'_> {
             written.push(Value::Object(row_json));
         }
         json!({ "type": "table", "attrs": self.table_says(node), "content": written })
+    }
+
+    /// A table of languages as the old editor kept one: a row of cells of one language each for
+    /// every row; none for an ordinary table.
+    pub(crate) fn language_rows(&mut self, node: &Node, grid: &GridBody) -> Option<Vec<Value>> {
+        let langs = languages::languages(node);
+        if langs.is_empty() {
+            return None;
+        }
+        let live = |lines: &mut dyn Iterator<Item = &ed_api::model::Line>| -> Vec<LineId> {
+            lines.filter(|line| line.is_live()).map(ed_api::model::Line::id).collect()
+        };
+        let (rows, cols) = (live(&mut grid.rows()), live(&mut grid.cols()));
+        let shares: Vec<i64> = cols
+            .iter()
+            .map(|col| {
+                rows.iter().find_map(|row| grid.cell(*row, *col).and_then(|cell| count(cell, table::WIDTH)))
+            })
+            .map(|width| width.unwrap_or(0))
+            .collect();
+        let widths = match shares.as_slice() {
+            [start, end] if *start > 0 && *end > 0 && start.saturating_mul(3) < end.saturating_mul(2) => {
+                "narrow-start"
+            }
+            [start, end] if *start > 0 && *end > 0 && end.saturating_mul(3) < start.saturating_mul(2) => {
+                "narrow-end"
+            }
+            _ => "even",
+        };
+        let divider = said(node, table::LINES) != Some(table::NO_LINES);
+        let mut written = Vec::new();
+        for row in &rows {
+            let mut cells = Vec::new();
+            let mut show = None;
+            for (along, col) in cols.iter().enumerate() {
+                let Some(cell) = grid.cell(*row, *col) else { continue };
+                if along == 0 {
+                    show = said(cell, languages::SHOW);
+                }
+                let lang = said(cell, languages::LANG).map_or_else(
+                    || langs.get(along).map_or_else(String::new, ToString::to_string),
+                    ToOwned::to_owned,
+                );
+                let mut attrs = Map::new();
+                attrs.insert("lang".to_owned(), json!(lang));
+                for (name, old) in [
+                    (languages::FROM, "translatedFrom"),
+                    (languages::SOURCE_DIGEST, "sourceDigest"),
+                    (languages::OWN_DIGEST, "ownDigest"),
+                ] {
+                    attrs.insert(old.to_owned(), json!(said(cell, name)));
+                }
+                let mut content = flow::grouped(self.blocks(cell, Place::Cell));
+                if content.is_empty() {
+                    content.push(json!({ "type": "paragraph" }));
+                }
+                cells.push(json!({ "type": "parallelCell", "attrs": attrs, "content": content }));
+            }
+            let attrs = json!({
+                "divider": divider,
+                "widths": widths,
+                "gap": said(node, languages::GAP).unwrap_or("sm"),
+                "fill": "manual",
+                "show": show,
+                "section": said(node, languages::PART),
+            });
+            written.push(json!({ "type": "parallelRow", "attrs": attrs, "content": cells }));
+        }
+        Some(written)
     }
 
     /// What a table says of itself as a whole: the side its first column is at, the colour of
