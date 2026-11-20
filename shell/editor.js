@@ -1381,6 +1381,11 @@ export class EditorView {
         return done;
     }
 
+    /** Which place found comes first after the words `replaceFound` last put in: where a bar goes on to. */
+    foundOnward() {
+        return this.engine.found_onward();
+    }
+
     /** Scroll to the block the application knows by a name. `false` if there is none on the pages made. */
     revealBlock(ref) {
         const [found] = this.ask('blocks', { ref }) ?? [];
@@ -3588,19 +3593,41 @@ export class EditorView {
      */
     async editLink() {
         const now = this.look().props.link ?? '';
-        const said = await this.askLink(now);
-        if (said === null || said === undefined || said === now) {
+        const around = now ? this.linkAround() : null;
+        const words = around?.text ?? (this.picked() ? this.engine.picked_text() : '');
+        const { caret } = this.state;
+        const said = await this.askLink(now, { text: words, ...(caret ? { page: caret.page, x: caret.x, y: caret.y, height: caret.height } : {}) });
+        // The application's box may answer `{ address, text }`: the link's words written anew too.
+        const [told, text] = said !== null && typeof said === 'object' ? [said.address ?? null, said.text?.trim() || null] : [said, null];
+        const rewritten = text !== null && text !== words;
+        if (told === null || told === undefined || (told === now && !rewritten)) {
             return false;
         }
         // An address written as people write them — `www.example.com`, `name@example.com` — is
         // given the start it lacks.
-        const bare = said.trim();
+        const bare = told.trim();
         const address = bare === '' || /^(https?:\/\/|mailto:)/i.test(bare) ? bare : /^[^\s@/]+@[^\s@/]+\.[^\s@/]+$/.test(bare) ? `mailto:${bare}` : `https://${bare}`;
+        // New words go in place of the link's or the picked ones, leading where the address says.
+        if (address && rewritten) {
+            let written = false;
+            this.together(() => {
+                if (around) {
+                    this.run('pick-block', { ref: around.id, from: around.from, to: around.to });
+                }
+                if (this.picked()) {
+                    this.run('delete-backward');
+                }
+                written = this.run('set-link', { value: address })?.refused === undefined && this.run('insert-text', { text })?.changed === true;
+                this.run('set-link', {});
+            });
+            this.focus();
+            return written;
+        }
         // With nothing picked and no link at the caret, the address itself is written, leading there.
         if (address && !now && !this.picked()) {
             let written = false;
             this.together(() => {
-                written = this.run('set-link', { value: address })?.refused === undefined && this.run('insert-text', { text: bare })?.changed === true;
+                written = this.run('set-link', { value: address })?.refused === undefined && this.run('insert-text', { text: text ?? bare })?.changed === true;
                 this.run('set-link', {});
             });
             this.focus();
@@ -3620,7 +3647,17 @@ export class EditorView {
         this.linked = null;
         const { caret } = this.state;
         // Only an address the editor itself would follow: none that runs anything.
-        if (!address || !/^(https?:\/\/|mailto:)/i.test(address) || !caret || this.asking) {
+        const shown = address && /^(https?:\/\/|mailto:)/i.test(address) && caret && !this.asking;
+        // An application that draws the box itself is told of the link and the caret, or of none.
+        if (this.onLinkBox) {
+            const told = shown ? { address, page: caret.page, x: caret.x, y: caret.y, height: caret.height } : null;
+            if (told || this.linkTold) {
+                this.linkTold = told;
+                this.onLinkBox(told);
+            }
+            return;
+        }
+        if (!shown) {
             return;
         }
         const doc = this.host.ownerDocument;
@@ -3724,6 +3761,39 @@ export class EditorView {
             this.send(new Request().select(after), true);
         });
         return done;
+    }
+
+    /**
+     * The link the caret stands in, the caret left where it is: `{ address, text, id, from, to }`
+     * — its words, its block's id and from where to where it runs there, in UTF-16 units. Null
+     * where something is picked or the caret is in no link.
+     */
+    linkAround() {
+        const address = this.look().props.link;
+        const at = this.where();
+        if (typeof address !== 'string' || !at || this.picked()) {
+            return null;
+        }
+        // The caret is put at each place on either side, unseen, until it is out of the link.
+        const kept = this.engine.selection();
+        const put = (from, to) => this.engine.dispatch(new Request().run('pick-block', { ref: at.id, from, to }).encode());
+        const inside = (offset) => {
+            put(offset, offset);
+            const { props, at: now } = this.look();
+            return props.link === address && now?.offset === offset;
+        };
+        let [from, to] = [at.offset, at.offset];
+        while (from > 0 && at.offset - from < 4000 && inside(from - 1)) {
+            from -= 1;
+        }
+        while (to - at.offset < 4000 && inside(to + 1)) {
+            to += 1;
+        }
+        // What the caret is told of is the character before it: the link runs from before the first place in it.
+        put(from - 1, to);
+        const text = this.engine.picked_text();
+        this.engine.dispatch(new Request().select(kept).encode());
+        return { address, text, id: at.id, from: from - 1, to };
     }
 
     /**

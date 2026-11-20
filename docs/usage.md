@@ -481,6 +481,12 @@ view.replaceFound('الطرف الثاني');     // every place, as one step to
 view.find('');                        // the colour goes
 ```
 
+A bar of your own: say `find="off"` and set `view.onFind = (replacing) => …` — the editor calls it at
+Ctrl/⌘+F (`false`) and Ctrl/⌘+H (`true`) —, `view.onFindNext = (back) => …` for F3 and Ctrl/⌘+G
+from the pages (answer `true` where it went on), and `view.covered = () => pixels` for how much of
+the top of the window your bar hides, so a place picked is shown below it. After `replaceFound`
+of one place, `view.foundOnward()` is the place to go on to.
+
 ## An editor that offers less
 
 ```js
@@ -786,6 +792,14 @@ editor's own beside the caret (its words are `words.link`, `words.ok`, `words.re
 you replace it with your dialog (return the address, `''` to take the link away, `null` for
 never mind; a promise is fine). A click with the command key follows a link through
 `view.onLink(address)`.
+
+To draw the boxes yourself: `askLink(now, { text, page, x, y, height })` is also given the link's
+or the picked words and the caret (`view.boxOf({ ...it, width: 0 })` puts it in the window), and may
+answer `{ address, text }` — the words then written in place of the link's or the picked ones,
+leading there, one step to undo. Set `view.onLinkBox = (info) => …` and the box shown at a click in
+a link is yours: `info` is `{ address, page, x, y, height }`, then `null` when it should go; the
+editor draws none. `view.linkAround()` tells the link the caret stands in — `{ address, text, id,
+from, to }` — without moving the caret.
 
 ## Pictures
 

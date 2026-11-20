@@ -944,6 +944,60 @@ def host_handle_checks(browser, url):
     page.close()
 
 
+def host_link_checks(browser, url):
+    """An application that draws the link's boxes itself is told of the link at a click and of its words when asked, and new words it answers take the link's place."""
+    faults = []
+    page = browser.new_page(viewport={'width': 1000, 'height': 600})
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'element.html?menus'))
+    page.wait_for_function("window.heard.includes('ready')")
+    view = "document.querySelector('ed-editor').view"
+    page.evaluate(f"""(async () => {{ const v = {view}; v.focus(); v.run('insert-text', {{ text: 'see the terms here' }});
+        v.run('pick-block', {{ ref: v.ask('blocks')[0].id, from: 4, to: 13 }}); v.run('set-link', {{ value: 'https://example.com/terms' }});
+        v.run('pick-block', {{ ref: v.ask('blocks')[0].id, from: 16, to: 16 }}); v.host.scrollTop = 0; await v.whenComplete();
+        window.told = []; v.onLinkBox = (info) => window.told.push(info); }})()""")
+    on = page.evaluate(f"(() => {{ const v = {view}; v.run('pick-block', {{ ref: v.ask('blocks')[0].id, from: 7, to: 7 }}); const c = v.state.caret; const b = v.boxOf({{ ...c, width: 0 }}); return [b.left, b.top + b.height / 2]; }})()")
+    page.mouse.click(on[0], on[1])
+    told = page.evaluate("window.told")
+    drawn = page.evaluate("document.querySelectorAll('.ed-linked').length")
+    page.mouse.click(on[0] + 300, on[1] + 200)
+    gone = page.evaluate("window.told.length ? window.told.at(-1) : 'none'")
+    check('an application that draws the link box is told of the link and the caret at a click, of none after, and the shell draws none',
+          len(told) == 1 and told[0]['address'] == 'https://example.com/terms' and told[0]['height'] > 0 and drawn == 0 and gone is None and not faults, (told, drawn, gone, faults))
+    # The caret's link with its words and place, the caret left where it is; new words take the link's place.
+    around = page.evaluate(f"(() => {{ const v = {view}; v.run('pick-block', {{ ref: v.ask('blocks')[0].id, from: 6, to: 6 }}); const a = v.linkAround(); return [a.text, a.from, a.to, v.where().offset, v.picked()]; }})()")
+    page.evaluate(f"""() => {{ const v = {view}; window.asked = []; v.askLink = (now, info) => {{ window.asked.push([now, info.text, info.height > 0]); return {{ address: 'example.org', text: 'conditions' }}; }}; }}""")
+    page.evaluate(f"{view}.editLink()")
+    page.wait_for_timeout(100)
+    after = page.evaluate(f"(() => {{ const v = {view}; v.run('pick-block', {{ ref: v.ask('blocks')[0].id, from: 6, to: 6 }}); const a = v.linkAround(); return [v.ask('blocks')[0].text, a?.address, a?.text]; }})()")
+    page.evaluate(f"{view}.undo()")
+    undone = page.evaluate(f"{view}.ask('blocks')[0].text")
+    asked = page.evaluate("window.asked")
+    check('the caret\'s link is told with its words, the caret kept; an answer with words writes them in the link\'s place, one step to take back',
+          around == ['the terms', 4, 13, 6, None] and asked == [['https://example.com/terms', 'the terms', True]]
+          and after == ['see conditions here', 'https://example.org', 'conditions'] and undone == 'see the terms here' and not faults, (around, after, undone, faults))
+    page.close()
+
+
+def host_find_checks(browser, url):
+    """An application's own find bar is called at Ctrl+F and Ctrl+H, and the places it finds are picked and replaced through the view."""
+    faults = []
+    page = browser.new_page(viewport={'width': 1000, 'height': 600})
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'element.html?menus'))
+    page.wait_for_function("window.heard.includes('ready')")
+    view = "document.querySelector('ed-editor').view"
+    page.evaluate(f"""(async () => {{ const v = {view}; v.focus(); v.run('insert-text', {{ text: 'one two one two one' }}); await v.whenComplete();
+        document.querySelector('ed-editor').finder?.destroy(); window.calls = []; v.onFind = (replacing) => window.calls.push(replacing); }})()""")
+    page.keyboard.press('ControlOrMeta+f')
+    page.keyboard.press('ControlOrMeta+h')
+    calls = page.evaluate("window.calls")
+    done = page.evaluate(f"(() => {{ const v = {view}; const found = v.find('one'); v.pickFound(1); v.replaceFound('three', 1); return [found, v.ask('blocks')[0].text, v.foundOnward(), v.find('one')]; }})()")
+    check('an application\'s own bar is opened at the keys, and finds, picks and replaces through the view',
+          calls == [False, True] and done == [3, 'one two three two one', 1, 2] and not faults, (calls, done, faults))
+    page.close()
+
+
 def table_line_checks(browser, url):
     """A table's lines are taken hold of where they are drawn, their whole length, within six dots: the pointer says so, the column or row follows the mouse at once, and the drag is one step to take back."""
     faults = []
@@ -5635,6 +5689,8 @@ def main():
         round_four_checks(browser, url)
         carry_checks(browser, url)
         host_handle_checks(browser, url)
+        host_link_checks(browser, url)
+        host_find_checks(browser, url)
         field_name_checks(browser, url)
         menu_checks(browser, url)
         put_checks(browser, url)

@@ -226,7 +226,7 @@ export function finder(view, { lang, words = {}, replace = true } = {}) {
             look();
             // On from the words just written — which may hold what is looked for themselves —
             // to the next place after them; past the last, round to the first.
-            const onward = view.engine.found_onward();
+            const onward = view.foundOnward();
             go(onward < state.found ? onward : 0);
         } else if (does === 'all' && state.found) {
             view.replaceFound(put.value);
