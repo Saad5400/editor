@@ -165,13 +165,16 @@ pub mod field_looks {
     }
 }
 
+/// The lines of a table that says no colour of its own: the old page's light grey.
+pub const TABLE_LINES: ed_api::display::Color = ed_api::display::Color(0xE5E7_EBFF);
+
 pub fn plugins() -> Vec<Arc<dyn Plugin>> {
     vec![
         document::plugin(),
         paragraph::plugin(),
         heading::plugin(),
         list::plugin(),
-        table::plugin(),
+        table::plugin_lined(TABLE_LINES),
         marks::plugin(),
         image::plugin(),
         field::plugin(),

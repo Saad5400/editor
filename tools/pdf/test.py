@@ -58,6 +58,8 @@ for y in range(page.height):
         r, g, b = pixels[x, y]
         if r < 100 and g < 100 and b < 100:
             dark += 1
+        # The lines of a table are light grey.
+        if max(r, g, b) < 245 and max(r, g, b) - min(r, g, b) < 14:
             run_length += 1
             longest = max(longest, run_length)
         else:

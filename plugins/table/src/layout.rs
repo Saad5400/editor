@@ -300,6 +300,8 @@ impl Payload for Ruled {
 pub struct TableLayout {
     /// The room above and below a table.
     pub space: Au,
+    /// The colour of the lines of a table that says none.
+    pub lines: Color,
 }
 
 struct Piece<'a> {
@@ -321,7 +323,7 @@ struct Piece<'a> {
 
 impl<'a> Piece<'a> {
     /// The part of a table on one page, with nothing in it yet: `width` across, in a room of `inline`.
-    fn start(node: &'a Node, inline: Au, continues: bool, width: Au) -> Self {
+    fn start(node: &'a Node, inline: Au, continues: bool, (width, lines): (Au, Color)) -> Self {
         Piece {
             node,
             inline,
@@ -334,7 +336,7 @@ impl<'a> Piece<'a> {
             continues,
             width,
             lines: crate::lines_of(node),
-            color: crate::line_color(node),
+            color: crate::line_color(node, lines),
             shades: Vec::new(),
             echo: Vec::new(),
         }
@@ -516,7 +518,8 @@ impl BlockLayout for TableLayout {
         let (rows, cols) = lines(node);
         let first = resume.map_or(0, |token| usize::try_from(token.cursor).unwrap_or(usize::MAX));
         let mut state = resume.map(|token| token.parts.clone()).filter(|parts| parts.len() == cols.len());
-        let mut piece = Piece::start(node, space.inline, resume.is_some(), table.offset(cols.len()));
+        let mut piece =
+            Piece::start(node, space.inline, resume.is_some(), (table.offset(cols.len()), self.lines));
         piece.again(table, grid, (&rows, &cols), first, space.page.map(|page| page.full), cx);
         // The rows shown again take their room of every page the table goes on to.
         let shown_again = piece.block;

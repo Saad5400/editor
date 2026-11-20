@@ -250,10 +250,18 @@ fn rows_and_columns(r: &mut Registrar<'_>) -> Result<(), RegisterError> {
     Ok(())
 }
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Table;
+pub struct Table {
+    /// The colour of the lines of a table that says none.
+    lines: Color,
+}
 
 pub fn plugin() -> Arc<dyn Plugin> {
-    Arc::new(Table)
+    Arc::new(Table { lines: Color::BLACK })
+}
+
+/// Tables whose lines are drawn in `lines` where a table says no colour of its own.
+pub fn plugin_lined(lines: Color) -> Arc<dyn Plugin> {
+    Arc::new(Table { lines })
 }
 
 /// How many rows at its head a table says are shown again at the top of every page it goes on to.
@@ -266,10 +274,10 @@ pub(crate) fn header_of(node: &Node) -> usize {
 
 /// Which lines a table says it is drawn with; whatever else is stored counts as all of them.
 /// The colour a table's lines are drawn in: what it says, or black.
-pub(crate) fn line_color(node: &Node) -> Color {
+pub(crate) fn line_color(node: &Node, otherwise: Color) -> Color {
     match node.attr(key(LINE_COLOR)) {
-        Some(AttrValue::Int(color)) => u32::try_from(*color).map_or(Color::BLACK, Color),
-        _ => Color::BLACK,
+        Some(AttrValue::Int(color)) => u32::try_from(*color).map_or(otherwise, Color),
+        _ => otherwise,
     }
 }
 
@@ -450,6 +458,7 @@ fn asked(node: &Node, rows: &[LineId], cols: &[LineId]) -> Vec<Option<i32>> {
 fn prose(
     node: &Node,
     room: Au,
+    unsaid: Color,
     inside: &mut dyn FnMut(&Arc<Node>, Au) -> Vec<ed_api::inline::Piece>,
 ) -> Option<ed_api::inline::Grid> {
     use ed_api::inline::{Grid, GridCell, GridLines, GridRow, Stand};
@@ -503,7 +512,8 @@ fn prose(
         pad: PAD,
         pad_down: pad_of(node),
         whole: whole_of(node),
-        line: Some(line_color(node)).filter(|color| *color != Color::BLACK),
+        // A table in the colour its lines have where none is said writes none.
+        line: Some(line_color(node, unsaid)).filter(|color| *color != unsaid),
     })
 }
 
@@ -1521,8 +1531,9 @@ impl Plugin for Table {
             r.attr(AttrSpec { name: Name::new(name), value, on: Scope::Only(vec![cell.clone()]) })?;
         }
         r.layout(&cell, Model::Flow(Flow { start: PAD, end: PAD }))?;
-        r.layout(&table, Model::Block(Arc::new(TableLayout { space: Au::points(6) })))?;
-        r.grid(&table, prose);
+        r.layout(&table, Model::Block(Arc::new(TableLayout { space: Au::points(6), lines: self.lines })))?;
+        let lined = self.lines;
+        r.grid(&table, move |node, room, inside| prose(node, room, lined, inside));
         let (table_kind, plain_kind) = (kind_id(&table), kind_id(&plain));
         r.command(&Name::new(INSERT_TABLE), move |tx, args| {
             let (rows, cols) = (count(args, "rows", MOST.0)?, count(args, "cols", MOST.1)?);

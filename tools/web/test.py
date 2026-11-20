@@ -54,7 +54,7 @@ INK = """(page) => {
     return { count, blue, left: left * k, top: top * k, right: right * k, bottom: bottom * k };
 }"""
 
-# The longest dark line across a page's canvas, as a share of its width.
+# The longest grey or dark line across a page's canvas, as a share of its width: a table's lines are light grey.
 RULED = """(page) => {
     const canvas = document.querySelector(`.ed-page[data-page="${page}"] canvas`);
     const { width, height } = canvas;
@@ -64,7 +64,8 @@ RULED = """(page) => {
         let run = 0;
         for (let x = 0; x < width; x += 1) {
             const at = (y * width + x) * 4;
-            run = data[at] < 90 && data[at + 1] < 90 && data[at + 2] < 90 ? run + 1 : 0;
+            const [r, g, b] = [data[at], data[at + 1], data[at + 2]];
+            run = r < 240 && Math.abs(r - g) < 12 && Math.abs(g - b) < 12 ? run + 1 : 0;
             longest = Math.max(longest, run);
         }
     }

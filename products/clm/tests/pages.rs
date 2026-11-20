@@ -3433,7 +3433,7 @@ impl World {
 /// The black lines of a page: (x, y, width, height) in points and 64ths.
 fn rules(list: &List) -> Vec<ed_display::Rect> {
     let rule = |item: &Item| match item {
-        Item::Fill { rect, color } if *color == Color::BLACK => Some(*rect),
+        Item::Fill { rect, color } if *color == ed_product_clm::TABLE_LINES => Some(*rect),
         _ => None,
     };
     list.items.iter().filter_map(rule).collect()
@@ -9506,12 +9506,13 @@ fn a_table_s_lines_have_a_colour_and_its_sizes_may_be_kept() {
             .filter(|item| matches!(item, Item::Fill { color: found, .. } if *found == color))
             .count()
     };
-    let black = fills(&mut world, Color::BLACK);
-    assert!(black > 4 && fills(&mut world, red) == 0);
+    // A table that says no colour has the old page's light grey lines.
+    let black = fills(&mut world, ed_product_clm::TABLE_LINES);
+    assert!(black > 4 && fills(&mut world, red) == 0 && fills(&mut world, Color::BLACK) == 0);
     // Said a colour, every line is drawn in it; which lines are drawn is as it was.
     let colored = Args::new().with("color", int(i64::from(red.0)));
     world.run(table::SET_TABLE_LINES, &colored);
-    assert_eq!((fills(&mut world, Color::BLACK), fills(&mut world, red)), (0, black));
+    assert_eq!((fills(&mut world, ed_product_clm::TABLE_LINES), fills(&mut world, red)), (0, black));
     assert_eq!(world.try_run(table::SET_TABLE_LINES, &colored), Ok(Ran::NotApplicable));
     // Which lines are drawn is said without a word about their colour, which stays.
     world.run(table::SET_TABLE_LINES, &Args::new().with("value", word(table::LINES_BETWEEN)));
@@ -9528,9 +9529,9 @@ fn a_table_s_lines_have_a_colour_and_its_sizes_may_be_kept() {
     let prose = world.registry.prose(world.doc(), geometry).body;
     let Some(ed_api::inline::Piece::Grid(grid)) = prose.get(1) else { panic!("a table") };
     assert_eq!(grid.line, Some(red));
-    // No colour is black again; a colour that is none is refused.
+    // No colour is the light grey again; a colour that is none is refused.
     world.run(table::SET_TABLE_LINES, &Args::new().with("color", AttrValue::Null));
-    assert_eq!((fills(&mut world, Color::BLACK), fills(&mut world, red)), (black, 0));
+    assert_eq!((fills(&mut world, ed_product_clm::TABLE_LINES), fills(&mut world, red)), (black, 0));
     let bad = Args::new().with("color", int(-1));
     assert_eq!(world.try_run(table::SET_TABLE_LINES, &bad), Err(CommandError::BadArg(Arc::from("color"))));
     // A table that keeps its sizes: no column is made wider and no row taller until it is let go.

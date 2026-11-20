@@ -572,7 +572,7 @@ fn cells_picked_from_corner_to_corner_are_covered_whole_and_copied_cell_by_cell(
     let column = covered(&session);
     assert_eq!(column.len(), 2, "{column:?}");
     // Cells picked whole have a colour of their own, which a page may say otherwise than picked text's.
-    assert!(marks(&session).0.iter().filter(|(color, _)| *color == PICKED_CELLS).count() == 2);
+    assert_eq!(marks(&session).0.iter().filter(|(color, _)| *color == PICKED_CELLS).count(), 2);
     assert_eq!((column[0][0], column[0][2]), (column[1][0], column[1][2]), "one under the other, as wide");
     // Each covers its cell from the line above it to the line under it: the cells touch.
     assert_eq!(column[1][1], column[0][1] + column[0][3], "{column:?}");
