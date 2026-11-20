@@ -47,7 +47,8 @@ pub const DELETE_TABLE: &str = "delete-table";
 pub const MERGE_CELLS: &str = "merge-cells";
 /// Make the caret's merged cell the cells it lay over again.
 pub const SPLIT_CELL: &str = "split-cell";
-/// Give the caret's column a `width` in 1/64 point; without one it shares the room that is left.
+/// Give the caret's column — or column `col` of the caret's table — a `width` in 1/64 point; without
+/// one it shares the room that is left.
 pub const SET_COLUMN_WIDTH: &str = "set-column-width";
 
 /// Say which lines the caret's table is drawn with: `value` is `none`, `between` (only the lines down
@@ -215,8 +216,8 @@ pub const SET_CELL_FILL: &str = "set-cell-fill";
 /// Say where in their room those cells' content stands: `value` is `middle`, `bottom`, or nothing for
 /// the top.
 pub const SET_CELL_ALIGN: &str = "set-cell-align";
-/// Say that the caret's row is no shorter than `height`, in 1/64 point; without one it is as tall as
-/// its cells.
+/// Say that the caret's row — or row `row` of the caret's table — is no shorter than `height`, in 1/64
+/// point; without one it is as tall as its cells.
 pub const SET_ROW_HEIGHT: &str = "set-row-height";
 /// On a cell: the colour behind it.
 pub const FILL: &str = "cell-fill";
@@ -1159,10 +1160,11 @@ fn set_width(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let Some(at) = here(tx).filter(|at| !locked(&at.table)) else {
         return Ok(Applied::NotApplicable);
     };
+    let col = line_of(args, "col", at.col, at.cols.len())?;
     // Every cell of the column says the width, so that the column keeps it whichever rows go.
     let mut changed = false;
     for row in 0..at.rows.len() {
-        if let Some(cell) = at.cell(row, at.col).filter(|cell| cell.attr(key(WIDTH)) != width.as_ref()) {
+        if let Some(cell) = at.cell(row, col).filter(|cell| cell.attr(key(WIDTH)) != width.as_ref()) {
             tx.set_attr(cell.id(), key(WIDTH), width.clone())?;
             changed = true;
         }
@@ -1363,6 +1365,18 @@ fn set_align(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     say(tx, ALIGN, value.as_ref())
 }
 
+/// The row or column an argument names, counted from none, among `count`; the caret's without one.
+fn line_of(args: &Args, name: &str, caret: usize, count: usize) -> Result<usize, CommandError> {
+    match args.get(name) {
+        None | Some(AttrValue::Null) => Ok(caret),
+        Some(AttrValue::Int(at)) => usize::try_from(*at)
+            .ok()
+            .filter(|at| *at < count)
+            .ok_or_else(|| CommandError::BadArg(Arc::from(name))),
+        Some(_) => Err(CommandError::BadArg(Arc::from(name))),
+    }
+}
+
 fn set_height(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let height = match args.get("height") {
         None | Some(AttrValue::Null) => None,
@@ -1374,10 +1388,11 @@ fn set_height(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let Some(at) = here(tx).filter(|at| !locked(&at.table)) else {
         return Ok(Applied::NotApplicable);
     };
+    let row = line_of(args, "row", at.row, at.rows.len())?;
     // Every cell of the row says the height, so that the row keeps it whichever columns go.
     let mut changed = false;
     for col in 0..at.cols.len() {
-        if let Some(cell) = at.cell(at.row, col).filter(|cell| cell.attr(key(HEIGHT)) != height.as_ref()) {
+        if let Some(cell) = at.cell(row, col).filter(|cell| cell.attr(key(HEIGHT)) != height.as_ref()) {
             tx.set_attr(cell.id(), key(HEIGHT), height.clone())?;
             changed = true;
         }

@@ -10,7 +10,7 @@ mod resources;
 mod token;
 
 pub use ed_base::{Au, Size};
-pub use fragment::{Fragment, Kept, Payload, Placed, Step, Stepped};
+pub use fragment::{Fragment, Grid, Kept, Payload, Placed, Step, Stepped};
 pub use layout::{
     Appeal, Aside, AsideFn, BlockLayout, ColumnsFn, Cx, Flow, FurnishFn, Keep, LabelFn, Labels, LabelsKept,
     Layouts, LooseFn, Model, Outcome, Paged, Policy, Prepared, Rest, RoomFn, Rules, Sheet, SheetFn, Space,
@@ -18,8 +18,8 @@ pub use layout::{
 };
 pub use pages::{Geometry, Page, Paginator};
 pub use paint::{
-    Boxes, Hit, boxes_of_page, caret, caret_in, cover, frame, frame_in, hit, line_edge, line_step, object,
-    object_in, paint, paint_fragment, step, text_nodes, text_nodes_all,
+    Boxes, Hit, boxes_of_page, caret, caret_in, cover, frame, frame_in, grids_in, hit, line_edge, line_step,
+    object, object_in, paint, paint_fragment, step, text_nodes, text_nodes_all,
 };
 pub use resources::{Reading, Resources, StandIn, StandIns};
 pub use token::{Part, Token};

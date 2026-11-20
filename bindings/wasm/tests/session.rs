@@ -4138,3 +4138,49 @@ fn a_view_shows_other_words_in_place_of_a_stretch_and_the_document_is_not_change
     assert!(page_text(&session).contains("one two Xthree"));
     assert_eq!(session.stand_in(&[1, 0]), 0, "a request that cannot be read");
 }
+
+#[test]
+fn the_lines_of_a_table_are_told_page_by_page_where_they_are_drawn() {
+    let mut session = open(7);
+    let made = Request::default()
+        .typed("before")
+        .run(table::INSERT_TABLE, &[("rows", Arg::Int(2)), ("cols", Arg::Int(3))])
+        .run(table::SET_ROW_HEIGHT, &[("height", Arg::Int(80 * 64))])
+        .layout(4);
+    assert!(send(&mut session, made).results.iter().all(Result::is_ok));
+    let told: Vec<i32> = words(&session.grids(0)).into_iter().map(u32::cast_signed).collect();
+    assert_eq!(told[0], 1, "{told:?}");
+    let [x, y, width, _height, lines] = told[1..6] else { panic!() };
+    assert_eq!(lines, 3, "{told:?}");
+    let tops = &told[6..9];
+    let rows = &told[9..11];
+    assert_eq!(
+        (tops[0], tops[1] - tops[0]),
+        (0, 80 * 64),
+        "the row told 80 points is as tall from line to line"
+    );
+    assert_eq!(rows, [0, 1]);
+    let first = &told[11..16];
+    assert_eq!(first[0], 3 + 1, "{told:?}");
+    assert!(first[1] == 0 && (first[4] - width).abs() <= 1, "{told:?}");
+    // The cells stand between the lines: each cell's box starts at a line down and below a line across.
+    let cells = ask_all(&session, table::CELLS, &[]).unwrap();
+    let number = |cell: &[(String, String)], name: &str| -> i32 {
+        cell.iter().find(|(key, _)| key == name).unwrap().1.parse().unwrap()
+    };
+    assert_eq!(number(&cells[1], "x"), x + first[2]);
+    assert!(number(&cells[0], "y") > y + tops[0] && number(&cells[0], "y") < y + tops[1]);
+    assert_eq!(words(&session.grids(5)), [0], "a page not made has none");
+    // Another row and column of the caret's table are told by their number; the caret stays.
+    let other = Request::default()
+        .run(table::SET_ROW_HEIGHT, &[("height", Arg::Int(60 * 64)), ("row", Arg::Int(1))])
+        .run(table::SET_COLUMN_WIDTH, &[("width", Arg::Int(50 * 64)), ("col", Arg::Int(2))])
+        .layout(4);
+    assert_eq!(send(&mut session, other).results[..2], [Ok(2), Ok(2)], "both applied");
+    let told: Vec<i32> = words(&session.grids(0)).into_iter().map(u32::cast_signed).collect();
+    assert_eq!(told[8] - told[7], 60 * 64, "{told:?}");
+    assert_eq!(told[15] - told[14], 50 * 64, "{told:?}");
+    let wrong = Request::default()
+        .run(table::SET_COLUMN_WIDTH, &[("width", Arg::Int(50 * 64)), ("col", Arg::Int(3))]);
+    assert!(send(&mut session, wrong).results[0].is_err(), "no fourth column");
+}

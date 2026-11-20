@@ -250,6 +250,18 @@ const menu = menus(view, {
   under the last row and one beside the last column (shown under the mouse) add a row or a
   column at the end. More than one cell picked has an outline round them
   (`.ed-cells-picked`).
+- **On a table's lines** the mouse takes hold of a line down that ends a column, or of a line
+  across under a row, within six dots of where it is drawn, the whole length of the line — the
+  pointer says so (`col-resize`, `row-resize`) — and drags it: the column (the next one giving
+  what it takes) or the row is made wider or taller as the mouse goes, and the drag is one step
+  to take back. A table that keeps its sizes has none. To draw handles of your own beside a
+  table, `view.cellsOn(page)` are its cells and `view.gridsOn(page)` its lines as they are drawn:
+  for each table ruled on the page `{ page, x, y, width, height, tops, rows, edges, table }` in
+  1/64 point of the page — `tops` the lines across, the last under the last row; `rows` the
+  number of the row between two of them; `edges` the middle of each of those rows' lines down;
+  `table` the number its cells carry. `view.boxOf({ page, x, y, width, height })` puts them in the
+  window. `set-column-width` and `set-row-height` take `col` or `row` for a column or row of the
+  caret's table other than the caret's.
 - **At the table the caret is in** a small bar (`table`, by default
   `TABLE`; `table: false` leaves it out): a row above or below, a column before or after — before
   is the side the table starts at, the right in a table read from the right —, the row or the

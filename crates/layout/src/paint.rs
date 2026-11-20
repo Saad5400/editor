@@ -4,7 +4,7 @@ use ed_base::{Affinity, Au};
 use ed_display::{Item, List, Rect};
 use ed_model::NodeId;
 
-use crate::fragment::{Fragment, Payload, Step, Stepped};
+use crate::fragment::{Fragment, Grid, Payload, Step, Stepped};
 use crate::pages::{Geometry, Page};
 
 /// Every fragment of the page with its box on the sheet, parents before their children. Children are
@@ -196,6 +196,27 @@ pub(crate) fn objects_in(boxes: &[(&Fragment, Rect)], node: NodeId, offset: u64)
 /// As [`frame`], from the boxes of the page.
 pub fn frame_in(boxes: &[(&Fragment, Rect)], node: NodeId) -> Option<Rect> {
     boxes.iter().find(|(fragment, _)| fragment.node == node).map(|(_, at)| *at)
+}
+
+/// The grids ruled on a page, from the boxes of the page: each with its node and its box, its upright
+/// lines from the box's left edge — turned round on a sheet that starts at the right, as they are drawn.
+pub fn grids_in(boxes: &[(&Fragment, Rect)], rtl: bool) -> Vec<(NodeId, Rect, Grid)> {
+    let mut found = Vec::new();
+    for (fragment, at) in boxes {
+        let Some(payload) = &fragment.payload else { continue };
+        let Some(mut grid) = payload.grid() else { continue };
+        if rtl && payload.laid_from_start() {
+            let rule = grid.rule;
+            for edges in &mut grid.edges {
+                for x in edges.iter_mut() {
+                    *x = at.width.minus(*x).minus(rule);
+                }
+                edges.sort_unstable();
+            }
+        }
+        found.push((fragment.node, *at, grid));
+    }
+    found
 }
 
 /// The boxes on the page that cover a node's text between two offsets.

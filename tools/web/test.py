@@ -902,6 +902,57 @@ def carry_checks(browser, url):
     page.close()
 
 
+def table_line_checks(browser, url):
+    """A table's lines are taken hold of where they are drawn, their whole length, within six dots: the pointer says so, the column or row follows the mouse at once, and the drag is one step to take back."""
+    faults = []
+    page = browser.new_page(viewport={'width': 1100, 'height': 800})
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'element.html'))
+    page.wait_for_function("window.heard.includes('ready')")
+    view = "document.querySelector('ed-editor').view"
+    page.evaluate(f"{view}.focus()")
+    page.keyboard.type('Before')
+    page.evaluate(f"{view}.run('insert-table', {{ rows: 2, cols: 2 }})")
+    page.keyboard.type('a')
+    # The first row is far taller than its words: its lines stand far from its cells' text.
+    page.evaluate(f"{view}.run('set-row-height', {{ height: 120 * 64 }})")
+    page.wait_for_timeout(100)
+    lines = f"""(() => {{ const v = {view}; const g = v.gridsOn(0)[0]; const b = v.boxOf({{ page: 0, x: g.x, y: g.y, width: g.width, height: g.height }}); const k = b.width / g.width;
+        return {{ left: b.left, width: b.width, tops: g.tops.map((t) => b.top + (t - g.y) * k), inner: g.edges[0].map((e) => b.left + (e - g.x) * k)[1] }}; }})()"""
+    widths = f"{view}.ask('cells').map((c) => Math.round(c.width / 64))"
+    cursor = f"getComputedStyle({view}.pages).cursor"
+    at = page.evaluate(lines)
+    low = at['tops'][0] + (at['tops'][1] - at['tops'][0]) * 0.85
+    seen = []
+    for dx in (-5, 0, 5):
+        page.mouse.move(at['inner'] + dx, low)
+        seen.append(page.evaluate(cursor))
+    page.mouse.move(at['inner'] + 9, low)
+    seen.append(page.evaluate(cursor))
+    check('low in a tall row the line between two columns is taken hold of within six dots of it, and no further', seen == ['col-resize'] * 3 + ['text'], seen)
+    seen = []
+    for dy in (-5, 0, 5):
+        page.mouse.move(at['left'] + at['width'] * 0.3, at['tops'][1] + dy)
+        seen.append(page.evaluate(cursor))
+    check('the line under a tall row is taken hold of where it is drawn, not under the row\'s words', seen == ['row-resize'] * 3, seen)
+    before = page.evaluate(widths)
+    page.mouse.move(at['inner'], low)
+    page.mouse.down()
+    page.mouse.move(at['inner'] + 30, low, steps=4)
+    page.wait_for_timeout(100)
+    during = page.evaluate(widths)
+    page.mouse.move(at['inner'] + 60, low, steps=4)
+    page.mouse.up()
+    page.wait_for_timeout(100)
+    after = page.evaluate(widths)
+    check('a column follows its line while it is dragged, the next one giving what it takes', during != before and after != during and sum(after[:2]) == sum(before[:2]), (before, during, after))
+    page.keyboard.press('Control+z')
+    page.wait_for_timeout(100)
+    check('the drag is one step to take back', page.evaluate(widths) == before, (before, page.evaluate(widths)))
+    check('no page errors on the lines of a table', not faults, faults)
+    page.close()
+
+
 def table_grip_checks(browser, url):
     """The table under the mouse or the caret has grips for its row, its column, itself and the caret's cell, signs that add a row and a column at its end, and an outline round the cells picked."""
     faults = []
@@ -5516,6 +5567,7 @@ def main():
         table_bar_checks(browser, url)
         tip_checks(browser, url)
         table_grip_checks(browser, url)
+        table_line_checks(browser, url)
         theme_checks(browser, url)
         room_checks(browser, url)
         round_three_checks(browser, url)

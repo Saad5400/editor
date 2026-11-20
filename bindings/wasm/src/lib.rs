@@ -1277,6 +1277,42 @@ impl Session {
         out.0
     }
 
+    /// The tables ruled on one page, as words: their count, then for each its box (`x y width height`,
+    /// 1/64 point from the sheet's corner), the count of its lines across and where each stands from
+    /// the box's top, the number in the table of each row between them, and for each row the count
+    /// of its upright lines and where each stands from the box's left edge.
+    pub fn grids(&self, page: u32) -> Vec<u8> {
+        let pages = self.view.pages();
+        let mut out = Out::default();
+        let Some(made) = pages.pages().get(usize::try_from(page).unwrap_or(usize::MAX)) else {
+            out.count(0);
+            return out.0;
+        };
+        let geometry = pages.geometry();
+        let boxes = ed_layout::boxes_of_page(made, &geometry);
+        let grids = ed_layout::grids_in(&boxes, geometry.rtl);
+        out.count(grids.len());
+        for (_, at, grid) in grids {
+            for side in [at.x, at.y, at.width, at.height] {
+                out.au(side);
+            }
+            out.count(grid.tops.len());
+            for top in &grid.tops {
+                out.au(*top);
+            }
+            for row in grid.rows.iter().take(grid.tops.len().saturating_sub(1)) {
+                out.count(*row);
+            }
+            for edges in grid.edges.iter().take(grid.tops.len().saturating_sub(1)) {
+                out.count(edges.len());
+                for x in edges {
+                    out.au(*x);
+                }
+            }
+        }
+        out.0
+    }
+
     /// Where the two ends of what is picked stand: for each — the end that stays, then the end that
     /// moves — its page and its caret's `x`, `y` and height, a word each. Empty where nothing is
     /// picked. What draws the two handles a finger takes hold of.
@@ -2125,6 +2161,10 @@ macro_rules! export {
 
             pub fn overlay(&self, page: u32) -> Vec<u8> {
                 self.0.overlay(page)
+            }
+
+            pub fn grids(&self, page: u32) -> Vec<u8> {
+                self.0.grids(page)
             }
 
             pub fn outlines(&self, request: &[u8]) -> Vec<u8> {

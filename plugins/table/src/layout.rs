@@ -8,8 +8,8 @@ use std::sync::Arc;
 use ed_api::base::{Au, Size};
 use ed_api::display::{Color, Item, List, Rect};
 use ed_api::layout::{
-    Appeal, BlockLayout, Cx, Fragment, Outcome, Paged, Part, Payload, Placed, Prepared, Rest, Rules, Space,
-    Token,
+    Appeal, BlockLayout, Cx, Fragment, Grid, Outcome, Paged, Part, Payload, Placed, Prepared, Rest, Rules,
+    Space, Token,
 };
 use ed_api::model::{Body, Node};
 
@@ -168,8 +168,16 @@ impl PartialEq for Ruled {
                 .map(|echo| (echo.inline, echo.block, echo.fragment.node, echo.fragment.size))
                 .collect()
         };
-        (&self.tops, &self.across, &self.edges, self.lines, self.color, &self.shades)
-            == (&other.tops, &other.across, &other.edges, other.lines, other.color, &other.shades)
+        (&self.tops, &self.rows, &self.across, &self.edges, self.lines, self.color, &self.shades)
+            == (
+                &other.tops,
+                &other.rows,
+                &other.across,
+                &other.edges,
+                other.lines,
+                other.color,
+                &other.shades,
+            )
             && shown(self) == shown(other)
     }
 }
@@ -181,6 +189,8 @@ impl Eq for Ruled {}
 pub struct Ruled {
     /// From the top of the part to the top of each row in it, and last to the bottom of the part.
     pub tops: Vec<Au>,
+    /// The number of each row of the part in its table.
+    pub rows: Vec<usize>,
     /// For each of those, the stretches of the line across, from the table's edge.
     pub across: Vec<Vec<(Au, Au)>>,
     /// For each row of the part, where its upright lines stand, from the table's edge.
@@ -225,6 +235,10 @@ impl Payload for Ruled {
 
     fn echoes(&self) -> &[Placed] {
         &self.echo
+    }
+
+    fn grid(&self) -> Option<Grid> {
+        Some(Grid { tops: self.tops.clone(), rows: self.rows.clone(), edges: self.edges.clone(), rule: RULE })
     }
 
     fn paint(&self, at: Rect, list: &mut List) {
@@ -293,6 +307,7 @@ struct Piece<'a> {
     inline: Au,
     placed: Vec<Placed>,
     tops: Vec<Au>,
+    rows: Vec<usize>,
     across: Vec<Vec<(Au, Au)>>,
     edges: Vec<Vec<Au>>,
     block: Au,
@@ -312,6 +327,7 @@ impl<'a> Piece<'a> {
             inline,
             placed: Vec::new(),
             tops: Vec::new(),
+            rows: Vec::new(),
             across: Vec::new(),
             edges: Vec::new(),
             block: Au::ZERO,
@@ -329,6 +345,7 @@ impl<'a> Piece<'a> {
         let whole = vec![(Au::ZERO, self.width)];
         self.across.push(if self.tops.is_empty() { whole } else { table.above(r) });
         self.tops.push(self.block);
+        self.rows.push(r);
         self.edges.push(table.edges(r));
     }
 
@@ -409,6 +426,7 @@ impl<'a> Piece<'a> {
         self.across.push(vec![(Au::ZERO, self.width)]);
         let ruled = Ruled {
             tops: self.tops,
+            rows: self.rows,
             across: self.across,
             edges: self.edges,
             lines: self.lines,

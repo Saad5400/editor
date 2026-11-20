@@ -19,6 +19,17 @@ pub struct Kept {
     pub bottom: Au,
 }
 
+/// The lines of a grid a fragment rules, from its corner: where each of its rows starts and, last,
+/// where the last one ends; the number of each row; and where each row's upright lines stand, from
+/// the edge its lines are laid from, `rule` thick.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Grid {
+    pub tops: Vec<Au>,
+    pub rows: Vec<usize>,
+    pub edges: Vec<Vec<Au>>,
+    pub rule: Au,
+}
+
 /// What a node's layout leaves in its fragment for painting and for finding positions.
 pub trait Payload: Any + Send + Sync + fmt::Debug {
     fn as_any(&self) -> &dyn Any;
@@ -40,6 +51,12 @@ pub trait Payload: Any + Send + Sync + fmt::Debug {
     /// box. The lines of a table are; text, which knows its own direction, is not.
     fn laid_from_start(&self) -> bool {
         false
+    }
+
+    /// The rows and columns the fragment rules, if it rules any: what a hand that takes hold of a
+    /// table's line needs.
+    fn grid(&self) -> Option<Grid> {
+        None
     }
 
     /// Room in and under the fragment's box that the text of the nodes after it keeps out of:

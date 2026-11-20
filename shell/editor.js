@@ -9,6 +9,12 @@ import { read as readWord } from './docx.js';
 import { MOTION, PICK, Request, answers, ends, list, look, names, others, outlines, overlay, reply, rooms } from './wire.js';
 
 const AU = 64;
+// How thick a table's lines are, how near the mouse takes hold of one (in dots), and the least a
+// column (wide) and a row (tall) are made by its line, in points.
+const RULE = 48;
+const EDGE_NEAR = 6;
+const COLUMN_LEAST = 20;
+const ROW_LEAST = 12;
 // The keys that move the caret: what they come to is said to a reader of screens.
 const WALKS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'];
 const GAP = 16;
@@ -2429,6 +2435,7 @@ export class EditorView {
         const edge = this.edgeAt(page, x, y);
         if (edge) {
             this.grab = { edge, from: [event.clientX, event.clientY], moved: false, page };
+            this.pages.style.cursor = edge.row ? 'row-resize' : 'col-resize';
             this.pages.setPointerCapture(event.pointerId);
             return;
         }
@@ -2617,50 +2624,132 @@ export class EditorView {
     }
 
     /**
-     * The edge of a table's column near a place of a page, if there is one: the cell beside it whose
-     * column it ends, and whether the column grows as the edge goes right.
+     * The tables ruled on a page, as they are drawn, until something changes: each with its box, the
+     * place of each line across (`tops`, the last under its last row), the number of the row between
+     * two of them (`rows`), the upright lines of each of those rows (`edges`), all in 1/64 point of the
+     * page, and the number of the table among the cells' (`table`).
+     */
+    gridsOn(page) {
+        const cells = this.cellsOn(page);
+        if (cells.grids) {
+            return cells.grids;
+        }
+        const told = this.engine.grids?.(page);
+        const words = told ? new Int32Array(told.buffer, told.byteOffset, told.byteLength >> 2) : [0];
+        const grids = [];
+        let at = 1;
+        const take = (count) => Array.from(words.slice(at, (at += count)));
+        for (let left = words[0]; left > 0; left -= 1) {
+            const [x, y, width, height, lines] = take(5);
+            const tops = take(lines).map((top) => y + top);
+            const rows = take(lines - 1);
+            const edges = rows.map(() => take(take(1)[0]).map((edge) => x + edge + RULE / 2));
+            const inside = (cell) => cell.x >= x - AU && cell.x <= x + width && cell.y >= y && cell.y <= y + height;
+            grids.push({ page, x, y, width, height, tops, rows, edges, table: cells.find(inside)?.table ?? null });
+        }
+        cells.grids = grids;
+        return grids;
+    }
+
+    /**
+     * The line of a table near a place of a page, as drawn, if there is one: a line down that ends a
+     * column, with the cell whose column it ends (`cell`), the cell after it (`next`) and whether the
+     * column grows as the line goes right (`grows`); or a line across under a row (`row`), with a cell
+     * of that row and how tall the row is from line to line (`tall`). The nearest within six dots.
      */
     edgeAt(page, x, y) {
+        const near = (EDGE_NEAR * AU) / this.scale;
         const cells = this.cellsOn(page);
-        const near = (4 * AU) / this.scale;
-        const pad = 4 * AU;
-        for (const cell of cells) {
-            // A table that keeps its sizes has no edge to take hold of.
-            if (cell.locked || y < cell.y - pad || y > cell.y + cell.height + pad) {
+        let best = null;
+        for (const grid of this.gridsOn(page)) {
+            const mine = cells.filter((cell) => cell.table === grid.table);
+            const [top, bottom] = [grid.tops[0], grid.tops.at(-1)];
+            // A table that keeps its sizes has no line to take hold of.
+            if (!mine.length || mine.some((cell) => cell.locked) || x < grid.x - near || x > grid.x + grid.width + near || y < top - near || y > bottom + near) {
                 continue;
             }
-            // Columns run from the left unless the next one of this table stands to the left.
-            const beside = cells.find((other) => other.table === cell.table && other.row === cell.row && other.col === cell.col + 1);
-            const before = cells.find((other) => other.table === cell.table && other.row === cell.row && other.col === cell.col - 1);
-            const fromRight = beside ? beside.x < cell.x : before ? before.x > cell.x : false;
-            const end = fromRight ? cell.x : cell.x + cell.width;
-            if (Math.abs(x - end) <= near) {
-                return { cell, grows: fromRight ? -1 : 1, at: end };
+            // Columns run from the left unless the second stands left of the first.
+            const first = mine.find((cell) => cell.col === 0);
+            const second = first && mine.find((cell) => cell.row === first.row && cell.col === 1);
+            const fromRight = second ? second.x < first.x : this.sheet.rtl === true;
+            const end = (cell) => (fromRight ? cell.x : cell.x + cell.width);
+            const start = (cell) => (fromRight ? cell.x + cell.width : cell.x);
+            grid.rows.forEach((row, band) => {
+                if (y < grid.tops[band] - near || y > grid.tops[band + 1] + near) {
+                    return;
+                }
+                for (const line of grid.edges[band]) {
+                    const off = Math.abs(x - line);
+                    if (off > near || (best && best.off <= off)) {
+                        continue;
+                    }
+                    // The narrowest cell of the row that ends at the line, else of any row of the table.
+                    const ending = (cell) => Math.abs(end(cell) - line) <= RULE + AU;
+                    const narrow = (a, b) => (!a || b.width < a.width ? b : a);
+                    const cell = mine.filter((other) => other.row === row && ending(other)).reduce(narrow, null) ?? mine.filter(ending).reduce(narrow, null);
+                    if (cell) {
+                        const next = mine.find((other) => other.row === cell.row && Math.abs(start(other) - end(cell)) <= RULE + AU);
+                        best = { off, cell, next: next ?? null, grows: fromRight ? -1 : 1, at: line, grid };
+                    }
+                }
+            });
+            if (x < grid.x - near || x > grid.x + grid.width + near) {
+                continue;
             }
+            grid.tops.slice(1).forEach((line, band) => {
+                const off = Math.abs(y - (line + RULE / 2));
+                const row = grid.rows[band];
+                const cell = mine.find((other) => other.row === row);
+                if (off <= near && cell && !(best && best.off <= off)) {
+                    best = { off, cell, row: true, at: line + RULE / 2, tall: line - grid.tops[band], grid };
+                }
+            });
         }
-        // The line under a row is taken hold of to make the row taller or shorter.
-        for (const cell of cells) {
-            const under = cell.y + cell.height;
-            if (!cell.locked && Math.abs(y - under) <= near && x >= cell.x && x <= cell.x + cell.width) {
-                return { cell, row: true, at: under };
+        return best;
+    }
+
+    /**
+     * A line of a table held by the mouse: the column or row is made as wide or tall as the mouse
+     * says, at once, the pages following as it goes; all of it is one step to take back.
+     */
+    resizeEdge(event) {
+        const { edge, page, from } = this.grab;
+        const k = AU / this.scale;
+        const [across, down] = [(event.clientX - from[0]) * k, (event.clientY - from[1]) * k];
+        const { cell, next } = edge;
+        let sizes;
+        if (edge.row) {
+            sizes = [Math.round(Math.max(ROW_LEAST * AU, edge.tall + down))];
+        } else {
+            const least = COLUMN_LEAST * AU;
+            const most = next ? next.width - least : Infinity;
+            const by = Math.round(Math.min(Math.max(edge.grows * across, least - cell.width), most));
+            sizes = [Math.round(cell.width + by), next ? Math.round(next.width - by) : null];
+        }
+        if (this.grab.sizes?.join() === sizes.join()) {
+            return;
+        }
+        this.grab.sizes = sizes;
+        // The caret goes into the table once, where it was taken hold of; the row or column is
+        // told by its number.
+        const into = this.grab.mark === undefined ? new Request().click(page, cell.x + cell.width / 2, cell.y + cell.height / 2, false) : new Request();
+        this.grab.mark ??= this.engine.steps();
+        if (edge.row) {
+            this.send(into.run('set-row-height', { height: sizes[0], row: cell.row }));
+        } else {
+            if (next) {
+                into.run('set-column-width', { width: sizes[1], col: next.col });
             }
+            this.send(into.run('set-column-width', { width: sizes[0], col: cell.col }));
         }
-        return null;
+        this.engine.join_since(this.grab.mark);
     }
 
     /** Where what the mouse holds would now stand on its page, in 1/64 point. */
     grabbed(event) {
-        const { field, corner, from, edge } = this.grab;
+        const { field, corner, from } = this.grab;
         const k = AU / this.scale;
         const [across, down] = [(event.clientX - from[0]) * k, (event.clientY - from[1]) * k];
-        if (edge?.row) {
-            const { cell } = edge;
-            return { x: cell.x, y: edge.at + down, width: cell.width, height: 0, across, down };
-        }
-        if (edge) {
-            const { cell } = edge;
-            return { x: edge.at + across, y: cell.y, width: 0, height: cell.height, across, down };
-        }
         const least = 10 * AU;
         if (corner && this.grab.picture) {
             // A picture keeps its shape as its corner is drawn, and is never smaller than thirty
@@ -2708,7 +2797,17 @@ export class EditorView {
 
     /** The mouse let go of a field's box: where it took it, a click; elsewhere, it is moved or made another size. */
     drop(event) {
-        const { field, corner, moved, page, edge, picture, index, inline } = this.grab;
+        if (this.grab.edge) {
+            cancelAnimationFrame(this.resizing ?? 0);
+            this.resizing = null;
+            if (this.grab.moved) {
+                this.resizeEdge(event);
+            }
+            this.grab = null;
+            this.pages.style.cursor = '';
+            return;
+        }
+        const { field, corner, moved, page, picture, index, inline } = this.grab;
         const landing = inline && moved ? this.landing(event) : null;
         const box = inline ? null : this.grabbed(event);
         this.grab = null;
@@ -2758,42 +2857,6 @@ export class EditorView {
                 const picked = new Request().click(page, field.x + 1, middle, false).click(page, field.x + field.width - 1, middle, true);
                 const size = { width: Math.round(box.width), height: Math.round(box.height) };
                 this.send(picked.run('set-image-size', size));
-            }
-            return;
-        }
-        if (edge?.row) {
-            if (moved) {
-                // The caret goes into the cell, whose row is from now on no shorter than this.
-                // What was known of the cells may have been dropped since the line was taken hold of,
-                // and the cell may stand elsewhere now: it is found again by its table, row and column.
-                const same = (other) => other.table === edge.cell.table && other.row === edge.cell.row && other.col === edge.cell.col;
-                const cell = this.cellsOn(edge.cell.page).find(same) ?? this.cellsOn(page).find(same) ?? edge.cell;
-                // A row is as tall as from its cells' tops to the tops of the row under it.
-                const below = this.cellsOn(cell.page).find((other) => other.table === cell.table && other.row === cell.row + 1);
-                const tall = below ? below.y - cell.y : cell.height;
-                const height = Math.round(Math.max(10 * AU, tall + box.down));
-                const inside = new Request().click(page, cell.x + cell.width / 2, cell.y + cell.height / 2, false);
-                this.send(inside.run('set-row-height', { height }));
-            }
-            return;
-        }
-        if (edge) {
-            if (moved) {
-                // The caret goes into the cell, whose column the command is about.
-                const { cell } = edge;
-                const least = 10 * AU;
-                const into = (found) => new Request().click(page, found.x + found.width / 2, found.y + found.height / 2, false);
-                // The column on the edge's other side gives what this one takes, so that the
-                // rest of the table stays as it is; the table's last edge moves alone.
-                const next = this.cellsOn(cell.page).find((other) => other.table === cell.table && other.row === cell.row && other.col === cell.col + 1);
-                const most = next ? next.width - least : Infinity;
-                const by = Math.round(Math.min(Math.max(edge.grows * box.across, least - cell.width), most));
-                this.together(() => {
-                    if (next && by !== 0) {
-                        this.send(into(next).run('set-column-width', { width: Math.round(next.width - by) }));
-                    }
-                    this.send(into(cell).run('set-column-width', { width: Math.round(cell.width + by) }));
-                });
             }
             return;
         }
@@ -2959,7 +3022,16 @@ export class EditorView {
             const [dx, dy] = [event.clientX - this.grab.from[0], event.clientY - this.grab.from[1]];
             const was = this.grab.moved;
             this.grab.moved ||= Math.hypot(dx, dy) > 3;
-            if (this.grab.moved && this.grab.inline) {
+            if (this.grab.moved && this.grab.edge) {
+                // Once a frame: the pages are made again for the size the mouse says.
+                this.resizeAt = event;
+                this.resizing ??= requestAnimationFrame(() => {
+                    this.resizing = null;
+                    if (this.grab?.edge) {
+                        this.resizeEdge(this.resizeAt);
+                    }
+                });
+            } else if (this.grab.moved && this.grab.inline) {
                 this.showCarried(event);
             } else if (this.grab.moved) {
                 this.showGrab(event);
