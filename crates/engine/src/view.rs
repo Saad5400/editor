@@ -221,6 +221,31 @@ impl View {
         changed
     }
 
+    /// Keep room after a block in this view alone — what an application shows under it stands
+    /// there — or, with nothing, none. Nothing in the document changes and nobody else is told.
+    /// `false` where it was so already, or the node is no block of the document.
+    pub fn keep_room_after(&mut self, node: NodeId, room: Option<Au>) -> bool {
+        if self.editor.view().node(node).is_none() && room.is_some() {
+            return false;
+        }
+        let mut kept = self.pages.room_after().clone();
+        let before = kept.clone();
+        match room.filter(|room| room.0 > 0) {
+            Some(room) => kept.insert(node, room),
+            None => kept.remove(&node),
+        };
+        if kept == before {
+            return false;
+        }
+        self.pages.set_room_after(kept);
+        true
+    }
+
+    /// The room this view keeps after blocks.
+    pub fn rooms_after(&self) -> Vec<(NodeId, Au)> {
+        self.pages.room_after().iter().map(|(node, room)| (*node, *room)).collect()
+    }
+
     /// The names of what this view has folded.
     pub fn folded(&self) -> Vec<Arc<str>> {
         self.folds.names().cloned().collect()

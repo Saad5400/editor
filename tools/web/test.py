@@ -626,6 +626,43 @@ def theme_checks(browser, url):
     page.close()
 
 
+def room_checks(browser, url):
+    """A block tells the box of each of its parts; a view keeps room after a block for the application, and the pages are drawn so."""
+    faults = []
+    page = browser.new_page(viewport={'width': 1100, 'height': 900})
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'plain.html'))
+    page.wait_for_function('window.editor !== undefined')
+    told = page.evaluate("""async () => {
+        const view = window.editor;
+        view.run('insert-text', { text: 'First' }); view.run('split-block');
+        view.run('insert-text', { text: 'words that run on '.repeat(30) }); view.run('split-block');
+        view.run('insert-text', { text: 'Third' });
+        await view.whenComplete();
+        const blocks = () => view.ask('blocks');
+        const before = blocks();
+        const ink = () => { const c = document.querySelector('.ed-page canvas'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let lowest = 0;
+            for (let y = 0; y < c.height; y += 1) for (let x = 0; x < c.width; x += 4) { const i = (y * c.width + x) * 4; if (d[i] < 200) lowest = y; } return lowest; };
+        const drawn = ink();
+        const changed = view.keepRoomAfter(before[0].id, 60 * 64);
+        await view.whenComplete();
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        const after = blocks();
+        const lower = ink();
+        const again = view.keepRoomAfter(before[0].id, 60 * 64);
+        const rooms = view.roomsAfter();
+        view.keepRoomAfter(before[0].id, 0);
+        await view.whenComplete();
+        return { frames: before.map((b) => b.frames.length), tall: before[1].frames[0].height > before[0].frames[0].height * 3,
+            moved: after[1].frames[0].y - before[1].frames[0].y, third: after[2].y - before[2].y, kept: after[0].frames[0].y === before[0].frames[0].y,
+            changed, again, rooms: Object.values(rooms), drawn: lower > drawn, back: blocks()[1].frames[0].y === before[1].frames[0].y, text: view.text() };
+    }""")
+    check('a block tells the box of each of its parts, and a view keeps room after a block, drawn so, that the document knows nothing of',
+          told['frames'] == [1, 1, 1] and told['tall'] and told['moved'] == 60 * 64 and told['third'] == 60 * 64 and told['kept'] and told['changed'] is True
+          and told['again'] is False and told['rooms'] == [60 * 64] and told['drawn'] and told['back'] and not faults, (told, faults))
+    page.close()
+
+
 def table_grip_checks(browser, url):
     """The table under the mouse or the caret has grips for its row, its column, itself and the caret's cell, signs that add a row and a column at its end, and an outline round the cells picked."""
     faults = []
@@ -4953,6 +4990,7 @@ def main():
         tip_checks(browser, url)
         table_grip_checks(browser, url)
         theme_checks(browser, url)
+        room_checks(browser, url)
         field_name_checks(browser, url)
         menu_checks(browser, url)
         put_checks(browser, url)

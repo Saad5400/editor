@@ -5,7 +5,7 @@ import { brought } from './clip.js';
 import { crop } from './crop.js';
 import { tip } from './tip.js';
 import { read as readWord } from './docx.js';
-import { MOTION, PICK, Request, answers, ends, list, look, names, others, outlines, overlay, reply } from './wire.js';
+import { MOTION, PICK, Request, answers, ends, list, look, names, others, outlines, overlay, reply, rooms } from './wire.js';
 
 const AU = 64;
 // The keys that move the caret: what they come to is said to a reader of screens.
@@ -735,10 +735,20 @@ export class EditorView {
      * `ask('fields', { waiting: true })` those still to be filled before signing. A record about an
      * object whose page is made says where it stands: `page`, and `x`, `y`, `width`, `height` in 1/64
      * point from the sheet's top left corner. Null for a question nobody answers. Each record of
-     * `ask('clauses')` says besides whether the clause is `folded` in this view.
+     * `ask('clauses')` says besides whether the clause is `folded` in this view. A record about
+     * the start of a block of text — each of `ask('blocks')` — says the box of each part of the
+     * block on every page made: `frames`, `[{ page, x, y, width, height }]`.
      */
     ask(name, args = {}) {
         const told = answers(this.engine.ask(new Request().named(name, args).encode()));
+        for (const record of told ?? []) {
+            if (typeof record.frames === 'string') {
+                record.frames = record.frames.split(';').map((part) => {
+                    const [page, x, y, width, height] = part.split(' ').map(Number);
+                    return { page, x, y, width, height };
+                });
+            }
+        }
         if (name === 'clauses' && told) {
             const folded = new Set(this.folded());
             for (const clause of told) {
@@ -765,6 +775,31 @@ export class EditorView {
     /** The ids of the clauses folded in this view. */
     folded() {
         return names(this.engine.folded());
+    }
+
+    /**
+     * Keep room after a block — named as `ask('blocks')` names it, or by its own id — in this view
+     * alone: `length` in 1/64 point, 0 or nothing for none. What stands after it stands that much
+     * lower, so that the application can show something of its own under it (its box is
+     * `ask('blocks')`'s `frames`). Nothing in the document changes and nobody else is told. True
+     * where that changed something.
+     */
+    keepRoomAfter(ref, length = 0) {
+        const [block] = this.ask('blocks', { ref: String(ref) }) ?? [];
+        if (!block) {
+            return false;
+        }
+        const before = JSON.stringify(this.roomsAfter());
+        this.send(new Request().roomAfter(String(block.id), Number(length) || 0));
+        this.cells = null;
+        this.blocks = null;
+        this.draw();
+        return JSON.stringify(this.roomsAfter()) !== before;
+    }
+
+    /** The room this view keeps after blocks: `{ id: length }`, in 1/64 point. */
+    roomsAfter() {
+        return rooms(this.engine.rooms_after());
     }
 
     /**

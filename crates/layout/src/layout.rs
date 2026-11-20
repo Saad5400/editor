@@ -222,6 +222,7 @@ impl Sheet<'_> {
             intruding: Vec::new(),
             aside: &NONE_ASIDE,
             folded: &NONE_ASIDE,
+            room_after: &NO_ROOM,
         };
         match cx.place(node, &Space { inline, page: None }, None) {
             Outcome::Placed { fragment, .. } => Some(fragment),
@@ -245,6 +246,8 @@ pub struct Stood {
 
 /// No blocks set aside: what is laid out away from the pages' own flow leaves none out.
 pub(crate) static NONE_ASIDE: std::collections::BTreeSet<NodeId> = std::collections::BTreeSet::new();
+/// No room kept after any block.
+pub(crate) static NO_ROOM: std::collections::BTreeMap<NodeId, Au> = std::collections::BTreeMap::new();
 
 /// What stands on a sheet outside the flow.
 pub type StandFn = dyn Fn(&Sheet<'_>) -> Vec<Stood> + Send + Sync;
@@ -618,6 +621,8 @@ pub struct Cx<'a> {
     pub(crate) aside: &'a std::collections::BTreeSet<NodeId>,
     /// The blocks one user's view has folded away: a flow leaves them out and gives them no room.
     pub(crate) folded: &'a std::collections::BTreeSet<NodeId>,
+    /// Room one user's view keeps after blocks: added to the room after each.
+    pub(crate) room_after: &'a std::collections::BTreeMap<NodeId, Au>,
 }
 
 impl fmt::Debug for Cx<'_> {

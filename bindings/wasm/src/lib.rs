@@ -1049,8 +1049,15 @@ impl Session {
     }
 
     /// How this user's view shows the document, which changes nothing in it: laid out to be read
-    /// on a small screen (15), or with something folded away (19).
+    /// on a small screen (15), with something folded away (19), or with room kept after a block (20).
     fn shows(&mut self, code: u32, input: &mut In<'_>) -> Option<Done> {
+        if code == 20 {
+            // Keep room after a block, named by its id, in this view alone: a length, or none.
+            let (node, room) = (input.str()?.parse::<ed_model::NodeId>().ok()?, input.word()?);
+            let room = (room > 0).then(|| Au(i32::try_from(room).unwrap_or(i32::MAX)));
+            self.view.keep_room_after(node, room);
+            return Some(Done::Nothing);
+        }
         if code == 19 {
             // Fold what a name means — a clause, down to its title — in this view alone, or
             // with a flag of no show it whole again.
@@ -1138,7 +1145,7 @@ impl Session {
             13 => moved(self.view.turn()),
             code @ (16 | 17) => self.picks(code, input)?,
             18 => self.replace_found(input)?,
-            code @ (15 | 19) => self.shows(code, input)?,
+            code @ (15 | 19 | 20) => self.shows(code, input)?,
             14 => {
                 // From now on what the user writes is suggested, under the name they give; or, with
                 // a flag of no, written as before.
@@ -1279,6 +1286,19 @@ impl Session {
             out.au(at.x);
             out.au(at.y);
             out.au(at.height);
+        }
+        out.0
+    }
+
+    /// The room this view keeps after blocks: their count, then each block's id and the room, in
+    /// 1/64 point.
+    pub fn rooms_after(&self) -> Vec<u8> {
+        let rooms = self.view.rooms_after();
+        let mut out = Out::default();
+        out.count(rooms.len());
+        for (node, room) in rooms {
+            out.bytes(node.to_string().as_bytes());
+            out.au(room);
         }
         out.0
     }
@@ -1732,6 +1752,23 @@ impl Session {
             if let Some(kind) = kind {
                 said = said.with("kind", AttrValue::Str(Arc::from(kind.as_str())));
             }
+            // A record about the start of a block of text says the box of each of its parts, on
+            // every page: `page x y width height` of each, with `;` between.
+            let whole = record.at.filter(|(node, offset)| {
+                record.of.is_none() && *offset == 0 && editor.view().text_len(*node).is_some()
+            });
+            if let Some((node, _)) = whole {
+                let parts: Vec<String> = pages
+                    .frames(node)
+                    .iter()
+                    .map(|(page, rect)| {
+                        format!("{page} {} {} {} {}", rect.x.0, rect.y.0, rect.width.0, rect.height.0)
+                    })
+                    .collect();
+                if !parts.is_empty() {
+                    said = said.with("frames", AttrValue::Str(Arc::from(parts.join(";"))));
+                }
+            }
             if !more.is_empty() {
                 let lines: Vec<String> = more
                     .iter()
@@ -2038,6 +2075,10 @@ macro_rules! export {
 
             pub fn picked_ends(&self) -> String {
                 self.0.picked_ends()
+            }
+
+            pub fn rooms_after(&self) -> Vec<u8> {
+                self.0.rooms_after()
             }
 
             pub fn folded(&self) -> Vec<u8> {

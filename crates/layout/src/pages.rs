@@ -1,7 +1,7 @@
 //! Pages made one after another, and after an edit only the pages the edit can have changed.
 
 use core::fmt;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use ed_model::{Body, Document, NodeId};
@@ -88,6 +88,19 @@ impl<'a> Places<'a> {
     pub fn frame(&mut self, node: NodeId) -> Option<(usize, ed_display::Rect)> {
         self.first(node, |boxes| crate::frame_in(boxes, node))
     }
+
+    /// The box of each part of a node, on every page made that holds one, in their order.
+    pub fn frames(&mut self, node: NodeId) -> Vec<(usize, ed_display::Rect)> {
+        let (pages, geometry) = (self.pages, self.pages.geometry);
+        pages
+            .pages_of(node)
+            .filter_map(|number| {
+                let page = pages.pages.get(number)?;
+                let boxes = self.boxes.entry(number).or_insert_with(|| crate::boxes_of_page(page, &geometry));
+                Some((number, crate::frame_in(boxes, node)?))
+            })
+            .collect()
+    }
 }
 
 /// One laid-out page. It depends on the place it starts from and on the content it looked at, and on
@@ -164,6 +177,8 @@ pub struct Paginator {
     aside_key: Vec<(NodeId, u128)>,
     /// The blocks this view has folded away: they are in the document and on no page.
     folded: BTreeSet<NodeId>,
+    /// Room this view keeps after blocks, for what an application shows under them.
+    room_after: BTreeMap<NodeId, Au>,
 }
 
 /// No blocks set at the foot of pages.
@@ -206,6 +221,7 @@ impl Paginator {
             aside_ids: BTreeSet::new(),
             aside_key: Vec::new(),
             folded: BTreeSet::new(),
+            room_after: BTreeMap::new(),
         }
     }
 
@@ -297,6 +313,43 @@ impl Paginator {
     /// The blocks this view leaves out of its pages.
     pub fn folded(&self) -> &BTreeSet<NodeId> {
         &self.folded
+    }
+
+    /// Keep room after blocks, in this view alone: what stands after each is that much lower.
+    /// The pages from the first that holds a block whose room changed are made again.
+    pub fn set_room_after(&mut self, room: BTreeMap<NodeId, Au>) {
+        if room == self.room_after {
+            return;
+        }
+        let turned: Vec<NodeId> = room
+            .iter()
+            .filter(|(node, length)| self.room_after.get(node) != Some(length))
+            .map(|(node, _)| *node)
+            .chain(self.room_after.keys().filter(|node| !room.contains_key(node)).copied())
+            .collect();
+        let first = turned.iter().map(|node| self.pages_of(*node).start).min().unwrap_or(0);
+        if let Some(doc) = &self.doc {
+            for node in turned {
+                let mut above = doc.parent_of(node);
+                while let Some(holder) = above {
+                    self.cache.forget(holder);
+                    above = doc.parent_of(holder);
+                }
+            }
+        }
+        self.room_after = room;
+        let kept = if self.doc.is_some() { first } else { 0 };
+        if kept < self.pages.len() || self.tail.is_some() || !self.done {
+            self.pages.truncate(kept);
+            self.tail = None;
+            self.done = false;
+            self.gave_up = false;
+        }
+    }
+
+    /// The room this view keeps after blocks.
+    pub fn room_after(&self) -> &BTreeMap<NodeId, Au> {
+        &self.room_after
     }
 
     /// Whether the document is laid out to be read on a small screen.
@@ -749,6 +802,7 @@ impl Paginator {
             intruding: Vec::new(),
             aside,
             folded: &self.folded,
+            room_after: &self.room_after,
         };
         let root = doc.root();
         // The root lays its children one under another unless a plugin says otherwise.

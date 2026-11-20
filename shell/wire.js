@@ -158,6 +158,11 @@ export class Request {
         return this.word(19).str(name).word(on ? 1 : 0);
     }
 
+    /** Keep room after a block, by its id, in this user's view alone: a length in 1/64 point, 0 for none. */
+    roomAfter(id, length) {
+        return this.word(20).str(id).word(Math.max(0, Math.round(length)));
+    }
+
     /** Make the document read again as an earlier version of itself did: that version's snapshot. */
     restoreTo(snapshot) {
         return this.word(12).bytes(snapshot);
@@ -363,6 +368,21 @@ export function answers(bytes) {
 }
 
 /** Names as the engine writes a row of them: their count, then each as a string. */
+/** The room a view keeps after blocks (`Session::rooms_after`): `{ id: length }`, in 1/64 point. */
+export function rooms(bytes) {
+    const all = words(bytes);
+    const found = {};
+    let at = 1;
+    for (let n = all[0]; n > 0; n -= 1) {
+        const length = all[at];
+        const id = decoder.decode(new Uint8Array(bytes.buffer, bytes.byteOffset + (at + 1) * 4, length));
+        at += 1 + Math.ceil(length / 4);
+        found[id] = all[at] | 0;
+        at += 1;
+    }
+    return found;
+}
+
 export function names(bytes) {
     const all = words(bytes);
     const found = [];

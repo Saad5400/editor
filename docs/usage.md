@@ -531,6 +531,15 @@ server gives the same of a stored document: `/v1/docs/<doc>/old`.
   });
   ```
 
+- **Room of your own under a block**: `view.keepRoomAfter(ref, length)` keeps `length` (1/64
+  point) after a block — named as `ask('blocks')` names it, or by its `id` — in this view alone,
+  so that what you show under it (the buttons of a clause, a note) covers nothing: what follows
+  stands that much lower. `0` takes it away; `view.roomsAfter()` lists it (`{ id: length }`).
+  Like a fold it is nobody else's and the document knows nothing of it. Where to put your
+  things: each record of `ask('blocks')` has `frames`, the box of every part of the block on
+  every page made — `[{ page, x, y, width, height }]`, whole and not its first line —, and
+  `view.boxOf(frame)` is that box in the window. Keep the room after a clause's last block.
+
 - **Comments**: `view.run('add-comment', { text, who })` about what is picked — or, with no
   caret, about words of a block you name: `{ ref, quote, before, after, near, text, who }` finds
   the words in that block (the stand the words around fit, or the nearest) — or, where they

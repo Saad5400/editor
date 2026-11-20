@@ -674,6 +674,61 @@ fn a_table_of_one_cell_is_copied_as_a_table_and_words_picked_in_it_as_words() {
 }
 
 #[test]
+fn a_block_tells_its_whole_box_and_a_view_keeps_room_after_a_block_for_itself() {
+    let mut session = open(7);
+    let long = "words that run on ".repeat(20);
+    let three = Request::default()
+        .typed("first")
+        .run(editing::SPLIT_BLOCK, &[])
+        .typed(&long)
+        .run(editing::SPLIT_BLOCK, &[])
+        .typed("third");
+    send(&mut session, three);
+    // Each block's parts: `page x y width height`, of the whole block and not its first line.
+    let frames = |session: &Session| -> Vec<(String, Vec<i64>)> {
+        ask_all(session, paragraph::BLOCKS, &[])
+            .unwrap()
+            .into_iter()
+            .map(|record| {
+                let get = |name: &str| {
+                    record.iter().find(|(said, _)| said == name).map(|(_, value)| value.clone()).unwrap()
+                };
+                let parts: Vec<i64> =
+                    get("frames").split([' ', ';']).map(|part| part.parse().unwrap()).collect();
+                (get("id"), parts)
+            })
+            .collect()
+    };
+    let before = frames(&session);
+    assert_eq!(
+        before.iter().map(|(_, parts)| parts.len()).collect::<Vec<_>>(),
+        [5, 5, 5],
+        "one part each, on one page"
+    );
+    let line = before[0].1[4];
+    assert!(before[1].1[4] > line * 2, "the long block is as tall as its lines: {before:?}");
+    assert!(before[2].1[2] >= before[1].1[2] + before[1].1[4], "the third stands under the whole second");
+    // Room kept after the first block, in this view: the others stand that much lower; nothing
+    // in the document changes, and taken away they stand where they stood.
+    let snapshot = session.snapshot();
+    let room = |id: &str, length: u32| Request::default().word(20).bytes(id.as_bytes()).word(length);
+    let kept = send(&mut session, room(&before[0].0, 50 * 64));
+    assert_eq!(kept.flags & DOC_CHANGED, 0);
+    let lower = frames(&session);
+    assert_eq!(lower[1].1[2] - before[1].1[2], 50 * 64);
+    assert_eq!(lower[2].1[2] - before[2].1[2], 50 * 64);
+    assert_eq!(lower[0].1, before[0].1, "the block itself stays where it is");
+    assert_eq!(session.snapshot(), snapshot);
+    assert_eq!(words(&session.rooms_after())[0], 1);
+    send(&mut session, room(&before[0].0, 0));
+    assert_eq!(frames(&session), before);
+    assert_eq!(words(&session.rooms_after()), [0]);
+    // A block that is not one keeps nothing.
+    send(&mut session, room("nobody", 64));
+    assert_eq!(words(&session.rooms_after()), [0]);
+}
+
+#[test]
 fn a_look_is_turned_by_how_the_text_is_seen_and_the_look_says_how_it_is_seen() {
     let mut session = open(7);
     let seen = |session: &Session| -> Vec<String> {
@@ -1551,7 +1606,7 @@ const PLACE: [&str; 5] = ["height", "page", "width", "x", "y"];
 fn ask(session: &Session, name: &str, args: &[(&str, Arg<'_>)]) -> Option<Vec<Vec<(String, String)>>> {
     let mut records = ask_all(session, name, args)?;
     for record in &mut records {
-        record.retain(|(name, _)| !PLACE.contains(&name.as_str()));
+        record.retain(|(name, _)| !PLACE.contains(&name.as_str()) && name != "frames");
     }
     Some(records)
 }

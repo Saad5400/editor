@@ -219,7 +219,7 @@ fn run_inner(
                     floats.placed(top, &fragment);
                     run.push(gap, spec.start, fragment);
                 }
-                previous = Some((child.id(), rules.space_after, rules.keep.with_next));
+                previous = Some((child.id(), after_of(cx, child, rules.space_after), rules.keep.with_next));
                 continue;
             }
             Outcome::Placed { rest: Some(rest), .. } => {
@@ -250,9 +250,14 @@ fn run_inner(
         if let Outcome::Placed { fragment, .. } = cx.node(child, &whole, None, None) {
             run.push(Au::ZERO, spec.start, fragment);
         }
-        previous = Some((child.id(), rules.space_after, rules.keep.with_next));
+        previous = Some((child.id(), after_of(cx, child, rules.space_after), rules.keep.with_next));
     }
     Outcome::Placed { fragment: run.fragment(false), rest: None }
+}
+
+/// The room after a child: what it asks for, with what this view keeps after it.
+fn after_of(cx: &Cx<'_>, child: &Node, asked: Au) -> Au {
+    cx.room_after.get(&child.id()).map_or(asked, |kept| asked.plus(*kept))
 }
 
 /// Every child placed, with no page to end: how a node is measured.
@@ -284,7 +289,7 @@ fn whole(
             floats.placed(top, &fragment);
             run.push(gap, spec.start, fragment);
         }
-        after = Some(rules.space_after);
+        after = Some(after_of(cx, child, rules.space_after));
     }
     Outcome::Placed { fragment: run.fragment(false), rest: None }
 }
