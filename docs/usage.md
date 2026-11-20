@@ -123,9 +123,13 @@ pages can line up with what it is about.
 ## A toolbar
 
 `view.look()` says what the caret's place or the picked text has: `{ canUndo, canRedo, props,
-mixed, attrs }`. `props` are looks of text (`bold`, `italic`, `size`, `color`, `link`, …), `attrs`
+mixed, attrs, seen }`. `props` are looks of text (`bold`, `italic`, `size`, `color`, `link`, …), `attrs`
 settings of the block (`align`, `dir`, `list`, `level`, …), `mixed` the looks that only part of
-what is picked has. `view.onChange(listener)` calls you whenever anything changed; light your
+what is picked has. `seen` is how the text is seen, its block's look and its own together —
+`{ bold, italic, underline, strike }`, each `true`, `false` or `null` where part is so: a title's
+text is seen bold though it says nothing of it, and text that says it is not bold is seen plain.
+Light a button by `seen`; `toggle-bold` and the others go by it too (seen bold, made plain; seen
+plain, made bold), whatever the text says itself. `view.onChange(listener)` calls you whenever anything changed; light your
 buttons there.
 
 You need not make one. A bar is ready:
@@ -284,13 +288,13 @@ CSS variables, set on any element around the editor. The defaults are in bracket
 | Part | Variables |
 | --- | --- |
 | Toolbar and the small bars | `--ed-bar-back`, `--ed-bar-ink`, `--ed-bar-line`, `--ed-bar-hover`, `--ed-bar-on`, `--ed-bar-on-line`, `--ed-bar-field`, `--ed-bar-focus`, `--ed-bar-size`, `--ed-bar-round`, `--ed-bar-gap`, `--ed-bar-pad`, `--ed-bar-font` |
-| Small bars over the pages, the box behind a bar's ⋯, a button's note | `--ed-float-radius` (8px), `--ed-float-shadow` |
-| Lists (`/`, `+`, the other button, the grips' lists) | `--ed-list-back`, `--ed-list-ink`, `--ed-list-line`, `--ed-list-on` (the entry walked to), `--ed-list-hover`, `--ed-list-shadow`, `--ed-list-font`, `--ed-list-radius` (8px), `--ed-list-item-radius` (6px), `--ed-list-icon` (an entry's picture), `--ed-list-keys` (its keys and ›) |
+| Small bars over the pages, the box behind a bar's ⋯, a button's note | `--ed-float-back`, `--ed-float-pad` (3px 4px), `--ed-float-radius` (8px), `--ed-float-shadow` |
+| Lists (`/`, `+`, the other button, the grips' lists) | `--ed-list-back`, `--ed-list-ink`, `--ed-list-line`, `--ed-list-on` (the entry walked to), `--ed-list-hover`, `--ed-list-shadow`, `--ed-list-font`, `--ed-list-radius` (8px), `--ed-list-width` (least, 190px), `--ed-list-pad` (4px), `--ed-list-gap` (between picture, words and keys, 8px), `--ed-list-item-height` (least), `--ed-list-item-pad` (6px 10px), `--ed-list-item-radius` (6px), `--ed-list-icon-size` (16px), `--ed-list-icon` (an entry's picture), `--ed-list-keys` (its keys and ›) |
 | Grips of a table | `--ed-table-grip` (at rest), `--ed-table-grip-ink`, `--ed-table-grip-on` (under the mouse; the cell's grip), `--ed-table-grip-on-ink`, `--ed-table-grip-radius` (4px), `--ed-table-add` and `--ed-table-add-font` (the signs that add a row or a column), `--ed-table-pick` (the outline round picked cells) |
 | The grip and the sign beside a block | `--ed-grip-ink` (its dots), `--ed-grip-hover`, `--ed-grip-radius` (3px), `--ed-grip-rest` (how solid at rest, 0.55), `--ed-plus-ink`, `--ed-plus-font`; what both stand on, `.ed-block-handle`: `--ed-block-handle-back`, `--ed-block-handle-border` (as `border`), `--ed-block-handle-radius` (6px), `--ed-block-handle-shadow`. A pill round both is `--ed-block-handle-back: #fff; --ed-block-handle-border: 1px solid #dee2e6; --ed-block-handle-shadow: 0 1px 2px rgb(0 0 0 / .08)` |
 | Tips | `--ed-tip-back`, `--ed-tip-ink`, `--ed-tip-line`, `--ed-tip-radius` (6px), `--ed-tip-shadow`, `--ed-tip-font`, `--ed-tip-keys` |
-| Find and replace | `--ed-find-back`, `--ed-find-ink`, `--ed-find-line`, `--ed-find-accent`, `--ed-find-accent-ink`, `--ed-find-hover`, `--ed-find-radius` (10px), `--ed-find-shadow`, `--ed-find-font` |
-| Fields | `--ed-field-over`, `--ed-field-frame`, `--ed-field-carried` |
+| Find and replace | `--ed-find-back`, `--ed-find-ink`, `--ed-find-line`, `--ed-find-accent`, `--ed-find-accent-ink`, `--ed-find-hover`, `--ed-find-radius` (10px), `--ed-find-shadow`, `--ed-find-font`, `--ed-find-pad` (8px), `--ed-find-gap` (6px), `--ed-find-item-height` (28px: buttons and the boxes to type in), `--ed-find-item-radius` (6px), `--ed-find-field-width` (190px) |
+| Fields | `--ed-field-over`, `--ed-field-frame`, `--ed-field-carried`, `--ed-drop-caret` (the line where what is dragged would go) |
 | Ruler | `--ed-ruler-back`, `--ed-ruler-ink`, `--ed-ruler-accent`, `--ed-ruler-margin`, `--ed-ruler-font` |
 
 The grip, the sign and what they stand on also carry `part="grip"`, `part="plus"` and
@@ -481,6 +485,8 @@ server gives the same of a stored document: `/v1/docs/<doc>/old`.
   `view.pickedText()` gives what is picked as `{ text, from: { id, offset }, to: { id, offset } }` — the words and their two ends by block — for a note or a question about them, also in a document that is only read. The pages take the pointer: listen for `pointerup`, not `mouseup`, to know a pick is done.
   `view.boxOf(record)` says where what a record of `ask` tells of stands in the window (`{ left, top, width, height }` in pixels): what you anchor your own box beside a field or a picture to.
   `view.onPut = ({ name, changed, id }) => …` (the element's `put` event) tells you what a drag from your own list made when it was dropped: `id` is the new field's.
+  A field under the mouse is framed — a darker ground, and where the document may be written a bracket at each corner that draws the box larger or smaller, the corner across staying —; a press on a field in its line picks it whole and calls `view.onField(field)`; drawn along the words of a line it moves there, drawn off them it floats where it is let go, and keeps its id either way. `view.holdField(id)` keeps the frame on the field you show something beside (`null` lets it go), `view.pickField(id)` picks a field in its line whole (for your own copy or cut), `view.fieldPicked()` is the field that alone is picked, `view.onFieldOver = (field) => …` (the element's `fieldover` event) tells you the field the mouse came over, or `null`, and `view.fieldCursor = (field) => 'not-allowed'` gives the pointer over a field another than the usual hand. A field's `ink` (`set-field`) is the colour its name is written in while it waits.
+  `view.amend(work)` makes what `work` does part of the step taken last: one undo takes both back — the colour you give a field the user just put in, say.
 - **Suggestions**: `view.suggest(true, who)` — from then on what this user writes is a suggestion:
   in the text in its maker's colour (the `color` told by `ask('suggestions')`; green and red for a
   maker without a name), what it would take out struck through, waiting for
@@ -743,7 +749,8 @@ A sheet starts at the side the page around the editor does — at the right wher
 direction is `rtl` — unless `sheet: { rtl }` in the options or the document's own page says
 otherwise. Tables start at the sheet's side.
 
-- `view.setZoom(1.25)`; the wheel with Ctrl/⌘ and a pinch do the same.
+- `view.setZoom(1.25)`; the wheel with Ctrl/⌘ and a pinch do the same. `view.onZoom = (zoom) =>
+  …` is told each new size (the element's `zoom` event, detail `{ zoom }`).
 - A document may say that its pages end loosely — `view.run('set-page', { 'page-ends': 'loose' })`:
   a line may then stand alone at the foot of a page or the head of the next. Documents that come
   over from the old editor say so, to keep the pages they had; one that says nothing keeps two

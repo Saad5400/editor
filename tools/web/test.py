@@ -578,6 +578,54 @@ def tip_checks(browser, url):
     page.close()
 
 
+def theme_checks(browser, url):
+    """An application's items in the bar over picked text say what they are in a tip; the small bars, the lists and the find bar are laid out by CSS variables; the element tells when the size the pages are shown at changes."""
+    faults = []
+    page = browser.new_page(viewport={'width': 1100, 'height': 800})
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'element.html?menus'))
+    page.wait_for_function("window.heard.includes('ready')")
+    element = "document.querySelector('ed-editor')"
+    page.evaluate(f"""(async () => {{
+        const {{ menus }} = await import('./menus.js');
+        const editor = {element};
+        editor.style.cssText = '--ed-float-pad: 9px 11px; --ed-float-radius: 13px; --ed-list-item-height: 40px; --ed-list-icon-size: 22px; --ed-list-radius: 3px; --ed-find-item-height: 34px; --ed-find-radius: 2px';
+        editor.menus.destroy();
+        editor.menus = menus(editor.view, {{ picked: ['bold', {{ name: 'mine', label: 'Mine', glyph: 'M', keys: 'Mod+M', run: () => {{}} }}] }});
+        window.zooms = [];
+        editor.addEventListener('zoom', (event) => window.zooms.push(event.detail.zoom));
+        editor.view.focus();
+    }})()""")
+    page.keyboard.type('Some words here')
+    box = page.evaluate(f"(() => {{ const view = {element}.view; const b = view.boxOf(view.ask('blocks')[0]); return [b.left, b.top + 8]; }})()")
+    page.mouse.move(box[0] + 2, box[1])
+    page.mouse.down()
+    page.mouse.move(box[0] + 80, box[1], steps=4)
+    page.mouse.up()
+    page.wait_for_timeout(100)
+    bubble = page.evaluate("""(() => { const bar = document.querySelector('.ed-float .ed-bar'); const mine = bar?.querySelector('[data-item=mine]'); if (!bar) return null; const s = getComputedStyle(bar);
+        return [s.paddingTop, s.paddingLeft, s.borderTopLeftRadius, mine.hasAttribute('title'), mine.dataset.tip, Boolean(mine.dataset.tipKeys)]; })()""")
+    page.keyboard.press('End')
+    page.keyboard.press('Enter')
+    page.keyboard.type('/')
+    page.wait_for_timeout(50)
+    listed = page.evaluate("""(() => { const list = document.querySelector('.ed-list'); const item = list?.querySelector('button'); const icon = list?.querySelector('.ed-list-icon');
+        return list && [Math.round(item.getBoundingClientRect().height), Math.round(icon.getBoundingClientRect().width), getComputedStyle(list).borderTopLeftRadius]; })()""")
+    page.keyboard.press('Escape')
+    found = page.evaluate(f"""(async () => {{ const {{ finder }} = await import('./find.js'); const find = finder({element}.view, {{}}); find.open();
+        const bar = find.element; const button = bar.querySelector('button');
+        const said = [Math.round(button.getBoundingClientRect().height), getComputedStyle(bar).borderTopLeftRadius, button.hasAttribute('title'), Boolean(button.dataset.tip)];
+        find.destroy(); return said; }})()""")
+    page.evaluate(f"{element}.view.setZoom(1.5)")
+    page.evaluate(f"{element}.view.setZoom(1.5)")
+    page.evaluate(f"{element}.view.fitPage()")
+    zooms = page.evaluate("window.zooms")
+    check('an application\'s item over picked text has a tip; the small bars, the lists and the find bar are laid out by CSS variables; the element tells each new size of the pages',
+          bubble == ['9px', '11px', '13px', False, 'Mine', True] and listed == [40, 22, '3px'] and found == [34, '2px', False, True]
+          and len(zooms) == 2 and zooms[0] == 1.5 and zooms[1] < 1.5 and not faults, (bubble, listed, found, zooms, faults))
+    page.close()
+
+
 def table_grip_checks(browser, url):
     """The table under the mouse or the caret has grips for its row, its column, itself and the caret's cell, signs that add a row and a column at its end, and an outline round the cells picked."""
     faults = []
@@ -4904,6 +4952,7 @@ def main():
         table_bar_checks(browser, url)
         tip_checks(browser, url)
         table_grip_checks(browser, url)
+        theme_checks(browser, url)
         field_name_checks(browser, url)
         menu_checks(browser, url)
         put_checks(browser, url)

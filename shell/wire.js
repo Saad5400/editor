@@ -292,7 +292,13 @@ export function look(bytes) {
     const at_ = attrs['block-id'] === undefined ? null : { id: attrs['block-id'], offset: attrs.offset ?? 0 };
     delete attrs['block-id'];
     delete attrs.offset;
-    return { canUndo: (all[0] & 1) !== 0, canRedo: (all[0] & 2) !== 0, kind, props, mixed, attrs, size, at: at_ };
+    // How the text is seen, its block's look with its own: true, false, or null where part is so.
+    const seen = {};
+    for (const name of ['bold', 'italic', 'underline', 'strike']) {
+        seen[name] = attrs[`${name}-seen`] ?? null;
+        delete attrs[`${name}-seen`];
+    }
+    return { canUndo: (all[0] & 1) !== 0, canRedo: (all[0] & 2) !== 0, kind, props, mixed, attrs, size, at: at_, seen };
 }
 
 /**

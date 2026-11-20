@@ -169,13 +169,17 @@ fn look(props: &Props, style: &mut TextStyle) {
     {
         style.highlight = Some(ed_api::display::Color(color));
     }
-    // Text that says it is not bold is not, also where its block's text is: a title's.
-    if let Some(AttrValue::Bool(bold)) = props.get(key(BOLD)) {
-        style.bold = *bold;
+    // Text that says it is not bold is not, also where its block's text is: a title's; so of the others.
+    for (name, field) in [
+        (BOLD, &mut style.bold),
+        (ITALIC, &mut style.italic),
+        (UNDERLINE, &mut style.underline),
+        (STRIKE, &mut style.strike),
+    ] {
+        if let Some(AttrValue::Bool(said)) = props.get(key(name)) {
+            *field = *said;
+        }
     }
-    style.italic |= on(props, ITALIC);
-    style.underline |= on(props, UNDERLINE);
-    style.strike |= on(props, STRIKE);
     if let Some(AttrValue::Str(family)) = props.get(key(FONT)) {
         style.families.insert(0, Arc::clone(family));
     }
@@ -239,37 +243,54 @@ fn picked(tx: &Tx<'_>) -> Vec<(NodeId, u64, u64)> {
     tx.spans().into_iter().filter(|(_, from, to)| to > from).collect()
 }
 
-/// Turn a yes-or-no property off if all of the picked text has it, on otherwise.
+/// Whether a block's text is so of itself — a title's bold — before what its stretches say.
+fn of_itself(tx: &Tx<'_>, node: NodeId, name: &str) -> bool {
+    tx.starts_as(node).is_some_and(|look| match name {
+        BOLD => look.bold,
+        ITALIC => look.italic,
+        UNDERLINE => look.underline,
+        STRIKE => look.strike,
+        _ => false,
+    })
+}
+
+/// What a stretch says of a yes-or-no property, as it is seen: what it says itself, or what its
+/// block gives its text where it says nothing.
+fn seen(props: &Props, name: &str, unsaid: bool) -> bool {
+    match props.get(key(name)) {
+        Some(AttrValue::Bool(on)) => *on,
+        _ => unsaid,
+    }
+}
+
+/// Turn a yes-or-no property off if all of the picked text is seen to have it, on otherwise.
+/// Text is so where it says so, and where it says nothing in a block whose text is so of itself —
+/// a title's bold: there it is made plain by saying it is not, and so again by saying nothing.
 fn toggle(tx: &mut Tx<'_>, name: &str) -> Result<Applied, CommandError> {
     let key = key(name);
     let spans = picked(tx);
     if spans.is_empty() {
-        return Ok(carry(tx, key, |props| (!on(props, name)).then_some(AttrValue::Bool(true))));
+        let Some((node, ..)) = tx.typing() else {
+            return Ok(Applied::NotApplicable);
+        };
+        let unsaid = of_itself(tx, node, name);
+        return Ok(carry(tx, key, |props| {
+            let wanted = !seen(props, name, unsaid);
+            (wanted != unsaid).then_some(AttrValue::Bool(wanted))
+        }));
     }
-    // Text is bold where it says so, and where it says nothing in a block whose text is bold of
-    // itself — a title's. Toggling follows what is seen: there, text is made plain by saying it
-    // is not bold, and bold again by saying nothing.
-    let of_itself = |node: NodeId| name == BOLD && tx.starts_as(node).is_some_and(|look| look.bold);
     let has = |(node, from, to): &(NodeId, u64, u64)| {
-        let unsaid = of_itself(*node);
+        let unsaid = of_itself(tx, *node, name);
         tx.doc().ids_between(*node, *from, *to).is_some_and(|ids| {
-            ids.iter().all(|range| {
-                let props = tx.doc().char_props(range);
-                props.iter().all(|(_, props)| match props.get(key) {
-                    Some(AttrValue::Bool(on)) => *on,
-                    _ => unsaid,
-                })
-            })
+            ids.iter()
+                .all(|range| tx.doc().char_props(range).iter().all(|(_, props)| seen(props, name, unsaid)))
         })
     };
-    let all = spans.iter().all(has);
-    let spans: Vec<_> = spans.into_iter().map(|(node, from, to)| (node, from, to, of_itself(node))).collect();
+    let wanted = !spans.iter().all(has);
+    let spans: Vec<_> =
+        spans.into_iter().map(|(node, from, to)| (node, from, to, of_itself(tx, node, name))).collect();
     for (node, from, to, unsaid) in spans {
-        let value = match (all, unsaid) {
-            (true, true) => Some(AttrValue::Bool(false)),
-            (true, false) | (false, true) => None,
-            (false, false) => Some(AttrValue::Bool(true)),
-        };
+        let value = (wanted != unsaid).then_some(AttrValue::Bool(wanted));
         tx.set_props(node, from, to, vec![(key, value)])?;
     }
     Ok(Applied::Yes)

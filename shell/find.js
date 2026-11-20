@@ -14,6 +14,8 @@
 //
 // Answers `{ open(replace), close(), destroy(), element }`.
 
+import { tip } from './tip.js';
+
 export const WORDS = {
     ar: {
         find: 'ابحث في المستند',
@@ -45,15 +47,15 @@ export const WORDS = {
 
 const STYLE = `
 .ed-find-holder { position: sticky; top: 0; left: 0; height: 0; z-index: 6; }
-.ed-find { position: absolute; top: 8px; inset-inline-end: 12px; display: grid; gap: 6px; padding: 8px; border-radius: var(--ed-find-radius, 10px);
+.ed-find { position: absolute; top: 8px; inset-inline-end: 12px; display: grid; gap: var(--ed-find-gap, 6px); padding: var(--ed-find-pad, 8px); border-radius: var(--ed-find-radius, 10px);
   background: var(--ed-find-back, #fff); color: var(--ed-find-ink, #212529); border: 1px solid var(--ed-find-line, #dee2e6);
   box-shadow: var(--ed-find-shadow, 0 4px 16px rgb(0 0 0 / 0.18)); font: var(--ed-find-font, 14px system-ui, sans-serif); }
 .ed-find[hidden] { display: none; }
 .ed-find-row { display: flex; align-items: center; gap: 4px; }
-.ed-find input { width: 190px; padding: 5px 8px; border: 1px solid var(--ed-find-line, #dee2e6); border-radius: 6px;
+.ed-find input { width: var(--ed-find-field-width, 190px); height: var(--ed-find-item-height, auto); box-sizing: border-box; padding: 5px 8px; border: 1px solid var(--ed-find-line, #dee2e6); border-radius: var(--ed-find-item-radius, 6px);
   background: transparent; color: inherit; font: inherit; }
 .ed-find input:focus { outline: 2px solid var(--ed-find-accent, #1c7ed6); outline-offset: -1px; }
-.ed-find button { min-width: 28px; height: 28px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent;
+.ed-find button { min-width: var(--ed-find-item-height, 28px); height: var(--ed-find-item-height, 28px); padding: 0 6px; border: 0; border-radius: var(--ed-find-item-radius, 6px); background: transparent;
   color: inherit; font: inherit; cursor: pointer; }
 .ed-find button:hover:not(:disabled) { background: var(--ed-find-hover, rgb(0 0 0 / 0.07)); }
 .ed-find button:disabled { opacity: 0.4; cursor: default; }
@@ -79,8 +81,8 @@ export function finder(view, { lang, words = {}, replace = true } = {}) {
     const say = { ...WORDS[spoken], ...words };
     const make = (tag, props = {}) => Object.assign(doc.createElement(tag), props);
     const button = (name, sign) => {
-        const made = make('button', { type: 'button', textContent: sign, title: say[name] });
-        made.setAttribute('aria-label', say[name]);
+        const made = make('button', { type: 'button', textContent: sign });
+        tip(view, made, say[name]);
         made.dataset.does = name;
         return made;
     };

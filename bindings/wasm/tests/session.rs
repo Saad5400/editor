@@ -674,6 +674,55 @@ fn a_table_of_one_cell_is_copied_as_a_table_and_words_picked_in_it_as_words() {
 }
 
 #[test]
+fn a_look_is_turned_by_how_the_text_is_seen_and_the_look_says_how_it_is_seen() {
+    let mut session = open(7);
+    let seen = |session: &Session| -> Vec<String> {
+        let attrs = look_all(session).attrs;
+        ["bold-seen", "italic-seen", "underline-seen", "strike-seen"]
+            .iter()
+            .map(|name| {
+                attrs
+                    .iter()
+                    .find(|(said, _)| said == name)
+                    .map_or("missing".to_owned(), |(_, value)| value.clone())
+            })
+            .collect()
+    };
+    let all = |request: Request| request.press(LINE_START, false).press(LINE_END, true);
+    // A title is bold of itself: seen bold, though its text says nothing of it.
+    let title = Request::default().typed("Head").run(heading::SET_HEADING, &[("level", Arg::Int(1))]);
+    send(&mut session, all(title));
+    assert_eq!(seen(&session), ["true", "false", "false", "false"]);
+    // Made plain, it says so; made bold again it says nothing, and is seen bold.
+    send(&mut session, Request::default().run(marks::TOGGLE_BOLD, &[]));
+    assert_eq!(seen(&session)[0], "false");
+    assert!(session.html().contains("font-weight:normal"), "{}", session.html());
+    send(&mut session, Request::default().run(marks::TOGGLE_BOLD, &[]));
+    assert_eq!((seen(&session)[0].as_str(), session.html().contains("font-weight")), ("true", false));
+    // At the caret in a title: what is typed next is plain, then bold again.
+    send(&mut session, Request::default().press(LINE_END, false).run(marks::TOGGLE_BOLD, &[]));
+    assert_eq!(seen(&session)[0], "false");
+    send(&mut session, Request::default().typed(" plain"));
+    assert!(
+        session.html().contains(r#"<span style="font-weight:normal;"> plain</span>"#),
+        "{}",
+        session.html()
+    );
+    // Italic, underlined and struck through: on over the whole title, then off, each by how it is seen.
+    for (which, toggle) in
+        [(1, marks::TOGGLE_ITALIC), (2, marks::TOGGLE_UNDERLINE), (3, marks::TOGGLE_STRIKE)]
+    {
+        send(&mut session, all(Request::default()).run(toggle, &[]));
+        let on = seen(&session)[which].clone();
+        send(&mut session, Request::default().run(toggle, &[]));
+        assert_eq!((on.as_str(), seen(&session)[which].as_str()), ("true", "false"), "{toggle}");
+    }
+    // Part bold and part not: neither.
+    send(&mut session, Request::default().press(LINE_START, false).press(LINE_END, true));
+    assert_eq!(seen(&session)[0], "null");
+}
+
+#[test]
 fn text_of_a_title_that_says_it_is_not_bold_is_copied_and_brought_so() {
     use ed_product_clm::{clause, paste};
     let mut session = open(7);
@@ -1072,7 +1121,14 @@ struct Shown {
     attrs: Vec<(String, String)>,
 }
 
+/// What `look` says without how the text is seen (`bold-seen` and the like), which `look_all` keeps.
 fn look(session: &Session) -> Shown {
+    let mut shown = look_all(session);
+    shown.attrs.retain(|(name, _)| !name.ends_with("-seen"));
+    shown
+}
+
+fn look_all(session: &Session) -> Shown {
     let bytes = session.look();
     let all = words(&bytes);
     let mut at = 1;

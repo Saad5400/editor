@@ -54,6 +54,9 @@ pub struct Look {
     /// The kind of the block the moving end is in, and its attributes.
     pub kind: Option<KindId>,
     pub attrs: BTreeMap<AttrKey, AttrValue>,
+    /// How the text is seen, its block's look and its own together: bold, italic, underlined,
+    /// struck through; `None` where some of it is and some is not.
+    pub shown: [Option<bool>; 4],
 }
 
 /// What to draw with a page besides its content: `behind` under the text, `front` over it.
@@ -596,9 +599,11 @@ impl View {
         }
         let (first, last) = if self.order(head, kept).is_le() { (head, kept) } else { (kept, head) };
         let mut all: Vec<Props> = Vec::new();
+        let mut pieces: Vec<(NodeId, Props)> = Vec::new();
         if first.node == last.node && first.offset == last.offset {
             let typed = doc.inherited_at(head.node, head.offset).unwrap_or_default();
             all.push(typed.with(self.editor.carried()));
+            pieces.extend(all.iter().map(|props| (head.node, props.clone())));
         } else {
             let mut inside = false;
             for node in text_nodes(doc) {
@@ -609,7 +614,10 @@ impl View {
                 let from = if node == first.node { first.offset } else { 0 };
                 let to = if node == last.node { last.offset } else { doc.text_len(node).unwrap_or(0) };
                 for range in doc.ids_between(node, from, to).iter().flat_map(ed_base::IdRangeSet::iter) {
-                    all.extend(doc.char_props(range).into_iter().map(|(_, props)| props));
+                    for (_, props) in doc.char_props(range) {
+                        pieces.push((node, props.clone()));
+                        all.push(props);
+                    }
                 }
                 if node == last.node {
                     break;
@@ -617,6 +625,18 @@ impl View {
             }
         }
         let keys: BTreeSet<PropKey> = all.iter().flat_map(|props| props.iter().map(|(key, _)| key)).collect();
+        // How each piece is seen: the look its block starts from with what it says itself.
+        let registry = self.editor.registry();
+        let mut seen: Vec<[bool; 4]> = Vec::new();
+        for (node, props) in &pieces {
+            let start = doc.node(*node).and_then(|node| registry.starts_as(&node)).unwrap_or_default();
+            let style = registry.styles().text(props, &start);
+            seen.push([style.bold, style.italic, style.underline, style.strike]);
+        }
+        for (which, shown) in look.shown.iter_mut().enumerate() {
+            let first = seen.first().and_then(|one| one.get(which).copied());
+            *shown = first.filter(|first| seen.iter().all(|one| one.get(which) == Some(first)));
+        }
         for key in keys {
             let value = all.first().and_then(|props| props.get(key));
             match value.filter(|value| all.iter().all(|props| props.get(key) == Some(value))) {

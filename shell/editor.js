@@ -1165,8 +1165,11 @@ export class EditorView {
         this.host.scrollTop = Math.max(0, this.top(page) + down * next);
         this.draw();
         // What a toolbar shows of the size changed, though nothing of the document did.
-        this.told();
+        this.told();        this.onZoom(this.zoom);
     }
+
+    /** What happens when the pages are shown at another size: handed the size, 1 for their true one. */
+    onZoom() {}
 
     /** The room between two pages: none where the document is read as one column. */
     get gap() {

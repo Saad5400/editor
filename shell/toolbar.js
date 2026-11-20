@@ -54,7 +54,7 @@ export const DRAWN = {
     clear: 'M3 13h10M5 3h7M8.5 3L6 11M12.5 8.5l-3 3M9.5 8.5l3 3',
 };
 
-const mark = (prop) => (look) => look.props[prop] === true && !look.mixed.includes(prop);
+const mark = (prop) => (look) => (look.seen && prop in look.seen ? look.seen[prop] === true : look.props[prop] === true && !look.mixed.includes(prop));
 const attr = (name, value) => (look) => look.attrs[name] === value;
 const command = (name, args = {}) => ({ command: [name, args], run: (view) => view.run(name, args) });
 const given = (name, key = 'value', none = '') => (view, value) => view.run(name, value === none ? {} : { [key]: value });

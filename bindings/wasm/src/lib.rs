@@ -1627,7 +1627,8 @@ impl Session {
             let offset = AttrValue::Int(i64::try_from(at.offset).unwrap_or(i64::MAX));
             (AttrValue::Str(Arc::from(at.node.to_string())), offset)
         });
-        let told = usize::from(shown.is_some()).saturating_add(stands.as_ref().map_or(0, |_| 2));
+        let told =
+            usize::from(shown.is_some()).saturating_add(stands.as_ref().map_or(0, |_| 2)).saturating_add(4);
         out.count(attrs.len().saturating_add(told));
         for (name, found) in attrs {
             out.bytes(name.as_str().as_bytes());
@@ -1636,6 +1637,13 @@ impl Session {
         if let Some(size) = &shown {
             out.bytes(b"size-shown");
             value(&mut out, size);
+        }
+        // How the text is seen, its block's look with its own (`bold-seen` and the like): null where
+        // part of it is so and part is not.
+        let seen = [b"bold-seen".as_slice(), b"italic-seen", b"underline-seen", b"strike-seen"];
+        for (name, shown) in seen.into_iter().zip(look.shown) {
+            out.bytes(name);
+            value(&mut out, &shown.map_or(AttrValue::Null, AttrValue::Bool));
         }
         if let Some((block, offset)) = &stands {
             out.bytes(b"block-id");
