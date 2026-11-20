@@ -92,6 +92,9 @@ const STYLE = `
   border: 1px solid var(--ed-field-frame, #1c7ed6); opacity: 0.6; pointer-events: none; z-index: 3; }
 .ed-drop-caret { position: absolute; width: 2px; margin-left: -1px; background: var(--ed-drop-caret, #1c7ed6); pointer-events: none; z-index: 3; }
 .ed-drop { position: absolute; height: 2px; background: #1c7ed6; pointer-events: none; z-index: 2; }
+.ed-carry-ghost { position: absolute; box-sizing: border-box; pointer-events: none; z-index: 3; opacity: var(--ed-carry-ghost-opacity, 0.5);
+  background: var(--ed-carry-ghost-back, rgb(28 126 214 / 0.08)); border: var(--ed-carry-ghost-border, 1px dashed #1c7ed6); border-radius: var(--ed-carry-ghost-radius, 4px);
+  box-shadow: var(--ed-carry-ghost-shadow, 0 4px 14px rgb(0 0 0 / 0.12)); }
 .ed-menu { position: absolute; z-index: 4; display: flex; gap: 2px; padding: 3px; border-radius: 8px; background: #212529;
   box-shadow: 0 2px 8px rgb(0 0 0 / 0.3); touch-action: none; white-space: nowrap; }
 .ed-menu button { border: 0; border-radius: 6px; padding: 8px 12px; background: transparent; color: #fff; font: inherit; font-size: 14px; }
@@ -2974,9 +2977,51 @@ export class EditorView {
             return;
         }
         if (!this.carried.moved) {
-            this.fade(this.ask('blocks', { ref: String(this.carried.block.id) })?.[0]?.frames ?? null);
+            const frames = this.ask('blocks', { ref: String(this.carried.block.id) })?.[0]?.frames ?? null;
+            this.fade(frames);
+            // A faint copy of the block's box follows the pointer, held where it was taken.
+            const first = frames?.[0];
+            if (first) {
+                const box = this.boxOf(first);
+                this.carryGhost = this.host.ownerDocument.createElement('div');
+                this.carryGhost.className = 'ed-carry-ghost';
+                this.carryGhost.style.width = `${box.width}px`;
+                this.carryGhost.style.height = `${Math.min(box.height, 160)}px`;
+                this.carried.held = [startX - box.left, startY - box.top];
+                this.pages.append(this.carryGhost);
+            }
         }
         this.carried.moved = true;
+        this.carried.pointer = { clientX: event.clientX, clientY: event.clientY };
+        if (this.carryGhost) {
+            const pages = this.pages.getBoundingClientRect();
+            const [dx, dy] = this.carried.held;
+            this.carryGhost.style.left = `${event.clientX - pages.left - dx}px`;
+            this.carryGhost.style.top = `${event.clientY - pages.top - dy}px`;
+        }
+        // Near the window's upper or lower edge the pages scroll under the carried block, faster nearer it.
+        if (!this.carryScroll) {
+            const roll = () => {
+                this.carryScroll = 0;
+                const held = this.carried?.pointer;
+                if (!held) {
+                    return;
+                }
+                const box = this.host.getBoundingClientRect();
+                const near = 40;
+                const past = held.clientY < box.top + near ? held.clientY - box.top - near : held.clientY > box.bottom - near ? held.clientY - box.bottom + near : 0;
+                if (past === 0) {
+                    return;
+                }
+                const before = this.host.scrollTop;
+                this.host.scrollTop = before + Math.sign(past) * Math.min(40, 4 + Math.abs(past) / 2);
+                if (this.host.scrollTop !== before) {
+                    this.carry(held);
+                }
+                this.carryScroll ||= requestAnimationFrame(roll);
+            };
+            this.carryScroll = requestAnimationFrame(roll);
+        }
         const { page, x, y } = this.place(event);
         const over = this.blockAt(page, x, y) ?? this.blocksOn(page)[0];
         if (!over) {
@@ -3001,6 +3046,10 @@ export class EditorView {
         const carried = this.carried;
         this.carried = null;
         this.dropLine?.remove();
+        this.carryGhost?.remove();
+        this.carryGhost = null;
+        cancelAnimationFrame(this.carryScroll);
+        this.carryScroll = 0;
         if (this.faded) {
             this.fade(null);
         }

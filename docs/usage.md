@@ -319,7 +319,10 @@ The grip, the sign and what they stand on also carry `part="grip"`, `part="plus"
 `view.gripsInCells` is true (the element's `grips-in-cells` attribute, `mount`'s `gripsInCells`).
 
 What is carried — a field taken by the mouse, a block taken by its grip — is shown faint where it
-was until it is let go. `view.fade(boxes)` does it for boxes of your own (`{ page, x, y, width,
+was until it is let go. A block carried by its grip has a faint copy of its box at the pointer
+(`.ed-carry-ghost`: `--ed-carry-ghost-back`, `--ed-carry-ghost-border` as `border`,
+`--ed-carry-ghost-radius`, `--ed-carry-ghost-shadow`, `--ed-carry-ghost-opacity`), and within 40
+pixels of the window's upper or lower edge the pages scroll under it, faster nearer the edge. `view.fade(boxes)` does it for boxes of your own (`{ page, x, y, width,
 height }`, as `ask` tells them; `null` shows them as they are), at `view.fadedTo` of their
 strength (0.4). A field picked whole is framed, not coloured as picked text.
 

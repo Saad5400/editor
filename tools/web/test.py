@@ -867,6 +867,41 @@ def round_four_checks(browser, url):
     timed.close()
 
 
+def carry_checks(browser, url):
+    """A block carried by its grip has a faint copy of itself at the pointer, and near the window's lower edge the pages scroll under it."""
+    faults = []
+    page = browser.new_page(viewport={'width': 1000, 'height': 600})
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'element.html?menus'))
+    page.wait_for_function("window.heard.includes('ready')")
+    view = "document.querySelector('ed-editor').view"
+    page.evaluate(f"""(async () => {{ const v = {view}; v.focus(); for (let n = 0; n < 80; n += 1) {{ v.run('insert-text', {{ text: `Paragraph ${{n}}` }}); if (n < 79) v.run('split-block'); }}
+        v.host.scrollTop = 0; await v.whenComplete(); }})()""")
+    first = page.evaluate(f"(() => {{ const v = {view}; const b = v.boxOf(v.ask('blocks')[0]); return [b.left + 10, b.top + 6]; }})()")
+    page.mouse.move(first[0], first[1])
+    page.mouse.move(first[0] + 2, first[1])
+    grip = page.evaluate("(() => { const g = document.querySelector('.ed-grip').getBoundingClientRect(); return [g.left + g.width / 2, g.top + g.height / 2]; })()")
+    page.mouse.move(grip[0], grip[1])
+    page.mouse.down()
+    page.mouse.move(grip[0] + 20, grip[1] + 60, steps=4)
+    ghost = page.evaluate("(() => { const g = document.querySelector('.ed-carry-ghost'); if (!g) return null; const r = g.getBoundingClientRect(); return [r.top, r.width > 50]; })()")
+    page.mouse.move(grip[0] + 20, grip[1] + 120, steps=3)
+    ghost2 = page.evaluate("(() => { const g = document.querySelector('.ed-carry-ghost'); return g ? g.getBoundingClientRect().top : null; })()")
+    host = page.evaluate(f"(() => {{ const r = {view}.host.getBoundingClientRect(); return [r.bottom, {view}.host.scrollTop]; }})()")
+    page.mouse.move(grip[0] + 20, host[0] - 8, steps=3)
+    page.wait_for_timeout(600)
+    scrolled = page.evaluate(f"{view}.host.scrollTop")
+    page.mouse.up()
+    after = page.evaluate("[document.querySelectorAll('.ed-carry-ghost').length]")
+    page.wait_for_timeout(100)
+    still = page.evaluate(f"{view}.host.scrollTop")
+    page.wait_for_timeout(200)
+    check('a block carried by its grip has a faint copy at the pointer, the pages scroll under it at the window\'s edge, and both stop when it is let go',
+          ghost is not None and ghost[1] and ghost2 - ghost[0] > 40 and scrolled > host[1] + 100 and after == [0] and page.evaluate(f"{view}.host.scrollTop") == still and not faults,
+          (ghost, ghost2, host, scrolled, after, still, faults))
+    page.close()
+
+
 def table_grip_checks(browser, url):
     """The table under the mouse or the caret has grips for its row, its column, itself and the caret's cell, signs that add a row and a column at its end, and an outline round the cells picked."""
     faults = []
@@ -5344,6 +5379,7 @@ def main():
         round_three_checks(browser, url)
         grip_gap_checks(browser, url)
         round_four_checks(browser, url)
+        carry_checks(browser, url)
         field_name_checks(browser, url)
         menu_checks(browser, url)
         put_checks(browser, url)
