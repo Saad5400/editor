@@ -99,20 +99,40 @@ follows its source.
 
 ## Status
 
-Done (branch `main-sync/language-columns`): the importer keeps rows of other widths, parts or
-numbers of columns as tables of their own, shares a narrow column's room (a third), and makes a
-block with no letters read as its cell's language; 2 — `plugins/languages` says the attributes,
-the importer reads them all and the CLM export writes a table of languages back as
-`parallelRow`s; 4 — `Registrar::label_through` (core `Layouts::label_through`): a table that
-says its languages is counted through, each cell of a row from the same number, the row as far
-as its cell that went furthest. A holder with such a table is not kept between versions (its
-labels are worked out again).
+Pushed to main (2547114) and deployed to CLM's local stack on 2026-11-20 (image
+`adalah-it/editor-server`, `clm-editor` recreated, `public/editor/shell/pkg` replaced).
 
-Why it was urgent: before these changes, opening an old two-language contract on CLM's new page
-saved it back as an ordinary table (the export wrote `table`), losing its languages for good.
-CLM's `tests/Feature/EditorDocumentsTest.php` ("keeps a contract in two languages…") pins the
-round trip through the server.
+Done:
+- The importer splits rows of other widths, parts or column counts into tables of their own,
+  shares a narrow column's room (a third), and makes a block with no letters read as its cell's
+  language.
+- 2 — `plugins/languages` says the attributes; the importer reads them all; the CLM export writes
+  a table of languages back as `parallelRow`s (divider, widths, gap, section, show; cells' lang
+  and translation digests). This stopped the loss: before it, opening an old two-language
+  contract on CLM's new page saved it back as an ordinary table. Checked by CLM
+  `tests/Feature/EditorDocumentsTest.php` ("keeps a contract in two languages…") and live: a
+  contract opened and saved on `?next=1` shows its rows, shared numbers and its one-language row
+  on the old page (`?next=0`).
+- 4 — `Registrar::label_through` (core `Layouts::label_through`): a table that says its
+  languages is counted through; each cell of a row starts from the same number and the row goes
+  as far as its furthest cell. A holder with such a table is not kept between versions; its
+  labels are worked out again.
 
-To do, in order: 3 (show and stacked) → 5 and 6 (commands, keys, questions) → 7 (files) → 9 (fonts) → 10 (CLM,
-after origin/main is merged into `feat/new-editor`, because main's Vue files are needed).
-Decisions 1, 2 and 5 touch the table plugin and need agreement with whoever owns tables.
+Seen live and still to do, in this order:
+1. 3 — `row-show` and `all` in `plugins/table/src/layout.rs`. Today a row that shows one
+   language shows all of them on the new page. Build on `tables`' grid work: a row keeps pushing
+   `rule()`, and a hidden cell's vertical line is left out of that row's `edges`.
+2. The outline (`ask('blocks')` titles / CLM `useEditorOutline`) lists a clause once per
+   language. List it once per row, by the first language that has it, as main's `PagesPanel`
+   does.
+3. 5 and 6 — commands, keys, `ask('languages')`; `ask('fields')` says `hidden`.
+4. 7 — HTML and Word files (the PDF already follows the layout).
+5. 9 — script fonts loaded when a text needs them.
+6. 10 — CLM: main's `EditorBilingualTool.vue`, `BilingualSettingsDialog.vue`,
+   `BilingualEndDialog.vue`, `languages.ts` and `useContractBilingualTranslator` behind a
+   `BilingualEditor` adapter (Tiptap implementation plus engine implementation in
+   `resources/js/lib/edBilingual.ts`), shown through `ToolsMenuGroup` on EditNext. Verify live,
+   the PDF included.
+
+Test data: `/home/saad/code/editor/target/bg/main-sync/make.php` (tinker) makes a two-language
+contract for QA user 2 and prints a session cookie; `shot.py` screenshots `?next=1` and `?next=0`.
