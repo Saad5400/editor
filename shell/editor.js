@@ -42,6 +42,10 @@ export const WORDS = {
     en: { copy: 'Copy', cut: 'Cut', paste: 'Paste', all: 'Select all', link: 'Link address', ok: 'OK', remove: 'Remove', cancel: 'Cancel', alt: 'What the picture shows, in words', grip: 'Drag to move the block', gripMenu: 'Drag to move the block, or press for what can be done with it', plus: 'Put something in here', change: 'Change the link', text: 'Document text. To leave the editor press Escape, then Tab', blank: 'blank', heading: 'Heading:', item: 'List item:' },
 };
 
+/** How the engine colours what is picked, and the caret, as the display list says them. */
+const PICKED_INK = 'rgb(51 144 255 / 0.333)';
+const CARET_INK = 'rgb(0 0 0)';
+
 const A4 = { width: 595, height: 842, top: 72, bottom: 72, start: 72, end: 72, rtl: false };
 
 const STYLE = `
@@ -608,6 +612,29 @@ export class EditorView {
         const inside = (field) => field.page === page && (within(field) || further(field).some(within));
         // The last drawn lies on top: a field that floats over one in the line is the one clicked.
         return this.fieldsKnown().filter(inside).pop() ?? null;
+    }
+
+    /**
+     * The colour a CSS variable of the page says, as the canvas paints it; null where it says none.
+     * Read again only when the page's style may have changed: once a frame.
+     */
+    cssColor(name) {
+        const now = typeof performance === 'undefined' ? 0 : Math.floor(performance.now() / 16);
+        if (this.inks?.frame !== now) {
+            this.inks = { frame: now, said: new Map(), style: getComputedStyle(this.host) };
+        }
+        if (!this.inks.said.has(name)) {
+            const said = this.inks.style.getPropertyValue(name).trim();
+            let ink = null;
+            if (said) {
+                this.painter ??= this.host.ownerDocument.createElement('canvas').getContext('2d');
+                this.painter.fillStyle = '#000';
+                this.painter.fillStyle = said;
+                ink = this.painter.fillStyle;
+            }
+            this.inks.said.set(name, ink);
+        }
+        return this.inks.said.get(name);
     }
 
     /** Every field as `ask('fields')` tells it, kept until something changes. */
@@ -1819,7 +1846,9 @@ export class EditorView {
         // A field picked whole is framed, not coloured as picked text; what is carried is shown faint where it was.
         const whole = this.fieldPicked();
         const faded = (this.faded ?? []).filter((box) => box.page === page);
-        const stamp = `${width}x${height} ${digest} ${signature(marks)} ${this.focused} ${this.othersStamp} ${this.backdrop} ${paper?.ready} ${lined ? `${under.x}-${caret.x}` : ''} ${hinted} ${whole?.id ?? ''} ${JSON.stringify(faded)}`;
+        // The colour of what is picked and of the caret, where the page's CSS says them.
+        const [pickedInk, caretInk] = [this.cssColor('--ed-selection'), this.cssColor('--ed-caret')];
+        const stamp = `${pickedInk} ${caretInk} ${width}x${height} ${digest} ${signature(marks)} ${this.focused} ${this.othersStamp} ${this.backdrop} ${paper?.ready} ${lined ? `${under.x}-${caret.x}` : ''} ${hinted} ${whole?.id ?? ''} ${JSON.stringify(faded)}`;
         if (entry.drawn === stamp) {
             return;
         }
@@ -1829,6 +1858,20 @@ export class EditorView {
             entry.items = list(this.engine.page(page));
         }
         const { behind, front } = overlay(marks);
+        if (pickedInk) {
+            for (const item of behind) {
+                if (item.fill === PICKED_INK) {
+                    item.fill = pickedInk;
+                }
+            }
+        }
+        if (caretInk) {
+            for (const item of front) {
+                if (item.fill === CARET_INK) {
+                    item.fill = caretInk;
+                }
+            }
+        }
         const { items } = entry;
         for (const canvas of [entry.main, entry.front]) {
             if (canvas.width !== width || canvas.height !== height) {

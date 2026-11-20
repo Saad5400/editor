@@ -795,6 +795,78 @@ def grip_gap_checks(browser, url):
     page.close()
 
 
+def round_four_checks(browser, url):
+    """What is picked and the caret take the page's colours; table grips run a part of their line and the corner's has a size of its own; an entry may open a panel of the application's; fonts the document does not name are not fetched until it does."""
+    faults = []
+    page = browser.new_page(viewport={'width': 1100, 'height': 800})
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    fetched = []
+    page.on('request', lambda r: fetched.append(r.url) if '/fixtures/fonts/' in r.url else None)
+    page.goto(url.replace('index.html', 'element.html?menus'))
+    page.wait_for_function("window.heard.includes('ready')")
+    element = "document.querySelector('ed-editor')"
+    view = f"{element}.view"
+    # Only the first family, where letters fall back to, is fetched: the document names no other.
+    start = page.evaluate(f"[{view}.fontsLoaded(), Object.keys({view}.started).sort()]")
+    first = [url.rsplit('/', 1)[-1] for url in fetched]
+    page.evaluate(f"(() => {{ const v = {view}; v.focus(); v.run('insert-text', {{ text: 'Some words in another face' }}); v.run('pick-block', {{ ref: v.ask('blocks')[0].id, from: 0, to: 4 }}); v.run('set-font', {{ value: 'crimson' }}); }})()")
+    page.wait_for_function(f"{view}.fontsLoaded().includes('crimson')")
+    later = page.evaluate(f"{view}.fontsLoaded()")
+    check('only the fonts the document names are fetched at the start, and a family chosen later is fetched then',
+          start[0] == ['amiri'] and start[1] == ['fonts', 'program', 'ready', 'room', 'start'] and first == ['Amiri-Regular.ttf'] and later == ['amiri', 'crimson'], (start, first, later))
+    # What is picked and the caret are painted in the page's colours.
+    page.evaluate(f"{element}.style.cssText = '--ed-selection: rgb(0 200 0 / 0.5); --ed-caret: rgb(220 0 0)'")
+    page.evaluate(f"(() => {{ const v = {view}; v.run('pick-block', {{ ref: v.ask('blocks')[0].id, from: 0, to: 10 }}); v.draw(); }})()")
+    page.wait_for_timeout(100)
+    painted = page.evaluate(f"""(() => {{ const v = {view}; const c = document.querySelector('.ed-page canvas'); const r = c.width / c.clientWidth, k = v.scale / 64 * r; const b = v.ask('blocks')[0];
+        const d = c.getContext('2d').getImageData(b.x * k, b.y * k, 40 * r, 10 * r).data; let green = 0, blue = 0; for (let i = 0; i < d.length; i += 4) {{ green += d[i + 1] > d[i] + 40 && d[i + 1] > d[i + 2] + 40 ? 1 : 0; blue += d[i + 2] > d[i] + 40 ? 1 : 0; }} return [green, blue]; }})()""")
+    page.keyboard.press('End')
+    page.wait_for_timeout(100)
+    caret = page.evaluate(f"""(() => {{ const v = {view}; const c = v.state.caret; const f = document.querySelector('.ed-page .ed-front') ?? document.querySelectorAll('.ed-page canvas')[1]; const r = f.width / f.clientWidth, k = v.scale / 64 * r;
+        const d = f.getContext('2d').getImageData(c.x * k - 2 * r, c.y * k, 4 * r, c.height * k).data; let red = 0; for (let i = 0; i < d.length; i += 4) red += d[i + 3] > 0 && d[i] > 150 && d[i + 1] < 80 ? 1 : 0; return red; }})()""")
+    check('what is picked and the caret are painted in the colours the page says', painted[0] > 20 and painted[1] == 0 and caret > 0, (painted, caret))
+    # Grips a part of their line long, and the corner's of its own size.
+    page.evaluate(f"{element}.style.cssText = '--ed-table-grip-length: 0.8; --ed-table-corner-size: 18px'")
+    page.evaluate(f"(() => {{ const v = {view}; v.focus(); v.run('insert-table', {{ rows: 2, cols: 2 }}); }})()")
+    page.wait_for_timeout(100)
+    grips = page.evaluate(f"""(() => {{ const v = {view}; const cells = v.cellsOn(v.state.caret.page); const cell = cells.find((c) => c.row === 0 && c.col === 0); const b = v.boxOf(cell);
+        const one = (n) => document.querySelector('.ed-table-grips .' + n).getBoundingClientRect(); const row = one('ed-grip-row'), col = one('ed-grip-column'), corner = one('ed-grip-table');
+        return [row.height / b.height, col.width / b.width, Math.round(corner.width), Math.round(corner.height)]; }})()""")
+    check('a table grip runs the part of its row or column the page says, and the corner\'s grip has a size of its own',
+          abs(grips[0] - 0.8) < 0.03 and abs(grips[1] - 0.8) < 0.03 and grips[2:] == [18, 18], grips)
+    # An entry that opens a panel of the application's beside where it stood.
+    told = page.evaluate(f"""(async () => {{ const {{ menus }} = await import('./menus.js'); const editor = {element}; editor.menus.destroy(); window.paneled = null;
+        editor.menus = menus(editor.view, {{ context: ['copy', {{ name: 'colours', label: 'Colours', panel: (view, at) => {{ window.paneled = [Boolean(view.run), at.rect.width > 0, at.anchor.isConnected, typeof at.close]; at.close(); window.closed = at.anchor.isConnected; }} }}] }});
+        return true; }})()""")
+    box = page.evaluate(f"(() => {{ const v = {view}; const c = v.cellsOn(v.state.caret.page)[0]; const b = v.boxOf(c); return [b.left + 8, b.top + 8]; }})()")
+    page.mouse.click(box[0], box[1], button='right')
+    popup = page.evaluate("document.querySelector('.ed-list [data-entry=colours]').getAttribute('aria-haspopup')")
+    page.click('.ed-list [data-entry=colours]')
+    paneled = page.evaluate("[window.paneled, window.closed, document.querySelectorAll('.ed-list').length]")
+    check('an entry may open a panel of the application\'s, handed where the entry stood and how to close it',
+          told and popup == 'dialog' and paneled == [[True, True, True, 'function'], False, 0] and not faults, (popup, paneled, faults))
+    page.close()
+    # Measured: sixty families given, as an application with a list of fonts gives them; the document names one.
+    timed = browser.new_page(viewport={'width': 900, 'height': 700})
+    many = []
+    timed.on('request', lambda r: many.append(r.url) if '/fixtures/fonts/' in r.url else None)
+    timed.goto(url.replace('index.html', 'plain.html'))
+    timed.wait_for_function('window.editor !== undefined')
+    measured = timed.evaluate("""async () => {
+        const { mount } = await import('./mount.js');
+        const fonts = Array.from({ length: 60 }, (_, at) => ({ family: `face${at}`, url: `../fixtures/fonts/${at % 2 ? 'CrimsonText' : 'Amiri'}-Regular.ttf?n=${at}` }));
+        const host = () => { const one = document.createElement('div'); one.style.cssText = 'width:600px;height:300px;overflow:auto'; document.body.append(one); return one; };
+        const all = await mount(host(), { fonts, loadFonts: 'all' });
+        const used = await mount(host(), { fonts: fonts.map((font) => ({ ...font, url: font.url + '&again' })) });
+        return [Math.round(all.view.started.fonts), all.view.fontsLoaded().length, Math.round(used.view.started.fonts), used.view.fontsLoaded().length];
+    }""")
+    fetches = [len([u for u in many if '&again' not in u and '?n=' in u]), len([u for u in many if '&again' in u])]
+    print(f'web-test: start with sixty families: all fetched {measured[0]} ms, {measured[1]} families, {fetches[0]} files; only those used {measured[2]} ms, {measured[3]} families, {fetches[1]} files')
+    check('of sixty families given, starting fetches only the one letters fall back to, where every one was fetched before',
+          measured[1] == 60 and measured[3] == 1 and fetches == [60, 1], (measured, fetches))
+    timed.close()
+
+
 def table_grip_checks(browser, url):
     """The table under the mouse or the caret has grips for its row, its column, itself and the caret's cell, signs that add a row and a column at its end, and an outline round the cells picked."""
     faults = []
@@ -2298,6 +2370,15 @@ def spell_checks(browser, url):
     plain = page.evaluate("[...document.querySelectorAll('.ed-list button')].map((button) => button.dataset.entry).filter((entry) => entry.startsWith('spell'))")
     page.keyboard.press('Escape')
     check('a word said to be left alone is left alone, and a word that is known is offered nothing', left == 1 and plain == [], (left, plain))
+    # The lines can be taken away and given back; while they are away the mouse offers no other words.
+    hidden = page.evaluate(f"(() => {{ const s = {spelling}; s.show(false); return [s.shown, s.check()]; }})()")
+    at = word_spot(1, 34)
+    page.mouse.click(at[0], at[1], button='right')
+    offered_hidden = page.evaluate("[...document.querySelectorAll('.ed-list button')].map((button) => button.dataset.entry).filter((entry) => entry.startsWith('spell'))")
+    page.keyboard.press('Escape')
+    back = page.evaluate(f"(() => {{ const s = {spelling}; s.show(true); return [s.shown, s.check()]; }})()")
+    check('the lines under words not known are taken away and given back, and while away nothing is offered for them',
+          hidden == [False, 0] and offered_hidden == [] and back[0] is True and back[1] >= 1, (hidden, offered_hidden, back))
     # Taken away, the lines go.
     page.evaluate(f"{spelling}.destroy()")
     gone = page.evaluate(f"{view}.spelling ?? null")
@@ -5208,6 +5289,7 @@ def main():
         room_checks(browser, url)
         round_three_checks(browser, url)
         grip_gap_checks(browser, url)
+        round_four_checks(browser, url)
         field_name_checks(browser, url)
         menu_checks(browser, url)
         put_checks(browser, url)

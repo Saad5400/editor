@@ -25,8 +25,11 @@ about the document, you ask the engine.
     import { mount } from './shell/mount.js';
 
     const { view, link, seat } = await mount(document.getElementById('host'), {
-        // The fonts pages are set in. The first families are also where letters are looked for
-        // that a text's own family does not have.
+        // The fonts pages are set in. Those that say `fallback: true` — or else the first family —
+        // are where letters are looked for that a text's own family does not have, and are
+        // fetched at once with the families the document names; the rest only once the document
+        // names them (`loadFonts: 'all'` fetches every one at the start). The small program, the
+        // room and these fonts are asked for together; `view.started` says what each took.
         fonts: [
             { family: 'amiri', url: '/fonts/Amiri-Regular.ttf' },
             { family: 'amiri', url: '/fonts/Amiri-Bold.ttf', bold: true },
@@ -267,7 +270,11 @@ const menu = menus(view, {
   your own `{ name, label, run(view), can?(view), icon?, keys?, items? }`: `icon` is an SVG as
   text, drawn before the words (scripts, handlers and anything fetched are taken out of it);
   `keys` are shown after them, said as `Mod+Shift+V` (⌘ on a Mac, Ctrl elsewhere); `items` makes
-  it open a list of those entries, of any depth, in place of `run`. `{ heading }` is words over
+  it open a list of those entries, of any depth, in place of `run`; `panel(view, { rect, anchor,
+  close, dir })`, in place of `run`, is for an entry that opens a panel of your own — a colour
+  picker with a colour of the user's — handed where the entry stood (`rect` in the window, and
+  `anchor`, an element over the pages there to place yours by) and `close()` to call when it is
+  done, which takes the anchor away and gives the keys back to the pages. `{ heading }` is words over
   the entries after it. Every list takes them — the `/` and the `+` too, where what is typed is
   looked for inside the lists entries hold, and found entries are shown as one list.
 - Each list says what opened it, for your CSS: `data-list` (and the class `ed-list-<it>`) is
@@ -299,8 +306,9 @@ CSS variables, set on any element around the editor. The defaults are in bracket
 | Small bars over the pages, the box behind a bar's ⋯, a button's note | `--ed-float-back`, `--ed-float-pad` (3px 4px), `--ed-float-radius` (8px), `--ed-float-shadow` |
 | Headings in lists | `--ed-list-heading-pad`, `--ed-list-heading-font`, `--ed-list-heading-ink`, `--ed-list-heading-case` |
 | Lists (`/`, `+`, the other button, the grips' lists) | `--ed-list-back`, `--ed-list-ink`, `--ed-list-line`, `--ed-list-on` (the entry walked to), `--ed-list-hover`, `--ed-list-shadow`, `--ed-list-font`, `--ed-list-radius` (8px), `--ed-list-width` (least, 190px), `--ed-list-pad` (4px), `--ed-list-gap` (between picture, words and keys, 8px), `--ed-list-item-height` (least), `--ed-list-item-pad` (6px 10px), `--ed-list-item-radius` (6px), `--ed-list-icon-size` (16px), `--ed-list-icon` (an entry's picture), `--ed-list-keys` (its keys and ›) |
-| Grips of a table | `--ed-table-grip-size` (how thick, 10px), `--ed-table-grip-icon-size` (the dots on them, 0px: none), `--ed-table-cell-grip-size` (12px), `--ed-table-add-size` (how thick the signs that add a row or a column are, 12px), `--ed-table-grip` (at rest), `--ed-table-grip-ink`, `--ed-table-grip-on` (under the mouse; the cell's grip), `--ed-table-grip-on-ink`, `--ed-table-grip-radius` (4px), `--ed-table-add` and `--ed-table-add-font` (the signs that add a row or a column), `--ed-table-pick` (the outline round picked cells) |
+| Grips of a table | `--ed-table-grip-length` (the part of its row or column a grip runs along, 0.05–1; 1, less 4px, where unset), `--ed-table-corner-size` (the table's grip at its corner, as thick as the others where unset), `--ed-table-grip-size` (how thick, 10px), `--ed-table-grip-icon-size` (the dots on them, 0px: none), `--ed-table-cell-grip-size` (12px), `--ed-table-add-size` (how thick the signs that add a row or a column are, 12px), `--ed-table-grip` (at rest), `--ed-table-grip-ink`, `--ed-table-grip-on` (under the mouse; the cell's grip), `--ed-table-grip-on-ink`, `--ed-table-grip-radius` (4px), `--ed-table-add` and `--ed-table-add-font` (the signs that add a row or a column), `--ed-table-pick` (the outline round picked cells) |
 | The grip and the sign beside a block | `--ed-grip-gap` (between the block's whole box — its number or sign with it — and the grip, 6px), `--ed-grip-width` (14px), `--ed-grip-height` (18px), `--ed-plus-width` (16px), `--ed-plus-height` (18px), `--ed-grip-back` (all its drawing, in place of the dots), `--ed-grip-ink` (its dots), `--ed-grip-hover`, `--ed-grip-radius` (3px), `--ed-grip-rest` (how solid at rest, 0.55), `--ed-plus-ink`, `--ed-plus-font`; what both stand on, `.ed-block-handle`: `--ed-block-handle-back`, `--ed-block-handle-border` (as `border`), `--ed-block-handle-radius` (6px), `--ed-block-handle-shadow`. A pill round both is `--ed-block-handle-back: #fff; --ed-block-handle-border: 1px solid #dee2e6; --ed-block-handle-shadow: 0 1px 2px rgb(0 0 0 / .08)` |
+| What is picked, the caret, spelling | `--ed-selection` (the colour behind what is picked; the engine's light blue where unset), `--ed-caret` (black), `--ed-spell-color` (the line under a word not known, red; `speller`'s `color` wins) |
 | Tips | `--ed-tip-back`, `--ed-tip-ink`, `--ed-tip-line`, `--ed-tip-radius` (6px), `--ed-tip-shadow`, `--ed-tip-font`, `--ed-tip-keys` |
 | Find and replace | `--ed-find-back`, `--ed-find-ink`, `--ed-find-line`, `--ed-find-accent`, `--ed-find-accent-ink`, `--ed-find-hover`, `--ed-find-radius` (10px), `--ed-find-shadow`, `--ed-find-font`, `--ed-find-pad` (8px), `--ed-find-gap` (6px), `--ed-find-item-height` (28px: buttons and the boxes to type in), `--ed-find-item-radius` (6px), `--ed-find-field-width` (190px) |
 | Fields | `--ed-field-over`, `--ed-field-frame`, `--ed-field-carried`, `--ed-drop-caret` (the line where what is dragged would go) |
@@ -401,7 +409,11 @@ const spelling = await speller(view, {
     ignored: wordsTheUserKeeps, onIgnore: (word) => keep(word),
 });
 spelling.known('العقدد');  spelling.suggest('agrement');  spelling.ignore('Qanoniah');
+spelling.show(false);   // no lines, and nothing offered for them at the mouse; `show(true)` brings them back
 ```
+
+`shown: false` among the options starts without the lines; the line's colour is `color`, or
+`--ed-spell-color` of the page's CSS.
 
 ## A ruler
 

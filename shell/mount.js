@@ -3,6 +3,7 @@
 
 import init, { Engine } from './pkg/ed_clm_wasm.js';
 import { EditorView } from './editor.js';
+import { Request, answers } from './wire.js';
 import { join } from './sync.js';
 
 let started = null;
@@ -14,8 +15,11 @@ const key = (family) => [...String(family)].filter((sign) => /[\p{L}\p{N}]/u.tes
 /**
  * Put the editor into `host`, an element that scrolls.
  *
- * `fonts`: `[{ family, url, bold, italic }]` — the files the pages are set in; the first families
- * given are also where letters are looked for that a text's own family has not. A file that holds
+ * `fonts`: `[{ family, url, bold, italic, fallback }]` — the files the pages are set in. Those that
+ * say `fallback`, or else the first family given, are where letters are looked for that a text's own
+ * family has not, and text that names no family is set in; they are fetched at once, with the
+ * families the document names, and the others only once the document names them (`loadFonts:
+ * 'all'` fetches every one at the start). `view.started` says what starting took. A file that holds
  * many weights in one is the family's plain text at `weight` (the one it starts from where none
  * is said) and, unless the family has a bold file of its own, its bold at `boldWeight` (700):
  * `{ family: 'Readex Pro', url, weight: 300, boldWeight: 600 }`.
@@ -99,38 +103,96 @@ function alone(Engine, options) {
 }
 
 export async function mount(host, options = {}) {
-    started ??= init();
-    await started;
     const { server, doc, pass = '', fonts = [], names } = options;
-    const room = server ? await join(server, doc, pass) : null;
+    // The small program, the room and the first fonts are asked for at once, none waiting for another.
+    const timing = { start: performance.now() };
+    started ??= init();
+    const joining = server ? join(server, doc, pass) : null;
+    const bytes = new Map();
+    const fetchFont = (font) => {
+        if (!bytes.has(font.url)) {
+            bytes.set(font.url, fetch(font.url).then(async (answer) => new Uint8Array(await answer.arrayBuffer())));
+        }
+        return bytes.get(font.url);
+    };
+    // Every family's files where asked (`loadFonts: 'all'`); else the families letters fall back to —
+    // those that say `fallback`, or the first given — now, and the others as the document uses them.
+    const all = options.loadFonts === 'all';
+    const marked = fonts.filter((font) => font.fallback === true).map((font) => key(font.family));
+    const fallbacks = new Set(marked.length ? marked : fonts.slice(0, 1).map((font) => key(font.family)));
+    const eager = fonts.filter((font) => all || fallbacks.has(key(font.family)));
+    eager.forEach(fetchFont);
+    await started;
+    timing.program = performance.now() - timing.start;
+    const room = joining ? await joining : null;
+    timing.room = performance.now() - timing.start;
     const engine = room
         ? new Engine(room.actor, room.counter, room.seq, room.snapshot, room.seat)
         : options.against
           ? Engine.against(options.snapshot ?? Engine.blank(), options.against, options.seat ?? 'reader')
           : alone(Engine, options);
-    const fetched = await Promise.all(
-        fonts.map(async (font) => new Uint8Array(await (await fetch(font.url)).arrayBuffer())),
-    );
-    fonts.forEach((font, index) => {
-        const [bold, italic] = [font.bold === true, font.italic === true];
-        if (!engine.add_font_at(font.family, bold, italic, fetched[index], font.weight ?? 0)) {
-            throw new Error(`${font.url} is no font`);
+    // The families the document names, as soon as it is known.
+    const used = () => new Set((answers(engine.ask(new Request().named('fonts', {}).encode())) ?? []).map((told) => key(told.family)));
+    const wanted = (families) => fonts.filter((font) => families.has(key(font.family)));
+    const loaded = new Set();
+    const add = async (chosen) => {
+        const fresh = chosen.filter((font) => !loaded.has(font));
+        const fetched = await Promise.all(fresh.map(fetchFont));
+        fresh.forEach((font, index) => {
+            if (loaded.has(font)) {
+                return;
+            }
+            loaded.add(font);
+            const [bold, italic] = [font.bold === true, font.italic === true];
+            if (!engine.add_font_at(font.family, bold, italic, fetched[index], font.weight ?? 0)) {
+                throw new Error(`${font.url} is no font`);
+            }
+            // One file for many weights is the family's bold too, where no file of its own is.
+            const own = fonts.some((other) => key(other.family) === key(font.family) && other.bold === true && (other.italic === true) === italic);
+            if (!bold && !own && Engine.font_weights(fetched[index]).length > 0) {
+                engine.add_font_at(font.family, true, italic, fetched[index], font.boldWeight ?? 700);
+            }
+        });
+        for (const family of new Set(fresh.map((font) => font.family))) {
+            engine.fall_back_to(family);
         }
-        // One file for many weights is the family's bold too, where no file of its own is.
-        const own = fonts.some((other) => key(other.family) === key(font.family) && other.bold === true && (other.italic === true) === italic);
-        if (!bold && !own && Engine.font_weights(fetched[index]).length > 0) {
-            engine.add_font_at(font.family, true, italic, fetched[index], font.boldWeight ?? 700);
-        }
-    });
-    for (const family of new Set(fonts.map((font) => font.family))) {
-        engine.fall_back_to(family);
-    }
+        return fresh.length > 0;
+    };
+    await add([...eager, ...wanted(used())]);
+    timing.fonts = performance.now() - timing.start;
     // An editor that offers less than a document can hold keeps some plugins quiet.
     const without = options.without ?? PROFILES[options.profile ?? 'full'] ?? [];
     if (without.length) {
         engine.keep_quiet(without.join(' '));
     }
     const view = new EditorView(host, engine, { ...options, without, seat: room ? room.seat : (options.seat ?? '') });
+    timing.ready = performance.now() - timing.start;
+    // What starting took, in milliseconds from the call: the program, the room, the fonts, the view.
+    view.started = timing;
+    view.fontsLoaded = () => [...new Set([...loaded].map((font) => font.family))];
+    // A family the document comes to name — chosen from a list, pasted, written by another — is fetched then.
+    if (!all) {
+        let asking = false;
+        const follow = () => {
+            if (asking) {
+                return;
+            }
+            const missing = wanted(used()).filter((font) => !loaded.has(font));
+            if (!missing.length) {
+                return;
+            }
+            asking = true;
+            add(missing)
+                .then((fresh) => fresh && view.send(new Request()))
+                .catch(() => {})
+                .finally(() => {
+                    asking = false;
+                    follow();
+                });
+        };
+        view.onChange((change) => change.docChanged && follow());
+        follow();
+    }
     // The families the page gave, in their order: what a list of fonts offers (`toolbar.js`).
     view.families = [...new Set(fonts.map((font) => font.family))];
     // On a narrow window — a telephone — the document is shown to be read, not as it is printed,

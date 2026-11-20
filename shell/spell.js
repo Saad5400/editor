@@ -12,9 +12,10 @@
 // files are had from, or `false` to leave the language unchecked; the ones that come with the
 // editor are in `dictionaries/`. `color`: the line's (red, green, blue, how solid). `ignored`:
 // words to leave alone from the start; `onIgnore(word)` is told each word the user says to
-// leave alone, for an application that keeps them.
+// leave alone, for an application that keeps them. `shown: false` checks without drawing the lines
+// (`spelling.show(on)` changes it); the line's colour is also `--ed-spell-color` of the page's CSS.
 //
-// Answers `{ check(), known(word), suggest(word), ignore(word), wordAt(page, x, y), destroy() }`.
+// Answers `{ check(), known(word), suggest(word), ignore(word), wordAt(page, x, y), show(on), shown, destroy() }`.
 
 import { Request } from './wire.js';
 
@@ -47,7 +48,25 @@ export async function speller(view, options = {}) {
             }
         }),
     );
-    const color = options.color ?? 0xe03131ff;
+    // The line's colour: as asked, or as the page's CSS says it (`--ed-spell-color`), or red.
+    const painted = (() => {
+        const said = getComputedStyle(view.host).getPropertyValue('--ed-spell-color').trim();
+        const painter = said ? view.host.ownerDocument.createElement('canvas').getContext('2d') : null;
+        if (!painter) {
+            return null;
+        }
+        painter.fillStyle = said;
+        const ink = painter.fillStyle;
+        const hex = /^#([0-9a-f]{6})$/i.exec(ink);
+        const rgba = /^rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)$/.exec(ink);
+        if (hex) {
+            return ((parseInt(hex[1], 16) << 8) | 0xff) >>> 0;
+        }
+        return rgba ? ((rgba[1] << 24) | (rgba[2] << 16) | (rgba[3] << 8) | Math.round(Number(rgba[4]) * 255)) >>> 0 : null;
+    })();
+    const color = options.color ?? painted ?? 0xe03131ff;
+    // Whether the lines are drawn: `spelling.show(false)` takes them away and leaves the words checked.
+    let showing = options.shown !== false;
     const ignored = new Set((options.ignored ?? []).map((word) => word.toLowerCase()));
     // What was asked of a dictionary before is not asked again.
     const seen = new Map();
@@ -108,7 +127,7 @@ export async function speller(view, options = {}) {
             }
         }
         settle(found.map(([, , , word]) => word));
-        const wrong = found.filter(([, , , word]) => seen.get(word) === false && !ignored.has(word.toLowerCase()));
+        const wrong = showing ? found.filter(([, , , word]) => seen.get(word) === false && !ignored.has(word.toLowerCase())) : [];
         const request = new Request().str(GROUP).word(color).word(wrong.length);
         for (const [index, from, to] of wrong) {
             request.word(index).word(from).word(to);
@@ -130,6 +149,15 @@ export async function speller(view, options = {}) {
         check,
         known,
         suggest,
+        /** Draw the lines under words not known, or with `false` none; the words are checked either way. */
+        show(on = true) {
+            showing = on !== false;
+            check();
+        },
+        /** Whether the lines are drawn. */
+        get shown() {
+            return showing;
+        },
         /** Leave a word alone from now on, however it is spelt. */
         ignore(word) {
             ignored.add(word.toLowerCase());

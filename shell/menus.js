@@ -353,7 +353,7 @@ export function menus(view, options = {}) {
         }
         const known = typeof given === 'string' ? { name: given, ...(ENTRIES[given] ?? ITEMS[given]) } : given;
         const items = known.items ? known.items.map(entry) : null;
-        if (!known.run && !items) {
+        if (!known.run && !items && !known.panel) {
             throw new Error(`the menus know no entry named ${known.name}`);
         }
         const can = () => {
@@ -370,7 +370,7 @@ export function menus(view, options = {}) {
             return typeof command === 'function' ? command(view) : command ? view.can(...command) : true;
         };
         const label = known.label ?? words[known.name] ?? known.name;
-        return { name: known.name, label, icon: known.icon, draw: known.draw, keys: keysOf(known.keys ?? KEYS[known.name]), file: known.file, run: known.run, can, items };
+        return { name: known.name, label, icon: known.icon, draw: known.draw, keys: keysOf(known.keys ?? KEYS[known.name]), file: known.file, run: known.run, panel: known.panel, can, items };
     };
 
     const drawing = (path) => {
@@ -406,13 +406,36 @@ export function menus(view, options = {}) {
     };
     const top = () => list.levels.at(-1);
     let busy = false;
-    const choose = (found) => {
+    // Where an application's panel stands: an element over the pages at the entry that opened it.
+    let anchor = null;
+    const choose = (found, button) => {
         if (found.items) {
             unfold(list.levels.find((level) => level.shown.includes(found)), found, true);
             return;
         }
         const before = list?.before;
+        const rect = button?.getBoundingClientRect() ?? null;
         close();
+        if (found.panel) {
+            if (!found.can()) {
+                return;
+            }
+            anchor?.remove();
+            anchor = page.createElement('div');
+            anchor.className = 'ed-panel-anchor';
+            const pages = view.pages.getBoundingClientRect();
+            if (rect) {
+                Object.assign(anchor.style, { position: 'absolute', left: `${rect.left - pages.left}px`, top: `${rect.top - pages.top}px`, width: `${rect.width}px`, height: `${rect.height}px`, pointerEvents: 'none' });
+            }
+            view.pages.append(anchor);
+            const done = () => {
+                anchor?.remove();
+                anchor = null;
+                view.focus();
+            };
+            found.panel(view, { rect, anchor, close: done, dir });
+            return;
+        }
         // What could be done when the list opened may not be now.
         if (!found.can()) {
             return;
@@ -504,6 +527,9 @@ export function menus(view, options = {}) {
                 keys.textContent = found.keys;
                 button.append(keys);
             }
+            if (found.panel) {
+                button.setAttribute('aria-haspopup', 'dialog');
+            }
             if (found.items) {
                 button.setAttribute('aria-haspopup', 'menu');
                 button.setAttribute('aria-expanded', 'false');
@@ -514,7 +540,7 @@ export function menus(view, options = {}) {
             }
             button.disabled = !may;
             button.addEventListener('pointerdown', (event) => event.preventDefault());
-            button.addEventListener('click', () => choose(found));
+            button.addEventListener('click', () => choose(found, button));
             button.addEventListener('pointerenter', () => {
                 if (!button.disabled && list) {
                     fold(level);
@@ -641,7 +667,7 @@ export function menus(view, options = {}) {
         }
         if (event.key === 'Enter' || event.key === 'Tab') {
             if (found) {
-                choose(found);
+                choose(found, level.buttons[level.at]);
             }
             return true;
         }
@@ -745,7 +771,7 @@ export function menus(view, options = {}) {
             }
             // On a word no dictionary knows, the words it may have been meant to be come first:
             // one chosen takes its place. Then, to leave the word alone from now on.
-            const slip = view.editable !== false && (!ends || !within()) ? view.spelling?.wordAt(at.page, at.x, at.y) : null;
+            const slip = view.editable !== false && view.spelling?.shown !== false && (!ends || !within()) ? view.spelling?.wordAt(at.page, at.x, at.y) : null;
             const set_right = slip
                 ? [
                       ...slip.suggestions.map((word) => ({ name: `spell:${word}`, label: word, run: () => view.run('insert-text', { text: word }), can: () => true })),
@@ -1032,7 +1058,10 @@ export function menus(view, options = {}) {
     const gripSizes = () => {
         const said = getComputedStyle(view.pages);
         const length = (name, otherwise) => parseFloat(said.getPropertyValue(name)) || otherwise;
-        return [length('--ed-table-grip-size', 10), length('--ed-table-add-size', 12), length('--ed-table-cell-grip-size', 12)];
+        const size = length('--ed-table-grip-size', 10);
+        // How much of its row or column a grip runs along, and how large the table's grip at its corner is.
+        const part = Math.min(Math.max(length('--ed-table-grip-length', 1), 0.05), 1);
+        return [size, length('--ed-table-add-size', 12), length('--ed-table-cell-grip-size', 12), part, length('--ed-table-corner-size', size)];
     };
     const into = (found, cell) => view.send(new Request().click(found.page, cell.x + cell.width / 2, cell.y + Math.min(cell.height / 2, 6 * 64), false));
     const button = (className, label, run) => {
@@ -1110,7 +1139,9 @@ export function menus(view, options = {}) {
         grips.key = key;
         box.replaceChildren();
         // How thick the grips and the signs are, and the cell's grip, as the page's CSS says.
-        const [size, add, dot] = gripSizes();
+        const [size, add, dot, part, corner] = gripSizes();
+        const along = (length) => Math.max(part < 1 ? length * part : length - 4, 6);
+        const inset = (length) => (length - along(length)) / 2;
         const put = (one, left, top_, width, height) => {
             Object.assign(one.style, { left: `${left}px`, top: `${top_}px`, width: `${width}px`, height: `${height}px` });
             box.append(one);
@@ -1122,7 +1153,7 @@ export function menus(view, options = {}) {
                 view.run('pick-row');
                 menuAt(pressed, gripped.row, 'row-grip');
             });
-            put(one, found.fromRight ? out(4) : out(size + 4), spot.top + (row.from - found.top) * k + 2, size, Math.max(row.length * k - 4, 6));
+            put(one, found.fromRight ? out(4) : out(size + 4), spot.top + (row.from - found.top) * k + inset(row.length * k), size, along(row.length * k));
         }
         if (gripped.column) {
             const one = button('ed-grip-column', say('grip-column'), (pressed) => {
@@ -1130,7 +1161,7 @@ export function menus(view, options = {}) {
                 view.run('pick-column');
                 menuAt(pressed, gripped.column, 'column-grip');
             });
-            put(one, view.spot({ page: found.page, x: col.from, y: 0 }).left + 2, spot.top - size - 4, Math.max(col.length * k - 4, 6), size);
+            put(one, view.spot({ page: found.page, x: col.from, y: 0 }).left + inset(col.length * k), spot.top - size - 4, along(col.length * k), size);
         }
         if (gripped.table) {
             const one = button('ed-grip-table', say('grip-table'), (pressed) => {
@@ -1138,7 +1169,7 @@ export function menus(view, options = {}) {
                 view.run('pick-table');
                 menuAt(pressed, gripped.table, 'table-grip');
             });
-            put(one, found.fromRight ? out(4) : out(size + 4), spot.top - size - 4, size, size);
+            put(one, found.fromRight ? out(4 + (size - corner) / 2) : out(size + 4 - (size - corner) / 2), spot.top - size - 4 + (size - corner) / 2, corner, corner);
         }
         // The cell the caret is in has a grip at its corner on the side the table ends at.
         if (gripped.cell && own) {
@@ -1270,6 +1301,7 @@ export function menus(view, options = {}) {
             leave();
             untable();
             ungrip();
+            anchor?.remove();
             for (const one of undo) {
                 one();
             }
