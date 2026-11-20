@@ -134,8 +134,44 @@ fn outside(point: Au, from: Au, length: Au) -> i64 {
 /// The place in the text of the page nearest to a point of the sheet: the text at the point's height, or
 /// failing that the nearest above or below, and at that height the nearest sideways.
 pub fn hit(page: &Page, geometry: &Geometry, x: Au, y: Au) -> Option<Hit> {
+    let found = around(page, geometry, x, y);
+    // In a table the cell under the point holds the place, however far from it its words stand.
+    let cell = cell_at(&found, geometry.rtl, x, y);
+    let within = |at: &Rect| {
+        cell.is_none_or(|cell| {
+            at.x >= cell.x
+                && at.x.plus(at.width) <= cell.x.plus(cell.width)
+                && at.y >= cell.y
+                && at.y < cell.y.plus(cell.height)
+        })
+    };
+    nearest(&found, x, y, within).or_else(|| cell.and_then(|_| nearest(&found, x, y, |_| true)))
+}
+
+/// The box of the cell of a ruled grid a point is in — of the innermost grid, where one is in another —
+/// from its lines: between the lines down around the point and the lines across above and under it.
+fn cell_at(found: &[(&Fragment, Rect)], rtl: bool, x: Au, y: Au) -> Option<Rect> {
+    let inside = |at: &Rect| x >= at.x && x < at.x.plus(at.width) && y >= at.y && y < at.y.plus(at.height);
+    let grids = grids_in(found, rtl);
+    let (_, at, grid) = grids.iter().filter(|(_, at, _)| inside(at)).min_by_key(|(_, at, _)| at.height)?;
+    let band = grid.tops.iter().skip(1).position(|top| y < at.y.plus(*top))?;
+    let (top, bottom) =
+        (at.y.plus(*grid.tops.get(band)?), at.y.plus(*grid.tops.get(band.saturating_add(1))?));
+    let edges = grid.edges.get(band)?;
+    let left = edges.iter().map(|edge| at.x.plus(*edge)).filter(|edge| *edge <= x).max().unwrap_or(at.x);
+    let right = edges
+        .iter()
+        .map(|edge| at.x.plus(*edge))
+        .filter(|edge| *edge > x)
+        .min()
+        .unwrap_or(at.x.plus(at.width));
+    Some(Rect { x: left, y: top, width: right.minus(left).plus(grid.rule), height: bottom.minus(top) })
+}
+
+/// The place in text nearest a point, among the fragments whose box `keep` takes.
+fn nearest(found: &[(&Fragment, Rect)], x: Au, y: Au, keep: impl Fn(&Rect) -> bool) -> Option<Hit> {
     let mut best: Option<((i64, i64), Hit)> = None;
-    for (fragment, at) in around(page, geometry, x, y) {
+    for (fragment, at) in found.iter().filter(|(_, at)| keep(at)).map(|(fragment, at)| (*fragment, *at)) {
         let Some((offset, affinity)) = fragment.payload.as_ref().and_then(|payload| payload.hit(at, x, y))
         else {
             continue;

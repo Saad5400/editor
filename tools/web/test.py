@@ -1032,6 +1032,12 @@ def table_line_checks(browser, url):
         page.mouse.move(at['left'] + at['width'] * 0.3, at['tops'][1] + dy)
         seen.append(page.evaluate(cursor))
     check('the line under a tall row is taken hold of where it is drawn, not under the row\'s words', seen == ['row-resize'] * 3, seen)
+    # A press low in the tall row, far under its words, puts the caret in that row's cell.
+    page.mouse.click(at['inner'] - 60, low)
+    page.wait_for_timeout(50)
+    caret = page.evaluate(f"{view}.state.caret")
+    first = page.evaluate(f"{view}.cellsOn(0).find((c) => c.row === 0 && c.col === 0)")
+    check('a press low in a tall cell puts the caret in that cell', caret['y'] == first['y'], (caret, first))
     before = page.evaluate(widths)
     page.mouse.move(at['inner'], low)
     page.mouse.down()
