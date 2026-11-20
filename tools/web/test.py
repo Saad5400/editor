@@ -991,6 +991,14 @@ def table_line_checks(browser, url):
     page.keyboard.press('Control+z')
     page.wait_for_timeout(100)
     check('the drag is one step to take back', page.evaluate(widths) == before, (before, page.evaluate(widths)))
+    # Cells picked whole are covered from the line above them, in the colour the page says for them.
+    page.evaluate("document.querySelector('ed-editor').style.setProperty('--ed-cells-picked', 'rgb(255 0 0)')")
+    at = page.evaluate(lines)
+    page.evaluate(f"(() => {{ const v = {view}; const c = v.cellsOn(0).find((c) => c.row === 1 && c.col === 0); v.click(0, c.x + 640, c.y + c.height / 2, false); v.run('pick-row'); }})()")
+    page.wait_for_timeout(400)
+    red = page.evaluate("""([x, y]) => { return document.elementsFromPoint(x, y).filter((c) => c.tagName === 'CANVAS').map((c) => { const b = c.getBoundingClientRect(); const k = c.width / b.width;
+        const d = c.getContext('2d').getImageData(Math.round((x - b.left) * k), Math.round((y - b.top) * k), 1, 1).data; return [d[0], d[1], d[2], d[3]]; }); }""", [at['inner'] - 40, at['tops'][1] + 3])
+    check('cells picked whole are covered from the line above them, in the colour the page says', any(ink[0] > 200 and ink[1] < 60 and ink[2] < 60 and ink[3] > 200 for ink in red), red)
     check('no page errors on the lines of a table', not faults, faults)
     page.close()
 
