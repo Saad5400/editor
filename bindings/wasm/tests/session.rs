@@ -768,6 +768,30 @@ fn quotes_that_follow_one_another_are_copied_as_one_quote() {
 }
 
 #[test]
+fn a_row_column_or_table_picked_whose_last_cell_is_empty_has_all_its_cells_coloured() {
+    let mut session = open(7);
+    let table = Request::default()
+        .typed("before")
+        .run(table::INSERT_TABLE, &[("rows", Arg::Int(2)), ("cols", Arg::Int(3))])
+        .typed("a");
+    send(&mut session, table);
+    let filled = |session: &Session| -> usize {
+        ask(session, table::CELLS, &[])
+            .unwrap()
+            .iter()
+            .filter(|cell| cell.iter().any(|(name, _)| name == "fill"))
+            .count()
+    };
+    let paint = [("value", Arg::Int(0xE2EF_DAFF))];
+    for (pick, cells) in [(table::PICK_ROW, 3), (table::PICK_COLUMN, 2), (table::PICK_TABLE, 6)] {
+        send(&mut session, Request::default().run(pick, &[]).run(table::SET_CELL_FILL, &paint));
+        assert_eq!(filled(&session), cells, "{pick}");
+        send(&mut session, Request::default().run(table::PICK_TABLE, &[]).run(table::SET_CELL_FILL, &[]));
+        assert_eq!(filled(&session), 0);
+    }
+}
+
+#[test]
 fn of_a_table_the_cells_picked_are_copied_and_no_more() {
     let mut session = open(7);
     let mut table =

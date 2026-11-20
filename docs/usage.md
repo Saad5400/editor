@@ -223,9 +223,23 @@ const menu = menus(view, {
 - **At a press on the grip beside a block** — a press, not a drag, which carries the block —
   what can be done with that block (`block`, by default `BLOCK`): moved a place up or down, made
   a title, a list or a quote, taken away.
-- **At the other button of the mouse** what can be done where it was pressed (`context`): cut,
-  copy and paste, and in a table its rows, columns and cells — made, moved a place, made once
-  more, taken away.
+- **At the other button of the mouse** what can be done where it was pressed (`context`, by
+  default `CONTEXT`): cut, copy, paste and paste without formatting (`paste-plain`), each with
+  its keys, and in a table the list `table-menu` of what is done to its rows, columns and cells —
+  made, moved a place, made once more, taken away, a colour behind the picked cells
+  (`cell-fill`: `cell-fill-none` and `cell-fill-<name>` of `CELL_FILLS`) and where their text
+  stands (`cell-align`: `cell-top`, `cell-middle`, `cell-bottom`). An entry that cannot be done
+  there is left out; a list none of whose entries can be done, too. The arrows walk a list, the
+  arrow toward the side lines end at (or Enter) opens the list an entry holds, the other arrow
+  or Escape closes it.
+- **At the table under the mouse, or the caret's** (`grips`, by default on; `grips: false`
+  leaves them out): a grip beside the row and over the column under the mouse, one at the
+  table's corner and one at the corner of the caret's cell. Pressed, a grip picks its row, its
+  column or the table and opens what can be done to it — `ROW_GRIP`, `COLUMN_GRIP`,
+  `TABLE_GRIP`, `CELL_GRIP`, each replaced by `grips: { row, column, table, cell }`. A sign
+  under the last row and one beside the last column (shown under the mouse) add a row or a
+  column at the end. More than one cell picked has an outline round them
+  (`.ed-cells-picked`).
 - **At the table the caret is in** a small bar (`table`, by default
   `TABLE`; `table: false` leaves it out): a row above or below, a column before or after — before
   is the side the table starts at, the right in a table read from the right —, the row or the
@@ -238,13 +252,49 @@ const menu = menus(view, {
   row where the room there is, and otherwise upright in the page's margin at the side the table
   ends at, beside the rows the window shows (`.ed-at-table.ed-upright`). Only where that margin is
   too narrow for it does it stand over the table's top edge, or at the window's edge.
+- **At a picture pressed on** a small bar (`picture`, by default `PICTURE`): float it or put it
+  back in its line, the text round it, kept as it is, said in words, cut to a part, put at the
+  start, the middle or the end of its line (`picture-start`, `picture-center`, `picture-end`:
+  the alignment of its line, for a picture in its line), taken out.
 - An entry is a name from `ENTRIES` or of a toolbar button, `'|'` for a line between groups, or
-  your own `{ name, label, run(view), can?(view) }`. `false` leaves a part out. Words by `lang`
-  and `words`, as the toolbar's.
-- The lists' look: `--ed-list-back`, `--ed-list-ink`, `--ed-list-line`, `--ed-list-on`,
-  `--ed-list-shadow`, `--ed-list-font`; the small bar's is the toolbar's.
+  your own `{ name, label, run(view), can?(view), icon?, keys?, items? }`: `icon` is an SVG as
+  text, drawn before the words (scripts, handlers and anything fetched are taken out of it);
+  `keys` are shown after them, said as `Mod+Shift+V` (⌘ on a Mac, Ctrl elsewhere); `items` makes
+  it open a list of those entries, of any depth, in place of `run`. `false` leaves a part out.
+  Words by `lang` and `words`, as the toolbar's.
+- How each part looks is in [The look](#the-look).
 - `menu.destroy()` takes them away. On the element they are `element.menus`, and
   `element.menuOptions` is what `menus()` takes.
+
+## Tips
+
+Every button of the shell — the toolbar's, the small bars', the grips, the sign beside a block —
+says what it is in a tip shown while the mouse rests on it or the keys reach it, with its keys
+where it has them (`keys` of an item, `KEYS` for the ready ones). `view.tooltips` chooses who
+shows it: unset, the editor's own box (`.ed-tip`); `false`, the browser's (`title`); a function
+`(element, words, keys)`, the application, which is called again with `(element, null)` when
+the tip is to go. Set it before the bars are made. A screen reader hears the words either way
+(`aria-label`).
+
+## The look
+
+Everything the shell draws over the pages takes its colours, corners, shadows and letters from
+CSS variables, set on any element around the editor. The defaults are in brackets.
+
+| Part | Variables |
+| --- | --- |
+| Toolbar and the small bars | `--ed-bar-back`, `--ed-bar-ink`, `--ed-bar-line`, `--ed-bar-hover`, `--ed-bar-on`, `--ed-bar-on-line`, `--ed-bar-field`, `--ed-bar-focus`, `--ed-bar-size`, `--ed-bar-round`, `--ed-bar-gap`, `--ed-bar-pad`, `--ed-bar-font` |
+| Small bars over the pages, the box behind a bar's ⋯, a button's note | `--ed-float-radius` (8px), `--ed-float-shadow` |
+| Lists (`/`, `+`, the other button, the grips' lists) | `--ed-list-back`, `--ed-list-ink`, `--ed-list-line`, `--ed-list-on` (the entry walked to), `--ed-list-hover`, `--ed-list-shadow`, `--ed-list-font`, `--ed-list-radius` (8px), `--ed-list-item-radius` (6px), `--ed-list-icon` (an entry's picture), `--ed-list-keys` (its keys and ›) |
+| Grips of a table | `--ed-table-grip` (at rest), `--ed-table-grip-ink`, `--ed-table-grip-on` (under the mouse; the cell's grip), `--ed-table-grip-on-ink`, `--ed-table-grip-radius` (4px), `--ed-table-add` and `--ed-table-add-font` (the signs that add a row or a column), `--ed-table-pick` (the outline round picked cells) |
+| The grip and the sign beside a block | `--ed-grip-ink` (its dots), `--ed-grip-hover`, `--ed-grip-radius` (3px), `--ed-grip-rest` (how solid at rest, 0.55), `--ed-plus-ink`, `--ed-plus-font`; what both stand on, `.ed-block-handle`: `--ed-block-handle-back`, `--ed-block-handle-border` (as `border`), `--ed-block-handle-radius` (6px), `--ed-block-handle-shadow`. A pill round both is `--ed-block-handle-back: #fff; --ed-block-handle-border: 1px solid #dee2e6; --ed-block-handle-shadow: 0 1px 2px rgb(0 0 0 / .08)` |
+| Tips | `--ed-tip-back`, `--ed-tip-ink`, `--ed-tip-line`, `--ed-tip-radius` (6px), `--ed-tip-shadow`, `--ed-tip-font`, `--ed-tip-keys` |
+| Find and replace | `--ed-find-back`, `--ed-find-ink`, `--ed-find-line`, `--ed-find-accent`, `--ed-find-accent-ink`, `--ed-find-hover`, `--ed-find-radius` (10px), `--ed-find-shadow`, `--ed-find-font` |
+| Fields | `--ed-field-over`, `--ed-field-frame`, `--ed-field-carried` |
+| Ruler | `--ed-ruler-back`, `--ed-ruler-ink`, `--ed-ruler-accent`, `--ed-ruler-margin`, `--ed-ruler-font` |
+
+The grip, the sign and what they stand on also carry `part="grip"`, `part="plus"` and
+`part="block-handle"`.
 
 To build your own instead: `view.picked()` (the two ends of what is picked), `view.spot(place)`
 (where a place of a page stands inside `view.pages`), `view.before()` (the text before the

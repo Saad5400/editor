@@ -76,6 +76,7 @@ curl -o trial.docx http://127.0.0.1:8091/v1/docs/trial/docx
 | If you want to | Read |
 | --- | --- |
 | put the editor on a page of your application and talk to its server | [`docs/usage.md`](docs/usage.md), then [`docs/hosting.md`](docs/hosting.md) |
+| make the bars, lists, grips and tips look like your application: every CSS variable | [`docs/usage.md#the-look`](docs/usage.md#the-look) |
 | know every command and question | [`docs/commands.md`](docs/commands.md) |
 | add a feature, or build an editor for something other than contracts | [`docs/plugins.md`](docs/plugins.md) |
 | work on the engine itself: build, test, the rules of the repository | [`docs/development.md`](docs/development.md) |

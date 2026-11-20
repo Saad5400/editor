@@ -1278,7 +1278,15 @@ fn pick(tx: &mut Tx<'_>, what: Pick) -> Applied {
 /// The cells that what is picked reaches into, each once: for a merged cell, the cell it starts at.
 fn picked_cells(tx: &Tx<'_>) -> Vec<Arc<Node>> {
     let mut found: Vec<Arc<Node>> = Vec::new();
-    for block in tx.blocks() {
+    // What is picked to the start of a block leaves it out, unless it has no text: an empty cell
+    // a row, a column or the table was picked to is one of them.
+    let mut spans = tx.spans();
+    if spans.len() > 1
+        && spans.last().is_some_and(|(node, _, to)| *to == 0 && tx.doc().text_len(*node).unwrap_or(0) > 0)
+    {
+        spans.pop();
+    }
+    for block in spans.into_iter().map(|(node, ..)| node) {
         let Some(at) = place(tx.doc(), block) else { continue };
         let slot = at.slot(at.row, at.col);
         if let Some(cell) =

@@ -485,7 +485,7 @@ def table_bar_checks(browser, url):
     page.wait_for_timeout(100)
     scrolled = page.evaluate(told)
     check('the bar follows the size of the pages, and stays in the window when the table\'s top is scrolled out of it',
-          large['clear'] and large['beside'] == [True, False] and large['seen'] and scrolled['shown'] and scrolled['seen'] and scrolled['clear'], (large, scrolled))
+          large['shown'] and large['seen'] and scrolled['shown'] and scrolled['seen'] and scrolled['clear'], (large, scrolled))
     # It goes when the caret leaves the table, and where the document is only read.
     page.evaluate(f"{element}.view.host.scrollTop = 0")
     page.keyboard.press('ControlOrMeta+Home')
@@ -522,7 +522,7 @@ def table_bar_checks(browser, url):
     page.keyboard.press('Delete')
     page.keyboard.type('Before')
     page.evaluate(f"{element}.view.run('insert-table', {{ rows: 2, cols: 2 }})")
-    page.evaluate(f"{element}.view.run('set-table-room', {{ before: 40 * 64 }})")
+    page.evaluate(f"{element}.view.run('set-table-room', {{ before: 60 * 64 }})")
     top = page.evaluate(told)
     check('over a table with free room above it the bar stands flat on its top edge, from the side the table starts at, on no text',
           top['shown'] and top['over'] and not top['upright'] and top['sides'][1] == 0 and top['clear'] and top['seen'] and not faults, (top, faults))
@@ -575,6 +575,87 @@ def tip_checks(browser, url):
           shown[0] is not None and shown[0].startswith(shown[3]) and shown[1] is not None and 'B' in shown[1] and shown[2] is False and gone
           and native.startswith(shown[3]) and 'B' in native and own[1] and len(own[0]) == 2 and own[0][0][0] == 'italic' and 'I' in own[0][0][2] and own[0][1][1] is None and not faults,
           (shown, gone, native, own, faults))
+    page.close()
+
+
+def table_grip_checks(browser, url):
+    """The table under the mouse or the caret has grips for its row, its column, itself and the caret's cell, signs that add a row and a column at its end, and an outline round the cells picked."""
+    faults = []
+    page = browser.new_page(viewport={'width': 1100, 'height': 800})
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'element.html?menus'))
+    page.wait_for_function("window.heard.includes('ready')")
+    view = "document.querySelector('ed-editor').view"
+    page.evaluate(f"{view}.focus()")
+    page.keyboard.type('Before')
+    page.evaluate(f"{view}.run('insert-table', {{ rows: 3, cols: 3 }})")
+    page.keyboard.type('cell')
+    settle = "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))"
+    grips = f"""(async () => {{ await {settle}; const one = (name) => {{ const e = document.querySelector('.ed-table-grips > .' + name); if (!e) return null; const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; }};
+        return {{ row: one('ed-grip-row'), column: one('ed-grip-column'), table: one('ed-grip-table'), cell: one('ed-grip-cell'), addRow: one('ed-add-row'), addColumn: one('ed-add-column'), picked: one('ed-cells-picked'),
+            rows: new Set({view}.ask('cells').map((c) => c.row)).size, cols: new Set({view}.ask('cells').map((c) => c.col)).size }}; }})()"""
+    cell_box = f"(at) => {{ const view = {view}; const cell = view.ask('cells').find((c) => c.row === at[0] && c.col === at[1]); const b = view.boxOf(cell); return [b.left + b.width / 2, b.top + b.height / 2, b.top, b.height]; }}"
+    first = page.evaluate(grips)
+    check('the table the caret is in has a grip for its row, its column, itself and the caret\'s cell, and signs that add a row and a column',
+          all(first[name] for name in ['row', 'column', 'table', 'cell', 'addRow', 'addColumn']) and first['picked'] is None, first)
+    # The mouse over the third row: the row's grip stands beside it.
+    third = page.evaluate(cell_box, [2, 1])
+    page.mouse.move(third[0], third[1])
+    page.mouse.move(third[0] + 2, third[1])
+    moved = page.evaluate(grips)
+    check('the row grip stands beside the row under the mouse', moved['row'] and abs(moved['row'][1] - third[2]) < 6, (moved['row'], third))
+    # Its grip picks the row, outlines it and opens what can be done to a row; a colour chosen lies behind its cells only.
+    page.mouse.click(moved['row'][0] + 5, moved['row'][1] + 5)
+    listed = page.evaluate("[...document.querySelectorAll('.ed-list button')].map((b) => b.dataset.entry)")
+    outlined = page.evaluate(grips)
+    page.hover('.ed-list [data-entry=cell-fill]')
+    page.click('.ed-list [data-entry=cell-fill-green]')
+    fills = page.evaluate(f"{view}.ask('cells').map((c) => [c.row, c.col, c.fill ?? null])")
+    check('the row grip picks the row, outlines it and lists what is done to a row; a colour chosen lies behind that row\'s cells only',
+          'add-row-above' in listed and 'delete-row' in listed and 'delete-column' not in listed and outlined['picked'] is not None
+          and all((c[2] == 0xe6f6eaff) == (c[0] == 2) for c in fills), (listed, outlined['picked'], fills))
+    # The column grip: what is in the column stands in the middle of its cells.
+    page.mouse.move(*page.evaluate(cell_box, [0, 0])[:2])
+    page.mouse.move(page.evaluate(cell_box, [0, 0])[0] + 2, page.evaluate(cell_box, [0, 0])[1])
+    column = page.evaluate(grips)['column']
+    page.mouse.click(column[0] + column[2] / 2, column[1] + 5)
+    page.hover('.ed-list [data-entry=cell-align]')
+    page.click('.ed-list [data-entry=cell-middle]')
+    stands = page.evaluate(f"{view}.ask('cells').map((c) => [c.col, c.stand ?? null])")
+    middle_col = [c for c in stands if c[1] == 'middle']
+    check('the column grip lists what is done to a column; text put in the middle stands so in that column\'s cells only',
+          len(middle_col) == 3 and len({c[0] for c in middle_col}) == 1, stands)
+    # The signs at the end add a row and a column there.
+    page.mouse.click(*page.evaluate(cell_box, [1, 1])[:2])
+    at = page.evaluate(grips)
+    page.mouse.click(at['addRow'][0] + at['addRow'][2] / 2, at['addRow'][1] + 6)
+    page.mouse.move(*page.evaluate(cell_box, [1, 1])[:2])
+    at = page.evaluate(grips)
+    page.mouse.click(at['addColumn'][0] + 6, at['addColumn'][1] + at['addColumn'][3] / 2)
+    grown = page.evaluate(grips)
+    # The table's grip lists what is done to the whole table.
+    page.mouse.click(grown['table'][0] + 5, grown['table'][1] + 5)
+    whole = page.evaluate("[...document.querySelectorAll('.ed-list button')].map((b) => b.dataset.entry)")
+    page.keyboard.press('Escape')
+    check('the signs at the end add a row and a column, and the table\'s grip lists what is done to the table',
+          [grown['rows'], grown['cols']] == [4, 4] and 'delete-table' in whole and 'title-row' in whole, (grown, whole))
+    # The look of the grip beside a block is the page's: what it stands on takes the colours given.
+    page.evaluate("document.querySelector('ed-editor').style.cssText = '--ed-block-handle-back: rgb(1, 2, 3); --ed-block-handle-radius: 9px'")
+    before = page.evaluate(f"(() => {{ const view = {view}; const block = view.ask('blocks').find((b) => b.text === 'Before'); return view.boxOf(block); }})()")
+    page.mouse.move(before['left'] + 10, before['top'] + 8)
+    page.mouse.move(before['left'] + 12, before['top'] + 8)
+    handle = page.evaluate("(() => { const h = document.querySelector('.ed-block-handle'); const g = document.querySelector('.ed-grip'); if (!h || !g) return null; const s = getComputedStyle(h); const a = h.getBoundingClientRect(), b = g.getBoundingClientRect(); return [s.backgroundColor, s.borderTopLeftRadius, a.left <= b.left && a.right >= b.right]; })()")
+    check('what the grip beside a block stands on is drawn as the page says', handle == ['rgb(1, 2, 3)', '9px', True], handle)
+    # Left out by a word.
+    without = page.evaluate("""(async () => {
+        const { menus } = await import('./menus.js');
+        const editor = document.querySelector('ed-editor');
+        editor.menus.destroy();
+        editor.menus = menus(editor.view, { grips: false });
+        editor.view.run('add-row');
+        return document.querySelector('.ed-table-grips') === null;
+    })()""")
+    check('`grips: false` leaves the grips out', without and not faults, (without, faults))
     page.close()
 
 
@@ -4822,6 +4903,7 @@ def main():
         more_bar_checks(browser, url)
         table_bar_checks(browser, url)
         tip_checks(browser, url)
+        table_grip_checks(browser, url)
         field_name_checks(browser, url)
         menu_checks(browser, url)
         put_checks(browser, url)

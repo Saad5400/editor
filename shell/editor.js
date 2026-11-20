@@ -57,9 +57,9 @@ const STYLE = `
 .ed-plus { position: absolute; width: 16px; height: 18px; margin-top: 1px; padding: 0; border: 0; border-radius: var(--ed-grip-radius, 3px); background: none;
   color: var(--ed-plus-ink, #6b7280); font: var(--ed-plus-font, 16px/18px system-ui, sans-serif); cursor: pointer; opacity: var(--ed-grip-rest, 0.55); z-index: 2; }
 .ed-plus:hover { opacity: 1; background-color: var(--ed-grip-hover, rgb(0 0 0 / 0.06)); }
-.ed-handle { position: absolute; height: 22px; margin-top: -1px; box-sizing: border-box; pointer-events: none; z-index: 1;
-  background: var(--ed-handle-back, transparent); border: var(--ed-handle-border, 0 solid transparent); border-radius: var(--ed-handle-radius, 6px);
-  box-shadow: var(--ed-handle-shadow, none); }
+.ed-block-handle { position: absolute; height: 22px; margin-top: -1px; box-sizing: border-box; pointer-events: none; z-index: 1;
+  background: var(--ed-block-handle-back, transparent); border: var(--ed-block-handle-border, 0 solid transparent); border-radius: var(--ed-block-handle-radius, 6px);
+  box-shadow: var(--ed-block-handle-shadow, none); }
 .ed-frame { position: absolute; box-sizing: border-box; border: 1.5px solid #1c7ed6; pointer-events: none; z-index: 2; }
 .ed-frame i { position: absolute; width: 10px; height: 10px; margin: -6px; box-sizing: border-box; background: #fff; border: 1.5px solid #1c7ed6;
   border-radius: 2px; pointer-events: auto; touch-action: none; }
@@ -2859,6 +2859,12 @@ export class EditorView {
             this.pages.style.cursor = '';
             this.told();
         }
+        // What the grip and the sign stand on together: drawn as the page's CSS says, nothing by itself.
+        this.handle ??= Object.assign(this.host.ownerDocument.createElement('div'), { className: 'ed-block-handle' });
+        this.handle.setAttribute('part', 'block-handle');
+        const ends = this.plus?.isConnected ? [Math.min(gripAt, plusAt), Math.max(gripAt + GRIP_WIDE, plusAt + 16)] : [gripAt, gripAt + GRIP_WIDE];
+        Object.assign(this.handle.style, { left: `${ends[0] - 3}px`, width: `${ends[1] - ends[0] + 6}px`, top: this.grip.style.top });
+        this.pages.insertBefore(this.handle, this.grip);
     }
 
     /** Tell the listeners that what a toolbar shows changed, though the document did not. */

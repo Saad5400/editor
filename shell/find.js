@@ -45,7 +45,7 @@ export const WORDS = {
 
 const STYLE = `
 .ed-find-holder { position: sticky; top: 0; left: 0; height: 0; z-index: 6; }
-.ed-find { position: absolute; top: 8px; inset-inline-end: 12px; display: grid; gap: 6px; padding: 8px; border-radius: 10px;
+.ed-find { position: absolute; top: 8px; inset-inline-end: 12px; display: grid; gap: 6px; padding: 8px; border-radius: var(--ed-find-radius, 10px);
   background: var(--ed-find-back, #fff); color: var(--ed-find-ink, #212529); border: 1px solid var(--ed-find-line, #dee2e6);
   box-shadow: var(--ed-find-shadow, 0 4px 16px rgb(0 0 0 / 0.18)); font: var(--ed-find-font, 14px system-ui, sans-serif); }
 .ed-find[hidden] { display: none; }
@@ -55,9 +55,9 @@ const STYLE = `
 .ed-find input:focus { outline: 2px solid var(--ed-find-accent, #1c7ed6); outline-offset: -1px; }
 .ed-find button { min-width: 28px; height: 28px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent;
   color: inherit; font: inherit; cursor: pointer; }
-.ed-find button:hover:not(:disabled) { background: rgb(0 0 0 / 0.07); }
+.ed-find button:hover:not(:disabled) { background: var(--ed-find-hover, rgb(0 0 0 / 0.07)); }
 .ed-find button:disabled { opacity: 0.4; cursor: default; }
-.ed-find button[aria-pressed='true'] { background: var(--ed-find-accent, #1c7ed6); color: #fff; }
+.ed-find button[aria-pressed='true'] { background: var(--ed-find-accent, #1c7ed6); color: var(--ed-find-accent-ink, #fff); }
 .ed-find-count { min-width: 64px; text-align: center; font-variant-numeric: tabular-nums; opacity: 0.75; white-space: nowrap; }
 `;
 
