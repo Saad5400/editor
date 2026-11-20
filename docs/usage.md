@@ -235,12 +235,15 @@ const menu = menus(view, {
   stands (`cell-align`: `cell-top`, `cell-middle`, `cell-bottom`). An entry that cannot be done
   there is left out; a list none of whose entries can be done, too. The arrows walk a list, the
   arrow toward the side lines end at (or Enter) opens the list an entry holds, the other arrow
-  or Escape closes it.
+  or Escape closes it. With `greyed: true` this list and the grips' lists show what cannot be
+  done there grey instead of leaving it out — cut and copy with nothing picked, say.
 - **At the table under the mouse, or the caret's** (`grips`, by default on; `grips: false`
   leaves them out): a grip beside the row and over the column under the mouse, one at the
   table's corner and one at the corner of the caret's cell. Pressed, a grip picks its row, its
   column or the table and opens what can be done to it — `ROW_GRIP`, `COLUMN_GRIP`,
-  `TABLE_GRIP`, `CELL_GRIP`, each replaced by `grips: { row, column, table, cell }`. A sign
+  `TABLE_GRIP`, `CELL_GRIP`, each replaced by `grips: { row, column, table, cell }` — among them
+  `clear-cells` (what the picked cells, the row or the column hold is erased) and `table-line`
+  (the colour of the table's lines: `table-line-<name>` of `LINE_COLORS`). A sign
   under the last row and one beside the last column (shown under the mouse) add a row or a
   column at the end. More than one cell picked has an outline round them
   (`.ed-cells-picked`).
@@ -264,7 +267,12 @@ const menu = menus(view, {
   your own `{ name, label, run(view), can?(view), icon?, keys?, items? }`: `icon` is an SVG as
   text, drawn before the words (scripts, handlers and anything fetched are taken out of it);
   `keys` are shown after them, said as `Mod+Shift+V` (⌘ on a Mac, Ctrl elsewhere); `items` makes
-  it open a list of those entries, of any depth, in place of `run`. `false` leaves a part out.
+  it open a list of those entries, of any depth, in place of `run`. `{ heading }` is words over
+  the entries after it. Every list takes them — the `/` and the `+` too, where what is typed is
+  looked for inside the lists entries hold, and found entries are shown as one list.
+- Each list says what opened it, for your CSS: `data-list` (and the class `ed-list-<it>`) is
+  `context`, `slash`, `plus`, `block`, `row-grip`, `column-grip`, `table-grip` or `cell-grip`,
+  and `data-depth` is 0 for the list opened and 1 and on for the lists its entries open. `false` leaves a part out.
   Words by `lang` and `words`, as the toolbar's.
 - How each part looks is in [The look](#the-look).
 - `menu.destroy()` takes them away. On the element they are `element.menus`, and
@@ -289,16 +297,23 @@ CSS variables, set on any element around the editor. The defaults are in bracket
 | --- | --- |
 | Toolbar and the small bars | `--ed-bar-back`, `--ed-bar-ink`, `--ed-bar-line`, `--ed-bar-hover`, `--ed-bar-on`, `--ed-bar-on-line`, `--ed-bar-field`, `--ed-bar-focus`, `--ed-bar-size`, `--ed-bar-round`, `--ed-bar-gap`, `--ed-bar-pad`, `--ed-bar-font` |
 | Small bars over the pages, the box behind a bar's ⋯, a button's note | `--ed-float-back`, `--ed-float-pad` (3px 4px), `--ed-float-radius` (8px), `--ed-float-shadow` |
+| Headings in lists | `--ed-list-heading-pad`, `--ed-list-heading-font`, `--ed-list-heading-ink`, `--ed-list-heading-case` |
 | Lists (`/`, `+`, the other button, the grips' lists) | `--ed-list-back`, `--ed-list-ink`, `--ed-list-line`, `--ed-list-on` (the entry walked to), `--ed-list-hover`, `--ed-list-shadow`, `--ed-list-font`, `--ed-list-radius` (8px), `--ed-list-width` (least, 190px), `--ed-list-pad` (4px), `--ed-list-gap` (between picture, words and keys, 8px), `--ed-list-item-height` (least), `--ed-list-item-pad` (6px 10px), `--ed-list-item-radius` (6px), `--ed-list-icon-size` (16px), `--ed-list-icon` (an entry's picture), `--ed-list-keys` (its keys and ›) |
-| Grips of a table | `--ed-table-grip` (at rest), `--ed-table-grip-ink`, `--ed-table-grip-on` (under the mouse; the cell's grip), `--ed-table-grip-on-ink`, `--ed-table-grip-radius` (4px), `--ed-table-add` and `--ed-table-add-font` (the signs that add a row or a column), `--ed-table-pick` (the outline round picked cells) |
-| The grip and the sign beside a block | `--ed-grip-ink` (its dots), `--ed-grip-hover`, `--ed-grip-radius` (3px), `--ed-grip-rest` (how solid at rest, 0.55), `--ed-plus-ink`, `--ed-plus-font`; what both stand on, `.ed-block-handle`: `--ed-block-handle-back`, `--ed-block-handle-border` (as `border`), `--ed-block-handle-radius` (6px), `--ed-block-handle-shadow`. A pill round both is `--ed-block-handle-back: #fff; --ed-block-handle-border: 1px solid #dee2e6; --ed-block-handle-shadow: 0 1px 2px rgb(0 0 0 / .08)` |
+| Grips of a table | `--ed-table-grip-size` (how thick, 10px), `--ed-table-grip-icon-size` (the dots on them, 0px: none), `--ed-table-cell-grip-size` (12px), `--ed-table-add-size` (how thick the signs that add a row or a column are, 12px), `--ed-table-grip` (at rest), `--ed-table-grip-ink`, `--ed-table-grip-on` (under the mouse; the cell's grip), `--ed-table-grip-on-ink`, `--ed-table-grip-radius` (4px), `--ed-table-add` and `--ed-table-add-font` (the signs that add a row or a column), `--ed-table-pick` (the outline round picked cells) |
+| The grip and the sign beside a block | `--ed-grip-width` (14px), `--ed-grip-height` (18px), `--ed-plus-width` (16px), `--ed-plus-height` (18px), `--ed-grip-back` (all its drawing, in place of the dots), `--ed-grip-ink` (its dots), `--ed-grip-hover`, `--ed-grip-radius` (3px), `--ed-grip-rest` (how solid at rest, 0.55), `--ed-plus-ink`, `--ed-plus-font`; what both stand on, `.ed-block-handle`: `--ed-block-handle-back`, `--ed-block-handle-border` (as `border`), `--ed-block-handle-radius` (6px), `--ed-block-handle-shadow`. A pill round both is `--ed-block-handle-back: #fff; --ed-block-handle-border: 1px solid #dee2e6; --ed-block-handle-shadow: 0 1px 2px rgb(0 0 0 / .08)` |
 | Tips | `--ed-tip-back`, `--ed-tip-ink`, `--ed-tip-line`, `--ed-tip-radius` (6px), `--ed-tip-shadow`, `--ed-tip-font`, `--ed-tip-keys` |
 | Find and replace | `--ed-find-back`, `--ed-find-ink`, `--ed-find-line`, `--ed-find-accent`, `--ed-find-accent-ink`, `--ed-find-hover`, `--ed-find-radius` (10px), `--ed-find-shadow`, `--ed-find-font`, `--ed-find-pad` (8px), `--ed-find-gap` (6px), `--ed-find-item-height` (28px: buttons and the boxes to type in), `--ed-find-item-radius` (6px), `--ed-find-field-width` (190px) |
 | Fields | `--ed-field-over`, `--ed-field-frame`, `--ed-field-carried`, `--ed-drop-caret` (the line where what is dragged would go) |
 | Ruler | `--ed-ruler-back`, `--ed-ruler-ink`, `--ed-ruler-accent`, `--ed-ruler-margin`, `--ed-ruler-font` |
 
 The grip, the sign and what they stand on also carry `part="grip"`, `part="plus"` and
-`part="block-handle"`.
+`part="block-handle"`. A block in a table's cell has no grip and no sign beside it unless
+`view.gripsInCells` is true (the element's `grips-in-cells` attribute, `mount`'s `gripsInCells`).
+
+What is carried — a field taken by the mouse, a block taken by its grip — is shown faint where it
+was until it is let go. `view.fade(boxes)` does it for boxes of your own (`{ page, x, y, width,
+height }`, as `ask` tells them; `null` shows them as they are), at `view.fadedTo` of their
+strength (0.4). A field picked whole is framed, not coloured as picked text.
 
 To build your own instead: `view.picked()` (the two ends of what is picked), `view.spot(place)`
 (where a place of a page stands inside `view.pages`), `view.before()` (the text before the
@@ -535,6 +550,8 @@ server gives the same of a stored document: `/v1/docs/<doc>/old`.
   point) after a block — named as `ask('blocks')` names it, or by its `id` — in this view alone,
   so that what you show under it (the buttons of a clause, a note) covers nothing: what follows
   stands that much lower. `0` takes it away; `view.roomsAfter()` lists it (`{ id: length }`).
+  The length is the document's, as the pages are printed: shown larger, the room is larger with
+  them, and nothing need be said again when the size changes.
   Like a fold it is nobody else's and the document knows nothing of it. Where to put your
   things: each record of `ask('blocks')` has `frames`, the box of every part of the block on
   every page made — `[{ page, x, y, width, height }]`, whole and not its first line —, and

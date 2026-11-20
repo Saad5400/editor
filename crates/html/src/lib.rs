@@ -245,7 +245,17 @@ fn opens(counted: Counted) -> &'static str {
 }
 
 fn grid(out: &mut String, grid: &Grid) {
-    out.push_str(if grid.rtl { r#"<table dir="rtl">"# } else { "<table>" });
+    out.push_str(if grid.rtl { r#"<table dir="rtl""# } else { "<table" });
+    // The colour of its lines, and which of them are drawn where not all are.
+    if let Some(color) = grid.line {
+        let _ = write!(out, r#" style="border-color:{}""#, hex(color));
+    }
+    match grid.lines {
+        ed_inline::GridLines::All => {}
+        ed_inline::GridLines::Between => out.push_str(r#" data-ed-lines="between""#),
+        ed_inline::GridLines::None => out.push_str(r#" data-ed-lines="none""#),
+    }
+    out.push('>');
     // The columns that say how wide they are say so; the others say nothing.
     if grid.asked.iter().any(Option::is_some) {
         out.push_str("<colgroup>");

@@ -51,13 +51,13 @@ const STYLE = `
 .ed-page canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .ed-host.ed-reading { background: #fff; }
 .ed-reading .ed-page { box-shadow: none; }
-.ed-grip { position: absolute; width: 14px; height: 18px; margin-top: 1px; border-radius: var(--ed-grip-radius, 3px); cursor: grab; z-index: 2;
-  background: radial-gradient(circle, var(--ed-grip-ink, #868e96) 1.2px, transparent 1.6px) 0 0 / 7px 6px; opacity: var(--ed-grip-rest, 0.55); touch-action: none; }
+.ed-grip { position: absolute; box-sizing: border-box; width: var(--ed-grip-width, 14px); height: var(--ed-grip-height, 18px); border-radius: var(--ed-grip-radius, 3px); cursor: grab; z-index: 2;
+  background: var(--ed-grip-back, radial-gradient(circle, var(--ed-grip-ink, #868e96) 1.2px, transparent 1.6px) 0 0 / 7px 6px); opacity: var(--ed-grip-rest, 0.55); touch-action: none; }
 .ed-grip:hover { opacity: 1; background-color: var(--ed-grip-hover, rgb(0 0 0 / 0.06)); }
-.ed-plus { position: absolute; width: 16px; height: 18px; margin-top: 1px; padding: 0; border: 0; border-radius: var(--ed-grip-radius, 3px); background: none;
+.ed-plus { position: absolute; box-sizing: border-box; width: var(--ed-plus-width, 16px); height: var(--ed-plus-height, 18px); display: flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: var(--ed-grip-radius, 3px); background: none;
   color: var(--ed-plus-ink, #6b7280); font: var(--ed-plus-font, 16px/18px system-ui, sans-serif); cursor: pointer; opacity: var(--ed-grip-rest, 0.55); z-index: 2; }
 .ed-plus:hover { opacity: 1; background-color: var(--ed-grip-hover, rgb(0 0 0 / 0.06)); }
-.ed-block-handle { position: absolute; height: 22px; margin-top: -1px; box-sizing: border-box; pointer-events: none; z-index: 1;
+.ed-block-handle { position: absolute; box-sizing: border-box; pointer-events: none; z-index: 1;
   background: var(--ed-block-handle-back, transparent); border: var(--ed-block-handle-border, 0 solid transparent); border-radius: var(--ed-block-handle-radius, 6px);
   box-shadow: var(--ed-block-handle-shadow, none); }
 .ed-frame { position: absolute; box-sizing: border-box; border: 1.5px solid #1c7ed6; pointer-events: none; z-index: 2; }
@@ -273,6 +273,11 @@ export class EditorView {
         // A field's box held by the mouse, and the box that shows where it would stand.
         this.grab = null;
         this.ghost = null;
+        // Boxes shown faint — what is being carried — and how strong they still are.
+        this.faded = null;
+        this.fadedTo = 0.4;
+        // Whether a block in a table's cell has a grip and a sign beside it.
+        this.gripsInCells = options.gripsInCells === true;
         // The picture last pressed on: its number among the document's and where it is had from;
         // and the frame that stands round it.
         this.pictured = null;
@@ -626,6 +631,16 @@ export class EditorView {
     holdField(id) {
         this.fieldOpen = id ?? null;
         this.placeFields();
+    }
+
+    /**
+     * Show boxes of the pages faint — each `{ page, x, y, width, height }` as `ask` tells them, a
+     * field's or a block's frames — at `view.fadedTo` of their strength (0.4): what is being carried
+     * elsewhere. `null` shows them as they are. The view does it itself while a field or a block is carried.
+     */
+    fade(boxes) {
+        this.faded = boxes ? [boxes].flat().filter((box) => box && Number.isInteger(box.page)) : null;
+        this.draw();
     }
 
     /** Pick a field in its line whole, as a press on it does: for a copy, a cut, or a key. False for one that floats or is not there. */
@@ -1775,7 +1790,10 @@ export class EditorView {
         const here = !empty && this.hint && caret?.page === page && this.focused && this.editable && this.engine.at_empty() ? this.hint : '';
         const hint = empty || here;
         const hinted = hint ? `${hint}@${caret.x},${caret.y}` : '';
-        const stamp = `${width}x${height} ${digest} ${signature(marks)} ${this.focused} ${this.othersStamp} ${this.backdrop} ${paper?.ready} ${lined ? `${under.x}-${caret.x}` : ''} ${hinted}`;
+        // A field picked whole is framed, not coloured as picked text; what is carried is shown faint where it was.
+        const whole = this.fieldPicked();
+        const faded = (this.faded ?? []).filter((box) => box.page === page);
+        const stamp = `${width}x${height} ${digest} ${signature(marks)} ${this.focused} ${this.othersStamp} ${this.backdrop} ${paper?.ready} ${lined ? `${under.x}-${caret.x}` : ''} ${hinted} ${whole?.id ?? ''} ${JSON.stringify(faded)}`;
         if (entry.drawn === stamp) {
             return;
         }
@@ -1800,8 +1818,16 @@ export class EditorView {
         if (paper?.ready) {
             main.drawImage(paper.element, 0, 0, width, height);
         }
-        this.paint(main, behind, k);
+        const over = (item) => whole && whole.page === page && item.fill && item.x < whole.x + whole.width && item.x + item.width > whole.x && item.y < whole.y + whole.height && item.y + item.height > whole.y;
+        this.paint(main, whole ? behind.filter((item) => !over(item)) : behind, k);
         this.paint(main, items, k);
+        if (faded.length) {
+            main.setTransform(1, 0, 0, 1, 0, 0);
+            main.fillStyle = `rgb(255 255 255 / ${1 - this.fadedTo})`;
+            for (const box of faded) {
+                main.fillRect(box.x * k, box.y * k, box.width * k, box.height * k);
+            }
+        }
         this.nameOthers(main, page, k, ratio);
         if (hint) {
             main.setTransform(1, 0, 0, 1, 0, 0);
@@ -2385,6 +2411,9 @@ export class EditorView {
         const landing = inline && moved ? this.landing(event) : null;
         const box = inline ? null : this.grabbed(event);
         this.grab = null;
+        if (this.faded) {
+            this.fade(null);
+        }
         this.ghost?.remove();
         this.carriedBox?.remove();
         this.carriedBox = null;
@@ -2624,6 +2653,9 @@ export class EditorView {
             }
             if (this.grab.moved && !was) {
                 this.placeFields();
+                if (this.grab.field && !this.grab.picture) {
+                    this.fade(this.grab.field);
+                }
             }
             return;
         }
@@ -2752,54 +2784,67 @@ export class EditorView {
         tip(this, this.grip, says);
         const k = this.scale / AU;
         const fromRight = block.x > (this.sheet.width * AU) / 2;
+        // A block in a table's cell has none, unless the application asks for them there.
+        const celled = !this.gripsInCells && this.cellsOn(block.page).some((cell) => block.x >= cell.x && block.x <= cell.x + cell.width && block.y >= cell.y && block.y < cell.y + cell.height);
         // Beside a thing to tick the grip stands further out: its box is pressed, not the grip.
         const boxed = this.boxesOn(block.page).some((item) => item.x === block.x && item.y === block.y) ? 22 : 0;
+        // As large as the page's CSS makes them.
+        if (!this.grip.isConnected) {
+            this.pages.append(this.grip);
+        }
+        const [gripWide, gripTall] = [this.grip.offsetWidth || GRIP_WIDE, this.grip.offsetHeight || 18];
         // It stands in the page's margin, never off the page: where the margin is too narrow for
         // it — pages shown small — it comes nearer the text, and with no room at all it is not shown.
         const room = fromRight ? this.pageWidth - block.x * k : block.x * k;
-        if (room < GRIP_WIDE + 2 + boxed) {
+        if (celled || room < gripWide + 2 + boxed) {
             this.grip.remove();
             this.plus?.remove();
             this.handle?.remove();
             return;
         }
-        const gripAt = block.x * k + (fromRight ? Math.min(6 + boxed, room - GRIP_WIDE - 1) : -Math.min(20 + boxed, room - 1));
+        const gripAt = block.x * k + (fromRight ? Math.min(6 + boxed, room - gripWide - 1) : -Math.min(gripWide + 6 + boxed, room - 1));
+        // Beside the block's first line, in its middle.
+        const line = (this.aim(block.page, block.x, block.y + AU)?.height ?? 0) * k;
+        const top = this.top(block.page) + block.y * k + Math.max((line - gripTall) / 2, 0);
         this.grip.style.left = `${gripAt}px`;
-        this.grip.style.top = `${this.top(block.page) + block.y * k}px`;
-        this.pages.append(this.grip);
+        this.grip.style.top = `${top}px`;
         // Where the application has something to offer for a block, a sign beside the grip asks for it.
         // The sign stands beyond the grip, and only where the margin has room for both.
-        const plusAt = fromRight ? gripAt + GRIP_WIDE + 2 : gripAt - 18;
-        const fits = plusAt >= 1 && plusAt + 16 <= this.pageWidth - 1;
+        if (this.onPlus && !this.plus) {
+            this.plus = this.host.ownerDocument.createElement('button');
+            this.plus.type = 'button';
+            this.plus.className = 'ed-plus';
+            this.plus.setAttribute('part', 'plus');
+            tip(this, this.plus, this.words.plus);
+            this.plus.textContent = '+';
+            this.plus.addEventListener('pointerdown', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+            });
+            this.plus.addEventListener('click', (event) => {
+                event.stopPropagation();
+                this.onPlus?.(this.gripped);
+            });
+        }
+        if (this.plus && !this.plus.isConnected) {
+            this.pages.append(this.plus);
+        }
+        const [plusWide, plusTall] = [this.plus?.offsetWidth || 16, this.plus?.offsetHeight || 18];
+        const plusAt = fromRight ? gripAt + gripWide + 2 : gripAt - plusWide - 2;
+        const fits = plusAt >= 1 && plusAt + plusWide <= this.pageWidth - 1;
         if (!this.onPlus || !fits) {
             this.plus?.remove();
-        }
-        if (this.onPlus && fits) {
-            if (!this.plus) {
-                this.plus = this.host.ownerDocument.createElement('button');
-                this.plus.type = 'button';
-                this.plus.className = 'ed-plus';
-                this.plus.setAttribute('part', 'plus');
-                tip(this, this.plus, this.words.plus);
-                this.plus.textContent = '+';
-                this.plus.addEventListener('pointerdown', (event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                });
-                this.plus.addEventListener('click', (event) => {
-                    event.stopPropagation();
-                    this.onPlus?.(this.gripped);
-                });
-            }
+        } else {
             this.plus.style.left = `${plusAt}px`;
-            this.plus.style.top = this.grip.style.top;
-            this.pages.append(this.plus);
+            this.plus.style.top = `${top + (gripTall - plusTall) / 2}px`;
         }
         // What the grip and the sign stand on together: drawn as the page's CSS says, nothing by itself.
         this.handle ??= Object.assign(this.host.ownerDocument.createElement('div'), { className: 'ed-block-handle' });
         this.handle.setAttribute('part', 'block-handle');
-        const ends = this.plus?.isConnected ? [Math.min(gripAt, plusAt), Math.max(gripAt + GRIP_WIDE, plusAt + 16)] : [gripAt, gripAt + GRIP_WIDE];
-        Object.assign(this.handle.style, { left: `${ends[0] - 3}px`, width: `${ends[1] - ends[0] + 6}px`, top: this.grip.style.top });
+        const shown = this.plus?.isConnected;
+        const ends = shown ? [Math.min(gripAt, plusAt), Math.max(gripAt + gripWide, plusAt + plusWide)] : [gripAt, gripAt + gripWide];
+        const tall = Math.max(gripTall, shown ? plusTall : 0);
+        Object.assign(this.handle.style, { left: `${ends[0] - 3}px`, width: `${ends[1] - ends[0] + 6}px`, top: `${top + (gripTall - tall) / 2 - 2}px`, height: `${tall + 4}px` });
         this.pages.insertBefore(this.handle, this.grip);
     }
 
@@ -2812,6 +2857,9 @@ export class EditorView {
         const [startX, startY] = this.carried.from;
         if (!this.carried.moved && Math.hypot(event.clientX - startX, event.clientY - startY) < 4) {
             return;
+        }
+        if (!this.carried.moved) {
+            this.fade(this.ask('blocks', { ref: String(this.carried.block.id) })?.[0]?.frames ?? null);
         }
         this.carried.moved = true;
         const { page, x, y } = this.place(event);
@@ -2838,6 +2886,9 @@ export class EditorView {
         const carried = this.carried;
         this.carried = null;
         this.dropLine?.remove();
+        if (this.faded) {
+            this.fade(null);
+        }
         // Pressed and let go where it was: what can be done with the block, where a list of it is there.
         if (done && carried && !carried.moved) {
             this.onGrip?.(carried.block);

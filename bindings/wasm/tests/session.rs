@@ -674,6 +674,69 @@ fn a_table_of_one_cell_is_copied_as_a_table_and_words_picked_in_it_as_words() {
 }
 
 #[test]
+fn cells_are_cleared_and_a_tables_lines_keep_their_colour_through_html() {
+    use ed_product_clm::paste;
+    let mut session = open(7);
+    let table = Request::default()
+        .run(table::INSERT_TABLE, &[("rows", Arg::Int(2)), ("cols", Arg::Int(2))])
+        .typed("a")
+        .run(editing::SPLIT_BLOCK, &[])
+        .typed("more")
+        .run(editing::TAB, &[])
+        .typed("b")
+        .run(editing::TAB, &[])
+        .typed("keep")
+        .press(UP, false);
+    send(&mut session, table);
+    // The caret's row: both its cells are erased, each down to one empty line; the rest stays.
+    send(&mut session, Request::default().run(table::PICK_ROW, &[]).run(table::CLEAR_CELLS, &[]));
+    let texts = |session: &Session| -> Vec<String> {
+        ask(session, paragraph::BLOCKS, &[])
+            .unwrap()
+            .iter()
+            .map(|record| {
+                record
+                    .iter()
+                    .find(|(name, _)| name == "text")
+                    .map(|(_, text)| text.clone())
+                    .unwrap_or_default()
+            })
+            .collect()
+    };
+    assert_eq!(texts(&session), ["", "", "", "keep", "", ""], "{:?}", session.html());
+    let cleared = send(&mut session, Request::default().run(table::CLEAR_CELLS, &[]));
+    assert_eq!(cleared.results, [Ok(0)], "nothing left to erase");
+    // Lines between the columns only, in red: written out so, and brought again so.
+    let red = 0xC000_00FF_i64;
+    send(
+        &mut session,
+        Request::default()
+            .typed("x")
+            .run(table::SET_TABLE_LINES, &[("value", Arg::Str("between")), ("color", Arg::Int(red))]),
+    );
+    let html = session.html();
+    assert!(html.contains(r#"<table style="border-color:#c00000" data-ed-lines="between">"#), "{html}");
+    let brought = [
+        ("n", Arg::Int(1)),
+        ("0.kind", Arg::Str("table")),
+        ("0.rows", Arg::Int(1)),
+        ("0.cols", Arg::Int(1)),
+        ("0.line-color", Arg::Int(red)),
+        ("0.lines", Arg::Str("between")),
+        ("0.0.0.n", Arg::Int(1)),
+        ("0.0.0.0.n", Arg::Int(1)),
+        ("0.0.0.0.0.text", Arg::Str("y")),
+    ];
+    let mut other = open(8);
+    assert_eq!(send(&mut other, Request::default().run(paste::PASTE, &brought)).results, [Ok(2)]);
+    assert!(
+        other.html().contains(r#"<table style="border-color:#c00000" data-ed-lines="between">"#),
+        "{}",
+        other.html()
+    );
+}
+
+#[test]
 fn a_block_tells_its_whole_box_and_a_view_keeps_room_after_a_block_for_itself() {
     let mut session = open(7);
     let long = "words that run on ".repeat(20);

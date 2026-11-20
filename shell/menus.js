@@ -74,7 +74,16 @@ export const ENTRIES = {
     'cell-middle': { ...does('set-cell-align', { value: 'middle' }), draw: 'M2 8h12M8 2v4M6.5 4.5L8 6l1.5-1.5M8 14v-4M6.5 11.5L8 10l1.5 1.5' },
     'cell-bottom': { ...does('set-cell-align', { value: 'bottom' }), draw: 'M2 13.5h12M8 3v7.5M5.5 8L8 10.5 10.5 8' },
     'cell-fill-none': { ...does('set-cell-fill'), icon: swatch(null) },
+    'clear-cells': { ...does('clear-cells'), draw: 'M3 13h10M5 3h7M8.5 3L6 11M12.5 8.5l-3 3M9.5 8.5l3 3' },
 };
+
+/** The colours a table's lines may be drawn in, by name; each is an entry `table-line-<name>`. */
+export const LINE_COLORS = { black: '#000000', grey: '#adb5bd', blue: '#1c7ed6', green: '#2f9e44', red: '#e03131' };
+for (const [name, color] of Object.entries(LINE_COLORS)) {
+    const value = (parseInt(color.slice(1), 16) * 256 + 255) >>> 0;
+    ENTRIES[`table-line-${name}`] = { ...does('set-table-lines', { color: value }), icon: swatch(color) };
+}
+ENTRIES['table-line'] = { items: Object.keys(LINE_COLORS).map((name) => `table-line-${name}`), draw: 'M2 3h12v10H2zM2 8h12M8 3v10' };
 
 /** The colours a cell may have behind it, by name; each is an entry `cell-fill-<name>`. */
 export const CELL_FILLS = { grey: '#f1f3f5', blue: '#e7f0ff', green: '#e6f6ea', yellow: '#fff8db', red: '#fde8e8', orange: '#fff0e0', purple: '#f1ebff' };
@@ -87,7 +96,7 @@ ENTRIES['table-menu'] = {
     items: [
         'add-row-above', 'add-row', 'add-column-before', 'add-column', '|',
         'row-up', 'row-down', 'column-back', 'column-on', 'duplicate-row', 'duplicate-column', '|',
-        'cell-fill', 'cell-align', '|',
+        'cell-fill', 'cell-align', 'clear-cells', 'table-line', '|',
         'delete-row', 'delete-column', '|',
         'merge-cells', 'split-cell', 'title-row', 'title-column', 'delete-table',
     ],
@@ -102,10 +111,10 @@ export const PICKED = ['bold', 'italic', 'underline', 'strike', 'link', 'color',
 export const SLASH = ['paragraph', 'title-1', 'title-2', 'title-3', '|', 'bullets', 'numbers', 'checks', 'quote', '|', 'table', 'rule', 'picture', 'note'];
 export const PICTURE = ['picture-float', 'picture-wrap', 'picture-lock', 'picture-alt', 'picture-crop', '|', 'picture-start', 'picture-center', 'picture-end', '|', 'picture-remove'];
 export const TABLE = ['add-row-above', 'add-row', 'add-column-before', 'add-column', '|', 'delete-row', 'delete-column', '|', 'merge-cells', 'split-cell', 'title-row', '|', 'delete-table'];
-export const ROW_GRIP = ['add-row-above', 'add-row', '|', 'row-up', 'row-down', 'duplicate-row', '|', 'cell-fill', 'cell-align', '|', 'title-row', '|', 'delete-row'];
-export const COLUMN_GRIP = ['add-column-before', 'add-column', '|', 'column-back', 'column-on', 'duplicate-column', '|', 'cell-fill', 'cell-align', '|', 'title-column', '|', 'delete-column'];
-export const TABLE_GRIP = ['title-row', 'title-column', '|', 'cell-fill', 'cell-align', '|', 'table-lock', '|', 'delete-table'];
-export const CELL_GRIP = ['cell-fill', 'cell-align', '|', 'merge-cells', 'split-cell'];
+export const ROW_GRIP = ['add-row-above', 'add-row', '|', 'row-up', 'row-down', 'duplicate-row', '|', 'cell-fill', 'cell-align', 'clear-cells', '|', 'title-row', '|', 'delete-row'];
+export const COLUMN_GRIP = ['add-column-before', 'add-column', '|', 'column-back', 'column-on', 'duplicate-column', '|', 'cell-fill', 'cell-align', 'clear-cells', '|', 'title-column', '|', 'delete-column'];
+export const TABLE_GRIP = ['title-row', 'title-column', '|', 'cell-fill', 'cell-align', 'clear-cells', 'table-line', '|', 'table-lock', '|', 'delete-table'];
+export const CELL_GRIP = ['cell-fill', 'cell-align', 'clear-cells', '|', 'merge-cells', 'split-cell'];
 export const BLOCK = ['block-up', 'block-down', '|', 'paragraph', 'title-1', 'title-2', 'title-3', 'bullets', 'numbers', 'checks', 'quote', '|', 'block-remove'];
 export const CONTEXT = ['cut', 'copy', 'paste', 'paste-plain', '|', 'table-menu'];
 
@@ -155,6 +164,13 @@ export const WORDS = {
         'cell-middle': 'وسط الخلية',
         'cell-bottom': 'أسفل الخلية',
         'table-lock': 'تثبيت حجم الجدول',
+        'clear-cells': 'مسح محتوى الخلايا',
+        'table-line': 'لون حدود الجدول',
+        'table-line-black': 'أسود',
+        'table-line-grey': 'رمادي',
+        'table-line-blue': 'أزرق',
+        'table-line-green': 'أخضر',
+        'table-line-red': 'أحمر',
         'grip-row': 'خيارات الصف',
         'grip-column': 'خيارات العمود',
         'grip-table': 'خيارات الجدول',
@@ -218,6 +234,13 @@ export const WORDS = {
         'cell-middle': 'Middle of the cell',
         'cell-bottom': 'Bottom of the cell',
         'table-lock': 'Keep the table\'s sizes',
+        'clear-cells': 'Clear the cells\' contents',
+        'table-line': 'Table border colour',
+        'table-line-black': 'Black',
+        'table-line-grey': 'Grey',
+        'table-line-blue': 'Blue',
+        'table-line-green': 'Green',
+        'table-line-red': 'Red',
         'grip-row': 'Row options',
         'grip-column': 'Column options',
         'grip-table': 'Table options',
@@ -261,6 +284,9 @@ const STYLE = `
 .ed-table-grips>button{position:absolute;box-sizing:border-box;margin:0;padding:0;border:0;cursor:pointer;
 background:var(--ed-table-grip,rgb(0 0 0 / .1));border-radius:var(--ed-table-grip-radius,4px);color:var(--ed-table-grip-ink,#495057)}
 .ed-table-grips>button:hover,.ed-table-grips>button:focus-visible{background:var(--ed-table-grip-on,#1c7ed6);color:var(--ed-table-grip-on-ink,#fff)}
+.ed-table-grips>button{display:flex;align-items:center;justify-content:center;overflow:hidden}
+.ed-table-grips>button svg{width:var(--ed-table-grip-icon-size,0px);height:var(--ed-table-grip-icon-size,0px);flex:none;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round}
+.ed-table-grips>.ed-grip-column svg{transform:rotate(90deg)}
 .ed-table-grips>.ed-grip-cell{border-radius:50%;background:var(--ed-table-grip-on,#1c7ed6);opacity:.75}
 .ed-table-grips>.ed-add-row,.ed-table-grips>.ed-add-column{font:var(--ed-table-add-font,12px/1 system-ui,sans-serif);opacity:0;background:var(--ed-table-add,rgb(0 0 0 / .06))}
 .ed-table-grips>.ed-add-row:hover,.ed-table-grips>.ed-add-column:hover,.ed-table-grips>.ed-add-row:focus-visible,.ed-table-grips>.ed-add-column:focus-visible{opacity:1}
@@ -288,6 +314,7 @@ font:inherit;text-align:start;cursor:pointer;white-space:nowrap}
 .ed-list button:disabled{opacity:.4;cursor:default}
 .ed-list hr{border:0;border-top:1px solid var(--ed-list-line,#d0d4d9);margin:4px 2px}
 .ed-list button:hover:not(:disabled){background:var(--ed-list-hover,var(--ed-list-on,#e6edff))}
+.ed-list .ed-list-heading{padding:var(--ed-list-heading-pad,8px 10px 4px);font:var(--ed-list-heading-font,600 11px system-ui,sans-serif);color:var(--ed-list-heading-ink,#868e96);text-transform:var(--ed-list-heading-case,none)}
 .ed-list p{margin:0;padding:var(--ed-list-item-pad,6px 10px);opacity:.6}
 `;
 
@@ -306,6 +333,8 @@ export function menus(view, options = {}) {
     const lang = spoken(view.host, options.lang);
     const words = { ...(BAR_WORDS[lang] ?? BAR_WORDS.ar), ...(WORDS[lang] ?? WORDS.ar), ...options.words };
     const dir = options.dir ?? (lang === 'ar' ? 'rtl' : 'ltr');
+    // The lists at the mouse and at the grips show what cannot be done there grey, where asked; else they leave it out.
+    const greyed = options.greyed === true;
     styled(view.host.getRootNode());
     const undo = [];
     const listen = (target, name, heard, how) => {
@@ -318,6 +347,10 @@ export function menus(view, options = {}) {
         if (given === '|') {
             return given;
         }
+        // Words over a group of entries, that nothing is done by.
+        if (given && typeof given === 'object' && given.heading !== undefined && !given.run && !given.items) {
+            return { heading: String(given.heading), can: () => true };
+        }
         const known = typeof given === 'string' ? { name: given, ...(ENTRIES[given] ?? ITEMS[given]) } : given;
         const items = known.items ? known.items.map(entry) : null;
         if (!known.run && !items) {
@@ -325,7 +358,7 @@ export function menus(view, options = {}) {
         }
         const can = () => {
             if (items) {
-                return items.some((one) => one !== '|' && one.can());
+                return items.some((one) => one !== '|' && one.heading === undefined && one.can());
             }
             if (view.editable === false) {
                 return known.name === 'copy' && view.picked() !== null;
@@ -412,9 +445,13 @@ export function menus(view, options = {}) {
         }
     };
     /** A box of entries, as a list shows them; `hides` leaves out those that cannot be done. */
-    const filled = (entries, hides) => {
+    const filled = (entries, hides, from, depth) => {
         const box = page.createElement('div');
-        box.className = 'ed-over ed-list';
+        box.className = from ? `ed-over ed-list ed-list-${from}` : 'ed-over ed-list';
+        // What opened it, for the page's CSS: `context`, `slash`, `plus`, `block`, `row-grip`, ….
+        box.dataset.list = from;
+        box.dataset.depth = String(depth);
+        box.setAttribute('part', from ? `list ${from}-list` : 'list');
         box.dir = dir;
         box.setAttribute('role', 'menu');
         box.setAttribute('aria-label', words.list);
@@ -428,6 +465,15 @@ export function menus(view, options = {}) {
                     box.append(page.createElement('hr'));
                     lined = true;
                 }
+                continue;
+            }
+            if (found.heading !== undefined) {
+                const heading = page.createElement('div');
+                heading.className = 'ed-list-heading';
+                heading.setAttribute('role', 'presentation');
+                heading.textContent = found.heading;
+                box.append(heading);
+                lined = false;
                 continue;
             }
             const may = found.can();
@@ -513,7 +559,7 @@ export function menus(view, options = {}) {
             }
             return;
         }
-        const next = filled(found.items, true);
+        const next = filled(found.items, list.hides, list.from, list.levels.length);
         next.from = button;
         button.setAttribute('aria-expanded', 'true');
         view.pages.append(next.box);
@@ -535,9 +581,9 @@ export function menus(view, options = {}) {
         }
     };
     /** Show `entries` at a place of `view.pages`; `before` is done before the one chosen. */
-    const open = (entries, spot, { before = null, hides = false } = {}) => {
+    const open = (entries, spot, { before = null, hides = false, from = '' } = {}) => {
         close();
-        const level = filled(entries, hides);
+        const level = filled(entries, hides, from, 0);
         const box = level.box;
         view.pages.append(box);
         // Kept inside the pages: turned to the other side of its place where it would run out.
@@ -553,7 +599,7 @@ export function menus(view, options = {}) {
         const over = (spot.over ?? spot.top - 24) - tall - 4;
         const down = spot.top + tall <= seen[1] ? spot.top : over >= seen[0] ? over : Math.max(seen[0], seen[1] - tall);
         box.style.top = `${down}px`;
-        list = { box, levels: [level], before };
+        list = { box, levels: [level], before, hides, from };
         if (level.buttons.length) {
             mark(level, 0);
         }
@@ -613,7 +659,9 @@ export function menus(view, options = {}) {
     const narrowed = (query) => {
         const wanted = query.toLowerCase();
         const fits = (found) => found.label.toLowerCase().includes(wanted) || found.name.toLowerCase().includes(wanted);
-        return slash.filter((found) => found !== '|' && fits(found));
+        // What the lists inside hold is looked for too, and shown as one list.
+        const leaves = (entries) => entries.flatMap((found) => (found === '|' || found.heading !== undefined ? [] : found.items ? leaves(found.items) : [found]));
+        return leaves(slash).filter(fits);
     };
     const typed = () => {
         if (!slash || busy || view.editable === false) {
@@ -640,7 +688,7 @@ export function menus(view, options = {}) {
         };
         const spot = view.spot({ page: caret.page, x: caret.x, y: caret.y + caret.height });
         const over = view.spot({ page: caret.page, x: caret.x, y: caret.y }).top;
-        open(found, { left: spot.left, top: spot.top + 4, over }, { before: erase });
+        open(found, { left: spot.left, top: spot.top + 4, over }, { before: erase, from: 'slash' });
         slashed = true;
     };
 
@@ -650,7 +698,7 @@ export function menus(view, options = {}) {
             const spot = view.spot({ page: block.page, x: block.x, y: block.y });
             const place = new Request().click(block.page, block.x + 1, block.y + 1, false);
             view.send(place);
-            open(slash, { left: spot.left, top: spot.top + 22 });
+            open(slash, { left: spot.left, top: spot.top + 22 }, { from: 'plus' });
             slashed = false;
         };
     }
@@ -668,7 +716,7 @@ export function menus(view, options = {}) {
             held = block.id;
             const spot = view.spot({ page: block.page, x: block.x, y: block.y });
             view.send(new Request().click(block.page, block.x + 1, block.y + 1, false));
-            open(about, { left: spot.left, top: spot.top + 22 });
+            open(about, { left: spot.left, top: spot.top + 22 }, { from: 'block' });
             slashed = false;
         };
     }
@@ -706,7 +754,7 @@ export function menus(view, options = {}) {
                   ]
                 : [];
             const spot = view.spot(at);
-            open([...set_right, ...context], { left: spot.left, top: spot.top }, { hides: true });
+            open([...set_right, ...context], { left: spot.left, top: spot.top }, { hides: !greyed, from: 'context' });
             slashed = false;
             // The keys stay the pages': the arrows walk the list, a letter is written.
             view.focus();
@@ -849,7 +897,7 @@ export function menus(view, options = {}) {
         run: () => view.run('set-table-titles', { row: tabled()?.titled !== true }),
     });
     // Room left beside the table for its grips and its signs that add a row or a column.
-    const gap = options.grips === false ? 0 : 16;
+    const gapNow = () => (options.grips === false ? 0 : Math.max(...gripSizes().slice(0, 2)) + 6);
     let at_table = null;
     const untable = () => {
         at_table?.bar.destroy();
@@ -875,6 +923,7 @@ export function menus(view, options = {}) {
             }
         }
         const box = at_table.box;
+        const gap = gapNow();
         box.classList.toggle('ed-from-right', found.fromRight);
         box.classList.remove('ed-upright');
         const k = view.scale / 64;
@@ -980,12 +1029,20 @@ export function menus(view, options = {}) {
         };
         return { page: page_, table: own.table, cell: own, cells: rest, left, top: top_, right, bottom, fromRight, rows: lines('row', 'y', 'height'), cols: lines('col', 'x', 'width') };
     };
+    const gripSizes = () => {
+        const said = getComputedStyle(view.pages);
+        const length = (name, otherwise) => parseFloat(said.getPropertyValue(name)) || otherwise;
+        return [length('--ed-table-grip-size', 10), length('--ed-table-add-size', 12), length('--ed-table-cell-grip-size', 12)];
+    };
     const into = (found, cell) => view.send(new Request().click(found.page, cell.x + cell.width / 2, cell.y + Math.min(cell.height / 2, 6 * 64), false));
     const button = (className, label, run) => {
         const one = page.createElement('button');
         one.type = 'button';
         one.className = className;
         tip(view, one, label);
+        if (/^ed-grip-(row|column|table)$/.test(className)) {
+            one.append(drawing('M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01'));
+        }
         one.addEventListener('pointerdown', (event) => event.preventDefault());
         one.addEventListener('click', (event) => {
             event.stopPropagation();
@@ -993,9 +1050,9 @@ export function menus(view, options = {}) {
         });
         return one;
     };
-    const menuAt = (at, entries) => {
+    const menuAt = (at, entries, from) => {
         const pages = view.pages.getBoundingClientRect();
-        open(entries.map(entry), { left: (dir === 'rtl' ? at.right : at.left) - pages.left, top: at.bottom - pages.top + 4 }, { hides: true });
+        open(entries.map(entry), { left: (dir === 'rtl' ? at.right : at.left) - pages.left, top: at.bottom - pages.top + 4 }, { hides: !greyed, from });
         slashed = false;
         view.focus();
     };
@@ -1052,6 +1109,8 @@ export function menus(view, options = {}) {
         }
         grips.key = key;
         box.replaceChildren();
+        // How thick the grips and the signs are, and the cell's grip, as the page's CSS says.
+        const [size, add, dot] = gripSizes();
         const put = (one, left, top_, width, height) => {
             Object.assign(one.style, { left: `${left}px`, top: `${top_}px`, width: `${width}px`, height: `${height}px` });
             box.append(one);
@@ -1061,31 +1120,31 @@ export function menus(view, options = {}) {
             const one = button('ed-grip-row', say('grip-row'), (pressed) => {
                 into(found, row.cell);
                 view.run('pick-row');
-                menuAt(pressed, gripped.row);
+                menuAt(pressed, gripped.row, 'row-grip');
             });
-            put(one, (found.fromRight ? out(4) : out(14)), spot.top + (row.from - found.top) * k + 2, 10, Math.max(row.length * k - 4, 6));
+            put(one, found.fromRight ? out(4) : out(size + 4), spot.top + (row.from - found.top) * k + 2, size, Math.max(row.length * k - 4, 6));
         }
         if (gripped.column) {
             const one = button('ed-grip-column', say('grip-column'), (pressed) => {
                 into(found, col.cell);
                 view.run('pick-column');
-                menuAt(pressed, gripped.column);
+                menuAt(pressed, gripped.column, 'column-grip');
             });
-            put(one, view.spot({ page: found.page, x: col.from, y: 0 }).left + 2, spot.top - 14, Math.max(col.length * k - 4, 6), 10);
+            put(one, view.spot({ page: found.page, x: col.from, y: 0 }).left + 2, spot.top - size - 4, Math.max(col.length * k - 4, 6), size);
         }
         if (gripped.table) {
             const one = button('ed-grip-table', say('grip-table'), (pressed) => {
                 into(found, found.rows[0].cell);
                 view.run('pick-table');
-                menuAt(pressed, gripped.table);
+                menuAt(pressed, gripped.table, 'table-grip');
             });
-            put(one, found.fromRight ? out(4) : out(14), spot.top - 14, 10, 10);
+            put(one, found.fromRight ? out(4) : out(size + 4), spot.top - size - 4, size, size);
         }
         // The cell the caret is in has a grip at its corner on the side the table ends at.
         if (gripped.cell && own) {
-            const one = button('ed-grip-cell', say('grip-cell'), (pressed) => menuAt(pressed, gripped.cell));
+            const one = button('ed-grip-cell', say('grip-cell'), (pressed) => menuAt(pressed, gripped.cell, 'cell-grip'));
             const corner = view.spot({ page: found.page, x: found.fromRight ? own.x : own.x + own.width, y: own.y });
-            put(one, corner.left - 6, corner.top - 6, 12, 12);
+            put(one, corner.left - dot / 2, corner.top - dot / 2, dot, dot);
         }
         {
             const last = found.rows.at(-1);
@@ -1095,7 +1154,7 @@ export function menus(view, options = {}) {
                 view.focus();
             });
             one.textContent = '+';
-            put(one, spot.left, spot.top + tall + 3, wide, 12);
+            put(one, spot.left, spot.top + tall + 3, wide, add);
         }
         {
             const last = found.cols.at(-1);
@@ -1105,7 +1164,7 @@ export function menus(view, options = {}) {
                 view.focus();
             });
             one.textContent = '+';
-            put(one, found.fromRight ? spot.left - 15 : spot.left + wide + 3, spot.top, 12, tall);
+            put(one, found.fromRight ? spot.left - add - 3 : spot.left + wide + 3, spot.top, add, tall);
         }
         if (picked) {
             const outline = page.createElement('div');

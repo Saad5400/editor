@@ -557,7 +557,10 @@ class Reader {
                 widths.push(units);
             }
         }
-        this.blocks.push(...squared(rows).map((table) => ({ ...table, widths })));
+        // The colour of its lines, and which of them are drawn, as a page of this editor wrote them.
+        const line = colour(element.style.borderColor || '');
+        const lines = ['none', 'between'].includes(element.getAttribute('data-ed-lines')) ? element.getAttribute('data-ed-lines') : null;
+        this.blocks.push(...squared(rows).map((table) => ({ ...table, widths, line, lines })));
     }
 }
 
@@ -657,6 +660,12 @@ export function said(given, under, args, without = []) {
             }
             if (block.whole) {
                 args[`${here}whole`] = true;
+            }
+            if (block.line !== null && block.line !== undefined) {
+                args[`${here}line-color`] = block.line;
+            }
+            if (block.lines) {
+                args[`${here}lines`] = block.lines;
             }
             block.rows.forEach((cells, row) =>
                 cells.forEach((cell, col) => {

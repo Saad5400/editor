@@ -37,7 +37,8 @@ pub const ID: &str = "paste";
 /// colour behind it (`.fill`) and where what it holds stands (`.stand`: `middle`, `bottom`). A
 /// column that says how wide it is says `0.width.<col>` in 1/64 point, a row the least it is tall
 /// `0.height.<row>`, and the table how many rows at its head are shown again on each page
-/// (`0.header`). A block of text that says `0.block` was
+/// (`0.header`), the colour of its lines (`0.line-color`) and which are drawn (`0.lines`: `none`,
+/// `between`). A block of text that says `0.block` was
 /// carried as what its plugin wrote of it — a block of a clause — and is made that again.
 ///
 /// With `into` — `head`, `foot`, `first-head`, `first-foot` — the content is what stands at the
@@ -122,6 +123,9 @@ struct Shape {
     heights: Vec<Option<i64>>,
     header: Option<i64>,
     whole: bool,
+    /// The colour of its lines, and which of them are drawn, as `set-table-lines` says them.
+    line: Option<AttrValue>,
+    lines: Option<AttrValue>,
 }
 
 enum Block {
@@ -149,6 +153,19 @@ fn number(args: &Args, name: &str, bounds: (i64, i64), otherwise: Option<i64>) -
 }
 
 /// One of a few words said under a name, or nothing.
+/// The colour of a table's lines and which of them are drawn, as a table brought says them.
+fn lines_of(args: &Args, under: &str) -> Result<(Option<AttrValue>, Option<AttrValue>), CommandError> {
+    let name = format!("{under}line-color");
+    let line = match args.get(&name) {
+        None | Some(AttrValue::Null) => None,
+        Some(AttrValue::Int(color)) if u32::try_from(*color).is_ok() => Some(AttrValue::Int(*color)),
+        Some(_) => return Err(CommandError::BadArg(Arc::from(name))),
+    };
+    let lines =
+        one_of(args, &format!("{under}lines"), &[table::NO_LINES, table::LINES_BETWEEN])?.map(AttrValue::Str);
+    Ok((line, lines))
+}
+
 fn one_of(args: &Args, name: &str, known: &[&str]) -> Result<Option<Arc<str>>, CommandError> {
     match args.get(name) {
         None | Some(AttrValue::Null) => Ok(None),
@@ -274,7 +291,8 @@ fn blocks(args: &Args, under: &str, depth: usize) -> Result<Vec<Block>, CommandE
                 Some(AttrValue::Bool(whole)) => *whole,
                 Some(_) => return Err(CommandError::BadArg(Arc::from(name))),
             };
-            found.push(Block::Table(all, Shape { widths, heights, header, whole }));
+            let (line, lines) = lines_of(args, &under)?;
+            found.push(Block::Table(all, Shape { widths, heights, header, whole, line, lines }));
             continue;
         }
         let level = match kind.as_deref() {
@@ -387,6 +405,17 @@ fn widen(tx: &mut Tx<'_>, cells: &[NodeId], across: usize, shape: &Shape) -> Res
     if let (true, Some(cell)) = (shape.whole, cells.first()) {
         tx.place_caret(*cell, 0)?;
         tx.run(table::SET_ROWS_WHOLE, &Args::new().with("value", AttrValue::Bool(true)))?;
+    }
+    if let (true, Some(cell)) = (shape.line.is_some() || shape.lines.is_some(), cells.first()) {
+        tx.place_caret(*cell, 0)?;
+        let mut said = Args::new();
+        if let Some(color) = &shape.line {
+            said = said.with("color", color.clone());
+        }
+        if let Some(lines) = &shape.lines {
+            said = said.with("value", lines.clone());
+        }
+        tx.run(table::SET_TABLE_LINES, &said)?;
     }
     Ok(())
 }

@@ -207,6 +207,9 @@ pub const MOST_HEADER: i64 = 5;
 pub const LINES: &str = "table-lines";
 pub const NO_LINES: &str = "none";
 pub const LINES_BETWEEN: &str = "between";
+/// Erase what the cells that what is picked reaches into hold, and leave them, each with one empty
+/// line: the caret's cell where nothing is picked.
+pub const CLEAR_CELLS: &str = "clear-cells";
 /// Lay a colour behind the cells that what is picked reaches into: `value`, or nothing for none.
 pub const SET_CELL_FILL: &str = "set-cell-fill";
 /// Say where in their room those cells' content stands: `value` is `middle`, `bottom`, or nothing for
@@ -986,6 +989,38 @@ fn corners(from: &Place, to: &Place) -> (usize, usize, usize, usize) {
 }
 
 /// The blocks of text under a cell, in reading order.
+fn clear_cells(tx: &mut Tx<'_>, _: &Args) -> Result<Applied, CommandError> {
+    let cells = picked_cells(tx);
+    let mut changed = false;
+    let mut first = None;
+    for cell in &cells {
+        let texts = texts_under(tx.doc(), cell.id());
+        let Some((kept, rest)) = texts.split_first() else { continue };
+        first.get_or_insert(*kept);
+        // The blocks after the first that stand right in the cell go; what is in the others is erased.
+        for node in rest {
+            if tx.doc().parent_of(*node) == Some(cell.id()) {
+                tx.delete_node(*node)?;
+                changed = true;
+            }
+        }
+        for node in texts_under(tx.doc(), cell.id()) {
+            let length = tx.doc().text_len(node).unwrap_or(0);
+            if length > 0 {
+                tx.delete_text(node, 0, length)?;
+                changed = true;
+            }
+        }
+    }
+    if !changed {
+        return Ok(Applied::NotApplicable);
+    }
+    if let Some(node) = first {
+        tx.place_caret(node, 0)?;
+    }
+    Ok(Applied::Yes)
+}
+
 fn texts_under(doc: &Document, cell: NodeId) -> Vec<NodeId> {
     let under = |node: &NodeId| {
         let mut above = Some(*node);
@@ -1537,6 +1572,7 @@ impl Plugin for Table {
         r.command(&Name::new(PICK_COLUMN), |tx, _| Ok(pick(tx, Pick::Column)))?;
         r.command(&Name::new(PICK_TABLE), |tx, _| Ok(pick(tx, Pick::Table)))?;
         r.picks(picks);
+        r.command(&Name::new(CLEAR_CELLS), clear_cells)?;
         r.command(&Name::new(SET_CELL_FILL), set_fill)?;
         r.command(&Name::new(SET_CELL_ALIGN), set_align)?;
         r.command(&Name::new(SET_ROW_HEIGHT), set_height)?;

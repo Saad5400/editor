@@ -663,6 +663,100 @@ def room_checks(browser, url):
     page.close()
 
 
+def round_three_checks(browser, url):
+    """Lists say what opened them and may show grey what cannot be done; the `/` list holds groups under headings and is searched through; grips are as large as the page's CSS says and stay out of cells; a field picked whole is not coloured as picked text; what is carried is shown faint; room kept after a block follows the size of the pages."""
+    faults = []
+    page = browser.new_page(viewport={'width': 1100, 'height': 800})
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'element.html?menus'))
+    page.wait_for_function("window.heard.includes('ready')")
+    element = "document.querySelector('ed-editor')"
+    view = f"{element}.view"
+    page.evaluate(f"""(async () => {{
+        const {{ menus, SLASH }} = await import('./menus.js');
+        const editor = {element};
+        editor.menus.destroy();
+        window.ran = [];
+        editor.menus = menus(editor.view, {{ greyed: true, slash: [{{ heading: 'Insert' }}, 'paragraph', 'table', {{ name: 'vars', label: 'Variables', items: [{{ heading: 'Parties' }}, {{ name: 'party', label: 'Party name', run: () => window.ran.push('party') }}] }}] }});
+        editor.style.cssText = '--ed-grip-width: 28px; --ed-grip-height: 28px; --ed-plus-width: 28px; --ed-plus-height: 28px; --ed-table-grip-size: 16px; --ed-table-grip-icon-size: 10px';
+        editor.view.focus();
+    }})()""")
+    page.keyboard.type('Before')
+    # The other button with nothing picked: cut and copy are there, grey; the list says it is the mouse's.
+    box = page.evaluate(f"(() => {{ const v = {view}; const b = v.boxOf(v.ask('blocks')[0]); return [b.left + 4, b.top + 8]; }})()")
+    page.mouse.click(box[0], box[1], button='right')
+    context = page.evaluate("(() => { const list = document.querySelector('.ed-list'); return [list.dataset.list, list.classList.contains('ed-list-context'), list.dataset.depth, [...list.querySelectorAll('button')].map((b) => b.dataset.entry + (b.disabled ? ' (grey)' : ''))]; })()")
+    page.keyboard.press('Escape')
+    check('the list at the mouse says what opened it, and shows grey what cannot be done there where asked',
+          context[:3] == ['context', True, '0'] and 'cut (grey)' in context[3] and 'copy (grey)' in context[3] and 'table-menu (grey)' in context[3], context)
+    # The `/` list: groups under headings; what is typed looks inside them too.
+    page.keyboard.press('End')
+    page.keyboard.press('Enter')
+    page.keyboard.type('/')
+    slash = page.evaluate("(() => { const list = document.querySelector('.ed-list'); return [list.dataset.list, [...list.querySelectorAll('.ed-list-heading')].map((h) => h.textContent), [...list.querySelectorAll('button')].map((b) => b.dataset.entry)]; })()")
+    page.keyboard.type('party')
+    found = page.evaluate("[...document.querySelectorAll('.ed-list button')].map((b) => b.dataset.entry)")
+    page.keyboard.press('Enter')
+    ran = page.evaluate("[window.ran, " + view + ".before()]")
+    check('the list at a `/` holds groups under headings, and what is typed is looked for inside them',
+          slash == ['slash', ['Insert'], ['paragraph', 'table', 'vars']] and found == ['party'] and ran == [['party'], ''], (slash, found, ran))
+    # The grip and the sign as large as the page says, on one pill; none in a table's cell unless asked.
+    page.mouse.move(box[0] + 10, box[1])
+    page.mouse.move(box[0] + 12, box[1])
+    grip = page.evaluate("(() => { const g = document.querySelector('.ed-grip'), p = document.querySelector('.ed-plus'), h = document.querySelector('.ed-block-handle'); if (!g || !p || !h) return null; const [a, b, c] = [g, p, h].map((e) => e.getBoundingClientRect()); return [Math.round(a.width), Math.round(a.height), Math.round(b.width), c.left <= Math.min(a.left, b.left) && c.right >= Math.max(a.right, b.right) && c.top <= a.top && c.bottom >= a.bottom]; })()")
+    page.evaluate(f"(() => {{ const v = {view}; v.run('insert-table', {{ rows: 2, cols: 2 }}); v.run('insert-text', {{ text: 'in a cell' }}); }})()")
+    cell = page.evaluate(f"(() => {{ const v = {view}; const b = v.boxOf(v.ask('blocks').find((x) => x.text === 'in a cell')); return [b.left + 4, b.top + 8]; }})()")
+    page.mouse.move(cell[0], cell[1])
+    page.mouse.move(cell[0] + 2, cell[1])
+    in_cell = page.evaluate("document.querySelector('.ed-grip')?.isConnected ?? false")
+    page.evaluate(f"{view}.gripsInCells = true")
+    page.mouse.move(cell[0] + 4, cell[1])
+    asked = page.evaluate("document.querySelector('.ed-grip')?.isConnected ?? false")
+    page.evaluate(f"{view}.gripsInCells = false")
+    # The table's grips: as thick as the page says, with their sign, and their lists say whose they are.
+    row = page.evaluate("(() => { const g = document.querySelector('.ed-table-grips .ed-grip-row'); const r = g.getBoundingClientRect(); return [Math.round(r.width), Math.round(g.querySelector('svg').getBoundingClientRect().width), r.left + r.width / 2, r.top + 4]; })()")
+    page.mouse.click(row[2], row[3])
+    row_list = page.evaluate("(() => { const list = document.querySelector('.ed-list'); return [list.dataset.list, [...list.querySelectorAll('button')].map((b) => b.dataset.entry)]; })()")
+    page.click('.ed-list [data-entry=clear-cells]')
+    cleared = page.evaluate(f"{view}.ask('blocks').some((b) => b.text === 'in a cell')")
+    table = page.evaluate("(() => { const g = document.querySelector('.ed-table-grips .ed-grip-table').getBoundingClientRect(); return [g.left + 4, g.top + 4]; })()")
+    page.mouse.click(table[0], table[1])
+    page.hover('.ed-list [data-entry=table-line]')
+    sub = page.evaluate("[...document.querySelectorAll('.ed-list')].map((l) => l.dataset.list + ':' + l.dataset.depth)")
+    page.click('.ed-list [data-entry=table-line-red]')
+    lined = page.evaluate(f"{view}.html().includes('border-color:#e03131')")
+    check('grips are as large as the page says, none in a cell unless asked; the table\'s lists say whose they are, clear cells and colour the lines',
+          grip == [28, 28, 28, True] and in_cell is False and asked is True and row[:2] == [16, 10] and row_list[0] == 'row-grip' and 'clear-cells' in row_list[1]
+          and cleared is False and sub == ['table-grip:0', 'table-grip:1'] and lined, (grip, in_cell, asked, row, row_list, cleared, sub, lined))
+    # A field picked whole is framed and not coloured as picked text; a box shown faint is lighter.
+    blues = f"""(() => {{ const v = {view}; const f = v.ask('fields').find((x) => x.id === 'chip'); const c = document.querySelector(`.ed-page[data-page="${{f.page}}"] canvas`);
+        const r = c.width / c.clientWidth, k = v.scale / 64 * r; const d = c.getContext('2d').getImageData((f.x - 192) * k, (f.y - 192) * k, (f.width + 384) * k, (f.height + 384) * k).data;
+        let blue = 0, light = 0; for (let i = 0; i < d.length; i += 4) {{ blue += d[i + 2] > d[i] + 30 ? 1 : 0; light += d[i] + d[i + 1] + d[i + 2]; }} return [blue, Math.round(light / (d.length / 4))]; }})()"""
+    page.evaluate(f"{view}.focus()")
+    page.keyboard.press('ControlOrMeta+End')
+    page.evaluate(f"(() => {{ const v = {view}; v.run('insert-text', {{ text: 'A ' }}); v.run('insert-field', {{ id: 'chip', name: 'Party', type: 'text', width: 90 * 64, height: 14 * 64 }}); v.run('insert-text', {{ text: ' B' }}); }})()")
+    page.wait_for_timeout(100)
+    plain = page.evaluate(blues)
+    picked = page.evaluate(f"(async () => {{ const ok = {view}.pickField('chip'); await new Promise((d) => requestAnimationFrame(() => requestAnimationFrame(d))); return ok; }})()")
+    whole = page.evaluate(blues)
+    page.evaluate(f"(async () => {{ {view}.fade({view}.ask('fields').find((x) => x.id === 'chip')); }})()")
+    page.wait_for_timeout(50)
+    faint = page.evaluate(blues)
+    page.evaluate(f"{view}.fade(null)")
+    page.wait_for_timeout(50)
+    again = page.evaluate(blues)
+    check('a field picked whole is not coloured as picked text, and a box shown faint is lighter until it is shown again',
+          picked is True and whole[0] == plain[0] and faint[1] > plain[1] + 10 and abs(again[1] - plain[1]) <= 2, (plain, picked, whole, faint, again))
+    # Room kept after a block is in the document's lengths: shown larger, the room is larger with it.
+    rooms = page.evaluate(f"""(async () => {{ const v = {view}; const [first, second] = v.ask('blocks');
+        v.keepRoomAfter(first.id, 40 * 64); await v.whenComplete();
+        const at = (zoom) => {{ v.setZoom(zoom); const [a, b] = v.ask('blocks'); return [b.frames[0].y - a.frames[0].y, v.boxOf(b.frames[0]).top - v.boxOf(a.frames[0]).top]; }};
+        const one = at(1), two = at(2); v.setZoom(1); v.keepRoomAfter(first.id, 0); return [one, two]; }})()""")
+    check('room kept after a block is in the document\'s lengths and grows with the size the pages are shown at',
+          rooms[0][0] == rooms[1][0] and abs(rooms[1][1] - 2 * rooms[0][1]) <= 2 and not faults, (rooms, faults))
+    page.close()
+
+
 def table_grip_checks(browser, url):
     """The table under the mouse or the caret has grips for its row, its column, itself and the caret's cell, signs that add a row and a column at its end, and an outline round the cells picked."""
     faults = []
@@ -5074,6 +5168,7 @@ def main():
         table_grip_checks(browser, url)
         theme_checks(browser, url)
         room_checks(browser, url)
+        round_three_checks(browser, url)
         field_name_checks(browser, url)
         menu_checks(browser, url)
         put_checks(browser, url)
