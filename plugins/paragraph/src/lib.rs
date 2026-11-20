@@ -822,16 +822,20 @@ impl Plugin for Paragraph {
         r.stays_at_split(&Name::new(PAGE_BREAK));
         r.attr(AttrSpec { name: Name::new(REF), value: ValueType::Str, on: on() })?;
         r.stays_at_split(&Name::new(REF));
-        // The room around a block and the height of its lines go along where it is written out.
+        // The settings HTML has no word for go along where a block is written out; tabs' `;` as `,`.
         r.sets(|node| {
-            let said: Vec<String> =
-                [SPACE_BEFORE, SPACE_AFTER, LINE_PERCENT, LINE_EXACT, LINE_OF_SIZE, LINE_LEAST]
-                    .into_iter()
-                    .filter_map(|name| match node.attr(key(name)) {
-                        Some(AttrValue::Int(value)) => Some(format!("{name}={value}")),
-                        _ => None,
-                    })
-                    .collect();
+            let said: Vec<String> = SETTINGS
+                .into_iter()
+                .filter(|name| ![BLOCK_FILL, BLOCK_EDGES, EDGE_COLOR].contains(name))
+                .filter_map(|name| match node.attr(key(name)) {
+                    Some(AttrValue::Int(value)) => Some(format!("{name}={value}")),
+                    Some(AttrValue::Bool(true)) => Some(format!("{name}=1")),
+                    Some(AttrValue::Str(value)) if name == TABS => {
+                        Some(format!("{name}={}", value.replace(';', ",")))
+                    }
+                    _ => None,
+                })
+                .collect();
             (!said.is_empty()).then(|| said.join(";"))
         });
         // Two versions read in by themselves name their blocks and space them by what stands

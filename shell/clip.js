@@ -233,13 +233,18 @@ function setOf(element, fromRight) {
         const [name, value] = pair.split('=');
         if (SET.includes(name) && /^\d{1,7}$/.test(value ?? '')) {
             set[name] = Number(value);
+        } else if (FLAGS.includes(name) && value === '1') {
+            set[name] = true;
+        } else if (name === 'tabs' && /^\d{1,7}:[sce](:d)?(,\d{1,7}:[sce](:d)?){0,63}$/.test(value ?? '')) {
+            set[name] = value.replace(/,/g, ';');
         }
     }
     return Object.keys(set).length ? set : null;
 }
 
 /** The settings of a paragraph a page of this editor writes out with it. */
-const SET = ['space-before', 'space-after', 'line-percent', 'line-exact', 'line-of-size', 'line-least'];
+const SET = ['indent-start', 'indent-end', 'first-line', 'hanging', 'space-before', 'space-after', 'line-percent', 'line-exact', 'line-of-size', 'line-least', 'text-size'];
+const FLAGS = ['keep-next', 'keep-lines', 'page-break-before'];
 
 /** Where the braces opened at `open` are closed again: the place after the closing one, or the end of the text. */
 function closed(text, open) {

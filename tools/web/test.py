@@ -2813,15 +2813,21 @@ def app_checks(browser, url):
         view.run('pick-block', {{ ref: {ids[1]!r}, from: 0, to: 0 }});
         view.run('set-spacing', {{ 'space-before': 1280, 'space-after': 640 }});
         view.run('set-line-height', {{ percent: 150 }});
+        view.run('set-text-size', {{ value: 1152 }});
+        view.run('set-indent', {{ 'indent-start': 2304, 'first-line': 576 }});
+        view.run('set-keep', {{ 'keep-next': true }});
+        view.run('set-tabs', {{ value: '9216:s;18432:e:d' }});
         const html = view.htmlOf({ids[1]!r});
         view.bring(html, {{ after: true }});
         const last = view.ask('blocks').at(-1).id;
         view.run('pick-block', {{ ref: last, from: 0, to: 0 }});
         const attrs = view.look().attrs;
-        view.undo(); view.undo(); view.undo();
-        return [/data-ed-set="space-before=1280;space-after=640;line-percent=150"/.test(html), attrs['space-before'], attrs['space-after'], attrs['line-percent'], /data-ed-set/.test(view.html())];
+        for (let step = 0; step < 7; step += 1) view.undo();
+        return [/data-ed-set="[^"]*space-before=1280;space-after=640;line-percent=150/.test(html), attrs['space-before'], attrs['space-after'], attrs['line-percent'],
+            attrs['text-size'], attrs['indent-start'], attrs['first-line'], attrs['keep-next'], attrs['tabs'], /data-ed-set/.test(view.html())];
     }})()""")
-    check('a paragraph put in again keeps the room around it and the height of its lines', spaced[:4] == [True, 1280, 640, 150], spaced)
+    check('a paragraph put in again keeps the room around it, the height of its lines, the size of its text, its indents, what keeps it with the next and its tabs',
+          spaced[:9] == [True, 1280, 640, 150, 1152, 2304, 576, True, '9216:s;18432:e:d'], spaced)
     # Pages the layout adds by itself after a change are told to who listens, to the last one.
     paged = page.evaluate(f"""async () => {{
         const view = {view};
