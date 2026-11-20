@@ -343,6 +343,16 @@ To build your own instead: `view.picked()` (the two ends of what is picked), `vi
 caret), `view.onKey = (event) => handled` (a key your menu takes for itself) and
 `view.onPlus = (block) => …` (the sign beside a block) are what these are made of.
 
+The handle beside a block — its grip and its sign — may be drawn by the application too. With
+`view.onBlockHandle = (info) => …` set, the shell draws neither and calls it whenever the mouse
+comes to another block: `info` is `{ block, rect, page, line, rtl }` — the block's record, the box of
+its lines on its page and the page's box (window pixels), its first line's height in pixels and
+whether it reads from the right — or `null` for a block that has none, as one in a table's cell.
+`view.blockHandleOf(block)` answers the same for any block record, to follow it as the window
+scrolls. `view.carryBlock(pointerdown, block, { press })`, called from a press on the
+application's own grip, carries the block as the shell's grip does; let go where it was pressed,
+`press(block)` is called instead.
+
 ## Things dragged onto the pages
 
 A list beside the pages — fields a contract may hold, say — lets its entries be dragged in:

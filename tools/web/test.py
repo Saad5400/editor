@@ -902,6 +902,48 @@ def carry_checks(browser, url):
     page.close()
 
 
+def host_handle_checks(browser, url):
+    """An application that draws the block's handle itself is told where the block is, nothing is drawn by the shell, and its own grip carries the block."""
+    faults = []
+    page = browser.new_page(viewport={'width': 1000, 'height': 600})
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url.replace('index.html', 'element.html?menus'))
+    page.wait_for_function("window.heard.includes('ready')")
+    view = "document.querySelector('ed-editor').view"
+    page.evaluate(f"""(async () => {{ const v = {view}; v.focus(); for (let n = 0; n < 4; n += 1) {{ v.run('insert-text', {{ text: `Paragraph ${{n}}` }}); if (n < 3) v.run('split-block'); }}
+        v.host.scrollTop = 0; await v.whenComplete(); window.told = [];
+        v.onBlockHandle = (info) => window.told.push(info && {{ text: info.block.text, rect: info.rect, page: info.page, line: info.line, rtl: info.rtl }}); }})()""")
+    first = page.evaluate(f"(() => {{ const v = {view}; const b = v.boxOf(v.ask('blocks')[0]); return [b.left + 10, b.top + 6]; }})()")
+    page.mouse.move(first[0], first[1])
+    page.mouse.move(first[0] + 2, first[1])
+    told = page.evaluate("window.told.filter(Boolean)")
+    drawn = page.evaluate("document.querySelectorAll('.ed-grip, .ed-plus, .ed-block-handle').length")
+    rect = told[-1]['rect'] if told else None
+    check('an application that draws the handle is told of the block under the mouse, its box inside its page, and the shell draws no grip',
+          bool(told) and told[-1]['text'] == 'Paragraph 0' and drawn == 0 and rect['width'] > 0 and told[-1]['line'] > 0
+          and told[-1]['page']['left'] <= rect['left'] and told[-1]['rtl'] is False and len(told) == 1 and not faults,
+          (told, drawn, faults))
+    # A grip of the application's own: let go where pressed it calls `press`; carried below the third block, the block moves there.
+    page.evaluate(f"""(() => {{ const v = {view}; const g = document.createElement('div'); g.id = 'own-grip';
+        g.style.cssText = 'position:fixed;left:2px;top:2px;width:20px;height:20px;z-index:9'; document.body.append(g);
+        window.pressed = 0; g.addEventListener('pointerdown', (e) => v.carryBlock(e, v.ask('blocks')[0], {{ press: () => {{ window.pressed += 1; }} }})); }})()""")
+    page.mouse.move(12, 12)
+    page.mouse.down()
+    page.mouse.up()
+    pressed = page.evaluate("window.pressed")
+    third = page.evaluate(f"(() => {{ const v = {view}; const b = v.ask('blocks')[2]; const r = v.boxOf({{ ...b, width: 0, height: b.height }}); return [r.left + 20, r.top + r.height - 2]; }})()")
+    page.mouse.move(12, 12)
+    page.mouse.down()
+    page.mouse.move(40, 60, steps=3)
+    page.mouse.move(third[0], third[1], steps=6)
+    page.mouse.up()
+    order = page.evaluate(f"{view}.ask('blocks').map((b) => b.text)")
+    check('a press on the application\'s own grip let go where it was calls its press; carried, the block goes where it is let go',
+          pressed == 1 and order == ['Paragraph 1', 'Paragraph 2', 'Paragraph 0', 'Paragraph 3'] and not faults,
+          (pressed, order, faults))
+    page.close()
+
+
 def table_line_checks(browser, url):
     """A table's lines are taken hold of where they are drawn, their whole length, within six dots: the pointer says so, the column or row follows the mouse at once, and the drag is one step to take back."""
     faults = []
@@ -5574,6 +5616,7 @@ def main():
         grip_gap_checks(browser, url)
         round_four_checks(browser, url)
         carry_checks(browser, url)
+        host_handle_checks(browser, url)
         field_name_checks(browser, url)
         menu_checks(browser, url)
         put_checks(browser, url)

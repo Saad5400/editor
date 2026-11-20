@@ -3139,6 +3139,15 @@ export class EditorView {
      * grip, the block is carried to where another stands: a line shows where it would go.
      */
     showGrip(block) {
+        // An application that draws the handle itself is told of the block it stands by, and nothing is drawn here.
+        if (this.onBlockHandle) {
+            const said = block ? `${block.page}:${block.id}:${block.y}` : null;
+            if (said !== this.handleSaid) {
+                this.handleSaid = said;
+                this.onBlockHandle(block ? this.blockHandleOf(block) : null);
+            }
+            return;
+        }
         if (!block) {
             this.grip?.remove();
             this.plus?.remove();
@@ -3237,6 +3246,50 @@ export class EditorView {
         this.pages.insertBefore(this.handle, this.grip);
     }
 
+    /**
+     * Where a block's handle would stand, for an application that draws it (`onBlockHandle`): the block, the box of
+     * its lines on its page and the page's in the window's pixels, its first line's height, whether it reads from the
+     * right; `null` for a block that has none, as one in a table's cell.
+     */
+    blockHandleOf(block) {
+        const celled = !this.gripsInCells && this.cellsOn(block.page).some((cell) => block.x >= cell.x && block.x <= cell.x + cell.width && block.y >= cell.y && block.y < cell.y + cell.height);
+        if (celled) {
+            return null;
+        }
+        const frames = (block.frames ?? []).filter((one) => one.page === block.page);
+        const [x, y] = frames.length ? [Math.min(...frames.map((one) => one.x)), Math.min(...frames.map((one) => one.y))] : [block.x, block.y];
+        const right = frames.length ? Math.max(...frames.map((one) => one.x + one.width)) : block.x;
+        const bottom = frames.length ? Math.max(...frames.map((one) => one.y + one.height)) : block.y + (block.height ?? 0);
+        const rect = this.boxOf({ page: block.page, x, y, width: right - x, height: bottom - y });
+        const page = this.boxOf({ page: block.page, x: 0, y: 0, width: this.sheet.width * AU, height: this.sheet.height * AU });
+        const line = (this.aim(block.page, block.x, block.y + AU)?.height ?? 0) * (this.scale / AU);
+        return rect && { block, rect, page, line, rtl: block.dir === 'rtl' || (block.dir !== 'ltr' && block.x > (this.sheet.width * AU) / 2) };
+    }
+
+    /**
+     * Carry `block` from a press on an element of the application's own, as its grip does: let go elsewhere it moves
+     * there; let go where it was pressed, `press(block)` is called (else `onGrip`). Answers whether it was taken.
+     */
+    carryBlock(event, block, { press } = {}) {
+        if (event.button !== 0 || !this.editable || !block) {
+            return false;
+        }
+        const element = event.currentTarget instanceof Element ? event.currentTarget : event.target;
+        this.carried = { block, to: null, after: false, from: [event.clientX, event.clientY], moved: false, press };
+        element.setPointerCapture?.(event.pointerId);
+        const move = (moved) => this.carry(moved);
+        const end = (ended) => {
+            element.removeEventListener('pointermove', move);
+            element.removeEventListener('pointerup', end);
+            element.removeEventListener('pointercancel', end);
+            this.dropBlock(ended.type === 'pointerup');
+        };
+        element.addEventListener('pointermove', move);
+        element.addEventListener('pointerup', end);
+        element.addEventListener('pointercancel', end);
+        return true;
+    }
+
     /** While a block is carried: the block the pointer is over, and the line where it would go. */
     carry(event) {
         if (!this.carried) {
@@ -3326,7 +3379,7 @@ export class EditorView {
         }
         // Pressed and let go where it was: what can be done with the block, where a list of it is there.
         if (done && carried && !carried.moved) {
-            this.onGrip?.(carried.block);
+            (carried.press ?? this.onGrip)?.(carried.block);
             return;
         }
         if (!done || !carried?.to || carried.to.index === carried.block.index) {
