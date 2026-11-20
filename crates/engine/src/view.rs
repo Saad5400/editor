@@ -956,9 +956,7 @@ impl View {
                     overlay.behind.push(Item::Fill { rect: ruled(&grids, rect), color });
                 }
             }
-            if let Some(at) = ed_layout::caret(shown, &geometry, head) {
-                overlay.front.push(Item::Fill { rect: Rect { width: CARET, ..at }, color: caret });
-            }
+            // Cells picked whole are covered, with no caret among them.
             return;
         }
         // With nothing picked the two ends are one place, and nothing is covered.
