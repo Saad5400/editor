@@ -480,8 +480,9 @@ fn tables_keep_their_rows_their_cells_and_what_lies_over_what() {
             vec![cell("tableCell", 1, 1, "e"), cell("tableCell", 1, 1, "")],
         ]
     );
-    assert_eq!(rows[0]["content"][0]["attrs"]["colwidth"], json!([100, 150]));
-    assert_eq!(rows[0]["content"][1]["attrs"]["colwidth"], json!([80]));
+    // A cell's `colwidth` the old page never read is not brought, so it is not written back.
+    assert_eq!(rows[0]["content"][0]["attrs"]["colwidth"], json!(null));
+    assert_eq!(rows[0]["content"][1]["attrs"]["colwidth"], json!(null));
     assert_eq!(rows[0]["content"][0]["content"][0]["attrs"]["id"], "t-1");
     assert_eq!(rows[1]["attrs"]["height"], "60px");
     let tall = &rows[1]["content"][0]["attrs"];

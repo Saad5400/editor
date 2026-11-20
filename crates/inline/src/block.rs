@@ -318,6 +318,8 @@ impl TextBlock {
 /// What starts a stretch that reads in the direction of its own first strong letter, and what ends it.
 const ISOLATE: char = '\u{2068}';
 const END_ISOLATE: char = '\u{2069}';
+/// What stands at each side of words that flow with their line, inside their colour.
+const ROOM: char = '\u{a0}';
 
 /// A mark that steers the direction of text: none of a field's own may end the stretch it is in.
 fn is_steering(sign: char) -> bool {
@@ -336,8 +338,11 @@ fn flowing(look: &TextStyle, reading: bool) -> Option<(String, TextStyle)> {
     }
     // The words read in their own direction, whatever the line's: a number with spaces, a name
     // that ends in a full stop, stay as they were written. The marks that say so show nothing.
+    // A little room at each side inside their colour keeps them from running into the words beside them.
     let mut words = String::from(ISOLATE);
+    words.push(ROOM);
     words.extend(text.chars().map(|sign| if sign.is_control() || is_steering(sign) { ' ' } else { sign }));
+    words.push(ROOM);
     words.push(END_ISOLATE);
     Some((words, TextStyle { object: None, highlight: Some(*fill), ..look.clone() }))
 }

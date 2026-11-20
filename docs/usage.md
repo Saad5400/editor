@@ -345,9 +345,10 @@ chip.addEventListener('dragstart', (event) => {
 });
 ```
 
-While it is drawn over the pages the caret shows where it would go. Dropped, the command is run
+While it is drawn over a line's words a line shows where it would go. Dropped, the command is run
 there: a field stands in the line, or with `float` floats with its corner where it fell — the
-shift key turns the one into the other — and is given a name of its own where `args` has no
+shift key turns the one into the other; with `float: 'auto'` it stands in the line where it fell
+on words and floats where it fell off them — and is given a name of its own where `args` has no
 `id`. `view.putAt(page, x, y, { name, args, float })` does the same by hand. Only commands that
 put something in are run from a drag (`insert-field`, `insert-image`, `insert-clause`,
 `insert-table`, `insert-rule`; `mount(host, { droppable: [...] })` names others): a thing dragged
@@ -512,7 +513,7 @@ server gives the same of a stored document: `/v1/docs/<doc>/old`.
   `view.pickedText()` gives what is picked as `{ text, from: { id, offset }, to: { id, offset } }` — the words and their two ends by block — for a note or a question about them, also in a document that is only read. The pages take the pointer: listen for `pointerup`, not `mouseup`, to know a pick is done.
   `view.boxOf(record)` says where what a record of `ask` tells of stands in the window (`{ left, top, width, height }` in pixels): what you anchor your own box beside a field or a picture to.
   `view.onPut = ({ name, changed, id }) => …` (the element's `put` event) tells you what a drag from your own list made when it was dropped: `id` is the new field's.
-  A field under the mouse is framed — a darker ground, and where the document may be written a bracket at each corner that draws the box larger or smaller, the corner across staying —; a press on a field in its line picks it whole and calls `view.onField(field)`; drawn along the words of a line it moves there, drawn off them it floats where it is let go, and keeps its id either way. `view.holdField(id)` keeps the frame on the field you show something beside (`null` lets it go), `view.pickField(id)` picks a field in its line whole (for your own copy or cut), `view.fieldPicked()` is the field that alone is picked, `view.onFieldOver = (field) => …` (the element's `fieldover` event) tells you the field the mouse came over, or `null`, and `view.fieldCursor = (field) => 'not-allowed'` gives the pointer over a field another than the usual hand. A field's `ink` (`set-field`) is the colour its name is written in while it waits.
+  A field under the mouse is framed — a darker ground, and where the document may be written a bracket at each corner that draws the box larger or smaller, the corner across staying —; a press on a field in its line picks it whole and calls `view.onField(field)`; drawn along the words of a line it moves there, drawn off them it floats where it is let go, and keeps its id either way. `view.holdField(id)` keeps the frame on the field you show something beside (`null` lets it go), `view.pickField(id)` picks a field whole, in its line or floating (for your own copy or cut; the command `pick-field`), `view.fieldPicked()` is the field that alone is picked, `view.onFieldOver = (field) => …` (the element's `fieldover` event) tells you the field the mouse came over, or `null`, and `view.fieldCursor = (field) => 'not-allowed'` gives the pointer over a field another than the usual hand. A field's `ink` (`set-field`) is the colour its name is written in while it waits; `ask('fields')` tells the height a field says (`said-height`) beside the one its box is drawn at. A field's box has round corners, `view.fieldRadius` (1/64 point, three points). Words a field's writer filled it with flow with the line and keep a little room at each side inside their colour.
   `view.amend(work)` makes what `work` does part of the step taken last: one undo takes both back — the colour you give a field the user just put in, say.
 - **Suggestions**: `view.suggest(true, who)` — from then on what this user writes is a suggestion:
   in the text in its maker's colour (the `color` told by `ask('suggestions')`; green and red for a

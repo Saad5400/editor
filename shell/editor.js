@@ -72,7 +72,7 @@ const STYLE = `
 .ed-frame i[data-at='sw'] { left: 0; bottom: 0; cursor: nesw-resize; }
 .ed-frame i[data-at='se'] { right: 0; bottom: 0; cursor: nwse-resize; }
 .ed-frame.ed-kept i, .ed-frame.ed-floats i:not([data-at='se']) { display: none; }
-.ed-field { position: absolute; box-sizing: border-box; border-radius: 3px; pointer-events: none; z-index: 2; }
+.ed-field { position: absolute; box-sizing: border-box; border-radius: 4px; pointer-events: none; z-index: 2; }
 .ed-field.ed-hover { background: var(--ed-field-over, rgb(0 0 0 / 0.05)); }
 .ed-field i { position: absolute; width: 18px; height: 18px; pointer-events: auto; touch-action: none; }
 .ed-field.ed-small i { width: 14px; height: 14px; }
@@ -105,6 +105,7 @@ const STYLE = `
 .ed-linked a { max-width: 260px; padding: 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #1155cc; }
 .ed-linked button[data-does='change'] { background: #f1f3f5; color: #212529; }
 .ed-ghost { position: absolute; border: 1px dashed #1c7ed6; background: rgb(28 126 214 / 0.08); pointer-events: none; box-sizing: border-box; }
+.ed-front { pointer-events: none; }
 .ed-front.ed-blink { animation: ed-blink 1.06s steps(1) infinite; }
 @keyframes ed-blink { 50% { visibility: hidden; } }
 .ed-handle { position: absolute; width: 44px; height: 44px; margin-left: -6px; touch-action: none; cursor: grab; z-index: 3; }
@@ -517,7 +518,7 @@ export class EditorView {
             } else if (kinds.includes(DRAGGED) && this.editable) {
                 event.preventDefault();
                 const { page, x, y } = this.place(event);
-                this.showDrop(this.aim(page, x, y));
+                this.showDrop(this.overWords(page, x, y));
             }
         });
         this.pages.addEventListener('dragleave', (event) => {
@@ -537,7 +538,9 @@ export class EditorView {
                     // Only what puts something in: a drag from elsewhere runs no other command.
                     if (this.droppable.includes(asked.name)) {
                         const before = asked.name === 'insert-field' ? new Set((this.ask('fields') ?? []).map((field) => field.id)) : null;
-                        const put = this.putAt(page, x, y, { name: asked.name, args: asked.args ?? {}, float: Boolean(asked.float) !== event.shiftKey });
+                        // `float: 'auto'`: on a line's words it stands there, off them it floats.
+                        const float = asked.float === 'auto' ? event.shiftKey || !this.overWords(page, x, y) : Boolean(asked.float) !== event.shiftKey;
+                        const put = this.putAt(page, x, y, { name: asked.name, args: asked.args ?? {}, float });
                         // Whoever let it be dragged is told what came of it: the field it made, by its id.
                         const made = before && (this.ask('fields') ?? []).find((field) => !before.has(field.id));
                         this.onPut({ name: asked.name, changed: Boolean(put?.changed), id: made?.id ?? null });
@@ -677,14 +680,12 @@ export class EditorView {
         this.draw();
     }
 
-    /** Pick a field in its line whole, as a press on it does: for a copy, a cut, or a key. False for one that floats or is not there. */
+    /** Pick a field whole, in its line or floating, as a press on one in its line does: for a copy, a cut, or a key. False for one that is not there. */
     pickField(id) {
-        const field = this.fieldsKnown().find((known) => known.id === id);
-        if (!field || field.floats || field.page === undefined) {
+        if (!this.fieldsKnown().some((known) => known.id === id)) {
             return false;
         }
-        const middle = Math.round(field.y + Math.min(field.height, 12 * AU) / 2);
-        this.send(new Request().click(field.page, field.x + 1, middle, false).press(MOTION.right, true));
+        this.send(new Request().run('pick-field', { id }));
         return this.fieldPicked()?.id === id;
     }
 
@@ -731,6 +732,18 @@ export class EditorView {
             frame.classList.toggle('ed-small', !field.floats);
             frame.classList.toggle('ed-still', Boolean(field.flows) || !this.editable || this.without.includes('editing'));
             Object.assign(frame.style, { left: `${spot.left}px`, top: `${spot.top}px`, width: `${field.width * k}px`, height: `${field.height * k}px` });
+        }
+    }
+
+    /** The boxes of a page's fields are drawn with round corners: `view.fieldRadius` in 1/64 point, three points unless set. */
+    roundFields(page, items) {
+        const boxes = this.fieldsKnown().filter((field) => field.page === page && !field.flows);
+        const radius = this.fieldRadius ?? 3 * AU;
+        const near = (a, b) => Math.abs(a - b) <= AU;
+        for (const item of items) {
+            if (item.fill) {
+                item.round = boxes.some((box) => near(item.x, box.x) && near(item.y, box.y) && near(item.width, box.width) && near(item.height, box.height)) ? radius : 0;
+            }
         }
     }
 
@@ -1889,6 +1902,7 @@ export class EditorView {
         }
         const over = (item) => whole && whole.page === page && item.fill && item.x < whole.x + whole.width && item.x + item.width > whole.x && item.y < whole.y + whole.height && item.y + item.height > whole.y;
         this.paint(main, whole ? behind.filter((item) => !over(item)) : behind, k);
+        this.roundFields(page, items);
         this.paint(main, items, k);
         if (faded.length) {
             main.setTransform(1, 0, 0, 1, 0, 0);
@@ -1947,6 +1961,13 @@ export class EditorView {
                 continue;
             }
             context.fillStyle = item.fill ?? item.color;
+            if (item.fill && item.round && context.roundRect) {
+                context.setTransform(k, 0, 0, k, 0, 0);
+                context.beginPath();
+                context.roundRect(item.x, item.y, item.width, item.height, Math.min(item.round, item.height / 2, item.width / 2));
+                context.fill();
+                continue;
+            }
             if (item.fill) {
                 context.setTransform(k, 0, 0, k, 0, 0);
                 context.fillRect(item.x, item.y, item.width, item.height);
@@ -2598,17 +2619,29 @@ export class EditorView {
         const [wide, tall] = [this.sheet.width * AU, this.sheet.height * AU];
         const clamp = (value, most) => Math.round(Math.min(Math.max(value, 0), Math.max(most, 0)));
         const corner = { page, x: clamp(x - (from[0] - at[0]) * k, wide - field.width), y: clamp(y - (from[1] - at[1]) * k, tall - field.height) };
-        const to = this.aim(page, x, y);
-        const near = 12 * AU;
-        // Over another field of a line, the mouse is over the line's words.
-        const besideField = this.fieldAt(page, x, y);
-        const along = besideField && besideField.id !== field.id && !besideField.floats;
-        const over = to && to.page === page && y >= to.y - near / 2 && y <= to.y + to.height + near / 2 && (along || Math.abs(to.x - x) <= 2 * near);
-        if (!over) {
+        const to = this.overWords(page, x, y, field.id);
+        if (!to) {
             return { float: corner };
         }
         const own = to.page === field.page && to.x >= field.x - AU && to.x <= field.x + field.width + AU && to.y < field.y + field.height && to.y + to.height > field.y;
         return own ? null : { at: to };
+    }
+
+    /**
+     * Where a caret would stand at a place of a page, where the place is over a line's words — or
+     * over a field in a line other than `except` —; `null` off the text: beside a line's words,
+     * between blocks, in a margin.
+     */
+    overWords(page, x, y, except = null) {
+        const to = this.aim(page, x, y);
+        const near = 12 * AU;
+        const beside = this.fieldAt(page, x, y);
+        const along = beside && beside.id !== except && !beside.floats;
+        const band = to && to.page === page && y >= to.y - near / 2 && y <= to.y + to.height + near / 2;
+        // Inside a line's words the carets a little to each side stand apart, on that line, around the place.
+        const [before, after] = [this.aim(page, x - 4 * near, y), this.aim(page, x + 4 * near, y)];
+        const within = before && after && before.y === to?.y && after.y === to?.y && before.x !== after.x && x >= Math.min(before.x, after.x) - near && x <= Math.max(before.x, after.x) + near;
+        return band && (along || within || Math.abs(to.x - x) <= 2 * near) ? to : null;
     }
 
     /** Show where a field in its line carried by the mouse would go: its box, faded, under the mouse, and the caret's place where it would stand in a line. */
@@ -3750,6 +3783,10 @@ export class EditorView {
             case 'Tab':
                 // A tab in the text, a level in a list, the next cell in a table: the plugins decide.
                 // Right after Escape the key is the page's own again: it leaves the editor.
+                // A field picked whole stays: a tab does not write over it.
+                if (!event.ctrlKey && !event.metaKey && !event.altKey && !this.leaving && this.fieldPicked()) {
+                    return request;
+                }
                 return event.ctrlKey || event.metaKey || event.altKey || this.leaving ? null : request.run(event.shiftKey ? 'back-tab' : 'tab');
             case 'Enter':
                 return request.run(event.shiftKey ? 'insert-line-break' : 'split-block');

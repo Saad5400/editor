@@ -1753,6 +1753,7 @@ fn the_application_asks_a_plugin_about_the_document_and_is_told() {
         ("kind", "paragraph"),
         ("name", "Buyer"),
         ("required", "false"),
+        ("said-height", "1152"),
         ("type", "text"),
         ("value", "Ali"),
     ]);
@@ -1764,6 +1765,7 @@ fn the_application_asks_a_plugin_about_the_document_and_is_told() {
         ("name", "Signature"),
         ("party", "4"),
         ("required", "true"),
+        ("said-height", "3840"),
         ("type", "signature"),
     ]);
     assert_eq!(ask(&session, field::FIELDS, &[]), Some(vec![who.clone(), sign.clone()]));

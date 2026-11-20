@@ -4805,6 +4805,34 @@ fn the_name_of_a_waiting_field_is_written_in_its_own_ink() {
     );
 }
 
+/// A field is picked whole by its name, in its line or floating: what a command on the picked
+/// field is about next.
+#[test]
+fn a_field_is_picked_whole_by_its_name() {
+    let mut world = World::new(sheet(400, 2000));
+    world.write(&["abcd"]);
+    world.field(0, 2, "in-line", "Name", "text");
+    world.field(0, 4, "floats", "Sign", "signature");
+    world.run(
+        field::SET_FIELD,
+        &Args::new().with("id", word("floats")).with("x", int(640)).with("y", int(640)),
+    );
+    let name = |world: &World, id: &str| {
+        let told = world.registry.ask(&Name::new(field::FIELDS), world.doc(), &Args::new()).unwrap();
+        told.iter()
+            .find(|field| field.said.str("id") == Ok(id))
+            .and_then(|field| field.said.get("name").cloned())
+    };
+    for id in ["in-line", "floats"] {
+        world.caret(0, 0);
+        world.run(field::PICK_FIELD, &Args::new().with("id", word(id)));
+        world.run(field::SET_FIELD, &Args::new().with("name", word("Picked")));
+        assert_eq!(name(&world, id), Some(word("Picked")), "{id}");
+    }
+    let refused = world.try_run(field::PICK_FIELD, &Args::new().with("id", word("none")));
+    assert!(matches!(refused, Ok(Ran::NotApplicable)), "{refused:?}");
+}
+
 #[test]
 fn the_name_in_an_empty_signature_fits_its_box_whatever_the_text_around_it() {
     let mut world = World::new(sheet(400, 2000));
@@ -7384,7 +7412,7 @@ fn a_field_says_what_it_shows_and_whether_the_document_waits_for_it() {
     world.run(field::SET_FIELD, &named("file").with("value", word("b2a08be6")));
     let list = paint(&world.settle()[0], &geometry);
     assert!(
-        lettered(&list).iter().any(|run| run.3.starts_with("on \u{2068}licence.pdf")),
+        lettered(&list).iter().any(|run| run.3.starts_with("on \u{2068}\u{a0}licence.pdf")),
         "{:?}",
         lettered(&list)
     );
@@ -7406,14 +7434,16 @@ fn a_field_says_what_it_shows_and_whether_the_document_waits_for_it() {
         .with("data", word("{}"))
         .with("required", yes(true))
         .with("filled", yes(true))
-        .with("floats", yes(false));
+        .with("floats", yes(false))
+        .with("said-height", int(1280));
     let note = Args::new()
         .with("id", word("note"))
         .with("name", word("Note"))
         .with("type", word("text"))
         .with("required", yes(false))
         .with("filled", yes(false))
-        .with("floats", yes(false));
+        .with("floats", yes(false))
+        .with("said-height", int(1280));
     assert_eq!(
         told(&world)[..2],
         [file.clone().with("flows", yes(true)), note],
@@ -7427,7 +7457,7 @@ fn a_field_says_what_it_shows_and_whether_the_document_waits_for_it() {
     world.run(field::SET_FIELD, &named("file").with("shown", word("")));
     let list = paint(&world.settle()[0], &geometry);
     assert!(
-        lettered(&list).iter().any(|run| run.3.starts_with("on \u{2068}b2a08be6")),
+        lettered(&list).iter().any(|run| run.3.starts_with("on \u{2068}\u{a0}b2a08be6")),
         "{:?}",
         lettered(&list)
     );
@@ -12038,11 +12068,12 @@ fn a_field_its_writer_filled_is_words_in_its_line_that_go_on_over_lines_with_it(
     let pages = world.settle();
     let found = pieces(&pages[0], &geometry);
     let para = &found[0].text.para;
-    // Set as the same words typed out are: as wide and as tall, on one line, with no box.
-    // Its words stand between two marks that keep their own direction, and show nothing.
-    assert_eq!(&*para.text, "ab \u{2068}Saad\u{2069} cd");
+    // Set as the same words typed out are, as tall, on one line, with no box, and a little room at
+    // each side inside their colour. Its words stand between two marks that keep their own
+    // direction, and show nothing.
+    assert_eq!(&*para.text, "ab \u{2068}\u{a0}Saad\u{a0}\u{2069} cd");
     assert_eq!(para.rows.len(), 1);
-    assert_eq!(para.rows[0].line.width, typed[1].rows[0].line.width);
+    assert!(para.rows[0].line.width > typed[1].rows[0].line.width);
     assert_eq!(
         (para.rows[0].height, para.rows[0].baseline),
         (typed[1].rows[0].height, typed[1].rows[0].baseline)
@@ -12071,10 +12102,11 @@ fn a_field_its_writer_filled_is_words_in_its_line_that_go_on_over_lines_with_it(
     assert_eq!((hit(rect.x.plus(pt(1))).node, hit(rect.x.plus(pt(1))).offset), (node, 3));
     assert_eq!(hit(rect.x.plus(rect.width).minus(pt(1))).offset, 4);
     // A place inside the words is told as the nearer of the two sides of the one character
-    // they stand for: three bytes of text come before them, a mark of three bytes starts them.
+    // they stand for: three bytes of text come before them, a mark of three bytes and the room of
+    // two start them.
     assert_eq!((para.units(3), para.units(4), para.units(7)), (3, 3, 3));
-    assert_eq!((para.units(8), para.units(12), para.units(13), para.units(14)), (4, 4, 4, 5));
-    assert_eq!((para.byte(3), para.byte(4), para.byte(5)), (Some(3), Some(13), Some(14)));
+    assert_eq!((para.units(12), para.units(16), para.units(17), para.units(18)), (4, 4, 4, 5));
+    assert_eq!((para.byte(3), para.byte(4), para.byte(5)), (Some(3), Some(17), Some(18)));
     // A press inside the words goes to the nearer side of them.
     let quarter = Au(rect.width.0 / 4);
     assert_eq!(hit(rect.x.plus(quarter)).offset, 3);
@@ -12090,8 +12122,10 @@ fn a_field_its_writer_filled_is_words_in_its_line_that_go_on_over_lines_with_it(
     let flowing = &found[3].text.para;
     assert!(flowing.rows.len() > 2);
     assert_eq!(flowing.rows.len(), typed[2].rows.len());
+    // Each line as tall and where the typed one is, as wide but for the room at the words' ends.
     for (row, like) in flowing.rows.iter().zip(&typed[2].rows) {
-        assert_eq!((row.line.width, row.top, row.height), (like.line.width, like.top, like.height));
+        assert_eq!((row.top, row.height), (like.top, like.height));
+        assert!(row.line.width.0.abs_diff(like.line.width.0) < pt(6).0.unsigned_abs(), "{row:?} {like:?}");
     }
     let term = world.block(3);
     let covered = ed_layout::cover(&pages[0], &geometry, term, 3, 4);
@@ -12133,7 +12167,7 @@ fn a_field_its_writer_filled_is_words_in_its_line_that_go_on_over_lines_with_it(
     // editor's own two stand around them.
     world.fill("who", "a\u{2069}b\u{202E}c");
     let text = Arc::clone(&pieces(&world.settle()[0], &geometry)[0].text.para.text);
-    assert_eq!(&*text, "ab \u{2068}a b c\u{2069} cd");
+    assert_eq!(&*text, "ab \u{2068}\u{a0}a b c\u{a0}\u{2069} cd");
     world.fill("who", "Saad");
     // Emptied, it is a box that shows its name again; one step brings the words back.
     world.fill("who", "");
@@ -12143,7 +12177,10 @@ fn a_field_its_writer_filled_is_words_in_its_line_that_go_on_over_lines_with_it(
         (field::EMPTY, ed_display::Rect { width: pt(60), height: pt(20), ..boxes(&list)[0].1 })
     );
     world.editor.undo();
-    assert_eq!(&*pieces(&world.settle()[0], &geometry)[0].text.para.text, "ab \u{2068}Saad\u{2069} cd");
+    assert_eq!(
+        &*pieces(&world.settle()[0], &geometry)[0].text.para.text,
+        "ab \u{2068}\u{a0}Saad\u{a0}\u{2069} cd"
+    );
     world.doc().check().unwrap();
 }
 
@@ -12308,6 +12345,11 @@ fn the_words_of_a_field_that_flows_keep_their_own_direction_in_a_line_from_the_r
                 }
             }
             glyphs.sort();
+            // The room at each side of words that flow is no letter of theirs.
+            if !boxed && glyphs.len() > 2 {
+                glyphs.pop();
+                glyphs.remove(0);
+            }
             let first = glyphs.first().map_or(Au::ZERO, |glyph| glyph.0);
             (glyphs.iter().map(|(at, id)| (at.minus(first), *id)).collect::<Vec<_>>(), world, pages, behind)
         };

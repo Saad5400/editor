@@ -3486,6 +3486,14 @@ def field_hands(page, place_of, screen, scale):
     made = texts()
     was = place_of('moved')
     left, top, wide, tall = page.evaluate(screen, was)
+    # Its box has round corners: the page shows at its very corner, its colour a little way in.
+    corners = page.evaluate("""(field) => {
+        const canvas = document.querySelector(`.ed-page[data-page="${field.page}"] canvas`);
+        const k = window.editor.scale / 64 * (window.devicePixelRatio || 1);
+        const at = (x, y) => [...canvas.getContext('2d').getImageData(Math.round(x * k), Math.round(y * k), 1, 1).data.slice(0, 3)];
+        return [at(field.x + 16, field.y + 16), at(field.x + 6 * 64, field.y + field.height / 2)];
+    }""", was)
+    check('a field\'s box has round corners', corners[0] == [255, 255, 255] and corners[1] != [255, 255, 255], corners)
     page.evaluate("() => { window.overs = []; window.editor.onFieldOver = (field) => window.overs.push(field?.id ?? null); window.editor.fieldCursor = (field) => field.id === 'moved' ? 'help' : null; }")
     page.mouse.move(left + wide / 2, top + tall / 2)
     framed = page.evaluate("""(() => { const f = document.querySelector('.ed-field.ed-hover');
@@ -3551,6 +3559,26 @@ def field_hands(page, place_of, screen, scale):
         v.run('insert-text', { text: 'x' }); v.amend(() => v.run('insert-text', { text: 'y' })); const both = v.ask('blocks').at(-1).text;
         v.undo(); return [had, both, v.ask('blocks').at(-1).text]; })()""")
     check('what is amended to the last step is taken back with it', 'xy' in amended[1] and amended[1].replace('xy', '') == amended[0] and amended[2] == amended[0], amended)
+    # Dragged from the application's list with `float: 'auto'`: on a line's words it stands in the line, off them it floats.
+    dropped = page.evaluate("""async () => {
+        const { DRAGGED } = await import('./editor.js');
+        const view = window.editor;
+        const pages = view.pages.getBoundingClientRect();
+        const block = view.ask('blocks').at(-2);
+        const drop = (x, y) => {
+            const carried = new DataTransfer();
+            carried.setData(DRAGGED, JSON.stringify({ name: 'insert-field', args: { name: 'Auto', type: 'signature' }, float: 'auto' }));
+            const spot = view.spot({ page: block.page, x, y });
+            const at = { clientX: pages.left + spot.left, clientY: pages.top + spot.top, bubbles: true, cancelable: true, dataTransfer: carried };
+            view.pages.dispatchEvent(new DragEvent('dragover', at));
+            view.pages.dispatchEvent(new DragEvent('drop', at));
+            const made = view.ask('fields').find((field) => field.name === 'Auto');
+            view.undo();
+            return made?.floats ?? null;
+        };
+        return [drop(block.x + 30 * 64, block.y + 6 * 64), drop(block.x + 30 * 64, block.y + 200 * 64)];
+    }""")
+    check('a field dragged in to stand on words stands in their line, and floats off them', dropped == [False, True], dropped)
     page.evaluate("() => { window.editor.onField = () => {}; for (let n = 0; n < 8; n += 1) window.editor.undo(); }")
     page.wait_for_timeout(100)
     check('and all of it is taken back', 'moved' not in page.evaluate("window.editor.ask('fields').map((field) => field.id)"), texts())

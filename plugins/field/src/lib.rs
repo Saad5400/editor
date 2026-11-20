@@ -101,6 +101,8 @@ pub const INSERT_FIELD: &str = "insert-field";
 pub const SET_FIELD: &str = "set-field";
 /// Take the field named by `id` out of the text.
 pub const REMOVE_FIELD: &str = "remove-field";
+/// Pick the field named by `id` whole, in its line or floating: what is copied, cut or erased next.
+pub const PICK_FIELD: &str = "pick-field";
 
 pub const KINDS: [&str; 9] =
     ["text", "date", "signature", "initials", "stamp", "attachment", "choice", "single", "multi"];
@@ -108,7 +110,7 @@ pub const KINDS: [&str; 9] =
 const DRAWN: [&str; 3] = ["signature", "initials", "stamp"];
 
 /// A question: every field of the document in reading order, each with its `id`, `name`, `type`,
-/// `value`, `party`, `shown`, `data` and `tint` where it has them, and whether it is `required`, `filled` and
+/// `value`, `party`, `shown`, `data`, `tint` and `ink` where it has them, the height it says (`said-height`), and whether it is `required`, `filled` and
 /// `floats` — and then how far `across` and `down` from its block's corner. Asked with `waiting` true: only the fields the document waits for before it is signed.
 /// Each record is about the field's character, so whoever lays the document out adds where its box
 /// stands.
@@ -506,6 +508,9 @@ fn told(doc: &Document, args: &Args) -> Vec<Told> {
             if let Some(ink) = colour(props, INK) {
                 field = field.with("ink", AttrValue::Int(i64::from(ink.0)));
             }
+            // The height it says, which its box may be drawn taller than to hold its words.
+            field = field
+                .with("said-height", AttrValue::Int(i64::from(side(props, HEIGHT, usual(kind(props)).1).0)));
             found.push(Told { said: field, at: Some((node, at)), of: None });
         }
     }
@@ -804,6 +809,20 @@ fn set(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     Ok(Applied::Yes)
 }
 
+fn pick(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    use ed_api::model::Side;
+    let Some((node, from, to)) = find(tx.doc(), named(args)?) else {
+        return Ok(Applied::NotApplicable);
+    };
+    let (anchor, head) =
+        (tx.doc().anchor_at(node, from, Side::Before), tx.doc().anchor_at(node, to, Side::After));
+    let (Some(anchor), Some(head)) = (anchor, head) else {
+        return Ok(Applied::NotApplicable);
+    };
+    tx.select(Some(ed_api::Selection { anchor, head }));
+    Ok(Applied::Yes)
+}
+
 fn remove(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let Some((node, from, to)) = find(tx.doc(), named(args)?) else {
         return Ok(Applied::NotApplicable);
@@ -839,6 +858,7 @@ impl Plugin for Field {
         r.command(&Name::new(INSERT_FIELD), insert)?;
         r.command(&Name::new(SET_FIELD), set)?;
         r.command(&Name::new(REMOVE_FIELD), remove)?;
+        r.command(&Name::new(PICK_FIELD), pick)?;
         r.answer(&Name::new(FIELDS), told)?;
         Ok(())
     }
