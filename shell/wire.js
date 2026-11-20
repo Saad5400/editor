@@ -154,8 +154,8 @@ export class Request {
      * Fold what a name means — a clause, down to its title — in this user's view alone, or with
      * `on` false show it whole again. Nothing in the document changes.
      */
-    fold(name, on) {
-        return this.word(19).str(name).word(on ? 1 : 0);
+    fold(name, on, whole = false) {
+        return this.word(whole ? 21 : 19).str(name).word(on ? 1 : 0);
     }
 
     /** Keep room after a block, by its id, in this user's view alone: a length in 1/64 point, 0 for none. */

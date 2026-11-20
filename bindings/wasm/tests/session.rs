@@ -2562,6 +2562,39 @@ fn folded(session: &Session) -> Vec<String> {
 }
 
 #[test]
+fn a_clause_folded_whole_takes_no_room_title_and_all_and_the_caret_passes_over_it() {
+    use ed_product_clm::clause;
+    let whole = |name: &str, on: bool| Request::default().word(21).bytes(name.as_bytes()).word(u32::from(on));
+    let fold = |name: &str, on: bool| Request::default().word(19).bytes(name.as_bytes()).word(u32::from(on));
+    let mut ann = open(7);
+    send(&mut ann, Request::default().typed("before").run(editing::SPLIT_BLOCK, &[]));
+    let made = [("id", Arg::Str("c1"))];
+    let clause = Request::default().run(clause::INSERT_CLAUSE, &made).typed("Pay").press(DOWN, false);
+    send(&mut ann, clause.typed("now").run(editing::SPLIT_BLOCK, &[]).typed("x").layout(8));
+    let all = glyphs(&shown(&ann, 0));
+    let (html, snapshot) = (ann.html(), ann.snapshot());
+    // Folded to its title, the body's four letters go; folded whole, the title's three and its number's two too.
+    send(&mut ann, fold("c1", true).layout(8));
+    assert_eq!(glyphs(&shown(&ann, 0)), all - 4);
+    let done = send(&mut ann, whole("c1", true).layout(8));
+    assert_eq!(done.flags & (FOLDS_CHANGED | DOC_CHANGED), FOLDS_CHANGED, "the same fold, now whole");
+    assert_eq!(glyphs(&shown(&ann, 0)), all - 9);
+    let wholly = words(&ann.folded_whole());
+    assert_eq!((folded(&ann), wholly[0]), (vec!["c1".to_owned()], 1));
+    assert_eq!((ann.html(), ann.snapshot()), (html.clone(), snapshot.clone()));
+    // The caret goes from the block before it down past it, to the block after the clause.
+    send(&mut ann, Request::default().press(DOC_START, false).press(DOWN, false));
+    let at = look(&ann).attrs;
+    assert!(!at.iter().any(|(name, _)| name == "clause-of"), "{at:?}");
+    // Shown again, all of it is there.
+    send(&mut ann, whole("c1", false).layout(8));
+    assert_eq!(
+        (glyphs(&shown(&ann, 0)), folded(&ann), words(&ann.folded_whole())),
+        (all, Vec::<String>::new(), vec![0])
+    );
+}
+
+#[test]
 fn a_clause_folded_on_one_page_is_whole_for_everyone_else_and_stays_folded_while_they_write_in_it() {
     use ed_product_clm::clause;
     let fold = |name: &str, on: bool| Request::default().word(19).bytes(name.as_bytes()).word(u32::from(on));

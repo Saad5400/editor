@@ -960,8 +960,10 @@ export class EditorView {
         }
         if (name === 'clauses' && told) {
             const folded = new Set(this.folded());
+            const whole = new Set(this.foldedWhole());
             for (const clause of told) {
                 clause.folded = folded.has(clause.id);
+                clause.hidden = whole.has(clause.id);
             }
         }
         return told;
@@ -975,10 +977,17 @@ export class EditorView {
      * body — erasing into it, writing over it, a command about it — opens it first, and so does
      * going to words a search found in it; what others write in it leaves it folded. A clause
      * is named by its `id`; one whose title is hidden cannot be folded. True where that changed
-     * something. `onChange` says `foldsChanged` whenever the folded clauses are others.
+     * something. `onChange` says `foldsChanged` whenever the folded clauses are others. With
+     * `{ whole: true }` the title goes too: none of the clause takes room on this view's pages
+     * (`ask('clauses')` says `hidden`); `fold(id, false)` shows it again.
      */
-    fold(id, on = true) {
-        return this.send(new Request().fold(String(id), on !== false)).foldsChanged;
+    fold(id, on = true, { whole = false } = {}) {
+        return this.send(new Request().fold(String(id), on !== false, whole === true)).foldsChanged;
+    }
+
+    /** The ids of the clauses folded whole in this view, title and all. */
+    foldedWhole() {
+        return names(this.engine.folded_whole());
     }
 
     /** The ids of the clauses folded in this view. */

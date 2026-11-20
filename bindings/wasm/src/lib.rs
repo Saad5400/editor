@@ -1058,11 +1058,11 @@ impl Session {
             self.view.keep_room_after(node, room);
             return Some(Done::Nothing);
         }
-        if code == 19 {
-            // Fold what a name means — a clause, down to its title — in this view alone, or
-            // with a flag of no show it whole again.
+        if code == 19 || code == 21 {
+            // Fold what a name means — a clause, down to its title, or with 21 title and all — in
+            // this view alone, or with a flag of no show it whole again.
             let (name, folded) = (input.str()?, input.flag()?);
-            self.view.fold(name, folded);
+            self.view.fold_as(name, folded, code == 21);
             return Some(Done::Nothing);
         }
         // Lay the document out to be read on a small screen — one column on the sheet given,
@@ -1145,7 +1145,7 @@ impl Session {
             13 => moved(self.view.turn()),
             code @ (16 | 17) => self.picks(code, input)?,
             18 => self.replace_found(input)?,
-            code @ (15 | 19 | 20) => self.shows(code, input)?,
+            code @ (15 | 19 | 20 | 21) => self.shows(code, input)?,
             14 => {
                 // From now on what the user writes is suggested, under the name they give; or, with
                 // a flag of no, written as before.
@@ -1184,7 +1184,7 @@ impl Session {
     pub fn dispatch(&mut self, request: &[u8]) -> Vec<u8> {
         let mut input = In(request);
         let selection = self.view.editor().selection();
-        let folded = self.view.folded();
+        let folded = (self.view.folded(), self.view.folded_whole());
         let mut done = Vec::new();
         while !input.is_empty() {
             let Some(one) = self.one(&mut input) else {
@@ -1211,7 +1211,7 @@ impl Session {
         if pages.gave_up() {
             flags |= PAGES_GAVE_UP;
         }
-        if self.view.folded() != folded {
+        if (self.view.folded(), self.view.folded_whole()) != folded {
             flags |= FOLDS_CHANGED;
         }
         let mut out = Out::default();
@@ -1299,6 +1299,17 @@ impl Session {
         for (node, room) in rooms {
             out.bytes(node.to_string().as_bytes());
             out.au(room);
+        }
+        out.0
+    }
+
+    /// The names of what this view has folded whole, title and all: their count, then each name.
+    pub fn folded_whole(&self) -> Vec<u8> {
+        let names = self.view.folded_whole();
+        let mut out = Out::default();
+        out.count(names.len());
+        for name in names {
+            out.bytes(name.as_bytes());
         }
         out.0
     }
@@ -2079,6 +2090,10 @@ macro_rules! export {
 
             pub fn rooms_after(&self) -> Vec<u8> {
                 self.0.rooms_after()
+            }
+
+            pub fn folded_whole(&self) -> Vec<u8> {
+                self.0.folded_whole()
             }
 
             pub fn folded(&self) -> Vec<u8> {

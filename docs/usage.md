@@ -532,7 +532,9 @@ server gives the same of a stored document: `/v1/docs/<doc>/old`.
   one cell is read as a table and put back as one.) The wordings the
   old editor kept come over in the clause's `data` with an `html` each, ready for it.
 - **A clause folded to its title**: `view.fold(id)` shows a clause as its title alone, set
-  fainter, in this user's view; `view.fold(id, false)` shows it whole again (each answers whether
+  fainter, in this user's view — or, with `view.fold(id, true, { whole: true })`, not at all,
+  title included (a clause the user declined; `ask('clauses')` says `hidden`, `view.foldedWhole()`
+  lists them); `view.fold(id, false)` shows it whole again (each answers whether
   that changed anything). `view.folded()` lists the ids folded, every record of
   `view.ask('clauses')` says `folded`, and `onChange` hears `foldsChanged` whenever the folded
   clauses are others — also when the editor itself opened one. Nothing of it is in the document:

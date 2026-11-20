@@ -2547,6 +2547,32 @@ def fold_checks(browser, url):
     check('what the user\'s own command writes in a cell of the folded table opens the clause',
           wrote is not False and after['folded'] == [] and after['cells'] == 2 and after['shown'][2] is True, (wrote, after))
     check('folding reported no errors', not faults, faults)
+    # Folded whole, the title goes too: the block after the clause stands where the title stood.
+    whole = page.evaluate("""async () => {
+        const view = window.editor;
+        view.fold('fold-c', false);
+        await view.whenComplete();
+        const lines = view.ask('clauses').find((c) => c.id === 'fold-c').text.split('\\n').length;
+        const at = view.ask('blocks').findIndex((b) => b.text.includes('A clause that may be left'));
+        const after = () => view.ask('blocks').slice(at + 1).find((b) => b.page !== undefined && !view.ask('clauses').find((c) => c.id === 'fold-c').text.includes(b.text));
+        const title = view.ask('blocks')[at];
+        view.fold('fold-c', true);
+        await view.whenComplete();
+        const titled = after();
+        view.fold('fold-c', false);
+        await view.whenComplete();
+        const was = window.folds;
+        const done = view.fold('fold-c', true, { whole: true });
+        await view.whenComplete();
+        const clause = view.ask('clauses').find((c) => c.id === 'fold-c');
+        const moved = after();
+        const html = view.html().includes('A clause that may be left');
+        view.fold('fold-c', false);
+        await view.whenComplete();
+        return [done, window.folds - was, clause.folded, clause.hidden, moved.page === title.page && Math.abs(moved.y - title.y) < 64 * 24 && moved.y < titled.y, html, view.foldedWhole().length, after().y > title.y];
+    }""")
+    check('a clause folded whole takes no room in this view, title and all, is told so, and is shown again',
+          whole == [True, 2, True, True, True, True, 0, True] and not faults, (whole, faults))
     page.close()
 
 

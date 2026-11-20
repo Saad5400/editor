@@ -212,7 +212,13 @@ impl View {
     /// inside goes to the nearest text before it that is shown. `false` where nothing changed:
     /// it stood so already, or nothing of that name can be folded.
     pub fn fold(&mut self, name: &str, folded: bool) -> bool {
-        let changed = self.folds.set(self.editor.registry(), self.editor.view(), name, folded);
+        self.fold_as(name, folded, false)
+    }
+
+    /// As `fold`; with `whole` the fold leaves out what a fold otherwise keeps shown — a clause's
+    /// title — too: the whole of it takes no room on this view's pages.
+    pub fn fold_as(&mut self, name: &str, folded: bool, whole: bool) -> bool {
+        let changed = self.folds.set_as(self.editor.registry(), self.editor.view(), name, folded, whole);
         if changed {
             self.pages.set_folded(self.folds.blocks());
             self.goal = None;
@@ -244,6 +250,11 @@ impl View {
     /// The room this view keeps after blocks.
     pub fn rooms_after(&self) -> Vec<(NodeId, Au)> {
         self.pages.room_after().iter().map(|(node, room)| (*node, *room)).collect()
+    }
+
+    /// The names of what this view has folded whole, title and all.
+    pub fn folded_whole(&self) -> Vec<Arc<str>> {
+        self.folds.wholly().cloned().collect()
     }
 
     /// The names of what this view has folded.

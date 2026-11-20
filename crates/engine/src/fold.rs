@@ -11,6 +11,8 @@ use ed_model::{Document, NodeId};
 #[derive(Debug, Default)]
 pub(crate) struct Folds {
     names: BTreeSet<Arc<str>>,
+    /// The folds that leave out what stays shown of others too: a clause, title and all.
+    whole: BTreeSet<Arc<str>>,
     /// Every block left out: the fold it is of, and what it held when it was last read.
     left_out: BTreeMap<NodeId, (Arc<str>, u128)>,
     /// The blocks that stay shown of what is folded: set fainter.
@@ -29,12 +31,41 @@ impl Folds {
         self.names.iter()
     }
 
+    /// The names of what is folded whole, title and all.
+    pub(crate) fn wholly(&self) -> impl Iterator<Item = &Arc<str>> {
+        self.whole.iter()
+    }
+
     /// Fold what a name means, or show it again. `false` where that changes nothing: it stood so
     /// already, or nothing of that name can be folded.
     pub(crate) fn set(&mut self, registry: &Registry, doc: &Document, name: &str, folded: bool) -> bool {
+        self.set_as(registry, doc, name, folded, false)
+    }
+
+    /// As `set`; with `whole`, what stays shown of a fold — a clause's title — is left out too.
+    pub(crate) fn set_as(
+        &mut self,
+        registry: &Registry,
+        doc: &Document,
+        name: &str,
+        folded: bool,
+        whole: bool,
+    ) -> bool {
+        let was = (self.names.contains(name), self.whole.contains(name));
         let changed = if folded {
-            registry.fold(doc, name).is_some() && self.names.insert(Arc::from(name))
+            if registry.fold(doc, name).is_none() || was == (true, whole) {
+                false
+            } else {
+                self.names.insert(Arc::from(name));
+                if whole {
+                    self.whole.insert(Arc::from(name));
+                } else {
+                    self.whole.remove(name);
+                }
+                true
+            }
         } else {
+            self.whole.remove(name);
             self.names.remove(name)
         };
         if changed {
@@ -61,10 +92,16 @@ impl Folds {
             if own && now != was(&name) {
                 continue;
             }
-            self.faint.extend(fold.shown);
+            let mut now = now;
+            if self.whole.contains(&name) {
+                now.extend(held(doc, &fold.shown));
+            } else {
+                self.faint.extend(fold.shown);
+            }
             self.left_out.extend(now.into_iter().map(|(id, hash)| (id, (Arc::clone(&name), hash))));
             names.insert(name);
         }
+        self.whole.retain(|name| names.contains(name));
         self.names = names;
     }
 

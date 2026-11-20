@@ -95,6 +95,16 @@ Planted bugs (`tools/mutants/fold.py`, 29, and 4 in the shell's code by hand): a
 - Folds are not kept when the page is loaded again; an application that wants them kept keeps
   `view.folded()`.
 
+## Folded whole
+
+Added 2026-11-20, for a clause the user declined, which the old page did not draw at all: a fold
+may also leave out what it keeps shown — the clause's title — so that none of the clause takes
+room on this view's pages (`view.fold(id, true, { whole: true })`; record 21 of the binding).
+Everything above holds of it: it is this view's alone, read again after every change, not kept
+over a reload, told by `foldsChanged`, and the caret passes over it. `ask('clauses')` says
+`hidden`. Enforced by `a_clause_folded_whole_takes_no_room_title_and_all_and_the_caret_passes_over_it`
+in `bindings/wasm/tests/session.rs` and one check in `fold_checks`.
+
 ## Not built yet
 
 A ready control beside the title to fold and unfold by (the application draws its own by
