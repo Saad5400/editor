@@ -568,6 +568,17 @@ impl View {
             return None;
         }
         let narrow = |(page, at): (usize, Rect)| (page, Rect { width: CARET, ..at });
+        // An end at the start of a node that holds no text itself — a cell picked whole — stands at
+        // the start of the first text in it.
+        let inward = |view: &Self, hit: Hit| {
+            let node = view.editor.view().node(hit.node)?;
+            let first = ed_api::text_within(&node).first().copied()?;
+            Some(Hit { node: first, offset: 0, affinity: Affinity::After })
+        };
+        let kept =
+            inward(self, kept).filter(|_| self.editor.view().text_len(kept.node).is_none()).unwrap_or(kept);
+        let head =
+            inward(self, head).filter(|_| self.editor.view().text_len(head.node).is_none()).unwrap_or(head);
         Some([narrow(self.caret(kept)?), narrow(self.caret(head)?)])
     }
 
