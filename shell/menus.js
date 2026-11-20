@@ -989,7 +989,8 @@ export function menus(view, options = {}) {
         // Text stands close around it: upright in the margin at the side the table ends at, beside the rows shown.
         box.classList.add('ed-upright');
         ({ offsetWidth, offsetHeight } = box);
-        const outside = found.fromRight ? spot.left : view.pageWidth - spot.left - found.width * k;
+        const pageLeft = view.leftOf(found.page);
+        const outside = found.fromRight ? spot.left - pageLeft : pageLeft + view.pageSize(found.page).width - spot.left - found.width * k;
         const x = found.fromRight ? spot.left - offsetWidth - 4 - gap : spot.left + found.width * k + 4 + gap;
         if (outside >= offsetWidth + 8 + gap && x >= left - 4 && x <= right() + 4) {
             box.style.left = `${x}px`;

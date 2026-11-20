@@ -28,6 +28,8 @@ export const SELECTION_CHANGED = 2;
 export const PAGES_COMPLETE = 4;
 export const PAGES_GAVE_UP = 8;
 export const FOLDS_CHANGED = 16;
+/** The document has sections: its pages may be of other sheets. */
+export const SECTIONS = 32;
 const NOWHERE = 0xffffffff;
 
 /** A request: a row of records, sent in one call. */
@@ -237,6 +239,7 @@ export function reply(bytes) {
         complete: (all[2] & PAGES_COMPLETE) !== 0,
         gaveUp: (all[2] & PAGES_GAVE_UP) !== 0,
         foldsChanged: (all[2] & FOLDS_CHANGED) !== 0,
+        sections: (all[2] & SECTIONS) !== 0,
         pages: all[3],
         sheet: { width: signed[4], height: signed[5] },
         caret:

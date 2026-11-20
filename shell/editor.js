@@ -858,7 +858,8 @@ export class EditorView {
             return false;
         }
         const ratio = window.devicePixelRatio || 1;
-        const height = (width * this.sheet.height) / this.sheet.width;
+        const sheet = this.sheetOf(page);
+        const height = (width * sheet.height) / sheet.width;
         canvas.width = Math.round(width * ratio);
         canvas.height = Math.round(height * ratio);
         canvas.style.width = `${width}px`;
@@ -871,7 +872,7 @@ export class EditorView {
         if (paper?.ready) {
             context.drawImage(paper.element, 0, 0, canvas.width, canvas.height);
         }
-        this.paint(context, list(this.engine.page(page)), canvas.width / (this.sheet.width * AU));
+        this.paint(context, list(this.engine.page(page)), canvas.width / (sheet.width * AU));
         return true;
     }
 
@@ -930,7 +931,8 @@ export class EditorView {
     /** Show the pages so small, or so large, that a whole page is in the window, with a little room around it. */
     fitPage() {
         const across = (this.host.clientWidth - 2 * (this.reading ? 0 : this.gaps.side)) / this.pageWidth;
-        const down = (this.host.clientHeight - 2 * this.gap) / this.pageHeight;
+        const tallest = this.sheets ? Math.max(...this.sheets.map((one) => one.height)) * this.scale : this.pageHeight;
+        const down = (this.host.clientHeight - 2 * this.gap) / tallest;
         this.setZoom(Math.min(across, down) * this.zoom);
     }
 
@@ -1036,6 +1038,9 @@ export class EditorView {
      * block on every page made: `frames`, `[{ page, x, y, width, height }]`.
      */
     ask(name, args = {}) {
+        if (name === 'pages') {
+            return this.pagesNow(args);
+        }
         const told = answers(this.engine.ask(new Request().named(name, args).encode()));
         for (const record of told ?? []) {
             if (typeof record.frames === 'string') {
@@ -1237,12 +1242,12 @@ export class EditorView {
             if (!element.isConnected) {
                 this.pages.append(element);
             }
-            const fromRight = block.dir === 'rtl' || (block.dir !== 'ltr' && block.x > (this.sheet.width * AU) / 2);
+            const fromRight = block.dir === 'rtl' || (block.dir !== 'ltr' && block.x > (this.sheetOf(block.page).width * AU) / 2);
             const [wide, tall] = [element.offsetWidth || 22, element.offsetHeight || 22];
             const gap = parseFloat(getComputedStyle(element).getPropertyValue('--ed-chip-gap')) || 8;
             const edge = (fromRight ? Math.max(frame.x + (frame.width ?? 0), block.x) : Math.min(frame.x, block.x)) * k;
             const line = (this.aim(block.page, block.x, block.y + AU)?.height ?? frame.height ?? 0) * k;
-            element.style.left = `${fromRight ? edge + gap : edge - gap - wide}px`;
+            element.style.left = `${this.leftOf(block.page) + (fromRight ? edge + gap : edge - gap - wide)}px`;
             element.style.top = `${this.top(block.page) + block.y * k + (line - tall) / 2}px`;
         }
     }
@@ -1554,6 +1559,7 @@ export class EditorView {
         // The document may ask for a sheet of its own: the pages are as large as the engine says.
         this.sheet.width = answer.sheet.width / AU;
         this.sheet.height = answer.sheet.height / AU;
+        this.onSheets(answer.sections);
         this.size();
         if (follow && answer.caret) {
             this.reveal(answer.caret);
@@ -1619,8 +1625,7 @@ export class EditorView {
             return;
         }
         // The page at the top of the window and how far down it the window starts, in points.
-        const step = this.pageHeight + this.gap;
-        const page = Math.max(0, Math.floor((this.host.scrollTop - this.topGap - this.lead) / step));
+        const page = this.sheets ? this.pageAt(this.host.scrollTop) : Math.max(0, Math.floor((this.host.scrollTop - this.topGap - this.lead) / (this.pageHeight + this.gap)));
         const down = (this.host.scrollTop - this.top(page)) / this.scale;
         this.scale = next;
         this.size();
@@ -1736,16 +1741,86 @@ export class EditorView {
         this.coverSheet.style.height = `${this.pageHeight}px`;
     }
 
+    /** As wide as the widest page, in the window's pixels: pages narrower than it stand in its middle. */
     get pageWidth() {
-        return this.sheet.width * this.scale;
+        return (this.sheets ? this.widest : this.sheet.width) * this.scale;
     }
 
+    /** As tall as a page of the document's own sheet, in the window's pixels. */
     get pageHeight() {
         return this.sheet.height * this.scale;
     }
 
+    /**
+     * Learn each page's sheet where the document has sections, whose pages may be of other sizes
+     * (ADR 0068); where it has none every page is on the document's own.
+     */
+    onSheets(sections) {
+        if (!sections) {
+            this.sheets = null;
+            return;
+        }
+        const told = JSON.parse(this.engine.page_sheets());
+        this.sheets = told.map((one) => ({ ...one, width: one.width / AU, height: one.height / AU }));
+        this.widest = this.sheets.length ? Math.max(...this.sheets.map((one) => one.width)) : this.sheet.width;
+        // How far down each page starts, in points, the gaps left out.
+        this.downs = [0];
+        for (const one of this.sheets) {
+            this.downs.push(this.downs[this.downs.length - 1] + one.height);
+        }
+    }
+
+    /** The sheet a page is on, in points: its section's, or the document's own. */
+    sheetOf(page) {
+        return this.sheets?.[page] ?? this.sheet;
+    }
+
+    /** How wide and how tall a page is shown, in the window's pixels. */
+    pageSize(page) {
+        const sheet = this.sheetOf(page);
+        return { width: sheet.width * this.scale, height: sheet.height * this.scale };
+    }
+
+    /** How far a page stands from the left edge of the widest, in the window's pixels. */
+    leftOf(page) {
+        return (this.pageWidth - this.sheetOf(page).width * this.scale) / 2;
+    }
+
     top(page) {
-        return this.topGap + this.lead + page * (this.pageHeight + this.gap);
+        const start = this.topGap + this.lead;
+        if (!this.sheets) {
+            return start + page * (this.pageHeight + this.gap);
+        }
+        const made = Math.min(Math.max(page, 0), this.sheets.length);
+        const beyond = Math.max(page - made, 0) * (this.pageHeight + this.gap);
+        return start + this.downs[made] * this.scale + made * this.gap + beyond;
+    }
+
+    /** Where a page starts down the pages, in the window's pixels: what an application scrolls to. */
+    pageTop(page) {
+        return this.top(page);
+    }
+
+    /**
+     * The page a height of the scrolled area is at, in the window's pixels: the last whose top, less
+     * the gap above it, is no lower. Between `0` and the last page.
+     */
+    pageAt(y) {
+        const last = Math.max(this.state.pages - 1, 0);
+        if (!this.sheets) {
+            const step = this.pageHeight + this.gap;
+            return Math.min(Math.max(Math.floor((y - this.topGap - this.lead + this.gap) / step), 0), last);
+        }
+        let [low, high] = [0, last];
+        while (low < high) {
+            const middle = Math.ceil((low + high) / 2);
+            if (this.top(middle) - this.gap <= y) {
+                low = middle;
+            } else {
+                high = middle - 1;
+            }
+        }
+        return low;
     }
 
     /** Scroll so that the caret is in the window. */
@@ -1780,8 +1855,8 @@ export class EditorView {
         this.size();
         const step = this.pageHeight + this.gap;
         const from = this.host.scrollTop - this.lead;
-        const first = Math.max(0, Math.floor((from - this.topGap) / step));
-        const last = Math.min(pages - 1, Math.floor((from + this.host.clientHeight) / step));
+        const first = this.sheets ? this.pageAt(this.host.scrollTop) : Math.max(0, Math.floor((from - this.topGap) / step));
+        const last = this.sheets ? this.pageAt(this.host.scrollTop + this.host.clientHeight) : Math.min(pages - 1, Math.floor((from + this.host.clientHeight) / step));
         this.placeCover();
         for (const [page, entry] of this.shown) {
             if (page < first || page > last) {
@@ -1883,7 +1958,7 @@ export class EditorView {
             }
             handle.dataset.end = which === 0 ? 'kept' : 'moving';
             handle.classList.toggle('ed-left', (which === 0) === keptFirst);
-            handle.style.left = `${end.x * k}px`;
+            handle.style.left = `${this.leftOf(end.page) + end.x * k}px`;
             handle.style.top = `${this.top(end.page) + (end.y + end.height) * k}px`;
         });
         this.placeMenu(found);
@@ -1932,7 +2007,7 @@ export class EditorView {
         if (this.menu.parentNode !== this.pages) {
             this.pages.append(this.menu);
         }
-        const left = Math.min(Math.max(upper.x * k - this.menu.offsetWidth / 2, 4), this.pageWidth - this.menu.offsetWidth - 4);
+        const left = Math.min(Math.max(this.leftOf(upper.page) + upper.x * k - this.menu.offsetWidth / 2, 4), this.pageWidth - this.menu.offsetWidth - 4);
         this.menu.style.left = `${left}px`;
         this.menu.style.top = `${Math.max(this.top(upper.page) + upper.y * k - this.menu.offsetHeight - 8, 0)}px`;
     }
@@ -1978,7 +2053,7 @@ export class EditorView {
         // The finger is under the line; what it points at is the middle of the line above it.
         const box = this.pages.getBoundingClientRect();
         const k = this.scale / AU;
-        const at = [box.left + end.x * k, box.top + this.top(end.page) + (end.y + end.height / 2) * k];
+        const at = [box.left + this.leftOf(end.page) + end.x * k, box.top + this.top(end.page) + (end.y + end.height / 2) * k];
         this.handle = { dx: event.clientX - at[0], dy: event.clientY - at[1] };
         event.currentTarget.setPointerCapture(event.pointerId);
         if (which === 0) {
@@ -2049,17 +2124,20 @@ export class EditorView {
             entry = { element, main, front, drawn: '', digest: '', items: [] };
             this.shown.set(page, entry);
         }
+        const { width, height } = this.pageSize(page);
         entry.element.style.top = `${this.top(page)}px`;
-        entry.element.style.width = `${this.pageWidth}px`;
-        entry.element.style.height = `${this.pageHeight}px`;
+        entry.element.style.left = `${this.leftOf(page)}px`;
+        entry.element.style.width = `${width}px`;
+        entry.element.style.height = `${height}px`;
         return entry;
     }
 
     drawPage(page) {
         const entry = this.entry(page);
         const ratio = window.devicePixelRatio || 1;
-        const width = Math.round(this.pageWidth * ratio);
-        const height = Math.round(this.pageHeight * ratio);
+        const size = this.pageSize(page);
+        const width = Math.round(size.width * ratio);
+        const height = Math.round(size.height * ratio);
         const digest = signature(this.engine.digests(page, 1));
         const marks = this.engine.overlay(page);
         // Drawn again only when what the page shows, its marks, the others' names or its size differ.
@@ -2281,7 +2359,7 @@ export class EditorView {
             return;
         }
         const k = this.scale / AU;
-        this.input.style.left = `${caret.x * k}px`;
+        this.input.style.left = `${this.leftOf(caret.page) + caret.x * k}px`;
         this.input.style.top = `${this.top(caret.page) + caret.y * k}px`;
         this.input.style.fontSize = `${caret.height * k}px`;
     }
@@ -2379,7 +2457,7 @@ export class EditorView {
      */
     spot({ page, x, y }) {
         const k = this.scale / AU;
-        return { left: x * k, top: this.top(page) + y * k };
+        return { left: this.leftOf(page) + x * k, top: this.top(page) + y * k };
     }
 
     /**
@@ -2402,12 +2480,11 @@ export class EditorView {
     place(event) {
         const box = this.pages.getBoundingClientRect();
         const y = event.clientY - box.top - this.lead;
-        const step = this.pageHeight + this.gap;
-        const page = Math.min(Math.max(Math.floor((y - this.topGap + this.gap) / step), 0), Math.max(this.state.pages - 1, 0));
+        const page = this.pageAt(y + this.lead);
         const k = AU / this.scale;
         return {
             page,
-            x: Math.round((event.clientX - box.left) * k),
+            x: Math.round((event.clientX - box.left - this.leftOf(page)) * k),
             y: Math.round((y + this.lead - this.top(page)) * k),
         };
     }
@@ -2846,7 +2923,7 @@ export class EditorView {
         if (picture && index !== undefined) {
             if (moved) {
                 // A picture that floats stays on its sheet: no part of it is carried off the paper.
-                const [wide, tall] = [this.sheet.width * AU, this.sheet.height * AU];
+                const [wide, tall] = [this.sheetOf(field.page).width * AU, this.sheetOf(field.page).height * AU];
                 box.across = Math.min(Math.max(field.x + box.across, 0), Math.max(wide - field.width, 0)) - field.x;
                 box.down = Math.min(Math.max(field.y + box.down, 0), Math.max(tall - field.height, 0)) - field.y;
                 const to = (side) => ({ index, x: Math.round(field.across + side * box.across), y: Math.round(field.down + box.down) });
@@ -2899,7 +2976,7 @@ export class EditorView {
         const { page, x, y } = this.place(event);
         const k = AU / this.scale;
         // What floats stays on its sheet: no part of it is carried off the paper.
-        const [wide, tall] = [this.sheet.width * AU, this.sheet.height * AU];
+        const [wide, tall] = [this.sheetOf(page).width * AU, this.sheetOf(page).height * AU];
         const clamp = (value, most) => Math.round(Math.min(Math.max(value, 0), Math.max(most, 0)));
         const corner = { page, x: clamp(x - (from[0] - at[0]) * k, wide - field.width), y: clamp(y - (from[1] - at[1]) * k, tall - field.height) };
         const to = this.overWords(page, x, y, field.id);
@@ -3186,7 +3263,7 @@ export class EditorView {
         const says = this.onGrip ? this.words.gripMenu : this.words.grip;
         tip(this, this.grip, says);
         const k = this.scale / AU;
-        const fromRight = block.x > (this.sheet.width * AU) / 2;
+        const fromRight = block.x > (this.sheetOf(block.page).width * AU) / 2;
         // A block in a table's cell has none, unless the application asks for them there.
         const celled = !this.gripsInCells && this.cellsOn(block.page).some((cell) => block.x >= cell.x && block.x <= cell.x + cell.width && block.y >= cell.y && block.y < cell.y + cell.height);
         // Beside a thing to tick the grip stands further out: its box is pressed, not the grip.
@@ -3202,7 +3279,7 @@ export class EditorView {
         const frame = block.frames?.find((one) => one.page === block.page);
         const edge = frame ? (fromRight ? Math.max(frame.x + frame.width, block.x) : Math.min(frame.x, block.x)) * k : block.x * k;
         const gap = parseFloat(getComputedStyle(this.grip).getPropertyValue('--ed-grip-gap')) || 6;
-        const room = fromRight ? this.pageWidth - edge : edge;
+        const room = fromRight ? this.pageSize(block.page).width - edge : edge;
         if (celled || room < gripWide + 2 + boxed) {
             this.grip.remove();
             this.plus?.remove();
@@ -3213,7 +3290,7 @@ export class EditorView {
         // Beside the block's first line, in its middle.
         const line = (this.aim(block.page, block.x, block.y + AU)?.height ?? 0) * k;
         const top = this.top(block.page) + block.y * k + Math.max((line - gripTall) / 2, 0);
-        this.grip.style.left = `${gripAt}px`;
+        this.grip.style.left = `${this.leftOf(block.page) + gripAt}px`;
         this.grip.style.top = `${top}px`;
         // Where the application has something to offer for a block, a sign beside the grip asks for it.
         // The sign stands beyond the grip, and only where the margin has room for both.
@@ -3238,11 +3315,11 @@ export class EditorView {
         }
         const [plusWide, plusTall] = [this.plus?.offsetWidth || 16, this.plus?.offsetHeight || 18];
         const plusAt = fromRight ? gripAt + gripWide + 2 : gripAt - plusWide - 2;
-        const fits = plusAt >= 1 && plusAt + plusWide <= this.pageWidth - 1;
+        const fits = plusAt >= 1 && plusAt + plusWide <= this.pageSize(block.page).width - 1;
         if (!this.onPlus || !fits) {
             this.plus?.remove();
         } else {
-            this.plus.style.left = `${plusAt}px`;
+            this.plus.style.left = `${this.leftOf(block.page) + plusAt}px`;
             this.plus.style.top = `${top + (gripTall - plusTall) / 2}px`;
         }
         // What the grip and the sign stand on together: drawn as the page's CSS says, nothing by itself.
@@ -3251,7 +3328,7 @@ export class EditorView {
         const shown = this.plus?.isConnected;
         const ends = shown ? [Math.min(gripAt, plusAt), Math.max(gripAt + gripWide, plusAt + plusWide)] : [gripAt, gripAt + gripWide];
         const tall = Math.max(gripTall, shown ? plusTall : 0);
-        Object.assign(this.handle.style, { left: `${ends[0] - 3}px`, width: `${ends[1] - ends[0] + 6}px`, top: `${top + (gripTall - tall) / 2 - 2}px`, height: `${tall + 4}px` });
+        Object.assign(this.handle.style, { left: `${this.leftOf(block.page) + ends[0] - 3}px`, width: `${ends[1] - ends[0] + 6}px`, top: `${top + (gripTall - tall) / 2 - 2}px`, height: `${tall + 4}px` });
         this.pages.insertBefore(this.handle, this.grip);
     }
 
@@ -3270,9 +3347,10 @@ export class EditorView {
         const right = frames.length ? Math.max(...frames.map((one) => one.x + one.width)) : block.x;
         const bottom = frames.length ? Math.max(...frames.map((one) => one.y + one.height)) : block.y + (block.height ?? 0);
         const rect = this.boxOf({ page: block.page, x, y, width: right - x, height: bottom - y });
-        const page = this.boxOf({ page: block.page, x: 0, y: 0, width: this.sheet.width * AU, height: this.sheet.height * AU });
+        const sheet = this.sheetOf(block.page);
+        const page = this.boxOf({ page: block.page, x: 0, y: 0, width: sheet.width * AU, height: sheet.height * AU });
         const line = (this.aim(block.page, block.x, block.y + AU)?.height ?? 0) * (this.scale / AU);
-        return rect && { block, rect, page, line, rtl: block.dir === 'rtl' || (block.dir !== 'ltr' && block.x > (this.sheet.width * AU) / 2) };
+        return rect && { block, rect, page, line, rtl: block.dir === 'rtl' || (block.dir !== 'ltr' && block.x > (sheet.width * AU) / 2) };
     }
 
     /**
@@ -3370,7 +3448,7 @@ export class EditorView {
         this.dropLine ??= this.host.ownerDocument.createElement('div');
         this.dropLine.className = 'ed-drop';
         const margin = 24 * this.scale;
-        this.dropLine.style.cssText = `left:${margin}px;width:${this.pageWidth - margin * 2}px;top:${this.top(over.page) + (after ? under : over.y) * k - 1}px`;
+        this.dropLine.style.cssText = `left:${this.leftOf(over.page) + margin}px;width:${this.pageSize(over.page).width - margin * 2}px;top:${this.top(over.page) + (after ? under : over.y) * k - 1}px`;
         this.pages.append(this.dropLine);
     }
 
@@ -3689,7 +3767,7 @@ export class EditorView {
         box.append(goes, button('change', this.words.change, () => this.editLink()), button('remove', this.words.remove, () => this.run('set-link', {})));
         box.addEventListener('pointerdown', (event) => event.stopPropagation());
         const k = this.scale / AU;
-        box.style.left = `${Math.min(Math.max(caret.x * k - 20, 4), Math.max(this.pageWidth - 320, 4))}px`;
+        box.style.left = `${Math.min(Math.max(this.leftOf(caret.page) + caret.x * k - 20, 4), Math.max(this.pageWidth - 320, 4))}px`;
         box.style.top = `${this.top(caret.page) + (caret.y + caret.height) * k + 6}px`;
         this.linked = box;
         this.pages.append(box);
@@ -3700,10 +3778,84 @@ export class EditorView {
      * point: `{ width, height, top, bottom, start, end, rtl }`, `start` the margin at the edge
      * lines start at, which is the right one where `rtl` says so.
      */
-    sheetNow() {
+    sheetNow(page = this.state.caret?.page) {
         const told = this.engine.sheet();
         const [width, height, top, bottom, start, end, rtl] = new Int32Array(told.buffer, told.byteOffset, 7);
-        return { width, height, top, bottom, start, end, rtl: rtl !== 0 };
+        const own = this.sheets?.[page];
+        if (own) {
+            const sides = ['top', 'bottom', 'start', 'end'].map((side) => [side, own[side]]);
+            return { width: Math.round(own.width * AU), height: Math.round(own.height * AU), ...Object.fromEntries(sides), rtl: own.rtl, section: own.section };
+        }
+        return { width, height, top, bottom, start, end, rtl: rtl !== 0, section: null };
+    }
+
+    /**
+     * Each page made (ADR 0068): `{ page, width, height, top, bottom, start, end, rtl }` — its
+     * sheet in 1/64 point, `start` the margin at the edge its lines start at —, `orientation`
+     * (`portrait` or `landscape`), `shown` (the number it shows), `section` (the id of the block its
+     * section starts at; null in the document's own), `first` (the block of the document its text
+     * starts in), `continues` (an earlier page holds that block's start), `next` (the block after
+     * `first`) and `numbers`: its section's `{ place, start, digits, text }`. The pages not made
+     * yet are made first, unless `made` says to tell only those that are.
+     */
+    pagesNow({ made = false } = {}) {
+        for (let turn = 0; turn < 5000 && !made && !this.state.complete; turn += 1) {
+            this.send(new Request().layout(200));
+        }
+        const sections = new Map((answers(this.engine.ask(new Request().named('sections', {}).encode())) ?? []).map((one) => [one.id ?? null, one]));
+        return JSON.parse(this.engine.page_sheets()).map((one, page) => {
+            const said = sections.get(one.section) ?? sections.get(null) ?? {};
+            const numbers = {
+                place: said['page-numbers'] ?? 'none',
+                start: said['page-number-start'] ?? null,
+                digits: said['page-number-digits'] ?? 'latin',
+                text: said['page-number-text'] ?? '{page}',
+            };
+            return { page, ...one, orientation: one.width > one.height ? 'landscape' : 'portrait', numbers };
+        });
+    }
+
+    /** The block the section after the one that starts at block `id` starts at; null after the last. */
+    sectionAfter(id) {
+        const all = this.ask('sections') ?? [];
+        const at = all.findIndex((one) => (one.id ?? null) === (id ?? null));
+        return at >= 0 ? (all[at + 1]?.id ?? null) : null;
+    }
+
+    /**
+     * Set up pages (ADR 0068): `settings` as `set-section` takes them — `page-width`,
+     * `page-height`, `margin-top|bottom|start|end` in 1/64 point, `page-numbers`,
+     * `page-number-start`, `page-number-digits`, `page-number-text`; `null` takes one away — for
+     * `apply`: `document` (every page), `section` (the pages of the section `page` is in), `from`
+     * (`page` and every page after it) or `page` (`page` alone). `page` is the caret's where left
+     * out. A page that starts inside a block has that block start with it. True where it changed
+     * something.
+     */
+    pageSetup(settings, { apply = 'document', page = this.state.caret?.page ?? 0 } = {}) {
+        const set = (args) => this.run('set-section', args, { still: true })?.changed === true;
+        if (apply === 'document') {
+            return set(settings);
+        }
+        const pages = this.pagesNow();
+        const here = pages[Math.min(Math.max(page, 0), pages.length - 1)];
+        if (!here?.first) {
+            return false;
+        }
+        const starts = (one) => (one ? (one.continues ? one.next : one.first) : null);
+        let [from, until] = [here.first, null];
+        if (apply === 'page') {
+            until = starts(pages[here.page + 1]);
+        } else if (apply === 'section') {
+            const later = pages.find((one) => one.page > here.page && one.section !== here.section);
+            until = later ? (later.section ?? starts(later)) : null;
+            from = here.section ?? pages[0].first;
+            if (!here.section && !later) {
+                return set(settings);
+            }
+        } else if (apply !== 'from') {
+            return false;
+        }
+        return set({ ...settings, from, ...(until && until !== from ? { until } : {}) });
     }
 
     /**
@@ -4043,7 +4195,7 @@ export class EditorView {
         box.append(field, take);
         const spot = at ?? this.state.caret;
         const k = this.scale / AU;
-        box.style.left = `${spot ? Math.min(Math.max(spot.x * k - 20, 4), Math.max(this.pageWidth - 300, 4)) : 4}px`;
+        box.style.left = `${spot ? Math.min(Math.max(this.leftOf(spot.page) + spot.x * k - 20, 4), Math.max(this.pageWidth - 300, 4)) : 4}px`;
         box.style.top = `${spot ? this.top(spot.page) + (spot.y + spot.height) * k + 6 : 4}px`;
         this.asking = box;
         this.pages.append(box);
@@ -4105,7 +4257,7 @@ export class EditorView {
         box.append(field, take);
         const { caret } = this.state;
         const k = this.scale / AU;
-        const left = caret ? Math.min(Math.max(caret.x * k - 20, 4), Math.max(this.pageWidth - 300, 4)) : 4;
+        const left = caret ? Math.min(Math.max(this.leftOf(caret.page) + caret.x * k - 20, 4), Math.max(this.pageWidth - 300, 4)) : 4;
         box.style.left = `${left}px`;
         box.style.top = `${caret ? this.top(caret.page) + (caret.y + caret.height) * k + 6 : 4}px`;
         this.asking = box;
@@ -4448,7 +4600,14 @@ export class EditorView {
         if (!found?.content) {
             return false;
         }
-        const request = this.request().run('paste', found.content);
+        const request = this.request();
+        // How the file's first section numbers its pages is the document's: said before the
+        // content, whose later sections keep their own.
+        const numbered = sheet && found.numbers;
+        if (numbered) {
+            request.run('set-section', found.numbers);
+        }
+        request.run('paste', found.content);
         // A long file comes in parts: each goes into a new block under the one before.
         for (const part of found.more ?? []) {
             request.run('split-block').run('paste', part);
@@ -4479,7 +4638,7 @@ export class EditorView {
         }
         // What the content's own command answered: the answers of the others come after it.
         const { results } = this.send(request, true);
-        return results.slice(0, results.length - run.length).some((done) => done?.changed);
+        return results.slice(numbered ? 1 : 0, results.length - run.length).some((done) => done?.changed);
     }
 
     /**

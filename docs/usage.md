@@ -403,6 +403,50 @@ four), `'page-column-gap'` says the room between them in 1/64 point; `'page-colu
 column again. The text reads down the first column, then the second, then the next page; the
 caret follows it.
 
+## Page size and pages of their own: sections
+
+A document's sheet is its root's (`set-page`); any stretch of it may be on another — another size,
+side, margins, page numbers — as Word's sections are (ADR 0068). A section starts at a block of the
+document itself, on a new page, and says only what it changes. Lengths are in 1/64 point; sizes are
+lengths, the names (A4 595×842 pt, Letter 612×792, Legal 612×1008, A3 842×1191, A5 420×595, B5
+499×709) are yours; landscape is wider than tall.
+
+```js
+const A4 = { 'page-width': 595 * 64, 'page-height': 842 * 64 };
+view.pageSetup(A4);                                                     // every page
+view.pageSetup({ 'page-width': 842 * 64, 'page-height': 595 * 64 }, { apply: 'page', page: 1 }); // the second page alone
+view.pageSetup({ 'margin-top': 36 * 64 }, { apply: 'from' });           // from the caret's page on
+view.pageSetup({ 'page-numbers': 'foot-center', 'page-number-start': 1, 'page-number-digits': 'roman' }, { apply: 'section' });
+view.run('insert-section');                                             // a new page and section at the caret
+view.run('remove-section', { id });                                      // a section's block: one section less
+```
+
+`apply` is `document` (the default), `section` (the pages of the section `page` is in), `from`
+(`page` and every page after it) or `page` (`page` alone); `page` counts from 0 and is the caret's
+where left out. A page that starts inside a block has that block start the section with it.
+`pageSetup` runs `set-section`, which you may run yourself: without `from` it sets the whole document
+and takes the names it sets away from every section; with `from` (a block's id) the settings hold
+from that block, to the end or, with `until`, up to the block named. `null` takes a setting away.
+Page numbers: `page-numbers` (`head-start|head-center|head-end|foot-start|foot-center|foot-end`, or
+`none`), `page-number-start` (the section's first page has this number; without it the numbers go
+on), `page-number-digits` (`latin`, `arabic` ١٢٣, `roman`, `roman-upper`), `page-number-text`
+(`{page}` and `{pages}` in any words: `'صفحة {page} من {pages}'`).
+
+`view.ask('pages')` tells each page: `{ page, width, height, top, bottom, start, end, rtl,
+orientation, shown, section, first, continues, next, numbers: { place, start, digits, text } }` —
+its sheet (`start` the margin where its lines start), the number it shows, the block its section
+starts at (null for the document's own), the block its text starts in, whether an earlier page
+holds that block's start, the block after it, and its section's numbers. The pages are made first
+where they are not yet; `ask('pages', { made: true })` tells only the pages made. `ask('sections')`
+tells each section, the document's own first, with `own`: the names it says itself.
+
+Pages of other sizes stand one under another in the middle of the widest: `view.pageTop(page)` is
+where a page starts down the scrolled area, `view.pageSize(page)` its size and `view.leftOf(page)`
+how far it stands from the widest page's left edge, in the window's pixels. `fitWidth()` fits the
+widest page, `fitPage()` the tallest, `thumbnail` draws each page in its own shape, the ruler shows
+the caret's page and sets its section's margins. Word files keep their sections both ways; the PDF
+has each page at its own size, and a field is told on its own page.
+
 ## Clearing looks, copying them, counting words
 
 The bar's `indent` and `outdent` take an item of a list a level deeper or back and set any other
