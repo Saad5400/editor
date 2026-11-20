@@ -104,7 +104,7 @@ const STYLE = `
   border: 1px solid var(--ed-field-frame, #1c7ed6); opacity: 0.6; pointer-events: none; z-index: 3; }
 .ed-drop-caret { position: absolute; width: 2px; margin-left: -1px; background: var(--ed-drop-caret, #1c7ed6); pointer-events: none; z-index: 3; }
 .ed-drop { position: absolute; height: 2px; background: #1c7ed6; pointer-events: none; z-index: 2; }
-.ed-carry-ghost { position: absolute; box-sizing: border-box; pointer-events: none; z-index: 3; opacity: var(--ed-carry-ghost-opacity, 0.5);
+.ed-carry-ghost { position: absolute; box-sizing: border-box; pointer-events: none; z-index: 3; opacity: var(--ed-carry-ghost-opacity, 0.5); overflow: hidden;
   background: var(--ed-carry-ghost-back, rgb(28 126 214 / 0.08)); border: var(--ed-carry-ghost-border, 1px dashed #1c7ed6); border-radius: var(--ed-carry-ghost-radius, 4px);
   box-shadow: var(--ed-carry-ghost-shadow, 0 4px 14px rgb(0 0 0 / 0.12)); }
 .ed-menu { position: absolute; z-index: 4; display: flex; gap: 2px; padding: 3px; border-radius: 8px; background: #212529;
@@ -3299,6 +3299,21 @@ export class EditorView {
         return true;
     }
 
+    /** A copy of a box of a page as the page shows it, as a canvas as large as the box is shown. */
+    pageCopy(box) {
+        const main = this.shown.get(box.page)?.main;
+        const k = (this.scale / AU) * (window.devicePixelRatio || 1);
+        const [width, height] = [Math.round(box.width * k), Math.round(box.height * k)];
+        if (!main || width < 1 || height < 1) {
+            return null;
+        }
+        const copy = this.host.ownerDocument.createElement('canvas');
+        Object.assign(copy, { width, height });
+        copy.style.cssText = 'display: block; width: 100%; height: 100%;';
+        copy.getContext('2d')?.drawImage(main, Math.round(box.x * k), Math.round(box.y * k), width, height, 0, 0, width, height);
+        return copy;
+    }
+
     /** While a block is carried: the block the pointer is over, and the line where it would go. */
     carry(event) {
         if (!this.carried) {
@@ -3311,8 +3326,7 @@ export class EditorView {
         }
         if (!this.carried.moved) {
             const frames = this.ask('blocks', { ref: String(this.carried.block.id) })?.[0]?.frames ?? null;
-            this.fade(frames);
-            // A faint copy of the block's box follows the pointer, held where it was taken.
+            // A faint copy of the block as its page shows it follows the pointer, held where it was taken.
             const first = frames?.[0];
             if (first) {
                 const box = this.boxOf(first);
@@ -3320,6 +3334,7 @@ export class EditorView {
                 this.carryGhost.className = 'ed-carry-ghost';
                 this.carryGhost.style.width = `${box.width}px`;
                 this.carryGhost.style.height = `${Math.min(box.height, 160)}px`;
+                this.carryGhost.append(this.pageCopy({ ...first, height: Math.min(first.height, (160 * AU) / this.scale) }) ?? '');
                 this.carried.held = [startX - box.left, startY - box.top];
                 this.pages.append(this.carryGhost);
             }
@@ -3507,6 +3522,7 @@ export class EditorView {
             if (event.key === 'Home' && (MAC ? event.metaKey : event.ctrlKey)) {
                 this.host.scrollTop = 0;
             }
+            this.fade(frames);
         }
     }
 

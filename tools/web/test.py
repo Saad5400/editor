@@ -937,8 +937,11 @@ def host_handle_checks(browser, url):
     page.mouse.down()
     page.mouse.move(40, 60, steps=3)
     page.mouse.move(third[0], third[1], steps=6)
+    ghost = page.evaluate("""(() => { const c = document.querySelector('.ed-carry-ghost canvas'); if (!c) return 0; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        let ink = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] && d[i] < 128) ink += 1; return ink; })()""")
     page.mouse.up()
     order = page.evaluate(f"{view}.ask('blocks').map((b) => b.text)")
+    check('the block carried is followed by a copy of it as its page shows it, its words dark in it', ghost > 20, ghost)
     check('a press on the application\'s own grip let go where it was calls its press; carried, the block goes where it is let go',
           pressed == 1 and order == ['Paragraph 1', 'Paragraph 2', 'Paragraph 0', 'Paragraph 3'] and not faults,
           (pressed, order, faults))
