@@ -1421,6 +1421,17 @@ impl Writer {
         let Some(layout) = attrs.get("pageLayout").and_then(Value::as_object) else {
             return Ok(());
         };
+        // CLM stores orientation alone for standard sheets. Explicit dimensions take precedence.
+        let orientation = layout.get("orientation").and_then(Value::as_str);
+        if orientation == Some("landscape") {
+            for (side, key, fallback) in
+                [("width", document::PAGE_WIDTH, 53_904), ("height", document::PAGE_HEIGHT, 38_112)]
+            {
+                if pixels(layout.get(side)).is_none() {
+                    self.set(root, key, length(Au(fallback)))?;
+                }
+            }
+        }
         let (left, right) = if rtl {
             (document::MARGIN_END, document::MARGIN_START)
         } else {
@@ -1428,6 +1439,7 @@ impl Writer {
         };
         for (name, value) in layout {
             let sides: &[(&str, &str)] = match name.as_str() {
+                "orientation" if matches!(orientation, Some("landscape" | "portrait")) => continue,
                 "width" => &[("", document::PAGE_WIDTH)],
                 "height" => &[("", document::PAGE_HEIGHT)],
                 "margins" => &[

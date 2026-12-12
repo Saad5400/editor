@@ -629,9 +629,17 @@ fn the_sheet_the_old_document_said_comes_over() {
     assert_eq!((said(&doc, document::MARGIN_TOP), said(&doc, document::MARGIN_BOTTOM)), (au(80.0), au(96.0)));
     // In a sheet that starts at the right, lines start at the right margin.
     assert_eq!((said(&doc, document::MARGIN_START), said(&doc, document::MARGIN_END)), (au(40.0), au(120.0)));
-    let counted: Vec<(&str, usize)> =
-        report.left_out.iter().map(|(what, count)| (what.as_str(), *count)).collect();
-    assert_eq!(counted, [("the page layout's orientation", 1)]);
+    assert!(report.left_out.is_empty());
+    let (landscape, report) = made(r#"{"type":"doc","attrs":{"pageLayout":{"orientation":"landscape"}}}"#);
+    assert_eq!(said(&landscape, document::PAGE_WIDTH), au(1123.0));
+    assert_eq!(said(&landscape, document::PAGE_HEIGHT), au(794.0));
+    assert!(report.left_out.is_empty());
+    let (partial, _) =
+        made(r#"{"type":"doc","attrs":{"pageLayout":{"orientation":"landscape","width":"1000px"}}}"#);
+    assert_eq!(said(&partial, document::PAGE_WIDTH), au(1000.0));
+    assert_eq!(said(&partial, document::PAGE_HEIGHT), au(794.0));
+    let (_, report) = made(r#"{"type":"doc","attrs":{"pageLayout":{"orientation":"other"}}}"#);
+    assert_eq!(report.left_out.get("the page layout's orientation"), Some(&1));
     // One sheet for the whole document: on the root, and no block starts a section of its own
     // (ADR 0068).
     let json = r#"{"type":"doc","attrs":{"pageLayout":{"width":1122.533,"height":793.733,"orientation":"landscape"}},
