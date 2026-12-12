@@ -4309,3 +4309,49 @@ fn pages_of_other_sheets_are_told_and_two_users_setting_one_section_keep_both() 
         assert_eq!((last["top"].as_str(), last["shown"].as_str()), ("4608", "5"), "{last:?}");
     }
 }
+
+#[test]
+fn notes_on_preview_words_have_their_own_colour_and_hit_target() {
+    let mut session = open(7);
+    send(
+        &mut session,
+        Request::default().typed("ten days").run(paragraph::SET_REF, &[("value", Arg::Str("a"))]).layout(4),
+    );
+    let before = session.snapshot();
+    let _ = session.take_outbox();
+    let yellow = 0xFAE2_60FF;
+    let request = |start, end| {
+        Request::default()
+            .word(1)
+            .bytes(b"a")
+            .word(4)
+            .word(4)
+            .bytes(b"new working ")
+            .word(0)
+            .word(0)
+            .word(2)
+            .word(1)
+            .word(start)
+            .word(end)
+            .word(yellow)
+            .word(9)
+            .0
+    };
+    assert_eq!(session.stand_in(&request(4, 11)), 1);
+    send(&mut session, Request::default().layout(4));
+    let page = shown(&session, 0);
+    let rect = page
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Fill { rect, color } if color.0 == yellow => Some(rect),
+            _ => None,
+        })
+        .expect("highlight the word working");
+    assert!(rect.width.0 > 0);
+    assert_eq!(session.preview_target(0, rect.x.0, rect.y.0), 9);
+    assert_eq!(session.preview_target(0, rect.x.0 - 1, rect.y.0), 0);
+    assert_eq!(session.stand_in(&request(11, 4)), 0);
+    assert!(page_text(&session).contains("ten new working days"));
+    assert_eq!((session.snapshot(), session.take_outbox()), (before, vec![]));
+}

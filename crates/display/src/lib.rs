@@ -64,6 +64,8 @@ pub struct List {
     pub items: Vec<Item>,
     /// The text of the runs of glyphs that have one, in the order of the items.
     pub texts: Vec<RunText>,
+    /// Click targets in view-only text. They stay in the viewer, outside page bytes and digests.
+    pub targets: Vec<(Rect, u32)>,
 }
 
 fn signed(value: Au) -> u64 {

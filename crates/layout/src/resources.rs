@@ -23,6 +23,17 @@ pub struct StandIn {
     pub ink: Option<ed_display::Color>,
     pub behind: Option<ed_display::Color>,
     pub struck: bool,
+    /// Disjoint, ordered spans in the replacement words, independent of document offsets.
+    pub marks: Vec<StandInMark>,
+}
+
+/// One highlighted span within replacement text. Byte bounds are validated by the binding.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct StandInMark {
+    pub from: usize,
+    pub to: usize,
+    pub color: ed_display::Color,
+    pub target: u32,
 }
 
 /// Among the resources: the stand-ins of one view's blocks, each block's in the order of their

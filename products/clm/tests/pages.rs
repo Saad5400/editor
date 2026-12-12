@@ -4547,7 +4547,7 @@ fn every_page_has_its_line_at_the_head_and_the_foot_with_its_number() {
         // After the page's own content come the two lines, each one run of letters.
         let content = before.items.len();
         assert_eq!(shown.items[..content], before.items[..]);
-        let runs = glyph_runs(&List { items: shown.items[content..].to_vec(), texts: Vec::new() });
+        let runs = glyph_runs(&List { items: shown.items[content..].to_vec(), ..List::default() });
         assert_eq!(runs.iter().map(|run| (run.1, run.3)).collect::<Vec<_>>(), [(pt(10), 9), (pt(10), 11)]);
         // The first at the start margin, the second ending at the end margin; each in the middle of
         // its margin, up and down.
@@ -7017,7 +7017,11 @@ fn blocks_at_the_head_and_the_foot_of_every_page_are_no_part_of_the_text() {
         assert_eq!(paint(page).items, world.pages.show(number).unwrap().items, "they are of the page");
         let shown = world.pages.show(number).unwrap();
         assert_eq!(shown.items[..content.items.len()], content.items[..], "page {number}");
-        let extra = List { items: shown.items[content.items.len()..].to_vec(), texts: shown.texts.clone() };
+        let extra = List {
+            items: shown.items[content.items.len()..].to_vec(),
+            texts: shown.texts.clone(),
+            ..List::default()
+        };
         let runs = lettered(&shown);
         let runs = &runs[runs.len() - 3..];
         assert_eq!(extra.items.len(), 3, "page {number}");

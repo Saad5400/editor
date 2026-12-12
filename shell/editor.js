@@ -1178,12 +1178,15 @@ export class EditorView {
      * page's `--ed-stand-in-ink` and `--ed-stand-in-back`, or `--ed-stand-in-struck-ink` and
      * `--ed-stand-in-struck-back` for words struck through, else the text's own), and whether they
      * are struck through. The document is not changed and nobody else sees it; the caret counts
-     * the document's own characters. Says how many are shown.
+     * the document's own characters. Optional marks are disjoint spans of the proposed words,
+     * in order: { from, to, color, group } in UTF-16 units, reported through onMark on click.
+     * Says how many are shown.
      */
     standIn(stretches = []) {
         const color = (value, name) => rgba(value ?? this.cssColor(name));
         const request = new Request().word(stretches.length);
-        for (const { ref, from = 0, to = from, words = '', ink, back, struck = false } of stretches) {
+        const targets = [];
+        for (const { ref, from = 0, to = from, words = '', ink, back, struck = false, marks = [] } of stretches) {
             const kind = struck ? '--ed-stand-in-struck' : '--ed-stand-in';
             request
                 .str(String(ref))
@@ -1192,9 +1195,29 @@ export class EditorView {
                 .str(String(words))
                 .word(color(ink, `${kind}-ink`))
                 .word(color(back, `${kind}-back`))
-                .word(struck ? 1 : 0);
+                .word((struck ? 1 : 0) | (marks.length ? 2 : 0));
+            if (marks.length) {
+                const encoder = new TextEncoder();
+                let end = 0;
+                let bytes = 0;
+                request.word(marks.length);
+                for (const mark of marks) {
+                    const boundary = (at) => Number.isInteger(at) && at >= 0 && at <= words.length &&
+                        !(words.charCodeAt(at - 1) >= 0xd800 && words.charCodeAt(at - 1) <= 0xdbff &&
+                          words.charCodeAt(at) >= 0xdc00 && words.charCodeAt(at) <= 0xdfff);
+                    if (!boundary(mark.from) || !boundary(mark.to) || mark.from < end || mark.from >= mark.to) {
+                        throw new RangeError('Preview marks must be ordered, non-overlapping spans of the proposed words');
+                    }
+                    bytes += encoder.encode(words.slice(end, mark.from)).length;
+                    request.word(bytes);
+                    bytes += encoder.encode(words.slice(mark.from, mark.to)).length;
+                    end = mark.to;
+                    request.word(bytes).word(rgba(mark.color)).word(targets.push(mark));
+                }
+            }
         }
         const shown = this.engine.stand_in(request.encode());
+        this.previewTargets = targets;
         this.standIns = stretches.map((stretch) => ({ ...stretch }));
         this.cells = null;
         this.blocks = null;
@@ -2696,7 +2719,13 @@ export class EditorView {
             this.onField(field);
         }
         // A press on text the application marked: told, the mark laid last first.
-        if (!extend && this.marks.size > 0) {
+        const target = !extend && this.previewTargets?.length
+            ? this.engine.preview_target(page, Math.round(x), Math.round(y))
+            : 0;
+        if (target) {
+            const mark = this.previewTargets[target - 1];
+            this.onMark(mark.group, mark);
+        } else if (!extend && this.marks.size > 0) {
             for (const { group, stretch } of this.marksAt().reverse()) {
                 this.onMark(group, stretch);
             }

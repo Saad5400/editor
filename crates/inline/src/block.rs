@@ -319,6 +319,10 @@ impl Looks<'_> {
 
     /// The text up to byte `end` has this look.
     fn push(&mut self, look: &TextStyle, end: usize) {
+        self.push_target(look, end, None);
+    }
+
+    fn push_target(&mut self, look: &TextStyle, end: usize, target: Option<u32>) {
         let object = self.object(look);
         let style = self.style(look, object.as_ref());
         match self.spans.last_mut() {
@@ -332,6 +336,7 @@ impl Looks<'_> {
             underline: look.underline,
             strike: look.strike,
             highlight: look.highlight,
+            target,
             size,
             rise: look.rise,
             object,
@@ -455,8 +460,21 @@ fn stand_in(
     let from = text.len();
     let mut joined = false;
     let mut put = |one: &ed_layout::StandIn, text: &mut String, looks: &mut Looks<'_>| {
+        let style = written(one);
+        let base = text.len();
         text.push_str(&one.words);
-        looks.push(&written(one), text.len());
+        let mut painted_to = 0;
+        for mark in &one.marks {
+            if mark.from > painted_to {
+                looks.push(&style, base.saturating_add(mark.from));
+            }
+            let marked = TextStyle { highlight: Some(mark.color), ..style.clone() };
+            looks.push_target(&marked, base.saturating_add(mark.to), Some(mark.target));
+            painted_to = mark.to;
+        }
+        if painted_to < one.words.len() {
+            looks.push(&style, text.len());
+        }
         joined = true;
     };
     for one in list.iter().filter(|one| one.from == one.to && one.from == at) {

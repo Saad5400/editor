@@ -21,5 +21,5 @@ pub use paint::{
     Boxes, Hit, boxes_of_page, caret, caret_in, cover, frame, frame_in, grids_in, hit, line_edge, line_step,
     object, object_in, paint, paint_fragment, step, text_nodes, text_nodes_all,
 };
-pub use resources::{Reading, Resources, StandIn, StandIns};
+pub use resources::{Reading, Resources, StandIn, StandInMark, StandIns};
 pub use token::{Part, Token};

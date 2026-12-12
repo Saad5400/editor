@@ -40,7 +40,7 @@ proptest! {
 
     #[test]
     fn a_list_comes_back_from_its_bytes(items in prop::collection::vec(item(), 0..12)) {
-        let list = List { items, texts: Vec::new() };
+        let list = List { items, ..List::default() };
         let bytes = encode(&list);
         prop_assert_eq!(bytes.len() % 4, 0);
         prop_assert_eq!(decode(&bytes), Some(list.clone()));
@@ -54,7 +54,7 @@ proptest! {
         flip in any::<prop::sample::Index>(),
         bit in 0u8..8,
     ) {
-        let list = List { items, texts: Vec::new() };
+        let list = List { items, ..List::default() };
         let bytes = encode(&list);
         let short = &bytes[..cut.index(bytes.len())];
         prop_assert_eq!(decode(short), None);

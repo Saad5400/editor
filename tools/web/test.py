@@ -3516,6 +3516,33 @@ def review_checks(browser, url):
     red = page.evaluate(COLOURED, [0, 0xc9, 0x2a, 0x2a])
     check('a view shows words in place of others in the page\'s colour for them, and words put in struck through, and the document is not changed',
           shown == 2 and before['count'] == 0 and after['count'] > 15 and red['count'] > 8 and page.evaluate(f"{view}.text()") == text, (shown, before, after, red))
+    # Click a highlighted part of an insertion, past both Arabic and a surrogate pair.
+    page.evaluate(f"""() => {{
+        const v = {view};
+        window.pressedMarks = [];
+        v.onMark = (group, mark) => window.pressedMarks.push([group, mark.noteId]);
+        const words = 'عقد 📄 fair price ';
+        const from = words.indexOf('fair');
+        v.standIn([{{ref:'terms', from:13, words, marks:[{{from, to:from+4, color:0xfae260ff, group:'notes', noteId:'n1'}}]}}]);
+    }}""")
+    page.evaluate(settle)
+    target = page.evaluate("""() => {
+        const canvas = document.querySelector('.ed-page canvas');
+        const box = canvas.getBoundingClientRect();
+        const {width,height} = canvas;
+        const data = canvas.getContext('2d').getImageData(0,0,width,height).data;
+        let left=width, right=0, top=height, bottom=0;
+        for(let i=0;i<data.length;i+=4) {
+            if(data[i]!==250 || data[i+1]!==226 || data[i+2]!==96) continue;
+            const x=(i/4)%width, y=Math.floor(i/4/width);
+            left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);
+        }
+        return right>left ? [box.left+(left+right)*box.width/(2*width),box.top+(top+bottom)*box.height/(2*height)] : null;
+    }""")
+    check('a note has its own highlight in the proposed words', target is not None, target)
+    page.mouse.click(*target)
+    check('a click on proposed words identifies the note without editing the contract',
+          page.evaluate('window.pressedMarks') == [['notes', 'n1']] and page.evaluate(f"{view}.text()") == text, page.evaluate('window.pressedMarks'))
     page.evaluate(f"{view}.standIn([])")
     page.evaluate(settle)
     check('none asked for shows the text as it is', page.evaluate(COLOURED, [0, *green])['count'] == 0)

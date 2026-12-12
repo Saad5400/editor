@@ -1617,12 +1617,46 @@ impl Session {
         shown
     }
 
+    /// A click on a highlighted part of a proposed wording, in page coordinates.
+    pub fn preview_target(&self, page: u32, x: i32, y: i32) -> u32 {
+        let Some(list) = self.painted(page) else { return 0 };
+        list.targets
+            .iter()
+            .rev()
+            .find_map(|(rect, target)| {
+                let inside = rect.x.0 <= x
+                    && x < rect.x.plus(rect.width).0
+                    && rect.y.0 <= y
+                    && y < rect.y.plus(rect.height).0;
+                inside.then_some(*target)
+            })
+            .unwrap_or(0)
+    }
+
+    fn preview_marks(input: &mut In<'_>, words: &str) -> Option<Vec<ed_layout::StandInMark>> {
+        let mut marks = Vec::new();
+        let mut last = 0;
+        for _ in 0..input.word()? {
+            let from = usize::try_from(input.word()?).ok()?;
+            let to = usize::try_from(input.word()?).ok()?;
+            let color = Color(input.word()?);
+            let target = input.word()?;
+            if from < last || from >= to || words.get(from..to).is_none() || target == 0 {
+                return None;
+            }
+            marks.push(ed_layout::StandInMark { from, to, color, target });
+            last = to;
+        }
+        Some(marks)
+    }
+
     /// Show words in place of stretches of blocks in this view alone — what a reviewer proposed in
     /// place of a paragraph's words, say — in place of those shown before. The request: a count,
     /// and for each the name of its block (as the product's `blocks` question knows it), where the
     /// stretch starts and ends in UTF-16 units (the same where words are put in and nothing taken
     /// out), the words, their ink and the colour behind them (0 for the text's own), and 1 where
-    /// they are struck through. The answer is how many are shown. Nothing of it is the document's.
+    /// they are struck through. Bit 1 adds a count of marks, then a start byte, end byte,
+    /// colour and nonzero click target per mark. The answer is how many stretches are shown.
     pub fn stand_in(&mut self, request: &[u8]) -> u32 {
         let mut input = In(request);
         let Some(count) = input.word() else {
@@ -1640,6 +1674,12 @@ impl Session {
                 .zip(input.word().zip(input.word()).zip(input.word()))
             else {
                 return 0;
+            };
+            let marks = if struck & 2 == 0 {
+                Vec::new()
+            } else {
+                let Some(marks) = Self::preview_marks(&mut input, words) else { return 0 };
+                marks
             };
             let asked = Args::new().with("ref", AttrValue::Str(Arc::from(name)));
             let found = editor.registry().ask(&Name::new("blocks"), doc, &asked).unwrap_or_default();
@@ -1665,6 +1705,7 @@ impl Session {
                 ink: colour(ink),
                 behind: colour(behind),
                 struck: struck & 1 != 0,
+                marks,
             });
             shown = shown.saturating_add(1);
         }
@@ -2270,6 +2311,9 @@ macro_rules! export {
                 self.0.marked_at(group)
             }
 
+            pub fn preview_target(&self, page: u32, x: i32, y: i32) -> u32 {
+                self.0.preview_target(page, x, y)
+            }
             pub fn stand_in(&mut self, request: &[u8]) -> u32 {
                 self.0.stand_in(request)
             }

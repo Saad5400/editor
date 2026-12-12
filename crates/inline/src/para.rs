@@ -19,6 +19,7 @@ pub(crate) struct Paint {
     pub(crate) underline: bool,
     pub(crate) strike: bool,
     pub(crate) highlight: Option<Color>,
+    pub(crate) target: Option<u32>,
     pub(crate) size: Au,
     /// How far above the baseline its glyphs stand.
     pub(crate) rise: Au,
@@ -691,6 +692,9 @@ impl Para {
                     height: row.height,
                 };
                 list.push(Item::Fill { rect, color });
+                if let Some(target) = self.paints.get(*paint).and_then(|paint| paint.target) {
+                    list.targets.push((rect, target));
+                }
             }
         }
         // Glyphs that follow one another in one font and one look make one item.

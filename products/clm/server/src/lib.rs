@@ -751,10 +751,13 @@ fn papered(
         }
     }
     if let Some(src) = &wanted.cover {
-        lists.insert(0, ed_api::display::List { items: vec![whole(src)?], texts: Vec::new() });
+        lists.insert(
+            0,
+            ed_api::display::List { items: vec![whole(src)?], ..ed_api::display::List::default() },
+        );
     }
     for src in &wanted.appendix {
-        lists.push(ed_api::display::List { items: vec![whole(src)?], texts: Vec::new() });
+        lists.push(ed_api::display::List { items: vec![whole(src)?], ..ed_api::display::List::default() });
     }
     Ok(usize::from(wanted.cover.is_some()))
 }
@@ -873,7 +876,7 @@ mod tests {
             let mut items =
                 vec![image("/paper.png", whole), image(&format!("{}{number}", ed_clm_import::PDF_PAGE), at)];
             items.extend(more);
-            List { items, texts: Vec::new() }
+            List { items, ..List::default() }
         };
         let mut lists = vec![
             page(1, whole, Vec::new()),
@@ -944,6 +947,7 @@ mod tests {
                 words(3100, 100),
                 words(4000, 100),
             ],
+            targets: vec![],
             texts: vec![
                 text(0, "before"),
                 text(2, "a name"),
