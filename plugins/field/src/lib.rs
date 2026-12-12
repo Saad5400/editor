@@ -31,6 +31,8 @@ pub const DATA: &str = "field-data";
 /// How large its box stands, in 1/64 point.
 pub const WIDTH: &str = "field-width";
 pub const HEIGHT: &str = "field-height";
+/// A writer explicitly dragged a corner, so this is a proposed size rather than a measured one.
+pub const MANUAL: &str = "field-manual";
 
 /// On a field of dates: the order its day, month and year are written in — one of `FORMATS`; a field
 /// that says none writes day, month, year.
@@ -368,7 +370,7 @@ fn carried(props: &Props) -> String {
             told.push((arg, AttrValue::Int(*value)));
         }
     }
-    for (arg, prop) in [("required", REQUIRED), ("other", OTHER)] {
+    for (arg, prop) in [("required", REQUIRED), ("other", OTHER), ("manual", MANUAL)] {
         if props.get(key(prop)) == Some(&AttrValue::Bool(true)) {
             told.push((arg, AttrValue::Bool(true)));
         }
@@ -514,6 +516,9 @@ fn told(doc: &Document, args: &Args) -> Vec<Told> {
                     field = field.with(arg, AttrValue::Str(Arc::clone(said)));
                 }
             }
+            if props.get(key(MANUAL)) == Some(&AttrValue::Bool(true)) {
+                field = field.with("manual", AttrValue::Bool(true));
+            }
             if props.get(key(OTHER)) == Some(&AttrValue::Bool(true)) {
                 field = field.with("other", AttrValue::Bool(true));
             }
@@ -635,7 +640,7 @@ fn said(args: &Args) -> Result<Vec<(PropKey, Option<AttrValue>)>, CommandError> 
         Some(AttrValue::Bool(false) | AttrValue::Null) => changes.push((key(SETTLED), None)),
         Some(_) => return Err(bad("settled")),
     }
-    for (arg, prop) in [("required", REQUIRED), ("other", OTHER)] {
+    for (arg, prop) in [("required", REQUIRED), ("other", OTHER), ("manual", MANUAL)] {
         match args.get(arg) {
             None => {}
             Some(AttrValue::Bool(true)) => changes.push((key(prop), Some(AttrValue::Bool(true)))),
@@ -863,6 +868,7 @@ impl Plugin for Field {
             r.prop(spec(name, ValueType::Str))?;
         }
         r.prop(spec(REQUIRED, ValueType::Bool))?;
+        r.prop(spec(MANUAL, ValueType::Bool))?;
         r.prop(spec(OTHER, ValueType::Bool))?;
         r.prop(spec(SETTLED, ValueType::Bool))?;
         r.command(&Name::new(SETTLE_FIELDS), settle)?;

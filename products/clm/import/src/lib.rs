@@ -708,7 +708,10 @@ impl Writer {
             let value: String = value.chars().take(longest).collect();
             (key(name), (!value.is_empty()).then(|| word(&value)))
         };
-        let side = |name: &str, fallback: i32| pixels(attrs.get(name)).unwrap_or(Au::points(fallback));
+        let (wide, tall) = field::usual(Some(&kind));
+        let side =
+            |name: &str, fallback: i64| pixels(attrs.get(name)).map_or(AttrValue::Int(fallback), length);
+        let manual = attrs.get("manuallyResized") == Some(&Value::Bool(true));
         Props::default()
             .with(&[
                 (key(field::FIELD), Some(word(&id))),
@@ -724,8 +727,9 @@ impl Writer {
                 text(field::CALENDAR, calendar, 10),
                 (key(field::OTHER), other.then_some(AttrValue::Bool(true))),
                 (key(field::REQUIRED), required.then_some(AttrValue::Bool(true))),
-                (key(field::WIDTH), Some(length(side("width", 150)))),
-                (key(field::HEIGHT), Some(length(side("height", 18)))),
+                (key(field::WIDTH), Some(side("width", wide))),
+                (key(field::HEIGHT), Some(side("height", tall))),
+                (key(field::MANUAL), manual.then_some(AttrValue::Bool(true))),
             ])
             .with(&written)
     }

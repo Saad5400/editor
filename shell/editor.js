@@ -3007,13 +3007,13 @@ export class EditorView {
         if (corner && field.floats) {
             // The corner across from the one drawn stays where it is, whichever side the block's lines start at.
             this.together(() => {
-                this.run('set-field', { id: field.id, width: whole(box.width), height: whole(box.height) });
+                this.run('set-field', { id: field.id, width: whole(box.width), height: whole(box.height), manual: true });
                 this.shift(field.id, box.x, box.y);
             });
             return;
         }
         if (corner) {
-            this.run('set-field', { id: field.id, width: whole(box.width), height: whole(box.height) });
+            this.run('set-field', { id: field.id, width: whole(box.width), height: whole(box.height), manual: true });
             return;
         }
         this.shift(field.id, box.x, box.y);

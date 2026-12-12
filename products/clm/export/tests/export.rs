@@ -811,3 +811,20 @@ fn rows_of_languages_go_back_as_rows_of_languages() {
     );
     assert_eq!(words(&english["content"][0]), "First");
 }
+
+#[test]
+fn manual_field_size_survives_a_round_trip_and_missing_sizes_use_the_type_defaults() {
+    let contract = r#"{"type":"doc","content":[{"type":"paragraph","content":[
+        {"type":"variable","attrs":{"id":"initial","name":"Initial","type":"initials","width":91,"height":39,"manuallyResized":true}},
+        {"type":"variable","attrs":{"id":"sig","name":"Signature","type":"signature"}},
+        {"type":"variable","attrs":{"id":"date","name":"Date","type":"date"}}
+    ]}]}"#;
+    let written = holds(contract);
+    let fields = all(&written, "variable");
+    let attrs = |n: usize| &fields[n]["attrs"];
+    assert_eq!(attrs(0)["manuallyResized"], true);
+    assert_eq!((attrs(0)["width"].as_i64(), attrs(0)["height"].as_i64()), (Some(91), Some(39)));
+    assert_eq!((attrs(1)["width"].as_i64(), attrs(1)["height"].as_i64()), (Some(250), Some(80)));
+    assert_eq!(attrs(2)["width"], 92);
+    assert_ne!(attrs(2)["manuallyResized"], true);
+}

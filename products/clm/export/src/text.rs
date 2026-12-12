@@ -208,6 +208,9 @@ pub(crate) fn variable(props: &Props) -> Map<String, Value> {
     put("description", kept("description").cloned().unwrap_or_else(|| json!("")));
     put("reference_id", kept("reference_id").cloned().unwrap_or(Value::Null));
     put("settings", Value::Object(settings(props, kept("settings"))));
+    if props.get(prop_named(field::MANUAL, false)) == Some(&AttrValue::Bool(true)) {
+        put("manuallyResized", json!(true));
+    }
     put("width", pixels(number(props, field::WIDTH, false).unwrap_or(usual.0)));
     put("height", pixels(number(props, field::HEIGHT, false).unwrap_or(usual.1)));
     put("display", json!("inline"));
