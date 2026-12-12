@@ -682,7 +682,7 @@ export class EditorView {
 
     /** Every field as `ask('fields')` tells it, kept until something changes. */
     fieldsKnown() {
-        this.known ??= this.ask('fields') ?? [];
+        this.known ??= this.ask('fields', { revision: true }) ?? [];
         return this.known;
     }
 

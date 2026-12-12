@@ -114,6 +114,8 @@ const DRAWN: [&str; 3] = ["signature", "initials", "stamp"];
 /// A question: every field of the document in reading order, each with its `id`, `name`, `type`,
 /// `value`, `party`, `shown`, `data`, `tint` and `ink` where it has them, the height it says (`said-height`), and whether it is `required`, `filled` and
 /// `floats` — and then how far `across` and `down` from its block's corner. Asked with `waiting` true: only the fields the document waits for before it is signed.
+/// Asked with `revision` true, the extra `revision` string compares the stored properties including inherited formatting. It excludes layout
+/// coordinates, so typing earlier in the document need not refresh a field inspector.
 /// Each record is about the field's character, so whoever lays the document out adds where its box
 /// stands.
 pub const FIELDS: &str = "fields";
@@ -486,6 +488,10 @@ fn told(doc: &Document, args: &Args) -> Vec<Told> {
                 .with("required", AttrValue::Bool(must))
                 .with("filled", AttrValue::Bool(filled))
                 .with("floats", AttrValue::Bool(far(props, X).zip(far(props, Y)).is_some()));
+            if args.get("revision") == Some(&AttrValue::Bool(true)) {
+                let revision = format!("{:032x}", props.content_hash());
+                field = field.with("revision", AttrValue::Str(Arc::from(revision)));
+            }
             // Only a field whose words flow with its line says so: it has no box to take by a corner.
             if flows(props) {
                 field = field.with("flows", AttrValue::Bool(true));

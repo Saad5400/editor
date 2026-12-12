@@ -89,6 +89,16 @@ fn anchor(digest: &mut Digest, anchor: &Anchor) {
     };
 }
 
+impl Props {
+    /// A content key for comparing the properties of a run across edits, independent
+    /// of its location and of the operations that produced it.
+    pub fn content_hash(&self) -> u128 {
+        let mut digest = Digest::new(5);
+        props(&mut digest, self);
+        digest.finish()
+    }
+}
+
 fn props(digest: &mut Digest, props: &Props) {
     digest.count(props.iter().count());
     for (key, found) in props.iter() {

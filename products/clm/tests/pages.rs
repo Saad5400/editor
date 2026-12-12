@@ -4705,6 +4705,14 @@ fn a_field_s_looks_are_set_by_its_name() {
             })
             .collect()
     };
+    let revision = |world: &World| {
+        let told = world
+            .registry
+            .ask(&Name::new(field::FIELDS), world.doc(), &Args::new().with("revision", AttrValue::Bool(true)))
+            .unwrap();
+        told[0].said.str("revision").unwrap().to_owned()
+    };
+    let original = revision(&world);
     let who = || Args::new().with("id", word("who"));
     let red = int(0xE031_31FF);
     world.run(
@@ -4715,12 +4723,15 @@ fn a_field_s_looks_are_set_by_its_name() {
     let bold = (marks::BOLD.to_owned(), AttrValue::Bool(true));
     let size = (marks::SIZE.to_owned(), int(i64::from(pt(14).0)));
     assert_eq!(looks(&world), [bold, (marks::COLOR.to_owned(), red), size.clone()]);
+    let styled = revision(&world);
+    assert_ne!(original, styled);
     // A look said as no is taken away; what is not said stays.
     let off = who().with(marks::BOLD, AttrValue::Bool(false)).with(marks::COLOR, AttrValue::Null);
     world.run(SET_FIELD_LOOKS, &off);
     assert_eq!(looks(&world), [size]);
     // One step back gives the look again; a look that is none, and a field nobody knows, change nothing.
     world.editor.undo();
+    assert_eq!(revision(&world), styled);
     assert_eq!(looks(&world).len(), 3);
     assert!(world.try_run(SET_FIELD_LOOKS, &who().with(marks::SIZE, word("large"))).is_err());
     let before = world.doc().state_hash();
