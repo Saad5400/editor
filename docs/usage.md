@@ -932,3 +932,18 @@ out still there, until someone answers them. The file to sign and keep is always
 [`remaining.md`](remaining.md). The ones an application meets first: a table does not go
 round a floating picture (text does), a note taller than its page is not split, and nothing has
 been tried on a real telephone or in Word itself.
+
+### Parallel language columns
+
+For a text document use `view.run('split-languages', { languages: 'ar en', divider: true })`.
+Pass both `from` and `to` as block references to limit the split. A boundary within a clause
+includes the clause. The host can choose the source language by passing the block id as a key
+and the language code as its value. Two and three columns are supported.
+
+`view.ask('languages')` gives one record per cell, including its table, row index, cell id, lang,
+text, block ids (space separated), part, widths, gap, lines and whether it is hidden.
+`set-row-show` accepts a table id, an optional cell id to limit the command to a row, and
+`show` set to a language, `all` for stacked text, or null for parallel text. This retains
+every translation. `set-languages` takes the table id, languages, gap (sm or lg), divider
+and widths (even, narrow-start, narrow-end). Removing a language in settings removes its
+contents, so the host should confirm nonempty columns before dropping them.

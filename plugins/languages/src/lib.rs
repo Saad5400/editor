@@ -2,6 +2,7 @@
 //! language a column (ADR 0067).
 
 use std::sync::Arc;
+mod commands;
 
 use ed_api::model::{AttrValue, Node};
 use ed_api::{AttrSpec, Name, Plugin, RegisterError, Registrar, Scope, ValueType, attr_key};
@@ -10,11 +11,11 @@ use ed_plugin_table as table;
 pub const ID: &str = "languages";
 /// On a table: the languages of its columns, from the side its page starts at, as BCP 47 codes
 /// with a space between two; `x-c1`, `x-c2`… for columns of free text that are never translated.
-pub const LANGUAGES: &str = "table-languages";
+pub const LANGUAGES: &str = table::COLUMN_NAMES;
 /// On a table of languages: the part of the document it is of, which the host names.
 pub const PART: &str = "table-part";
 /// On a table of languages: the room between its columns, `sm` or `lg`.
-pub const GAP: &str = "table-gap";
+pub const GAP: &str = table::COLUMN_GAP;
 /// On a cell of a table of languages: its language.
 pub const LANG: &str = "cell-lang";
 /// On a cell a translation filled: the language it was translated from.
@@ -24,7 +25,7 @@ pub const SOURCE_DIGEST: &str = "cell-source-digest";
 pub const OWN_DIGEST: &str = "cell-own-digest";
 /// On a row's first cell: the one language the row shows, or `all` for its languages one under the
 /// other; nothing for side by side.
-pub const SHOW: &str = "row-show";
+pub const SHOW: &str = table::ROW_SHOW;
 
 /// The names this plugin gives tables and the names it gives their cells.
 pub const ON_TABLE: [&str; 3] = [LANGUAGES, PART, GAP];
@@ -74,6 +75,7 @@ impl Plugin for Languages {
         }
         // A clause and its translations beside it have one number.
         r.label_through(|node| !languages(node).is_empty());
+        commands::register(r)?;
         Ok(())
     }
 }

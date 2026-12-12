@@ -9,12 +9,13 @@ This page is written by `cargo run -q -p ed-product-clm --example commands`.
 | --- | --- | --- |
 | `clause` | `insert-clause`, `pick-clause-body`, `remove-clause`, `set-clause`, `set-clause-wording`, `unwrap-clause` | `clauses` |
 | `comment` | `add-comment`, `edit-comment`, `remove-comment`, `reopen-comment`, `reply-comment`, `settle-comment` | `comments` |
-| `document` | `add-page-foot`, `add-page-head`, `remove-page-foot`, `remove-page-head`, `set-footer`, `set-header`, `set-page`, `set-page-foot`, `set-page-head` | `ends` |
+| `document` | `add-page-foot`, `add-page-head`, `insert-section`, `remove-page-foot`, `remove-page-head`, `remove-section`, `set-footer`, `set-header`, `set-page`, `set-page-foot`, `set-page-head`, `set-section` | `ends`, `sections` |
 | `editing` | `back-tab`, `delete-backward`, `delete-forward`, `insert-line-break`, `insert-text`, `split-block`, `tab` |  |
-| `field` | `insert-field`, `remove-field`, `set-field`, `settle-fields` | `fields` |
+| `field` | `insert-field`, `pick-field`, `remove-field`, `set-field`, `settle-fields` | `fields` |
 | `field-looks` | `set-field-looks` |  |
 | `heading` | `set-heading`, `set-heading-numbered` |  |
 | `image` | `insert-image`, `remove-image`, `set-image-alt`, `set-image-lock`, `set-image-place`, `set-image-size`, `set-image-source`, `set-image-wrap` | `images` |
+| `languages` | `set-languages`, `set-row-show`, `split-languages`, `unsplit-languages` | `languages` |
 | `list` | `indent-list`, `outdent-list`, `set-list-start`, `toggle-check`, `toggle-list` | `checks` |
 | `marks` | `set-color`, `set-font`, `set-highlight`, `set-link`, `set-looks`, `set-raise`, `set-size`, `toggle-bold`, `toggle-code`, `toggle-italic`, `toggle-strike`, `toggle-underline` | `fonts` |
 | `note` | `insert-note`, `remove-note`, `set-notes-place` | `notes` |

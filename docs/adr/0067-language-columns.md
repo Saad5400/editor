@@ -140,3 +140,21 @@ table must keep top-aligned cells and no least row height, as the old rows did; 
 
 Test data: `/home/saad/code/editor/target/bg/main-sync/make.php` (tinker) makes a two-language
 contract for QA user 2 and prints a session cookie; `shot.py` screenshots `?next=1` and `?next=0`.
+
+## Native editing and presentation
+
+The languages plugin now depends on paragraph and clause so that a split can resolve stable
+paragraph references and move the whole clause containing an endpoint. The model and layout
+crates remain unaware of CLM. The table plugin provides column names, gutter size and per-row
+display, shared by screen layout and the prose used for document export.
+
+The previous design for unsplitting would discard the other languages. The shipping CLM behavior
+retains them. Both unsplitting and switching back to side-by-side editing change row attributes.
+A single-language row shows its first populated cell if the preferred translation is blank.
+Stacked rows use one full-width line per column and retain their original row number. Hidden
+cells are excluded from navigation and field placement. Import sets the same visibility as the
+table normalizer. JSON export retains every column.
+
+Split, show and reconfigure operations run as editor transactions. Reordering moves the existing
+blocks and their field ids, and copies translation metadata. Dropping a column through language
+settings is a separate user-confirmed operation. Each operation can be undone.

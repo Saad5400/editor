@@ -798,6 +798,8 @@ fn rows_of_languages_go_back_as_rows_of_languages() {
         .map(|cell| cell["attrs"]["lang"].as_str().unwrap())
         .collect();
     assert_eq!(langs, ["ar", "en"]);
+    // Hidden columns still belong to the stored document.
+    assert_eq!(words(&first["content"][0]["content"][0]), "أول");
     let english = &first["content"][1];
     assert_eq!(
         (

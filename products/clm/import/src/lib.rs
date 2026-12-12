@@ -1307,6 +1307,12 @@ impl Writer {
                 .map(|cell| said(cell, "lang").unwrap_or("ar"))
                 .collect();
             self.set(grid, languages::LANGUAGES, word(&langs.join(" ")))?;
+            if let Some(node) = self.doc.node(grid) {
+                let (rows, cols) = table::lines(&node);
+                for cell in table::omitted(&node, &rows, &cols) {
+                    self.set(cell, ed_api::HIDDEN, AttrValue::Bool(true))?;
+                }
+            }
             for (name, old) in [(languages::PART, "section"), (languages::GAP, "gap")] {
                 if let Some(value) = said(node, old) {
                     self.set(grid, name, word(value))?;

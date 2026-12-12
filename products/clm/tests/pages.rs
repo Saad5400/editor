@@ -13274,3 +13274,116 @@ fn page_numbers_restart_in_a_section_and_are_written_in_its_digits() {
     assert!(prose.sections[0].numbers.is_some() && prose.sections[1].numbers.is_none());
     assert_eq!(prose.sections[1].first_number, Some(1));
 }
+
+#[test]
+fn parallel_columns_preserve_blocks_fields_and_one_step_undo() {
+    let mut world = World::new(sheet(480, 800));
+    world.write(&["شروط العقد", "Annual rent"]);
+    world.field(0, 0, "tenant", "Tenant", "text");
+    let before = world.texts();
+    let first = world.block(0);
+    let second = world.block(1);
+    let args = Args::new().with("languages", word("ar en")).with("part", word("part-a"));
+    world.run("split-languages", &args);
+    assert_eq!(world.texts(), [before[0].as_str(), "", "", "Annual rent", ""]);
+    assert_eq!((world.block(0), world.block(3)), (first, second));
+    let cells = world.registry.ask(&Name::new("languages"), world.doc(), &Args::new()).unwrap();
+    assert_eq!(cells.len(), 4);
+    assert_eq!(cells[0].said.str("part"), Ok("part-a"));
+    assert_eq!(cells[3].said.str("lang"), Ok("en"));
+    assert_eq!(cells[3].said.str("text"), Ok("Annual rent"));
+    let fields = world.registry.ask(&Name::new(field::FIELDS), world.doc(), &Args::new()).unwrap();
+    assert_eq!(fields.len(), 1);
+    assert_eq!(fields[0].said.str("id"), Ok("tenant"));
+    world.settle();
+    assert_eq!(world.try_run("split-languages", &args), Ok(Ran::NotApplicable));
+    let keep = Args::new().with("table", word(cells[0].said.str("table").unwrap())).with("keep", word("ar"));
+    world.run("unsplit-languages", &keep);
+    assert_eq!(world.texts(), [before[0].as_str(), "Annual rent", ""]);
+    assert!(world.doc().node(second).unwrap().is_live());
+    let single = world.settle();
+    assert_eq!(rules(&paint(&single[0])), []);
+    world.editor.undo().unwrap();
+    assert_eq!(world.texts(), [before[0].as_str(), "", "", "Annual rent", ""]);
+    world.editor.undo().unwrap();
+    assert_eq!(world.texts(), before);
+    assert_eq!((world.block(0), world.block(1)), (first, second));
+}
+
+#[test]
+fn language_rows_stack_or_hide_and_keep_translations_when_reordered() {
+    let mut world = World::new(sheet(480, 800));
+    world.write(&["عقد", "مدة العقد"]);
+    world.run("split-languages", &Args::new().with("languages", word("ar en")));
+    let original = world.block(0);
+    world.caret(1, 0);
+    world.type_text("Contract");
+    let translation = world.block(1);
+    world.field(1, 0, "client", "Client", "text");
+    let ask = |w: &World| w.registry.ask(&Name::new("languages"), w.doc(), &Args::new()).unwrap();
+    let cells = ask(&world);
+    let target = Args::new().with("table", word(cells[0].said.str("table").unwrap()));
+    let first = target.clone().with("cell", word(cells[0].said.str("cell").unwrap()));
+    let shown = first.clone().with("show", word("ar"));
+    world.run("set-row-show", &shown);
+    let hidden = ask(&world);
+    assert_eq!(hidden[1].said.get("hidden"), Some(&AttrValue::Bool(true)));
+    assert_eq!(hidden[1].said.str("text"), Ok("\u{fffc}Contract"));
+    let blocks = text_blocks(world.doc());
+    assert!(blocks.contains(&original) && !blocks.contains(&translation));
+    world.run("set-row-show", &first.with("show", word("all")));
+    let pages = world.settle();
+    let geometry = world.pages.geometry();
+    let stacked = pieces(&pages[0], &geometry);
+    assert!(stacked[1].y > stacked[0].y);
+    assert_eq!(stacked[2].y, stacked[3].y);
+    world.run("set-row-show", &target.clone().with("show", AttrValue::Null));
+    world.run("set-languages", &target.clone().with("languages", word("en ar fr")).with("gap", word("lg")));
+    assert_eq!(world.block(0), translation);
+    assert_eq!(world.block(1), original);
+    assert_eq!(world.texts()[2], "");
+    assert_eq!(ask(&world).len(), 6);
+    world.run("set-languages", &target.with("languages", word("en ar")).with("widths", word("narrow-start")));
+    assert_eq!(ask(&world)[0].said.str("widths"), Ok("narrow-start"));
+    assert_eq!(world.block(0), translation);
+    world.editor.undo().unwrap();
+    assert_eq!(ask(&world).len(), 6);
+    world.editor.undo().unwrap();
+    assert_eq!(world.block(0), original);
+    assert_eq!(world.block(1), translation);
+    world.settle();
+}
+
+#[test]
+fn language_selection_expands_to_the_clause_and_spacing_changes_gutter_only() {
+    let mut world = World::new(sheet(480, 800));
+    world.write(&["intro", ""]);
+    world.clause(1, 0, "contract");
+    world.type_text("Payment");
+    world.caret(2, 0);
+    world.type_text("Terms");
+    let first = world.block(1);
+    let last = world.block(2);
+    let name = word(&last.to_string());
+    world.run(
+        "split-languages",
+        &Args::new().with("languages", word("en ar")).with("from", name.clone()).with("to", name),
+    );
+    let cells = world.registry.ask(&Name::new("languages"), world.doc(), &Args::new()).unwrap();
+    assert_eq!(cells.len(), 2);
+    assert_eq!(cells[0].said.str("text"), Ok("Payment\nTerms"));
+    assert_eq!((world.block(1), world.block(2)), (first, last));
+    assert_eq!(world.texts()[0], "intro");
+    let small = world.settle();
+    let x = pieces(&small[0], &world.pages.geometry())[3].x;
+    world.run(
+        "set-languages",
+        &Args::new()
+            .with("table", word(cells[0].said.str("table").unwrap()))
+            .with("languages", word("en ar"))
+            .with("gap", word("lg")),
+    );
+    let large = world.settle();
+    assert_eq!(pieces(&large[0], &world.pages.geometry())[3].x, x.plus(pt(9)));
+    assert!(world.try_run("split-languages", &Args::new().with("languages", word("ar ar"))).is_err());
+}

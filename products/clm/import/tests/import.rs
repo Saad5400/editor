@@ -1007,8 +1007,15 @@ fn a_table_of_languages_says_its_languages_part_gap_what_each_row_shows_and_each
     let (doc, report) = made(json);
     assert!(report.left_out.is_empty(), "{:?}", report.left_out);
     let blocks = text_blocks(&doc);
-    let cell = |at: usize| doc.parent_of(blocks[at]).unwrap();
-    let grid = doc.parent_of(cell(0)).unwrap();
+    assert_eq!(blocks.len(), 3);
+    assert_eq!(doc.text(blocks[0]).as_deref(), Some("Text"));
+    let grid = doc.parent_of(doc.parent_of(blocks[0]).unwrap()).unwrap();
+    let table = doc.node(grid).unwrap();
+    let (rows, cols) = ed_product_clm::table::lines(&table);
+    let cell = |at: usize| ed_api::model::cell_id(grid, rows[at / 2], cols[at % 2]);
+    let hidden = doc.node(cell(0)).unwrap();
+    assert!(ed_api::is_hidden(&hidden));
+    assert_eq!(doc.text(ed_api::text_within(&hidden)[0]).as_deref(), Some("نص"));
     assert_eq!(grid, doc.parent_of(cell(3)).unwrap());
     assert_eq!(attr(&doc, grid, languages::LANGUAGES), word("ar en"));
     assert_eq!(attr(&doc, grid, languages::PART), word("s-1"));

@@ -523,6 +523,8 @@ name = "ed-plugin-languages"
 version = "0.0.0"
 dependencies = [
  "ed-api",
+ "ed-plugin-clause",
+ "ed-plugin-paragraph",
  "ed-plugin-table",
 ]
 

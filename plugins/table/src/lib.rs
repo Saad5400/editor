@@ -340,7 +340,7 @@ pub(crate) fn height_of(cell: &Node) -> Option<Au> {
 }
 
 /// The shown rows and columns of a table, in order.
-pub(crate) fn lines(node: &Node) -> (Vec<LineId>, Vec<LineId>) {
+pub fn lines(node: &Node) -> (Vec<LineId>, Vec<LineId>) {
     let Body::Grid(grid) = node.body() else {
         return (Vec::new(), Vec::new());
     };
@@ -352,6 +352,95 @@ pub(crate) fn lines(node: &Node) -> (Vec<LineId>, Vec<LineId>) {
 
 fn key(name: &str) -> AttrKey {
     attr_key(&Name::new(name))
+}
+
+/// Column names on a parallel table. Its first cell in each row chooses the visible columns.
+pub const COLUMN_NAMES: &str = "table-languages";
+pub const ROW_SHOW: &str = "row-show";
+pub const COLUMN_GAP: &str = "table-gap";
+
+fn gutter(node: &Node) -> Au {
+    if node.attr(key(COLUMN_NAMES)).is_none() {
+        return Au::ZERO;
+    }
+    // Half of a 32 or 56 CSS pixel gutter, less the padding already in the cell flow.
+    let large = matches!(node.attr(key(COLUMN_GAP)), Some(AttrValue::Str(value)) if value.as_ref() == "lg");
+    Au::points(if large { 21 } else { 12 }).minus(PAD)
+}
+
+/// A single named column uses the full line. "all" puts each column on its own line.
+#[derive(Clone, Copy, Debug)]
+pub struct DisplayRow {
+    pub source: usize,
+    pub line: LineId,
+    pub only: Option<LineId>,
+}
+
+// The recipient must still see untranslated passages when one language is chosen.
+fn has_content(node: &Node) -> bool {
+    match node.body() {
+        Body::Inline(runs) => runs.iter().any(|run| run.is_live() && !run.text().is_empty()),
+        Body::Blocks(items) => {
+            items.iter().map(ed_api::model::Child::node).any(|item| item.is_live() && has_content(item))
+        }
+        Body::Grid(_) | Body::Leaf => true,
+    }
+}
+
+pub fn display_rows(node: &Node, rows: &[LineId], cols: &[LineId]) -> Vec<DisplayRow> {
+    let ordinary = || {
+        rows.iter().enumerate().map(|(source, line)| DisplayRow { source, line: *line, only: None }).collect()
+    };
+    let (Some(AttrValue::Str(names)), Body::Grid(grid), Some(first)) =
+        (node.attr(key(COLUMN_NAMES)), node.body(), cols.first())
+    else {
+        return ordinary();
+    };
+    let langs: Vec<_> = names.split_whitespace().collect();
+    if langs.len() != cols.len() || grid.regions().any(|(_, region)| region.is_live()) {
+        return ordinary();
+    }
+    let mut result = Vec::new();
+    for (source, line) in rows.iter().copied().enumerate() {
+        let show = grid.cell(line, *first).and_then(|cell| cell.attr(key(ROW_SHOW)));
+        let col = match show {
+            Some(AttrValue::Str(value)) if value.as_ref() == "all" => {
+                result.extend(cols.iter().map(|id| DisplayRow { source, line, only: Some(*id) }));
+                continue;
+            }
+            Some(AttrValue::Str(value)) => {
+                let preferred = langs.iter().position(|name| *name == value.as_ref());
+                let filled = |index: &usize| {
+                    cols.get(*index)
+                        .and_then(|col| grid.cell(line, *col))
+                        .is_some_and(|cell| has_content(cell))
+                };
+                preferred.filter(filled).or_else(|| (0..cols.len()).find(filled)).or(preferred).or(Some(0))
+            }
+            _ => None,
+        };
+        result.push(DisplayRow { source, line, only: col.and_then(|index| cols.get(index)).copied() });
+    }
+    result
+}
+
+/// Cells omitted by the row's presentation still carry their translation in storage.
+pub fn omitted(node: &Node, rows: &[LineId], cols: &[LineId]) -> std::collections::BTreeSet<NodeId> {
+    let mut hidden = std::collections::BTreeSet::new();
+    if node.attr(key(COLUMN_NAMES)).is_none() {
+        return hidden;
+    }
+    let shown = display_rows(node, rows, cols);
+    let full: std::collections::BTreeSet<_> =
+        shown.iter().filter_map(|row| row.only.map(|col| (row.line, col))).collect();
+    for row in shown.iter().filter(|row| row.only.is_some()) {
+        for col in cols {
+            if !full.contains(&(row.line, *col)) {
+                hidden.insert(ed_api::model::cell_id(node.id(), row.line, *col));
+            }
+        }
+    }
+    hidden
 }
 
 /// What stands at a place of a table: the cell that lies there. `row` and `col` are where that cell
@@ -469,13 +558,25 @@ fn prose(
     let columns = widths(node, &rows, &cols, room);
     let shape = shape(node, &rows, &cols);
     let mut found = Vec::new();
-    for (row, row_id) in rows.iter().enumerate() {
+    for display in display_rows(node, &rows, &cols) {
+        let row = display.source;
         let mut cells = Vec::new();
         let mut height: Option<Au> = None;
         for (col, col_id) in cols.iter().enumerate() {
-            let Some(cell) = grid.cell(*row_id, *col_id) else { continue };
-            let slot = shape.get(row).and_then(|line| line.get(col)).copied();
-            let slot = slot.unwrap_or(Slot { row, col, rows: 1, cols: 1 });
+            if display.only.is_some() && col != 0 {
+                continue;
+            }
+            let Some(cell) = grid.cell(display.line, display.only.unwrap_or(*col_id)) else { continue };
+            let slot = if display.only.is_some() {
+                Slot { row, col, rows: 1, cols: cols.len() }
+            } else {
+                shape.get(row).and_then(|line| line.get(col)).copied().unwrap_or(Slot {
+                    row,
+                    col,
+                    rows: 1,
+                    cols: 1,
+                })
+            };
             if (slot.row, slot.col) != (row, col) {
                 continue;
             }
@@ -1488,10 +1589,11 @@ fn mend(tx: &mut Tx<'_>) -> Result<(), CommandError> {
     for table in touched {
         let (rows, cols) = lines(&table);
         let Body::Grid(grid) = table.body() else { continue };
+        let hidden = omitted(&table, &rows, &cols);
         for (r, (row, line)) in rows.iter().zip(shape(&table, &rows, &cols)).enumerate() {
             for (c, (col, slot)) in cols.iter().zip(line).enumerate() {
                 let Some(cell) = grid.cell(*row, *col) else { continue };
-                let shown = (slot.row, slot.col) == (r, c);
+                let shown = (slot.row, slot.col) == (r, c) && !hidden.contains(&cell.id());
                 if is_hidden(cell) == shown {
                     tx.set_attr(cell.id(), key(HIDDEN), (!shown).then_some(AttrValue::Bool(true)))?;
                 }
