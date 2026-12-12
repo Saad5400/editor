@@ -47,11 +47,20 @@ pub fn seal(secret: &[u8], bytes: &[u8]) -> Option<String> {
 /// A pass as the application writes it. `None` if a part of it would not read back: a line break in a
 /// name, or nothing where a name must be.
 pub fn write(secret: &[u8], pass: &Pass) -> Option<String> {
+    signed(secret, pass, &words(pass))
+}
+
+/// A room pass bound to the current access generation. An application pass
+/// cannot be made from it, even if the bearer knows the generation.
+pub fn write_room(secret: &[u8], pass: &Pass, epoch: u64) -> Option<String> {
+    signed(secret, pass, &format!("v2:{epoch}\n{}\n{}\n{}\n{}", pass.doc, pass.who, pass.seat, pass.expires))
+}
+
+fn signed(secret: &[u8], pass: &Pass, words: &str) -> Option<String> {
     let sound = |part: &str| !part.is_empty() && !part.chars().any(char::is_control);
     if !(sound(&pass.doc) && sound(&pass.who) && sound(&pass.seat)) {
         return None;
     }
-    let words = words(pass);
     let mut out = String::new();
     let letter = |bits: u32| LETTERS.get(usize::try_from(bits & 63).ok()?).copied().map(char::from);
     // Six bits a letter: the bytes go through `bits`, and `held` counts those not yet written.
@@ -127,6 +136,14 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
 
 /// What a pass says, if it was signed with the secret and is still good at `now`. `Err` is why not.
 pub fn read(secret: &[u8], pass: &[u8], now: u64) -> Result<Pass, &'static str> {
+    let (said, epoch) = read_room(secret, pass, now)?;
+    if epoch.is_some() {
+        return Err("a pass of another version");
+    }
+    Ok(said)
+}
+
+pub(crate) fn read_room(secret: &[u8], pass: &[u8], now: u64) -> Result<(Pass, Option<u64>), &'static str> {
     let unreadable = "a pass that cannot be read";
     let text = core::str::from_utf8(pass).ok().filter(|text| text.len() <= LONGEST).ok_or(unreadable)?;
     let (words, signature) = text.split_once('.').ok_or(unreadable)?;
@@ -140,12 +157,19 @@ pub fn read(secret: &[u8], pass: &[u8], now: u64) -> Result<Pass, &'static str> 
     let [version, doc, who, seat, expires] = lines.as_slice() else {
         return Err(unreadable);
     };
-    if *version != "v1" {
-        return Err("a pass of another version");
-    }
+    let epoch = if *version == "v1" {
+        None
+    } else {
+        Some(
+            version
+                .strip_prefix("v2:")
+                .and_then(|word| word.parse().ok())
+                .ok_or("a pass of another version")?,
+        )
+    };
     let expires: u64 = expires.parse().map_err(|_| unreadable)?;
     if now > expires {
         return Err("a pass that is no longer good");
     }
-    Ok(Pass { doc: (*doc).to_owned(), who: (*who).to_owned(), seat: (*seat).to_owned(), expires })
+    Ok((Pass { doc: (*doc).to_owned(), who: (*who).to_owned(), seat: (*seat).to_owned(), expires }, epoch))
 }

@@ -195,6 +195,7 @@ export function join(url, doc, pass = '') {
         let welcomed = false;
         const refuse = (reason) => {
             if (!welcomed) {
+                link.close();
                 reject(new Error(reason));
             } else if (link.live && link.asked.length > 0) {
                 // What was asked about versions could not be done: whoever asked first is told.
@@ -285,6 +286,13 @@ export function join(url, doc, pass = '') {
                     link.send(link.engine.unconfirmed());
                     link.tellSoon();
                     link.onState('live');
+                } else if (kind === 11) {
+                    // The application withdrew access. Do not reconnect with an old pass.
+                    link.closed = true;
+                    link.live = false;
+                    link.reseat('reader');
+                    socket.close();
+                    link.onState('refused', 'access withdrawn');
                 } else if (kind === 10) {
                     // The application gave this user another seat while they sat here.
                     link.reseat(decoder.decode(bytes.subarray(8, 8 + data.getUint32(4, true))));

@@ -104,6 +104,11 @@ fn connection(hub: &Hub, stream: TcpStream) {
 
 /// Send a connection what the room has for it. `false` when the connection is over.
 fn hand_over(socket: &mut WebSocket<TcpStream>, seat: Option<&crate::Seat>) -> bool {
+    if seat.is_some_and(|seat| seat.revoked.load(std::sync::atomic::Ordering::Acquire)) {
+        let _ = socket.send(Message::Binary(crate::REVOKED.to_le_bytes().to_vec().into()));
+        let _ = socket.close(None);
+        return false;
+    }
     let waiting: Vec<Vec<u8>> = seat.map_or_else(Vec::new, |seat| seat.inbox.try_iter().collect());
     for message in waiting {
         if socket.send(Message::Binary(message.into())).is_err() {

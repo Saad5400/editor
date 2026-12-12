@@ -198,13 +198,7 @@ fn answer(hub: &Hub, asked: &Asked) -> (u16, Answer) {
             placed => kept(placed.map(|places| places.unwrap_or(Value::Null))),
         },
         (["", "v1", "docs"], "GET") => kept(hub.list(&asked.pass).map(|names| json!({ "documents": names }))),
-        (["", "v1", "docs", doc], "GET") => kept(hub.info(doc, &asked.pass).map(|info| {
-            let people: Vec<Value> =
-                info.people.iter().map(|(who, seat)| json!({ "who": who, "seat": seat })).collect();
-            let writers: Vec<Value> =
-                info.writers.iter().map(|(actor, who)| json!({ "actor": actor, "who": who })).collect();
-            json!({ "stored": info.stored, "seq": info.seq, "people": people, "writers": writers })
-        })),
+        (["", "v1", "docs", doc], "GET") => describe(hub, asked, doc),
         (["", "v1", "docs", doc], "DELETE") => {
             kept(hub.remove(doc, &asked.pass).map(|removed| json!({ "removed": removed })))
         }
@@ -219,16 +213,7 @@ fn answer(hub: &Hub, asked: &Asked) -> (u16, Answer) {
                     .map(|saved| json!({ "saved": saved.as_ref().map(version) })),
             )
         }
-        (["", "v1", "docs", doc, "seats"], "POST") => match body_word(&asked.body, "seat") {
-            Some(seat) => {
-                let who = body_word(&asked.body, "who");
-                kept(
-                    hub.reseat(doc, &asked.pass, who.as_deref(), &seat)
-                        .map(|moved| json!({ "moved": moved })),
-                )
-            }
-            None => (400, json!({ "error": "a seat is given by its name" })),
-        },
+        (["", "v1", "docs", doc, kind @ ("restrict" | "seats")], "POST") => access(hub, asked, doc, kind),
         (["", "v1", "docs", doc, "restore"], "POST") => match body_number(&asked.body, "seq") {
             Some(seq) => {
                 kept(hub.restore(doc, &asked.pass, seq).map(|changed| json!({ "changed": changed })))
@@ -316,6 +301,47 @@ fn wanted(method: &str, body: &[u8]) -> Option<Wanted> {
         found.insert(address.clone(), crate::pass::unbase64(&written)?);
     }
     Some(Wanted { kind, pictures: found, clean, as_before, title, author, backdrop, cover, appendix, values })
+}
+
+fn describe(hub: &Hub, asked: &Asked, doc: &str) -> (u16, Value) {
+    kept(hub.info(doc, &asked.pass).map(|info| {
+        let people: Vec<Value> =
+            info.people.iter().map(|(who, seat)| json!({ "who": who, "seat": seat })).collect();
+        let writers: Vec<Value> =
+            info.writers.iter().map(|(actor, who)| json!({ "actor": actor, "who": who })).collect();
+        let mut value =
+            json!({ "stored": info.stored, "seq": info.seq, "people": people, "writers": writers });
+        if let Some(fields) = value.as_object_mut().filter(|_| info.epoch != 0) {
+            fields.insert("epoch".to_owned(), json!(info.epoch));
+        }
+        value
+    }))
+}
+
+fn access(hub: &Hub, asked: &Asked, doc: &str, kind: &str) -> (u16, Value) {
+    match kind {
+        "restrict" => {
+            let who = body_word(&asked.body, "who");
+            match body_word(&asked.body, "access").as_deref() {
+                Some(access @ ("reader" | "remove")) => kept(
+                    hub.restrict(doc, &asked.pass, who.as_deref(), access == "remove")
+                        .map(|moved| json!({ "moved": moved })),
+                ),
+                _ => (400, json!({"error":"expected reader or remove"})),
+            }
+        }
+        "seats" => match body_word(&asked.body, "seat") {
+            Some(seat) => {
+                let who = body_word(&asked.body, "who");
+                kept(
+                    hub.reseat(doc, &asked.pass, who.as_deref(), &seat)
+                        .map(|moved| json!({ "moved": moved })),
+                )
+            }
+            None => (400, json!({ "error": "a seat is given by its name" })),
+        },
+        _ => (400, json!({"error":"unknown access change"})),
+    }
 }
 
 /// A word a request's body says under a name, if it says one.

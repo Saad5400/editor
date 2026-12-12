@@ -128,6 +128,22 @@ This function's output for the test secret is the pass `bindings/server/tests/ro
   `suggester`, `commenter` (its own comments and nothing else), `reader`, `party:<name>` — fills the fields whose `party` is `<name>` and nothing else.
 - Keep passes short-lived (minutes). The page asks for a fresh one whenever it reconnects [0024].
 
+### Invalidating room passes
+
+For a room whose access may change, read the current `epoch` from the document info response
+(default 0), verify the user's current permission and sign the five lines with `v2:<epoch>`
+on the first line. Use the ordinary `v1` pass only on the private application API.
+A room pass cannot authorize a private API call.
+
+When access changes, send an owner-authenticated `POST /v1/docs/<doc>/restrict` with
+`{"who":"123","access":"reader"}` to downgrade every open tab of that user or
+`{"who":"123","access":"remove"}` to close them. Omitting `who` with `reader` makes the
+whole room read-only. Each operation invalidates previously issued passes for **future**
+connections to the room. Existing connections of other users stay open. Reconnecting
+clients need a fresh pass from the application. A removed tab receives a refusal and stops
+reconnecting. The generation lives alongside the document directory in `<doc>.access`.
+Preserve that file when replacing a document or restoring a snapshot.
+
 ## 3. The page
 
 ```js

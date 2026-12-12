@@ -1464,7 +1464,7 @@ fn the_application_makes_a_document_out_of_another_and_takes_one_away() {
     let reader = |doc: &str| pass_for(doc, "backend", "reader");
     assert_eq!(
         hub.info("deal-11", &reader("deal-11")),
-        Ok(ed_bind_server::Info { stored: false, seq: 0, people: vec![], writers: vec![] })
+        Ok(ed_bind_server::Info { epoch: 0, stored: false, seq: 0, people: vec![], writers: vec![] })
     );
     assert!(!dir.join("deal-11").exists());
     let before = hub.info("model", &reader("model")).unwrap();
@@ -1722,4 +1722,44 @@ fn whoever_listens_is_told_when_a_document_changes() {
     );
     assert_eq!(told(), []);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn earlier_room_passes_expire_when_access_changes_and_removed_tabs_lose_their_seat() {
+    let dir = fresh("access-change");
+    let hub = guarded(&dir);
+    let keeper = pass_for("deal", "app", "owner");
+    let editor = pass_for("deal", "ann", "editor");
+    let (ann, _) = hub.join("deal", 0, &editor).unwrap();
+    let (ben, _) = hub.join("deal", 0, &pass_for("deal", "ben", "editor")).unwrap();
+    assert!(hub.restrict("deal", &editor, Some("ann"), false).is_err());
+    assert_eq!(hub.restrict("deal", &keeper, Some("ann"), false), Ok(1));
+    assert!(hub.join("deal", 0, &editor).is_err());
+    let info = hub.info("deal", &keeper).unwrap();
+    assert_eq!(info.people, vec![("ann".into(), "reader".into()), ("ben".into(), "editor".into())]);
+    let reader = pass::write_room(
+        SECRET,
+        &Pass { doc: "deal".into(), who: "ann".into(), seat: "reader".into(), expires: NOW + 60 },
+        info.epoch,
+    )
+    .unwrap();
+    let (other, _) = hub.join("deal", 0, reader.as_bytes()).unwrap();
+    assert_eq!(hub.restrict("deal", &keeper, Some("ann"), true), Ok(2));
+    assert_eq!(hub.info("deal", &keeper).unwrap().people, vec![("ben".into(), "editor".into())]);
+    assert!(hub.join("deal", 0, reader.as_bytes()).is_err());
+    assert!(hub.tell(&other, &[]).is_err());
+    assert!(hub.submit(&ann, &[]).is_err());
+    assert!(hub.tell(&ben, &[]).is_ok());
+    hub.leave(&ann);
+    hub.leave(&other);
+    hub.leave(&ben);
+    drop(hub);
+    let hub = guarded(&dir);
+    assert!(hub.join("deal", 0, &editor).is_err());
+    assert!(hub.join("deal", 0, reader.as_bytes()).is_err());
+    hub.remove("deal", &keeper).unwrap();
+    assert!(hub.join("deal", 0, &editor).is_err());
+    assert!(!hub.info("deal", &keeper).unwrap().stored);
+    assert!(hub.info("deal", reader.as_bytes()).is_err());
+    let _ = std::fs::remove_dir_all(dir);
 }

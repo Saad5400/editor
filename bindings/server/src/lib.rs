@@ -28,6 +28,7 @@ mod serve;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -58,6 +59,8 @@ const VERSION: u32 = 8;
 const SAVE: u32 = 9;
 /// To a connection: the seat it holds from now on.
 const SEAT: u32 = 10;
+/// A connection removed by the application must not automatically rejoin.
+const REVOKED: u32 = 11;
 /// The longest a client's word about where it is may be, in bytes.
 const LONGEST_WHERE: usize = 64;
 /// A room found empty and unasked for by this many sweeps in a row is closed.
@@ -135,6 +138,8 @@ pub struct Saved {
 /// How a document stands: see [`Hub::info`].
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Info {
+    /// The access generation a newly issued room pass must name.
+    pub epoch: u64,
     pub stored: bool,
     pub seq: u64,
     /// Who is in the room: each as the application named them, and their seat.
@@ -261,6 +266,7 @@ impl Policy for Gate {
 
 /// One connection in a room.
 struct Peer {
+    revoked: Arc<AtomicBool>,
     /// The actor it writes as.
     actor: u64,
     /// Who that is, as the application names them; nothing where the server has no door.
@@ -285,6 +291,7 @@ impl Peer {
 
 /// Everyone writing one document, and the document's log.
 struct Room {
+    epoch: u64,
     sequencer: Sequencer,
     /// Each one in the room: the actor they write as and where what they must apply is sent.
     peers: BTreeMap<u64, Peer>,
@@ -359,6 +366,7 @@ fn stored_seats(path: &std::path::Path) -> BTreeMap<u64, (String, String)> {
 /// One connection's place in a room.
 #[derive(Debug)]
 pub struct Seat {
+    revoked: Arc<AtomicBool>,
     doc: String,
     peer: u64,
     /// What the server has for this connection since it last looked.
@@ -483,10 +491,23 @@ impl Hub {
 
     /// The room of a document, opened from what is stored if nobody is in it.
     fn room(&self, doc: &str) -> Result<Arc<Mutex<Room>>, String> {
+        self.room_for_epoch(doc, None)
+    }
+
+    fn room_for_epoch(&self, doc: &str, expected: Option<u64>) -> Result<Arc<Mutex<Room>>, String> {
         let mut rooms = locked(&self.rooms);
         if let Some((room, quiet)) = rooms.get_mut(doc) {
             *quiet = 0;
             return Ok(Arc::clone(room));
+        }
+        let epoch = match std::fs::read(self.dir.join(format!("{doc}.access"))) {
+            Ok(bytes) => u64::from_le_bytes(bytes.try_into().map_err(|_| "invalid access generation")?),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
+            Err(error) => return Err(error.to_string()),
+        };
+        // Check before opening the store. A stale pass must never recreate a removed document.
+        if expected.is_some_and(|value| value != epoch) {
+            return Err("room access changed".to_owned());
         }
         let dir = self.dir.join(doc);
         let store = FileStore::open(&dir).map_err(|error| error.to_string())?;
@@ -509,7 +530,8 @@ impl Hub {
         let wrote = wrote.lines().filter_map(|line| line.split_once('\t'));
         let wrote = wrote.filter_map(|(actor, who)| Some((actor.parse().ok()?, who.to_owned()))).collect();
         let peers = BTreeMap::new();
-        let room = Room { sequencer, peers, next_peer: 1, next_actor, actors, seated, seats, wrote, writers };
+        let room =
+            Room { epoch, sequencer, peers, next_peer: 1, next_actor, actors, seated, seats, wrote, writers };
         let room = Arc::new(Mutex::new(room));
         rooms.insert(doc.to_owned(), (Arc::clone(&room), 0));
         Ok(room)
@@ -518,15 +540,23 @@ impl Hub {
     /// What a pass lets its bearer be in a document: who they are and their seat. A hub without a door
     /// asks for no pass and seats nobody.
     fn admitted(&self, doc: &str, pass: &[u8]) -> Result<Option<(String, String)>, String> {
+        match self.checked_pass(doc, pass)? {
+            Some((_, Some(_))) => Err("a room pass is only for a room".to_owned()),
+            Some((pass, None)) => Ok(Some((pass.who, pass.seat))),
+            None => Ok(None),
+        }
+    }
+
+    fn checked_pass(&self, doc: &str, pass: &[u8]) -> Result<Option<(pass::Pass, Option<u64>)>, String> {
         let Some(door) = &self.door else {
             return Ok(None);
         };
         let now = (door.now)();
         // Why the first secret turned the pass away is what is said, if no other takes it.
-        let pass = match pass::read(&door.secret, pass, now) {
+        let (pass, epoch) = match pass::read_room(&door.secret, pass, now) {
             Ok(pass) => pass,
             Err(reason) => {
-                door.older.iter().find_map(|secret| pass::read(secret, pass, now).ok()).ok_or(reason)?
+                door.older.iter().find_map(|secret| pass::read_room(secret, pass, now).ok()).ok_or(reason)?
             }
         };
         if pass.doc != doc {
@@ -535,7 +565,7 @@ impl Hub {
         if !(door.known)(&pass.seat) {
             return Err("a pass for a seat nobody knows".to_owned());
         }
-        Ok(Some((pass.who, pass.seat)))
+        Ok(Some((pass, epoch)))
     }
 
     /// Come into a document's room. The answer holds the first message for the connection: who it
@@ -568,9 +598,17 @@ impl Hub {
             return Err("that actor is not a user's".to_owned());
         }
         // The pass is looked at before the room is: who has none learns nothing of the document.
-        let admitted = self.admitted(doc, pass)?;
-        let room = self.room(doc)?;
+        let checked = self.checked_pass(doc, pass)?;
+        let expected = checked.as_ref().map(|(_, epoch)| epoch.unwrap_or(0));
+        let room = self.room_for_epoch(doc, expected)?;
         let mut room = locked(&room);
+        let admitted = match checked {
+            Some((_, epoch)) if epoch.unwrap_or(0) != room.epoch => {
+                return Err("room access changed".to_owned());
+            }
+            Some((pass, _)) => Some((pass.who, pass.seat)),
+            None => None,
+        };
         if let (Some((who, _)), true) = (&admitted, actor != 0) {
             // Coming back as an actor: only who was that actor before.
             let was = locked(&room.seated).get(&actor).map(|(who, _)| who.clone());
@@ -594,7 +632,8 @@ impl Hub {
             let _ = sender.send(other.whereabouts());
         }
         let who = admitted.as_ref().map_or_else(String::new, |(who, _)| who.clone());
-        room.peers.insert(peer, Peer { actor, who, sender, at: Vec::new() });
+        let revoked = Arc::new(AtomicBool::new(false));
+        room.peers.insert(peer, Peer { revoked: Arc::clone(&revoked), actor, who, sender, at: Vec::new() });
         let mut out = Out::default();
         if let Some(seq) = back {
             if seq > room.sequencer.seq() {
@@ -623,7 +662,7 @@ impl Hub {
             out.bytes(&room.sequencer.state().snapshot());
             out.bytes(seat.as_bytes());
         }
-        Ok((Seat { doc: doc.to_owned(), peer, inbox }, out.0))
+        Ok((Seat { revoked, doc: doc.to_owned(), peer, inbox }, out.0))
     }
 
     /// Take a transaction from a seat: put it in order, store it, and hand the commit to everyone in the
@@ -631,6 +670,9 @@ impl Hub {
     pub fn submit(&self, seat: &Seat, txn: &[u8]) -> Result<(), Vec<u8>> {
         let room = self.room(&seat.doc).map_err(|reason| refused(&reason))?;
         let mut room = locked(&room);
+        if seat.revoked.load(Ordering::Acquire) {
+            return Err(refused("not in the room"));
+        }
         let Some(actor) = room.peers.get(&seat.peer).map(|peer| peer.actor) else {
             return Err(refused("not in the room"));
         };
@@ -673,6 +715,9 @@ impl Hub {
         }
         let room = self.room(&seat.doc).map_err(|reason| refused(&reason))?;
         let mut room = locked(&room);
+        if seat.revoked.load(Ordering::Acquire) {
+            return Err(refused("not in the room"));
+        }
         let Some(peer) = room.peers.get_mut(&seat.peer) else {
             return Err(refused("not in the room"));
         };
@@ -918,6 +963,10 @@ impl Hub {
         }
         let room = self.room(doc).map_err(Refusal::Room)?;
         let mut room = locked(&room);
+        Self::move_seats(&mut room, who, seat)
+    }
+
+    fn move_seats(room: &mut Room, who: Option<&str>, seat: &str) -> Result<usize, Refusal> {
         let moved: Vec<(u64, String)> = locked(&room.seated)
             .iter()
             .filter(|(_, (named, held))| who.is_none_or(|who| who == named) && held != seat)
@@ -933,6 +982,54 @@ impl Hub {
             let _ = peer.sender.send(told.0.clone());
         }
         Ok(moved.len())
+    }
+
+    /// Invalidate all outstanding connection passes without disturbing other live
+    /// collaborators. Downgrade the affected actors or disconnect their tabs. Keep
+    /// the generation outside the room so replacing its snapshot cannot reset it.
+    pub fn restrict(
+        &self,
+        doc: &str,
+        pass: &[u8],
+        who: Option<&str>,
+        remove: bool,
+    ) -> Result<usize, Refusal> {
+        self.keeper(doc, pass)?;
+        let Some(door) = &self.door else { return Err(Refusal::Room("missing door".to_owned())) };
+        if !(door.known)("reader") || remove && who.is_none() {
+            return Err(Refusal::Room("invalid access change".to_owned()));
+        }
+        if !self.dir.join(doc).is_dir() {
+            return Ok(0);
+        }
+        let room = self.room(doc).map_err(Refusal::Room)?;
+        let mut room = locked(&room);
+        let epoch = room
+            .epoch
+            .checked_add(1)
+            .ok_or_else(|| Refusal::Room("no more access generations".to_owned()))?;
+        let temp = self.dir.join(format!("{doc}.access.tmp"));
+        std::fs::write(&temp, epoch.to_le_bytes())
+            .and_then(|()| std::fs::rename(&temp, self.dir.join(format!("{doc}.access"))))
+            .map_err(|error| Refusal::Room(error.to_string()))?;
+        room.epoch = epoch;
+        let moved = Self::move_seats(&mut room, who, "reader");
+        if !remove && moved.is_ok() {
+            return moved;
+        }
+        let ids: Vec<_> = room
+            .peers
+            .iter()
+            .filter(|(_, peer)| who.is_none_or(|name| peer.who == name))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in &ids {
+            if let Some(peer) = room.peers.get(id) {
+                peer.revoked.store(true, Ordering::Release);
+            }
+            Self::depart(&mut room, *id);
+        }
+        moved.map(|_| ids.len())
     }
 
     /// The names of the documents stored, in order. Where there is a door: for a pass made out for
@@ -965,7 +1062,7 @@ impl Hub {
         }
         self.admitted(doc, pass).map_err(Refusal::Door)?;
         if !self.dir.join(doc).is_dir() {
-            return Ok(Info { stored: false, seq: 0, people: Vec::new(), writers: Vec::new() });
+            return Ok(Info { epoch: 0, stored: false, seq: 0, people: Vec::new(), writers: Vec::new() });
         }
         let room = self.room(doc).map_err(Refusal::Room)?;
         let room = locked(&room);
@@ -973,7 +1070,7 @@ impl Hub {
         let seat = |peer: &Peer| seated.get(&peer.actor).map_or_else(String::new, |(_, seat)| seat.clone());
         let people = room.peers.values().map(|peer| (peer.who.clone(), seat(peer))).collect();
         let writers = room.wrote.iter().map(|(actor, who)| (*actor, who.clone())).collect();
-        Ok(Info { stored: true, seq: room.sequencer.seq(), people, writers })
+        Ok(Info { epoch: room.epoch, stored: true, seq: room.sequencer.seq(), people, writers })
     }
 
     /// The saved versions of a document, oldest first. Any seat may ask.
@@ -1128,7 +1225,13 @@ impl Hub {
             return;
         };
         let mut room = locked(&room);
-        let Some(left) = room.peers.remove(&seat.peer) else {
+        if !seat.revoked.load(Ordering::Acquire) {
+            Self::depart(&mut room, seat.peer);
+        }
+    }
+
+    fn depart(room: &mut Room, peer: u64) {
+        let Some(left) = room.peers.remove(&peer) else {
             return;
         };
         let mut gone = Out::default();
@@ -1145,6 +1248,9 @@ impl Hub {
     /// What one message from a connection asks for. `seat` is the connection's place, if it has come
     /// in. The answer is a message for the connection alone, if there is one.
     pub fn handle(&self, seat: &mut Option<Seat>, message: &[u8]) -> Option<Vec<u8>> {
+        if seat.as_ref().is_some_and(|seat| seat.revoked.load(Ordering::Acquire)) {
+            return Some(refused("not in the room"));
+        }
         let mut input = In(message);
         match (input.word(), seat.as_ref()) {
             (Some(HELLO), None) => {
