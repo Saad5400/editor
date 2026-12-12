@@ -1982,6 +1982,34 @@ fn inside_picture(src: &str) -> Option<String> {
     ed_api::inline::picture_address(src).then(|| src.to_owned())
 }
 
+/// A saved answer uses commas between choices, but older labels may themselves
+/// contain commas. Consume the longest complete label before trying a separator.
+fn multi_parts(mut value: &str, choices: &[String]) -> Vec<String> {
+    let mut parts = Vec::new();
+    while !value.is_empty() {
+        value = value.trim_start_matches(|letter: char| letter == ',' || letter.is_whitespace());
+        let matched = choices
+            .iter()
+            .filter_map(|label| {
+                let rest = value.strip_prefix(label.as_str())?.trim_start();
+                (rest.is_empty() || rest.starts_with(',')).then_some((label, rest))
+            })
+            .max_by_key(|(label, _)| label.len());
+        if let Some((label, rest)) = matched {
+            parts.push(label.clone());
+            value = rest;
+        } else {
+            let (part, rest) = value.split_once(',').unwrap_or((value, ""));
+            let part = part.replace(field::BETWEEN, "");
+            if !part.trim().is_empty() {
+                parts.push(part.trim().to_owned());
+            }
+            value = rest;
+        }
+    }
+    parts
+}
+
 /// The choices of an old field that was chosen from, with `|` between them, and its value written
 /// the same way. The old editor kept the choices as a list in the field's settings — words, or
 /// things with a `label` or a `value` — and what was chosen of several with `,` between. A value
@@ -2011,16 +2039,14 @@ fn chosen(kind: &str, settings: Option<&Value>, value: String) -> (String, Strin
     }
     let between = field::BETWEEN.to_string();
     let clean = |one: &str| one.replace(field::BETWEEN, "").trim().to_owned();
-    let parts: Vec<String> = if kind == "multi" {
-        let split: Vec<String> = value.split(',').map(clean).filter(|one| !one.is_empty()).collect();
-        // A choice with a comma in it is one choice, not two.
-        if choices.contains(&clean(&value)) { vec![clean(&value)] } else { split }
-    } else {
-        Some(clean(&value)).filter(|one| !one.is_empty()).into_iter().collect()
-    };
     if choices.is_empty() {
         return (String::new(), value);
     }
+    let parts = if kind == "multi" {
+        multi_parts(&value, &choices)
+    } else {
+        Some(clean(&value)).filter(|one| !one.is_empty()).into_iter().collect()
+    };
     // Where the field let its filler write words of their own it still does (`field-other`), and
     // those words are no choice.
     let other = settings.and_then(|settings| settings.get("allowOther")) == Some(&Value::Bool(true));

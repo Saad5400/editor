@@ -359,6 +359,28 @@ fn fields_come_over_with_what_they_are_and_each_has_a_name_of_its_own() {
 }
 
 #[test]
+fn combined_answers_keep_the_longest_configured_choice_with_commas() {
+    let (doc, report) = made(
+        r#"{"type":"doc","content":[{"type":"paragraph","content":[
+        {"type":"variable","attrs":{"id":"scope","type":"multi","value":"Review,Design, delivery,Support",
+            "settings":{"options":["Design","Design, delivery","Review","Support"]}}},
+        {"type":"variable","attrs":{"id":"areas","type":"multi","value":"الشرق,الغرب,أخرى",
+            "settings":{"options":["الشرق","الشرق,الغرب"],"allowOther":true}}},
+        {"type":"variable","attrs":{"id":"partial","type":"multi","value":"a,bc,d",
+            "settings":{"options":["a,b","a","bc","d"]}}}
+    ]}]}"#,
+    );
+    assert!(report.left_out.is_empty());
+    let node = text_blocks(&doc)[0];
+    let said = |at, name| prop(&doc, node, at, name, false);
+    assert_eq!(said(0, field::VALUE), word("Review|Design, delivery|Support"));
+    assert_eq!(said(0, field::CHOICES), word("Design|Design, delivery|Review|Support"));
+    assert_eq!(said(1, field::VALUE), word("الشرق,الغرب|أخرى"));
+    assert_eq!(said(1, field::CHOICES), word("الشرق|الشرق,الغرب"));
+    assert_eq!(said(2, field::VALUE), word("a|bc|d"));
+}
+
+#[test]
 fn a_field_that_is_chosen_from_comes_over_with_its_choices_and_a_clause_with_what_it_is_for() {
     let json = r#"{"type":"doc","content":[
       {"type":"paragraph","content":[
