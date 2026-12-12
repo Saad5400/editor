@@ -1,6 +1,7 @@
 // The editor in a web page: pages drawn on canvases, the keyboard and the mouse handed to the engine.
 // The engine decides everything; this file draws what it says and tells it what the user did.
 
+import { MAC, keyRequest, shortcutKey } from './keyboard.js';
 import { brought } from './clip.js';
 import { crop } from './crop.js';
 import { tip } from './tip.js';
@@ -39,7 +40,6 @@ const GRIP_WIDE = 14;
 /** How much thicker a font drawn heavier is, as a part of its size, and how far a slanted one leans for each unit it rises. */
 const HEAVIER = 1 / 28;
 const SLANT = 0.2;
-const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
 /** The looks of text one command sets together (`set-looks`). */
 const LOOKS = ['bold', 'italic', 'underline', 'strike', 'code', 'raise', 'font', 'size', 'color', 'highlight'];
@@ -60,8 +60,8 @@ const A4 = { width: 595, height: 842, top: 72, bottom: 72, start: 72, end: 72, r
 const STYLE = `
 .ed-host { position: relative; overflow: auto; background: #e8eaed; outline: none; touch-action: pan-x pan-y; }
 .ed-pages { position: relative; margin: 0 auto; cursor: text; }
-.ed-page { position: absolute; left: 0; background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 0.25); cursor: inherit; }
-.ed-page canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ed-page { position: absolute; left: 0; background: #fff; border-radius: var(--ed-page-radius, 0); box-shadow: var(--ed-page-shadow, 0 1px 4px rgb(0 0 0 / 0.25)); cursor: inherit; }
+.ed-page canvas { border-radius: inherit; position: absolute; inset: 0; width: 100%; height: 100%; }
 .ed-host.ed-reading { background: #fff; }
 .ed-reading .ed-page { box-shadow: none; }
 .ed-grip { position: absolute; box-sizing: border-box; width: var(--ed-grip-width, 14px); height: var(--ed-grip-height, 18px); border-radius: var(--ed-grip-radius, 3px); cursor: grab; z-index: 2;
@@ -881,7 +881,8 @@ export class EditorView {
             return false;
         }
         const ratio = window.devicePixelRatio || 1;
-        const height = (width * this.sheet.height) / this.sheet.width;
+        const sheet = this.sheetOf(page);
+        const height = (width * sheet.height) / sheet.width;
         canvas.width = Math.round(width * ratio);
         canvas.height = Math.round(height * ratio);
         canvas.style.width = `${width}px`;
@@ -894,7 +895,7 @@ export class EditorView {
         if (paper?.ready) {
             context.drawImage(paper.element, 0, 0, canvas.width, canvas.height);
         }
-        this.paint(context, list(this.engine.page(page)), canvas.width / (this.sheet.width * AU));
+        this.paint(context, list(this.engine.page(page)), canvas.width / (sheet.width * AU));
         return true;
     }
 
@@ -953,7 +954,8 @@ export class EditorView {
     /** Show the pages so small, or so large, that a whole page is in the window, with a little room around it. */
     fitPage() {
         const across = (this.host.clientWidth - 2 * (this.reading ? 0 : this.gaps.side)) / this.pageWidth;
-        const down = (this.host.clientHeight - 2 * this.gap) / this.pageHeight;
+        const tallest = this.sheets ? Math.max(...this.sheets.map((one) => one.height)) * this.scale : this.pageHeight;
+        const down = (this.host.clientHeight - 2 * this.gap) / tallest;
         this.setZoom(Math.min(across, down) * this.zoom);
     }
 
@@ -1059,6 +1061,9 @@ export class EditorView {
      * block on every page made: `frames`, `[{ page, x, y, width, height }]`.
      */
     ask(name, args = {}) {
+        if (name === 'pages') {
+            return this.pagesNow(args);
+        }
         const told = answers(this.engine.ask(new Request().named(name, args).encode()));
         for (const record of told ?? []) {
             if (typeof record.frames === 'string') {
@@ -1260,12 +1265,12 @@ export class EditorView {
             if (!element.isConnected) {
                 this.pages.append(element);
             }
-            const fromRight = block.dir === 'rtl' || (block.dir !== 'ltr' && block.x > (this.sheet.width * AU) / 2);
+            const fromRight = block.dir === 'rtl' || (block.dir !== 'ltr' && block.x > (this.sheetOf(block.page).width * AU) / 2);
             const [wide, tall] = [element.offsetWidth || 22, element.offsetHeight || 22];
             const gap = parseFloat(getComputedStyle(element).getPropertyValue('--ed-chip-gap')) || 8;
             const edge = (fromRight ? Math.max(frame.x + (frame.width ?? 0), block.x) : Math.min(frame.x, block.x)) * k;
             const line = (this.aim(block.page, block.x, block.y + AU)?.height ?? frame.height ?? 0) * k;
-            element.style.left = `${fromRight ? edge + gap : edge - gap - wide}px`;
+            element.style.left = `${this.leftOf(block.page) + (fromRight ? edge + gap : edge - gap - wide)}px`;
             element.style.top = `${this.top(block.page) + block.y * k + (line - tall) / 2}px`;
         }
     }
@@ -1577,6 +1582,7 @@ export class EditorView {
         // The document may ask for a sheet of its own: the pages are as large as the engine says.
         this.sheet.width = answer.sheet.width / AU;
         this.sheet.height = answer.sheet.height / AU;
+        this.onSheets(answer.sections);
         this.size();
         if (follow && answer.caret) {
             this.reveal(answer.caret);
@@ -1642,8 +1648,7 @@ export class EditorView {
             return;
         }
         // The page at the top of the window and how far down it the window starts, in points.
-        const step = this.pageHeight + this.gap;
-        const page = Math.max(0, Math.floor((this.host.scrollTop - this.topGap - this.lead) / step));
+        const page = this.sheets ? this.pageAt(this.host.scrollTop) : Math.max(0, Math.floor((this.host.scrollTop - this.topGap - this.lead) / (this.pageHeight + this.gap)));
         const down = (this.host.scrollTop - this.top(page)) / this.scale;
         this.scale = next;
         this.size();
@@ -1759,16 +1764,86 @@ export class EditorView {
         this.coverSheet.style.height = `${this.pageHeight}px`;
     }
 
+    /** As wide as the widest page, in the window's pixels: pages narrower than it stand in its middle. */
     get pageWidth() {
-        return this.sheet.width * this.scale;
+        return (this.sheets ? this.widest : this.sheet.width) * this.scale;
     }
 
+    /** As tall as a page of the document's own sheet, in the window's pixels. */
     get pageHeight() {
         return this.sheet.height * this.scale;
     }
 
+    /**
+     * Learn each page's sheet where the document has sections, whose pages may be of other sizes
+     * (ADR 0068); where it has none every page is on the document's own.
+     */
+    onSheets(sections) {
+        if (!sections) {
+            this.sheets = null;
+            return;
+        }
+        const told = JSON.parse(this.engine.page_sheets());
+        this.sheets = told.map((one) => ({ ...one, width: one.width / AU, height: one.height / AU }));
+        this.widest = this.sheets.length ? Math.max(...this.sheets.map((one) => one.width)) : this.sheet.width;
+        // How far down each page starts, in points, the gaps left out.
+        this.downs = [0];
+        for (const one of this.sheets) {
+            this.downs.push(this.downs[this.downs.length - 1] + one.height);
+        }
+    }
+
+    /** The sheet a page is on, in points: its section's, or the document's own. */
+    sheetOf(page) {
+        return this.sheets?.[page] ?? this.sheet;
+    }
+
+    /** How wide and how tall a page is shown, in the window's pixels. */
+    pageSize(page) {
+        const sheet = this.sheetOf(page);
+        return { width: sheet.width * this.scale, height: sheet.height * this.scale };
+    }
+
+    /** How far a page stands from the left edge of the widest, in the window's pixels. */
+    leftOf(page) {
+        return (this.pageWidth - this.sheetOf(page).width * this.scale) / 2;
+    }
+
     top(page) {
-        return this.topGap + this.lead + page * (this.pageHeight + this.gap);
+        const start = this.topGap + this.lead;
+        if (!this.sheets) {
+            return start + page * (this.pageHeight + this.gap);
+        }
+        const made = Math.min(Math.max(page, 0), this.sheets.length);
+        const beyond = Math.max(page - made, 0) * (this.pageHeight + this.gap);
+        return start + this.downs[made] * this.scale + made * this.gap + beyond;
+    }
+
+    /** Where a page starts down the pages, in the window's pixels: what an application scrolls to. */
+    pageTop(page) {
+        return this.top(page);
+    }
+
+    /**
+     * The page a height of the scrolled area is at, in the window's pixels: the last whose top, less
+     * the gap above it, is no lower. Between `0` and the last page.
+     */
+    pageAt(y) {
+        const last = Math.max(this.state.pages - 1, 0);
+        if (!this.sheets) {
+            const step = this.pageHeight + this.gap;
+            return Math.min(Math.max(Math.floor((y - this.topGap - this.lead + this.gap) / step), 0), last);
+        }
+        let [low, high] = [0, last];
+        while (low < high) {
+            const middle = Math.ceil((low + high) / 2);
+            if (this.top(middle) - this.gap <= y) {
+                low = middle;
+            } else {
+                high = middle - 1;
+            }
+        }
+        return low;
     }
 
     /** Scroll so that the caret is in the window. */
@@ -1803,8 +1878,8 @@ export class EditorView {
         this.size();
         const step = this.pageHeight + this.gap;
         const from = this.host.scrollTop - this.lead;
-        const first = Math.max(0, Math.floor((from - this.topGap) / step));
-        const last = Math.min(pages - 1, Math.floor((from + this.host.clientHeight) / step));
+        const first = this.sheets ? this.pageAt(this.host.scrollTop) : Math.max(0, Math.floor((from - this.topGap) / step));
+        const last = this.sheets ? this.pageAt(this.host.scrollTop + this.host.clientHeight) : Math.min(pages - 1, Math.floor((from + this.host.clientHeight) / step));
         this.placeCover();
         for (const [page, entry] of this.shown) {
             if (page < first || page > last) {
@@ -1906,7 +1981,7 @@ export class EditorView {
             }
             handle.dataset.end = which === 0 ? 'kept' : 'moving';
             handle.classList.toggle('ed-left', (which === 0) === keptFirst);
-            handle.style.left = `${end.x * k}px`;
+            handle.style.left = `${this.leftOf(end.page) + end.x * k}px`;
             handle.style.top = `${this.top(end.page) + (end.y + end.height) * k}px`;
         });
         this.placeMenu(found);
@@ -1955,7 +2030,7 @@ export class EditorView {
         if (this.menu.parentNode !== this.pages) {
             this.pages.append(this.menu);
         }
-        const left = Math.min(Math.max(upper.x * k - this.menu.offsetWidth / 2, 4), this.pageWidth - this.menu.offsetWidth - 4);
+        const left = Math.min(Math.max(this.leftOf(upper.page) + upper.x * k - this.menu.offsetWidth / 2, 4), this.pageWidth - this.menu.offsetWidth - 4);
         this.menu.style.left = `${left}px`;
         this.menu.style.top = `${Math.max(this.top(upper.page) + upper.y * k - this.menu.offsetHeight - 8, 0)}px`;
     }
@@ -2001,7 +2076,7 @@ export class EditorView {
         // The finger is under the line; what it points at is the middle of the line above it.
         const box = this.pages.getBoundingClientRect();
         const k = this.scale / AU;
-        const at = [box.left + end.x * k, box.top + this.top(end.page) + (end.y + end.height / 2) * k];
+        const at = [box.left + this.leftOf(end.page) + end.x * k, box.top + this.top(end.page) + (end.y + end.height / 2) * k];
         this.handle = { dx: event.clientX - at[0], dy: event.clientY - at[1] };
         event.currentTarget.setPointerCapture(event.pointerId);
         if (which === 0) {
@@ -2072,17 +2147,20 @@ export class EditorView {
             entry = { element, main, front, drawn: '', digest: '', items: [] };
             this.shown.set(page, entry);
         }
+        const { width, height } = this.pageSize(page);
         entry.element.style.top = `${this.top(page)}px`;
-        entry.element.style.width = `${this.pageWidth}px`;
-        entry.element.style.height = `${this.pageHeight}px`;
+        entry.element.style.left = `${this.leftOf(page)}px`;
+        entry.element.style.width = `${width}px`;
+        entry.element.style.height = `${height}px`;
         return entry;
     }
 
     drawPage(page) {
         const entry = this.entry(page);
         const ratio = window.devicePixelRatio || 1;
-        const width = Math.round(this.pageWidth * ratio);
-        const height = Math.round(this.pageHeight * ratio);
+        const size = this.pageSize(page);
+        const width = Math.round(size.width * ratio);
+        const height = Math.round(size.height * ratio);
         const digest = signature(this.engine.digests(page, 1));
         const marks = this.engine.overlay(page);
         // Drawn again only when what the page shows, its marks, the others' names or its size differ.
@@ -2104,8 +2182,9 @@ export class EditorView {
         // The colour of what is picked and of the caret, where the page's CSS says them.
         const [pickedInk, caretInk] = [this.cssColor('--ed-selection'), this.cssColor('--ed-caret')];
         // Cells picked whole may have a colour of their own; else as picked text.
+        const selectedText = this.cssColor('--ed-selection-text');
         const cellsInk = this.cssColor('--ed-cells-picked') || pickedInk || PICKED_INK;
-        const stamp = `${pickedInk} ${caretInk} ${cellsInk} ${width}x${height} ${digest} ${signature(marks)} ${this.focused} ${this.othersStamp} ${this.backdrop} ${paper?.ready} ${lined ? `${under.x}-${caret.x}` : ''} ${hinted} ${whole?.id ?? ''} ${JSON.stringify(faded)} ${this.dressed?.stamp ?? ''}`;
+        const stamp = `${pickedInk} ${selectedText} ${caretInk} ${cellsInk} ${width}x${height} ${digest} ${signature(marks)} ${this.focused} ${this.othersStamp} ${this.backdrop} ${paper?.ready} ${lined ? `${under.x}-${caret.x}` : ''} ${hinted} ${whole?.id ?? ''} ${JSON.stringify(faded)} ${this.dressed?.stamp ?? ''}`;
         if (entry.drawn === stamp) {
             return;
         }
@@ -2115,6 +2194,7 @@ export class EditorView {
             entry.items = list(this.engine.page(page));
         }
         const { behind, front } = overlay(marks);
+        const selection = selectedText && !whole ? behind.filter(item => item.fill === PICKED_INK) : [];
         for (const item of behind) {
             if (item.fill === PICKED_INK && pickedInk) {
                 item.fill = pickedInk;
@@ -2149,6 +2229,18 @@ export class EditorView {
         this.roundFields(page, items);
         this.dressFields(page, items);
         this.paint(main, items, k);
+        if (selection.length) {
+            // Clip at the real selection edges, including partial ligatures and mixed-direction runs.
+            main.save();
+            main.setTransform(k, 0, 0, k, 0, 0);
+            main.beginPath();
+            for (const box of selection) {
+                main.rect(box.x, box.y, box.width, box.height);
+            }
+            main.clip();
+            this.paint(main, items, k, selectedText);
+            main.restore();
+        }
         if (faded.length) {
             main.setTransform(1, 0, 0, 1, 0, 0);
             main.fillStyle = `rgb(255 255 255 / ${1 - this.fadedTo})`;
@@ -2191,8 +2283,11 @@ export class EditorView {
     }
 
     /** `k`: canvas pixels per 1/64 point. */
-    paint(context, items, k) {
+    paint(context, items, k, textInk = null) {
         for (const item of items) {
+            if (textInk && (item.fill || item.image !== undefined)) {
+                continue;
+            }
             if (item.image !== undefined) {
                 const picture = this.picture(item.image);
                 context.setTransform(k, 0, 0, k, 0, 0);
@@ -2209,7 +2304,7 @@ export class EditorView {
                 }
                 continue;
             }
-            context.fillStyle = item.fill ?? item.color;
+            context.fillStyle = textInk ?? item.fill ?? item.color;
             if (item.fill && item.round && context.roundRect) {
                 context.setTransform(k, 0, 0, k, 0, 0);
                 context.beginPath();
@@ -2229,7 +2324,7 @@ export class EditorView {
             // baseline. The PDF writer does the same with the same numbers.
             const lean = font.slanted ? SLANT : 0;
             if (font.heavy) {
-                context.strokeStyle = item.color;
+                context.strokeStyle = textInk ?? item.color;
                 context.lineJoin = 'round';
                 context.lineWidth = font.unitsPerEm * HEAVIER;
             }
@@ -2304,7 +2399,7 @@ export class EditorView {
             return;
         }
         const k = this.scale / AU;
-        this.input.style.left = `${caret.x * k}px`;
+        this.input.style.left = `${this.leftOf(caret.page) + caret.x * k}px`;
         this.input.style.top = `${this.top(caret.page) + caret.y * k}px`;
         this.input.style.fontSize = `${caret.height * k}px`;
     }
@@ -2357,7 +2452,8 @@ export class EditorView {
             if (first && first.page === page) {
                 // Its box stands centred on the place, wholly on its sheet.
                 const keep = (value, most) => Math.min(Math.max(value, 0), Math.max(most, 0));
-                this.shift(given.id, keep(x - first.width / 2, this.sheet.width * AU - first.width), keep(y - first.height / 2, this.sheet.height * AU - first.height));
+                const sheet = this.sheetOf(page);
+                this.shift(given.id, keep(x - first.width / 2, sheet.width * AU - first.width), keep(y - first.height / 2, sheet.height * AU - first.height));
             }
             return done;
         });
@@ -2398,7 +2494,7 @@ export class EditorView {
      */
     spot({ page, x, y }) {
         const k = this.scale / AU;
-        return { left: x * k, top: this.top(page) + y * k };
+        return { left: this.leftOf(page) + x * k, top: this.top(page) + y * k };
     }
 
     /**
@@ -2421,12 +2517,11 @@ export class EditorView {
     place(event) {
         const box = this.pages.getBoundingClientRect();
         const y = event.clientY - box.top - this.lead;
-        const step = this.pageHeight + this.gap;
-        const page = Math.min(Math.max(Math.floor((y - this.topGap + this.gap) / step), 0), Math.max(this.state.pages - 1, 0));
+        const page = this.pageAt(y + this.lead);
         const k = AU / this.scale;
         return {
             page,
-            x: Math.round((event.clientX - box.left) * k),
+            x: Math.round((event.clientX - box.left - this.leftOf(page)) * k),
             y: Math.round((y + this.lead - this.top(page)) * k),
         };
     }
@@ -2881,7 +2976,7 @@ export class EditorView {
         if (picture && index !== undefined) {
             if (moved) {
                 // A picture that floats stays on its sheet: no part of it is carried off the paper.
-                const [wide, tall] = [this.sheet.width * AU, this.sheet.height * AU];
+                const [wide, tall] = [this.sheetOf(field.page).width * AU, this.sheetOf(field.page).height * AU];
                 box.across = Math.min(Math.max(field.x + box.across, 0), Math.max(wide - field.width, 0)) - field.x;
                 box.down = Math.min(Math.max(field.y + box.down, 0), Math.max(tall - field.height, 0)) - field.y;
                 const to = (side) => ({ index, x: Math.round(field.across + side * box.across), y: Math.round(field.down + box.down) });
@@ -2933,7 +3028,7 @@ export class EditorView {
         const { field, hold } = this.grab;
         const { page, x, y } = this.place(event);
         // What floats stays on its sheet: no part of it is carried off the paper.
-        const [wide, tall] = [this.sheet.width * AU, this.sheet.height * AU];
+        const [wide, tall] = [this.sheetOf(page).width * AU, this.sheetOf(page).height * AU];
         const clamp = (value, most) => Math.round(Math.min(Math.max(value, 0), Math.max(most, 0)));
         const corner = { page, x: clamp(x - hold[0], wide - field.width), y: clamp(y - hold[1], tall - field.height) };
         // With the shift key it floats wherever it is let go; with the command key it goes into the nearest line.
@@ -3297,7 +3392,7 @@ export class EditorView {
         const says = this.onGrip ? this.words.gripMenu : this.words.grip;
         tip(this, this.grip, says);
         const k = this.scale / AU;
-        const fromRight = block.x > (this.sheet.width * AU) / 2;
+        const fromRight = block.x > (this.sheetOf(block.page).width * AU) / 2;
         // A block in a table's cell has none, unless the application asks for them there.
         const celled = !this.gripsInCells && this.cellsOn(block.page).some((cell) => block.x >= cell.x && block.x <= cell.x + cell.width && block.y >= cell.y && block.y < cell.y + cell.height);
         // Beside a thing to tick the grip stands further out: its box is pressed, not the grip.
@@ -3313,7 +3408,7 @@ export class EditorView {
         const frame = block.frames?.find((one) => one.page === block.page);
         const edge = frame ? (fromRight ? Math.max(frame.x + frame.width, block.x) : Math.min(frame.x, block.x)) * k : block.x * k;
         const gap = parseFloat(getComputedStyle(this.grip).getPropertyValue('--ed-grip-gap')) || 6;
-        const room = fromRight ? this.pageWidth - edge : edge;
+        const room = fromRight ? this.pageSize(block.page).width - edge : edge;
         if (celled || room < gripWide + 2 + boxed) {
             this.grip.remove();
             this.plus?.remove();
@@ -3324,7 +3419,7 @@ export class EditorView {
         // Beside the block's first line, in its middle.
         const line = (this.aim(block.page, block.x, block.y + AU)?.height ?? 0) * k;
         const top = this.top(block.page) + block.y * k + Math.max((line - gripTall) / 2, 0);
-        this.grip.style.left = `${gripAt}px`;
+        this.grip.style.left = `${this.leftOf(block.page) + gripAt}px`;
         this.grip.style.top = `${top}px`;
         // Where the application has something to offer for a block, a sign beside the grip asks for it.
         // The sign stands beyond the grip, and only where the margin has room for both.
@@ -3349,11 +3444,11 @@ export class EditorView {
         }
         const [plusWide, plusTall] = [this.plus?.offsetWidth || 16, this.plus?.offsetHeight || 18];
         const plusAt = fromRight ? gripAt + gripWide + 2 : gripAt - plusWide - 2;
-        const fits = plusAt >= 1 && plusAt + plusWide <= this.pageWidth - 1;
+        const fits = plusAt >= 1 && plusAt + plusWide <= this.pageSize(block.page).width - 1;
         if (!this.onPlus || !fits) {
             this.plus?.remove();
         } else {
-            this.plus.style.left = `${plusAt}px`;
+            this.plus.style.left = `${this.leftOf(block.page) + plusAt}px`;
             this.plus.style.top = `${top + (gripTall - plusTall) / 2}px`;
         }
         // What the grip and the sign stand on together: drawn as the page's CSS says, nothing by itself.
@@ -3362,7 +3457,7 @@ export class EditorView {
         const shown = this.plus?.isConnected;
         const ends = shown ? [Math.min(gripAt, plusAt), Math.max(gripAt + gripWide, plusAt + plusWide)] : [gripAt, gripAt + gripWide];
         const tall = Math.max(gripTall, shown ? plusTall : 0);
-        Object.assign(this.handle.style, { left: `${ends[0] - 3}px`, width: `${ends[1] - ends[0] + 6}px`, top: `${top + (gripTall - tall) / 2 - 2}px`, height: `${tall + 4}px` });
+        Object.assign(this.handle.style, { left: `${this.leftOf(block.page) + ends[0] - 3}px`, width: `${ends[1] - ends[0] + 6}px`, top: `${top + (gripTall - tall) / 2 - 2}px`, height: `${tall + 4}px` });
         this.pages.insertBefore(this.handle, this.grip);
     }
 
@@ -3381,9 +3476,10 @@ export class EditorView {
         const right = frames.length ? Math.max(...frames.map((one) => one.x + one.width)) : block.x;
         const bottom = frames.length ? Math.max(...frames.map((one) => one.y + one.height)) : block.y + (block.height ?? 0);
         const rect = this.boxOf({ page: block.page, x, y, width: right - x, height: bottom - y });
-        const page = this.boxOf({ page: block.page, x: 0, y: 0, width: this.sheet.width * AU, height: this.sheet.height * AU });
+        const sheet = this.sheetOf(block.page);
+        const page = this.boxOf({ page: block.page, x: 0, y: 0, width: sheet.width * AU, height: sheet.height * AU });
         const line = (this.aim(block.page, block.x, block.y + AU)?.height ?? 0) * (this.scale / AU);
-        return rect && { block, rect, page, line, rtl: block.dir === 'rtl' || (block.dir !== 'ltr' && block.x > (this.sheet.width * AU) / 2) };
+        return rect && { block, rect, page, line, rtl: block.dir === 'rtl' || (block.dir !== 'ltr' && block.x > (sheet.width * AU) / 2) };
     }
 
     /**
@@ -3496,7 +3592,7 @@ export class EditorView {
         this.dropLine ??= this.host.ownerDocument.createElement('div');
         this.dropLine.className = 'ed-drop';
         const margin = 24 * this.scale;
-        this.dropLine.style.cssText = `left:${margin}px;width:${this.pageWidth - margin * 2}px;top:${this.top(over.page) + (after ? under : over.y) * k - 1}px`;
+        this.dropLine.style.cssText = `left:${this.leftOf(over.page) + margin}px;width:${this.pageSize(over.page).width - margin * 2}px;top:${this.top(over.page) + (after ? under : over.y) * k - 1}px`;
         this.pages.append(this.dropLine);
     }
 
@@ -3580,12 +3676,12 @@ export class EditorView {
             return;
         }
         // F3, or the command key with G: the next place found, or with shift the one before.
-        if ((event.key === 'F3' || ((MAC ? event.metaKey : event.ctrlKey) && event.key.toLowerCase() === 'g')) && this.onFindNext?.(event.shiftKey)) {
+        if ((event.key === 'F3' || ((MAC ? event.metaKey : event.ctrlKey) && shortcutKey(event) === 'g')) && this.onFindNext?.(event.shiftKey)) {
             event.preventDefault();
             return;
         }
         // The command key with F looks for words, with H replaces them, where a bar for it is there.
-        const seeks = (MAC ? event.metaKey : event.ctrlKey) && !event.altKey && !event.shiftKey ? { f: false, h: true }[event.key.toLowerCase()] : undefined;
+        const seeks = (MAC ? event.metaKey : event.ctrlKey) && !event.altKey && !event.shiftKey ? { f: false, h: true }[shortcutKey(event)] : undefined;
         if (seeks !== undefined && this.onFind) {
             event.preventDefault();
             this.onFind(seeks);
@@ -3597,9 +3693,9 @@ export class EditorView {
             return;
         }
         // The command key with shift and V puts in the words alone, without their looks.
-        this.plainly = (MAC ? event.metaKey : event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'v';
+        this.plainly = (MAC ? event.metaKey : event.ctrlKey) && event.shiftKey && shortcutKey(event) === 'v';
         // The command key with K: a link made of what is picked, or the caret's link changed.
-        if ((MAC ? event.metaKey : event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'k') {
+        if ((MAC ? event.metaKey : event.ctrlKey) && !event.altKey && shortcutKey(event) === 'k') {
             event.preventDefault();
             this.editLink();
             return;
@@ -3614,7 +3710,7 @@ export class EditorView {
             const taken = erased && this.picked() ? this.engine.picked_text() : null;
             // A window's height is scrolled by the key itself; the caret is not run after. Nor
             // when everything is picked: what the user looks at stays where it is.
-            const all = (MAC ? event.metaKey : event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'a';
+            const all = (MAC ? event.metaKey : event.ctrlKey) && !event.altKey && shortcutKey(event) === 'a';
             this.send(request, !all && !['PageUp', 'PageDown'].includes(event.key));
             if (from) {
                 this.tell(from, event);
@@ -3820,7 +3916,7 @@ export class EditorView {
         box.append(goes, button('change', this.words.change, () => this.editLink()), button('remove', this.words.remove, () => this.run('set-link', {})));
         box.addEventListener('pointerdown', (event) => event.stopPropagation());
         const k = this.scale / AU;
-        box.style.left = `${Math.min(Math.max(caret.x * k - 20, 4), Math.max(this.pageWidth - 320, 4))}px`;
+        box.style.left = `${Math.min(Math.max(this.leftOf(caret.page) + caret.x * k - 20, 4), Math.max(this.pageWidth - 320, 4))}px`;
         box.style.top = `${this.top(caret.page) + (caret.y + caret.height) * k + 6}px`;
         this.linked = box;
         this.pages.append(box);
@@ -3831,10 +3927,84 @@ export class EditorView {
      * point: `{ width, height, top, bottom, start, end, rtl }`, `start` the margin at the edge
      * lines start at, which is the right one where `rtl` says so.
      */
-    sheetNow() {
+    sheetNow(page = this.state.caret?.page) {
         const told = this.engine.sheet();
         const [width, height, top, bottom, start, end, rtl] = new Int32Array(told.buffer, told.byteOffset, 7);
-        return { width, height, top, bottom, start, end, rtl: rtl !== 0 };
+        const own = this.sheets?.[page];
+        if (own) {
+            const sides = ['top', 'bottom', 'start', 'end'].map((side) => [side, own[side]]);
+            return { width: Math.round(own.width * AU), height: Math.round(own.height * AU), ...Object.fromEntries(sides), rtl: own.rtl, section: own.section };
+        }
+        return { width, height, top, bottom, start, end, rtl: rtl !== 0, section: null };
+    }
+
+    /**
+     * Each page made (ADR 0068): `{ page, width, height, top, bottom, start, end, rtl }` — its
+     * sheet in 1/64 point, `start` the margin at the edge its lines start at —, `orientation`
+     * (`portrait` or `landscape`), `shown` (the number it shows), `section` (the id of the block its
+     * section starts at; null in the document's own), `first` (the block of the document its text
+     * starts in), `continues` (an earlier page holds that block's start), `next` (the block after
+     * `first`) and `numbers`: its section's `{ place, start, digits, text }`. The pages not made
+     * yet are made first, unless `made` says to tell only those that are.
+     */
+    pagesNow({ made = false } = {}) {
+        for (let turn = 0; turn < 5000 && !made && !this.state.complete; turn += 1) {
+            this.send(new Request().layout(200));
+        }
+        const sections = new Map((answers(this.engine.ask(new Request().named('sections', {}).encode())) ?? []).map((one) => [one.id ?? null, one]));
+        return JSON.parse(this.engine.page_sheets()).map((one, page) => {
+            const said = sections.get(one.section) ?? sections.get(null) ?? {};
+            const numbers = {
+                place: said['page-numbers'] ?? 'none',
+                start: said['page-number-start'] ?? null,
+                digits: said['page-number-digits'] ?? 'latin',
+                text: said['page-number-text'] ?? '{page}',
+            };
+            return { page, ...one, orientation: one.width > one.height ? 'landscape' : 'portrait', numbers };
+        });
+    }
+
+    /** The block the section after the one that starts at block `id` starts at; null after the last. */
+    sectionAfter(id) {
+        const all = this.ask('sections') ?? [];
+        const at = all.findIndex((one) => (one.id ?? null) === (id ?? null));
+        return at >= 0 ? (all[at + 1]?.id ?? null) : null;
+    }
+
+    /**
+     * Set up pages (ADR 0068): `settings` as `set-section` takes them — `page-width`,
+     * `page-height`, `margin-top|bottom|start|end` in 1/64 point, `page-numbers`,
+     * `page-number-start`, `page-number-digits`, `page-number-text`; `null` takes one away — for
+     * `apply`: `document` (every page), `section` (the pages of the section `page` is in), `from`
+     * (`page` and every page after it) or `page` (`page` alone). `page` is the caret's where left
+     * out. A page that starts inside a block has that block start with it. True where it changed
+     * something.
+     */
+    pageSetup(settings, { apply = 'document', page = this.state.caret?.page ?? 0 } = {}) {
+        const set = (args) => this.run('set-section', args, { still: true })?.changed === true;
+        if (apply === 'document') {
+            return set(settings);
+        }
+        const pages = this.pagesNow();
+        const here = pages[Math.min(Math.max(page, 0), pages.length - 1)];
+        if (!here?.first) {
+            return false;
+        }
+        const starts = (one) => (one ? (one.continues ? one.next : one.first) : null);
+        let [from, until] = [here.first, null];
+        if (apply === 'page') {
+            until = starts(pages[here.page + 1]);
+        } else if (apply === 'section') {
+            const later = pages.find((one) => one.page > here.page && one.section !== here.section);
+            until = later ? (later.section ?? starts(later)) : null;
+            from = here.section ?? pages[0].first;
+            if (!here.section && !later) {
+                return set(settings);
+            }
+        } else if (apply !== 'from') {
+            return false;
+        }
+        return set({ ...settings, from, ...(until && until !== from ? { until } : {}) });
     }
 
     /**
@@ -4192,7 +4362,7 @@ export class EditorView {
         box.append(field, take);
         const spot = at ?? this.state.caret;
         const k = this.scale / AU;
-        box.style.left = `${spot ? Math.min(Math.max(spot.x * k - 20, 4), Math.max(this.pageWidth - 300, 4)) : 4}px`;
+        box.style.left = `${spot ? Math.min(Math.max(this.leftOf(spot.page) + spot.x * k - 20, 4), Math.max(this.pageWidth - 300, 4)) : 4}px`;
         box.style.top = `${spot ? this.top(spot.page) + (spot.y + spot.height) * k + 6 : 4}px`;
         this.asking = box;
         this.pages.append(box);
@@ -4254,7 +4424,7 @@ export class EditorView {
         box.append(field, take);
         const { caret } = this.state;
         const k = this.scale / AU;
-        const left = caret ? Math.min(Math.max(caret.x * k - 20, 4), Math.max(this.pageWidth - 300, 4)) : 4;
+        const left = caret ? Math.min(Math.max(this.leftOf(caret.page) + caret.x * k - 20, 4), Math.max(this.pageWidth - 300, 4)) : 4;
         box.style.left = `${left}px`;
         box.style.top = `${caret ? this.top(caret.page) + (caret.y + caret.height) * k + 6 : 4}px`;
         this.asking = box;
@@ -4337,116 +4507,13 @@ export class EditorView {
      */
     key(event) {
         const [was, broke] = [this.lastKey, this.breakNext];
-        const made = this.keyed(event);
+        const made = keyRequest(this, event);
         if (!made) {
             [this.lastKey, this.breakNext] = [was, broke];
-        } else if ((event.ctrlKey || event.metaKey) && !['z', 'y'].includes(event.key.toLowerCase())) {
+        } else if ((event.ctrlKey || event.metaKey) && !['z', 'y'].includes(shortcutKey(event))) {
             this.breakNext = true;
         }
         return made;
-    }
-
-    keyed(event) {
-        const request = this.request();
-        const extend = event.shiftKey;
-        const word = MAC ? event.altKey : event.ctrlKey;
-        const command = MAC ? event.metaKey : event.ctrlKey;
-        const move = (motion) => request.press(motion, extend);
-        switch (event.key) {
-            case 'ArrowLeft':
-                return move(MAC && event.metaKey ? MOTION.lineStart : word ? MOTION.wordLeft : MOTION.left);
-            case 'ArrowRight':
-                return move(MAC && event.metaKey ? MOTION.lineEnd : word ? MOTION.wordRight : MOTION.right);
-            case 'ArrowUp':
-                // With Alt and Shift the caret's block itself moves up a place, as in Word.
-                if (event.altKey && event.shiftKey) {
-                    return request.run('move-block-up');
-                }
-                // With the word key the caret goes by blocks, as in Word.
-                return move(MAC && event.metaKey ? MOTION.docStart : word ? MOTION.blockUp : MOTION.up);
-            case 'ArrowDown':
-                if (event.altKey && event.shiftKey) {
-                    return request.run('move-block-down');
-                }
-                return move(MAC && event.metaKey ? MOTION.docEnd : word ? MOTION.blockDown : MOTION.down);
-            case 'PageUp':
-            case 'PageDown':
-                // A window's height up or down, as far as the pages go; the caret keeps its place
-                // in the window.
-                return this.paged(event.key === 'PageDown' ? 1 : -1, extend, request) ?? move(event.key === 'PageDown' ? MOTION.pageDown : MOTION.pageUp);
-            case 'Home':
-                return move(command ? MOTION.docStart : MOTION.lineStart);
-            case 'End':
-                return move(command ? MOTION.docEnd : MOTION.lineEnd);
-            case 'Backspace':
-                // Where nothing is written — the pages of a contract that is a PDF — the erase keys
-                // still take away the field that is picked.
-                // With the word key held, a whole word goes.
-                return this.without.includes('editing') || this.floatClicked() ? this.eraseField(request) : request.run('delete-backward', word ? { word: true } : {});
-            case 'Delete':
-                return this.without.includes('editing') || this.floatClicked() ? this.eraseField(request) : request.run('delete-forward', word ? { word: true } : {});
-            case 'Tab':
-                // A tab in the text, a level in a list, the next cell in a table: the plugins decide.
-                // Right after Escape the key is the page's own again: it leaves the editor.
-                // A field picked whole stays: a tab does not write over it.
-                if (!event.ctrlKey && !event.metaKey && !event.altKey && !this.leaving && this.fieldPicked()) {
-                    return request;
-                }
-                return event.ctrlKey || event.metaKey || event.altKey || this.leaving ? null : request.run(event.shiftKey ? 'back-tab' : 'tab');
-            case 'Enter':
-                return request.run(event.shiftKey ? 'insert-line-break' : 'split-block');
-            default:
-        }
-        // The command key with Alt and a digit: a title of that level, or with nought a paragraph —
-        // by the key's place on the keyboard, whatever Alt makes of its letter.
-        const digit = /^Digit([0-6])$/.exec(event.code ?? '');
-        if (command && event.altKey && !event.shiftKey && digit) {
-            return request.run('set-heading', digit[1] === '0' ? {} : { level: Number(digit[1]) });
-        }
-        // The command key with shift: a list of numbers (7) or of dots (8), a quote (B), and where
-        // the lines stand.
-        if (command && event.shiftKey && !event.altKey) {
-            const made = {
-                Digit7: ['toggle-list', { kind: 'decimal' }],
-                Digit8: ['toggle-list', { kind: 'bullet' }],
-                KeyB: ['toggle-quote', {}],
-                KeyS: ['toggle-strike', {}],
-                KeyL: ['set-align', { value: 'start' }],
-                KeyE: ['set-align', { value: 'center' }],
-                KeyR: ['set-align', { value: 'end' }],
-                KeyJ: ['set-align', { value: 'justify' }],
-            }[event.code];
-            if (made) {
-                return request.run(made[0], made[1]);
-            }
-        }
-        if (!command || event.altKey) {
-            return null;
-        }
-        switch (event.key.toLowerCase()) {
-            case 'a':
-                return request.press(MOTION.docStart, false).press(MOTION.docEnd, true);
-            case 'b':
-                return request.run('toggle-bold');
-            case 'i':
-                return request.run('toggle-italic');
-            case 'u':
-                return request.run('toggle-underline');
-            case 'e':
-                return event.shiftKey || event.altKey ? null : request.run('toggle-code');
-            // Small above the line, small below it; pressed again where it is so already, on the line.
-            case '.':
-            case ',': {
-                const way = event.key === '.' ? 'super' : 'sub';
-                return request.run('set-raise', this.look().props.raise === way ? {} : { value: way });
-            }
-            case 'z':
-                return event.shiftKey ? request.redo() : request.undo();
-            case 'y':
-                return request.redo();
-            default:
-                return null;
-        }
     }
 
     /** Text arrived in the unseen field: from a key, a word list or a finished composition. */
@@ -4597,7 +4664,14 @@ export class EditorView {
         if (!found?.content) {
             return false;
         }
-        const request = this.request().run('paste', found.content);
+        const request = this.request();
+        // How the file's first section numbers its pages is the document's: said before the
+        // content, whose later sections keep their own.
+        const numbered = sheet && found.numbers;
+        if (numbered) {
+            request.run('set-section', found.numbers);
+        }
+        request.run('paste', found.content);
         // A long file comes in parts: each goes into a new block under the one before.
         for (const part of found.more ?? []) {
             request.run('split-block').run('paste', part);
@@ -4628,7 +4702,7 @@ export class EditorView {
         }
         // What the content's own command answered: the answers of the others come after it.
         const { results } = this.send(request, true);
-        return results.slice(0, results.length - run.length).some((done) => done?.changed);
+        return results.slice(numbered ? 1 : 0, results.length - run.length).some((done) => done?.changed);
     }
 
     /**

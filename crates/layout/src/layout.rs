@@ -2,7 +2,7 @@
 
 use core::any::Any;
 use core::fmt;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use ed_model::{Body, Document, KindId, Node, NodeId};
@@ -168,8 +168,26 @@ impl fmt::Debug for Model {
 /// before are kept without asking again.
 pub type LabelFn = dyn Fn(&[Arc<Node>]) -> Vec<Option<Arc<str>>> + Send + Sync;
 
+/// Says of a table whether what its cells hold is labelled as part of what holds the table: each
+/// cell of a row counting on from the same place, the row as far as its cell that went furthest.
+pub type ThroughFn = dyn Fn(&Node) -> bool + Send + Sync;
+
 /// Says what sheet a document asks for, given the sheet it would be laid out on otherwise.
 pub type SheetFn = dyn Fn(&Document, crate::Geometry) -> crate::Geometry + Send + Sync;
+/// Says where a document's sections start after its first — the blocks that break it into them,
+/// in reading order — and the sheet and first page number each asks for, given the document's own
+/// sheet. An entry for the root says the first page number of the document's own section.
+pub type SectionsFn = dyn Fn(&Document, crate::Geometry) -> Vec<Section> + Send + Sync;
+
+/// Where a section of a document starts, the sheet its pages are made on, and the number its first
+/// page has where it does not go on from the page before.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Section {
+    pub node: NodeId,
+    pub geometry: crate::Geometry,
+    pub first_number: Option<usize>,
+}
+
 /// How many columns the text of a document's pages is set in, and the room between two of them.
 pub type ColumnsFn = dyn Fn(&Document) -> Option<(usize, Au)> + Send + Sync;
 /// Whether a document's pages end loosely: see [`Policy::loosely`].
@@ -188,6 +206,10 @@ pub struct Sheet<'a> {
     /// The page's number, from 1, and how many pages are made so far.
     pub number: usize,
     pub pages: usize,
+    /// The number the page shows, counted from where its section starts them again.
+    pub shown: usize,
+    /// The block its section starts at; `None` in the document's own section.
+    pub section: Option<NodeId>,
     pub(crate) layouts: &'a Layouts,
     pub(crate) policy: &'a Policy,
     pub(crate) labels: &'a Labels,
@@ -223,6 +245,7 @@ impl Sheet<'_> {
             aside: &NONE_ASIDE,
             folded: &NONE_ASIDE,
             room_after: &NO_ROOM,
+            breaks: &NONE_ASIDE,
         };
         match cx.place(node, &Space { inline, page: None }, None) {
             Outcome::Placed { fragment, .. } => Some(fragment),
@@ -293,7 +316,9 @@ impl core::fmt::Debug for LabelsKept {
 pub struct Layouts {
     by_kind: BTreeMap<KindId, Model>,
     labellers: Vec<Arc<LabelFn>>,
+    through: Vec<Arc<ThroughFn>>,
     sheets: Vec<Arc<SheetFn>>,
+    sections: Vec<Arc<SectionsFn>>,
     columns: Vec<Arc<ColumnsFn>>,
     loose: Vec<Arc<LooseFn>>,
     furniture: Vec<Arc<FurnishFn>>,
@@ -309,7 +334,9 @@ impl fmt::Debug for Layouts {
         f.debug_struct("Layouts")
             .field("by_kind", &self.by_kind)
             .field("labellers", &self.labellers.len())
+            .field("through", &self.through.len())
             .field("sheets", &self.sheets.len())
+            .field("sections", &self.sections.len())
             .field("columns", &self.columns.len())
             .field("loose", &self.loose.len())
             .field("furniture", &self.furniture.len())
@@ -408,6 +435,17 @@ impl Layouts {
         self.sheets.push(sheet);
     }
 
+    /// Add a say in where a document's sections start and what sheet each asks for.
+    pub fn section(&mut self, sections: Arc<SectionsFn>) {
+        self.sections.push(sections);
+    }
+
+    /// Where a document's sections start after its first, in reading order, and what each asks
+    /// for, `sheet` being the document's own; an entry for the root is about the first section.
+    pub fn sections(&self, doc: &Document, sheet: crate::Geometry) -> Vec<Section> {
+        self.sections.iter().flat_map(|sections| sections(doc, sheet)).collect()
+    }
+
     /// Add a say in how many columns a document's text is set in. The first that says so is heard.
     pub fn column(&mut self, columns: Arc<ColumnsFn>) {
         self.columns.push(columns);
@@ -438,6 +476,122 @@ impl Layouts {
     /// Add a say in what nodes are labelled with. Where two give a node a label, the first one's stands.
     pub fn label(&mut self, labeller: Arc<LabelFn>) {
         self.labellers.push(labeller);
+    }
+
+    /// Add a say in which tables are labelled through: see [`ThroughFn`].
+    pub fn label_through(&mut self, through: Arc<ThroughFn>) {
+        self.through.push(through);
+    }
+
+    /// Whether a node is a table whose cells are labelled as part of what holds it.
+    fn labelled_through(&self, node: &Node) -> bool {
+        matches!(node.body(), Body::Grid(_)) && self.through.iter().any(|through| through(node))
+    }
+
+    /// The shown children of a node.
+    fn shown(node: &Node) -> Vec<Arc<Node>> {
+        match node.body() {
+            Body::Blocks(children) => children
+                .iter()
+                .map(|child| Arc::clone(child.node()))
+                .filter(|child| child.is_live())
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The shown cells of a table, row by row.
+    fn rows_of(node: &Node) -> Vec<Vec<Arc<Node>>> {
+        let Body::Grid(grid) = node.body() else { return Vec::new() };
+        let cols: Vec<_> = grid.cols().filter(|col| col.is_live()).map(ed_model::Line::id).collect();
+        grid.rows()
+            .filter(|row| row.is_live())
+            .map(|row| cols.iter().filter_map(|col| grid.cell(row.id(), *col).map(Arc::clone)).collect())
+            .collect()
+    }
+
+    /// What every labeller gives a list of blocks, the first one's standing where two give one.
+    fn given(&self, shown: &[Arc<Node>]) -> Vec<Option<Arc<str>>> {
+        let mut given: Vec<Option<Arc<str>>> = vec![None; shown.len()];
+        for labeller in &self.labellers {
+            for (slot, label) in given.iter_mut().zip(labeller(shown)) {
+                if slot.is_none() {
+                    *slot = label;
+                }
+            }
+        }
+        given
+    }
+
+    /// The blocks a list stands for when labels are counted: a table labelled through is, row by
+    /// row, the blocks of its cell that was given the most labels.
+    fn counted(&self, shown: &[Arc<Node>]) -> Vec<Arc<Node>> {
+        let mut out = Vec::new();
+        for child in shown {
+            if !self.labelled_through(child) {
+                out.push(Arc::clone(child));
+                continue;
+            }
+            for row in Self::rows_of(child) {
+                let base = out.len();
+                let mut best: Option<(usize, Vec<Arc<Node>>)> = None;
+                for cell in &row {
+                    let mut list = out.clone();
+                    list.extend(self.counted(&Self::shown(cell)));
+                    let many = self.given(&list).iter().skip(base).filter(|label| label.is_some()).count();
+                    if best.as_ref().is_none_or(|(most, _)| many > *most) {
+                        best = Some((many, list.split_off(base)));
+                    }
+                }
+                out.extend(best.map(|(_, blocks)| blocks).unwrap_or_default());
+            }
+        }
+        out
+    }
+
+    /// The labels of the blocks of the cells of a table labelled through that stands at `at`
+    /// among `shown`, and of everything under them.
+    fn labels_through(
+        &self,
+        shown: &[Arc<Node>],
+        at: usize,
+        kept: &LabelsKept,
+        used: &mut LabelsKept,
+    ) -> Vec<(NodeId, Arc<str>)> {
+        let mut found = Vec::new();
+        let Some(table) = shown.get(at) else { return found };
+        let mut before = self.counted(shown.get(..at).unwrap_or_default());
+        for row in Self::rows_of(table) {
+            let base = before.len();
+            let mut best: Option<(usize, Vec<Arc<Node>>)> = None;
+            for cell in &row {
+                let own = Self::shown(cell);
+                let mut list = before.clone();
+                list.extend(own.iter().cloned());
+                let given = self.given(&list);
+                let mine: BTreeMap<NodeId, Arc<str>> = list
+                    .iter()
+                    .zip(&given)
+                    .skip(base)
+                    .filter_map(|(node, label)| Some((node.id(), Arc::clone(label.as_ref()?))))
+                    .collect();
+                found.extend(
+                    own.iter().filter_map(|node| Some((node.id(), Arc::clone(mine.get(&node.id())?)))),
+                );
+                for child in own.iter().filter(|child| !matches!(child.body(), Body::Leaf | Body::Inline(_)))
+                {
+                    found.extend(self.labels_under(child, kept, used).iter().cloned());
+                }
+                let mut counted = before.clone();
+                counted.extend(self.counted(&own));
+                let many = self.given(&counted).iter().skip(base).filter(|label| label.is_some()).count();
+                if best.as_ref().is_none_or(|(most, _)| many > *most) {
+                    best = Some((many, counted.split_off(base)));
+                }
+            }
+            before.extend(best.map(|(_, blocks)| blocks).unwrap_or_default());
+        }
+        found
     }
 
     /// The labels of a whole document. Costs nothing when nobody labels anything.
@@ -481,16 +635,7 @@ impl Layouts {
                 return Arc::clone(found);
             }
         }
-        // Where two give a node a label, the first one's stands.
-        let mut given: Vec<Option<Arc<str>>> = vec![None; shown.len()];
-        for labeller in &self.labellers {
-            for (slot, label) in given.iter_mut().zip(labeller(shown)) {
-                if slot.is_none() {
-                    *slot = label;
-                }
-            }
-        }
-        shown.iter().zip(given).filter_map(|(child, label)| Some((child.id(), label?))).collect()
+        shown.iter().zip(self.given(shown)).filter_map(|(child, label)| Some((child.id(), label?))).collect()
     }
 
     /// The labels of everything under a node, in the order they are found. A node that holds
@@ -519,6 +664,33 @@ impl Layouts {
                     .map(|child| Arc::clone(child.node()))
                     .filter(|child| child.is_live())
                     .collect();
+                if shown.iter().any(|child| self.labelled_through(child)) {
+                    // What a table labelled through holds counts in its holder's labels: nothing
+                    // kept of the holder's own blocks alone is right for it.
+                    let counted = self.counted(&shown);
+                    let ids: BTreeSet<NodeId> = shown.iter().map(|child| child.id()).collect();
+                    let given = self.given(&counted);
+                    found.extend(
+                        counted
+                            .iter()
+                            .zip(given)
+                            .filter(|(child, _)| ids.contains(&child.id()))
+                            .filter_map(|(child, label)| Some((child.id(), label?))),
+                    );
+                    for at in (0..shown.len())
+                        .filter(|at| shown.get(*at).is_some_and(|child| self.labelled_through(child)))
+                    {
+                        found.extend(self.labels_through(&shown, at, kept, used));
+                    }
+                    let rest: Vec<Arc<Node>> =
+                        shown.into_iter().filter(|child| !self.labelled_through(child)).collect();
+                    for child in
+                        rest.iter().filter(|child| !matches!(child.body(), Body::Leaf | Body::Inline(_)))
+                    {
+                        found.extend(self.labels_under(child, kept, used).iter().cloned());
+                    }
+                    return Arc::from(found);
+                }
                 let own = self.own_labels(node, &shown, kept);
                 found.extend(own.iter().cloned());
                 used.own.insert(node.id(), (Arc::clone(node), own));
@@ -544,39 +716,7 @@ impl Layouts {
     }
 
     pub fn labels(&self, doc: &Document) -> Labels {
-        let mut labels = Labels::new();
-        if self.labellers.is_empty() {
-            return labels;
-        }
-        let mut waiting: Vec<Arc<Node>> = vec![Arc::clone(doc.root())];
-        while let Some(node) = waiting.pop() {
-            match node.body() {
-                Body::Leaf | Body::Inline(_) => {}
-                Body::Blocks(children) => {
-                    let shown: Vec<Arc<Node>> = children
-                        .iter()
-                        .map(|child| Arc::clone(child.node()))
-                        .filter(|child| child.is_live())
-                        .collect();
-                    for labeller in &self.labellers {
-                        for (child, label) in shown.iter().zip(labeller(&shown)) {
-                            if let Some(label) = label {
-                                labels.entry(child.id()).or_insert(label);
-                            }
-                        }
-                    }
-                    waiting.extend(shown);
-                }
-                Body::Grid(grid) => {
-                    for row in grid.rows().filter(|row| row.is_live()) {
-                        for col in grid.cols().filter(|col| col.is_live()) {
-                            waiting.extend(grid.cell(row.id(), col.id()).map(Arc::clone));
-                        }
-                    }
-                }
-            }
-        }
-        labels
+        self.labels_from(doc, &mut LabelsKept::default())
     }
 
     pub fn rules(&self, node: &Node) -> Rules {
@@ -623,6 +763,8 @@ pub struct Cx<'a> {
     pub(crate) folded: &'a std::collections::BTreeSet<NodeId>,
     /// Room one user's view keeps after blocks: added to the room after each.
     pub(crate) room_after: &'a std::collections::BTreeMap<NodeId, Au>,
+    /// The blocks a section starts at: each starts a new page.
+    pub(crate) breaks: &'a std::collections::BTreeSet<NodeId>,
 }
 
 impl fmt::Debug for Cx<'_> {

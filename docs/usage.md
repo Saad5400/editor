@@ -320,7 +320,8 @@ CSS variables, set on any element around the editor. The defaults are in bracket
 | Lists (`/`, `+`, the other button, the grips' lists) | `--ed-list-back`, `--ed-list-ink`, `--ed-list-line`, `--ed-list-on` (the entry walked to), `--ed-list-hover`, `--ed-list-shadow`, `--ed-list-font`, `--ed-list-radius` (8px), `--ed-list-width` (least, 190px), `--ed-list-pad` (4px), `--ed-list-gap` (between picture, words and keys, 8px), `--ed-list-item-height` (least), `--ed-list-item-pad` (6px 10px), `--ed-list-item-radius` (6px), `--ed-list-icon-size` (16px), `--ed-list-icon` (an entry's picture), `--ed-list-keys` (its keys and ›) |
 | Grips of a table | `--ed-table-grip-length` (the part of its row or column a grip runs along, 0.05–1; 1, less 4px, where unset), `--ed-table-corner-size` (the table's grip at its corner, as thick as the others where unset), `--ed-table-grip-size` (how thick, 10px), `--ed-table-grip-icon-size` (the dots on them, 0px: none), `--ed-table-cell-grip-size` (12px), `--ed-table-add-size` (how thick the signs that add a row or a column are, 12px), `--ed-table-grip` (at rest), `--ed-table-grip-ink`, `--ed-table-grip-on` (under the mouse; the cell's grip), `--ed-table-grip-on-ink`, `--ed-table-grip-radius` (4px), `--ed-table-add` and `--ed-table-add-font` (the signs that add a row or a column), `--ed-table-pick` (the outline round picked cells) |
 | The grip and the sign beside a block | `--ed-grip-gap` (between the block's whole box — its number or sign with it — and the grip, 6px), `--ed-grip-width` (14px), `--ed-grip-height` (18px), `--ed-plus-width` (16px), `--ed-plus-height` (18px), `--ed-grip-back` (all its drawing, in place of the dots), `--ed-grip-ink` (its dots), `--ed-grip-hover`, `--ed-grip-radius` (3px), `--ed-grip-rest` (how solid at rest, 0.55), `--ed-plus-ink`, `--ed-plus-font`; what both stand on, `.ed-block-handle`: `--ed-block-handle-back`, `--ed-block-handle-border` (as `border`), `--ed-block-handle-radius` (6px), `--ed-block-handle-shadow`. A pill round both is `--ed-block-handle-back: #fff; --ed-block-handle-border: 1px solid #dee2e6; --ed-block-handle-shadow: 0 1px 2px rgb(0 0 0 / .08)` |
-| What is picked, the caret, spelling | `--ed-selection` (the colour behind what is picked; the engine's light blue where unset), `--ed-cells-picked` (behind cells picked whole, from the line above them to the line under them; as `--ed-selection` where unset), `--ed-caret` (black), `--ed-spell-color` (the line under a word not known, red; `speller`'s `color` wins) |
+| Page edges | `--ed-page-radius` and `--ed-page-shadow` set the corners and shadow on screen only. |
+| What is picked, the caret, spelling | `--ed-selection-text` (optional ink for selected text), `--ed-selection` (the colour behind what is picked; the engine's light blue where unset), `--ed-cells-picked` (behind cells picked whole, from the line above them to the line under them; as `--ed-selection` where unset), `--ed-caret` (black), `--ed-spell-color` (the line under a word not known, red; `speller`'s `color` wins) |
 | Tips | `--ed-tip-back`, `--ed-tip-ink`, `--ed-tip-line`, `--ed-tip-radius` (6px), `--ed-tip-shadow`, `--ed-tip-font`, `--ed-tip-keys` |
 | Find and replace | `--ed-find-back`, `--ed-find-ink`, `--ed-find-line`, `--ed-find-accent`, `--ed-find-accent-ink`, `--ed-find-hover`, `--ed-find-radius` (10px), `--ed-find-shadow`, `--ed-find-font`, `--ed-find-pad` (8px), `--ed-find-gap` (6px), `--ed-find-item-height` (28px: buttons and the boxes to type in), `--ed-find-item-radius` (6px), `--ed-find-field-width` (190px) |
 | Fields | `--ed-field-over`, `--ed-field-frame`, `--ed-field-carried`, `--ed-field-carried-opacity`, `--ed-drop-chip`, `--ed-drop-chip-line` (the outline of a carried field beside the caret), `--ed-drop-caret` (the line where what is dragged would go) |
@@ -404,6 +405,50 @@ written in as anywhere; without a value they are at the document's end again.
 four), `'page-column-gap'` says the room between them in 1/64 point; `'page-columns': 1` is one
 column again. The text reads down the first column, then the second, then the next page; the
 caret follows it.
+
+## Page size and pages of their own: sections
+
+A document's sheet is its root's (`set-page`); any stretch of it may be on another — another size,
+side, margins, page numbers — as Word's sections are (ADR 0068). A section starts at a block of the
+document itself, on a new page, and says only what it changes. Lengths are in 1/64 point; sizes are
+lengths, the names (A4 595×842 pt, Letter 612×792, Legal 612×1008, A3 842×1191, A5 420×595, B5
+499×709) are yours; landscape is wider than tall.
+
+```js
+const A4 = { 'page-width': 595 * 64, 'page-height': 842 * 64 };
+view.pageSetup(A4);                                                     // every page
+view.pageSetup({ 'page-width': 842 * 64, 'page-height': 595 * 64 }, { apply: 'page', page: 1 }); // the second page alone
+view.pageSetup({ 'margin-top': 36 * 64 }, { apply: 'from' });           // from the caret's page on
+view.pageSetup({ 'page-numbers': 'foot-center', 'page-number-start': 1, 'page-number-digits': 'roman' }, { apply: 'section' });
+view.run('insert-section');                                             // a new page and section at the caret
+view.run('remove-section', { id });                                      // a section's block: one section less
+```
+
+`apply` is `document` (the default), `section` (the pages of the section `page` is in), `from`
+(`page` and every page after it) or `page` (`page` alone); `page` counts from 0 and is the caret's
+where left out. A page that starts inside a block has that block start the section with it.
+`pageSetup` runs `set-section`, which you may run yourself: without `from` it sets the whole document
+and takes the names it sets away from every section; with `from` (a block's id) the settings hold
+from that block, to the end or, with `until`, up to the block named. `null` takes a setting away.
+Page numbers: `page-numbers` (`head-start|head-center|head-end|foot-start|foot-center|foot-end`, or
+`none`), `page-number-start` (the section's first page has this number; without it the numbers go
+on), `page-number-digits` (`latin`, `arabic` ١٢٣, `roman`, `roman-upper`), `page-number-text`
+(`{page}` and `{pages}` in any words: `'صفحة {page} من {pages}'`).
+
+`view.ask('pages')` tells each page: `{ page, width, height, top, bottom, start, end, rtl,
+orientation, shown, section, first, continues, next, numbers: { place, start, digits, text } }` —
+its sheet (`start` the margin where its lines start), the number it shows, the block its section
+starts at (null for the document's own), the block its text starts in, whether an earlier page
+holds that block's start, the block after it, and its section's numbers. The pages are made first
+where they are not yet; `ask('pages', { made: true })` tells only the pages made. `ask('sections')`
+tells each section, the document's own first, with `own`: the names it says itself.
+
+Pages of other sizes stand one under another in the middle of the widest: `view.pageTop(page)` is
+where a page starts down the scrolled area, `view.pageSize(page)` its size and `view.leftOf(page)`
+how far it stands from the widest page's left edge, in the window's pixels. `fitWidth()` fits the
+widest page, `fitPage()` the tallest, `thumbnail` draws each page in its own shape, the ruler shows
+the caret's page and sets its section's margins. Word files keep their sections both ways; the PDF
+has each page at its own size, and a field is told on its own page.
 
 ## Clearing looks, copying them, counting words
 

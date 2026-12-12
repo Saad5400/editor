@@ -160,7 +160,10 @@ impl Walk<'_> {
                 // A table says the clause it stands in: it is written in that clause's body.
                 Body::Grid(grid) if !hidden => {
                     let of = clause::clause_of(child).cloned();
-                    found.push(Block::whole(self.table(child, grid), of));
+                    match self.language_rows(child, grid) {
+                        Some(rows) => found.extend(rows.into_iter().map(|row| Block::whole(row, of.clone()))),
+                        None => found.push(Block::whole(self.table(child, grid), of)),
+                    }
                 }
                 Body::Blocks(_) if !hidden => found.extend(self.blocks(child, place)),
                 _ => {}

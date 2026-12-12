@@ -1182,3 +1182,55 @@ fn a_file_asked_as_before_the_open_suggestions_leaves_out_what_they_would_write(
     let plain = ed_bind_server::Wanted::default();
     assert_eq!(pdf(true), print(&doc, &registry, &plain).unwrap());
 }
+
+/// A contract of an A4 page, a landscape A4 page and a Letter page, each with a field: every page of
+/// the file is its own size, and every field is told on its own page, within that page (ADR 0068).
+#[test]
+fn fields_on_pages_of_other_sizes_are_told_on_their_own_page() {
+    let field = |id: &str| {
+        format!(
+            r#"{{"type":"variable","attrs":{{"id":"{id}","name":"{id}","type":"text","width":120,"height":20}}}}"#
+        )
+    };
+    let line = |text: &str, id: &str| {
+        format!(r#"{{"type":"paragraph","content":[{{"type":"text","text":"{text} "}},{}]}}"#, field(id))
+    };
+    let json = format!(
+        r#"{{"type":"doc","content":[{},{},{}]}}"#,
+        line("Portrait", "a4"),
+        line("Landscape", "wide"),
+        line("Letter", "letter")
+    );
+    let (doc, _) = ed_clm_import::import(&json).unwrap();
+    let registry = Registry::build(&plugins()).unwrap();
+    let blocks = ed_api::text_nodes(&doc);
+    let mut tx = ed_api::Tx::new(registry.schema(), &[], ed_api::base::ActorId::new(5), &doc, 1, None, None)
+        .within(&registry);
+    let points = |value: i64| AttrValue::Int(value * 64);
+    let id = |at: usize| AttrValue::Str(Arc::from(blocks[at].to_string()));
+    let wide = Args::new().with("from", id(1)).with("until", id(2));
+    tx.run("set-section", &wide.with("page-width", points(842)).with("page-height", points(595))).unwrap();
+    let letter = Args::new().with("from", id(2));
+    tx.run("set-section", &letter.with("page-width", points(612)).with("page-height", points(792))).unwrap();
+    let doc = tx.doc().clone();
+    let told = ed_clm_server::placer(ed_clm_server::fonts(&fonts()).unwrap())(&doc);
+    let size = |page: &serde_json::Value| (page["width"].as_f64().unwrap(), page["height"].as_f64().unwrap());
+    let pages: Vec<(f64, f64)> = told["pages"].as_array().unwrap().iter().map(size).collect();
+    assert_eq!(pages, [(595.0, 842.0), (842.0, 595.0), (612.0, 792.0)], "{told}");
+    for (page, name) in ["a4", "wide", "letter"].into_iter().enumerate() {
+        let found = told["fields"].as_array().unwrap().iter().find(|field| field["id"] == name).unwrap();
+        assert_eq!(found["page"].as_u64(), Some(page as u64), "{found}");
+        let at = |key: &str| found[key].as_f64().unwrap();
+        // On the first line of its page, after the words before it, inside the page's margins.
+        assert!((72.0..95.0).contains(&at("y")), "{found}");
+        assert!(at("x") > 72.0 && at("x") + at("width") <= pages[page].0 - 72.0 + 0.5, "{found}");
+    }
+    let print = printer(&fonts()).unwrap();
+    let file = print(&doc, &registry, &ed_bind_server::Wanted::default()).unwrap();
+    let text = String::from_utf8_lossy(&file);
+    let boxes: Vec<String> = text
+        .match_indices("/MediaBox")
+        .map(|(at, _)| text[at..].split('[').nth(1).unwrap().split(']').next().unwrap().trim().to_owned())
+        .collect();
+    assert_eq!(boxes, ["0 0 595 842", "0 0 842 595", "0 0 612 792"], "{boxes:?}");
+}

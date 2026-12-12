@@ -1091,7 +1091,7 @@ fn a_sheet_that_starts_at_the_right_puts_the_start_of_every_box_at_the_right() {
         let wrap = world.names.wrap.clone();
         assert!(world.run(&wrap, &Args::new()));
         let pages = world.settle();
-        let list = ed_layout::paint(&pages[0], &geometry);
+        let list = ed_layout::paint(&pages[0]);
         let boxes: Vec<(i32, i32, i32)> = list
             .items
             .iter()
@@ -1121,10 +1121,7 @@ fn text_inside_a_table_is_found_by_its_place_and_by_a_click() {
     let pages = world.settle();
     assert!(pages.len() >= 2);
     let slowly = |at: ed_layout::Hit| {
-        pages
-            .iter()
-            .enumerate()
-            .find_map(|(number, page)| Some((number, ed_layout::caret(page, &geometry, at)?)))
+        pages.iter().enumerate().find_map(|(number, page)| Some((number, ed_layout::caret(page, at)?)))
     };
     let mut on_pages = Vec::new();
     for node in text_blocks(world.doc()) {
@@ -1135,7 +1132,7 @@ fn text_inside_a_table_is_found_by_its_place_and_by_a_click() {
             assert_eq!(slowly(at), Some((number, found)), "{at:?}");
             // A click in the middle of that box finds the same node, also beside another cell.
             let (x, y) = (Au(found.x.0 + found.width.0 / 2), Au(found.y.0 + found.height.0 / 2));
-            assert_eq!(ed_layout::hit(&pages[number], &geometry, x, y).unwrap().node, node);
+            assert_eq!(ed_layout::hit(&pages[number], x, y).unwrap().node, node);
             on_pages.push(number);
         }
     }
@@ -1152,8 +1149,8 @@ fn text_inside_a_table_is_found_by_its_place_and_by_a_click() {
     let (left, right) = (side(cells[0]), side(cells[1]));
     assert!(left.x < right.x && left.y == right.y);
     let y = Au(left.y.0 + 64);
-    assert_eq!(ed_layout::hit(&pages[0], &geometry, Au::ZERO, y).unwrap().node, cells[0]);
-    assert_eq!(ed_layout::hit(&pages[0], &geometry, Au::points(299), y).unwrap().node, cells[1]);
+    assert_eq!(ed_layout::hit(&pages[0], Au::ZERO, y).unwrap().node, cells[0]);
+    assert_eq!(ed_layout::hit(&pages[0], Au::points(299), y).unwrap().node, cells[1]);
     // A node that is nowhere has no pages.
     assert_eq!(world.pages.pages_of(id(99, 99)), 0..0);
 }
@@ -1179,7 +1176,7 @@ fn moving_down_stays_in_the_column_under_the_caret() {
     let at = |node: NodeId| world.pages.caret(hit(node)).unwrap().1;
     assert!(at(left_one).y == at(right).y && at(left_one).x < at(right).x);
     let step = |from: NodeId, x: Au, down: bool| {
-        ed_layout::line_step(&pages[0], &geometry, at(from), x, down).map(|found| found.node)
+        ed_layout::line_step(&pages[0], at(from), x, down).map(|found| found.node)
     };
     // Down from the first paragraph of the left cell: the one under it, not the cell beside it.
     let x = Au(at(left_one).x.0 + 64);
@@ -1192,9 +1189,9 @@ fn moving_down_stays_in_the_column_under_the_caret() {
     assert_eq!((step(under, x, false), step(under, beside, false)), (Some(order[4]), Some(order[5])));
     assert_eq!(step(order[0], x, false), None);
     // The first and the last line of the page.
-    let edge = |first: bool| ed_layout::line_edge(&pages[0], &geometry, x, first).map(|found| found.node);
+    let edge = |first: bool| ed_layout::line_edge(&pages[0], x, first).map(|found| found.node);
     assert_eq!((edge(true), edge(false)), (Some(order[0]), Some(under)));
-    assert_eq!(ed_layout::text_nodes(&pages[0], &geometry).len(), order.len());
+    assert_eq!(ed_layout::text_nodes(&pages[0]).len(), order.len());
 }
 
 #[test]

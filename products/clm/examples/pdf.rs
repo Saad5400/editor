@@ -163,7 +163,8 @@ fn main() {
         println!("a Word file, {} bytes", word.len());
         return;
     }
-    let sheet = view.pages().geometry();
+    let sizes: Vec<_> =
+        (0..lists.len()).map(|page| view.pages().sheet(page)).map(|s| (s.width, s.height)).collect();
     let marks = marks(registry.landmarks(view.editor().view(), view.pages()));
     // Bold and italic text of these families is drawn from their one file.
     let styled = |digest: u128| {
@@ -171,7 +172,7 @@ fn main() {
         Some((look.of, look.heavy, look.slanted))
     };
     let sources = Sources { font: &font, weight: &|_| None, styled: &styled, image: &picture };
-    let bytes = ed_pdf::export_with(&lists, sheet.width, sheet.height, &sources, &marks).unwrap();
+    let bytes = ed_pdf::export_sized(&lists, &sizes, &sources, &marks).unwrap();
     if let Some(out) = &out {
         std::fs::write(out, &bytes).unwrap();
     }

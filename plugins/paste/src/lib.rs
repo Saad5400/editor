@@ -241,6 +241,24 @@ fn sizes(args: &Args, under: &str, count: i64, range: (i64, i64)) -> Result<Vec<
         .collect()
 }
 
+/// What a block that starts a section says: it starts one where it is put, as a block of the
+/// document.
+fn sections_said(
+    args: &Args,
+    under: &str,
+    set: &mut Vec<(&'static str, AttrValue)>,
+) -> Result<(), CommandError> {
+    for name in document::settings().chain([document::SECTION]) {
+        let said = format!("{under}{name}");
+        match args.get(&said) {
+            None | Some(AttrValue::Null) => {}
+            Some(value) if document::admits(name, value) => set.push((name, value.clone())),
+            Some(_) => return Err(CommandError::BadArg(Arc::from(said))),
+        }
+    }
+    Ok(())
+}
+
 fn blocks(args: &Args, under: &str, depth: usize) -> Result<Vec<Block>, CommandError> {
     let count = number(args, &format!("{under}n"), (0, MOST_BLOCKS), None)?;
     let mut found = Vec::new();
@@ -324,6 +342,7 @@ fn blocks(args: &Args, under: &str, depth: usize) -> Result<Vec<Block>, CommandE
                 Some(_) => return Err(bad(&said)),
             }
         }
+        sections_said(args, &under, &mut set)?;
         let quote = match args.get(&format!("{under}quote")) {
             None | Some(AttrValue::Null) => false,
             Some(AttrValue::Bool(quote)) => *quote,
@@ -376,6 +395,15 @@ fn dress(tx: &mut Tx<'_>, node: NodeId, words: &Words) -> Result<(), CommandErro
     for name in paragraph::SETTINGS {
         let said = words.set.iter().find(|(set, _)| *set == name).map(|(_, value)| value.clone());
         tx.set_attr(node, key(name), said)?;
+    }
+    // Section settings only on a block of the document itself: one put in a cell starts none.
+    // What a block already says of its section stays where the words put in it say nothing.
+    let top = tx.doc().parent_of(node) == Some(tx.doc().root().id());
+    for name in document::settings().chain([document::SECTION]) {
+        let said = words.set.iter().find(|(set, _)| *set == name).map(|(_, value)| value.clone());
+        if let Some(said) = said.filter(|_| top) {
+            tx.set_attr(node, key(name), Some(said))?;
+        }
     }
     Ok(())
 }

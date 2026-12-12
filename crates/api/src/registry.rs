@@ -93,7 +93,9 @@ struct Build {
     states: Vec<(Name, Arc<StateInit>)>,
     layouts: BTreeMap<KindId, (Name, Name, Laid)>,
     labellers: Vec<Arc<ed_layout::LabelFn>>,
+    through: Vec<Arc<ed_layout::ThroughFn>>,
     sheets: Vec<Arc<ed_layout::SheetFn>>,
+    sections: Vec<Arc<ed_layout::SectionsFn>>,
     columns: Vec<Arc<ed_layout::ColumnsFn>>,
     loose: Vec<Arc<ed_layout::LooseFn>>,
     furniture: Vec<Arc<ed_layout::FurnishFn>>,
@@ -399,6 +401,22 @@ impl Registrar<'_> {
         self.build.said.links.push(Arc::new(link));
     }
 
+    /// Where a section's pages show their numbers, for whoever reads the document as prose
+    /// (ADR 0068).
+    pub fn section_numbers<F>(&mut self, numbers: F)
+    where
+        F: Fn(
+                &ed_model::Document,
+                Option<ed_model::NodeId>,
+                &ed_layout::Geometry,
+            ) -> Option<ed_inline::SectionNumbers>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.build.said.numbers.push(Arc::new(numbers));
+    }
+
     /// What stands at the head and the foot of every page, for whoever reads the document as prose.
     pub fn page_ends<F>(&mut self, ends: F)
     where
@@ -415,6 +433,16 @@ impl Registrar<'_> {
         F: Fn(&[Arc<ed_model::Node>]) -> Vec<Option<Arc<str>>> + Send + Sync + 'static,
     {
         self.build.labellers.push(Arc::new(label));
+    }
+
+    /// Which tables are labelled through: what their cells hold is labelled as part of what holds
+    /// the table, each cell of a row counting on from the same place and the row as far as its
+    /// cell that went furthest (a contract's passages side by side in their languages).
+    pub fn label_through<F>(&mut self, through: F)
+    where
+        F: Fn(&ed_model::Node) -> bool + Send + Sync + 'static,
+    {
+        self.build.through.push(Arc::new(through));
     }
 
     /// Something drawn on every page besides the document's content: the function is handed the page
@@ -462,6 +490,15 @@ impl Registrar<'_> {
         F: Fn(&ed_model::Document, ed_layout::Geometry) -> ed_layout::Geometry + Send + Sync + 'static,
     {
         self.build.sheets.push(Arc::new(sheet));
+    }
+
+    /// Where a document's sections start and what sheet and first page number each asks for: the
+    /// function is handed the document and its own sheet (ADR 0068).
+    pub fn sections<F>(&mut self, sections: F)
+    where
+        F: Fn(&ed_model::Document, ed_layout::Geometry) -> Vec<ed_layout::Section> + Send + Sync + 'static,
+    {
+        self.build.sections.push(Arc::new(sections));
     }
 
     /// A say in how many columns the text of a document's pages is set in, and the room between
@@ -716,8 +753,14 @@ impl Registry {
         for labeller in build.labellers.drain(..) {
             layouts.label(labeller);
         }
+        for through in build.through.drain(..) {
+            layouts.label_through(through);
+        }
         for sheet in build.sheets.drain(..) {
             layouts.sheet(sheet);
+        }
+        for sections in build.sections.drain(..) {
+            layouts.section(sections);
         }
         for columns in build.columns.drain(..) {
             layouts.column(columns);

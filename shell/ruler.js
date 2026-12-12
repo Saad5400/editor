@@ -111,7 +111,9 @@ export function ruler(view, host, { lang, unit = 'cm', words = {} } = {}) {
         const { sheet, k } = state;
         const [pages, own] = [view.pages.getBoundingClientRect(), element.getBoundingClientRect()];
         const wide = sheet.width * k;
-        Object.assign(strip.style, { left: `${pages.left - own.left}px`, width: `${wide}px` });
+        // Over the caret's page, which may be narrower than the widest and stand in its middle.
+        const page = view.state.caret?.page ?? 0;
+        Object.assign(strip.style, { left: `${pages.left - own.left + (view.leftOf?.(page) ?? 0)}px`, width: `${wide}px` });
         const ratio = doc.defaultView.devicePixelRatio || 1;
         canvas.width = Math.round(wide * ratio);
         canvas.height = Math.round(22 * ratio);
@@ -212,11 +214,11 @@ export function ruler(view, host, { lang, unit = 'cm', words = {} } = {}) {
         }
         if (at === 'margin-start') {
             const value = within(at_far, LEAST * AU, sheet.width - sheet.end - ROOM * AU);
-            return { run: ['set-page', { 'margin-start': value }], line: value };
+            return { run: sheet.section ? ['set-section', { from: sheet.section, until: view.sectionAfter?.(sheet.section) ?? null, 'margin-start': value }] : ['set-page', { 'margin-start': value }], line: value };
         }
         if (at === 'margin-end') {
             const value = within(sheet.width - at_far, LEAST * AU, sheet.width - sheet.start - ROOM * AU);
-            return { run: ['set-page', { 'margin-end': value }], line: sheet.width - value };
+            return { run: sheet.section ? ['set-section', { from: sheet.section, until: view.sectionAfter?.(sheet.section) ?? null, 'margin-end': value }] : ['set-page', { 'margin-end': value }], line: sheet.width - value };
         }
         if (at === 'indent-end') {
             const value = within(sheet.width - sheet.end - at_far, 0, text - state.start - ROOM * AU);

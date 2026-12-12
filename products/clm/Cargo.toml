@@ -15,6 +15,7 @@ ed-plugin-clause.workspace = true
 ed-plugin-comment.workspace = true
 ed-plugin-field.workspace = true
 ed-plugin-image.workspace = true
+ed-plugin-languages.workspace = true
 ed-plugin-list.workspace = true
 ed-plugin-marks.workspace = true
 ed-plugin-paragraph.workspace = true

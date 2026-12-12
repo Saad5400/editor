@@ -322,6 +322,8 @@ class Reader {
         this.counts = false;
         this.field = 0;
         this.asked = '';
+        // Where each section but the last ends: the block the next starts at, and its settings.
+        this.sections = [];
     }
 
     /** A picture drawn in a run: its file read into an address, with the size it is drawn at. */
@@ -467,7 +469,14 @@ class Reader {
             this.breaks = false;
             block.set['page-break-before'] = true;
         }
-        this.blocks.push(block);
+        // A paragraph that holds a section's settings ends that section: empty, it is no text.
+        const ended = this.depth === 0 ? child(settings, 'sectPr') : null;
+        if (!ended || block.runs.length || block.list) {
+            this.blocks.push(block);
+        }
+        if (ended) {
+            this.sections.push({ at: this.blocks.length, element: ended });
+        }
     }
 
     async table(element) {
@@ -549,13 +558,66 @@ class Reader {
     }
 }
 
+/** Lengths are said in twentieths of a point: in 1/64 point, where between `least` and `most` points. */
+function length(element, name, least, most) {
+    const said = Number(value(element, name));
+    return said >= least * 20 && said <= most * 20 ? Math.round(said * 3.2) : null;
+}
+
+/** A section's sheet as `set-page` is told it: what its settings say of it. */
+function sheetOf(section, fromRight) {
+    const [size, margins] = [child(section, 'pgSz'), child(section, 'pgMar')];
+    const sides = {
+        'page-width': length(size, 'w', 72, 5000),
+        'page-height': length(size, 'h', 72, 5000),
+        'margin-top': length(margins, 'top', 0, 2000),
+        'margin-bottom': length(margins, 'bottom', 0, 2000),
+        'margin-start': length(margins, fromRight ? 'right' : 'left', 0, 2000),
+        'margin-end': length(margins, fromRight ? 'left' : 'right', 0, 2000),
+    };
+    return Object.fromEntries(Object.entries(sides).filter(([, side]) => side !== null));
+}
+
+/** The relation of the head or the foot a section shows on most pages. */
+function usual(section, name) {
+    const all = children(section, name);
+    return all.find((one) => (value(one, 'type') ?? 'default') === 'default')?.getAttributeNS(R, 'id') ?? null;
+}
+
+/** Where a section starts counting its pages again and how it writes their numbers. */
+function numbersOf(section) {
+    const counted = child(section, 'pgNumType');
+    const said = {};
+    const start = Number(value(counted, 'start'));
+    if (Number.isInteger(start) && start >= 0 && start <= 100000 && value(counted, 'start') !== null) {
+        said['page-number-start'] = start;
+    }
+    const digits = { lowerRoman: 'roman', upperRoman: 'roman-upper', hindiNumbers: 'arabic', arabicAbjad: 'arabic' }[value(counted, 'fmt')];
+    if (digits) {
+        said['page-number-digits'] = digits;
+    }
+    return said;
+}
+
+/** The last paragraph of a part that counts pages: its words, `{page}` and `{pages}` in them, and where it stands. */
+function numbered(part) {
+    const paragraphs = [...(part?.getElementsByTagNameNS(W, 'p') ?? [])].reverse();
+    for (const paragraph of paragraphs) {
+        const found = line(paragraph);
+        if (found?.text.includes('{page}')) {
+            return { text: found.text.slice(0, 100), align: found.align };
+        }
+    }
+    return null;
+}
+
 /**
  * The words of a part that stands at an end of every page, as one line: the paragraphs' text one
  * after another, the page's number and the number of pages — which Word counts — as `{page}` and
  * `{pages}`. With where the line stands: `start`, `center` or `end`. Null for a part without words.
  */
 function line(part) {
-    const paragraphs = [...(part?.getElementsByTagNameNS(W, 'p') ?? [])];
+    const paragraphs = part?.localName === 'p' ? [part] : [...(part?.getElementsByTagNameNS(W, 'p') ?? [])];
     const texts = [];
     let align = null;
     for (const paragraph of paragraphs) {
@@ -629,24 +691,35 @@ export async function read(file, { without = [] } = {}) {
     if (reader.blocks.length > 1 && last.kind === 'p' && !last.runs.length && !last.list) {
         reader.blocks.pop();
     }
-    // The sheet of the file's last section, which is the whole file's where it has one section.
-    const section = child(body, 'sectPr');
-    const [size, margins] = [child(section, 'pgSz'), child(section, 'pgMar')];
-    // Lengths are said in twentieths of a point.
-    const length = (element, name, least, most) => {
-        const said = Number(value(element, name));
-        return said >= least * 20 && said <= most * 20 ? Math.round(said * 3.2) : null;
-    };
+    // The file's sections (ADR 0068): each but the last ends at a paragraph that holds its
+    // settings, the last's stand at the body's end. The first's are the document's own; each
+    // later one starts at a block of its own, which says all of its sheet and its numbers.
+    const closing = child(body, 'sectPr');
+    const section = reader.sections[0]?.element ?? closing;
     const fromRight = on(child(section, 'bidi'));
-    const sides = {
-        'page-width': length(size, 'w', 72, 5000),
-        'page-height': length(size, 'h', 72, 5000),
-        'margin-top': length(margins, 'top', 0, 2000),
-        'margin-bottom': length(margins, 'bottom', 0, 2000),
-        'margin-start': length(margins, fromRight ? 'right' : 'left', 0, 2000),
-        'margin-end': length(margins, fromRight ? 'left' : 'right', 0, 2000),
-    };
-    const sheet = Object.fromEntries(Object.entries(sides).filter(([, side]) => side !== null));
+    const sheet = sheetOf(section, fromRight);
+    const firstNumbers = numbersOf(section);
+    for (const [index, ended] of reader.sections.entries()) {
+        const element = reader.sections[index + 1]?.element ?? closing;
+        const block = reader.blocks[ended.at];
+        if (!block || !element || block.kind === 'table') {
+            continue;
+        }
+        Object.assign(block.set, { section: true }, sheetOf(element, fromRight), numbersOf(element));
+        // Its own numbers, where it names a head or a foot of its own that counts pages.
+        for (const [name, end] of [['footerReference', 'foot'], ['headerReference', 'head']]) {
+            const id = usual(element, name);
+            const target = about.targets.get(id);
+            if (!target || id === usual(section, name)) {
+                continue;
+            }
+            const counted = numbered((await xml(found, `word/${target.to.replace(/^\//, '')}`))?.documentElement);
+            if (counted) {
+                block.set['page-numbers'] = `${end}-${counted.align}`;
+                block.set['page-number-text'] = counted.text;
+            }
+        }
+    }
     if (section) {
         sheet['page-dir'] = fromRight ? 'rtl' : 'ltr';
     }
@@ -706,6 +779,7 @@ export async function read(file, { without = [] } = {}) {
         }
     }
     return {
+        numbers: Object.keys(firstNumbers).length ? firstNumbers : null,
         content: reader.blocks.length ? said(reader.blocks.slice(0, cuts[0] ?? reader.blocks.length), '', {}, without) : null,
         // What a long file holds beyond what one `paste` takes, a part a `paste`: each starts a
         // block of its own after the one before.

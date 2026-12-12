@@ -821,6 +821,19 @@ def round_four_checks(browser, url):
     page.wait_for_timeout(100)
     painted = page.evaluate(f"""(() => {{ const v = {view}; const c = document.querySelector('.ed-page canvas'); const r = c.width / c.clientWidth, k = v.scale / 64 * r; const b = v.ask('blocks')[0];
         const d = c.getContext('2d').getImageData(b.x * k, b.y * k, 40 * r, 10 * r).data; let green = 0, blue = 0; for (let i = 0; i < d.length; i += 4) {{ green += d[i + 1] > d[i] + 40 && d[i + 1] > d[i + 2] + 40 ? 1 : 0; blue += d[i + 2] > d[i] + 40 ? 1 : 0; }} return [green, blue]; }})()""")
+    page.evaluate(f"{element}.style.setProperty('--ed-selection-text', 'rgb(230 0 200)')")
+    page.wait_for_timeout(50)
+    page.evaluate(f"{view}.draw()")
+    tinted = page.evaluate("""() => {
+        const canvas = document.querySelector('.ed-page canvas');
+        const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+        let count = 0;
+        for (let i = 0; i < data.length; i += 4) {
+            if (data[i] > 180 && data[i+1] < 70 && data[i+2] > 160) count++;
+        }
+        return count;
+    }""")
+    check('an application can choose contrasting ink for selected letters', tinted > 5, tinted)
     page.keyboard.press('End')
     page.wait_for_timeout(100)
     caret = page.evaluate(f"""(() => {{ const v = {view}; const c = v.state.caret; const f = document.querySelector('.ed-page .ed-front') ?? document.querySelectorAll('.ed-page canvas')[1]; const r = f.width / f.clientWidth, k = v.scale / 64 * r;
@@ -2920,13 +2933,13 @@ def put_checks(browser, url):
         const ignored = new DragEvent('dragover', {{ bubbles: true, cancelable: true, dataTransfer: stray }});
         view.pages.dispatchEvent(ignored);
         const fields = view.ask('fields');
-        const told = (name) => {{ const found = fields.find((one) => one.name === name); return found && [Math.round(found.x / 64), Math.round(found.y / 64), found.id.length]; }};
+        const told = (name) => {{ const found = fields.find((one) => one.name === name); return found && [Math.round(found.x / 64), Math.round(found.y / 64), found.id.length, found.height, found.floats]; }};
         const second = view.ask('blocks')[1];
         const made = puts.map((put) => [put.name, put.changed, fields.find((one) => one.id === put.id)?.name]);
         return {{ made, taken, ignored: ignored.defaultPrevented, count: fields.length, texts: view.ask('blocks').map((block) => block.text),
             inline: told('inline'), floats: told('floats'), rtl: told('rtl'),
-            wanted: [Math.round((second.x + 100 * 64 - 1600) / 64), Math.round((second.y + 30 * 64 - 480) / 64)],
-            wantedRtl: [Math.round((arabic.x - 150 * 64 - 1600) / 64), Math.round((arabic.y + 40 * 64 - 480) / 64)], line: Math.round(second.y / 64) }};
+            wanted: [Math.round((second.x + 100 * 64 - 1600) / 64), Math.round((blocks[1].y + 30 * 64 - told('floats')[3] / 2) / 64)],
+            wantedRtl: [Math.round((arabic.x - 150 * 64 - 1600) / 64), Math.round((arabic.y + 40 * 64 - told('rtl')[3] / 2) / 64)], line: Math.round(second.y / 64) }};
     }}""")
     near = lambda got, want: got is not None and abs(got[0] - want[0]) <= 1 and abs(got[1] - want[1]) <= 1
     # An editor for a contract that is the pages of a PDF: nothing is written, fields are put on
@@ -3068,6 +3081,7 @@ def put_checks(browser, url):
     check('a picture dropped on a page floats where it fell, where the application asks for that', fallen is not None and fallen[0] is True and abs(fallen[1] - 120) <= 1 and abs(fallen[2] - 70) <= 1, fallen)
     check('a field dragged from the application\'s list stands in the line where it is dropped, or floats there with the shift key, from either side',
           dropped['taken'] and not dropped['ignored'] and dropped['count'] == 3 and dropped['texts'][1].count('\ufffc') >= 1 and abs(dropped['inline'][1] - dropped['line']) <= 12 and abs(dropped['inline'][0] - 92) <= 6
+          and not dropped['inline'][4] and all(dropped[name][4] and dropped[name][3] >= 960 for name in ('floats', 'rtl'))
           and near(dropped['floats'], dropped['wanted']) and near(dropped['rtl'], dropped['wantedRtl']) and dropped['floats'][2] == 36 and dropped['made'] == [['insert-field', True, 'inline'], ['insert-field', True, 'floats'], ['insert-field', True, 'rtl']] and not faults, (dropped, faults))
 
 
@@ -3336,6 +3350,143 @@ def sheet_checks(browser, url):
           and hostile['through'] == [True] * 12 and hostile['last'] == ['Hostile words'] + ['kept'] * 12
           and not [address for address in asked if 'hostile' in address] and not faults, (hostile, asked, faults))
     page.close()
+
+
+def sections_word():
+    """A Word file of two sections, as Word keeps them: an A4 page that shows "Foot" at its foot, then a landscape one that counts its pages from 5 in Roman numerals, in the middle of a foot of its own."""
+    import io, zipfile
+    w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+    portrait = '<w:sectPr><w:footerReference w:type="default" r:id="rIdF1"/><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>'
+    wide = '<w:sectPr><w:footerReference w:type="default" r:id="rIdF2"/><w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/><w:pgMar w:top="1000" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/><w:pgNumType w:fmt="lowerRoman" w:start="5"/></w:sectPr>'
+    body = f'<w:p><w:r><w:t>Upright</w:t></w:r></w:p><w:p><w:pPr>{portrait}</w:pPr></w:p><w:p><w:r><w:t>On its side</w:t></w:r></w:p>{wide}'
+    foot = lambda inner: f'<?xml version="1.0" encoding="UTF-8"?><w:ftr {w}>{inner}</w:ftr>'
+    files = {
+        '[Content_Types].xml': '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+        '_rels/.rels': '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+        'word/_rels/document.xml.rels': '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdF1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/><Relationship Id="rIdF2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer2.xml"/></Relationships>',
+        'word/document.xml': f'<?xml version="1.0" encoding="UTF-8"?><w:document {w}><w:body>{body}</w:body></w:document>',
+        'word/footer1.xml': foot('<w:p><w:r><w:t>Foot</w:t></w:r></w:p>'),
+        'word/footer2.xml': foot('<w:p><w:r><w:t>Foot</w:t></w:r></w:p><w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:t xml:space="preserve">Page </w:t></w:r><w:fldSimple w:instr=" PAGE "><w:r><w:t>5</w:t></w:r></w:fldSimple></w:p>'),
+    }
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, 'w') as made:
+        for name, text in files.items():
+            made.writestr(name, text)
+    return base64.b64encode(out.getvalue()).decode()
+
+
+def sections_checks(browser, url):
+    """Pages of other sizes, sides, margins and numbers in one document (ADR 0068): set up for a page, from a page on, for a section; shown each on its own sheet in the middle of the widest, found by a click, drawn small, fitted, numbered, taken back, copied with what they say, read from a Word file."""
+    faults = []
+    page = browser.new_page(viewport={'width': 1100, 'height': 900})
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    page.goto(url)
+    page.wait_for_function('window.editor !== undefined')
+    pt = 96 / 72
+    page.keyboard.type('one')
+    page.keyboard.press('Enter')
+    page.keyboard.type('two')
+    page.keyboard.press('Enter')
+    page.keyboard.type('three')
+    # A section at the start of the last block, and one at the start of the one before.
+    page.keyboard.press('Home')
+    page.evaluate("window.editor.run('insert-section')")
+    page.keyboard.press('ArrowUp')
+    page.keyboard.press('Home')
+    page.evaluate("window.editor.run('insert-section')")
+    sides = lambda: page.evaluate("window.editor.ask('pages').map((one) => [one.width / 64, one.height / 64, one.orientation])")
+    check("a section break starts a page: three pages of the document's A4", sides() == [[595, 842, 'portrait']] * 3, sides())
+    done = page.evaluate("window.editor.pageSetup({ 'page-width': 842 * 64, 'page-height': 595 * 64 }, { apply: 'page', page: 1 })")
+    check('the second page alone is turned on its side', done is True and sides() == [[595, 842, 'portrait'], [842, 595, 'landscape'], [595, 842, 'portrait']], sides())
+    done = page.evaluate("window.editor.pageSetup({ 'page-width': 612 * 64, 'page-height': 792 * 64 }, { apply: 'from', page: 2 })")
+    check('from the third page on the pages are Letter', done is True and sides() == [[595, 842, 'portrait'], [842, 595, 'landscape'], [612, 792, 'portrait']], sides())
+    shown = page.evaluate("""() => {
+        const view = window.editor;
+        view.revealPage(0);
+        view.setZoom(0.3);
+        const area = view.pages.getBoundingClientRect();
+        const each = [0, 1, 2].map((n) => {
+            const element = document.querySelector(`.ed-page[data-page="${n}"]`);
+            const box = element?.getBoundingClientRect();
+            return box && { left: Math.round(box.left - area.left), top: Math.round(box.top - area.top), width: Math.round(box.width), height: Math.round(box.height), at: Math.round(view.pageTop(n)) };
+        });
+        return { each, wide: Math.round(area.width), scale: view.scale };
+    }""")
+    each, scale = shown['each'], shown['scale']
+    near = lambda a, b: abs(a - b) <= 1.5
+    check('each page is as large as its sheet and stands in the middle of the widest, where pageTop says',
+          None not in each and near(shown['wide'], 842 * scale)
+          and all(near(one['width'], w * scale) and near(one['height'], h * scale) and near(one['left'], (842 - w) * scale / 2) and near(one['top'], one['at'])
+                  for one, (w, h) in zip(each, [(595, 842), (842, 595), (612, 792)])) and near(each[1]['top'], each[0]['top'] + 842 * scale + 16) and near(each[2]['top'], each[1]['top'] + 595 * scale + 16), shown)
+    # A click on the words of the landscape page finds them there, and one on the Letter page its own.
+    for text in ['two', 'three']:
+        one = page.evaluate("""(text) => {
+            const view = window.editor;
+            const block = view.ask('blocks').find((found) => found.text === text);
+            view.revealPage(block.page);
+            const box = view.boxOf({ page: block.page, x: block.x, y: block.y, width: 0, height: 0 });
+            return { page: block.page, x: block.x, box };
+        }""", text)
+        page.mouse.click(one['box']['left'] + 12 * scale, one['box']['top'] + 6 * scale)
+        caret = page.evaluate('window.editor.state.caret')
+        check(f'a click on the words of page {one["page"] + 1} puts the caret there, as far in as clicked',
+              caret and caret['page'] == one['page'] and abs(caret['x'] - (one['x'] + 12 * 64)) < 5 * 64, (one, caret))
+    page.evaluate('window.editor.revealPage(1)')
+    ink = page.evaluate(INK, 1)
+    check("the landscape page's words start at its own margin", ink and near(ink['left'], 72 * scale), ink)
+    small = page.evaluate("""() => {
+        const view = window.editor;
+        return [0, 1, 2].map((n) => { const canvas = document.createElement('canvas'); view.thumbnail(n, canvas, 120); return Math.round(parseFloat(canvas.style.height)); });
+    }""")
+    check('a page drawn small has its own shape', small == [round(120 * 842 / 595), round(120 * 595 / 842), round(120 * 792 / 612)], small)
+    fitted = page.evaluate("""() => {
+        const view = window.editor;
+        view.fitWidth();
+        return { wide: view.pageWidth, room: view.host.clientWidth - 2 * view.gaps.side };
+    }""")
+    check('fitting the width fits the widest page', abs(fitted['wide'] - fitted['room']) < 2, fitted)
+    page.evaluate('window.editor.setZoom(0.5)')
+    # The landscape page's section counts its pages again from 1, in Roman numerals, at the middle of its foot.
+    numbered = page.evaluate("""() => {
+        const view = window.editor;
+        const done = view.pageSetup({ 'page-numbers': 'foot-center', 'page-number-start': 1, 'page-number-digits': 'roman' }, { apply: 'section', page: 1 });
+        return { done, pages: view.ask('pages').map((one) => [one.shown, one.numbers.place, one.numbers.digits]) };
+    }""")
+    check('a section counts its pages again in its own digits, and the next goes on from it', numbered['done'] is True
+          and numbered['pages'] == [[1, 'none', 'latin'], [1, 'foot-center', 'roman'], [2, 'none', 'latin']], numbered)
+    page.evaluate('window.editor.revealPage(1)')
+    foot = page.evaluate(INK, 1)
+    scale = page.evaluate('window.editor.scale')
+    check('the number is drawn at the foot of the landscape page, under its text', foot and foot['bottom'] > (595 - 72) * scale and foot['bottom'] < 595 * scale, foot)
+    undone = page.evaluate("""() => { window.editor.undo(); return window.editor.ask('pages').map((one) => one.numbers.place); }""")
+    check('undo takes the numbers back', undone == ['none', 'none', 'none'], undone)
+    # What is copied says its sections; put in again, the pages are as they were.
+    page.keyboard.press('Control+a')
+    copied = page.evaluate("""() => {
+        const view = window.editor;
+        const html = view.engine.picked_html();
+        view.run('delete-backward');
+        const emptied = view.ask('pages').length;
+        const done = view.bring(html, { after: true });
+        return { html, emptied, done, pages: view.ask('pages').map((one) => [one.width / 64, one.height / 64]) };
+    }""")
+    check('copied blocks carry their sections, and put in again make the same pages', 'section=1' in copied['html'] and 'page-width=53888' in copied['html']
+          and copied['emptied'] == 1 and copied['pages'][-3:] == [[595, 842], [842, 595], [612, 792]], copied)
+    page.close()
+    # A Word file of two sections: the first's sheet is the document's, the second a page of its own.
+    word = browser.new_page(viewport={'width': 1100, 'height': 900})
+    word.on('pageerror', lambda e: faults.append(str(e)))
+    word.goto(url)
+    word.wait_for_function('window.editor !== undefined')
+    read = word.evaluate("""async (packed) => {
+        const view = window.editor;
+        const done = await view.bringWord(Uint8Array.from(atob(packed), (letter) => letter.charCodeAt(0)), { sheet: true });
+        return { done, pages: view.ask('pages').map((one) => [Math.round(one.width / 64), Math.round(one.height / 64), Math.round(one.top / 64), one.shown, one.numbers.place, one.numbers.digits, one.numbers.text]) };
+    }""", sections_word())
+    check("a Word file's sections come in: an upright A4 page, then a landscape page of another top margin counting from v in the middle of its foot",
+          read['done'] is True and read['pages'] == [[595, 842, 72, 1, 'none', 'latin', '{page}'], [842, 595, 50, 5, 'foot-center', 'roman', 'Page {page}']], read)
+    word.close()
+    check('nothing went wrong on the pages', not faults, faults)
 
 
 def review_checks(browser, url):
@@ -4107,6 +4258,10 @@ def main():
         # A look chosen with nothing picked lights its button and shows in the next letter typed.
         lit = lambda: page.evaluate("document.querySelector('button[data-run=\"toggle-bold\"]').classList.contains('on')")
         check('no button is lit over plain text', not lit())
+        arabic_bold = """() => document.querySelector('.ed-input').dispatchEvent(new KeyboardEvent('keydown',
+            {key: 'لا', code: 'KeyB', ctrlKey: true, bubbles: true, cancelable: true}))"""
+        check('Ctrl+B toggles bold with the Arabic layout', not page.evaluate(arabic_bold) and lit())
+        check('Ctrl+B turns bold off again', not page.evaluate(arabic_bold) and not lit())
         was = [state()['caret'], page.evaluate('window.editor.host.scrollTop')]
         page.keyboard.press('PageDown')
         now = [state()['caret'], page.evaluate('window.editor.host.scrollTop')]
@@ -5490,6 +5645,7 @@ def main():
             one_cell_checks(browser, url)
             sheet_checks(browser, url)
             review_checks(browser, url)
+            sections_checks(browser, url)
             synth_checks(browser, url)
             list_checks(browser, url)
             small_checks(browser, url)
@@ -5736,6 +5892,7 @@ def main():
         one_cell_checks(browser, url)
         sheet_checks(browser, url)
         review_checks(browser, url)
+        sections_checks(browser, url)
         synth_checks(browser, url)
         list_checks(browser, url)
         small_checks(browser, url)

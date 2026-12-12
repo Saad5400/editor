@@ -157,7 +157,7 @@ fn main() {
     );
 
     let started = Instant::now();
-    let lists: Vec<_> = pages.pages().iter().take(50).map(|page| paint(page, &sheet)).collect();
+    let lists: Vec<_> = pages.pages().iter().take(50).map(paint).collect();
     let painted = started.elapsed();
     let bytes: Vec<_> = lists.iter().map(ed_display::encode).collect();
     println!(

@@ -15,7 +15,9 @@ use ed_api::layout::{Geometry, Paginator, Policy};
 use ed_api::model::{AttrValue, Document, NodeId};
 use ed_api::{Name, attr_key, kind_id, prop_key};
 use ed_clm_import::{ImportError, Report, import, registry};
-use ed_product_clm::{clause, document, field, heading, image, list, marks, paragraph, quote, rule, table};
+use ed_product_clm::{
+    clause, document, field, heading, image, languages, list, marks, paragraph, quote, rule, table,
+};
 use ed_testkit::text_blocks;
 
 /// The document a JSON text makes, checked: sound, within the rules of the plugins, and laid out.
@@ -630,6 +632,19 @@ fn the_sheet_the_old_document_said_comes_over() {
     let counted: Vec<(&str, usize)> =
         report.left_out.iter().map(|(what, count)| (what.as_str(), *count)).collect();
     assert_eq!(counted, [("the page layout's orientation", 1)]);
+    // One sheet for the whole document: on the root, and no block starts a section of its own
+    // (ADR 0068).
+    let json = r#"{"type":"doc","attrs":{"pageLayout":{"width":1122.533,"height":793.733,"orientation":"landscape"}},
+      "content":[{"type":"paragraph","content":[{"type":"text","text":"a"}]},{"type":"paragraph","content":[{"type":"text","text":"b"}]}]}"#;
+    let (doc, _) = made(json);
+    assert_eq!(said(&doc, document::PAGE_WIDTH), au(1122.533));
+    let blocks = ed_api::text_nodes(&doc);
+    assert_eq!(blocks.len(), 2);
+    for block in blocks {
+        for name in std::iter::once(document::SECTION).chain(document::settings()) {
+            assert_eq!(attr(&doc, block, name), None, "{name}");
+        }
+    }
     // Without a direction the sheet starts at the left; what is not said is not set.
     let json = r#"{"type":"doc","attrs":{"dir":"ltr","pageLayout":{"width":0,"margins":{"left":120,"right":"x","bottom":0}}}}"#;
     let (doc, report) = made(json);
@@ -926,6 +941,81 @@ fn text_set_side_by_side_comes_over_as_a_table_without_lines() {
     let (doc, _) = made(plain);
     let table = doc.parent_of(doc.parent_of(text_blocks(&doc)[0]).unwrap()).unwrap();
     assert_eq!(attr(&doc, table, table::LINES), None);
+}
+
+#[test]
+fn a_row_of_languages_keeps_its_widths_parts_and_the_way_each_language_reads() {
+    let cell = |lang: &str, text: &str| {
+        let content = if text.is_empty() {
+            r#"{"type":"paragraph"}"#.to_owned()
+        } else {
+            format!(r#"{{"type":"paragraph","content":[{{"type":"text","text":"{text}"}}]}}"#)
+        };
+        format!(r#"{{"type":"parallelCell","attrs":{{"lang":"{lang}"}},"content":[{content}]}}"#)
+    };
+    let row = |attrs: &str, cells: &[String]| {
+        format!(r#"{{"type":"parallelRow","attrs":{{{attrs}}},"content":[{}]}}"#, cells.join(","))
+    };
+    let json = format!(
+        r#"{{"type":"doc","attrs":{{"dir":"rtl"}},"content":[{},{},{},{}]}}"#,
+        row(r#""widths":"narrow-end""#, &[cell("ar", "أولاً"), cell("en", "")]),
+        row(r#""widths":"narrow-end""#, &[cell("ar", ""), cell("en", "Second")]),
+        row(r#""widths":"even""#, &[cell("ar", "ثالثاً"), cell("en", "Third")]),
+        row(r#""widths":"even""#, &[cell("ar", "1"), cell("en", "2"), cell("x-c1", "")]),
+    );
+    let (doc, report) = made(&json);
+    assert!(report.left_out.is_empty(), "{:?}", report.left_out);
+    let blocks = text_blocks(&doc);
+    assert_eq!(blocks.len(), 9);
+    let table_of = |at: usize| doc.parent_of(doc.parent_of(blocks[at]).unwrap()).unwrap();
+    // Rows of other widths, or as many columns, are tables of their own.
+    assert_eq!(table_of(0), table_of(3));
+    assert_ne!(table_of(3), table_of(4));
+    assert_ne!(table_of(4), table_of(6));
+    // A narrower end column takes a third of the line.
+    let width = |at: usize| match attr(&doc, doc.parent_of(blocks[at]).unwrap(), table::WIDTH) {
+        Some(AttrValue::Int(units)) => units,
+        other => panic!("{other:?}"),
+    };
+    assert!((width(0) - 2 * width(1)).abs() <= 1, "{} {}", width(0), width(1));
+    // An empty English cell, and a figure with no letters, read as their language; a custom column says nothing.
+    let dir = |at: usize| attr(&doc, blocks[at], paragraph::DIRECTION);
+    assert_eq!(
+        [dir(1), dir(2), dir(6), dir(7), dir(8)],
+        [word("ltr"), word("rtl"), word("rtl"), word("ltr"), None]
+    );
+    assert_eq!(dir(0), None, "the letters say it");
+}
+
+#[test]
+fn a_table_of_languages_says_its_languages_part_gap_what_each_row_shows_and_each_translation() {
+    let json = r#"{"type":"doc","content":[
+      {"type":"parallelRow","attrs":{"section":"s-1","gap":"lg","show":"en"},"content":[
+        {"type":"parallelCell","attrs":{"lang":"ar"},"content":[{"type":"paragraph","content":[{"type":"text","text":"نص"}]}]},
+        {"type":"parallelCell","attrs":{"lang":"en","translatedFrom":"ar","sourceDigest":"d1","ownDigest":"d2"},"content":[{"type":"paragraph","content":[{"type":"text","text":"Text"}]}]}]},
+      {"type":"parallelRow","attrs":{"section":"s-1","gap":"lg"},"content":[
+        {"type":"parallelCell","attrs":{"lang":"ar"},"content":[{"type":"paragraph"}]},
+        {"type":"parallelCell","attrs":{"lang":"en"},"content":[{"type":"paragraph"}]}]}]}"#;
+    let (doc, report) = made(json);
+    assert!(report.left_out.is_empty(), "{:?}", report.left_out);
+    let blocks = text_blocks(&doc);
+    let cell = |at: usize| doc.parent_of(blocks[at]).unwrap();
+    let grid = doc.parent_of(cell(0)).unwrap();
+    assert_eq!(grid, doc.parent_of(cell(3)).unwrap());
+    assert_eq!(attr(&doc, grid, languages::LANGUAGES), word("ar en"));
+    assert_eq!(attr(&doc, grid, languages::PART), word("s-1"));
+    assert_eq!(attr(&doc, grid, languages::GAP), word("lg"));
+    let langs: Vec<_> = (0..4).map(|at| attr(&doc, cell(at), languages::LANG)).collect();
+    assert_eq!(langs, [word("ar"), word("en"), word("ar"), word("en")]);
+    // What a row shows is said on its first cell.
+    let shows: Vec<_> = (0..4).map(|at| attr(&doc, cell(at), languages::SHOW)).collect();
+    assert_eq!(shows, [word("en"), None, None, None]);
+    let said = |name: &str| attr(&doc, cell(1), name);
+    assert_eq!(
+        [said(languages::FROM), said(languages::SOURCE_DIGEST), said(languages::OWN_DIGEST)],
+        [word("ar"), word("d1"), word("d2")]
+    );
+    assert_eq!(attr(&doc, cell(0), languages::FROM), None);
 }
 
 #[test]
@@ -1648,16 +1738,23 @@ fn a_contract_that_is_pdf_pages_of_another_size_is_set_on_a_sheet_of_that_size()
         assert_eq!(usual.0, (None, None), "{sheet}");
         assert_eq!(usual.1, (Some(595 * 64), Some(842 * 64)), "{sheet}");
     }
-    // A page that is not as the sheet is — one that lies on its side — is shown whole, as wide
-    // as the sheet, and its field stands at its shares of the page's own picture.
+    // A page that is not as the sheet is — one that lies on its side — is a section of its own
+    // size, its picture over the whole of it, and its field stands at its shares of that page
+    // (ADR 0068).
     let lying = read(r#","pdfSheets":[{"width":842,"height":595}]"#);
-    assert_eq!(lying.0, (None, None), "the sheet is as it was");
-    let tall = lying.1.1.unwrap();
-    assert_eq!(lying.1.0, Some(595 * 64));
-    assert!((26_900..26_920).contains(&tall), "595 points wide, in the page's own shape: {tall}");
-    assert_eq!(lying.2, (Some(595 * 32), Some(595 * 16)), "half across the picture, a quarter of it wide");
-    // A page the file says is turned a quarter is as wide as it is tall; one that says no size
-    // is as large as the sheet.
+    assert_eq!(lying.0, (None, None), "the document's own sheet is as it was");
+    assert_eq!(lying.1, (Some(842 * 64), Some(595 * 64)));
+    assert_eq!(lying.2, (Some(421 * 64), Some(842 * 16)), "half across the page, a quarter of it wide");
+    let (doc, _) = made(&json(r#","pdfSheets":[{"width":842,"height":595}]"#));
+    let block = text_blocks(&doc)[0];
+    assert_eq!(attr(&doc, block, document::SECTION), Some(AttrValue::Bool(true)));
+    assert_eq!(attr(&doc, block, document::PAGE_WIDTH), Some(AttrValue::Int(842 * 64)));
+    // The page after one of its own size starts a section again, on the document's sheet.
+    let two = r#"{"type":"doc","attrs":{"pdfSheets":[{"width":842,"height":595},{"width":595,"height":842}]},"content":[{"type":"pdfPage","attrs":{"number":1}},{"type":"pdfPage","attrs":{"number":2}}]}"#;
+    let (doc, _) = made(two);
+    let blocks = text_blocks(&doc);
+    assert_eq!(attr(&doc, blocks[1], document::SECTION), Some(AttrValue::Bool(true)));
+    assert_eq!(attr(&doc, blocks[1], document::PAGE_WIDTH), None);
     assert_eq!(read(r#","pdfSheets":[{"width":595,"height":842,"rotation":270}]"#), lying);
     assert_eq!(read(r#","pdfSheets":[{"width":5,"height":595}]"#).1, (Some(595 * 64), Some(842 * 64)));
 }
@@ -1820,4 +1917,45 @@ fn what_stands_in_a_clause_that_was_left_is_left_with_it() {
     let gone = run(&doc, clause::REMOVE_CLAUSE, about("outer"));
     assert_eq!(texts(&gone), ["Next", "next words"]);
     gone.check().unwrap();
+}
+
+#[test]
+fn a_clause_and_its_translations_beside_it_have_one_number() {
+    let clause = |id: &str, title: &str| {
+        format!(
+            r#"{{"type":"clause","attrs":{{"id":"{id}","ordered":true}},"content":[{{"type":"clauseTitle","content":[{{"type":"text","text":"{title}"}}]}},{{"type":"clauseBody","content":[{{"type":"paragraph","content":[{{"type":"text","text":"{title} body"}}]}}]}}]}}"#
+        )
+    };
+    let cell = |lang: &str, inner: &str| {
+        format!(r#"{{"type":"parallelCell","attrs":{{"lang":"{lang}"}},"content":[{inner}]}}"#)
+    };
+    let row = |ar: &str, en: &str| {
+        format!(r#"{{"type":"parallelRow","content":[{},{}]}}"#, cell("ar", ar), cell("en", en))
+    };
+    let json = format!(
+        r#"{{"type":"doc","content":[{},{},{},{}]}}"#,
+        clause("c0", "Before"),
+        row(&format!("{},{}", clause("a1", "AR one"), clause("a2", "AR two")), &clause("e1", "EN one")),
+        row(&clause("a3", "AR three"), &clause("e3", "EN three")),
+        clause("c9", "After")
+    );
+    let (doc, report) = made(&json);
+    assert!(report.left_out.is_empty(), "{:?}", report.left_out);
+    let labels = registry().unwrap().layouts().labels(&doc);
+    let numbered: Vec<(String, String)> = text_blocks(&doc)
+        .into_iter()
+        .filter_map(|block| Some((doc.text(block).unwrap(), labels.get(&block)?.to_string())))
+        .collect();
+    let expected = [
+        ("Before", "1."),
+        ("AR one", "2."),
+        ("AR two", "3."),
+        ("EN one", "2."),
+        ("AR three", "4."),
+        ("EN three", "4."),
+        ("After", "5."),
+    ];
+    let expected: Vec<(String, String)> =
+        expected.iter().map(|(a, b)| ((*a).to_owned(), (*b).to_owned())).collect();
+    assert_eq!(numbered, expected);
 }

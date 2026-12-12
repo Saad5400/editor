@@ -187,7 +187,7 @@ pub fn writer_in(fonts: Option<Arc<Fonts>>) -> Arc<ed_bind_server::Writer> {
 /// `fields` — each field's `id`, its `page` counted from nought, and its box there (`x`, `y`
 /// from the page's top left corner, `width`, `height`), all in points. A page of a contract
 /// that is a PDF is as large as it was, and what stands on it is told on that size. A cover
-/// before the first page is not counted.
+/// before the first page is not counted. A page of a section is as large as its section's sheet.
 pub fn placer(fonts: Arc<Fonts>) -> Arc<ed_bind_server::Writer> {
     let registry = Registry::build(&ed_product_clm::plugins()).ok();
     Arc::new(move |doc: &Document| {
@@ -196,7 +196,6 @@ pub fn placer(fonts: Arc<Fonts>) -> Arc<ed_bind_server::Writer> {
         pages.set_resources(Resources::new().with(Arc::clone(&fonts)));
         pages.update(doc);
         pages.run(usize::MAX);
-        let sheet = pages.geometry();
         let own = own_sheets(doc);
         let points = |length: Au| f64::from(length.0) / 64.0;
         // Each page's size, and for one of a size of its own where its picture lies and how
@@ -206,7 +205,9 @@ pub fn placer(fonts: Arc<Fonts>) -> Arc<ed_bind_server::Writer> {
             .collect();
         let as_large: Vec<serde_json::Value> = sized
             .iter()
-            .map(|own| {
+            .enumerate()
+            .map(|(page, own)| {
+                let sheet = pages.sheet(page);
                 let (width, height) = own.map_or((sheet.width, sheet.height), |(.., size)| size);
                 serde_json::json!({ "width": points(width), "height": points(height) })
             })
@@ -422,9 +423,13 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
         let weight = |digest: u128| {
             by_digest.iter().find(|(found, ..)| *found == digest).and_then(|(.., weight)| *weight)
         };
-        let sheet = pages.geometry();
+        // Each page is as large as its section's sheet (ADR 0068).
+        let sheets: Vec<(Au, Au)> = (0..pages.pages().len())
+            .map(|page| pages.sheet(page))
+            .map(|sheet| (sheet.width, sheet.height))
+            .collect();
         let has = |src: &str| picture(src).is_some();
-        let covered = papered(&mut lists, wanted, (sheet.width, sheet.height), &has)?;
+        let covered = papered(&mut lists, wanted, &sheets, &has)?;
         let styled = |digest: u128| {
             let look = fonts.by_digest(digest)?.look()?;
             Some((look.of, look.heavy, look.slanted))
@@ -433,7 +438,7 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
         // Text that leads somewhere can be clicked in the file, and its titles are listed beside
         // its pages.
         let found = registry.landmarks(doc, &pages);
-        let (sizes, marks) = sized(&mut lists, doc, wanted, (sheet.width, sheet.height), found, covered);
+        let (sizes, marks) = sized(&mut lists, doc, wanted, &sheets, found, covered);
         ed_pdf::export_sized(&lists, &sizes, &sources, &marks).map_err(|error| format!("{error:?}"))
     }))
 }
@@ -475,16 +480,19 @@ fn sized(
     lists: &mut [ed_api::display::List],
     doc: &Document,
     wanted: &ed_bind_server::Wanted,
-    sheet: (Au, Au),
+    sheets: &[(Au, Au)],
     found: ed_api::Landmarks,
     covered: usize,
 ) -> (Vec<(Au, Au)>, ed_pdf::Marks) {
+    let first = sheets.first().copied().unwrap_or((Au::points(595), Au::points(842)));
     // A page of a file that was of another size than the sheet is as large as it was again:
     // what stands on it is drawn from its picture's corner, as much larger as the picture is
     // — and the places that lead somewhere on it, and its titles, go with it. The picture
     // behind every page is as large as the page.
     let own = own_sheets(doc);
-    let mut sizes = vec![sheet; lists.len()];
+    let mut sizes: Vec<(Au, Au)> = (0..lists.len())
+        .map(|list| list.checked_sub(covered).and_then(|page| sheets.get(page)).copied().unwrap_or(first))
+        .collect();
     let mut moves = vec![None; lists.len()];
     for ((list, size), moved) in lists.iter_mut().zip(&mut sizes).zip(&mut moves) {
         if let Some((from, by, as_large)) = own_size(list, &own) {
@@ -698,20 +706,22 @@ fn resized(list: &mut ed_api::display::List, from: ed_api::display::Rect, by: f6
 fn papered(
     lists: &mut Vec<ed_api::display::List>,
     wanted: &ed_bind_server::Wanted,
-    (width, height): (Au, Au),
+    sheets: &[(Au, Au)],
     has: &dyn Fn(&str) -> bool,
 ) -> Result<usize, String> {
-    let whole = |src: &str| -> Result<Item, String> {
+    let first = sheets.first().copied().unwrap_or((Au::points(595), Au::points(842)));
+    let whole_on = |src: &str, (width, height): (Au, Au)| -> Result<Item, String> {
         if !has(src) {
             return Err(format!("the picture {src} was not sent along"));
         }
         let rect = ed_api::display::Rect { x: Au::ZERO, y: Au::ZERO, width, height };
         Ok(Item::Image { src: Arc::from(src), rect })
     };
+    let whole = |src: &str| whole_on(src, first);
     if let Some(src) = &wanted.backdrop {
-        let behind = whole(src)?;
-        for list in lists.iter_mut() {
-            list.items.insert(0, behind.clone());
+        for (page, list) in lists.iter_mut().enumerate() {
+            let behind = whole_on(src, sheets.get(page).copied().unwrap_or(first))?;
+            list.items.insert(0, behind);
             // The texts of a page say which item each belongs to: all have moved one on.
             for text in &mut list.texts {
                 text.item = text.item.saturating_add(1);
@@ -855,7 +865,7 @@ mod tests {
             links: vec![(1, rect(100, 250, 50, 20), Arc::from("https://example.com"))],
             titles: vec![(1, "A title".to_owned(), 1, points(300))],
         };
-        let (sizes, marks) = sized(&mut lists, &doc, &wanted, sheet, found, 0);
+        let (sizes, marks) = sized(&mut lists, &doc, &wanted, &[sheet], found, 0);
         assert_eq!(sizes, [sheet, (points(842), points(595))]);
         let rects: Vec<Rect> = lists[1]
             .items

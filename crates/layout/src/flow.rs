@@ -179,7 +179,8 @@ fn run_inner(
         if cx.layouts.hides(child) || cx.aside.contains(&child.id()) || cx.folded.contains(&child.id()) {
             continue;
         }
-        let rules = cx.layouts.rules(child);
+        let mut rules = cx.layouts.rules(child);
+        rules.keep.break_before |= cx.breaks.contains(&child.id());
         let child_resume = inner.take();
         let gap = room_before(
             previous.map(|(_, after, _)| after),

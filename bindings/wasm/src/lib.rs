@@ -47,6 +47,8 @@ pub const PAGES_COMPLETE: u32 = 4;
 pub const PAGES_GAVE_UP: u32 = 8;
 /// What this view has folded away is other than it was before the request.
 pub const FOLDS_CHANGED: u32 = 16;
+/// The document has sections: its pages may be of other sheets (`Session::page_sheets`).
+pub const SECTIONS: u32 = 32;
 
 /// No page: the caret is nowhere.
 pub const NOWHERE: u32 = u32::MAX;
@@ -1215,6 +1217,9 @@ impl Session {
         if (self.view.folded(), self.view.folded_whole()) != folded {
             flags |= FOLDS_CHANGED;
         }
+        if pages.sections().nth(1).is_some() {
+            flags |= SECTIONS;
+        }
         let mut out = Out::default();
         out.word(MAGIC);
         out.word(VERSION);
@@ -1288,9 +1293,8 @@ impl Session {
             out.count(0);
             return out.0;
         };
-        let geometry = pages.geometry();
-        let boxes = ed_layout::boxes_of_page(made, &geometry);
-        let grids = ed_layout::grids_in(&boxes, geometry.rtl);
+        let boxes = ed_layout::boxes_of_page(made);
+        let grids = ed_layout::grids_in(&boxes, made.sheet.rtl);
         out.count(grids.len());
         for (_, at, grid) in grids {
             for side in [at.x, at.y, at.width, at.height] {
@@ -1468,6 +1472,56 @@ impl Session {
             out.au(caret.height);
         }
         out.0
+    }
+
+    /// Each page made, as JSON: its sheet in 1/64 point (`width`, `height`, `top`, `bottom`,
+    /// `start`, `end`, `rtl`), the number it shows (`shown`), the block its section starts at
+    /// (`section`, null in the document's own), and the block of the document its text starts in
+    /// (`first`) with whether an earlier page holds that block's start (`continues`) and the block
+    /// after it (`next`) (ADR 0068).
+    pub fn page_sheets(&self) -> String {
+        let pages = self.view.pages();
+        let doc = self.view.editor().view();
+        let id = |node: Option<ed_model::NodeId>| {
+            node.map_or_else(|| "null".to_owned(), |node| format!("\"{node}\""))
+        };
+        let order: Vec<ed_model::NodeId> = match doc.root().body() {
+            ed_model::Body::Blocks(children) => children
+                .iter()
+                .map(ed_model::Child::node)
+                .filter(|child| child.is_live() && !ed_api::is_hidden(child))
+                .map(|child| child.id())
+                .collect(),
+            _ => Vec::new(),
+        };
+        let after = |node: Option<ed_model::NodeId>| {
+            let at = order.iter().position(|found| Some(*found) == node)?;
+            order.get(at.saturating_add(1)).copied()
+        };
+        let each: Vec<String> = pages
+            .pages()
+            .iter()
+            .map(|page| {
+                let sheet = page.sheet;
+                let (first, continues) = page.first_block().map_or((None, false), |(node, more)| (Some(node), more));
+                format!(
+                    r#"{{"width":{},"height":{},"top":{},"bottom":{},"start":{},"end":{},"rtl":{},"shown":{},"section":{},"first":{},"continues":{},"next":{}}}"#,
+                    sheet.width.0,
+                    sheet.height.0,
+                    sheet.top.0,
+                    sheet.bottom.0,
+                    sheet.start.0,
+                    sheet.end.0,
+                    sheet.rtl,
+                    page.shown,
+                    id(page.section),
+                    id(first),
+                    continues,
+                    id(after(first))
+                )
+            })
+            .collect();
+        format!("[{}]", each.join(","))
     }
 
     /// The sheet the pages are made on now — the document's own where it says one —: its width
@@ -1819,10 +1873,7 @@ impl Session {
                 let pages = self.view.pages();
                 let there: BTreeSet<ed_model::NodeId> =
                     pages.pages().get(page).map_or_else(BTreeSet::new, |page| {
-                        ed_layout::boxes_of_page(page, &pages.geometry())
-                            .iter()
-                            .map(|(part, _)| part.node)
-                            .collect()
+                        ed_layout::boxes_of_page(page).iter().map(|(part, _)| part.node).collect()
                     });
                 let about = |record: &ed_api::Told| record.of.or(record.at.map(|(node, _)| node));
                 let on_it = |record: &ed_api::Told| about(record).is_some_and(|node| there.contains(&node));
@@ -2249,6 +2300,10 @@ macro_rules! export {
 
             pub fn sheet(&self) -> Vec<u8> {
                 self.0.sheet()
+            }
+
+            pub fn page_sheets(&self) -> String {
+                self.0.page_sheets()
             }
 
             pub fn picked_text(&self) -> String {

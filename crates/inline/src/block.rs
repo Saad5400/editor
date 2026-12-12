@@ -51,6 +51,8 @@ struct Looks<'a> {
 pub struct PageNumbers {
     pub number: usize,
     pub pages: usize,
+    /// How the numbers are written.
+    pub digits: Digits,
 }
 
 impl PageNumbers {
@@ -59,7 +61,61 @@ impl PageNumbers {
         if !text.contains('{') {
             return text.to_owned();
         }
-        text.replace("{page}", &self.number.to_string()).replace("{pages}", &self.pages.to_string())
+        let (number, pages) = (numeral(self.number, self.digits), numeral(self.pages, self.digits));
+        text.replace("{page}", &number).replace("{pages}", &pages)
+    }
+}
+
+/// How a page's number is written: 1 2 3, ١ ٢ ٣, i ii iii or I II III.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Digits {
+    #[default]
+    Latin,
+    Arabic,
+    Roman,
+    RomanUpper,
+}
+
+/// A number written in a way of writing numbers; in Roman numerals only from one to 3999, and in
+/// Latin digits otherwise.
+pub fn numeral(number: usize, digits: Digits) -> String {
+    let latin = number.to_string();
+    match digits {
+        Digits::Arabic => latin
+            .chars()
+            .map(|digit| {
+                digit
+                    .to_digit(10)
+                    .and_then(|value| char::from_u32(0x0660_u32.saturating_add(value)))
+                    .unwrap_or(digit)
+            })
+            .collect(),
+        Digits::Roman | Digits::RomanUpper if (1..4000).contains(&number) => {
+            const PARTS: [(usize, &str); 13] = [
+                (1000, "m"),
+                (900, "cm"),
+                (500, "d"),
+                (400, "cd"),
+                (100, "c"),
+                (90, "xc"),
+                (50, "l"),
+                (40, "xl"),
+                (10, "x"),
+                (9, "ix"),
+                (5, "v"),
+                (4, "iv"),
+                (1, "i"),
+            ];
+            let (mut left, mut out) = (number, String::new());
+            for (value, letters) in PARTS {
+                while left >= value {
+                    out.push_str(letters);
+                    left = left.saturating_sub(value);
+                }
+            }
+            if digits == Digits::RomanUpper { out.to_uppercase() } else { out }
+        }
+        Digits::Latin | Digits::Roman | Digits::RomanUpper => latin,
     }
 }
 

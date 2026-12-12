@@ -11,7 +11,8 @@ use ed_api::model::{
 };
 use ed_api::{Name, Registry, attr_key, kind_id, prop_key};
 use ed_product_clm::{
-    FOUNDER, clause, document, field, heading, image, list, marks, paragraph, plugins, quote, rule, table,
+    FOUNDER, clause, document, field, heading, image, languages, list, marks, paragraph, plugins, quote,
+    rule, table,
 };
 use serde_json::Value;
 
@@ -235,6 +236,8 @@ struct Writer {
     loose_fields: Vec<Value>,
     /// How large the pages of a contract that is a PDF are.
     pdf_sheet: (Au, Au),
+    /// The last PDF page made was a section of its own size: the next starts one again.
+    pdf_own_before: bool,
     /// While the blocks for the head or the foot of pages are written: the block made of each of the
     /// old paragraphs, by the number Word gave the paragraph.
     story: Option<BTreeMap<u64, NodeId>>,
@@ -1029,11 +1032,27 @@ impl Writer {
         if !self.pdf_pages.is_empty() {
             setting.attrs.push((paragraph::PAGE_BREAK, AttrValue::Bool(true)));
         }
-        let block = self.block(place, paragraph::NODE, &setting)?;
-        // A page of another size than the sheet is shown whole, as large as the sheet takes.
+        // A page of another size than the sheet is a section of its own, as large as the page
+        // was, its picture over the whole of it; the page after it starts a section again
+        // (ADR 0068).
         let own = usize::try_from(number).ok().and_then(|number| number.checked_sub(1));
         let own = own.and_then(|at| self.pdf_sheets.get(at).copied().flatten());
-        let lies = fitted(self.pdf_sheet, own);
+        #[allow(clippy::cast_possible_truncation, reason = "a page's side checked to be at most 4000 points")]
+        let units = |points: f64| i64::from((points * 64.0).round() as i32);
+        let sheet = (i64::from(self.pdf_sheet.0.0), i64::from(self.pdf_sheet.1.0));
+        let sized = own.map(|(wide, tall)| (units(wide), units(tall)));
+        let apart = |a: i64, b: i64| a.abs_diff(b) > 64;
+        let other = sized.filter(|(wide, tall)| apart(*wide, sheet.0) || apart(*tall, sheet.1));
+        if let Some((wide, tall)) = other {
+            setting.attrs.push((document::SECTION, AttrValue::Bool(true)));
+            setting.attrs.push((document::PAGE_WIDTH, AttrValue::Int(wide)));
+            setting.attrs.push((document::PAGE_HEIGHT, AttrValue::Int(tall)));
+        } else if self.pdf_own_before {
+            setting.attrs.push((document::SECTION, AttrValue::Bool(true)));
+        }
+        self.pdf_own_before = other.is_some();
+        let block = self.block(place, paragraph::NODE, &setting)?;
+        let lies = other.map_or_else(|| fitted(self.pdf_sheet, own), |(wide, tall)| (0, 0, wide, tall));
         self.pdf_pages.insert(number, (block, lies));
         let key = |name: &str| prop_key(&Name::new(name), false);
         let (x, y, wide, tall) = lies;
@@ -1245,6 +1264,59 @@ impl Writer {
         Ok(())
     }
 
+    /// Rows of text set side by side, as a contract in two languages is: a table of languages
+    /// without lines, or with one line between its columns.
+    fn language_rows(
+        &mut self,
+        place: &mut Place,
+        run: &[&Value],
+        base: &Setting,
+    ) -> Result<(), ImportError> {
+        let Some(node) = run.first().copied() else { return Ok(()) };
+        let divided = run.iter().any(|row| {
+            row.get("attrs").and_then(|attrs| attrs.get("divider")).and_then(Value::as_bool) == Some(true)
+        });
+        let rows: Vec<Value> = run
+            .iter()
+            .map(|row| {
+                let cells: Vec<Value> = row
+                    .get("content")
+                    .and_then(Value::as_array)
+                    .map_or(&[][..], Vec::as_slice)
+                    .iter()
+                    .enumerate()
+                    .map(|(at, cell)| language_cell(cell, (at == 0).then(|| said(row, "show")).flatten()))
+                    .collect();
+                serde_json::json!({ "type": "tableRow", "content": cells })
+            })
+            .collect();
+        let table = serde_json::json!({
+            "type": "table",
+            "attrs": { "columnSize": column_weights(node) },
+            "content": rows
+        });
+        let made = self.table(place, &table)?;
+        if let Some(grid) = made {
+            let lines = if divided { table::LINES_BETWEEN } else { table::NO_LINES };
+            self.set(grid, table::LINES, word(lines))?;
+            let langs: Vec<&str> = node
+                .get("content")
+                .and_then(Value::as_array)
+                .map_or(&[][..], Vec::as_slice)
+                .iter()
+                .map(|cell| said(cell, "lang").unwrap_or("ar"))
+                .collect();
+            self.set(grid, languages::LANGUAGES, word(&langs.join(" ")))?;
+            for (name, old) in [(languages::PART, "section"), (languages::GAP, "gap")] {
+                if let Some(value) = said(node, old) {
+                    self.set(grid, name, word(value))?;
+                }
+            }
+        }
+        self.of_clause(made, base)?;
+        Ok(())
+    }
+
     /// The blocks of a list of old nodes, written one after another from `place`.
     fn blocks(
         &mut self,
@@ -1298,27 +1370,10 @@ impl Writer {
                     let run: Vec<&Value> = nodes
                         .iter()
                         .skip(at.saturating_sub(1))
-                        .take_while(|node| kind_of(node) == "parallelRow")
+                        .take_while(|row| kind_of(row) == "parallelRow" && same_columns(row, node))
                         .collect();
                     at = at.saturating_add(run.len()).saturating_sub(1);
-                    let divided = run.iter().any(|row| {
-                        row.get("attrs").and_then(|attrs| attrs.get("divider")).and_then(Value::as_bool)
-                            == Some(true)
-                    });
-                    let rows: Vec<Value> = run
-                        .iter()
-                        .map(|row| {
-                            let cells = row.get("content").cloned().unwrap_or(Value::Array(Vec::new()));
-                            serde_json::json!({ "type": "tableRow", "content": cells })
-                        })
-                        .collect();
-                    let table = serde_json::json!({ "type": "table", "content": rows });
-                    let made = self.table(place, &table)?;
-                    if let Some(grid) = made {
-                        let lines = if divided { table::LINES_BETWEEN } else { table::NO_LINES };
-                        self.set(grid, table::LINES, word(lines))?;
-                    }
-                    self.of_clause(made, base)?;
+                    self.language_rows(place, &run, base)?;
                 }
                 "image" => self.loose_picture(place, node, base)?,
                 "pdfPage" => self.pdf_page(place, node)?,
@@ -1608,6 +1663,13 @@ impl Writer {
             Some("middle") => self.set(holder, table::ALIGN, word(table::MIDDLE))?,
             Some("bottom") => self.set(holder, table::ALIGN, word(table::BOTTOM))?,
             _ => {}
+        }
+        for name in languages::ON_CELL {
+            if let Some(value) =
+                old.get(LANGUAGE_SAYS).and_then(|says| says.get(name)).and_then(Value::as_str)
+            {
+                self.set(holder, name, word(value))?;
+            }
         }
         Ok(())
     }
@@ -1974,6 +2036,91 @@ fn kind_of(node: &Value) -> &str {
     node.get("type").and_then(Value::as_str).unwrap_or("")
 }
 
+/// Whether two rows of text set side by side are one table: of one part, as many columns, as wide.
+fn same_columns(row: &Value, first: &Value) -> bool {
+    let said = |node: &Value, name: &str| node.get("attrs").and_then(|attrs| attrs.get(name)).cloned();
+    let count = |node: &Value| node.get("content").and_then(Value::as_array).map_or(0, Vec::len);
+    count(row) == count(first)
+        && ["section", "widths"].iter().all(|name| said(row, name) == said(first, name))
+}
+
+/// How the room of a row of text set side by side is shared: the narrow column takes a third.
+fn column_weights(row: &Value) -> Vec<u32> {
+    let count = row.get("content").and_then(Value::as_array).map_or(0, Vec::len);
+    match (count, row.get("attrs").and_then(|attrs| attrs.get("widths")).and_then(Value::as_str)) {
+        (2, Some("narrow-start")) => vec![1, 2],
+        (2, Some("narrow-end")) => vec![2, 1],
+        _ => vec![1; count],
+    }
+}
+
+/// Where a cell of one language, made a table's cell, keeps what it said of its language.
+const LANGUAGE_SAYS: &str = "ed-languages";
+
+/// What an old node said of itself, as words.
+fn said<'a>(node: &'a Value, name: &str) -> Option<&'a str> {
+    node.get("attrs").and_then(|attrs| attrs.get(name)).and_then(Value::as_str)
+}
+
+/// A cell of one language as a table's cell, `show` being what its row shows where it is the
+/// row's first: a block of it with no letter to read its way from reads as its language does, as
+/// it did in the old editor.
+fn language_cell(cell: &Value, show: Option<&str>) -> Value {
+    let lang = said(cell, "lang").unwrap_or("ar");
+    let mut says = serde_json::Map::new();
+    let olds = [
+        (languages::FROM, "translatedFrom"),
+        (languages::SOURCE_DIGEST, "sourceDigest"),
+        (languages::OWN_DIGEST, "ownDigest"),
+    ];
+    for (name, old) in olds {
+        if let Some(value) = said(cell, old) {
+            says.insert(name.to_owned(), Value::from(value));
+        }
+    }
+    says.insert(languages::LANG.to_owned(), Value::from(lang));
+    if let Some(show) = show {
+        says.insert(languages::SHOW.to_owned(), Value::from(show));
+    }
+    let mut made = cell.clone();
+    if let Some(object) = made.as_object_mut() {
+        object.insert("type".to_owned(), Value::from("tableCell"));
+        object.insert(LANGUAGE_SAYS.to_owned(), Value::Object(says));
+        if let (Some(rtl), Some(blocks)) = (languages::rtl(lang), object.get_mut("content")) {
+            read_as(blocks, if rtl { "rtl" } else { "ltr" });
+        }
+    }
+    made
+}
+
+/// Give every block of text under `node` that says no way of its own, and has no letter to read
+/// one from, the way `dir`.
+fn read_as(node: &mut Value, dir: &str) {
+    if let Some(blocks) = node.as_array_mut() {
+        for block in blocks {
+            read_as(block, dir);
+        }
+        return;
+    }
+    if matches!(kind_of(node), "paragraph" | "heading" | "clauseTitle") {
+        let mut all = String::new();
+        gather(node, &mut all);
+        let stated = node.get("attrs").and_then(|attrs| attrs.get("dir")).and_then(Value::as_str);
+        if !matches!(stated, Some("ltr" | "rtl"))
+            && reads_rtl(&all).is_none()
+            && let Some(object) = node.as_object_mut()
+            && let Some(attrs) =
+                object.entry("attrs").or_insert_with(|| Value::Object(serde_json::Map::new())).as_object_mut()
+        {
+            attrs.insert("dir".to_owned(), Value::from(dir));
+        }
+        return;
+    }
+    if let Some(content) = node.get_mut("content") {
+        read_as(content, dir);
+    }
+}
+
 /// A kind of old node that stands in a line of text.
 fn is_inline(kind: &str) -> bool {
     matches!(kind, "text" | "hardBreak" | "variable")
@@ -2171,6 +2318,7 @@ pub fn import_in(
         loose: Vec::new(),
         loose_fields: Vec::new(),
         pdf_sheet: pdf_sheet(&old),
+        pdf_own_before: false,
         pdf_sheets: pdf_sheets(&old),
         fonts,
         floated: BTreeMap::new(),

@@ -16,7 +16,9 @@ use std::sync::Arc;
 use ed_api::display::{Color, Item, List, decode};
 use ed_api::{Applied, Name, Plugin, PropSpec, RegisterError, Registrar, Scope, ValueType};
 use ed_base::Au;
-use ed_bind_wasm::{DOC_CHANGED, FOLDS_CHANGED, NOWHERE, PAGES_COMPLETE, SELECTION_CHANGED, Session};
+use ed_bind_wasm::{
+    DOC_CHANGED, FOLDS_CHANGED, NOWHERE, PAGES_COMPLETE, SECTIONS, SELECTION_CHANGED, Session,
+};
 use ed_engine::{CARET, PICKED, PICKED_CELLS};
 use ed_model::AttrValue;
 use ed_model::{AllowAll, Commit, Txn};
@@ -4187,4 +4189,123 @@ fn the_lines_of_a_table_are_told_page_by_page_where_they_are_drawn() {
     let wrong = Request::default()
         .run(table::SET_COLUMN_WIDTH, &[("width", Arg::Int(50 * 64)), ("col", Arg::Int(3))]);
     assert!(send(&mut session, wrong).results[0].is_err(), "no fourth column");
+}
+
+/// Each page's record of `page_sheets`, as `name` → the JSON value written for it.
+fn page_records(session: &Session) -> Vec<std::collections::BTreeMap<String, String>> {
+    let told = session.page_sheets();
+    let inner = told.trim_start_matches("[{").trim_end_matches("}]");
+    inner
+        .split("},{")
+        .filter(|record| !record.is_empty())
+        .map(|record| {
+            record
+                .split(',')
+                .filter_map(|pair| pair.split_once(':'))
+                .map(|(name, value)| (name.trim_matches('"').to_owned(), value.trim_matches('"').to_owned()))
+                .collect()
+        })
+        .collect()
+}
+
+/// Pages of other sheets (ADR 0068): each page tells its own sheet, the number it shows and where its
+/// section and its text start, and a reply says the document has sections; what one user sets up is
+/// another's too, two users who set other things of one section both keep theirs, and undo takes back
+/// one's own.
+#[test]
+fn pages_of_other_sheets_are_told_and_two_users_setting_one_section_keep_both() {
+    let mut server = Sequencer::new(blank().unwrap(), Arc::new(AllowAll));
+    let (mut ann, mut ben) = (open(7), open(8));
+    let plain = send(&mut ann, Request::default().typed("one"));
+    assert_eq!(plain.flags & SECTIONS, 0, "one sheet: no sections");
+    let three = Request::default()
+        .run(editing::SPLIT_BLOCK, &[])
+        .typed("two")
+        .run(editing::SPLIT_BLOCK, &[])
+        .typed("three")
+        .press(LINE_START, false)
+        .run(document::INSERT_SECTION, &[])
+        .press(UP, false)
+        .press(LINE_START, false)
+        .run(document::INSERT_SECTION, &[])
+        .layout(10);
+    let made = send(&mut ann, three);
+    assert_eq!((made.pages, made.flags & SECTIONS), (3, SECTIONS), "{made:?}");
+    let pages = page_records(&ann);
+    assert_eq!(pages.len(), 3);
+    let [a4, second, third] = [&pages[0], &pages[1], &pages[2]];
+    assert_eq!(
+        (a4["width"].as_str(), a4["height"].as_str(), a4["section"].as_str()),
+        ("38080", "53888", "null")
+    );
+    assert_eq!(
+        (a4["next"].as_str(), second["section"].as_str()),
+        (second["first"].as_str(), second["first"].as_str())
+    );
+    assert_eq!(
+        (third["continues"].as_str(), third["next"].as_str(), third["shown"].as_str()),
+        ("false", "null", "3")
+    );
+    // The second page alone is turned on its side.
+    let (from, until) = (second["first"].clone(), third["first"].clone());
+    let wide = Request::default().run(
+        document::SET_SECTION,
+        &[
+            ("from", Arg::Str(&from)),
+            ("until", Arg::Str(&until)),
+            (document::PAGE_WIDTH, Arg::Int(842 * 64)),
+            (document::PAGE_HEIGHT, Arg::Int(595 * 64)),
+        ],
+    );
+    assert_eq!(send(&mut ann, wide.layout(10)).results, [Ok(2), Ok(0)]);
+    let sides = |session: &Session| -> Vec<(String, String)> {
+        page_records(session).iter().map(|page| (page["width"].clone(), page["height"].clone())).collect()
+    };
+    let turned = vec![
+        ("38080".to_owned(), "53888".to_owned()),
+        ("53888".to_owned(), "38080".to_owned()),
+        ("38080".to_owned(), "53888".to_owned()),
+    ];
+    assert_eq!(sides(&ann), turned);
+    let first = commit(&mut server, &mut ann);
+    deliver(&mut ann, &first);
+    deliver(&mut ben, &first);
+    let got = send(&mut ben, Request::default().layout(10));
+    assert_eq!((got.pages, got.flags & SECTIONS), (3, SECTIONS));
+    assert_eq!(page_records(&ben), page_records(&ann), "the other user sees the same pages");
+    // At once: Ann gives the last section another top margin, Ben has it count its pages from 5.
+    let top = Request::default().run(
+        document::SET_SECTION,
+        &[("from", Arg::Str(&until)), (document::MARGIN_TOP, Arg::Int(100 * 64))],
+    );
+    assert_eq!(send(&mut ann, top).results[0], Ok(2));
+    let numbers = Request::default().run(
+        document::SET_SECTION,
+        &[
+            ("from", Arg::Str(&until)),
+            (document::PAGE_NUMBER_START, Arg::Int(5)),
+            (document::PAGE_NUMBERS, Arg::Str("foot-center")),
+        ],
+    );
+    assert_eq!(send(&mut ben, numbers).results, [Ok(2)]);
+    let mut both = commit(&mut server, &mut ann);
+    both.extend(commit(&mut server, &mut ben));
+    deliver(&mut ann, &both);
+    deliver(&mut ben, &both);
+    send(&mut ann, Request::default().layout(10));
+    send(&mut ben, Request::default().layout(10));
+    for session in [&ann, &ben] {
+        let last = &page_records(session)[2];
+        assert_eq!((last["top"].as_str(), last["shown"].as_str()), ("6400", "5"), "{last:?}");
+    }
+    assert_eq!(ann.page(2), ben.page(2), "the number is drawn alike");
+    // Ann takes back her margin; Ben's numbers stay.
+    assert_eq!(send(&mut ann, Request::default().word(4).layout(10)).results, [Ok(2), Ok(0)]);
+    let undone = commit(&mut server, &mut ann);
+    deliver(&mut ben, &undone);
+    send(&mut ben, Request::default().layout(10));
+    for session in [&ann, &ben] {
+        let last = &page_records(session)[2];
+        assert_eq!((last["top"].as_str(), last["shown"].as_str()), ("4608", "5"), "{last:?}");
+    }
 }
