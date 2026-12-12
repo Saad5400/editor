@@ -938,7 +938,7 @@ been tried on a real telephone or in Word itself.
 For a text document use `view.run('split-languages', { languages: 'ar en', divider: true })`.
 Pass both `from` and `to` as block references to limit the split. A boundary within a clause
 includes the clause. The host can choose the source language by passing the block id as a key
-and the language code as its value. Two and three columns are supported.
+and the language code as its value. Two and three columns are supported. Pass `pair: true` to pair consecutive runs of different languages and keep isolated foreign names with the dominant language.
 
 `view.ask('languages')` gives one record per cell, including its table, row index, cell id, lang,
 text, block ids (space separated), part, widths, gap, lines and whether it is hidden.

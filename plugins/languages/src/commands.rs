@@ -1,4 +1,5 @@
 //! Moving existing blocks preserves anchors, formatting, fields and their document identities.
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use ed_api::model::{
@@ -113,6 +114,49 @@ fn source(row: &[Arc<Node>], langs: &[&str], args: &Args) -> usize {
     langs.iter().position(|lang| direction.is_some() && rtl(lang) == direction).unwrap_or(0)
 }
 
+type Passage = Vec<Arc<Node>>;
+type ParallelRow = BTreeMap<usize, Passage>;
+
+// A sequence of Arabic passages followed by their English translations is one run per
+// language. When a language repeats, a new group of facing rows starts.
+fn arrange(passages: Vec<Passage>, langs: &[&str], args: &Args) -> Vec<ParallelRow> {
+    let mut named = Vec::with_capacity(passages.len());
+    let mut counts = BTreeMap::<usize, usize>::new();
+    for blocks in passages {
+        let index = source(&blocks, langs, args);
+        let count = counts.entry(index).or_default();
+        *count = count.saturating_add(1);
+        named.push((index, blocks));
+    }
+    if args.get("pair") != Some(&AttrValue::Bool(true)) {
+        return named.into_iter().map(|(index, blocks)| ParallelRow::from([(index, blocks)])).collect();
+    }
+    if let Some((&majority, &most)) = counts.iter().max_by_key(|(_, n)| **n)
+        && named.len().saturating_sub(most).saturating_mul(4) < named.len()
+    {
+        return named.into_iter().map(|(_, blocks)| ParallelRow::from([(majority, blocks)])).collect();
+    }
+    let mut rows = Vec::<ParallelRow>::new();
+    let mut offsets = BTreeMap::<usize, usize>::new();
+    let mut previous = None;
+    let mut start = 0;
+    for (index, blocks) in named {
+        if previous != Some(index) && offsets.contains_key(&index) {
+            offsets.clear();
+            start = rows.len();
+        }
+        let offset = offsets.entry(index).or_insert(start);
+        if let Some(row) = rows.get_mut(*offset) {
+            row.insert(index, blocks);
+        } else {
+            rows.push(ParallelRow::from([(index, blocks)]));
+        }
+        *offset = offset.saturating_add(1);
+        previous = Some(index);
+    }
+    rows
+}
+
 fn split(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let langs = columns(args)?;
     let rows = passages(tx.doc(), args);
@@ -132,16 +176,16 @@ fn split(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
         table::LINES_BETWEEN
     };
     tx.set_attr(grid, key(table::LINES), Some(word(lines)))?;
+    let rows = arrange(rows, &langs, args);
     let row_ids = insert_lines(tx, grid, Axis::Row, rows.len())?;
     let cols = insert_lines(tx, grid, Axis::Col, langs.len())?;
-    for (blocks, row) in rows.iter().zip(row_ids.iter().copied()) {
-        let original = source(blocks, &langs, args);
+    for (passages, row) in rows.iter().zip(row_ids.iter().copied()) {
         for (index, (lang, col)) in langs.iter().zip(cols.iter().copied()).enumerate() {
             tx.push(Op::Materialise { grid, row, col })?;
             let cell = cell_id(grid, row, col);
             let first = cell_child_id(grid, row, col);
             tx.set_attr(cell, key(LANG), Some(word(lang)))?;
-            if original == index {
+            if let Some(blocks) = passages.get(&index) {
                 let mut after = first;
                 for block in blocks {
                     tx.push(Op::Move { node: block.id(), pos: NodePos::After(after) })?;

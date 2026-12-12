@@ -13387,3 +13387,23 @@ fn language_selection_expands_to_the_clause_and_spacing_changes_gutter_only() {
     assert_eq!(pieces(&large[0], &world.pages.geometry())[3].x, x.plus(pt(9)));
     assert!(world.try_run("split-languages", &Args::new().with("languages", word("ar ar"))).is_err());
 }
+
+#[test]
+fn splitting_a_mixed_contract_pairs_runs_and_restores_both_languages() {
+    let mut world = World::new(sheet(480, 800));
+    world.write(&["الأول", "الثاني", "First", "Second", "الثالث", "Third"]);
+    let original = world.texts();
+    let args = Args::new().with("languages", word("ar en")).with("pair", AttrValue::Bool(true));
+    world.run("split-languages", &args);
+    assert_eq!(world.texts(), ["الأول", "First", "الثاني", "Second", "الثالث", "Third", ""]);
+    let cells = world.registry.ask(&Name::new("languages"), world.doc(), &Args::new()).unwrap();
+    let table = Args::new().with("table", word(cells[0].said.str("table").unwrap()));
+    world.run("set-row-show", &table.clone().with("show", word("en")));
+    assert_eq!(world.texts(), ["First", "Second", "Third", ""]);
+    world.run("set-row-show", &table.with("show", AttrValue::Null));
+    assert_eq!(world.texts(), ["الأول", "First", "الثاني", "Second", "الثالث", "Third", ""]);
+    for _ in 0..3 {
+        world.editor.undo().unwrap();
+    }
+    assert_eq!(world.texts(), original);
+}
