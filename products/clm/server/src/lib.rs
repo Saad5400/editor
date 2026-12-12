@@ -277,6 +277,27 @@ fn weights_said(dir: &Path) -> Result<Vec<(String, u16, u16)>, String> {
     Ok(said)
 }
 
+// Match the browser's eager families before trying the rest of the directory.
+fn order_families(dir: &Path, families: &mut [String]) -> Result<(), String> {
+    let lines = match std::fs::read_to_string(dir.join("fallbacks.txt")) {
+        Ok(lines) => lines,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("cannot read fallbacks.txt: {error}")),
+    };
+    let mut order = Vec::new();
+    for name in lines.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')) {
+        let key = Fonts::key(name);
+        if order.contains(&key) || !families.iter().any(|family| Fonts::key(family) == key) {
+            return Err(format!("fallbacks.txt: unknown or repeated family `{name}`"));
+        }
+        order.push(key);
+    }
+    families.sort_by_cached_key(|family| {
+        order.iter().position(|key| *key == Fonts::key(family)).unwrap_or(order.len())
+    });
+    Ok(())
+}
+
 fn gathered(dir: &Path) -> Result<Gathered, String> {
     let listed = std::fs::read_dir(dir)
         .map_err(|error| format!("cannot read the fonts in {}: {error}", dir.display()))?;
@@ -339,6 +360,7 @@ fn gathered(dir: &Path) -> Result<Gathered, String> {
             }
         }
     }
+    order_families(dir, &mut families)?;
     for family in &families {
         fonts.fall_back_to(family);
     }
@@ -347,7 +369,7 @@ fn gathered(dir: &Path) -> Result<Gathered, String> {
 
 /// What makes a contract into a file. A Word file is the contract's text and tables as Word reads
 /// them. A PDF file is its pages, set in the fonts of a directory: each file a font, named as
-/// [`named`] reads names. Text in a family the directory has not is set in the first family, by name,
+/// [`named`] reads names. Text in a family the directory has not is set in the first fallback family
 /// that has its letters. Pictures written into the document itself are drawn, and those the application
 /// sends along with its request; any other picture the document only names the address of is left
 /// out, for the server fetches nothing.

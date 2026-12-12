@@ -995,6 +995,15 @@ fn a_family_stands_in_for_another_and_names_are_one_whatever_their_spaces() {
     assert_ne!(first, crimson, "two families set the same words differently");
     assert_eq!(made("Crimson Text"), crimson);
     assert_eq!(made("CRIMSON-TEXT"), crimson);
+    let order = dir.join("fallbacks.txt");
+    std::fs::write(&order, "# Use the browser order\nCrimson Text\nAmiri\n").unwrap();
+    assert_eq!(made("Nobody's"), crimson);
+    assert_eq!(made("Amiri"), first);
+    for invalid in ["Missing", "Amiri\namiri"] {
+        std::fs::write(&order, invalid).unwrap();
+        assert!(printer(&dir).err().is_some_and(|why| why.contains("fallbacks.txt")));
+    }
+    std::fs::remove_file(order).unwrap();
     // A family that stands in: text that asks for Arial is set in it.
     assert_eq!(made("Arial"), first);
     std::fs::write(dir.join(ed_clm_server::STAND_INS), "# what stands in\nArial = Crimson Text\n\n").unwrap();

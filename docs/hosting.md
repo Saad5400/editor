@@ -19,10 +19,14 @@ ed-clm-server <address> <documents> <secret file> [application's address [fonts 
 - `[application's address]`: where the application's own side asks and writes over HTTP [0028].
   Only the application's machines should reach it.
 - `[fonts]`: a directory of font files (`amiri.ttf`, `amiri-bold.ttf`, …); with it the server makes
-  PDF files [0029]. Three things decide whether the pages come out as the browser shows them:
+  PDF files [0029]. These settings decide whether the pages come out as the browser shows them:
   - **The same files in both places.** Give the browser (`fonts` at mount) and this directory the
     same font files. A family's name is compared without regard to case, spaces or hyphens:
     `Readex Pro` in a document is the file `readexpro.ttf`.
+  - **Fallback order.** Put the browser's fallback families in `fallbacks.txt`, one name per line in
+    the order passed to the browser. The first family also supplies the default Word font.
+    Remaining families follow in filename order. Blank lines and lines starting with `#` are ignored.
+    Unknown and repeated names stop startup. Without this file, filename order applies throughout.
   - **The weights the old page showed.** A font that holds many weights in one file is the
     family's plain text at the weight the file starts from and its bold at 700, unless you say
     otherwise: in this directory a file `weights.txt`, a line each — `readexpro = 300 600`, the
