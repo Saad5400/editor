@@ -134,3 +134,16 @@ with one old document as JSON a line in the file; the number is the line to writ
 
 One thing a commit, its message a sentence saying what is now true. Run the gate first. Background
 runs on copies of the tree must build on the real disk (`CARGO_TARGET_DIR` under `target/bg/`).
+
+## Comparing native pages with a browser capture
+
+Build the optional diagnostic with `cargo build --release -p ed-clm-server --example compare_pages`.
+Run `target/release/examples/compare_pages FONT_DIRECTORY CAPTURE_DIRECTORY`.
+Use the same server revision and fonts that produced the capture. Keep test snapshots private.
+
+The directory holds `snapshot.bin` from the room, `count.txt` with the decimal page count and
+`page-1.bin` through `page-N.bin` with the raw bytes returned by the browser engine's
+zero-based `page(index)`. Compare an unmodified document with no local folds. The tool uses
+the PDF printer's paginator and compares the encoded drawing instructions byte for byte.
+On mismatch it saves the native bytes and reports the page and first differing byte. This
+checks layout before export-only cleaning and packaging. Compare the finished PDF separately.

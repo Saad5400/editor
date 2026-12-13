@@ -15,7 +15,8 @@
 // `pass` (the pass itself) or `pass-url` (an address that answers a fresh pass as text, asked again
 // whenever the connection comes back). Without `server` the document is one of the page alone.
 //
-// Properties, set before the element is put on the page or at any time before `ready`: `upload`
+// Properties, set before the element is put on the page or at any time before `ready`: `sheet`
+// (default page geometry, overridden by document attributes, as for mount), `upload`
 // (a function that keeps a picture's file and resolves with its address), `resolve` (a function
 // from the address a document names a picture by to the one it is fetched from: a signature the
 // application keeps, a picture behind a pass), `keeps` (a function that says of a picture's
@@ -135,6 +136,7 @@ class EdEditor extends HTMLElement {
                 doc: said('doc'),
                 pass,
                 who: said('who') ?? '',
+                sheet: this.sheet ?? undefined,
                 zoom: Number(said('zoom')) || 1,
                 gripsInCells: this.hasAttribute('grips-in-cells'),
                 reading: said('reading') === 'auto' ? 'auto' : said('reading') === 'true' || said('reading') === '',

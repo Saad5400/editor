@@ -416,12 +416,7 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
         {
             return Ok(read);
         }
-        let mut pages = Paginator::new(Arc::clone(registry.layouts()), Policy::default(), a4());
-        pages.set_resources(Resources::new().with(Arc::clone(&fonts)));
-        pages.update(doc);
-        if !pages.run(usize::MAX) || pages.gave_up() {
-            return Err("the document could not be laid out on pages".to_owned());
-        }
+        let pages = paginate(doc, registry, &fonts)?;
         let mut lists: Vec<_> = (0..pages.pages().len()).filter_map(|page| pages.show(page)).collect();
         // A page of a contract that is a PDF is what was agreed to: its picture not sent along is
         // said, for a file with an empty page in its place would be signed as if it were whole.
@@ -466,6 +461,18 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
         let (sizes, marks) = sized(&mut lists, doc, wanted, &sheets, found, covered);
         ed_pdf::export_sized(&lists, &sizes, &sources, &marks).map_err(|error| format!("{error:?}"))
     }))
+}
+
+/// Lay out a snapshot with the PDF renderer's fonts and geometry, before clean-export
+/// decorations, cover sheets and the appendix. Also used for browser parity checks.
+pub fn paginate(doc: &Document, registry: &Registry, fonts: &Arc<Fonts>) -> Result<Paginator, String> {
+    let mut pages = Paginator::new(Arc::clone(registry.layouts()), Policy::default(), a4());
+    pages.set_resources(Resources::new().with(Arc::clone(fonts)));
+    pages.update(doc);
+    if !pages.run(usize::MAX) || pages.gave_up() {
+        return Err("the document could not be laid out on pages".to_owned());
+    }
+    Ok(pages)
 }
 
 /// The files that are not made of pages: the document's words alone, its words with their looks as

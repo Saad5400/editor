@@ -3,6 +3,12 @@
 What an application does to use the editor, in the order it meets it. The decisions behind each
 part are in `docs/adr/` (numbers in brackets); this page only says how.
 
+For a contract printed by the server, set `element.sheet = { rtl: false }` before
+connecting the element. Direct calls to `mount` accept the same `sheet` option.
+This matches the native default for snapshots where left-to-right page direction
+is implicit. An explicit right-to-left document still wins. The host UI language
+can then change without moving asymmetric margins, tables or floating images.
+
 ## 1. The server
 
 ```
