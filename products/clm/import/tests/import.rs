@@ -1996,3 +1996,21 @@ fn a_clause_and_its_translations_beside_it_have_one_number() {
         expected.iter().map(|(a, b)| ((*a).to_owned(), (*b).to_owned())).collect();
     assert_eq!(numbered, expected);
 }
+
+#[test]
+fn labels_do_not_recount_all_preceding_tables_for_each_parallel_row() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let row = r#"{"type":"parallelRow","content":[{"type":"parallelCell","attrs":{"lang":"en"},"content":[{"type":"paragraph"}]},{"type":"parallelCell","attrs":{"lang":"ar"},"content":[{"type":"paragraph"}]}]}"#;
+    let children = [row; 12].join(",");
+    let (doc, _) = made(&format!(r#"{{"type":"doc","content":[{children}]}}"#));
+    let mut layouts = registry().unwrap().layouts().as_ref().clone();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&calls);
+    layouts.label(Arc::new(move |nodes| {
+        count.fetch_add(1, Ordering::Relaxed);
+        vec![Some(Arc::from("label")); nodes.len()]
+    }));
+    let labels = layouts.labels(&doc);
+    assert_eq!(labels.len(), 24);
+    assert_eq!(calls.load(Ordering::Relaxed), 25, "one labelling per cell and one for the holder");
+}

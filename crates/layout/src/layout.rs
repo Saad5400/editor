@@ -549,18 +549,16 @@ impl Layouts {
         out
     }
 
-    /// The labels of the blocks of the cells of a table labelled through that stands at `at`
-    /// among `shown`, and of everything under them.
+    /// Label each cell against the same preceding blocks. Carry the winning column of
+    /// each row forward so later tables do not recount this table from the start.
     fn labels_through(
         &self,
-        shown: &[Arc<Node>],
-        at: usize,
+        table: &Node,
+        before: &mut Vec<Arc<Node>>,
         kept: &LabelsKept,
         used: &mut LabelsKept,
     ) -> Vec<(NodeId, Arc<str>)> {
         let mut found = Vec::new();
-        let Some(table) = shown.get(at) else { return found };
-        let mut before = self.counted(shown.get(..at).unwrap_or_default());
         for row in Self::rows_of(table) {
             let base = before.len();
             let mut best: Option<(usize, Vec<Arc<Node>>)> = None;
@@ -582,11 +580,16 @@ impl Layouts {
                 {
                     found.extend(self.labels_under(child, kept, used).iter().cloned());
                 }
-                let mut counted = before.clone();
-                counted.extend(self.counted(&own));
-                let many = self.given(&counted).iter().skip(base).filter(|label| label.is_some()).count();
+                let (many, blocks) = if own.iter().any(|child| self.labelled_through(child)) {
+                    list.truncate(base);
+                    list.extend(self.counted(&own));
+                    let many = self.given(&list).iter().skip(base).filter(|label| label.is_some()).count();
+                    (many, list.split_off(base))
+                } else {
+                    (mine.len(), own)
+                };
                 if best.as_ref().is_none_or(|(most, _)| many > *most) {
-                    best = Some((many, counted.split_off(base)));
+                    best = Some((many, blocks));
                 }
             }
             before.extend(best.map(|(_, blocks)| blocks).unwrap_or_default());
@@ -667,7 +670,15 @@ impl Layouts {
                 if shown.iter().any(|child| self.labelled_through(child)) {
                     // What a table labelled through holds counts in its holder's labels: nothing
                     // kept of the holder's own blocks alone is right for it.
-                    let counted = self.counted(&shown);
+                    let mut counted = Vec::with_capacity(shown.len());
+                    let mut cells = Vec::new();
+                    for child in &shown {
+                        if self.labelled_through(child) {
+                            cells.extend(self.labels_through(child, &mut counted, kept, used));
+                        } else {
+                            counted.push(Arc::clone(child));
+                        }
+                    }
                     let ids: BTreeSet<NodeId> = shown.iter().map(|child| child.id()).collect();
                     let given = self.given(&counted);
                     found.extend(
@@ -677,11 +688,7 @@ impl Layouts {
                             .filter(|(child, _)| ids.contains(&child.id()))
                             .filter_map(|(child, label)| Some((child.id(), label?))),
                     );
-                    for at in (0..shown.len())
-                        .filter(|at| shown.get(*at).is_some_and(|child| self.labelled_through(child)))
-                    {
-                        found.extend(self.labels_through(&shown, at, kept, used));
-                    }
+                    found.extend(cells);
                     let rest: Vec<Arc<Node>> =
                         shown.into_iter().filter(|child| !self.labelled_through(child)).collect();
                     for child in

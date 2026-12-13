@@ -134,7 +134,7 @@ pub fn of_many_weights(file: &[u8]) -> bool {
 
 /// What a font file's name says: its family, and whether it is the bold and the italic of it.
 /// `amiri.ttf` is the family `amiri`; `amiri-bold.ttf`, `amiri-italic.ttf` and `amiri-bold-italic.ttf`
-/// are its other three. `None` for a file that is no font's by its name.
+/// are its other three. The combined suffix `BoldItalic` also names the heavy slanted face. `None` for a file that is no font's by its name.
 pub fn named(file: &str) -> Option<(String, bool, bool)> {
     let (stem, kind) = file.rsplit_once('.')?;
     if !["ttf", "otf"].contains(&kind.to_lowercase().as_str()) {
@@ -147,6 +147,10 @@ pub fn named(file: &str) -> Option<(String, bool, bool)> {
         match part.as_str() {
             "bold" => bold = true,
             "italic" => italic = true,
+            "bolditalic" | "italicbold" => {
+                bold = true;
+                italic = true;
+            }
             "regular" => {}
             _ => return None,
         }

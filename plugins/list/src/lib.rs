@@ -98,7 +98,8 @@ fn key(name: &str) -> AttrKey {
 
 /// The kind of list a node is an item of, if it is one this plugin knows.
 fn kind(node: &Node) -> Option<&'static str> {
-    let AttrValue::Str(found) = node.attr(key(LIST))? else {
+    static LIST_KEY: std::sync::LazyLock<AttrKey> = std::sync::LazyLock::new(|| key(LIST));
+    let AttrValue::Str(found) = node.attr(*LIST_KEY)? else {
         return None;
     };
     KINDS.into_iter().find(|kind| *kind == &**found)

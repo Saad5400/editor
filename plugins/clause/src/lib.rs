@@ -96,7 +96,9 @@ fn key(name: &str) -> AttrKey {
 }
 
 fn is_title(node: &Node) -> bool {
-    node.kind() == kind_id(&Name::new(TITLE))
+    static TITLE_KIND: std::sync::LazyLock<ed_api::model::KindId> =
+        std::sync::LazyLock::new(|| kind_id(&Name::new(TITLE)));
+    node.kind() == *TITLE_KIND
 }
 
 /// The clause a block says it belongs to.

@@ -45,6 +45,7 @@ fn a_font_file_s_name_says_its_family_and_its_weight() {
     assert_eq!(said("amiri-bold.otf"), Some(("amiri".to_owned(), true, false)));
     assert_eq!(said("Amiri-Italic.TTF"), Some(("amiri".to_owned(), false, true)));
     assert_eq!(said("amiri-bold-italic.ttf"), Some(("amiri".to_owned(), true, true)));
+    assert_eq!(said("LiberationSans-BoldItalic.ttf"), Some(("liberationsans".to_owned(), true, true)));
     assert_eq!(said("amiri-italic-bold.ttf"), Some(("amiri".to_owned(), true, true)));
     for no_font in ["amiri", "amiri.txt", ".ttf", "-bold.ttf", "amiri-heavy.ttf", "notes.md", "amiri.ttf.bak"]
     {

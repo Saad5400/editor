@@ -42,7 +42,8 @@ pub fn plugin() -> Arc<dyn Plugin> {
 }
 
 fn level_key() -> AttrKey {
-    attr_key(&Name::new(LEVEL))
+    static LEVEL_KEY: std::sync::LazyLock<AttrKey> = std::sync::LazyLock::new(|| attr_key(&Name::new(LEVEL)));
+    *LEVEL_KEY
 }
 
 /// A title's level, whatever is stored: a value out of range counts as the nearest level.
