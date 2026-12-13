@@ -3,6 +3,7 @@
 
 import { MAC, keyRequest, shortcutKey } from './keyboard.js';
 import { brought } from './clip.js';
+import { magnified } from './image-sampling.js';
 import { crop } from './crop.js';
 import { tip } from './tip.js';
 import { iconOf } from './toolbar.js';
@@ -2319,7 +2320,11 @@ export class EditorView {
                     const [iw, ih] = [picture.element.naturalWidth || item.width, picture.element.naturalHeight || item.height];
                     const fit = Math.min(item.width / iw, item.height / ih);
                     const [w, h] = [iw * fit, ih * fit];
-                    context.drawImage(picture.element, item.x + (item.width - w) / 2, item.y + (item.height - h) / 2, w, h);
+                    const x = item.x + (item.width - w) / 2;
+                    const y = item.y + (item.height - h) / 2;
+                    if (!magnified(context, picture.element, x * k, y * k, w * k, h * k)) {
+                        context.drawImage(picture.element, x, y, w, h);
+                    }
                 } else {
                     // Until it arrives, or if it never does, its place is shown.
                     context.fillStyle = '#eef0f2';

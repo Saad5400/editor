@@ -1,0 +1,57 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { magnified, sample } from '../../shell/image-sampling.js';
+
+function draw(data, x, width) {
+    const source = { data, width: data.length / 4, height: 1 };
+    const output = { width: Math.ceil(x + width), height: 1, data: new Uint8ClampedArray(Math.ceil(x + width) * 4) };
+    sample(source, output, x, 0, width, 1);
+    return Array.from(output.data);
+}
+
+test('a half-pixel edge gets half the opacity on both sides', () => {
+    const out = draw([30, 90, 140, 255], 0.5, 2);
+    assert.deepEqual(out, [30, 90, 140, 128, 30, 90, 140, 255, 30, 90, 140, 128]);
+});
+
+test('a transparent colour never bleeds into a pen stroke', () => {
+    const out = draw([255, 0, 0, 0, 15, 55, 95, 255], 0, 3);
+    assert.deepEqual(out, [0, 0, 0, 0, 15, 55, 95, 128, 15, 55, 95, 255]);
+});
+
+test('a fractional stroke is sampled at pixel centres without rounding its location', () => {
+    const data = [0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 0, 0];
+    const out = draw(data, 0.78, 3 * 2.94);
+    for (let i = 0; i < out.length / 4; i++) {
+        const distance = Math.abs((i + 0.5 - 0.78) / 2.94 - 1.5);
+        assert.equal(out[i * 4 + 3], Math.round(255 * Math.max(0, 1 - distance)));
+    }
+});
+
+test('large pages and downscales stay on the native drawing path', () => {
+    const image = { naturalWidth: 100, naturalHeight: 100 };
+    assert.equal(magnified(null, image, 0, 0, 80, 80), false);
+    assert.equal(magnified(null, image, 0, 0, 2000, 2000), false);
+});
+
+test('the raster cache follows visible canvases and is bounded per page', () => {
+    let copies = 0;
+    const source = {
+        drawImage() { copies++; },
+        getImageData: () => ({ data: new Uint8ClampedArray([1, 2, 3, 255]) }),
+        createImageData: (width, height) => ({ width, height, data: new Uint8ClampedArray(width * height * 4) }),
+        putImageData() {},
+    };
+    const ownerDocument = { createElement: () => ({ getContext: () => source }) };
+    const images = Array.from({length: 9}, () => ({ownerDocument, naturalWidth: 1, naturalHeight: 1}));
+    const page = () => ({ setTransform() {}, drawImage() {} });
+    const first = page();
+    magnified(first, images[0], 0, 0, 4, 4);
+    magnified(first, images[0], 5, 6, 4, 4);
+    assert.equal(copies, 1);
+    for (const image of images.slice(1)) magnified(first, image, 0, 0, 4, 4);
+    magnified(first, images[0], 0, 0, 4, 4);
+    assert.equal(copies, 10);
+    magnified(page(), images[0], 0, 0, 4, 4);
+    assert.equal(copies, 11);
+});
