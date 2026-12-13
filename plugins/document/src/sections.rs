@@ -351,7 +351,7 @@ pub(crate) fn told(doc: &Document, _: &Args) -> Vec<ed_api::Told> {
         let says: Vec<&str> =
             settings().filter(|name| holder.attr(attr_key(&Name::new(name))).is_some()).collect();
         said = said.with("own", AttrValue::Str(Arc::from(says.join(","))));
-        found.push(ed_api::Told { said, at: None, of: section });
+        found.push(ed_api::Told { object: false, said, at: None, of: section });
     }
     found
 }

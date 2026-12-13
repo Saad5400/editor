@@ -574,7 +574,7 @@ fn told(doc: &Document, args: &Args) -> Vec<ed_api::Told> {
         if let Some(AttrValue::Str(data)) = title.attr(key(DATA)) {
             said = said.with("data", AttrValue::Str(Arc::clone(data)));
         }
-        found.push(ed_api::Told { said, at: Some((title.id(), 0)), of: None });
+        found.push(ed_api::Told { object: false, said, at: Some((title.id(), 0)), of: None });
     }
     found
 }

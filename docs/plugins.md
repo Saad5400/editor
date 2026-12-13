@@ -145,3 +145,11 @@ That is the shell, not a plugin: `shell/editor.js` (drawing, keys, mouse, touch)
 without a build step; change them and reload. A key that should run a command is one line in
 `key()` in `editor.js`. Anything that changes *the document* belongs in a plugin instead, so that
 the server and every other page agree about it.
+
+### Answer positions
+
+A query record about an inline object uses `Told { object: true, at: Some((node, offset)), .. }`.
+A text position at the same offset uses `object: false`, including the start of a
+paragraph that stores a floating field. Each can be on a different page. A record
+about an entire node still uses `of`. The browser resolves coordinates and page
+filters according to that distinction.

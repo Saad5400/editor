@@ -159,7 +159,7 @@ fn told_of(doc: &Document, id: SuggestionId, suggestion: &Suggestion) -> Option<
         said = said.with("color", AttrValue::Int(i64::from(tint(who))));
     }
     let at = wrote_at.or(takes_at).or_else(|| joins.first().map(|block| (*block, 0)));
-    Some(Told { said, at, of: None })
+    Some(Told { object: false, said, at, of: None })
 }
 
 /// The answer to `SUGGESTIONS`.

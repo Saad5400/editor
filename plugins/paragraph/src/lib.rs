@@ -273,7 +273,7 @@ fn told(doc: &Document, args: &Args) -> Vec<Told> {
             }
             _ => 0,
         };
-        found.push(Told { said, at: Some((node, place)), of: None });
+        found.push(Told { object: false, said, at: Some((node, place)), of: None });
     }
     found
 }

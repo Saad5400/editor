@@ -182,7 +182,7 @@ fn told(doc: &Document, args: &Args) -> Vec<Told> {
             record = record.with("to-block", word(&end.container.to_string())).with("to", place(end.offset));
         }
         let at = doc.anchor_offset(&range.start).map(|at| (at.container, at.offset));
-        found.push(Told { said: record, at, of: None });
+        found.push(Told { object: false, said: record, at, of: None });
     }
     found
 }

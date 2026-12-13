@@ -711,6 +711,7 @@ fn told(doc: &Document, _: &Args) -> Vec<Told> {
                             continue;
                         };
                         found.push(Told {
+                            object: false,
                             said: said_of(&node, cell, table, row, col),
                             at: None,
                             of: Some(cell.id()),

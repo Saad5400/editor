@@ -205,7 +205,7 @@ fn told(doc: &ed_api::model::Document, _: &Args) -> Vec<ed_api::Told> {
         if story.attr(attr_key(&Name::new(STORY_SKIP_FIRST))) == Some(&AttrValue::Bool(true)) {
             said = said.with("skip-first", AttrValue::Bool(true));
         }
-        found.push(ed_api::Told { said, at: None, of: Some(story.id()) });
+        found.push(ed_api::Told { object: false, said, at: None, of: Some(story.id()) });
     }
     found
 }

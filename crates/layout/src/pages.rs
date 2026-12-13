@@ -663,6 +663,11 @@ impl Paginator {
         Places { pages: self, boxes: std::collections::BTreeMap::new() }
     }
 
+    /// The assigned page for an object held outside its paragraph's flow.
+    pub fn pinned_page(&self, node: NodeId, offset: u64) -> Option<usize> {
+        self.fixed.get(&(node, offset)).map(|(page, _)| *page)
+    }
+
     /// The page the object at an offset of a node's text is on, and its box there. `None` if no object
     /// is there, or while that page is not made.
     pub fn object(&self, node: NodeId, offset: u64) -> Option<(usize, ed_display::Rect)> {

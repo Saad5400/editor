@@ -551,7 +551,7 @@ fn told(doc: &Document, args: &Args) -> Vec<Told> {
             // The height it says, which its box may be drawn taller than to hold its words.
             field = field
                 .with("said-height", AttrValue::Int(i64::from(side(props, HEIGHT, usual(kind(props)).1).0)));
-            found.push(Told { said: field, at: Some((node, at)), of: None });
+            found.push(Told { object: true, said: field, at: Some((node, at)), of: None });
         }
     }
     found

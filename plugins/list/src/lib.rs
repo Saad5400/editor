@@ -251,6 +251,7 @@ fn checks(doc: &ed_api::model::Document, _: &Args) -> Vec<ed_api::Told> {
     let items = ed_api::text_blocks(doc).into_iter().filter(|node| kind(node) == Some(CHECK));
     items
         .map(|node| ed_api::Told {
+            object: false,
             said: Args::new()
                 .with("checked", AttrValue::Bool(node.attr(key(CHECKED)) == Some(&AttrValue::Bool(true)))),
             at: Some((node.id(), 0)),

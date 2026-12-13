@@ -13476,3 +13476,16 @@ fn a_field_assigned_to_a_sheet_stays_there_after_a_break_in_the_body() {
     let pages = world.settle();
     assert!(pages.iter().all(|p| boxes(&paint(p)).is_empty()));
 }
+
+#[test]
+fn the_paragraph_and_the_field_at_its_start_report_different_kinds_of_positions() {
+    let mut world = World::new(sheet(260, 500));
+    world.write(&["Text"]);
+    world.field(0, 0, "initial", "Initial", "initials");
+    let ask = |name| world.registry.ask(&Name::new(name), world.doc(), &Args::new()).unwrap();
+    let fields = ask(field::FIELDS);
+    let paragraphs = ask(paragraph::BLOCKS);
+    assert_eq!(fields[0].at, paragraphs[0].at);
+    assert!(fields[0].object);
+    assert!(!paragraphs[0].object);
+}

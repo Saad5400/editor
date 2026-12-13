@@ -358,7 +358,7 @@ fn told(doc: &Document, _: &Args) -> Vec<Told> {
             .with("id", AttrValue::Str(Arc::clone(&mark.id)))
             .with("number", AttrValue::Int(i64::try_from(number).unwrap_or(i64::MAX).saturating_add(1)))
             .with("text", AttrValue::Str(Arc::from(lines.join("\n"))));
-        found.push(Told { said, at: Some((mark.node, mark.at)), of: None });
+        found.push(Told { object: true, said, at: Some((mark.node, mark.at)), of: None });
     }
     found
 }

@@ -485,7 +485,7 @@ impl Registry {
             if let Some(number) = labels.get(&id) {
                 said = said.with("number", word(number));
             }
-            found.push(crate::Told { said, at: Some((id, 0)), of: None });
+            found.push(crate::Told { object: false, said, at: Some((id, 0)), of: None });
         }
         found
     }

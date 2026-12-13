@@ -306,7 +306,7 @@ fn cells(doc: &Document, _: &Args) -> Vec<Told> {
                         said = said.with(name, value.clone());
                     }
                 }
-                found.push(Told { said, at: None, of: Some(cell.id()) });
+                found.push(Told { object: false, said, at: None, of: Some(cell.id()) });
             }
         }
     }

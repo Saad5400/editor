@@ -197,7 +197,7 @@ impl Where {
             Self::Block(node) => Some((*node, 0)),
             Self::Nowhere => None,
         };
-        ed_api::Told { said, at, of: None }
+        ed_api::Told { object: false, said, at, of: None }
     }
 }
 
@@ -1917,7 +1917,15 @@ impl Session {
                         ed_layout::boxes_of_page(page).iter().map(|(part, _)| part.node).collect()
                     });
                 let about = |record: &ed_api::Told| record.of.or(record.at.map(|(node, _)| node));
-                let on_it = |record: &ed_api::Told| about(record).is_some_and(|node| there.contains(&node));
+                let on_it = |record: &ed_api::Told| {
+                    if record.object
+                        && let Some((node, offset)) = record.at
+                        && let Some(assigned) = pages.pinned_page(node, offset)
+                    {
+                        return assigned == page;
+                    }
+                    about(record).is_some_and(|node| there.contains(&node))
+                };
                 records.into_iter().enumerate().filter(|(_, record)| on_it(record)).collect()
             }
         };
@@ -1930,12 +1938,12 @@ impl Session {
             // top left corner, as a caret's place is.
             // An object's box; for what is no object, the caret's box at that place.
             let placed = record.at.and_then(|(node, offset)| {
-                let object = pages.object(node, offset);
+                let object = if record.object { pages.object(node, offset) } else { None };
                 object.or_else(|| pages.caret(Hit { node, offset, affinity: Affinity::After }))
             });
             // An object that stands on several lines — a field whose words flow — says where it
             // stands on the lines after its first: `x y width height` of each, with `;` between.
-            let more = record.at.filter(|_| record.of.is_none()).map_or_else(Vec::new, |(node, offset)| {
+            let more = record.at.filter(|_| record.object).map_or_else(Vec::new, |(node, offset)| {
                 pages.object_boxes(node, offset).into_iter().skip(1).collect()
             });
             // A record about a whole node stands where the node's box does.

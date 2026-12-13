@@ -130,7 +130,7 @@ fn told(doc: &Document, args: &Args) -> Vec<Told> {
                 {
                     said = said.with("across", AttrValue::Int(*across)).with("down", AttrValue::Int(*down));
                 }
-                found.push(Told { said, at: Some((node, at)), of: None });
+                found.push(Told { object: true, said, at: Some((node, at)), of: None });
             }
         }
     }
