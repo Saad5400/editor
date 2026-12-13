@@ -151,7 +151,7 @@ the window, the page keys by a window's height, F3). Left, all of them polish:
   that read aloud (PDF/UA) and for keeping (PDF/A).
 - Word file written: lists of levelled numbers (`2.1.3`) as Word's own (they are written out;
   the other kinds are Word's own lists), a suggestion's changes of look as tracked changes,
-  WebP pictures, a look in Word itself (checked with LibreOffice only).
+  animated WebP beyond its first frame, a look in Word itself (checked with LibreOffice only).
 - Word file read (ADR 0046 reads text, looks, titles, lists, tables, links and pictures in the
   page, and its sheet and the words at the ends of its pages where it is opened as a new
   document): heads and feet with looks or pictures, tracked changes and comments (its notes come over

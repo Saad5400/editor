@@ -694,6 +694,10 @@ fn grid(rows: Vec<GridRow>) -> Grid {
         pad_down: Au::points(3),
         whole: false,
         line: None,
+        default_line: Color::BLACK,
+        rule_inset: Au::ZERO,
+        space_before: Au::ZERO,
+        space_after: Au::ZERO,
     }
 }
 
@@ -1233,4 +1237,94 @@ fn each_section_is_a_sect_pr_of_its_own() {
     // A document of one section is written as before: one at the end of the body.
     let one = parts(&prose(vec![Piece::text(plain("one"))]));
     assert_eq!(one["word/document.xml"].matches("<w:sectPr>").count(), 1);
+}
+
+#[test]
+fn uniform_size_leading_does_not_grow_with_the_readers_default_font_metrics() {
+    let mut passage = plain("اتفاق | Contract");
+    passage.block.leading = Leading::OfSize(1500);
+    passage.look.size = Au::points(12);
+    passage.text[0].look.size = passage.look.size;
+    let said = body(&prose(vec![Piece::text(passage.clone())]));
+    assert!(said.contains(r#"w:line="360" w:lineRule="exact""#), "{said}");
+    passage.text[0].look.size = Au::points(24);
+    let said = body(&prose(vec![Piece::text(passage)]));
+    assert!(said.contains(r#"w:line="360" w:lineRule="atLeast""#), "{said}");
+}
+
+#[test]
+fn a_table_keeps_its_gaps_rule_and_inset_between_paragraphs() {
+    let table = Grid {
+        default_line: Color(0xE5E7_EBFF),
+        rule_inset: Au(24),
+        space_before: Au::points(12),
+        space_after: Au::points(5),
+        ..grid(vec![GridRow { height: None, cells: vec![cell(0, 1, 1, "due")] }])
+    };
+    let said = body(&prose(vec![Piece::text(plain("a")), Piece::Grid(table), Piece::text(plain("b"))]));
+    assert!(said.contains(r#"w:after="240""#), "{said}");
+    assert!(said.contains(r#"w:before="100""#), "{said}");
+    assert!(said.contains(r#"w:color="E5E7EB""#), "{said}");
+    assert!(said.contains(r#"<w:tblCellMar><w:top w:w="52""#), "{said}");
+}
+
+#[test]
+fn complex_script_default_does_not_change_the_latin_family() {
+    let sources = Sources {
+        image: &picture,
+        plain: &[],
+        family: Some("Latin"),
+        review: false,
+        title: None,
+        author: None,
+    };
+    let bytes = ed_docx::export_with_complex_font(
+        &prose(vec![Piece::text(plain("عقد"))]),
+        &sources,
+        Some("Arabic & Co"),
+    );
+    let parts: BTreeMap<_, _> = unpack(&bytes).into_iter().collect();
+    let styles = String::from_utf8_lossy(&parts["word/styles.xml"]);
+    assert!(styles.contains(r#"w:ascii="Latin""#));
+    assert!(styles.contains(r#"w:cs="Arabic &amp; Co""#));
+}
+
+#[test]
+fn a_field_written_as_letters_keeps_the_line_but_a_picture_can_raise_it() {
+    let line = |shown| {
+        let mut passage = with_objects(object(shown, None), 1);
+        passage.block.leading = Leading::OfSize(1500);
+        body(&prose(vec![Piece::text(passage)]))
+    };
+    let word = Shown::Boxed { text: Arc::from("ACME731"), fill: Color::BLACK, flows: false, fits: false };
+    assert!(line(word).contains(r#"w:lineRule="exact""#));
+    assert!(line(Shown::Picture(Arc::from("/logo.png"))).contains(r#"w:lineRule="atLeast""#));
+}
+
+#[test]
+fn transparent_webp_is_embedded_once_as_a_lossless_png() {
+    let pixels = [12, 34, 56, 255, 98, 76, 54, 127];
+    let mut webp = Vec::new();
+    image_webp::WebPEncoder::new(&mut webp).encode(&pixels, 2, 1, image_webp::ColorType::Rgba8).unwrap();
+    let photo = object(Shown::Picture(Arc::from("/signature")), None);
+    let doc = prose(vec![Piece::text(with_objects(photo, 2))]);
+    let sources = Sources {
+        image: &|_| Some(webp.clone()),
+        plain: &[],
+        family: None,
+        review: false,
+        title: None,
+        author: None,
+    };
+    let media: Vec<_> = unpack(&export(&doc, &sources))
+        .into_iter()
+        .filter(|(name, _)| name.starts_with("word/media/"))
+        .collect();
+    assert_eq!(media.len(), 1);
+    assert_eq!(media[0].0, "word/media/image1.png");
+    let mut reader = png::Decoder::new(std::io::Cursor::new(&media[0].1)).read_info().unwrap();
+    let mut decoded = [0; 8];
+    let info = reader.next_frame(&mut decoded).unwrap();
+    assert_eq!((info.width, info.height, info.color_type), (2, 1, png::ColorType::Rgba));
+    assert_eq!(decoded, pixels);
 }

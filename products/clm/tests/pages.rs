@@ -10746,6 +10746,9 @@ fn a_table_says_the_room_around_it_and_in_its_cells() {
     let prose = world.registry.prose(world.doc(), geometry).body;
     let Some(ed_api::inline::Piece::Grid(grid)) = prose.get(1) else { panic!("a table") };
     assert_eq!(grid.pad_down, pt(10));
+    assert_eq!((grid.space_before, grid.space_after), (pt(20), pt(0)));
+    assert_eq!(grid.default_line, ed_product_clm::TABLE_LINES);
+    assert_eq!(grid.rule_inset.times(2), table::RULE);
     // Nothing said takes a setting away; outside a table there is nothing to do; a length that is
     // none is refused.
     world.run(

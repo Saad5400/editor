@@ -362,6 +362,7 @@ pub(crate) struct Book<'a> {
     pub(crate) media: Vec<(String, Vec<u8>)>,
     /// The file of each picture asked for so far, by its address; `None` for one there is no file of.
     known: BTreeMap<String, Option<String>>,
+    webp_left: usize,
     /// How many shapes were drawn: each has a number of its own.
     shapes: u32,
     /// How many changes were marked: each has a number of its own.
@@ -432,6 +433,26 @@ pub(crate) fn numbering(lists: &[(Counted, Option<(u8, u64)>)]) -> String {
     out
 }
 
+/// Word cannot reliably display WebP. Keep the first frame, including its alpha channel.
+/// Charge the uncompressed size before decoding a frame, even if it turns out to be invalid.
+fn webp_as_png(bytes: &[u8], left: &mut usize) -> Option<Vec<u8>> {
+    const LIMIT: usize = 64 * 1024 * 1024;
+    let mut decoder = image_webp::WebPDecoder::new(std::io::Cursor::new(bytes)).ok()?;
+    decoder.set_memory_limit(LIMIT);
+    let size = decoder.output_buffer_size().filter(|size| *size <= LIMIT)?;
+    *left = left.checked_sub(size)?;
+    let mut pixels = vec![0; size];
+    decoder.read_image(&mut pixels).ok()?;
+    let (width, height) = decoder.dimensions();
+    let mut png = Vec::new();
+    let mut encoder = png::Encoder::new(&mut png, width, height);
+    encoder.set_color(if decoder.has_alpha() { png::ColorType::Rgba } else { png::ColorType::Rgb });
+    let mut writer = encoder.write_header().ok()?;
+    writer.write_image_data(&pixels).ok()?;
+    writer.finish().ok()?;
+    Some(png)
+}
+
 /// What kind of picture a file is, by how it starts, as the ending of its name.
 fn kind(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"\x89PNG") {
@@ -458,6 +479,7 @@ impl<'a> Book<'a> {
             sources,
             media: Vec::new(),
             known: BTreeMap::new(),
+            webp_left: 128 * 1024 * 1024,
             shapes: 0,
             changes: 0,
             lists: Vec::new(),
@@ -508,6 +530,11 @@ impl<'a> Book<'a> {
             return known.clone();
         }
         let found = (self.sources.image)(src).and_then(|bytes| {
+            let bytes = if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+                webp_as_png(&bytes, &mut self.webp_left)?
+            } else {
+                bytes
+            };
             let name = format!("media/image{}.{}", self.media.len().saturating_add(1), kind(&bytes)?);
             self.media.push((name.clone(), bytes));
             Some(name)
@@ -518,14 +545,26 @@ impl<'a> Book<'a> {
 
     pub(crate) fn pieces(&mut self, part: &mut Part, pieces: &[Piece]) {
         let mut after = pieces.iter().skip(1);
+        let mut gap = Au::ZERO;
         for piece in pieces {
             let next = after.next();
             match piece {
-                Piece::Text(passage) => self.passage(part, passage),
+                Piece::Text(passage) => {
+                    // Word has paragraph spacing but no equivalent property for a table.
+                    let below = match next {
+                        Some(Piece::Grid(grid)) if !grid.rows.is_empty() && !grid.columns.is_empty() => {
+                            grid.space_before
+                        }
+                        _ => Au::ZERO,
+                    };
+                    self.passage(part, passage, gap, below);
+                    gap = Au::ZERO;
+                }
                 // A table left with no rows or no columns is nothing: Word reads no such table.
                 Piece::Grid(grid) if grid.rows.is_empty() || grid.columns.is_empty() => {}
                 Piece::Grid(grid) => {
                     self.grid(part, grid);
+                    gap = grid.space_after;
                     // Two tables with nothing between would be read as one, and no part ends in one.
                     if !matches!(next, Some(Piece::Text(_))) {
                         part.xml.push_str(SLIVER);
@@ -535,7 +574,7 @@ impl<'a> Book<'a> {
         }
     }
 
-    fn passage(&mut self, part: &mut Part, passage: &Passage) {
+    fn passage(&mut self, part: &mut Part, passage: &Passage, above: Au, below: Au) {
         let block = &passage.block;
         // An item of a list is one of Word's own, which counts it; a title's number stays written.
         let listed = passage.list.filter(|_| passage.title.is_none()).and_then(|item| {
@@ -579,8 +618,8 @@ impl<'a> Book<'a> {
         let _ = write!(
             out,
             r#"<w:spacing w:before="{}" w:after="{}""#,
-            twips(block.rules.space_before).max(0),
-            twips(block.rules.space_after).max(0)
+            twips(block.rules.space_before.plus(above)).max(0),
+            twips(block.rules.space_after.plus(below)).max(0)
         );
         match block.leading {
             Leading::Font => {}
@@ -591,13 +630,22 @@ impl<'a> Book<'a> {
             Leading::Exact(height) => {
                 let _ = write!(out, r#" w:line="{}" w:lineRule="exact""#, twips(height).clamp(20, 31680));
             }
-            // Word has no line of a share of the text's size: the least height that is, for the
-            // size the block's text starts from; a larger stretch makes its line taller there too.
+            // A uniform, generously spaced line has a known height. Mixed sizes, raised text,
+            // tight leading and pictures must still be able to increase it in Word.
             Leading::OfSize(thousandths) => {
                 let size = i64::from(passage.look.size.0);
                 let height = size.saturating_mul(i64::from(thousandths)).div_euclid(1000);
                 let height = Au(i32::try_from(height).unwrap_or(i32::MAX));
-                let _ = write!(out, r#" w:line="{}" w:lineRule="atLeast""#, twips(height).clamp(20, 31680));
+                let uniform = thousandths >= 1500
+                    && passage.text.iter().all(|stretch| {
+                        let look = &stretch.look;
+                        let text = look.object.as_ref().is_none_or(|object| {
+                            object.float.is_none() && matches!(object.shown, Shown::Boxed { .. })
+                        });
+                        look.size == passage.look.size && look.rise == Au::ZERO && text
+                    });
+                let rule = if uniform { "exact" } else { "atLeast" };
+                let _ = write!(out, r#" w:line="{}" w:lineRule="{rule}""#, twips(height).clamp(20, 31680));
             }
         }
         out.push_str("/>");
@@ -862,7 +910,7 @@ impl<'a> Book<'a> {
         let _ = write!(part.xml, r#"<w:tblW w:w="{whole}" w:type="dxa"/>"#);
         let line = format!(
             r#"w:val="single" w:sz="6" w:space="0" w:color="{}""#,
-            grid.line.map_or_else(|| "000000".to_owned(), hex)
+            hex(grid.line.unwrap_or(grid.default_line))
         );
         match grid.lines {
             GridLines::All => {
@@ -876,7 +924,7 @@ impl<'a> Book<'a> {
             }
             GridLines::None => {}
         }
-        let (side, down) = (twips(grid.pad).max(0), twips(grid.pad_down).max(0));
+        let (side, down) = (twips(grid.pad).max(0), twips(grid.pad_down.minus(grid.rule_inset)).max(0));
         let _ = write!(
             part.xml,
             r#"<w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="{down}" w:type="dxa"/><w:left w:w="{side}" w:type="dxa"/><w:bottom w:w="{down}" w:type="dxa"/><w:right w:w="{side}" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>"#

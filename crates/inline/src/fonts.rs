@@ -91,6 +91,14 @@ impl Fonts {
             .find(|font| font.digest() == digest)
     }
 
+    /// The first configured regular fallback that actually covers a character.
+    pub fn fallback_for(&self, sign: char) -> Option<&str> {
+        self.fallback
+            .iter()
+            .find(|key| self.face(key, false, false).is_some_and(|font| font.has(sign)))
+            .map(String::as_str)
+    }
+
     /// The fonts to try for a text, in order: the families it names, then the fallbacks.
     pub fn chain(&self, families: &[Arc<str>], bold: bool, italic: bool) -> Vec<Arc<Font>> {
         let named = families.iter().map(|family| key(family));

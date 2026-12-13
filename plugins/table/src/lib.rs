@@ -542,6 +542,8 @@ fn asked(node: &Node, rows: &[LineId], cols: &[LineId]) -> Vec<Option<i32>> {
     cols.iter().map(said).collect()
 }
 
+const DEFAULT_SPACE: Au = Au::points(6);
+
 /// The table as prose: its columns as wide as in a room of `room`, its rows, and each cell that is
 /// shown with what `inside` says is in it.
 fn prose(
@@ -612,6 +614,10 @@ fn prose(
         header: header_of(node),
         pad: PAD,
         pad_down: pad_of(node),
+        space_before: length_of(node, SPACE_BEFORE).unwrap_or(DEFAULT_SPACE),
+        space_after: length_of(node, SPACE_AFTER).unwrap_or(DEFAULT_SPACE),
+        rule_inset: if lines == GridLines::All { Au(RULE.0.div_euclid(2)) } else { Au::ZERO },
+        default_line: unsaid,
         whole: whole_of(node),
         // A table in the colour its lines have where none is said writes none.
         line: Some(line_color(node, unsaid)).filter(|color| *color != unsaid),
@@ -1633,7 +1639,7 @@ impl Plugin for Table {
             r.attr(AttrSpec { name: Name::new(name), value, on: Scope::Only(vec![cell.clone()]) })?;
         }
         r.layout(&cell, Model::Flow(Flow { start: PAD, end: PAD }))?;
-        r.layout(&table, Model::Block(Arc::new(TableLayout { space: Au::points(6), lines: self.lines })))?;
+        r.layout(&table, Model::Block(Arc::new(TableLayout { space: DEFAULT_SPACE, lines: self.lines })))?;
         let lined = self.lines;
         r.grid(&table, move |node, room, inside| prose(node, room, lined, inside));
         let (table_kind, plain_kind) = (kind_id(&table), kind_id(&plain));

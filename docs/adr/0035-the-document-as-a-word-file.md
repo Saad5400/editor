@@ -14,7 +14,7 @@ Status: accepted, 2026-11-12. Source: the old editor handed a contract over as a
    columns, rows and cells (`Registrar::grid`), and one that puts something at the ends of pages says
    what (`Registrar::page_ends`). What says it is not shown is left out.
 3. `ed-docx` writes prose as a `.docx` file and knows nothing of documents or plugins: paragraphs,
-   runs, tables with merged cells, pictures (PNG, JPEG, GIF — the kinds Word reads) in their line or
+   runs, tables with merged cells, pictures (PNG, JPEG, GIF and WebP converted to PNG) in their line or
    anchored where they float, a field as its value on its colour, a floating field as a box over
    the page, `{page}` and `{pages}` at the ends of pages as numbers Word counts. The same document
    gives the same bytes.
@@ -50,6 +50,18 @@ Status: accepted, 2026-11-12. Source: the old editor handed a contract over as a
 | 3, 4 | `cargo xtask docx-test`: the contract example's file read with Python's zip and XML readers, then opened and printed by LibreOffice |
 | 5 | `a_contract_is_made_into_a_word_file` in `products/clm/server/tests/print.rs`; two checks in `cargo xtask sync-test` |
 
+## Matching page output
+
+The server picks the default complex-script family from the same ordered fonts that
+cover Arabic on the page. Word gets fixed line spacing for uniform text of at least
+150% leading, including fields emitted as text. Taller runs, pictures, raised text
+and tighter lines retain a minimum height so the reader can accommodate them.
+
+The table plugin supplies its default rule colour, spacing and rule inset with
+the grid. The Word writer accounts for the rule inside the cell padding and places
+the table's outer gaps on adjacent paragraphs. Only explicit colours travel as
+overrides on the clipboard.
+
 ## Not built yet
 
 - Lists of levelled numbers (`2.1.3`) as Word's own: they are written out as text. Items of the
@@ -58,6 +70,6 @@ Status: accepted, 2026-11-12. Source: the old editor handed a contract over as a
   document's does.
 - A suggestion's changes of look, settings and joined blocks as tracked changes (what it wrote and
   would take out are); answers shown under the comment they answer; when each was made.
-- WebP pictures (left out), a rule's exact place in its line, the room above and below a table.
+- A rule's exact place in its line, the gap between two adjacent tables.
 - Opened in Word itself: checked here with LibreOffice only.
 - Reading a Word file in: see ADR 0046.

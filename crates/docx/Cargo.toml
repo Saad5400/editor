@@ -11,6 +11,8 @@ ed-base.workspace = true
 ed-display.workspace = true
 ed-inline.workspace = true
 flate2.workspace = true
+image-webp.workspace = true
+png.workspace = true
 
 [dev-dependencies]
 ed-layout.workspace = true

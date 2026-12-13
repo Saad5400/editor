@@ -15,8 +15,8 @@ use crate::part::{Book, Part, twips};
 
 /// Where the bytes of pictures come from, and what is left out.
 pub struct Sources<'a> {
-    /// A picture's file by the address the document names it with. PNG, JPEG and GIF are written;
-    /// any other kind is left out, for Word reads no other.
+    /// A picture's file by the address the document names it with. PNG, JPEG and GIF pass through.
+    /// WebP is converted to PNG within a bounded pixel budget (ADR 0070).
     pub image: &'a dyn Fn(&str) -> Option<Vec<u8>>,
     /// Colours not laid behind text: those that only mark the fields to fill.
     pub plain: &'a [Color],
@@ -51,15 +51,16 @@ const KINDS: &str = "application/vnd.openxmlformats-officedocument.wordprocessin
 
 /// What a document starts from where it says nothing: its font if one is given, twelve points, lines
 /// as tall as their font, no room between paragraphs.
-fn styles(family: Option<&str>) -> String {
+fn styles(family: Option<&str>, complex: Option<&str>) -> String {
     let mut out = format!(
         r#"{XML}<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr>"#
     );
     if let Some(family) = family {
+        let complex = part::safe(complex.unwrap_or(family));
         let family = part::safe(family);
         let _ = write!(
             out,
-            r#"<w:rFonts w:ascii="{family}" w:hAnsi="{family}" w:eastAsia="{family}" w:cs="{family}"/>"#
+            r#"<w:rFonts w:ascii="{family}" w:hAnsi="{family}" w:eastAsia="{family}" w:cs="{complex}"/>"#
         );
     }
     out.push_str(concat!(
@@ -330,6 +331,11 @@ fn section_ends(book: &mut Book<'_>, prose: &Prose, sections: &[ProseSection]) -
 /// The document as a Word file. Each section but the last ends with an empty paragraph that holds
 /// its properties, as Word keeps them; the last's stand at the end of the body (ADR 0068).
 pub fn export(prose: &Prose, sources: &Sources<'_>) -> Vec<u8> {
+    export_with_complex_font(prose, sources, None)
+}
+
+/// Use the host's complex-script fallback for runs without an explicit font.
+pub fn export_with_complex_font(prose: &Prose, sources: &Sources<'_>, complex: Option<&str>) -> Vec<u8> {
     let mut book = Book::new(sources);
     let mut body = Part::new(false);
     let _ = write!(body.xml, "{XML}<w:document {SPACES}><w:body>");
@@ -410,7 +416,7 @@ pub fn export(prose: &Prose, sources: &Sources<'_>) -> Vec<u8> {
         ("_rels/.rels".to_owned(), text(root)),
         ("word/document.xml".to_owned(), text(body.xml.clone())),
         ("word/_rels/document.xml.rels".to_owned(), text(links(&body, &more))),
-        ("word/styles.xml".to_owned(), text(styles(sources.family))),
+        ("word/styles.xml".to_owned(), text(styles(sources.family, complex))),
         ("word/settings.xml".to_owned(), text(format!("{XML}{SETTINGS}"))),
     ];
     if noted {

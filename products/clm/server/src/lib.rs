@@ -378,6 +378,7 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
     let fonts = Arc::new(fonts);
     // Text that names no family is set in the first one here; a Word file names it for such text.
     let family = families.first().cloned();
+    let arabic = fonts.fallback_for('ا').map(str::to_owned);
     Ok(Arc::new(move |doc, registry, wanted| {
         // What the application fills in for this file alone.
         let filled;
@@ -410,7 +411,9 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
         // The colours that mark the fields to fill, the usual ones and those fields say for
         // themselves: not in the file that is signed and kept.
         let marks = ed_product_clm::field::colours(doc);
-        if let Some(read) = unpaged(doc, registry, wanted, &picture, family.as_deref(), &marks) {
+        if let Some(read) =
+            unpaged(doc, registry, wanted, &picture, family.as_deref(), arabic.as_deref(), &marks)
+        {
             return Ok(read);
         }
         let mut pages = Paginator::new(Arc::clone(registry.layouts()), Policy::default(), a4());
@@ -473,6 +476,7 @@ fn unpaged(
     wanted: &ed_bind_server::Wanted,
     picture: &dyn Fn(&str) -> Option<Vec<u8>>,
     family: Option<&str>,
+    arabic: Option<&str>,
     marks: &[ed_api::display::Color],
 ) -> Option<Vec<u8>> {
     match wanted.kind {
@@ -490,7 +494,7 @@ fn unpaged(
                 title: wanted.title.as_deref(),
                 author: wanted.author.as_deref(),
             };
-            Some(ed_docx::export(&registry.prose(doc, a4()), &sources))
+            Some(ed_docx::export_with_complex_font(&registry.prose(doc, a4()), &sources, arabic))
         }
     }
 }

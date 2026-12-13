@@ -201,7 +201,14 @@ pub struct Grid {
     pub pad_down: Au,
     /// Its rows stay on one page each.
     pub whole: bool,
-    /// The colour of its lines where they are not black.
+    /// Spacing between the table and the blocks on either side.
+    pub space_before: Au,
+    pub space_after: Au,
+    /// How much of each cell's vertical padding is occupied by the horizontal rule.
+    pub rule_inset: Au,
+    /// The colour used by the page when the table has no explicit override.
+    pub default_line: Color,
+    /// An explicit colour, kept separate for clipboard and HTML round trips.
     pub line: Option<Color>,
 }
 
