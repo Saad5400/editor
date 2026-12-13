@@ -972,6 +972,7 @@ fn object(shown: Shown, float: Option<(Au, Au)>) -> TextStyle {
         width: Au::points(120),
         height: Au::points(60),
         float,
+        page_relative: false,
         wrap: false,
         said: None,
         carried: None,
@@ -1327,4 +1328,13 @@ fn transparent_webp_is_embedded_once_as_a_lossless_png() {
     let info = reader.next_frame(&mut decoded).unwrap();
     assert_eq!((info.width, info.height, info.color_type), (2, 1, png::ColorType::Rgba));
     assert_eq!(decoded, pixels);
+}
+
+#[test]
+fn a_page_anchored_signature_uses_sheet_coordinates_in_word() {
+    let mut look = object(Shown::Picture(Arc::from("/logo.png")), Some((Au::points(18), Au::points(655))));
+    look.object.as_mut().unwrap().page_relative = true;
+    let doc = body(&prose(vec![Piece::text(with_objects(look, 1))]));
+    assert!(doc.contains(r#"<wp:positionH relativeFrom="page"><wp:posOffset>228600<"#));
+    assert!(doc.contains(r#"<wp:positionV relativeFrom="page"><wp:posOffset>8318500<"#));
 }

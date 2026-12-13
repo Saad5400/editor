@@ -2014,3 +2014,16 @@ fn labels_do_not_recount_all_preceding_tables_for_each_parallel_row() {
     assert_eq!(labels.len(), 24);
     assert_eq!(calls.load(Ordering::Relaxed), 25, "one labelling per cell and one for the holder");
 }
+
+#[test]
+fn only_fields_in_a_declared_bottom_margin_take_page_coordinates() {
+    let (doc, report) = made(
+        r#"{"type":"doc","attrs":{"dir":"rtl","pageLayout":{"width":800,"height":1100,"margins":{"bottom":140}},"blockVariables":[{"id":"sig","type":"signature","name":"Sign","x":150,"y":975,"width":120,"height":45},{"id":"inline","type":"text","name":"Buyer","x":150,"y":400}]},"content":[{"type":"paragraph","content":[{"type":"text","text":"اتفاق"}]}]}"#,
+    );
+    assert!(report.left_out.is_empty());
+    let block = text_blocks(&doc)[0];
+    assert_eq!(prop(&doc, block, 0, field::PAGE_RELATIVE, false), Some(AttrValue::Bool(true)));
+    assert_eq!(prop(&doc, block, 0, field::X, false), Some(AttrValue::Int(150 * 48)));
+    assert_eq!(prop(&doc, block, 0, field::Y, false), Some(AttrValue::Int(975 * 48)));
+    assert_eq!(prop(&doc, block, 1, field::PAGE_RELATIVE, false), None);
+}

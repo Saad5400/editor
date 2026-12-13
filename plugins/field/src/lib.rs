@@ -90,6 +90,8 @@ const DRAWN_NAME: Au = Au(672);
 /// line and is drawn over the page.
 pub const X: &str = "field-x";
 pub const Y: &str = "field-y";
+/// True for page coordinates instead of offsets from the paragraph.
+pub const PAGE_RELATIVE: &str = "field-page-relative";
 
 /// Put a field at the caret: `id`, `name`, `type`, and if wanted `value`, `party`, `data`, `width`,
 /// `height`, `tint`, and `x` and `y` for a field that floats. One that says no size is as large as its
@@ -113,7 +115,7 @@ const DRAWN: [&str; 3] = ["signature", "initials", "stamp"];
 
 /// A question: every field of the document in reading order, each with its `id`, `name`, `type`,
 /// `value`, `party`, `shown`, `data`, `tint` and `ink` where it has them, the height it says (`said-height`), and whether it is `required`, `filled` and
-/// `floats` — and then how far `across` and `down` from its block's corner. Asked with `waiting` true: only the fields the document waits for before it is signed.
+/// `floats` — and then how far `across` and `down` from its block's corner (or page top left with `page-relative`). Asked with `waiting` true: only the fields the document waits for before it is signed.
 /// Asked with `revision` true, the extra `revision` string compares the stored properties including inherited formatting. It excludes layout
 /// coordinates, so typing earlier in the document need not refresh a field inspector.
 /// Each record is about the field's character, so whoever lays the document out adds where its box
@@ -330,6 +332,7 @@ fn look(props: &Props, style: &mut TextStyle) {
         width: side(props, WIDTH, usual(kind(props)).0),
         height,
         float: far(props, X).zip(far(props, Y)),
+        page_relative: props.get(key(PAGE_RELATIVE)) == Some(&AttrValue::Bool(true)),
         wrap: false,
         said: None,
         carried: Some(Arc::from(carried(props))),
@@ -372,7 +375,9 @@ fn carried(props: &Props) -> String {
             told.push((arg, AttrValue::Int(*value)));
         }
     }
-    for (arg, prop) in [("required", REQUIRED), ("other", OTHER), ("manual", MANUAL)] {
+    for (arg, prop) in
+        [("required", REQUIRED), ("other", OTHER), ("manual", MANUAL), ("page-relative", PAGE_RELATIVE)]
+    {
         if props.get(key(prop)) == Some(&AttrValue::Bool(true)) {
             told.push((arg, AttrValue::Bool(true)));
         }
@@ -495,6 +500,9 @@ fn told(doc: &Document, args: &Args) -> Vec<Told> {
             // Only a field whose words flow with its line says so: it has no box to take by a corner.
             if flows(props) {
                 field = field.with("flows", AttrValue::Bool(true));
+            }
+            if props.get(key(PAGE_RELATIVE)) == Some(&AttrValue::Bool(true)) {
+                field = field.with("page-relative", AttrValue::Bool(true));
             }
             // Only a settled field says so.
             if settled(props) {
@@ -640,13 +648,13 @@ fn said(args: &Args) -> Result<Vec<(PropKey, Option<AttrValue>)>, CommandError> 
         }
         Some(_) => return Err(bad("choices")),
     }
-    match args.get("settled") {
-        None => {}
-        Some(AttrValue::Bool(true)) => changes.push((key(SETTLED), Some(AttrValue::Bool(true)))),
-        Some(AttrValue::Bool(false) | AttrValue::Null) => changes.push((key(SETTLED), None)),
-        Some(_) => return Err(bad("settled")),
-    }
-    for (arg, prop) in [("required", REQUIRED), ("other", OTHER), ("manual", MANUAL)] {
+    for (arg, prop) in [
+        ("settled", SETTLED),
+        ("required", REQUIRED),
+        ("other", OTHER),
+        ("manual", MANUAL),
+        ("page-relative", PAGE_RELATIVE),
+    ] {
         match args.get(arg) {
             None => {}
             Some(AttrValue::Bool(true)) => changes.push((key(prop), Some(AttrValue::Bool(true)))),
@@ -675,6 +683,11 @@ fn said(args: &Args) -> Result<Vec<(PropKey, Option<AttrValue>)>, CommandError> 
             }
             Some(_) => return Err(bad(arg)),
         }
+    }
+    // Returning to inline content ends the page anchor. A later drag starts from its new block.
+    if ["x", "y"].iter().any(|arg| matches!(args.get(arg), Some(AttrValue::Null))) {
+        changes.retain(|(prop, _)| *prop != key(PAGE_RELATIVE));
+        changes.push((key(PAGE_RELATIVE), None));
     }
     for (arg, prop) in [("x", X), ("y", Y)] {
         match args.get(arg) {
@@ -875,6 +888,7 @@ impl Plugin for Field {
         }
         r.prop(spec(REQUIRED, ValueType::Bool))?;
         r.prop(spec(MANUAL, ValueType::Bool))?;
+        r.prop(spec(PAGE_RELATIVE, ValueType::Bool))?;
         r.prop(spec(OTHER, ValueType::Bool))?;
         r.prop(spec(SETTLED, ValueType::Bool))?;
         r.command(&Name::new(SETTLE_FIELDS), settle)?;

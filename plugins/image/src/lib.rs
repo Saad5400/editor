@@ -185,6 +185,7 @@ fn look(props: &Props, style: &mut TextStyle) {
             width: side(props, WIDTH),
             height: side(props, HEIGHT),
             float: far(X).zip(far(Y)),
+            page_relative: false,
             wrap: props.get(key(WRAP)) == Some(&AttrValue::Bool(true)),
             said: match props.get(key(ALT)) {
                 Some(AttrValue::Str(said)) if !said.is_empty() => Some(Arc::clone(said)),

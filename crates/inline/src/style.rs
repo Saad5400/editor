@@ -39,6 +39,9 @@ pub struct Object {
     /// The object floats: it takes no room in its line and is drawn over the page, its corner this far
     /// across from the edge where its block's lines start and this far down from the block's top.
     pub float: Option<(Au, Au)>,
+    /// A floating object anchored to the page margins takes its coordinates from the
+    /// top left of the page on which its block begins, independent of text reflow.
+    pub page_relative: bool,
     /// An object that floats takes room from the lines of its own block: they end before it or
     /// start after it, and none is set under it. Otherwise it lies over the text.
     pub wrap: bool,

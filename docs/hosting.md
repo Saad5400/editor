@@ -225,3 +225,17 @@ else, and neither can a request made in its name [0022].
 ## 5. What is not there yet
 
 See [`remaining.md`](remaining.md) and "Not built yet" at the end of each ADR.
+
+## Floating fields and page margins
+
+The block holding a floating field determines its page. Normally the field's coordinates
+are offsets from that block. For a field with `page-relative` set to true, both are measured
+from the top left of that sheet, in 1/64 point. The browser, PDF and Word writer use the
+same origin. Dragging within the page changes the coordinates. Returning to inline text
+clears the page anchor.
+
+When importing an editable contract, a field explicitly placed in the bottom margin of
+its declared page layout uses page coordinates. This keeps the signing area below the
+body if line breaks change. The field still follows its paragraph to a different sheet.
+Ordinary in-body anchors, existing snapshots without the property and PDF page overlays
+keep their existing behavior.

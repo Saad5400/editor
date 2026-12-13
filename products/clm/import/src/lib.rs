@@ -767,6 +767,7 @@ impl Writer {
             return Ok(());
         };
         let page = old_page(old);
+        let bottom = pixels(attrs.and_then(|a| a.get("pageLayout")?.get("margins")?.get("bottom")));
         // The document is laid out only where something floats: most have nothing that does.
         let pictures = attrs.and_then(|attrs| attrs.get("floatingImages")).and_then(Value::as_array);
         let floats = !fields.is_empty() || pictures.is_some_and(|pictures| !pictures.is_empty());
@@ -790,7 +791,18 @@ impl Writer {
                 self.left_out(OFF_ITS_PAGE);
             }
             let key = |name: &str| prop_key(&Name::new(name), false);
+            // A field explicitly placed in the bottom margin belongs to that area of the
+            // sheet. The block still determines the page, but line reflow cannot drag the
+            // signature into body text. Ordinary fields continue to track their paragraph.
+            let margin = place.filter(|(_, x, y)| {
+                !off && *x >= 0
+                    && *y >= 0
+                    && *y < units(page.1)
+                    && bottom.is_some_and(|height| *y >= units(page.1).saturating_sub(i64::from(height.0)))
+            });
+            let (across, down) = margin.map_or((across, down), |(_, x, y)| (x, y));
             let props = self.field(&node).with(&[
+                (key(field::PAGE_RELATIVE), margin.map(|_| AttrValue::Bool(true))),
                 (key(field::X), Some(AttrValue::Int(across))),
                 (key(field::Y), Some(AttrValue::Int(down))),
             ]);

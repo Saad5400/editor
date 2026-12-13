@@ -206,6 +206,7 @@ fn tools() -> Arc<dyn Plugin> {
                     width,
                     height: Au::ZERO,
                     float: None,
+                    page_relative: false,
                     wrap: false,
                     said: None,
                     carried: None,
@@ -13424,4 +13425,25 @@ fn splitting_a_mixed_contract_pairs_runs_and_restores_both_languages() {
         world.editor.undo().unwrap();
     }
     assert_eq!(world.texts(), original);
+}
+
+#[test]
+fn a_page_relative_field_keeps_its_position_when_its_paragraph_moves() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["before", "anchor", "after"]);
+    world.field(1, 4, "sign", "Sign", "signature");
+    let set = |y| Args::new().with("id", word("sign")).with("x", int(640)).with("y", int(y));
+    world.run(field::SET_FIELD, &set(6400).with("page-relative", AttrValue::Bool(true)));
+    let place = |world: &mut World| {
+        let rect = boxes(&paint(&world.settle()[0]))[0].1;
+        (rect.x, rect.y)
+    };
+    assert_eq!(place(&mut world), (pt(10), pt(100)));
+    world.caret(0, 0);
+    world.run(editing::SPLIT_BLOCK, &Args::new());
+    assert_eq!(place(&mut world), (pt(10), pt(100)));
+    world.run(field::SET_FIELD, &set(9600));
+    assert_eq!(place(&mut world), (pt(10), pt(150)));
+    world.run(field::SET_FIELD, &set(9600).with("page-relative", AttrValue::Bool(false)));
+    assert_ne!(place(&mut world).1, pt(150));
 }

@@ -35,6 +35,7 @@ pub(crate) struct Drawn {
     pub(crate) height: Au,
     /// Where it floats, from the corner of its block, if it does.
     pub(crate) float: Option<(Au, Au)>,
+    pub(crate) page_relative: bool,
     /// Floating, it takes room from the lines of its block.
     pub(crate) wrap: bool,
     /// Centred on its line: how far it reaches below the baseline. Nothing for one that stands on it.
@@ -603,6 +604,9 @@ impl Para {
     /// The corner of an object that floats from this block, whose box is `at`.
     fn floats_at(&self, drawn: &Drawn, at: Rect) -> Option<(Au, Au)> {
         let (across, down) = drawn.float?;
+        if drawn.page_relative {
+            return Some((across, down));
+        }
         let from_start = Au(at.x.0.saturating_add(across.0));
         let from_end =
             Au(at.x.0.saturating_add(at.width.0).saturating_sub(across.0).saturating_sub(drawn.width.0));

@@ -157,6 +157,7 @@ fn look(props: &Props, style: &mut TextStyle) {
         width: Au(1),
         height: Au(1),
         float: None,
+        page_relative: false,
         wrap: false,
         said: None,
         // Copied, it says which note it was: put in again in the same document it has that note's words.

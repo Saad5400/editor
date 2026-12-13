@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use ed_api::base::Au;
 use ed_api::display::Rect;
-use ed_api::model::{Document, NodeId, Props};
+use ed_api::model::{AttrValue, Document, NodeId, Props};
 use ed_api::{Registry, inline::Fonts};
 use ed_product_clm::{document, field, image, paragraph, plugins};
 use serde_json::{Map, Value, json};
@@ -180,6 +180,16 @@ impl Walk<'_> {
                 sides,
                 of: (*wide, *tall),
             }),
+            None if props.get(crate::prop_named(field::PAGE_RELATIVE, false))
+                == Some(&AttrValue::Bool(true)) =>
+            {
+                stands.get(&floating.block).map(|(page, _)| Stood {
+                    page: i64::try_from(*page).unwrap_or(0),
+                    at: far,
+                    sides,
+                    of: self.old_page(),
+                })
+            }
             None => self.stood(stands, floating.block, far, sides),
         };
         let Some(stood) = stood else {

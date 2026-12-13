@@ -780,9 +780,15 @@ impl<'a> Book<'a> {
         // Text goes round it where it asks for that, and under it otherwise.
         let wrapped = if object.wrap { r#"<wp:wrapSquare wrapText="bothSides"/>"# } else { "<wp:wrapNone/>" };
         // Counted from the left of the column, whichever side the block's lines start at.
-        let from_left = if passage.rtl { passage.room.minus(across).minus(width) } else { across };
+        let from_left = if passage.rtl && !object.page_relative {
+            passage.room.minus(across).minus(width)
+        } else {
+            across
+        };
+        let (horizontal, vertical) =
+            if object.page_relative { ("page", "page") } else { ("column", "paragraph") };
         let open = format!(
-            r#"<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="{number}" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>{}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>{}</wp:posOffset></wp:positionV>{size}{wrapped}{named}"#,
+            r#"<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="{number}" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="{horizontal}"><wp:posOffset>{}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="{vertical}"><wp:posOffset>{}</wp:posOffset></wp:positionV>{size}{wrapped}{named}"#,
             emu(from_left),
             emu(down)
         );

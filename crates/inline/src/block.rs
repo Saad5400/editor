@@ -186,6 +186,7 @@ impl Looks<'_> {
                     width,
                     height,
                     float,
+                    page_relative: object.page_relative,
                     wrap,
                     under: Au::ZERO,
                 })
@@ -198,6 +199,7 @@ impl Looks<'_> {
                     width: side,
                     height: side,
                     float: None,
+                    page_relative: false,
                     wrap: false,
                     under: Au::ZERO,
                 })
@@ -211,6 +213,7 @@ impl Looks<'_> {
                     width: across.max(least),
                     height: tall,
                     float: None,
+                    page_relative: false,
                     wrap: false,
                     under: Au::ZERO,
                 })
@@ -234,6 +237,7 @@ impl Looks<'_> {
                     width,
                     height: height.max(tall),
                     float,
+                    page_relative: object.page_relative,
                     wrap: false,
                     under: Au::ZERO,
                 })
@@ -582,6 +586,7 @@ impl TextBlock {
                 width: start.size,
                 height: start.size,
                 float: None,
+                page_relative: false,
                 wrap: false,
                 said: None,
                 carried: None,

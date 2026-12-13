@@ -828,3 +828,13 @@ fn manual_field_size_survives_a_round_trip_and_missing_sizes_use_the_type_defaul
     assert_eq!(attrs(2)["width"], 92);
     assert_ne!(attrs(2)["manuallyResized"], true);
 }
+
+#[test]
+fn a_margin_signature_round_trips_in_page_coordinates() {
+    let old = holds(
+        r#"{"type":"doc","attrs":{"dir":"rtl","pageLayout":{"width":800,"height":1100,"margins":{"bottom":140}},"blockVariables":[{"id":"sig","type":"signature","name":"Sign","x":150,"y":975,"width":120,"height":45,"settings":{}}]},"content":[{"type":"paragraph","content":[{"type":"text","text":"اتفاق"}]}]}"#,
+    );
+    let field = &old["attrs"]["blockVariables"][0];
+    assert_eq!(field["x"], 150);
+    assert_eq!(field["y"], 975);
+}
