@@ -72,11 +72,18 @@ impl<'a> Places<'a> {
 
     /// As [`Paginator::object`].
     pub fn object(&mut self, node: NodeId, offset: u64) -> Option<(usize, ed_display::Rect)> {
-        self.first(node, |boxes| crate::object_in(boxes, node, offset))
+        self.pages
+            .fixed
+            .get(&(node, offset))
+            .copied()
+            .or_else(|| self.first(node, |boxes| crate::object_in(boxes, node, offset)))
     }
 
     /// Every box of the object at an offset of a node's text, on the first page it has one on.
     pub fn object_boxes(&mut self, node: NodeId, offset: u64) -> Vec<ed_display::Rect> {
+        if let Some((_, rect)) = self.pages.fixed.get(&(node, offset)) {
+            return vec![*rect];
+        }
         let found = self.first(node, |boxes| {
             let all = crate::paint::objects_in(boxes, node, offset);
             (!all.is_empty()).then_some(all)
@@ -108,6 +115,9 @@ impl<'a> Places<'a> {
 #[derive(Clone, Debug)]
 pub struct Page {
     pub body: Arc<Fragment>,
+    // Originals are cached with the laid-out fragment. Destinations are assigned after reflow.
+    attached: Vec<crate::SheetObject>,
+    pub(crate) pinned: Vec<crate::SheetObject>,
     /// What stands on the page outside the flow: the blocks at its head and its foot.
     pub stood: Vec<crate::layout::Stood>,
     /// What is set at this page's foot and not where it is in the flow: the words of the notes
@@ -190,6 +200,7 @@ pub struct Paginator {
     labels: Labels,
     labels_kept: crate::LabelsKept,
     pages: Vec<Page>,
+    fixed: BTreeMap<(NodeId, u64), (usize, ed_display::Rect)>,
     tail: Option<Tail>,
     done: bool,
     gave_up: bool,
@@ -239,6 +250,7 @@ impl Paginator {
             labels: Labels::new(),
             labels_kept: crate::LabelsKept::default(),
             pages: Vec::new(),
+            fixed: BTreeMap::new(),
             tail: None,
             done: false,
             gave_up: false,
@@ -654,6 +666,9 @@ impl Paginator {
     /// The page the object at an offset of a node's text is on, and its box there. `None` if no object
     /// is there, or while that page is not made.
     pub fn object(&self, node: NodeId, offset: u64) -> Option<(usize, ed_display::Rect)> {
+        if let Some(placed) = self.fixed.get(&(node, offset)) {
+            return Some(*placed);
+        }
         self.pages_of(node).find_map(|number| {
             let found = crate::paint::object(self.pages.get(number)?, node, offset)?;
             Some((number, found))
@@ -781,6 +796,12 @@ impl Paginator {
         let Some(doc) = self.doc.clone() else {
             return false;
         };
+        if !self.done && !self.fixed.is_empty() {
+            self.fixed.clear();
+            for page in &mut self.pages {
+                page.pinned.clear();
+            }
+        }
         let mut budget = budget;
         while !self.done && budget > 0 {
             let token_in = match self.pages.last() {
@@ -886,11 +907,29 @@ impl Paginator {
         }
     }
 
+    fn place_sheet_objects(&mut self) {
+        self.fixed.clear();
+        let mut objects = Vec::new();
+        for (source, page) in self.pages.iter_mut().enumerate() {
+            page.pinned.clear();
+            objects.extend(page.attached.iter().cloned().map(|object| (source, object)));
+        }
+        for (source, object) in objects {
+            // If pages were removed, keep the object visible on its anchor's page.
+            let index = if object.index < self.pages.len() { object.index } else { source };
+            if let Some(page) = self.pages.get_mut(index) {
+                self.fixed.insert((object.node, object.offset), (index, object.rect));
+                page.pinned.push(object);
+            }
+        }
+    }
+
     fn finish(&mut self, doc: &Document) {
         self.done = true;
         self.tail = None;
         // What stands on every page may name the number of pages: now it is known.
         self.restand(doc);
+        self.place_sheet_objects();
         let shown = usize::try_from(doc.root().summary().visible_nodes).unwrap_or(usize::MAX);
         if self.cache.len() > shown.saturating_mul(2).saturating_add(64) {
             self.cache.sweep(doc);
@@ -974,10 +1013,7 @@ impl Paginator {
         // Read on a small screen, nothing is set at a page's foot: there are no pages.
         let aside =
             if self.resources.get::<crate::Reading>().is_some() { &NO_ASIDE } else { &self.aside_ids };
-        let first = match &token_in {
-            None => Some(1),
-            Some(token) => resume_ordinal(doc, &self.layouts, token),
-        };
+        let first = token_in.as_ref().map_or(Some(1), |token| resume_ordinal(doc, &self.layouts, token));
         let mut cx = Cx {
             doc,
             policy: &self.policy,
@@ -1060,6 +1096,8 @@ impl Paginator {
             composed(set, (count, wide, gap), body, root.id(), (token_in.is_some(), token_out.is_some()));
         let examined = if token_out.is_none() { u64::MAX } else { examined };
         Page {
+            attached: sheet_objects(&body),
+            pinned: Vec::new(),
             body,
             stood: Vec::new(),
             notes,
@@ -1073,6 +1111,18 @@ impl Paginator {
             examined,
         }
     }
+}
+
+fn sheet_objects(body: &Fragment) -> Vec<crate::SheetObject> {
+    let mut objects = Vec::new();
+    let mut stack = vec![body];
+    while let Some(fragment) = stack.pop() {
+        if let Some(payload) = &fragment.payload {
+            payload.sheet_objects(fragment.node, &mut objects);
+        }
+        stack.extend(fragment.children.iter().rev().map(|child| child.fragment.as_ref()));
+    }
+    objects
 }
 
 fn empty(node: NodeId, size: Size) -> Arc<Fragment> {

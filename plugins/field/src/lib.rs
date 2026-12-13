@@ -92,6 +92,8 @@ pub const X: &str = "field-x";
 pub const Y: &str = "field-y";
 /// True for page coordinates instead of offsets from the paragraph.
 pub const PAGE_RELATIVE: &str = "field-page-relative";
+/// The physical sheet of an imported margin field, counted from zero.
+pub const SHEET_INDEX: &str = "field-sheet-index";
 
 /// Put a field at the caret: `id`, `name`, `type`, and if wanted `value`, `party`, `data`, `width`,
 /// `height`, `tint`, and `x` and `y` for a field that floats. One that says no size is as large as its
@@ -333,6 +335,10 @@ fn look(props: &Props, style: &mut TextStyle) {
         height,
         float: far(props, X).zip(far(props, Y)),
         page_relative: props.get(key(PAGE_RELATIVE)) == Some(&AttrValue::Bool(true)),
+        sheet_index: match props.get(key(SHEET_INDEX)) {
+            Some(AttrValue::Int(index)) => usize::try_from(*index).ok(),
+            _ => None,
+        },
         wrap: false,
         said: None,
         carried: Some(Arc::from(carried(props))),
@@ -607,6 +613,30 @@ fn tinted(args: &Args, arg: &str, prop: &str) -> Result<Option<(PropKey, Option<
     }
 }
 
+/// End both parts of a page anchor when a field returns to the text.
+fn placement(args: &Args, changes: &mut Vec<(PropKey, Option<AttrValue>)>) -> Result<(), CommandError> {
+    let inline = ["x", "y"].iter().any(|arg| matches!(args.get(arg), Some(AttrValue::Null)));
+    if inline || matches!(args.get("page-relative"), Some(AttrValue::Bool(false) | AttrValue::Null)) {
+        changes.push((key(PAGE_RELATIVE), None));
+        changes.push((key(SHEET_INDEX), None));
+        return Ok(());
+    }
+    match args.get("page-relative") {
+        None => {}
+        Some(AttrValue::Bool(true)) => changes.push((key(PAGE_RELATIVE), Some(AttrValue::Bool(true)))),
+        _ => return Err(CommandError::BadArg(Arc::from("page-relative"))),
+    }
+    match args.get("sheet-index") {
+        None => {}
+        Some(AttrValue::Int(index @ 0..=5000)) => {
+            changes.push((key(SHEET_INDEX), Some(AttrValue::Int(*index))));
+        }
+        Some(AttrValue::Null) => changes.push((key(SHEET_INDEX), None)),
+        _ => return Err(CommandError::BadArg(Arc::from("sheet-index"))),
+    }
+    Ok(())
+}
+
 /// What a command says about a field, checked: the properties to set or take away.
 fn said(args: &Args) -> Result<Vec<(PropKey, Option<AttrValue>)>, CommandError> {
     let bad = |name: &str| CommandError::BadArg(Arc::from(name));
@@ -648,13 +678,7 @@ fn said(args: &Args) -> Result<Vec<(PropKey, Option<AttrValue>)>, CommandError> 
         }
         Some(_) => return Err(bad("choices")),
     }
-    for (arg, prop) in [
-        ("settled", SETTLED),
-        ("required", REQUIRED),
-        ("other", OTHER),
-        ("manual", MANUAL),
-        ("page-relative", PAGE_RELATIVE),
-    ] {
+    for (arg, prop) in [("settled", SETTLED), ("required", REQUIRED), ("other", OTHER), ("manual", MANUAL)] {
         match args.get(arg) {
             None => {}
             Some(AttrValue::Bool(true)) => changes.push((key(prop), Some(AttrValue::Bool(true)))),
@@ -684,11 +708,7 @@ fn said(args: &Args) -> Result<Vec<(PropKey, Option<AttrValue>)>, CommandError> 
             Some(_) => return Err(bad(arg)),
         }
     }
-    // Returning to inline content ends the page anchor. A later drag starts from its new block.
-    if ["x", "y"].iter().any(|arg| matches!(args.get(arg), Some(AttrValue::Null))) {
-        changes.retain(|(prop, _)| *prop != key(PAGE_RELATIVE));
-        changes.push((key(PAGE_RELATIVE), None));
-    }
+    placement(args, &mut changes)?;
     for (arg, prop) in [("x", X), ("y", Y)] {
         match args.get(arg) {
             None => {}
@@ -892,7 +912,7 @@ impl Plugin for Field {
         r.prop(spec(OTHER, ValueType::Bool))?;
         r.prop(spec(SETTLED, ValueType::Bool))?;
         r.command(&Name::new(SETTLE_FIELDS), settle)?;
-        for name in [WIDTH, HEIGHT, X, Y, TINT, INK] {
+        for name in [WIDTH, HEIGHT, X, Y, TINT, INK, SHEET_INDEX] {
             r.prop(spec(name, ValueType::Int))?;
         }
         r.text_style(look);

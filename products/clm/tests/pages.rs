@@ -207,6 +207,7 @@ fn tools() -> Arc<dyn Plugin> {
                     height: Au::ZERO,
                     float: None,
                     page_relative: false,
+                    sheet_index: None,
                     wrap: false,
                     said: None,
                     carried: None,
@@ -13446,4 +13447,32 @@ fn a_page_relative_field_keeps_its_position_when_its_paragraph_moves() {
     assert_eq!(place(&mut world), (pt(10), pt(150)));
     world.run(field::SET_FIELD, &set(9600).with("page-relative", AttrValue::Bool(false)));
     assert_ne!(place(&mut world).1, pt(150));
+}
+
+#[test]
+fn a_field_assigned_to_a_sheet_stays_there_after_a_break_in_the_body() {
+    let mut world = World::new(sheet(260, 500));
+    world.write(&["before", "anchor", "after"]);
+    world.field(1, 4, "sign", "Sign", "signature");
+    let set = Args::new()
+        .with("id", word("sign"))
+        .with("x", int(640))
+        .with("y", int(25600))
+        .with("page-relative", AttrValue::Bool(true))
+        .with("sheet-index", int(0));
+    world.run(field::SET_FIELD, &set);
+    world.caret(1, 0);
+    world.run(paragraph::SET_KEEP, &Args::new().with(paragraph::PAGE_BREAK, AttrValue::Bool(true)));
+    let pages = world.settle();
+    assert_eq!(pages.len(), 2);
+    assert_eq!(boxes(&paint(&pages[0])).len(), 1);
+    assert_eq!(boxes(&paint(&pages[1])).len(), 0);
+    let node = world.block(1);
+    let (sheet, rect) = world.pages.object(node, 4).unwrap();
+    assert_eq!((sheet, rect.x, rect.y), (0, pt(10), pt(400)));
+    assert_eq!(world.pages.places().object(node, 4), Some((sheet, rect)));
+    assert_eq!(world.pages.places().object_boxes(node, 4), vec![rect]);
+    world.run(field::REMOVE_FIELD, &Args::new().with("id", word("sign")));
+    let pages = world.settle();
+    assert!(pages.iter().all(|p| boxes(&paint(p)).is_empty()));
 }

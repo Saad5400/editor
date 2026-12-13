@@ -36,6 +36,7 @@ pub(crate) struct Drawn {
     /// Where it floats, from the corner of its block, if it does.
     pub(crate) float: Option<(Au, Au)>,
     pub(crate) page_relative: bool,
+    pub(crate) sheet_index: Option<usize>,
     /// Floating, it takes room from the lines of its block.
     pub(crate) wrap: bool,
     /// Centred on its line: how far it reaches below the baseline. Nothing for one that stands on it.
@@ -605,6 +606,9 @@ impl Para {
     fn floats_at(&self, drawn: &Drawn, at: Rect) -> Option<(Au, Au)> {
         let (across, down) = drawn.float?;
         if drawn.page_relative {
+            if drawn.sheet_index.is_some() {
+                return None;
+            }
             return Some((across, down));
         }
         let from_start = Au(at.x.0.saturating_add(across.0));
@@ -908,7 +912,37 @@ pub struct TextPiece {
     pub label: Option<Arc<Para>>,
 }
 
+impl Payload for Drawn {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn paint(&self, at: Rect, list: &mut List) {
+        self.paint_box(at.x, at.y, list);
+    }
+}
+
 impl Payload for TextPiece {
+    fn sheet_objects(&self, node: ed_model::NodeId, found: &mut Vec<ed_layout::SheetObject>) {
+        if self.rows.start != 0 {
+            return;
+        }
+        let mut start = 0;
+        for paint in &self.para.paints {
+            let byte = start;
+            start = paint.end;
+            let Some(drawn) = paint.object.as_ref().filter(|d| d.page_relative) else { continue };
+            let (Some(index), Some((x, y))) = (drawn.sheet_index, drawn.float) else { continue };
+            found.push(ed_layout::SheetObject {
+                index,
+                node,
+                offset: self.para.units(byte),
+                rect: Rect { x, y, width: drawn.width, height: drawn.height },
+                payload: Arc::new(drawn.clone()),
+            });
+        }
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }

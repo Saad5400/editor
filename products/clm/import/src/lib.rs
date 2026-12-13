@@ -803,6 +803,10 @@ impl Writer {
             let (across, down) = margin.map_or((across, down), |(_, x, y)| (x, y));
             let props = self.field(&node).with(&[
                 (key(field::PAGE_RELATIVE), margin.map(|_| AttrValue::Bool(true))),
+                (
+                    key(field::SHEET_INDEX),
+                    margin.and_then(|(index, _, _)| i64::try_from(index).ok()).map(AttrValue::Int),
+                ),
                 (key(field::X), Some(AttrValue::Int(across))),
                 (key(field::Y), Some(AttrValue::Int(down))),
             ]);

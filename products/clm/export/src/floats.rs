@@ -18,9 +18,9 @@ const OLD_GAP: i64 = 30 * 48;
 
 /// Where each block of text stands when the document is laid out: its page, counted from nought,
 /// and its box there. As the import lays a document out to place what floats.
-fn stands(doc: &Document, fonts: Option<&Arc<Fonts>>) -> BTreeMap<NodeId, (usize, Rect)> {
+fn stands(doc: &Document, fonts: Option<&Arc<Fonts>>) -> (usize, BTreeMap<NodeId, (usize, Rect)>) {
     let Ok(registry) = Registry::build(&plugins()) else {
-        return BTreeMap::new();
+        return (0, BTreeMap::new());
     };
     let inch = Au::points(72);
     let sheet = ed_api::layout::Geometry {
@@ -43,7 +43,7 @@ fn stands(doc: &Document, fonts: Option<&Arc<Fonts>>) -> BTreeMap<NodeId, (usize
     pages.update(doc);
     pages.run(usize::MAX);
     let blocks = ed_api::text_nodes(doc).into_iter();
-    blocks.filter_map(|block| pages.frame(block).map(|found| (block, found))).collect()
+    (pages.pages().len(), blocks.filter_map(|block| pages.frame(block).map(|found| (block, found))).collect())
 }
 
 /// A share of a length, as the old editor kept places and sizes on a page.
@@ -160,6 +160,7 @@ impl Walk<'_> {
     /// A field that floats, as the old editor kept one among the document's attributes.
     fn field(
         &self,
+        pages: usize,
         stands: &BTreeMap<NodeId, (usize, Rect)>,
         floating: &Floating,
     ) -> ((i64, i64, i64), Value) {
@@ -184,7 +185,9 @@ impl Walk<'_> {
                 == Some(&AttrValue::Bool(true)) =>
             {
                 stands.get(&floating.block).map(|(page, _)| Stood {
-                    page: i64::try_from(*page).unwrap_or(0),
+                    page: number(props, field::SHEET_INDEX, false)
+                        .filter(|n| usize::try_from(*n).is_ok_and(|i| i < pages))
+                        .unwrap_or_else(|| i64::try_from(*page).unwrap_or(0)),
                     at: far,
                     sides,
                     of: self.old_page(),
@@ -261,10 +264,10 @@ pub(crate) fn write(walk: &Walk<'_>, fonts: Option<&Arc<Fonts>>, attrs: &mut Map
     // The document is laid out only where something floats on pages of its own.
     let laid = !walk.pictures.is_empty()
         || walk.fields.iter().any(|floating| !walk.pages.contains_key(&floating.block));
-    let stands = if laid { stands(walk.doc, fonts) } else { BTreeMap::new() };
+    let (pages, stands) = if laid { stands(walk.doc, fonts) } else { (0, BTreeMap::new()) };
     let mut fields: Placed = Vec::new();
     for floating in &walk.fields {
-        let (order, written) = walk.field(&stands, floating);
+        let (order, written) = walk.field(pages, &stands, floating);
         let name = word(&floating.props, field::FIELD, false).unwrap_or("").to_owned();
         fields.push((order, name, written));
     }

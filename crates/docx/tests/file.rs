@@ -973,6 +973,7 @@ fn object(shown: Shown, float: Option<(Au, Au)>) -> TextStyle {
         height: Au::points(60),
         float,
         page_relative: false,
+        sheet_index: None,
         wrap: false,
         said: None,
         carried: None,

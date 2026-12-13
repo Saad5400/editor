@@ -9,6 +9,17 @@ use ed_model::NodeId;
 use ed_base::{Affinity, Au, Size};
 use ed_display::{List, Rect};
 
+/// Artwork which belongs to a physical sheet independently of its storage node.
+/// The node and offset still identify the editable object for inspection and deletion.
+#[derive(Clone, Debug)]
+pub struct SheetObject {
+    pub index: usize,
+    pub node: NodeId,
+    pub offset: u64,
+    pub rect: Rect,
+    pub payload: Arc<dyn Payload>,
+}
+
 /// Room the text beside or under a node keeps out of: what floats from the node and asks the
 /// text to go round it. Counted from the left edge of the node's box and down from its top.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -91,6 +102,9 @@ pub trait Payload: Any + Send + Sync + fmt::Debug {
         let _ = (offset, affinity, step);
         None
     }
+
+    /// Report objects anchored to a sheet, separately from objects that follow the text.
+    fn sheet_objects(&self, _node: NodeId, _found: &mut Vec<SheetObject>) {}
 
     /// Add the box of every line of text in this fragment, top to bottom.
     fn lines(&self, at: Rect, lines: &mut Vec<Rect>) {

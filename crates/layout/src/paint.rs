@@ -62,6 +62,9 @@ pub(crate) fn boxes_of(top: &Fragment, x: Au, y: Au, rtl: bool) -> Vec<(&Fragmen
 pub fn paint(page: &Page) -> List {
     let mut list = List::new();
     draw(&boxes(page), page.sheet.rtl, &mut list);
+    for object in &page.pinned {
+        object.payload.paint(object.rect, &mut list);
+    }
     // A short line over what is set at the page's foot, from the side its lines start at.
     if let Some(first) = page.notes.first() {
         let wide = Au(first.fragment.size.inline.0.div_euclid(3));
@@ -269,6 +272,9 @@ pub fn cover(page: &Page, node: NodeId, from: u64, to: u64) -> Vec<Rect> {
 /// The box on the page of the object that is the character at an offset of a node's text. `None` if
 /// that character is no object, or stands on another page.
 pub fn object(page: &Page, node: NodeId, offset: u64) -> Option<Rect> {
+    if let Some(object) = page.pinned.iter().find(|object| object.node == node && object.offset == offset) {
+        return Some(object.rect);
+    }
     let mut found = Vec::new();
     for (fragment, at) in boxes(page) {
         if let (true, Some(payload)) = (fragment.node == node, &fragment.payload) {
