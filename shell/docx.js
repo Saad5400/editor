@@ -117,7 +117,9 @@ async function setting(found) {
         // A level whose number is written with the numbers of the levels above it — `1.2.3` — counts
         // as such, whatever its own number is written in.
         const levelled = (level) => ((value(child(level, 'lvlText')) ?? '').match(/%\d/g) ?? []).length > 1;
-        const formats = new Map(children(shape, 'lvl').map((level) => [value(level, 'ilvl'), levelled(level) ? 'levelled' : value(child(level, 'numFmt'))]));
+        // Its plain numbers too where a level under them is levelled: `1.` over `1.1`.
+        const deep = children(shape, 'lvl').some(levelled);
+        const formats = new Map(children(shape, 'lvl').map((level) => [value(level, 'ilvl'), levelled(level) || (deep && value(child(level, 'numFmt')) === 'decimal') ? 'levelled' : value(child(level, 'numFmt'))]));
         shapes.set(value(shape, 'abstractNumId'), formats);
     }
     for (const list of children(numbering?.documentElement, 'num')) {

@@ -568,7 +568,10 @@ fn items_of_lists_are_word_s_own_lists_that_count_on_and_start_again() {
         item(Counted::Dots, 1, 0, "–", "dash"),
         item(Counted::Letters, 0, 3, "c.", "from the third letter"),
         item(Counted::Abjad, 1, 2, "ب.", "from the second, a level down"),
-        item(Counted::Levels, 1, 2, "1.2", "levels stay written"),
+        item(Counted::Levels, 1, 2, "1.2", "levels with nothing counted above stay written"),
+        item(Counted::Levels, 0, 1, "1.", "levels"),
+        item(Counted::Levels, 1, 1, "1.1", "under it"),
+        item(Counted::Levels, 1, 2, "1.2", "and on"),
         Piece::text(Passage {
             title: Some(2),
             label: Some(Arc::from("7.")),
@@ -608,6 +611,9 @@ fn items_of_lists_are_word_s_own_lists_that_count_on_and_start_again() {
             of("4", "0"),
             of("5", "1"),
             None,
+            of("6", "0"),
+            of("6", "1"),
+            of("6", "1"),
             None,
         ]
     );
@@ -618,14 +624,23 @@ fn items_of_lists_are_word_s_own_lists_that_count_on_and_start_again() {
         .map(|run| run.split("</w:t>").next().unwrap())
         .collect();
     assert!(!texts.contains(&"2.") && !texts.contains(&"•") && !texts.contains(&"c."), "{texts:?}");
-    assert!(texts.contains(&"1.2") && texts.contains(&"7."), "{texts:?}");
+    assert!(!texts.contains(&"1.1") && !texts.contains(&"1."), "{texts:?}");
+    assert_eq!(texts.iter().filter(|text| **text == "1.2").count(), 1, "{texts:?}");
+    assert!(texts.contains(&"7."), "{texts:?}");
     // The part that says how they count: a shape for each kind used, each list as its shape, and
     // where one starts if not at one.
     let numbering = &parts["word/numbering.xml"];
-    assert_eq!(times(numbering, "<w:abstractNum "), 4, "numbers, dots, letters, abjad");
-    assert_eq!(times(numbering, "<w:num "), 5);
-    for format in ["decimal", "bullet", "lowerLetter", "arabicAbjad"] {
-        assert_eq!(times(numbering, &format!(r#"<w:numFmt w:val="{format}"/>"#)), 9, "{format}: nine depths");
+    assert_eq!(times(numbering, "<w:abstractNum "), 5, "numbers, dots, letters, abjad, levels");
+    assert_eq!(times(numbering, "<w:num "), 6);
+    assert!(numbering.contains(
+        r#"<w:lvl w:ilvl="2"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1.%2.%3"/>"#
+    ));
+    for (format, shapes) in [("decimal", 2), ("bullet", 1), ("lowerLetter", 1), ("arabicAbjad", 1)] {
+        assert_eq!(
+            times(numbering, &format!(r#"<w:numFmt w:val="{format}"/>"#)),
+            9 * shapes,
+            "{format}: nine depths"
+        );
     }
     assert!(numbering.contains(
         r#"<w:lvl w:ilvl="2"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%3."/>"#

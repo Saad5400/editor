@@ -59,10 +59,10 @@ ways = [(text_of(r), has(r, f'{W}rPr/{W}rtl')) for r in clause.findall(f'{W}r')]
 check('Latin words inside Arabic text are runs from the left', ('Second Party', False) in ways, ways)
 check('digits go on with the Arabic before them', any(way and '12,500' in text for text, way in ways), ways)
 item = next(p for p in paragraphs if 'البند الأول' in text_of(p) and 'فرع' not in text_of(p))
-check('a list item starts with its number, then a tab', text_of(item).startswith('1.') and has(item, f'{W}r/{W}tab') and item.find(f'{W}pPr/{W}ind').get(f'{W}hanging') is not None, text_of(item))
+check('an item of levelled numbers is one of Word\'s, its number not written', not text_of(item).startswith('1.') and item.find(f'{W}pPr/{W}numPr') is not None and item.find(f'{W}pPr/{W}ind').get(f'{W}hanging') is not None, text_of(item))
 sub = next(p for p in paragraphs if 'فرع من البند الأول' in text_of(p))
 indent = lambda p: int(p.find(f'{W}pPr/{W}ind').get(f'{W}left'))
-check('an item one level down is numbered under the first and further in', text_of(sub).startswith('1.1') and indent(sub) > indent(item), (text_of(sub), indent(sub), indent(item)))
+check('an item one level down is of the same list a level down and further in', not text_of(sub).startswith('1.1') and indent(sub) > indent(item), (text_of(sub), indent(sub), indent(item)))
 signed = next(p for p in paragraphs if 'Signed in Riyadh' in text_of(p))
 check('a paragraph said to run from the left does', not has(signed, f'{W}pPr/{W}bidi'))
 followed = signed.find(f'{W}hyperlink')
@@ -102,10 +102,10 @@ check("the foot counts the page's number and the pages", asked == ['PAGE', 'NUMP
 # written out, and a part of the file says how each list counts.
 listed = [(text_of(p), p.find(f'{W}pPr/{W}numPr')) for p in paragraphs if p.find(f'{W}pPr/{W}numPr') is not None]
 said = [(text, numbered.find(f'{W}numId').get(f'{W}val'), numbered.find(f'{W}ilvl').get(f'{W}val')) for text, numbered in listed]
-check('items of lists say which list of the file they are of, and how deep', said == [('counted one', '1', '0'), ('counted two', '1', '0'), ('lettered', '2', '1')], said)
+check('items of lists say which list of the file they are of, and how deep', said == [('البند الأول', '1', '0'), ('فرع من البند الأول', '1', '1'), ('counted one', '2', '0'), ('counted two', '2', '0'), ('lettered', '3', '1')], said)
 numbering = parts['word/numbering.xml']
 formats = [shape.find(f'{W}lvl/{W}numFmt').get(f'{W}val') for shape in numbering.iter(f'{W}abstractNum')]
-check('a part says what each list counts with', formats == ['decimal', 'lowerLetter'] and len(list(numbering.iter(f'{W}num'))) == 2, formats)
+check('a part says what each list counts with', formats == ['decimal', 'decimal', 'lowerLetter'] and len(list(numbering.iter(f'{W}num'))) == 3, formats)
 
 office = next((name for name in ['soffice', 'libreoffice'] if subprocess.run(['which', name], capture_output=True).returncode == 0), None)
 if office is None:

@@ -385,17 +385,15 @@ pub(crate) struct Book<'a> {
     next: [u64; 9],
 }
 
-/// How Word names what a list counts with; nothing for a kind written as its label.
-fn format_of(counted: Counted) -> Option<&'static str> {
+/// How Word names what a list counts with.
+fn format_of(counted: Counted) -> &'static str {
     match counted {
-        Counted::Dots => Some("bullet"),
-        Counted::Numbers => Some("decimal"),
-        Counted::Letters => Some("lowerLetter"),
-        Counted::Roman => Some("lowerRoman"),
-        Counted::Abjad => Some("arabicAbjad"),
-        Counted::Indic => Some("hindiNumbers"),
-        // The numbers of every level in one label need the levels above: they stay written out.
-        Counted::Levels => None,
+        Counted::Dots => "bullet",
+        Counted::Numbers | Counted::Levels => "decimal",
+        Counted::Letters => "lowerLetter",
+        Counted::Roman => "lowerRoman",
+        Counted::Abjad => "arabicAbjad",
+        Counted::Indic => "hindiNumbers",
     }
 }
 
@@ -414,12 +412,15 @@ pub(crate) fn numbering(lists: &[(Counted, Option<(u8, u64)>)]) -> String {
             out,
             r#"<w:abstractNum w:abstractNumId="{shape}"><w:multiLevelType w:val="hybridMultilevel"/>"#
         );
-        let format = format_of(*counted).unwrap_or("decimal");
+        let format = format_of(*counted);
         for depth in 0..9_u8 {
             // A dot at every other depth, a dash between; a number with a point after it.
             let text = match (counted, depth % 2) {
                 (Counted::Dots, 0) => "•".to_owned(),
                 (Counted::Dots, _) => "–".to_owned(),
+                (Counted::Levels, _) if depth > 0 => {
+                    (1..=depth.saturating_add(1)).map(|at| format!("%{at}")).collect::<Vec<_>>().join(".")
+                }
                 _ => format!("%{}.", depth.saturating_add(1)),
             };
             let _ = write!(
@@ -582,10 +583,9 @@ impl<'a> Book<'a> {
     }
 
     /// The list of Word's an item belongs to, by its number among the file's lists: the one being
-    /// written if the item counts on from it, a new one otherwise. Nothing for an item of a kind
-    /// Word is not asked to count.
+    /// written if the item counts on from it, a new one otherwise. Nothing for an item written
+    /// with its label.
     fn listed(&mut self, item: Listed) -> Option<usize> {
-        format_of(item.counted)?;
         // Numbers closed by a bracket are written out as they read: Word's own lists here
         // close theirs by a point.
         if item.bracket {
@@ -596,6 +596,11 @@ impl<'a> Book<'a> {
         let expected = self.next.get(depth).copied().unwrap_or(1);
         let goes_on = self.lists.last().is_some_and(|(counted, _)| *counted == item.counted)
             && (dots || item.number == expected);
+        // A levelled number below the top is Word's only where Word has counted every level above it.
+        let above = self.next.get(..depth).unwrap_or(&[]);
+        if item.counted == Counted::Levels && depth > 0 && !(goes_on && above.iter().all(|next| *next > 1)) {
+            return None;
+        }
         if !goes_on {
             let start = (!dots && item.number != 1).then_some((item.depth.min(8), item.number));
             self.lists.push((item.counted, start));

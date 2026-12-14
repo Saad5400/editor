@@ -5520,6 +5520,8 @@ def main():
                 shape = re.sub(r' (dir|style|data-ed-set)="[^"]*"', '', copied)
                 shape = shape[max(shape.rfind('counted one') - 80, 0):]
                 check('and its lists as lists, of the kinds and depths they had', '<ol><li>counted one</li><li>counted two</li><ol type="a" data-list="alpha"><li>lettered</li></ol></ol>' in shape, shape[:400])
+                legal = re.sub(r' (dir|style|data-ed-set)="[^"]*"', '', copied)
+                check('and its levelled numbers as levelled numbers, a level down too', '<ol data-list="legal"><li>البند الأول</li><ol data-list="legal"><li>فرع من البند الأول</li></ol></ol>' in legal, legal[max(legal.find('البند') - 80, 0):][:300])
                 # Opened as a new document, the file also gives its sheet and the foot of its pages,
                 # the numbers Word counts as numbers this editor counts.
                 opened = page.evaluate("""async (packed) => {
