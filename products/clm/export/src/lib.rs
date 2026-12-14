@@ -336,18 +336,21 @@ impl Walk<'_> {
         (!layout.is_empty()).then_some(Value::Object(layout))
     }
 
-    /// The blocks set at the head or the foot of every page, as Word's were kept: the blocks, and
-    /// how far from the sheet's edge they stand. What floats there is not written.
-    fn story(&mut self, head: bool) -> Option<Value> {
-        let holder = document::story(self.doc, head)?;
+    /// Blocks set at the head or the foot of pages, as Word's were kept: the blocks, how far from
+    /// the sheet's edge they stand, and whether the first page leaves them out.
+    fn story(&mut self, holder: &Arc<Node>) -> Value {
+        let holder = Arc::clone(holder);
         let mut story = Map::new();
         story.insert("content".to_owned(), Value::Array(flow::grouped(self.blocks(&holder, Place::Story))));
         if let Some(edge) = count(&holder, document::STORY_EDGE) {
             story.insert("distance".to_owned(), pixels(edge));
         }
+        if flag(&holder, document::STORY_SKIP_FIRST) == Some(true) {
+            story.insert("edSkipFirst".to_owned(), json!(true));
+        }
         // What floats from the sheet's corner there, as a letterhead does, with where it stands.
         let mut images = Vec::new();
-        let Body::Blocks(children) = holder.body() else { return Some(Value::Object(story)) };
+        let Body::Blocks(children) = holder.body() else { return Value::Object(story) };
         for block in children.iter().map(Child::node).filter(|block| block.is_live()) {
             let Body::Inline(runs) = block.body() else { continue };
             for props in runs.iter().filter(|run| run.is_live()).map(ed_api::model::TextRun::props) {
@@ -371,7 +374,50 @@ impl Walk<'_> {
         if !images.is_empty() {
             story.insert("images".to_owned(), Value::Array(images));
         }
-        Some(Value::Object(story))
+        Value::Object(story)
+    }
+
+    /// Every other set of blocks at an end of pages than the document's own for every page: its
+    /// end, its pages, and the section it is of, counted among those `edSection` starts (ADR 0081).
+    fn other_stories(&mut self) -> Vec<Value> {
+        let Body::Blocks(children) = self.doc.root().body() else { return Vec::new() };
+        let starts: Vec<NodeId> = children
+            .iter()
+            .map(Child::node)
+            .filter(|child| {
+                child.is_live() && !ed_api::is_hidden(child) && flag(child, document::SECTION) == Some(true)
+            })
+            .map(|child| child.id())
+            .collect();
+        let sections = std::iter::once(None)
+            .chain(starts.into_iter().map(Some).enumerate().map(|(at, id)| id.map(|id| (at, id))));
+        let sections: Vec<_> = sections.collect();
+        let mut found = Vec::new();
+        for (end, head) in [("head", true), ("foot", false)] {
+            for section in &sections {
+                for (pages, which) in [
+                    ("every", document::Which::Every),
+                    ("first", document::Which::First),
+                    ("even", document::Which::Even),
+                ] {
+                    if section.is_none() && which == document::Which::Every {
+                        continue;
+                    }
+                    let Some(holder) = document::own_story(self.doc, head, which, section.map(|(_, id)| id))
+                    else {
+                        continue;
+                    };
+                    let Value::Object(mut story) = self.story(&holder) else { continue };
+                    story.insert("end".to_owned(), json!(end));
+                    story.insert("pages".to_owned(), json!(pages));
+                    if let Some((at, _)) = section {
+                        story.insert("section".to_owned(), json!(at));
+                    }
+                    found.push(Value::Object(story));
+                }
+            }
+        }
+        found
     }
 }
 
@@ -423,9 +469,16 @@ pub fn export_in(doc: &Document, fonts: Option<&Arc<ed_api::inline::Fonts>>) -> 
         attrs.insert("pageLayout".to_owned(), layout);
     }
     for (name, head) in [("wordPageHeader", true), ("wordPageFooter", false)] {
-        if let Some(story) = walk.story(head) {
-            attrs.insert(name.to_owned(), story);
+        if let Some(holder) = document::story(doc, head) {
+            attrs.insert(name.to_owned(), walk.story(&holder));
         }
+    }
+    let others = walk.other_stories();
+    if !others.is_empty() {
+        attrs.insert("edPageEnds".to_owned(), Value::Array(others));
+    }
+    if document::even_pages(doc) {
+        attrs.insert("edEvenPages".to_owned(), json!(true));
     }
     floats::write(&walk, fonts, &mut attrs);
     json!({ "type": "doc", "attrs": attrs, "content": content })

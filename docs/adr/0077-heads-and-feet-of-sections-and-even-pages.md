@@ -37,8 +37,7 @@ Status: accepted, 2026-12-15. Source: the plan for page furniture (gap report "s
 
 ## Not built yet
 
-- The old JSON bridge (`products/clm/export`, `import`) carries only the document's own every-page
-  head and foot, as before.
+- The old JSON bridge carries them all since ADR 0081.
 - Unlinking does not copy the one before's blocks into the new own story; it starts empty or with
   the words given.
 - Parity is by the number a page shows, not by its place in the document; a section that starts

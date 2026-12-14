@@ -15,7 +15,7 @@ use ed_api::model::{AttrValue, Body, Document};
 use ed_api::{Name, prop_key};
 use ed_clm_export::export;
 use ed_clm_import::import;
-use ed_product_clm::{clause, field};
+use ed_product_clm::{clause, document, field};
 use serde_json::{Value, json};
 
 /// The document a JSON text makes, checked to be sound.
@@ -892,4 +892,85 @@ fn page_breaks_and_sections_round_trip_and_are_kept_only_where_a_command_would_s
     let cell = &all(&old, "tableCell")[0]["content"][0]["attrs"];
     assert_eq!((cell.get("edSection"), cell.get("edPageBreak")), (None, None));
     assert_eq!(content[4]["attrs"]["edPageBreak"], true);
+}
+
+#[test]
+fn the_heads_and_feet_of_sections_first_and_even_pages_are_written_and_read_again() {
+    let p = |text: &str| {
+        format!(r#"{{"content":[{{"type":"paragraph","content":[{{"type":"text","text":"{text}"}}]}}]"#)
+    };
+    let json = format!(
+        r#"{{"type":"doc","attrs":{{"edEvenPages":true,"wordPageHeader":{}, "edSkipFirst":true}},"edPageEnds":[
+            {}, "end":"head","pages":"first"}},
+            {}, "end":"foot","pages":"even"}},
+            {}, "end":"head","pages":"every","section":1,"distance":20}},
+            {}, "end":"foot","pages":"first","section":0}},
+            {}, "end":"head","pages":"even","section":7}}]}},
+        "content":[{{"type":"paragraph","content":[{{"type":"text","text":"one"}}]}},
+            {{"type":"paragraph","attrs":{{"edSection":{{}}}},"content":[{{"type":"text","text":"two"}}]}},
+            {{"type":"paragraph","attrs":{{"edSection":{{}}}},"content":[{{"type":"text","text":"three"}}]}}]}}"#,
+        p("own"),
+        p("title page"),
+        p("even"),
+        p("third"),
+        p("second's first"),
+        p("nowhere"),
+    );
+    let doc = made(&json);
+    let starts: Vec<_> = ed_api::text_nodes(&doc)
+        .into_iter()
+        .filter(|block| doc.text(*block).is_some_and(|text| text == "two" || text == "three"))
+        .collect();
+    let text = |head: bool, kind: document::Which, section: Option<ed_api::model::NodeId>| {
+        document::own_story(&doc, head, kind, section).map(|story| texts_of(&doc, &story))
+    };
+    assert_eq!(text(true, document::Which::Every, None).as_deref(), Some("own"));
+    assert_eq!(text(true, document::Which::First, None).as_deref(), Some("title page"));
+    assert_eq!(text(false, document::Which::Even, None).as_deref(), Some("even"));
+    assert_eq!(text(true, document::Which::Every, Some(starts[1])).as_deref(), Some("third"));
+    assert_eq!(text(false, document::Which::First, Some(starts[0])).as_deref(), Some("second's first"));
+    assert!(document::even_pages(&doc));
+    let written = holds(&json);
+    let attrs = &written["attrs"];
+    assert_eq!(
+        (attrs["edEvenPages"].clone(), attrs["wordPageHeader"]["edSkipFirst"].clone()),
+        (json!(true), json!(true))
+    );
+    let ends: Vec<_> = attrs["edPageEnds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|end| {
+            (
+                end["end"].clone(),
+                end["pages"].clone(),
+                end.get("section").cloned(),
+                end["content"][0]["content"][0]["text"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        ends,
+        [
+            (json!("head"), json!("first"), None, json!("title page")),
+            (json!("head"), json!("every"), Some(json!(1)), json!("third")),
+            (json!("foot"), json!("even"), None, json!("even")),
+            (json!("foot"), json!("first"), Some(json!(0)), json!("second's first")),
+        ]
+    );
+    // A document with none of them says nothing new: what the old editor reads is as it was.
+    let plain =
+        round(&format!(r#"{{"type":"doc","attrs":{{"wordPageHeader":{}}}}},"content":[]}}"#, p("own")));
+    assert_eq!((plain["attrs"].get("edPageEnds"), plain["attrs"].get("edEvenPages")), (None, None));
+    assert_eq!(plain["attrs"]["wordPageHeader"].get("edSkipFirst"), None);
+}
+
+fn texts_of(doc: &Document, story: &ed_api::model::Node) -> String {
+    let Body::Blocks(children) = story.body() else { return String::new() };
+    children
+        .iter()
+        .map(ed_api::model::Child::node)
+        .filter_map(|child| doc.text(child.id()))
+        .collect::<Vec<_>>()
+        .join("\n")
 }

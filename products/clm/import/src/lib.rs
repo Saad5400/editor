@@ -241,6 +241,8 @@ struct Writer {
     /// While the blocks for the head or the foot of pages are written: the block made of each of the
     /// old paragraphs, by the number Word gave the paragraph.
     story: Option<BTreeMap<u64, NodeId>>,
+    /// The blocks the sections start at, in order, as `edSection` says.
+    sections: Vec<NodeId>,
 }
 
 /// Where the next block goes.
@@ -560,6 +562,7 @@ impl Writer {
             return Ok(());
         };
         self.set(id, document::SECTION, AttrValue::Bool(true))?;
+        self.sections.push(id);
         for name in document::settings() {
             let given = match section.get(name) {
                 Some(Value::Number(number)) => number.as_i64().map(AttrValue::Int),
@@ -972,7 +975,7 @@ impl Writer {
 
     /// The blocks Word set at the head or the foot of every page: a holder outside the document's flow,
     /// with the old blocks in it and the old pictures floating from the paragraph each belonged to.
-    fn story(&mut self, root: NodeId, kind: &str, old: &Value) -> Result<(), ImportError> {
+    fn story(&mut self, root: NodeId, kind: &str, old: &Value) -> Result<NodeId, ImportError> {
         let holder = self.fresh(1)?;
         let pos = NodePos::FirstIn(root);
         self.apply(&Op::InsertNode {
@@ -984,6 +987,9 @@ impl Writer {
         self.set(holder, ed_api::HIDDEN, AttrValue::Bool(true))?;
         if let Some(edge) = pixels(old.get("distance")) {
             self.set(holder, document::STORY_EDGE, length(edge))?;
+        }
+        if old.get("edSkipFirst") == Some(&Value::Bool(true)) {
+            self.set(holder, document::STORY_SKIP_FIRST, AttrValue::Bool(true))?;
         }
         let mut place = Place { holder, after: None };
         let before = self.report.blocks;
@@ -1005,7 +1011,7 @@ impl Writer {
                 .map(|child| child.id()),
             _ => None,
         }) else {
-            return Ok(());
+            return Ok(holder);
         };
         // Where the text area ends, for pictures said to stand so far from its left.
         let text_area = self.text_area();
@@ -1057,6 +1063,46 @@ impl Writer {
                 text,
                 props: TextProps::Set(props),
             })?;
+        }
+        Ok(holder)
+    }
+
+    /// The blocks at an end of pages other than the document's own for every page, and whether even
+    /// pages have their own, as `ed-clm-export` writes them (ADR 0081).
+    fn page_ends(&mut self, root: NodeId, attrs: Option<&Value>) -> Result<(), ImportError> {
+        if attrs.and_then(|attrs| attrs.get("edEvenPages")) == Some(&Value::Bool(true)) {
+            self.set(root, document::EVEN_PAGES, AttrValue::Bool(true))?;
+        }
+        let ends = attrs.and_then(|attrs| attrs.get("edPageEnds")).and_then(Value::as_array);
+        for story in ends.map_or(&[][..], Vec::as_slice) {
+            let kind = match story.get("end").and_then(Value::as_str) {
+                Some("head") => document::PAGE_HEAD,
+                Some("foot") => document::PAGE_FOOT,
+                _ => continue,
+            };
+            let pages = match story.get("pages").and_then(Value::as_str) {
+                Some("first") => Some(document::STORY_FIRST),
+                Some("even") => Some(document::STORY_EVEN),
+                Some("every") => None,
+                _ => continue,
+            };
+            let section = match story.get("section") {
+                None => None,
+                Some(at) => match at.as_u64().and_then(|at| self.sections.get(usize::try_from(at).ok()?)) {
+                    Some(start) => Some(*start),
+                    None => continue,
+                },
+            };
+            if section.is_none() && pages.is_none() {
+                continue;
+            }
+            let holder = self.story(root, kind, story)?;
+            if let Some(pages) = pages {
+                self.set(holder, pages, AttrValue::Bool(true))?;
+            }
+            if let Some(section) = section {
+                self.set(holder, document::STORY_SECTION, word(&section.to_string()))?;
+            }
         }
         Ok(())
     }
@@ -2433,6 +2479,7 @@ pub fn import_in(
         optional: BTreeSet::new(),
         names: BTreeSet::new(),
         story: None,
+        sections: Vec::new(),
         pdf_pages: BTreeMap::new(),
         loose: Vec::new(),
         loose_fields: Vec::new(),
@@ -2464,6 +2511,7 @@ pub fn import_in(
             writer.story(root, kind, story)?;
         }
     }
+    writer.page_ends(root, old.get("attrs"))?;
     // Last, when every block is written: what floats is put where the blocks stand.
     writer.floating(&old)?;
     Ok((writer.doc, writer.report))
