@@ -760,6 +760,43 @@ impl<'a> Tx<'a> {
         self.push(Op::SetPropsOn { elems, changes })
     }
 
+    /// Move one inline object to the caret in this transaction. Carry the stored properties,
+    /// including those another plugin owns. No clipboard conversion or intermediate deletion.
+    pub fn move_object(
+        &mut self,
+        source: NodeId,
+        from: u64,
+        to: u64,
+        changes: Vec<PropChange>,
+    ) -> Result<Applied, CommandError> {
+        let Some((target, mut at)) = self.head() else {
+            return Ok(Applied::NotApplicable);
+        };
+        if to.checked_sub(from) != Some(1) {
+            return Ok(Applied::NotApplicable);
+        }
+        if target == source && (from..=to).contains(&at) {
+            self.set_props(source, from, to, changes)?;
+            self.place_caret(source, to)?;
+            return Ok(Applied::Yes);
+        }
+        let props = self
+            .doc
+            .ids_between(source, from, to)
+            .and_then(|ids| {
+                ids.iter()
+                    .find_map(|range| self.doc.char_props(range).into_iter().next().map(|(_, props)| props))
+            })
+            .ok_or(Fail::Invalid)?;
+        self.delete_text(source, from, to)?;
+        if target == source && at > from {
+            at = at.saturating_sub(1);
+        }
+        self.insert_text(target, at, "\u{fffc}", TextProps::Set(props.with(&changes)))?;
+        self.place_caret(target, at.saturating_add(1))?;
+        Ok(Applied::Yes)
+    }
+
     /// Split a text node at a UTF-16 offset. Returns the new node, which holds the text after the offset.
     pub fn split(&mut self, container: NodeId, offset: u64) -> Result<NodeId, CommandError> {
         let at = self.doc.anchor_at(container, offset, Side::Before).ok_or(Fail::Invalid)?;

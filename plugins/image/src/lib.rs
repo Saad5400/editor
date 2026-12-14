@@ -106,7 +106,10 @@ fn told(doc: &Document, args: &Args) -> Vec<Told> {
                 [X, Y].iter().all(|name| matches!(run.props().get(key(name)), Some(AttrValue::Int(_))));
             // Pictures side by side with one look are one run: each character is a picture.
             for at in start..end {
-                let mut said = Args::new().with("floats", AttrValue::Bool(floats));
+                let mut said = Args::new()
+                    .with("floats", AttrValue::Bool(floats))
+                    .with("block", AttrValue::Str(Arc::from(node.to_string())))
+                    .with("offset", AttrValue::Int(i64::try_from(at).unwrap_or(i64::MAX)));
                 // Where the picture is had from, unless the picture itself is written there.
                 if let Some(AttrValue::Str(src)) = run.props().get(key(IMAGE))
                     && (whole || !src.starts_with("data:"))
@@ -346,7 +349,11 @@ fn stand(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     if kept(tx, (node, from, to)) {
         return Ok(Applied::NotApplicable);
     }
-    tx.set_props(node, from, to, vec![(key(X), x), (key(Y), y)])?;
+    let changes = vec![(key(X), x), (key(Y), y)];
+    if args.get("at-caret") == Some(&AttrValue::Bool(true)) {
+        return tx.move_object(node, from, to, changes);
+    }
+    tx.set_props(node, from, to, changes)?;
     Ok(Applied::Yes)
 }
 

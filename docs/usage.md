@@ -858,7 +858,15 @@ call `view.insertPicture(file)` with the `File` of a file input. Give `mount` an
 keeps the file and resolves with its address, and the document names the picture by that address;
 an `upload` that could not keep the file resolves with nothing, or fails — no picture is put in, and saying so to the user is yours;
 without one, a picture under about 3 MB is kept inside the document. A click on a picture picks it;
-its lower corner makes it larger or smaller.
+its lower corner makes it larger or smaller. Drag the picture itself to put it in a line
+or float it on the page. Hold Shift during the drag to float it even over text, or Ctrl
+(Command on a Mac) to use the nearest line. Escape cancels the drag. A locked picture stays put.
+
+For placement controls, `view.movePicture(view.pictureHeld(), { float: box })` floats the
+selected picture at the given page coordinates, and `view.movePicture(view.pictureHeld(), {})`
+returns it to its text anchor. Use `view.floatField(id, true)` or `view.floatField(id, false)`
+for fields. The `set-field` and `set-image-place` commands accept `'at-caret': true` to move
+the original object to the current caret and change placement in one transaction.
 
 `view.insertPicture(file)` puts a picture in at the caret (kept by your `upload`, or inside the
 document when small); a file pasted or dropped on a page goes the same way. With

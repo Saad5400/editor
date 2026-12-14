@@ -386,7 +386,7 @@ export class EditorView {
             if (fingers.size === 2) {
                 pinch = { apart: apart(), zoom: this.zoom };
                 this.dragging = false;
-                this.grab = null;
+                this.cancelGrab();
             }
         });
         host.addEventListener(
@@ -462,6 +462,8 @@ export class EditorView {
         });
         // A touch the browser takes over to scroll is no tap.
         this.pages.addEventListener('pointercancel', () => {
+            this.cancelGrab();
+            this.dragging = false;
             this.tap = null;
             this.lifted = null;
             this.showDrop(null);
@@ -1931,6 +1933,7 @@ export class EditorView {
         this.placeCover();
         for (const [page, entry] of this.shown) {
             if (page < first || page > last) {
+                entry.main.width = entry.front.width = 0;
                 entry.element.remove();
                 this.shown.delete(page);
             }
@@ -2203,9 +2206,18 @@ export class EditorView {
         return entry;
     }
 
+    // Keep at least two samples per point at normal zoom on standard-density monitors.
+    // Cap the extra work at 2x per axis. A high-DPI screen already supplies those samples.
+    pageRatio(page) {
+        const density = Math.max(window.devicePixelRatio || 1, Math.min(2, 2 / this.scale));
+        // A 400% A4 page at 2x otherwise allocates over 400 MB for its two layers.
+        const { width, height } = this.pageSize(page);
+        return Math.min(density, Math.sqrt(16_000_000 / (width * height)), 8192 / Math.max(width, height));
+    }
+
     drawPage(page) {
         const entry = this.entry(page);
-        const ratio = window.devicePixelRatio || 1;
+        const ratio = this.pageRatio(page);
         const size = this.pageSize(page);
         const width = Math.round(size.width * ratio);
         const height = Math.round(size.height * ratio);
@@ -2225,14 +2237,14 @@ export class EditorView {
         const hint = empty || here;
         const hinted = hint ? `${hint}@${caret.x},${caret.y}` : '';
         // A field picked whole is framed, not coloured as picked text; what is carried is shown faint where it was.
-        const whole = this.fieldPicked();
+        const whole = this.pictured && this.editable ? this.pictureHeld() : this.fieldPicked();
         const faded = (this.faded ?? []).filter((box) => box.page === page);
         // The colour of what is picked and of the caret, where the page's CSS says them.
         const [pickedInk, caretInk] = [this.cssColor('--ed-selection'), this.cssColor('--ed-caret')];
         // Cells picked whole may have a colour of their own; else as picked text.
         const selectedText = this.cssColor('--ed-selection-text');
         const cellsInk = this.cssColor('--ed-cells-picked') || pickedInk || PICKED_INK;
-        const stamp = `${pickedInk} ${selectedText} ${caretInk} ${cellsInk} ${width}x${height} ${digest} ${signature(marks)} ${this.focused} ${this.othersStamp} ${this.backdrop} ${paper?.ready} ${lined ? `${under.x}-${caret.x}` : ''} ${hinted} ${whole?.id ?? ''} ${JSON.stringify(faded)} ${this.dressed?.stamp ?? ''}`;
+        const stamp = `${this.scale} ${pickedInk} ${selectedText} ${caretInk} ${cellsInk} ${width}x${height} ${digest} ${signature(marks)} ${this.focused} ${this.othersStamp} ${this.backdrop} ${paper?.ready} ${lined ? `${under.x}-${caret.x}` : ''} ${hinted} ${whole?.id ?? whole?.index ?? ''} ${JSON.stringify(faded)} ${this.dressed?.stamp ?? ''}`;
         if (entry.drawn === stamp) {
             return;
         }
@@ -2242,12 +2254,16 @@ export class EditorView {
             entry.items = list(this.engine.page(page));
         }
         const { behind, front } = overlay(marks);
-        const selection = selectedText && !whole ? behind.filter(item => item.fill === PICKED_INK) : [];
+        // Cell and text backgrounds belong to the document. Paint the local selection above
+        // them, never behind them. Remote marks still use their own colours and ordering.
+        const selection = [], cells = [], underlay = [];
         for (const item of behind) {
-            if (item.fill === PICKED_INK && pickedInk) {
-                item.fill = pickedInk;
+            if (item.fill === PICKED_INK) {
+                if (!whole) selection.push({ ...item, fill: pickedInk || PICKED_INK });
             } else if (item.fill === CELLS_INK) {
-                item.fill = cellsInk;
+                cells.push({ ...item, fill: cellsInk });
+            } else {
+                underlay.push(item);
             }
         }
         if (caretInk) {
@@ -2272,8 +2288,7 @@ export class EditorView {
         if (paper?.ready) {
             main.drawImage(paper.element, 0, 0, width, height);
         }
-        const over = (item) => whole && whole.page === page && item.fill && item.x < whole.x + whole.width && item.x + item.width > whole.x && item.y < whole.y + whole.height && item.y + item.height > whole.y;
-        this.paint(main, whole ? behind.filter((item) => !over(item)) : behind, k);
+        this.paint(main, underlay, k);
         // During repagination only this sheet is needed. Do not copy every
         // field's settings and image data for an intermediate drawing.
         const known = this.state.complete || this.known
@@ -2283,7 +2298,9 @@ export class EditorView {
         this.roundFields(fields, items);
         this.dressFields(fields, items);
         this.paint(main, items, k);
-        if (selection.length) {
+        this.paint(main, cells, k);
+        this.paint(main, selection, k);
+        if (selection.length && selectedText) {
             // Clip at the real selection edges, including partial ligatures and mixed-direction runs.
             main.save();
             main.setTransform(k, 0, 0, k, 0, 0);
@@ -2293,6 +2310,7 @@ export class EditorView {
             }
             main.clip();
             this.paint(main, items, k, selectedText);
+            this.paint(main, items.filter(item => item.image !== undefined), k);
             main.restore();
         }
         if (faded.length) {
@@ -2323,7 +2341,7 @@ export class EditorView {
         const top = entry.front.getContext('2d');
         top.setTransform(1, 0, 0, 1, 0, 0);
         top.clearRect(0, 0, width, height);
-        if (this.focused && !this.caretHidden) {
+        if (this.focused && !this.caretHidden && !whole) {
             this.paint(top, front, k);
         }
         // Start the blink over, so that a caret that just moved is seen.
@@ -2353,6 +2371,7 @@ export class EditorView {
                     const x = item.x + (item.width - w) / 2;
                     const y = item.y + (item.height - h) / 2;
                     if (!magnified(context, picture.element, x * k, y * k, w * k, h * k)) {
+                        context.imageSmoothingQuality = 'high';
                         context.drawImage(picture.element, x, y, w, h);
                     }
                 } else {
@@ -2631,33 +2650,28 @@ export class EditorView {
         const pictures = this.imagesOn(page);
         const pressed = pictures.find(inside);
         this.pictured = pressed ? { index: pressed.index, src: pressed.src ?? null } : null;
-        const picture = pictures.find((image) => !image.floats && !image.locked && inside(image) && atCorner(image));
-        if (picture) {
-            this.grab = { field: picture, picture: true, corner: true, from: [event.clientX, event.clientY], moved: false, page };
-            this.pages.setPointerCapture(event.pointerId);
-            return;
-        }
-        // A picture that floats is taken hold of anywhere and moved.
-        const floating = pictures.find((image) => image.floats && inside(image));
-        // One that is kept as it is takes no hold: a press on it is a press on the page.
-        if (floating && !floating.locked) {
-            // By its lower corner it is made larger or smaller; anywhere else it is moved.
-            const corner = atCorner(floating);
-            this.grab = { field: floating, picture: true, corner, index: floating.index, from: [event.clientX, event.clientY], moved: false, page };
-            this.pages.setPointerCapture(event.pointerId);
-            return;
-        }
-        // A click on a picture in its line picks the picture: what is typed next takes its place, the
-        // erase key takes it away, a command about pictures is about it.
-        const clicked = pictures.find((image) => !image.floats && inside(image));
-        if (clicked && !event.shiftKey) {
-            const middle = Math.round(clicked.y + clicked.height / 2);
-            this.send(new Request().click(page, clicked.x + 1, middle, false).press(MOTION.right, true));
-            return;
+        if (pressed && !event.shiftKey) {
+            this.clicked = null;
+            if (!pressed.locked && this.editable) {
+                const corner = atCorner(pressed) && x > pressed.x + pressed.width * 0.7 && y > pressed.y + pressed.height * 0.7;
+                const inline = !corner && !this.without.includes('editing');
+                if (corner || inline || pressed.floats) {
+                    const start = this.boxOf(pressed);
+                    this.grab = { field: pressed, picture: true, index: pressed.index, corner, inline, page,
+                        from: [event.clientX, event.clientY], at: [start.left, start.top],
+                        hold: [x - pressed.x, y - pressed.y], moved: false };
+                    this.pages.setPointerCapture(event.pointerId);
+                    return;
+                }
+            }
+            if (!pressed.floats) {
+                this.pickPicture(pressed);
+                return;
+            }
         }
         const held = this.fieldAt(page, x, y);
         // A field whose words flow with its line has no box to take by a corner.
-        const corner = held && !held.flows && atCorner(held);
+        const corner = held && !held.flows && atCorner(held) && x > held.x + held.width * 0.7 && y > held.y + held.height * 0.7;
         // Where the document may be written, a field in its line is taken hold of too: drawn along
         // the text it goes where it is let go, drawn off the text it floats there.
         const movable = held && !held.floats && this.editable && !this.without.includes('editing') && !event.shiftKey;
@@ -2743,8 +2757,7 @@ export class EditorView {
         if (field && !extend) {
             // A field in its line is picked whole, as a picture is; one that floats leaves the caret where it was.
             if (!field.floats) {
-                const middle = Math.round(field.y + Math.min(field.height, 12 * AU) / 2);
-                this.send(new Request().click(page, field.x + 1, middle, false).press(MOTION.right, true));
+                this.pickField(field.id);
             }
         } else {
             this.send(new Request().click(page, x, y, extend));
@@ -3000,6 +3013,23 @@ export class EditorView {
         entry.element.append(this.ghost);
     }
 
+    cancelGrab() {
+        if (!this.grab) return;
+        this.grab = null;
+        this.pages.style.cursor = '';
+        this.ghost?.remove();
+        this.carriedBox?.remove();
+        this.carriedBox = null;
+        this.showDrop(null);
+        this.fade(null);
+        this.placeFields();
+        this.placeFrame();
+    }
+
+    pickPicture(image) {
+        this.run('pick-block', { ref: image.block, from: image.offset, to: image.offset + 1 }, { still: true });
+    }
+
     /** The mouse let go of a field's box: where it took it, a click; elsewhere, it is moved or made another size. */
     drop(event) {
         if (this.grab.edge) {
@@ -3025,7 +3055,11 @@ export class EditorView {
         if (inline) {
             this.showDrop(null);
             this.pages.style.cursor = '';
-            if (!moved) {
+            if (picture) {
+                if (!moved) this.pickPicture(field);
+                else if (landing) this.movePicture(field, landing);
+                this.placeFrame();
+            } else if (!moved) {
                 this.click(page, field.x + 1, field.y + 1, false);
             } else if (landing) {
                 this.moveField(field, landing);
@@ -3033,36 +3067,15 @@ export class EditorView {
             this.placeFields();
             return;
         }
-        if (picture && index !== undefined && corner) {
-            if (moved) {
-                this.run('set-image-size', { index, width: Math.round(box.width), height: Math.round(box.height) });
-            }
-            return;
-        }
-        if (picture && index !== undefined) {
-            if (moved) {
-                // A picture that floats stays on its sheet: no part of it is carried off the paper.
-                const [wide, tall] = [this.sheetOf(field.page).width * AU, this.sheetOf(field.page).height * AU];
-                box.across = Math.min(Math.max(field.x + box.across, 0), Math.max(wide - field.width, 0)) - field.x;
-                box.down = Math.min(Math.max(field.y + box.down, 0), Math.max(tall - field.height, 0)) - field.y;
-                const to = (side) => ({ index, x: Math.round(field.across + side * box.across), y: Math.round(field.down + box.down) });
-                this.run('set-image-place', to(1));
-                // In a block that reads from the right, further across is further left.
-                const now = (this.ask('images') ?? [])[index];
-                if (now && (now.x - field.x) * box.across < 0) {
-                    this.run('set-image-place', to(-1));
-                }
-            }
-            return;
-        }
         if (picture) {
-            if (moved) {
-                // The picture is picked — from one of its sides to the other — and told its new size.
-                const middle = field.y + field.height / 2;
-                const picked = new Request().click(page, field.x + 1, middle, false).click(page, field.x + field.width - 1, middle, true);
-                const size = { width: Math.round(box.width), height: Math.round(box.height) };
-                this.send(picked.run('set-image-size', size));
+            if (corner && moved) {
+                this.run('set-image-size', { index, width: Math.round(box.width), height: Math.round(box.height) });
+            } else if (moved) {
+                this.together(() => this.shiftPicture(index, { x: field.x + box.across, y: field.y + box.down }));
+            } else {
+                this.pickPicture(field);
             }
+            this.placeFrame();
             return;
         }
         if (!moved) {
@@ -3180,73 +3193,80 @@ export class EditorView {
         this.fieldScroll = requestAnimationFrame(roll);
     }
 
-    /**
-     * A field in its line let go where the mouse carried it: along the words of a line it stands
-     * there, off them it floats with its box where it was let go. One step to take back, and the
-     * field keeps its name.
-     */
-    moveField(field, landing) {
-        if (field.floats) {
-            this.moveFloating(field, landing);
-            return;
-        }
+    /** Put the caret at a drop location. Never synthesize a click on the source object:
+     * a visual neighbour is not necessarily the next character in mixed-direction text. */
+    aimDrop(landing) {
         const target = landing.at ?? this.aim(landing.float.page, landing.float.x, landing.float.y);
-        if (!target) {
-            return;
-        }
-        const middle = Math.round(field.y + Math.min(field.height, 12 * AU) / 2);
+        if (!target) return false;
+        this.send(new Request().click(target.page, target.x, Math.round(target.y + target.height / 2), false));
+        return !!this.where();
+    }
+
+    moveField(field, landing) {
+        const { float } = landing;
         this.together(() => {
-            // Where it goes is held by the text there, which stays where it is when the field leaves.
-            this.send(new Request().click(target.page, target.x, Math.round(target.y + target.height / 2), false));
-            const place = this.engine.selection();
-            this.send(new Request().click(field.page, field.x + 1, middle, false).press(MOTION.right, true));
-            const html = this.engine.picked_html();
-            if (!html || !this.run('remove-field', { id: field.id })?.changed) {
+            if (field.floats && float?.page === field.page) {
+                this.shift(field.id, float.x, float.y);
                 return;
             }
-            this.send(new Request().select(place));
-            this.bring(html);
-            if (landing.float) {
-                // It floats as large as it stood in its line, as the old page kept it.
-                const size = field.flows ? {} : { width: Math.round(field.width), height: Math.round(field['said-height'] ?? field.height) };
-                this.run('set-field', { id: field.id, x: 0, y: 0, ...size });
-                this.shift(field.id, landing.float.x, landing.float.y);
-            }
+            if (!this.aimDrop(landing)) return;
+            const size = float && !field.floats && !field.flows
+                ? { width: Math.round(field.width), height: Math.round(field['said-height'] ?? field.height) } : {};
+            const place = float ? { x: 0, y: 0, 'page-relative': false } : { x: null, y: null };
+            const moved = this.run('set-field', { id: field.id, 'at-caret': true, ...place, ...size }, { still: true });
+            if (float && moved?.changed) this.shift(field.id, float.x, float.y);
         });
     }
 
-    /**
-     * A field that floats let go where the mouse carried it: on a line's words it goes into the
-     * line at the caret's place; off them it floats there, held by the text under it where that is
-     * on another page. One step to take back, and the field keeps its name and all it says.
-     */
-    moveFloating(field, landing) {
-        const { float } = landing;
-        if (float && float.page === field.page) {
-            this.shift(field.id, float.x, float.y);
-            return;
-        }
+    /** Switch a field in place, keeping its original text anchor for the return trip. */
+    floatField(id, floating) {
+        const field = this.fieldsKnown().find(item => item.id === id);
+        if (!this.editable || this.without.includes('editing') || !field || field.floats === floating) return;
         this.together(() => {
-            if (!this.pickField(field.id)) {
-                return;
+            const place = floating ? { x: 0, y: 0 } : { x: null, y: null };
+            this.run('set-field', { id, ...place }, { still: true });
+            if (floating) this.shift(id, field.x, field.y);
+        });
+    }
+
+    shiftPicture(index, to) {
+        const read = () => this.ask('images')?.[index];
+        const was = read();
+        if (!was?.floats || was.locked) return;
+        const sheet = this.sheetOf(was.page);
+        const clamp = (value, max) => Math.round(Math.min(Math.max(value, 0), Math.max(max, 0)));
+        const dx = clamp(to.x, sheet.width * AU - was.width) - was.x;
+        const dy = clamp(to.y, sheet.height * AU - was.height) - was.y;
+        if (!dx && !dy) return;
+        const move = side => this.run('set-image-place', { index, x: was.across + side * dx, y: was.down + dy }, { still: true });
+        move(1);
+        if ((read()?.x - was.x) * dx < 0) move(-1);
+    }
+
+    /** Move within a line, into another block or into free space. Keep the same source,
+     * dimensions, wrapping and description, even when several images share a URL. */
+    movePicture(image, { at, float }) {
+        if (!this.editable || image.locked || this.without.includes('editing')) return;
+        const current = this.pictureHeld();
+        if (!current || current.block !== image.block || current.offset !== image.offset) return;
+        this.together(() => {
+            const relocate = at || (float && float.page !== image.page);
+            if (relocate && !this.aimDrop({ at, float })) return;
+            let index = image.index;
+            if (relocate || image.floats !== !!float) {
+                const place = float ? { x: 0, y: 0 } : {};
+                const done = this.run('set-image-place', { index, 'at-caret': !!relocate, ...place }, { still: true });
+                if (!done?.changed) return;
+                if (relocate) {
+                    const cursor = this.where();
+                    index = this.ask('images').findIndex(item => item.block === cursor?.id && item.offset + 1 === cursor.offset);
+                    if (index < 0) return;
+                }
             }
-            const html = this.engine.picked_html();
-            // A field that floats takes no room: the text stays where it was when it leaves.
-            if (!html || !this.run('remove-field', { id: field.id })?.changed) {
-                return;
-            }
-            const target = landing.at ?? this.aim(float.page, float.x, float.y);
-            if (!target) {
-                return;
-            }
-            this.send(new Request().click(target.page, target.x, Math.round(target.y + target.height / 2), false));
-            this.bring(html);
-            if (float) {
-                this.run('set-field', { id: field.id, x: 0, y: 0 });
-                this.shift(field.id, float.x, float.y);
-            } else {
-                this.run('set-field', { id: field.id, x: null, y: null });
-            }
+            this.pictured = { index, src: image.src ?? null };
+            if (float) this.shiftPicture(index, float);
+            const held = this.pictureHeld();
+            if (held) this.pickPicture(held);
         });
     }
 
@@ -3319,7 +3339,7 @@ export class EditorView {
             }
             if (this.grab.moved && !was) {
                 this.placeFields();
-                if (this.grab.field && !this.grab.picture) {
+                if (this.grab.field && (!this.grab.picture || this.grab.inline)) {
                     this.fade(this.grab.field);
                 }
             }
@@ -3337,8 +3357,8 @@ export class EditorView {
                 const leads = edge || over ? '' : this.engine.link_at(page, Math.round(x), Math.round(y));
                 // Over a field the pointer is a hand: a press opens it; one that floats is moved anywhere.
                 const field = edge ? null : this.hoverField(event, page, x, y);
-                const fieldCursor = field ? (this.fieldCursor(field) ?? (field.floats && this.editable ? 'move' : 'pointer')) : '';
-                this.pages.style.cursor = edge ? (edge.row ? 'row-resize' : 'col-resize') : field ? fieldCursor : over ? (over.floats && !over.locked ? 'move' : 'default') : leads ? 'pointer' : '';
+                const fieldCursor = field ? (this.fieldCursor(field) ?? (this.editable && (field.floats || !this.without.includes('editing')) ? 'grab' : 'pointer')) : '';
+                this.pages.style.cursor = edge ? (edge.row ? 'row-resize' : 'col-resize') : field ? fieldCursor : over ? (this.editable && !over.locked ? 'grab' : 'default') : leads ? 'pointer' : '';
                 if (this.pages.title !== leads) {
                     this.pages.title = leads;
                 }
@@ -3575,7 +3595,7 @@ export class EditorView {
     /** A copy of a box of a page as the page shows it, as a canvas as large as the box is shown. */
     pageCopy(box) {
         const main = this.shown.get(box.page)?.main;
-        const k = (this.scale / AU) * (window.devicePixelRatio || 1);
+        const k = (this.scale / AU) * this.pageRatio(box.page);
         const [width, height] = [Math.round(box.width * k), Math.round(box.height * k)];
         if (!main || width < 1 || height < 1) {
             return null;
@@ -3713,6 +3733,11 @@ export class EditorView {
         const left = this.escaped === true;
         this.escaped = event.key === 'Escape' || (left && ['Shift', 'Control', 'Alt', 'Meta'].includes(event.key));
         this.leaving = left && event.key === 'Tab';
+        if (event.key === 'Escape' && this.grab?.field) {
+            event.preventDefault();
+            this.cancelGrab();
+            return;
+        }
         if (event.key === 'Escape' && this.brush) {
             event.preventDefault();
             this.dropLooks();

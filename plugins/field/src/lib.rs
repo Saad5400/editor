@@ -886,6 +886,9 @@ fn set(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     if settled(&now) && refills && !unsettles {
         return Err(CommandError::BadArg(Arc::from("value")));
     }
+    if args.get("at-caret") == Some(&AttrValue::Bool(true)) {
+        return tx.move_object(node, from, to, changes);
+    }
     tx.set_props(node, from, to, changes)?;
     Ok(Applied::Yes)
 }

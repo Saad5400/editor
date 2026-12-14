@@ -13870,3 +13870,34 @@ fn word_does_not_attach_an_opening_picture_to_a_table() {
     assert!(matches!(projected.body[9], Piece::Grid(_)));
     assert!(!p.block.rules.keep.with_next);
 }
+
+#[test]
+fn moving_objects_to_the_caret_preserves_their_properties() {
+    let mut world = World::new(sheet(400, 2000));
+    world.write(&["abcd", "نص"]);
+    world.picture(0, 1, 50, 40);
+    let image = || Args::new().with("index", int(0));
+    world.run(image::SET_IMAGE_ALT, &image().with("value", word("Logo")));
+    world.caret(0, 5);
+    let moving = image().with("at-caret", AttrValue::Bool(true));
+    world.run(image::SET_IMAGE_PLACE, &moving.with("x", int(120)).with("y", int(640)));
+    assert_eq!(world.texts(), ["abcd\u{fffc}", "نص"]);
+    let pictures = world.registry.ask(&Name::new(image::IMAGES), world.doc(), &Args::new()).unwrap();
+    assert_eq!(pictures[0].said.str("alt"), Ok("Logo"));
+    assert_eq!(pictures[0].said.get("floats"), Some(&AttrValue::Bool(true)));
+    world.field(1, 1, "sig", "توقيع", "signature");
+    world.caret(0, 2);
+    world.run(
+        field::SET_FIELD,
+        &Args::new()
+            .with("id", word("sig"))
+            .with("at-caret", AttrValue::Bool(true))
+            .with("x", AttrValue::Null)
+            .with("y", AttrValue::Null),
+    );
+    assert_eq!(world.texts(), ["ab\u{fffc}cd\u{fffc}", "نص"]);
+    let fields = world.registry.ask(&Name::new(field::FIELDS), world.doc(), &Args::new()).unwrap();
+    assert_eq!(fields.len(), 1);
+    assert_eq!(fields[0].said.str("id"), Ok("sig"));
+    assert_eq!(fields[0].said.str("name"), Ok("توقيع"));
+}

@@ -2316,6 +2316,75 @@ def said_checks(browser, url):
     page.close()
 
 
+def object_hands(browser, url):
+    page = browser.new_page(viewport={'width': 1280, 'height': 920})
+    page.goto(url.replace('index.html', 'element.html?menus'))
+    page.wait_for_function("window.heard.includes('ready')")
+    page.evaluate("""() => {
+        const v = window.v = document.querySelector('ed-editor').view;
+        v.host.style.setProperty('--ed-selection', '#3367d1');
+        v.host.style.setProperty('--ed-selection-text', 'white');
+        v.focus();
+        v.run('insert-text', {text:'Here is a line that accepts pictures and variables.'});
+        v.run('split-block');
+        v.run('insert-text', {text:'قبل '});
+        const c = document.createElement('canvas');
+        v.run('insert-image', {src:c.toDataURL(), alt:'logo', width:50*64, height:40*64});
+        v.run('insert-text', {text:' بعد'});
+    }""")
+    page.wait_for_function("[...v.images.values()].some(i=>i.ready)")
+    def position():
+        return page.evaluate("() => { const b=v.boxOf(v.ask('images')[0]); return [b.left+b.width/2,b.top+b.height/2] }")
+    start = position()
+    page.mouse.click(*start)
+    blue = page.evaluate("""() => {
+        const pic=v.ask('images')[0], c=v.shown.get(0).main, k=c.width/v.pageWidth*v.scale/64;
+        return c.getContext('2d').getImageData((pic.x+pic.width/2)*k,(pic.y+pic.height/2)*k,1,1).data[0];
+    }""")
+    check('a transparent selected picture keeps its paper colour', blue == 255, blue)
+    ratio = page.evaluate('v.shown.get(0).main.width/v.pageWidth')
+    check('standard density displays get a higher resolution page', ratio >= 1.49, ratio)
+    def drag(to):
+        page.mouse.move(*position())
+        page.mouse.down()
+        page.mouse.move(*to, steps=7)
+        preview = page.evaluate("document.querySelector('.ed-carried')?.dataset.lands")
+        page.mouse.up()
+        return preview
+    target = [start[0]+80,start[1]+180]
+    preview = drag(target)
+    image = page.evaluate("v.ask('images')[0]")
+    check('an inline picture floats where released with no separate toggle', preview and preview.startswith('float') and image['floats'] and all(abs(a-b)<2 for a,b in zip(position(),target)), (preview,image,position(),target))
+    page.mouse.move(*position())
+    page.mouse.down()
+    page.mouse.move(target[0]+40,target[1]+35,steps=4)
+    page.keyboard.press('Escape')
+    page.mouse.up()
+    check('escape cancels the move and removes the ghost', (page.evaluate("v.ask('images')[0]") == image and not page.locator('.ed-carried').count()))
+    to = page.evaluate("() => {const b=v.boxOf(v.ask('blocks')[0]); return [b.left+50,b.top+8]}")
+    preview = drag(to)
+    moved = page.evaluate("[v.ask('images')[0],v.ask('blocks')[0].text]")
+    check('dragging onto words moves the same picture into that line', preview=='line' and not moved[0]['floats'] and moved[0]['alt']=='logo' and '\ufffc' in moved[1], moved)
+    page.evaluate('v.undo()')
+    check('one undo restores placement',page.evaluate("v.ask('images')[0]")==image)
+    page.evaluate("""() => {
+        v.pictured=null;
+        v.run('insert-table', {rows:2,cols:2});
+        v.run('set-cell-fill', {value:0xe2f0daff});
+        v.run('insert-text',{text:'Inspection'});
+    }""")
+    page.keyboard.press('Shift+Home')
+    count = page.evaluate("""() => {
+        const c=v.shown.get(0).main;
+        const data=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+        let n=0;
+        for(let i=0;i<data.length;i+=4) if(data[i]===51 && data[i+1]===103 && data[i+2]===209) n++;
+        return n;
+    }""")
+    check('selected text keeps its contrasting background inside a filled cell', count > 150, count)
+    page.close()
+
+
 def picture_checks(browser, url):
     """The bar at a picture that was pressed on: floating, keeping, describing, cutting, taking out."""
     faults = []
@@ -2373,7 +2442,7 @@ def picture_checks(browser, url):
     page.mouse.move(box[0] + box[2] / 2, box[1] + box[3] / 2 + 1)
     over = page.evaluate(f"{view}.pages.style.cursor")
     check('a pressed picture has a frame with a handle at each corner, any of which makes it larger or smaller in its shape',
-          frame is not None and abs(frame[2] - box[2]) < 2 and frame[4] == 4 and larger[0] > 120 and abs(larger[0] - 2 * larger[1]) <= 1 and larger[2] == 1 and over == 'default', (frame, box, larger, over))
+          frame is not None and abs(frame[2] - box[2]) < 2 and frame[4] == 4 and larger[0] > 120 and abs(larger[0] - 2 * larger[1]) <= 1 and larger[2] == 1 and over == 'grab', (frame, box, larger, over))
     # Kept as it is: it says so, and is neither floated nor cut until that is taken off.
     press('lock')
     kept = page.evaluate(f"[{images}[0].locked === true, {state('lock')}, {state('float')}, {state('crop')}]")
@@ -2635,7 +2704,7 @@ def fold_checks(browser, url):
         const after = view.ask('blocks').find((block) => block.text.endsWith('After the clause'));
         // How dark the darkest stroke of the clause's title is drawn: 0 is black.
         const title = view.ask('blocks').find((block) => block.kind === 'clause-title');
-        const k = (view.scale * (window.devicePixelRatio || 1)) / 64;
+        const k = (view.scale * view.pageRatio(0)) / 64;
         const canvas = document.querySelector('.ed-page[data-page="0"] canvas');
         const inked = canvas.getContext('2d').getImageData(0, Math.floor(title.y * k), canvas.width, Math.ceil(title.height * k)).data;
         let darkest = 255;
@@ -4031,7 +4100,7 @@ def field_hands(page, place_of, screen, scale):
     # Its box has round corners: the page shows at its very corner, its colour a little way in.
     corners = page.evaluate("""(field) => {
         const canvas = document.querySelector(`.ed-page[data-page="${field.page}"] canvas`);
-        const k = window.editor.scale / 64 * (window.devicePixelRatio || 1);
+        const k = window.editor.scale / 64 * window.editor.pageRatio(field.page);
         const at = (x, y) => [...canvas.getContext('2d').getImageData(Math.round(x * k), Math.round(y * k), 1, 1).data.slice(0, 3)];
         return [at(field.x + 16, field.y + 16), at(field.x + 6 * 64, field.y + field.height / 2)];
     }""", was)
@@ -4040,7 +4109,7 @@ def field_hands(page, place_of, screen, scale):
     dressed = page.evaluate("""(field) => {
         const view = window.editor;
         const canvas = document.querySelector(`.ed-page[data-page="${field.page}"] canvas`);
-        const k = view.scale / 64 * (window.devicePixelRatio || 1);
+        const k = view.scale / 64 * view.pageRatio(field.page);
         const at = () => [...canvas.getContext('2d').getImageData(Math.round((field.x + 6 * 64) * k), Math.round((field.y + field.height / 2) * k), 1, 1).data.slice(0, 3)];
         const steps = view.engine.steps();
         view.dress({ moved: { tint: 0xff0000ff, ink: 0x00ff00ff } });
@@ -5678,6 +5747,7 @@ def main():
             small_checks(browser, url)
             find_checks(browser, url)
             said_checks(browser, url)
+            object_hands(browser, url)
             picture_checks(browser, url)
             ruler_checks(browser, url)
             spell_checks(browser, url)
@@ -5925,6 +5995,7 @@ def main():
         small_checks(browser, url)
         find_checks(browser, url)
         said_checks(browser, url)
+        object_hands(browser, url)
         picture_checks(browser, url)
         ruler_checks(browser, url)
         spell_checks(browser, url)
