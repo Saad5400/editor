@@ -173,10 +173,10 @@ These change what this user sees. Nothing is written to the document or sent to 
 | --- | --- |
 | `suggest(on, who)`, `suggesting` | suggesting mode (tracked changes) |
 | `people()` | `[{ name, color, who }]` in the room; `onPeople(people)` on change |
-| `compare(snapshot)` | show differences from another version on the pages; `compare(null)` ends it |
-| `differences()` | the differences, each with its page, place and `actor` |
-| `restorePreview(snapshot)` | what restoring would change, with a `hash` |
-| `restoreTo(snapshot, { expect? })` | go back to a version; refused if the document changed since `expect` |
+| `compare(snapshot)` | show differences from another version on the pages, also one that shares no history (matched by its words); `compare(null)` ends it |
+| `differences()` | the differences, each with its page, place and `actor`; between unrelated documents a changed field is an `object`, a block found elsewhere `moved` |
+| `restorePreview(snapshot, { within? })` | what restoring would change, with a `hash` |
+| `restoreTo(snapshot, { expect?, within? })` | go back to a version, one undo step; refused if the document changed since `expect`. `within: { clause: 'pay' }` (one block setting and value) restores only the blocks that say it |
 | `link.versions()`, `link.saveVersion(name)`, `link.version(seq)` | saved versions on the server |
 | `link.onState = (state) => …` | `live`, `away`, `refused`; `link.close()` |
 
