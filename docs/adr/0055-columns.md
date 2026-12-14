@@ -1,6 +1,6 @@
 # 0055 — Text set in columns
 
-Status: accepted, 2026-11-12. Source: Saad's list of what the new editor must have beside what the old one had (columns, 2026-11-11); `docs/remaining.md`.
+Status: accepted, 2026-11-12. Source: Saad's list of what the new editor must have beside what the old one had (columns, 2026-11-11); `docs/archive/remaining.md`.
 
 ## Decisions
 

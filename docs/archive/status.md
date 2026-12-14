@@ -485,7 +485,7 @@ paragraphs.
 ## Stage 0 — still open
 
 Toy schema with random names (needs `ed-api`), `cargo deny`, 32-bit and wasm test runs, mutation testing in CI,
-and the items that need Saad: device checks, production queries, contract sample, merging #1166.
+and the items that need the owner: device checks, production queries, a contract sample, merging the application's pull request.
 
 - Plugin layer, found while building it:
   - Two operations reported "applied" while changing nothing: setting a property to the value it has, and

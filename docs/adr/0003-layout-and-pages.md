@@ -1,6 +1,6 @@
 # 0003 — Layout and pages
 
-Status: accepted, 2026-11-11. Source: `editor-study/study/02-layout-and-pagination.md` Part 3 and
+Status: accepted, 2026-11-11. Source: the design study (not published), file `02-layout-and-pagination.md` Part 3 and
 `06-rust-architecture.md` §3.2.
 
 ## Decisions

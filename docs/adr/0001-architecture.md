@@ -1,6 +1,6 @@
 # 0001 — Architecture
 
-Status: accepted, 2026-11-11. Source: `editor-study/study/06-rust-architecture.md` §3 and
+Status: accepted, 2026-11-11. Source: the design study (not published), file `06-rust-architecture.md` §3 and
 `10-core-adjudication.md` §3.
 
 ## Decisions

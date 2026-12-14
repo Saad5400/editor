@@ -1,6 +1,6 @@
 # 0064 — A clause folded in one view
 
-Status: accepted, 2026-11-14. Source: the last gap of `docs/parity.md` against the old editor of
+Status: accepted, 2026-11-14. Source: the last gap of `docs/archive/parity.md` against the old editor of
 CLM — there a clause that may be left and that nobody has decided on yet is shown as its title
 alone, faint, until a viewer opens it to read it; ADR 0016 (a clause is a title and the blocks
 that carry its name), ADR 0042 (a setting of one user's view).

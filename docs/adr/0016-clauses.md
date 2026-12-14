@@ -1,6 +1,6 @@
 # 0016 — Clauses
 
-Status: accepted, 2026-11-12. Source: `editor-study/study/07-current-editor-inventory.md` §2.2,
+Status: accepted, 2026-11-12. Source: the design study (not published), file `07-current-editor-inventory.md` §2.2,
 `09-parity-to-plugins.md` L9–L11, ADR 0008 (lists as blocks that say their list; labels).
 
 ## Decisions

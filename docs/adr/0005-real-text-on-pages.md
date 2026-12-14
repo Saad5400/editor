@@ -1,6 +1,6 @@
 # 0005 — Real text on pages, the first real plugins, the display list
 
-Status: accepted, 2026-11-11. Source: `editor-study/study/02-layout-and-pagination.md` §3.2 and §3.11,
+Status: accepted, 2026-11-11. Source: the design study (not published), file `02-layout-and-pagination.md` §3.2 and §3.11,
 `06-rust-architecture.md` §3.1–3.2.
 
 ## Decisions

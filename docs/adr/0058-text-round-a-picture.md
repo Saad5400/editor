@@ -1,6 +1,6 @@
 # 0058 — Text that goes round a picture
 
-Status: accepted, 2026-11-13. Source: `docs/remaining.md` (text flowing round a picture); what a
+Status: accepted, 2026-11-13. Source: `docs/archive/remaining.md` (text flowing round a picture); what a
 user of Word reaches for once a picture floats.
 
 ## Decisions

@@ -1,6 +1,6 @@
 # 0067 — A contract in two or three languages, side by side
 
-Status: proposed, 2026-11-20. Source: CLM `origin/main` PR #1075 ("bilingual split", Tiptap
+Status: proposed, 2026-11-20. Source: CLM's earlier editor ("bilingual split", Tiptap
 `parallelRow > parallelCell{lang}`, `app/Modules/Editor/resources/js/extensions/bilingual/*`,
 `EditorBilingualTool.vue`, `BilingualTranslationService`), which the owner asked the new editor
 to support in full. ADR 0055 (columns of a page), ADR 0064 (a clause folded in one view).
@@ -100,7 +100,7 @@ follows its source.
 ## Status
 
 Pushed to main (2547114) and deployed to CLM's local stack on 2026-11-20 (image
-`adalah-it/editor-server`, `clm-editor` recreated, `public/editor/shell/pkg` replaced).
+`editor-server`, the editor container recreated, the shell's `pkg` replaced).
 
 Done:
 - The importer splits rows of other widths, parts or column counts into tables of their own,
@@ -138,8 +138,8 @@ Pending with `tables-2` (their branch, look V5: rows of at least 30pt, cells cen
 table must keep top-aligned cells and no least row height, as the old rows did; asked them on
 2026-11-20 whether the table plugin or the importer and `split-languages` see to it.
 
-Test data: `/home/saad/code/editor/target/bg/main-sync/make.php` (tinker) makes a two-language
-contract for QA user 2 and prints a session cookie; `shot.py` screenshots `?next=1` and `?next=0`.
+Test data: a local script (not in the repository) made a two-language contract in the
+application for a test user, and screenshots compared the old and the new page.
 
 ## Native editing and presentation
 

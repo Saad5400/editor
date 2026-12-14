@@ -1,7 +1,7 @@
 # Parity with the old editor
 
 What this is: every line of the parity checklist at the end of the study's inventory of the old
-(Tiptap) editor — `editor-study/study/07-current-editor-inventory.md`, "Parity checklist" — held
+(Tiptap) editor — from the design study written before the code (not published), "Parity checklist" — held
 against this repository. Checked on 2026-11-13 against commit `9ffb884`, by reading the code, the
 tests' names and the docs; nothing was built or run. Where a doc said something that was cheap to
 check, the code was checked (the command is registered, the function is in the shell, a test of

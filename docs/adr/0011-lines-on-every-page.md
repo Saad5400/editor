@@ -1,6 +1,6 @@
 # 0011 — The lines at the head and foot of every page
 
-Status: accepted, 2026-11-11. Source: `editor-study/study/02-layout-and-pagination.md` §3.8–3.9.
+Status: accepted, 2026-11-11. Source: the design study (not published), file `02-layout-and-pagination.md` §3.8–3.9.
 
 ## Decisions
 

@@ -1,6 +1,6 @@
 # 0013 — The server of documents written by several people
 
-Status: accepted, 2026-11-12. Source: `editor-study/study/10-core-model-spec.md` §3.8–3.10,
+Status: accepted, 2026-11-12. Source: the design study (not published), file `10-core-model-spec.md` §3.8–3.10,
 `06-rust-architecture.md` §3.8.
 
 ## Decisions

@@ -12,8 +12,8 @@ fields, clauses, suggestions, comments — is a plugin crate compiled in.
 
 > **Where it stands.** The engine, the plugins, the browser shell and the server work and are
 > covered by tests. The editor is not finished and nothing in CLM uses it yet.
-> [`docs/remaining.md`](docs/remaining.md) is the list of what is not built;
-> [`docs/status.md`](docs/status.md) says what is built and which test proves it.
+> [`docs/archive/remaining.md`](docs/archive/remaining.md) is the list of what is not built;
+> [`docs/archive/status.md`](docs/archive/status.md) says what is built and which test proves it.
 > The Word file has been opened with LibreOffice only, never with Word itself, and touch has been
 > tried in a browser's emulation only, never on a telephone.
 
@@ -84,7 +84,7 @@ curl -o trial.docx http://127.0.0.1:8091/v1/docs/trial/docx
 | work on the engine itself: build, test, the rules of the repository | [`docs/development.md`](docs/development.md) |
 | put it into CLM | [`integrations/clm/`](integrations/clm/README.md) |
 | know why something is the way it is | [`docs/adr/`](docs/adr/), one decision a file |
-| know what is missing | [`docs/remaining.md`](docs/remaining.md) |
+| know what is missing | [`docs/archive/remaining.md`](docs/archive/remaining.md) |
 
 `AGENTS.md` is the short form of the repository's rules, written for coding agents.
 

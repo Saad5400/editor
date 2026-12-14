@@ -1,6 +1,6 @@
 # 0006 — The bridge to the browser
 
-Status: accepted, 2026-11-11. Source: `editor-study/study/06-rust-architecture.md` §3.6–3.7.
+Status: accepted, 2026-11-11. Source: the design study (not published), file `06-rust-architecture.md` §3.6–3.7.
 
 ## Decisions
 

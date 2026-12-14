@@ -1,6 +1,6 @@
 # 0010 — Pictures in a line
 
-Status: accepted, 2026-11-11. Source: `editor-study/study/10-core-model-spec.md` (inline atoms need no
+Status: accepted, 2026-11-11. Source: the design study (not published), file `10-core-model-spec.md` (inline atoms need no
 new model part), `03-text-stack-and-arabic.md` §3.3.1 (inline objects).
 
 ## Decisions

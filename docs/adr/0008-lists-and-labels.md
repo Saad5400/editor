@@ -1,6 +1,6 @@
 # 0008 — Lists, and labels that depend on other blocks
 
-Status: accepted, 2026-11-11. Source: `editor-study/study/02-layout-and-pagination.md` §3.4 point 6
+Status: accepted, 2026-11-11. Source: the design study (not published), file `02-layout-and-pagination.md` §3.4 point 6
 ("cross-node dependencies must be inputs") and open question 3 (a marker input that does not force the
 body to be broken into lines again).
 

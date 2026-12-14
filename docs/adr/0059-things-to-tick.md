@@ -1,7 +1,7 @@
 # 0059 — Things to tick
 
 Status: accepted, 2026-11-13. Source: what a user of Google Docs or Word reaches for (a
-checklist); `docs/remaining.md`.
+checklist); `docs/archive/remaining.md`.
 
 ## Decisions
 

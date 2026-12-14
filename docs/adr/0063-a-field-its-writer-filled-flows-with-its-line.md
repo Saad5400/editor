@@ -2,7 +2,7 @@
 
 Status: accepted, 2026-11-13. Source: the old editor's rule (study 07, variables: "filled,
 single-line, no participant, non-image — the value wraps across lines like text; no width or
-height"), which `docs/parity.md` found missing: a filled field was a box at least as wide as it
+height"), which `docs/archive/parity.md` found missing: a filled field was a box at least as wide as it
 said, and long words broke inside the box, not with the line.
 
 ## Decisions

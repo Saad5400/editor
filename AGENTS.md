@@ -11,7 +11,7 @@ feature), `docs/development.md` (working on the engine). Keep them true when wha
 
 - `docs/adr/` — one file per architecture decision. Read `0001` first; `0002` is the plugin layer, `0005` the
   first real plugins and how text reaches a page.
-- Evidence behind the decisions: `/home/saad/code/editor-study/study/` (15 files). File 10 is the core
+- Evidence behind the decisions: a design study written before the code (not published). File 10 is the core
   specification; file 06 is the crate layout, plugin surface and CI gates.
 
 ## Rules
@@ -63,4 +63,4 @@ feature), `docs/development.md` (working on the engine). Keep them true when wha
 
 ## Status
 
-`docs/status.md` lists what is built, what each test proves, and what is still missing from study file 10.
+`docs/archive/status.md` is the old work log: what was built and which test proves it (no longer updated).

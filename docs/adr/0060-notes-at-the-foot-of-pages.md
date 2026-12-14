@@ -1,6 +1,6 @@
 # 0060 — Notes at the foot of their page
 
-Status: accepted, 2026-11-13. Source: `docs/remaining.md` (ADR 0056 left the notes at the
+Status: accepted, 2026-11-13. Source: `docs/archive/remaining.md` (ADR 0056 left the notes at the
 document's end); what a reader of Word expects of a footnote.
 
 ## Decisions

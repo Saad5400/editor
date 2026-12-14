@@ -1,6 +1,6 @@
 # 0056 — Notes
 
-Status: accepted, 2026-11-12. Source: `docs/remaining.md` (footnotes); the Word files gathered to try the editor on, whose notes were lost when they were read.
+Status: accepted, 2026-11-12. Source: `docs/archive/remaining.md` (footnotes); the Word files gathered to try the editor on, whose notes were lost when they were read.
 
 ## Decisions
 

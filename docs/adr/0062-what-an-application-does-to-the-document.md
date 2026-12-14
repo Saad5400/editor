@@ -1,6 +1,6 @@
 # 0062 — What an application does to the document itself
 
-Status: accepted, 2026-11-13. Source: the audit against the old editor's list (`docs/parity.md`):
+Status: accepted, 2026-11-13. Source: the audit against the old editor's list (`docs/archive/parity.md`):
 blocks a user types had no name, a locked view refused its own application, nothing took the
 document out of a page, old JSON came in by one tool only, no template blanks to Tab through.
 

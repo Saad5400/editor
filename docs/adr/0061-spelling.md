@@ -2,7 +2,7 @@
 
 Status: accepted, 2026-11-13. Source: the pages are canvases (ADR 0006), so the browser's own
 spelling sees none of their words — something every user of the old editor had for nothing;
-`docs/remaining.md`.
+`docs/archive/remaining.md`.
 
 ## Decisions
 

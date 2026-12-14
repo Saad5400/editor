@@ -96,8 +96,8 @@ line first (`docs/adr/0001` for the layers, `0002` for the plugin API).
   plants each in turn and reports which the tests caught. A survivor means a test is missing, or
   the code is doing nothing. Add to the list when you add a part.
 - **Decisions are written down.** `docs/adr/NNNN-….md`: what was decided, the test that enforces
-  each decision, and what is not built yet. `docs/remaining.md` is the one list of what is
-  missing; an item leaves it in the commit that builds it. `docs/status.md` says what is built and
+  each decision, and what is not built yet. `docs/archive/remaining.md` is the one list of what is
+  missing; an item leaves it in the commit that builds it. `docs/archive/status.md` says what is built and
   what proves it.
 
 ## Writing a test

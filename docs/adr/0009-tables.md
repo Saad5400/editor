@@ -1,6 +1,6 @@
 # 0009 — Tables
 
-Status: accepted, 2026-11-11. Source: `editor-study/study/02-layout-and-pagination.md` §3.10 and the
+Status: accepted, 2026-11-11. Source: the design study (not published), file `02-layout-and-pagination.md` §3.10 and the
 core's grids (study 10 §3.1).
 
 ## Decisions
