@@ -1760,6 +1760,32 @@ export class EditorView {
     /** What happens when the pages are shown at another size: handed the size, 1 for their true one. */
     onZoom() {}
 
+    /** Shows a box `ask` gave (a field to fill on a phone) across the window and above the keyboard, the document untouched; answers how to go back. */
+    zoomTo(record, { around = 48 * AU } = {}) {
+        const before = { zoom: this.zoom, top: this.host.scrollTop, left: this.host.scrollLeft };
+        this.setZoom(Math.max(this.zoom, Math.min(4, this.host.clientWidth / (((record.width + 2 * around) / AU) * (96 / 72)))));
+        const centre = () => {
+            const box = this.boxOf(record);
+            const host = this.host.getBoundingClientRect();
+            const seen = window.visualViewport;
+            const [top, bottom] = [Math.max(host.top, seen?.offsetTop ?? 0), Math.min(host.bottom, seen ? seen.offsetTop + seen.height : host.bottom)];
+            if (box) {
+                this.host.scrollLeft += box.left + box.width / 2 - (host.left + this.host.clientWidth / 2);
+                this.host.scrollTop += box.top + box.height / 2 - (top + (bottom - top) / 3);
+                this.draw();
+            }
+        };
+        centre();
+        window.visualViewport?.addEventListener('resize', centre);
+        return () => {
+            window.visualViewport?.removeEventListener('resize', centre);
+            this.setZoom(before.zoom);
+            this.host.scrollTop = before.top;
+            this.host.scrollLeft = before.left;
+            this.draw();
+        };
+    }
+
     /** The room between two pages: none where the document is read as one column. */
     get gap() {
         return this.reading ? 0 : this.gaps.between;
@@ -2974,8 +3000,8 @@ export class EditorView {
     click(page, x, y, extend) {
         const field = this.fieldAt(page, x, y);
         if (field && !extend) {
-            // A field in its line is picked whole, as a picture is; one that floats leaves the caret where it was.
-            if (!field.floats) {
+            // A field in its line is picked whole, as a picture is, where the document may be written; one that floats leaves the caret where it was.
+            if (!field.floats && this.editable) {
                 this.pickField(field.id);
             }
         } else {

@@ -6241,6 +6241,37 @@ def main():
         after = printed.evaluate("({ field: window.editor.ask('fields').find((f) => f.id === 'floats'), image: window.editor.ask('images')[0], text: window.editor.ask('blocks').map((b) => b.text).join('|') })")
         check('a tapped picture that floats shows its printed page too, the column not moved, and nothing of the document changed', gone == 0 and str(before['image']['page'] + 1) in tapped[0] and abs(tapped[1] - tap[2]) < 2 and after['text'] == before['text'] and all(after[kind][side] == before[kind][side] for kind in ('field', 'image') for side in ('page', 'x', 'y')), (gone, tapped, tap, after))
         printed.close()
+        # A box shown large to be filled on a telephone fills the window's width, stands above what a keyboard leaves of the window, and goes back as it was; the document is untouched.
+        large = browser.new_page(viewport={'width': 390, 'height': 800}, has_touch=True)
+        large.goto(url.replace('index.html', 'plain.html'))
+        large.wait_for_function('window.editor !== undefined')
+        large.evaluate("""async () => {
+            const e = window.editor;
+            e.run('insert-field', { id: 'sign', name: 'Sign', type: 'signature', width: 120 * 64, height: 40 * 64, x: 240 * 64, y: 400 * 64 });
+            e.run('insert-field', { id: 'name', name: 'Name', type: 'text' });
+            for (let n = 0; n < 30; n += 1) e.run('insert-text', { text: 'of the terms the parties agree to. '.repeat(4) }) && e.run('split-block');
+            await e.whenComplete();
+            e.fitWidth();
+            e.host.scrollTop = 0;
+        }""")
+        geometry = "JSON.stringify(window.editor.ask('fields').map((f) => [f.page, f.x, f.y, f.width, f.height]))"
+        was = large.evaluate(f"[window.editor.zoom, window.editor.host.scrollTop, {geometry}]")
+        shown = large.evaluate(f"""(() => {{ const e = window.editor; window.back = e.zoomTo(e.ask('fields').find((f) => f.id === 'sign'));
+            const box = e.boxOf(e.ask('fields').find((f) => f.id === 'sign')), host = e.host.getBoundingClientRect();
+            return [e.zoom, box.width, box.left + box.width / 2 - host.left, box.top + box.height / 2, e.host.clientWidth, {geometry}]; }})()""")
+        wide = shown[4] - 2 * 48 * shown[0] * 96 / 72
+        large.set_viewport_size({'width': 390, 'height': 250})
+        large.wait_for_timeout(300)
+        typing = large.evaluate("(() => { const e = window.editor, box = e.boxOf(e.ask('fields').find((f) => f.id === 'sign')); return [box.top, box.top + box.height]; })()")
+        large.evaluate('window.back()')
+        back = large.evaluate(f"[window.editor.zoom, window.editor.host.scrollTop, {geometry}]")
+        check('a field shown large fills the window\'s width in its middle, stays above a keyboard, and the pages go back as they were', shown[0] > was[0] * 1.5 and abs(shown[1] - wide) < 2 and abs(shown[2] - shown[4] / 2) < 2 and 0 < typing[0] and typing[1] < 250 and back[:2] == was[:2] and shown[5] == back[2] == was[2], (was, shown, wide, typing, back))
+        # Where the document is only read, a field in its line is told when tapped, not picked: no handles and no copy menu over it.
+        tapped = large.evaluate("(() => { const e = window.editor; e.setEditable(false); window.told = []; e.onField = (f) => window.told.push(f.id); const box = e.boxOf(e.ask('fields').find((f) => f.id === 'name')); return [box.left + box.width / 2, box.top + box.height / 2]; })()")
+        large.touchscreen.tap(tapped[0], tapped[1])
+        large.wait_for_timeout(600)
+        check('a field in its line tapped where the document is only read is told, and nothing is picked', large.evaluate("[window.told, window.editor.engine.picked_text(), document.querySelectorAll('.ed-handle').length]") == [['name'], '', 0], large.evaluate("[window.told, window.editor.engine.picked_text()]"))
+        large.close()
         # The editor as an element of a page: it opens, says so, takes keys, tells of changes, and
         # leaves nothing behind when it is taken off the page; put back, it opens again.
         plain = browser.new_page(viewport={'width': 900, 'height': 700})

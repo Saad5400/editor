@@ -136,6 +136,7 @@ without a server.
 | `sheetNow(page?)`, `pagesNow({ made? })` | the sheet in use; every page's setup |
 | `pageSetup(settings, { apply?, page? })` | page size, margins, numbers; `apply`: `document`, `section`, `from`, `page` |
 | `setZoom(z)`, `zoom`, `fitWidth()`, `fitPage()` | |
+| `zoomTo(record, { around? })` | show a box (a field to fill on a phone) across the window, above the keyboard; returns a function that goes back |
 | `setReading(on)`, `reading` | single-column reading layout |
 | `printedPlace({ image } \| { field }, canvas?, width?)` | where a floating picture or field stands on the printed page, also in the reading layout; draws that page with it marked |
 | `setGaps({ top, between, side })` | |
