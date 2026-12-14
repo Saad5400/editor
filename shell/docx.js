@@ -9,6 +9,7 @@ const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 const WP = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
 const V = 'urn:schemas-microsoft-com:vml';
+const MC = 'http://schemas.openxmlformats.org/markup-compatibility/2006';
 /** How far a picture floats, either way, in 1/64 point. */
 const FAR = 4000 * 64;
 /** As many as the command takes, and the largest picture carried inside a document. */
@@ -336,6 +337,8 @@ class Reader {
         this.listed = false;
         // `head` or `foot` when what is read stands at the head or the foot of pages.
         this.ends = null;
+        // The text boxes drawn in the paragraph being read.
+        this.boxes = [];
     }
 
     /** Whether the reader is in what a table of contents field shows. */
@@ -528,6 +531,9 @@ class Reader {
                     }
                 };
                 for (const piece of part.children) {
+                    if (piece.namespaceURI === MC && piece.localName === 'AlternateContent') {
+                        this.boxed(piece);
+                    }
                     if (piece.namespaceURI !== W) {
                         continue;
                     }
@@ -577,7 +583,7 @@ class Reader {
                         this.leads ||= !out.length;
                     } else if (piece.localName === 'br') {
                         write('\n');
-                    } else if (piece.localName === 'drawing' || piece.localName === 'pict') {
+                    } else if ((piece.localName === 'drawing' || piece.localName === 'pict') && !this.boxed(piece)) {
                         const picture = piece.localName === 'drawing' ? await this.picture(piece) : await this.shape(piece);
                         if (picture) {
                             out.push({ picture, looks: {} });
@@ -598,7 +604,43 @@ class Reader {
         }
     }
 
+    /** A paragraph, then the text of the boxes drawn in it, top to bottom: their words, not where they stood. */
     async paragraph(element) {
+        await this.lines(element);
+        const boxes = this.boxes.splice(0);
+        boxes.sort((a, b) => a.y - b.y || a.x - b.x);
+        for (const box of boxes) {
+            this.about.left.add('text-box');
+            await this.body(box.content);
+        }
+    }
+
+    /** The text boxes in what is drawn, kept to be read after their paragraph; whether there were any. */
+    boxed(drawn) {
+        // Of what Word writes for readers of other versions, its own choice where that holds the text, else the one for older readers.
+        const options = drawn.namespaceURI === MC ? [...drawn.children] : [drawn];
+        const holding = (option) => option.getElementsByTagNameNS(W, 'txbxContent').length > 0;
+        const chosen = options.find((option) => option.localName === 'Choice' && holding(option)) ?? options.find((option) => option.localName === 'Fallback' && holding(option)) ?? options.find(holding);
+        if (!chosen) {
+            return false;
+        }
+        const inner = (content) => {
+            for (let up = content.parentNode; up && up !== chosen; up = up.parentNode) {
+                if (up.localName === 'txbxContent') {
+                    return true;
+                }
+            }
+            return false;
+        };
+        for (const content of chosen.getElementsByTagNameNS(W, 'txbxContent')) {
+            if (!inner(content) && content.textContent.trim() && this.boxes.length < MOST.blocks) {
+                this.boxes.push({ content, ...whereDrawn(content) });
+            }
+        }
+        return true;
+    }
+
+    async lines(element) {
         const settings = child(element, 'pPr');
         const named = value(child(settings, 'pStyle'));
         const level = this.about.levels.get(named) ?? null;
@@ -739,6 +781,23 @@ class Reader {
             }
         }
     }
+}
+
+/** Where a text box is drawn, in points from what it is placed by: Word's anchor, or the style of an older shape. */
+function whereDrawn(content) {
+    for (let up = content.parentNode; up; up = up.parentNode) {
+        if (up.namespaceURI === WP && up.localName === 'anchor') {
+            const part = (element, name) => [...(element?.children ?? [])].find((one) => one.namespaceURI === WP && one.localName === name);
+            const offset = (side) => Number(part(part(up, side), 'posOffset')?.textContent) / 12700 || 0;
+            return { x: offset('positionH'), y: offset('positionV') };
+        }
+        if (up.namespaceURI === V && up.getAttribute?.('style')) {
+            const style = up.getAttribute('style');
+            const said = (name) => parseFloat(new RegExp(`(?:^|;)\\s*${name}\\s*:\\s*(-?[\\d.]+)`).exec(style)?.[1]) || 0;
+            return { x: said('margin-left') || said('left'), y: said('margin-top') || said('top') };
+        }
+    }
+    return { x: 0, y: 0 };
 }
 
 /** Lengths are said in twentieths of a point: in 1/64 point, where between `least` and `most` points. */

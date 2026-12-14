@@ -5595,6 +5595,10 @@ def main():
               <w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:p><w:r><w:t>c1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>c2</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
             <w:p><w:r><w:br w:type="page"/></w:r></w:p><w:p><w:r><w:t>after a lone break</w:t></w:r></w:p>
             <w:p><w:r><w:br w:type="page"/><w:t>led by a break</w:t></w:r></w:p>
+            <w:p xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:v="urn:schemas-microsoft-com:vml"><w:r><w:t>boxes below</w:t></w:r>
+              <w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><wp:anchor><wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>254000</wp:posOffset></wp:positionV><a:graphic><a:graphicData><wps:wsp><wps:txbx><w:txbxContent><w:p><w:r><w:t>lower box</w:t></w:r></w:p></w:txbxContent></wps:txbx></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></mc:Choice>
+                <mc:Fallback><w:pict><v:shape style="position:absolute;margin-top:20pt"><v:textbox><w:txbxContent><w:p><w:r><w:t>lower box</w:t></w:r></w:p></w:txbxContent></v:textbox></v:shape></w:pict></mc:Fallback></mc:AlternateContent></w:r>
+              <w:r><w:pict><v:shape style="position:absolute;margin-left:0;margin-top:5pt"><v:textbox><w:txbxContent><w:p><w:r><w:t>upper box</w:t></w:r></w:p></w:txbxContent></v:textbox></v:shape></w:pict></w:r></w:p>
             <w:p><w:r><w:t>noted</w:t></w:r><w:r><w:footnoteReference w:id="2"/></w:r><w:r><w:t xml:space="preserve"> and on</w:t></w:r></w:p>
             <w:sectPr xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:headerReference w:type="default" r:id="rIdH"/><w:headerReference w:type="first" r:id="rIdF"/><w:footerReference w:type="default" r:id="rIdT"/><w:titlePg/></w:sectPr>
             </w:body></w:document>'''
@@ -5663,6 +5667,9 @@ def main():
         check('a paragraph of a page break alone leaves no empty line: the next paragraph starts the next page, and text after a break at the start of its paragraph starts one too',
               'c2' in broken_texts and broken_texts[broken_texts.index('c2') + 1:broken_texts.index('c2') + 3] == ['after a lone break', 'led by a break'] and lone and led
               and lone[0] == start_of('c2')[0] + 1 and lone[1] == top_of(lone[0]) and led[0] == lone[0] + 1 and led[1] == top_of(led[0]), broken_placed)
+        boxed_at = broken_texts.index('boxes below') if 'boxes below' in broken_texts else -1
+        check("the words of a Word file's text boxes come in after the paragraph they are drawn in, once each, the higher box first",
+              boxed_at >= 0 and broken_texts[boxed_at:boxed_at + 3] == ['boxes below', 'upper box', 'lower box'] and broken_texts.count('lower box') == 1, broken_texts)
         # A saved version is shown on a page of its own, to be looked at and not written in, and how
         # it differs from another is shown there: two earlier versions compared.
         versions = page.evaluate("""async () => {
