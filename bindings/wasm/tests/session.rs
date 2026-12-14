@@ -21,7 +21,7 @@ use ed_bind_wasm::{
 };
 use ed_engine::{CARET, PICKED, PICKED_CELLS};
 use ed_model::AttrValue;
-use ed_model::{AllowAll, Commit, Txn};
+use ed_model::{AllowAll, Commit, Document, Txn};
 use ed_product_clm::{blank, document, editing, field, heading, marks, paragraph, plugins, table};
 use ed_sync::Sequencer;
 use ed_testkit::text_blocks;
@@ -2998,6 +2998,27 @@ fn what_is_suggested_is_seen_told_and_accepted_or_rejected() {
     assert_eq!(send(&mut owner, accept(&first)).results, [Ok(0)]);
     assert!(send(&mut owner, accept("9.999999")).results[0].is_err());
     assert!(send(&mut owner, accept("nonsense")).results[0].is_err());
+    // Asked for all, answered ones are told too: how, by whom, and the commit that answered them.
+    let mut server = Sequencer::new(Document::from_snapshot(&ann.snapshot()).unwrap(), Arc::new(AllowAll));
+    let mut reader = open_as("reader", 12, &ann.snapshot());
+    deliver(&mut reader, &commit(&mut server, &mut owner));
+    let all = ask(&reader, suggest::SUGGESTIONS, &[("all", Arg::Yes(true))]).unwrap();
+    let keys = ["answered", "by", "seq", "inserted", "deleted"];
+    let answered: Vec<[String; 5]> = all.iter().map(|record| keys.map(|key| said(record, key))).collect();
+    assert_eq!(
+        answered,
+        [["rejected", "8", "2", " and tomorrow", ""], ["accepted", "8", "1", "", "high "]]
+            .map(|one| one.map(str::to_owned))
+    );
+    // Opened again, an answered suggestion is as it was before it was answered.
+    let reopen = |id: &str| Request::default().run(suggest::REOPEN, &[("id", Arg::Str(id))]);
+    assert_eq!(send(&mut owner, reopen(&first)).results, [Ok(2)]);
+    assert_eq!(texts(&owner), ["The price is today and tomorrow"]);
+    assert_eq!(ask(&owner, suggest::SUGGESTIONS, &[]).unwrap().len(), 1);
+    assert_eq!(send(&mut owner, reopen(&first)).results, [Ok(0)], "open already");
+    assert!(send(&mut owner, reopen("nonsense")).results[0].is_err());
+    send(&mut owner, Request::default().word(4));
+    assert_eq!(texts(&owner), ["The price is today"]);
     // One step back opens the rejected suggestion again, with its words.
     send(&mut owner, Request::default().word(4));
     assert_eq!(texts(&owner), ["The price is today and tomorrow"]);
@@ -3206,6 +3227,135 @@ fn comments_are_written_about_text_answered_changed_and_taken_away() {
     send(&mut suggester, Request::default().press(DOC_START, false).press(RIGHT, true).press(RIGHT, true));
     assert_eq!(send(&mut suggester, add("mine", "S")).results, [Ok(2)]);
     assert_eq!(ask(&suggester, comment::COMMENTS, &[]).unwrap().len(), 5);
+}
+
+#[test]
+#[allow(clippy::too_many_lines, reason = "one story, told in order")]
+fn an_anchor_carries_only_its_thread_and_never_moves_to_other_words() {
+    use ed_product_clm::comment;
+    let mut server = Sequencer::new(blank().unwrap(), Arc::new(AllowAll));
+    let mut session = open(7);
+    send(
+        &mut session,
+        Request::default()
+            .typed("The price is high")
+            .run(editing::SPLIT_BLOCK, &[])
+            .typed("Second block with price"),
+    );
+    let said = |record: &[(String, String)], key: &str| {
+        record.iter().find(|(name, _)| name == key).map(|(_, value)| value.clone()).unwrap_or_default()
+    };
+    let blocks: Vec<String> =
+        ask(&session, "blocks", &[]).unwrap().iter().map(|block| said(block, "id")).collect();
+    let anchor = |args: &[(&str, Arg<'_>)]| Request::default().run(comment::ADD_ANCHOR, args);
+    let one = |session: &Session, thread: &str| {
+        let told = ask(session, comment::ANCHORS, &[("thread", Arg::Str(thread))]).unwrap();
+        assert!(told.len() <= 1, "{told:?}");
+        let keys = ["detached", "quote", "seq", "block", "from", "to"];
+        told.first().map(|record| keys.map(|key| said(record, key)))
+    };
+    let placed = |block: &str, from: u64, to: u64, quote: &str, seq: &str| {
+        Some(["false", quote, seq, block, &from.to_string(), &to.to_string()].map(str::to_owned))
+    };
+    let detached = |quote: &str, seq: &str| Some(["true", quote, seq, "", "", ""].map(str::to_owned));
+    // Placed by a block's name and its words: told with its thread, the words and the number it was
+    // made at, and where it stands. It is no comment and lays no colour.
+    let first = [
+        ("thread", Arg::Str("t-1")),
+        ("ref", Arg::Str(&blocks[0])),
+        ("quote", Arg::Str("price")),
+        ("seq", Arg::Int(3)),
+    ];
+    assert_eq!(send(&mut session, anchor(&first)).results, [Ok(2)]);
+    assert_eq!(one(&session, "t-1"), placed(&blocks[0], 4, 9, "price", "3"));
+    assert_eq!(ask(&session, comment::COMMENTS, &[]), Some(vec![]));
+    send(&mut session, Request::default().layout(2));
+    assert!(marks(&session).0.iter().all(|(color, _)| *color != comment::ABOUT));
+    assert_eq!(send(&mut session, anchor(&first)).results, [Ok(0)], "a thread is placed once");
+    assert!(send(&mut session, anchor(&first[1..])).results[0].is_err(), "a thread is needed");
+    // Placed on picked words.
+    send(&mut session, Request::default().press(DOC_END, false).press(LINE_START, false));
+    let pick = (0..6).fold(Request::default(), |pick, _| pick.press(RIGHT, true));
+    send(&mut session, pick);
+    assert_eq!(send(&mut session, anchor(&[("thread", Arg::Str("t-2"))])).results, [Ok(2)]);
+    assert_eq!(one(&session, "t-2"), placed(&blocks[1], 0, 6, "Second", ""));
+    // It follows its words while the text before them changes and their block moves.
+    send(&mut session, Request::default().press(DOC_START, false).typed("Now: "));
+    send(&mut session, Request::default().run(paragraph::MOVE_BLOCK_DOWN, &[]));
+    assert_eq!(texts(&session), ["Second block with price", "Now: The price is high"]);
+    assert_eq!(one(&session, "t-1"), placed(&blocks[0], 9, 14, "price", "3"));
+    // Its words taken out, it is detached and keeps them; one step back puts it on them again.
+    let pick = |from: i64, to: i64| {
+        let at = [("ref", Arg::Str(&blocks[0])), ("from", Arg::Int(from)), ("to", Arg::Int(to))];
+        Request::default().run(paragraph::PICK_BLOCK, &at)
+    };
+    send(&mut session, pick(9, 14).run(editing::DELETE_BACKWARD, &[]));
+    assert_eq!(texts(&session)[1], "Now: The  is high");
+    assert_eq!(one(&session, "t-1"), detached("price", "3"));
+    send(&mut session, Request::default().word(4));
+    assert_eq!(one(&session, "t-1"), placed(&blocks[0], 9, 14, "price", "3"));
+    // The same words written again in their place are other words: it stays detached.
+    send(&mut session, pick(9, 14).run(editing::DELETE_BACKWARD, &[]).typed("price"));
+    assert_eq!(texts(&session)[1], "Now: The price is high");
+    assert_eq!(one(&session, "t-1"), detached("price", "3"));
+    // Cut and brought in again, words are new letters: the anchor does not go with them.
+    send(&mut session, Request::default().press(DOC_START, false).press(LINE_START, false));
+    let cut = (0..6).fold(Request::default(), |pick, _| pick.press(RIGHT, true));
+    send(&mut session, cut.run(editing::DELETE_BACKWARD, &[]).press(DOC_END, false).typed(" Second"));
+    assert_eq!(one(&session, "t-2"), detached("Second", ""));
+    // Once what was taken out is dropped for good, both stay detached, on no other words.
+    let mut commits = commit(&mut server, &mut session);
+    deliver(&mut session, &commits);
+    commits = vec![server.purge(server.seq() + 1).unwrap()];
+    deliver(&mut session, &commits);
+    let moved = session.view().editor().view().ranges().filter(|(_, range)| range.detached).count();
+    assert_eq!(moved, 2, "the purge moved both onto what is left");
+    assert_eq!(
+        (one(&session, "t-1"), one(&session, "t-2")),
+        (detached("price", "3"), detached("Second", ""))
+    );
+    // A live anchor is placed on its block's words or nowhere; only bringing old notes over looks
+    // for them elsewhere, and then only where one block alone holds them.
+    let elsewhere = |thread: &str, quote: &str, migrate: bool, before: &str| {
+        let args = [
+            ("thread", Arg::Str(thread)),
+            ("ref", Arg::Str("gone")),
+            ("quote", Arg::Str(quote)),
+            ("migrate", Arg::Yes(migrate)),
+            ("before", Arg::Str(before)),
+        ];
+        Request::default().run(comment::ADD_ANCHOR, &args)
+    };
+    assert_eq!(send(&mut session, elsewhere("t-3", "block", false, "")).results, [Ok(0)]);
+    assert_eq!(
+        send(&mut session, elsewhere("t-3", "price", true, "")).results,
+        [Ok(0)],
+        "two blocks hold it"
+    );
+    assert_eq!(send(&mut session, elsewhere("t-3", "price", true, "with")).results, [Ok(2)]);
+    assert_eq!(one(&session, "t-3"), placed(&blocks[1], 12, 17, "price", ""));
+    // Its block taken out whole, it is detached; one step back, it is on its words again.
+    send(&mut session, Request::default().run(paragraph::REMOVE_BLOCK, &[("ref", Arg::Str(&blocks[1]))]));
+    assert_eq!(one(&session, "t-3"), detached("price", ""));
+    send(&mut session, Request::default().word(4));
+    assert_eq!(one(&session, "t-3"), placed(&blocks[1], 12, 17, "price", ""));
+    // One seated to comment places anchors, and takes its own away as a comment.
+    let may = ed_product_clm::seated("commenter");
+    let mut commenter = Session::open_as(&plugins(), may, 22, 1, 0, &session.snapshot()).unwrap();
+    let at = [
+        ("thread", Arg::Str("t-4")),
+        ("ref", Arg::Str(&blocks[1])),
+        ("from", Arg::Int(0)),
+        ("to", Arg::Int(3)),
+    ];
+    assert_eq!(send(&mut commenter, anchor(&at)).results, [Ok(2)]);
+    let id = said(&ask(&commenter, comment::ANCHORS, &[("thread", Arg::Str("t-4"))]).unwrap()[0], "id");
+    let answer = [("id", Arg::Str(&id)), ("text", Arg::Str("no")), ("who", Arg::Str("C"))];
+    let answer = Request::default().run(comment::REPLY_COMMENT, &answer);
+    assert_eq!(send(&mut commenter, answer).results, [Ok(0)], "an anchor is answered by no comment");
+    let remove = Request::default().run(comment::REMOVE_COMMENT, &[("id", Arg::Str(&id))]);
+    assert_eq!(send(&mut commenter, remove).results, [Ok(2)]);
+    assert_eq!(one(&commenter, "t-4"), None);
 }
 
 #[test]

@@ -6,7 +6,8 @@ use std::sync::Arc;
 use ed_api::base::{ActorId, ElemId, IdRange, IdRangeSet};
 use ed_api::display::Color;
 use ed_api::model::{
-    Anchor, AttrValue, Did, Document, NodeId, Op, Outcome, Proposed, Side, Status, Suggestion, SuggestionId,
+    Anchor, AttrValue, Body, Did, Document, NodeId, Op, OpId, Outcome, Proposed, Side, Status, Suggestion,
+    SuggestionId, TextRun, UNSEQUENCED,
 };
 use ed_api::{Applied, Args, CommandError, Laid, Name, Plugin, RegisterError, Registrar, Told, Tx};
 
@@ -18,11 +19,16 @@ pub const ID: &str = "suggest";
 /// blocks it would join to the one before (`joins`), and whether it changed anything else
 /// (`changed`): a look, a setting, a block split. Asked with `id`: only that one. Each record is about
 /// the first place the suggestion touches, so whoever lays the document out adds where it stands.
+/// With `all`, those answered too, with the words they had: each told as `answered` (`accepted` or
+/// `rejected`), `by` the number of the one who answered and, once the server ordered it, the `seq` of
+/// the commit that did.
 pub const SUGGESTIONS: &str = "suggestions";
 /// Accept the suggestion of this `id`, or with no id every open one: what it proposed is done.
 pub const ACCEPT: &str = "accept-suggestion";
 /// Reject the suggestion of this `id`, or with no id every open one: what it did is taken back.
 pub const REJECT: &str = "reject-suggestion";
+/// Open the answered suggestion of this `id` again: what answering it did is taken back.
+pub const REOPEN: &str = "reopen-suggestion";
 
 /// Behind what a maker who gave no name wrote, and behind what they would take out.
 pub const WROTE: u32 = 0x2F9E_4455;
@@ -91,22 +97,36 @@ pub fn named(name: &str) -> Option<SuggestionId> {
     ElemId::new(ActorId::new(actor.parse().ok()?), counter.parse().ok()?).ok()
 }
 
-/// The characters of a set of ids that the document shows: their text, and the block and the place
-/// the first of them stands at.
-fn shown(doc: &Document, elems: &IdRangeSet) -> (String, Option<(NodeId, u64)>) {
+/// The letters of one piece of text, where the document shows it or `answer` took it out.
+fn letters(doc: &Document, piece: IdRange, answer: Option<OpId>) -> Option<String> {
+    let first = ElemId::new(piece.actor, piece.start).ok()?;
+    let node = doc.node(doc.container_of(first)?)?;
+    let Body::Inline(runs) = node.body() else {
+        return None;
+    };
+    let holds = |run: &&TextRun| {
+        run.actor() == piece.actor
+            && run.start() <= piece.start
+            && piece.start < run.start().saturating_add(run.len())
+    };
+    let run = runs.iter().find(holds)?;
+    let shown = run.is_live() || answer.is_some_and(|answer| run.deleted_by().iter().any(|op| op == answer));
+    let skip = usize::try_from(piece.start.checked_sub(run.start())?).ok()?;
+    shown.then(|| run.text().chars().skip(skip).take(usize::try_from(piece.len()).unwrap_or(0)).collect())
+}
+
+/// The characters of a set of ids that the document shows, or that `answer` took out: their text,
+/// and the block and the place the first of them stands at.
+fn shown(doc: &Document, elems: &IdRangeSet, answer: Option<OpId>) -> (String, Option<(NodeId, u64)>) {
     let run = |piece: IdRange| {
         let start = Anchor::Elem(ElemId::new(piece.actor, piece.start).ok()?, Side::Before);
         let at = doc.anchor_offset(&start)?;
-        let units: Vec<u16> = doc.text(at.container)?.encode_utf16().collect();
-        let from = usize::try_from(at.offset).ok()?;
-        let taken = units.get(from..from.checked_add(usize::try_from(piece.len()).ok()?)?)?;
-        Some((doc.position(&start)?, String::from_utf16_lossy(taken), at.container, at.offset))
+        Some((doc.position(&start)?, letters(doc, piece, answer)?, at.container, at.offset))
     };
     let mut pieces = Vec::new();
     for range in elems.iter() {
         // What was written and taken out again is not shown: it has no words to tell.
-        let there = doc.char_props(range).into_iter().filter(|(piece, _)| doc.taken_out_by(*piece).is_none());
-        pieces.extend(there.filter_map(|(piece, _)| run(piece)));
+        pieces.extend(doc.char_props(range).into_iter().filter_map(|(piece, _)| run(piece)));
     }
     // Told as they are read: in the order they stand in the document, whoever wrote which first.
     pieces.sort_by(|one, other| one.0.cmp(&other.0));
@@ -114,17 +134,23 @@ fn shown(doc: &Document, elems: &IdRangeSet) -> (String, Option<(NodeId, u64)>) 
     (pieces.into_iter().map(|(_, words, ..)| words).collect(), first)
 }
 
-/// What one open suggestion is told as; `None` for one that holds nothing.
+/// What one suggestion is told as; `None` for one that holds nothing.
 fn told_of(doc: &Document, id: SuggestionId, suggestion: &Suggestion) -> Option<Told> {
     let word = |text: &str| AttrValue::Str(Arc::from(text));
-    let (inserted, wrote_at) = shown(doc, &suggestion.inserted());
+    let answered = match suggestion.status {
+        Status::Open => None,
+        Status::Accepted { op, seq } => Some(("accepted", op, seq)),
+        Status::Rejected { op, seq } => Some(("rejected", op, seq)),
+    };
+    let answer = answered.map(|(_, op, _)| op);
+    let (inserted, wrote_at) = shown(doc, &suggestion.inserted(), answer);
     let mut deleted = String::new();
     let mut takes_at = None;
     let mut joins = Vec::new();
     for proposed in &suggestion.proposed {
         match proposed {
             Proposed::Delete(elems) => {
-                let (text, at) = shown(doc, elems);
+                let (text, at) = shown(doc, elems, answer);
                 deleted.push_str(&text);
                 takes_at = takes_at.or(at);
             }
@@ -158,6 +184,13 @@ fn told_of(doc: &Document, id: SuggestionId, suggestion: &Suggestion) -> Option<
         said = said.with("who", AttrValue::Str(Arc::clone(who)));
         said = said.with("color", AttrValue::Int(i64::from(tint(who))));
     }
+    if let Some((how, op, seq)) = answered {
+        said = said.with("answered", word(how));
+        said = said.with("by", AttrValue::Int(i64::try_from(op.actor().get()).unwrap_or(i64::MAX)));
+        if seq != UNSEQUENCED {
+            said = said.with("seq", AttrValue::Int(i64::try_from(seq).unwrap_or(i64::MAX)));
+        }
+    }
     let at = wrote_at.or(takes_at).or_else(|| joins.first().map(|block| (*block, 0)));
     Some(Told { object: false, said, at, of: None })
 }
@@ -168,7 +201,8 @@ fn told(doc: &Document, args: &Args) -> Vec<Told> {
         Some(AttrValue::Str(name)) => Some(named(name)),
         _ => None,
     };
-    let open = doc.suggestions().filter(|(_, suggestion)| suggestion.status == Status::Open);
+    let all = matches!(args.get("all"), Some(AttrValue::Bool(true)));
+    let open = doc.suggestions().filter(|(_, suggestion)| all || suggestion.status == Status::Open);
     let asked = open.filter(|(id, _)| only.is_none_or(|only| only == Some(*id)));
     asked.filter_map(|(id, suggestion)| told_of(doc, id, suggestion)).collect()
 }
@@ -201,6 +235,17 @@ fn resolve(tx: &mut Tx<'_>, args: &Args, accept: bool) -> Result<Applied, Comman
     Ok(if done { Applied::Yes } else { Applied::NotApplicable })
 }
 
+fn reopen(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let id = named(args.str("id")?).filter(|id| tx.doc().suggestion(*id).is_some());
+    let id = id.ok_or_else(|| CommandError::BadArg(Arc::from("id")))?;
+    let op = tx.fresh(1)?;
+    Ok(if tx.push(Op::Reopen { op, id })? == Outcome::Applied {
+        Applied::Yes
+    } else {
+        Applied::NotApplicable
+    })
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Suggest;
 
@@ -217,6 +262,7 @@ impl Plugin for Suggest {
         r.answer(&Name::new(SUGGESTIONS), told)?;
         r.command(&Name::new(ACCEPT), |tx, args| resolve(tx, args, true))?;
         r.command(&Name::new(REJECT), |tx, args| resolve(tx, args, false))?;
+        r.command(&Name::new(REOPEN), reopen)?;
         r.lays_over(laid);
         Ok(())
     }

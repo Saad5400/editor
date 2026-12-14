@@ -207,8 +207,10 @@ a reader who had not written it. What it found and the groups above did not say,
   application runs with `force`; `view.snapshot()` takes the document out of the page; places
   to fill are led through with `view.stops`; the server makes a document of the old JSON on
   `PUT … {"import": …}`.)
-- **Notes of the old review**: put back by looking for their words (`view.find`, `pickFound`,
-  then `add-comment`): no step of the move does it yet, and it is not tried on real notes.
+- **Notes of the old review**: put back by their block and words with `add-anchor` and
+  `migrate: true`, which takes them only where one block alone holds them and leaves the rest
+  for the application to keep as detached (ADR 0076): no step of the move runs it yet, and it is
+  not tried on real notes.
 - **Not carried at all**: the old stored versions, the old Yjs state.
 
 ## Server and application

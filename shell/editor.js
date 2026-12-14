@@ -1326,16 +1326,19 @@ export class EditorView {
     }
 
     /**
-     * What happens when the user presses on words a comment is about: replace it to open the
-     * comment beside the pages. It is handed the comments there as `ask('comments')` tells them,
-     * the one made last first — answers to a comment are not among them.
+     * What happens when the user presses on words a comment or an anchor is about: replace it to
+     * open the comment or the anchor's thread beside the pages. It is handed them as
+     * `ask('comments')` and `ask('anchors')` tell them, the one made last first — answers to a
+     * comment are not among them, nor anchors whose words are gone.
      */
     onComment() {}
 
-    /** The comments about the words the caret stands in or at an end of, the last made first. */
+    /** The comments and anchors about the words the caret stands in or at an end of, the last made first. */
     commentsAt() {
         const at = this.where();
-        const comments = (this.ask('comments') ?? []).filter((comment) => !comment.re && comment.block !== undefined);
+        const comments = [...(this.ask('comments') ?? []), ...(this.ask('anchors') ?? [])].filter(
+            (comment) => !comment.re && comment.block !== undefined,
+        );
         if (!at || comments.length === 0) {
             return [];
         }
@@ -1354,10 +1357,12 @@ export class EditorView {
     /**
      * Lay a colour of the application's own over the words one comment is about — the comment
      * whose card the pointer is over, or the one picked — in place of the one shown so before;
-     * with no id, over none. `color` as `mark` takes it. Says whether the comment stands.
+     * with no id, over none. An anchor is named by its thread. `color` as `mark` takes it. Says
+     * whether the comment stands on words.
      */
     showComment(id, color = 0xffd43baa) {
-        const comment = id ? (this.ask('comments', { id }) ?? []).find((found) => found.id === id) : null;
+        const told = id ? [...(this.ask('comments', { id }) ?? []), ...(this.ask('anchors', { thread: id }) ?? [])] : [];
+        const comment = told.find((found) => found.id === id || found.thread === id);
         if (!comment || comment.block === undefined) {
             this.mark('comment-shown');
             return false;

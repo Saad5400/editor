@@ -1,12 +1,13 @@
 //! Comments: notes anchored to a stretch of text. Each is a range the core keeps on its text while
 //! everyone writes; what it says — who wrote it, what it answers, its words — is the range's data.
-//! A comment is no part of the text and changes nothing in it.
+//! A comment is no part of the text and changes nothing in it. An anchor is such a range that says
+//! only the application's thread: the discussion is kept by the application (ADR 0076).
 
 use std::sync::Arc;
 
 use ed_api::base::{ActorId, ElemId, IdRangeSet};
 use ed_api::display::Color;
-use ed_api::model::{Anchor, AttrValue, Document, NodeId, Op, Range, RangeId, RangeKind, Side};
+use ed_api::model::{Anchor, AnchorPos, AttrValue, Document, NodeId, Op, Range, RangeId, RangeKind, Side};
 use ed_api::{
     Applied, Args, CommandError, Laid, Name, Plugin, RegisterError, Registrar, Told, Tx, range_kind,
 };
@@ -83,6 +84,30 @@ fn is_settled(range: &Range) -> bool {
     data.split('\n').nth(1).is_some_and(|line| line.ends_with(SETTLED))
 }
 
+/// Put an anchor on words: a range that says nothing but the `thread` an application keeps the
+/// discussion under, the words it was put on and the `seq` it was put at, if given. Its place is
+/// said as `add-comment` says it, except that a live anchor is put only on the words of the block
+/// named; with `migrate`, words no longer there are looked for in other blocks, and taken only
+/// where one block alone holds them. A thread that has an anchor gets no second.
+pub const ADD_ANCHOR: &str = "add-anchor";
+/// A question: every anchor, or only the one of `thread` — its `id`, `thread`, the `quote` and
+/// `seq` it was put on and at, and `detached`: whether none of its words stand any more. One that
+/// is not detached is told where its words stand, as a comment is. It is taken away by
+/// `remove-comment` with its `id`.
+pub const ANCHORS: &str = "anchors";
+/// What an anchor's data starts with, as no comment's can.
+const ANCHOR: char = '\u{1}';
+
+/// What an anchor says: its thread, the number it was put at, and the words it was put on.
+fn anchor_of(range: &Range) -> Option<(&str, &str, &str)> {
+    let Some(AttrValue::Str(data)) = &range.data else {
+        return None;
+    };
+    let (thread, rest) = data.strip_prefix(ANCHOR)?.split_once('\n')?;
+    let (seq, quote) = rest.split_once('\n')?;
+    Some((thread, seq, quote))
+}
+
 /// Settle the thread a command names, or open it again.
 fn settle(tx: &mut Tx<'_>, args: &Args, settled: bool) -> Result<Applied, CommandError> {
     let (asked_id, range) = asked(tx.doc(), args)?;
@@ -110,6 +135,9 @@ fn said(range: &Range) -> Option<(&str, Option<RangeId>, &str)> {
     let Some(AttrValue::Str(data)) = &range.data else {
         return None;
     };
+    if data.starts_with(ANCHOR) {
+        return None;
+    }
     let (who, rest) = data.split_once('\n')?;
     let (re, text) = rest.split_once('\n')?;
     Some((who, named(re.strip_suffix(SETTLED).unwrap_or(re)), text))
@@ -172,17 +200,48 @@ fn told(doc: &Document, args: &Args) -> Vec<Told> {
         if is_settled(range) {
             record = record.with("settled", AttrValue::Bool(true));
         }
-        // Where its words stand: the block they start in and how far into it, and the block and
-        // the place they end at — what lays a colour of the application's own over them.
         let ends = doc.anchor_offset(&range.start).zip(doc.anchor_offset(&range.end));
-        if let Some((start, end)) = ends {
-            let place = |at: u64| AttrValue::Int(i64::try_from(at).unwrap_or(i64::MAX));
-            record =
-                record.with("block", word(&start.container.to_string())).with("from", place(start.offset));
-            record = record.with("to-block", word(&end.container.to_string())).with("to", place(end.offset));
+        found.push(placed(record, ends));
+    }
+    found
+}
+
+/// A record told with where its words stand: the block they start in and how far into it, and
+/// the block and the place they end at — what lays a colour of the application's own over them.
+fn placed(mut record: Args, ends: Option<(AnchorPos, AnchorPos)>) -> Told {
+    let word = |text: &str| AttrValue::Str(Arc::from(text));
+    let place = |at: u64| AttrValue::Int(i64::try_from(at).unwrap_or(i64::MAX));
+    if let Some((start, end)) = ends {
+        record = record.with("block", word(&start.container.to_string())).with("from", place(start.offset));
+        record = record.with("to-block", word(&end.container.to_string())).with("to", place(end.offset));
+    }
+    let at = ends.map(|(start, _)| (start.container, start.offset));
+    Told { object: false, said: record, at, of: None }
+}
+
+/// The answer to `ANCHORS`.
+fn anchors(doc: &Document, args: &Args) -> Vec<Told> {
+    let only = match args.get("thread") {
+        Some(AttrValue::Str(thread)) => Some(&**thread),
+        _ => None,
+    };
+    let word = |text: &str| AttrValue::Str(Arc::from(text));
+    let mut found = Vec::new();
+    for (id, range) in doc.ranges_of(kind()).filter(|(_, range)| range.is_live()) {
+        let Some((thread, seq, quote)) = anchor_of(range) else { continue };
+        if only.is_some_and(|only| only != thread) {
+            continue;
         }
-        let at = doc.anchor_offset(&range.start).map(|at| (at.container, at.offset));
-        found.push(Told { object: false, said: record, at, of: None });
+        // Words written again where its words were are other letters: it is on none of them.
+        let ends = doc.anchor_offset(&range.start).zip(doc.anchor_offset(&range.end)).filter(|_| {
+            between(doc, &range.start, &range.end).is_some_and(|words| words.chars().any(|c| c != '\n'))
+        });
+        let mut record = Args::new().with("id", word(&name(id))).with("thread", word(thread));
+        record = record.with("quote", word(quote)).with("detached", AttrValue::Bool(ends.is_none()));
+        if let Ok(seq) = seq.parse() {
+            record = record.with("seq", AttrValue::Int(seq));
+        }
+        found.push(placed(record, ends));
     }
     found
 }
@@ -287,14 +346,30 @@ fn stand(text: &str, quote: &str, args: &Args) -> Result<Option<(u64, u64)>, Com
         .map(|(_, from, long)| (from, from.saturating_add(long))))
 }
 
+/// Where words that are not in the block named are looked for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Look {
+    /// Nowhere else.
+    Here,
+    /// In the first block that holds them.
+    First,
+    /// In the one block that holds them, where only one does.
+    Only,
+}
+
 /// The words a command says a comment is about by a block's name: the block and the place the
 /// words start at, and the block and the place they end at. `None` where they are not found.
 #[allow(clippy::too_many_lines, reason = "one way to a quote's place, told in order")]
-fn quoted(tx: &Tx<'_>, args: &Args, name: &str) -> Result<Option<(NodeId, u64, NodeId, u64)>, CommandError> {
+fn quoted(
+    tx: &Tx<'_>,
+    args: &Args,
+    name: &str,
+    look: Look,
+) -> Result<Option<(NodeId, u64, NodeId, u64)>, CommandError> {
     let bad = |key: &str| CommandError::BadArg(Arc::from(key));
     let doc = tx.doc();
-    // Words kept by themselves are looked for through the whole document where their block is
-    // gone or holds them no longer: a note goes with its words, wherever they were moved to.
+    // Words kept by themselves are looked for through the whole document, where `look` lets them,
+    // when their block is gone or holds them no longer: a note goes with its words.
     let one_line = |quote: &&str| !quote.trim().is_empty() && !quote.contains('\n');
     let said = match args.get("quote") {
         Some(AttrValue::Str(quote)) => Some(&**quote).filter(one_line),
@@ -321,9 +396,14 @@ fn quoted(tx: &Tx<'_>, args: &Args, name: &str) -> Result<Option<(NodeId, u64, N
         let held: Vec<NodeId> = ed_api::text_blocks(doc)
             .into_iter()
             .map(|block| block.id())
-            .filter(|block| holds(*block))
+            .filter(|block| look != Look::Here && holds(*block))
             .collect();
-        held.iter().copied().find(beside).or_else(|| held.first().copied())
+        let near: Vec<NodeId> = held.iter().copied().filter(beside).collect();
+        match (look, near.as_slice(), held.as_slice()) {
+            (Look::First, ..) => near.first().or(held.first()).copied(),
+            (Look::Only, [one], _) | (Look::Only, [], [one]) => Some(*one),
+            _ => None,
+        }
     };
     let block = match (here, said) {
         (Some(block), Some(_)) if !holds(block) => elsewhere().unwrap_or(block),
@@ -334,7 +414,9 @@ fn quoted(tx: &Tx<'_>, args: &Args, name: &str) -> Result<Option<(NodeId, u64, N
         },
         // Lines of several blocks whose first block is gone are looked for from every block.
         (None, None) => match (args.get("quote"), ed_api::text_blocks(doc).first()) {
-            (Some(AttrValue::Str(lines)), Some(first)) if lines.contains('\n') => first.id(),
+            (Some(AttrValue::Str(lines)), Some(first)) if lines.contains('\n') && look != Look::Here => {
+                first.id()
+            }
             _ => return Err(bad("ref")),
         },
     };
@@ -406,14 +488,19 @@ fn quoted(tx: &Tx<'_>, args: &Args, name: &str) -> Result<Option<(NodeId, u64, N
         between.then(|| (start.id(), from, end.id(), to))
     };
     let named = blocks.iter().position(|found| found.id() == block);
-    Ok(named.and_then(from_block).or_else(|| (0..blocks.len()).find_map(from_block)))
+    let mut others = (0..blocks.len()).filter_map(from_block);
+    Ok(named.and_then(from_block).or_else(|| match look {
+        Look::Here => None,
+        Look::First => others.next(),
+        Look::Only => others.next().filter(|_| others.next().is_none()),
+    }))
 }
 
-fn add(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
-    let (text, who) = (words(args, "text", LONGEST.0, false)?, words(args, "who", LONGEST.1, true)?);
+/// Where the words a command names start and end, as anchors.
+fn ends(tx: &Tx<'_>, args: &Args, look: Look) -> Result<Option<(Anchor, Anchor)>, CommandError> {
     let said_by_name = match args.get("ref") {
         None | Some(AttrValue::Null) => None,
-        Some(AttrValue::Str(name)) => Some(quoted(tx, args, name)?),
+        Some(AttrValue::Str(name)) => Some(quoted(tx, args, name, look)?),
         Some(_) => return Err(CommandError::BadArg(Arc::from("ref"))),
     };
     // From the first character picked to the last, whatever blocks lie between.
@@ -425,11 +512,15 @@ fn add(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
         (None, _) => None,
     };
     let Some((first, from, last, to)) = ends else {
-        return Ok(Applied::NotApplicable);
+        return Ok(None);
     };
     let doc = tx.doc();
-    let ends = doc.anchor_at(first, from, Side::Before).zip(doc.anchor_at(last, to, Side::After));
-    let Some((start, end)) = ends else {
+    Ok(doc.anchor_at(first, from, Side::Before).zip(doc.anchor_at(last, to, Side::After)))
+}
+
+fn add(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let (text, who) = (words(args, "text", LONGEST.0, false)?, words(args, "who", LONGEST.1, true)?);
+    let Some((start, end)) = ends(tx, args, Look::First)? else {
         return Ok(Applied::NotApplicable);
     };
     let id = tx.fresh(1)?;
@@ -437,11 +528,37 @@ fn add(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     Ok(Applied::Yes)
 }
 
+fn add_anchor(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
+    let thread = words(args, "thread", LONGEST.1, false)?;
+    let seq = match args.get("seq") {
+        None | Some(AttrValue::Null) => String::new(),
+        Some(AttrValue::Int(seq)) => seq.to_string(),
+        Some(_) => return Err(CommandError::BadArg(Arc::from("seq"))),
+    };
+    let look =
+        if matches!(args.get("migrate"), Some(AttrValue::Bool(true))) { Look::Only } else { Look::Here };
+    let doc = tx.doc();
+    let taken = doc
+        .ranges_of(kind())
+        .any(|(_, range)| range.is_live() && anchor_of(range).is_some_and(|(already, ..)| already == thread));
+    let Some((start, end)) = ends(tx, args, look)?.filter(|_| !taken) else {
+        return Ok(Applied::NotApplicable);
+    };
+    let quote = between(tx.doc(), &start, &end).unwrap_or_default();
+    let data = Some(AttrValue::Str(Arc::from(format!("{ANCHOR}{thread}\n{seq}\n{quote}"))));
+    let id = tx.fresh(1)?;
+    tx.push(Op::PutRange { id, kind: kind(), start, end, data })?;
+    Ok(Applied::Yes)
+}
+
 fn reply(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let (text, who) = (words(args, "text", LONGEST.0, false)?, words(args, "who", LONGEST.1, true)?);
     let (first, range) = asked(tx.doc(), args)?;
+    let Some((_, re, _)) = said(range) else {
+        return Ok(Applied::NotApplicable);
+    };
     // An answer to an answer is an answer to the comment that one answers.
-    let re = said(range).and_then(|(_, re, _)| re).unwrap_or(first);
+    let re = re.unwrap_or(first);
     let (start, end) = (range.start, range.end);
     let id = tx.fresh(1)?;
     tx.push(Op::PutRange { id, kind: kind(), start, end, data: Some(kept(who, Some(re), text)) })?;
@@ -498,7 +615,9 @@ impl Plugin for Comment {
     fn register(&self, r: &mut Registrar<'_>) -> Result<(), RegisterError> {
         r.range(&Name::new(RANGE))?;
         r.answer(&Name::new(COMMENTS), told)?;
+        r.answer(&Name::new(ANCHORS), anchors)?;
         r.command(&Name::new(ADD_COMMENT), add)?;
+        r.command(&Name::new(ADD_ANCHOR), add_anchor)?;
         r.command(&Name::new(REPLY_COMMENT), reply)?;
         r.command(&Name::new(EDIT_COMMENT), edit)?;
         r.command(&Name::new(REMOVE_COMMENT), remove)?;

@@ -8,7 +8,7 @@ This page is written by `cargo run -q -p ed-product-clm --example commands`.
 | Plugin | Commands | Questions |
 | --- | --- | --- |
 | `clause` | `insert-clause`, `pick-clause-body`, `remove-clause`, `set-clause`, `set-clause-wording`, `unwrap-clause` | `clauses` |
-| `comment` | `add-comment`, `edit-comment`, `remove-comment`, `reopen-comment`, `reply-comment`, `settle-comment` | `comments` |
+| `comment` | `add-anchor`, `add-comment`, `edit-comment`, `remove-comment`, `reopen-comment`, `reply-comment`, `settle-comment` | `anchors`, `comments` |
 | `document` | `add-page-foot`, `add-page-head`, `insert-section`, `remove-page-foot`, `remove-page-head`, `remove-section`, `set-footer`, `set-header`, `set-page`, `set-page-foot`, `set-page-head`, `set-section` | `ends`, `sections` |
 | `editing` | `back-tab`, `delete-backward`, `delete-forward`, `insert-line-break`, `insert-text`, `split-block`, `tab` |  |
 | `field` | `insert-field`, `pick-field`, `remove-field`, `set-field`, `settle-fields` | `fields` |
@@ -23,5 +23,5 @@ This page is written by `cargo run -q -p ed-product-clm --example commands`.
 | `paste` | `paste`, `put-clause-wording` |  |
 | `quote` | `toggle-quote` |  |
 | `rule` | `insert-rule` |  |
-| `suggest` | `accept-suggestion`, `reject-suggestion` | `suggestions` |
+| `suggest` | `accept-suggestion`, `reject-suggestion`, `reopen-suggestion` | `suggestions` |
 | `table` | `add-column`, `add-row`, `clear-cells`, `delete-column`, `delete-row`, `delete-table`, `duplicate-column`, `duplicate-row`, `insert-table`, `merge-cells`, `move-column`, `move-row`, `pick-column`, `pick-row`, `pick-table`, `set-cell-align`, `set-cell-fill`, `set-column-width`, `set-row-height`, `set-rows-whole`, `set-table-header`, `set-table-lines`, `set-table-lock`, `set-table-room`, `set-table-side`, `set-table-titles`, `split-cell` | `cells` |

@@ -600,8 +600,10 @@ server gives the same of a stored document: `/v1/docs/<doc>/old`.
 - **Suggestions**: `view.suggest(true, who)` — from then on what this user writes is a suggestion:
   in the text in its maker's colour (the `color` told by `ask('suggestions')`; green and red for a
   maker without a name), what it would take out struck through, waiting for
-  `view.run('accept-suggestion', { id })` or `'reject-suggestion'`. In the seat `suggester` this is
-  on from the start.
+  `view.run('accept-suggestion', { id })` or `'reject-suggestion'`, and opened again by
+  `'reopen-suggestion'`. In the seat `suggester` this is on from the start.
+  `view.ask('suggestions', { all: true })` tells the answered ones too, with `answered`
+  (`accepted` or `rejected`), `by` and the `seq` of the commit that answered them.
   `view.suggesting` says whether it is on, and `view.suggesting = true` (or `false`) is
   `view.suggest` under the name given last.
 - **Words shown in place of others, in one view**: `view.standIn([{ ref, from, to, words, ink,
@@ -685,6 +687,15 @@ server gives the same of a stored document: `/v1/docs/<doc>/old`.
   `view.showComment(id, color)` lays a colour of yours over one comment's words — the card the
   pointer is over, the one picked — and `view.showComment(null)` over none; `reply-comment`,
   `edit-comment`, `remove-comment` with `{ id }`.
+- **Anchors** for discussions your application keeps (ADR 0076):
+  `view.run('add-anchor', { thread, seq })` on what is picked, or `{ ref, quote | from, to, thread,
+  seq }` on words of a block you name, puts on them a range that says only your `thread`, the
+  words and the `seq` you give (`view.engine.seq()`, the commit you see). Words not in that block
+  make none; `migrate: true` — for notes brought over — looks for them elsewhere and takes them only
+  where one block alone holds them. `view.ask('anchors')` (or `{ thread }`) tells each with
+  `quote`, `seq` and `detached`: once its words are gone it is told with no place and never moves
+  onto other words. `view.showComment(thread)` shows one, `view.onComment` is told a press on
+  their words too, and `remove-comment` with its `id` takes one away.
 - **Two earlier versions side by side**: `mount(host, { snapshot: await link.version(seq),
   seat: 'reader', fonts })` shows a saved version on a page of its own, to be read and not
   written in; `view.compare(otherSnapshot)` there shows how it differs from another.
