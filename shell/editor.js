@@ -3,7 +3,7 @@
 
 import { MAC, keyRequest, shortcutKey } from './keyboard.js';
 import { brought } from './clip.js';
-import { glyphOrigin, magnified, pageContext } from './image-sampling.js';
+import { fineStroke, glyphOrigin, magnified, pageContext } from './image-sampling.js';
 import { crop } from './crop.js';
 import { tip } from './tip.js';
 import { iconOf } from './toolbar.js';
@@ -2390,6 +2390,7 @@ export class EditorView {
                 const path = font.paths.get(item.ids[n * 3]);
                 const x = k * (item.x + item.at[n * 3 + 1] - lean * item.at[n * 3 + 2]);
                 const y = k * (item.y + item.at[n * 3 + 2]);
+                if (font.heavy && fineStroke(context, path, font.bounds.get(item.ids[n * 3]), size, lean, x, y)) continue;
                 context.setTransform(size, 0, lean * size, -size, glyphOrigin(x), y);
                 context.fill(path);
                 if (font.heavy) {
@@ -2433,6 +2434,7 @@ export class EditorView {
             item.font.words.forEach((word) => asked.word(word));
             const look = this.engine.font_look?.(asked.encode()) ?? 0;
             font.heavy = (look & 1) !== 0;
+            if (font.heavy) font.bounds = new Map();
             font.slanted = (look & 2) !== 0;
         }
         const missing = new Set();
@@ -2445,7 +2447,7 @@ export class EditorView {
             const request = new Request();
             item.font.words.forEach((word) => request.word(word));
             missing.forEach((id) => request.word(id));
-            font.unitsPerEm = outlines(this.engine.outlines(request.encode()), missing, font.paths);
+            font.unitsPerEm = outlines(this.engine.outlines(request.encode()), missing, font.paths, font.bounds);
         }
         return font;
     }

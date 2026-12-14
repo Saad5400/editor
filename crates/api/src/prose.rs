@@ -273,13 +273,15 @@ fn review(registry: &Registry, doc: &Document) -> (BTreeMap<ed_model::NodeId, Cu
 }
 
 /// A page anchor in an editable file needs a body paragraph on that page.
-/// Prefer a paragraph near the middle, away from either page break. Positions
-/// are indices into the flat prose body, never into a table or header.
+/// Prefer a paragraph near the middle of the body. On sheets without one,
+/// the Word writer can lift a drawing from the first cell to a table's host.
 #[derive(Default)]
 struct Hosts(BTreeMap<usize, SheetHosts>);
 
 struct SheetHosts {
+    top: Au,
     height: Au,
+    table: Option<usize>,
     paragraphs: Vec<(Au, usize)>,
 }
 
@@ -288,23 +290,74 @@ impl SheetHosts {
         // Bias the host toward the artwork without following it all the
         // way into a margin where small reflows can move it to another page.
         let third = self.height.0.max(0).div_euclid(3);
-        let target = y.0.clamp(third, third.saturating_mul(2));
-        self.paragraphs.iter().min_by_key(|(at, _)| at.0.abs_diff(target)).map(|(_, i)| *i)
+        let target = self.top.plus(Au(y.minus(self.top).0.clamp(third, third.saturating_mul(2)))).0;
+        self.paragraphs.iter().min_by_key(|(at, _)| at.0.abs_diff(target)).map(|(_, i)| *i).or(self.table)
     }
 }
 
+fn table_host(grid: &mut Grid) -> Option<&mut Passage> {
+    if grid.columns.is_empty() {
+        return None;
+    }
+    let first = grid.rows.first_mut()?.cells.first_mut()?.pieces.first_mut()?;
+    let Piece::Text(p) = first else { return None };
+    p.marks.is_empty().then_some(p)
+}
+
 impl Hosts {
-    fn collect(pages: &ed_layout::Paginator, candidates: Vec<(ed_model::NodeId, usize)>) -> Self {
+    fn collect(
+        pages: &ed_layout::Paginator,
+        candidates: Vec<(ed_model::NodeId, usize)>,
+        body: &mut [Piece],
+        single_column: bool,
+    ) -> Self {
         let mut hosts = Self::default();
         let mut places = pages.places();
+        let mut opening: Option<(usize, usize)> = None;
         for (node, index) in candidates {
             let Some((number, rect)) = places.frame(node) else { continue };
             let Some(page) = pages.pages().get(number) else { continue };
-            let sheet = hosts
-                .0
-                .entry(number)
-                .or_insert_with(|| SheetHosts { height: page.sheet.height, paragraphs: Vec::new() });
-            sheet.paragraphs.push((rect.y, index));
+            let top = page.sheet.top;
+            let height = page.sheet.body().block;
+            let sheet = hosts.0.entry(number).or_insert_with(|| SheetHosts {
+                top,
+                height,
+                paragraphs: Vec::new(),
+                table: None,
+            });
+            // Keep a short opening paragraph with its immediate neighbour
+            // when both fit in the first half of the native text area.
+            // This is a soft hint. Never introduce a manual page break.
+            let fits = rect.y.plus(rect.height) <= top.plus(Au(height.0.div_euclid(2)))
+                && (opening.is_some() || rect.y == top)
+                && places.frames(node).len() == 1;
+            if let Some((previous, start)) = opening.take()
+                && previous == number
+                && start.checked_add(1) == Some(index)
+                && fits
+                && let Some(Piece::Text(p)) = body.get_mut(start)
+            {
+                p.block.rules.keep.with_next = true;
+            }
+            match body.get_mut(index) {
+                Some(Piece::Text(p)) => {
+                    sheet.paragraphs.push((rect.y, index));
+                    if single_column
+                        && number > 0
+                        && rect.y == top
+                        && fits
+                        && !p.block.rules.keep.break_before
+                    {
+                        opening = Some((number, index));
+                    }
+                }
+                Some(Piece::Grid(grid)) if sheet.table.is_none() => {
+                    if table_host(grid).is_some() {
+                        sheet.table = Some(index);
+                    }
+                }
+                _ => {}
+            }
         }
         hosts
     }
@@ -345,7 +398,12 @@ impl Hosts {
         let mut moved = BTreeMap::new();
         self.gather(body, &mut moved);
         for (index, runs) in moved {
-            if let Some(Piece::Text(p)) = body.get_mut(index) {
+            let host = match body.get_mut(index) {
+                Some(Piece::Text(p)) => Some(p.as_mut()),
+                Some(Piece::Grid(grid)) => table_host(grid),
+                None => None,
+            };
+            if let Some(p) = host {
                 p.text.extend(runs);
             }
         }
@@ -524,6 +582,9 @@ impl Walk<'_> {
                     let inside = self.under.get(&node.id()).copied().unwrap_or(0);
                     found.extend(part(grid, inside < only.len()));
                 } else {
+                    if let Some(hosts) = hosts {
+                        hosts.push((node.id(), found.len()));
+                    }
                     found.push(Piece::Grid(grid));
                 }
             }
@@ -691,7 +752,8 @@ impl Registry {
 
     /// Project overhanging objects onto the page for readers that clip them to
     /// the column or table cell. Page-pinned objects are attached to a body
-    /// paragraph on their sheet. Supply the settled layout of this document.
+    /// paragraph on their sheet. Short page openings can stay with their
+    /// neighbour in editable exports. Supply the settled layout of this document.
     pub fn prose_on_pages(&self, doc: &Document, pages: &ed_layout::Paginator) -> Prose {
         self.read_prose(doc, pages.geometry(), Some(pages))
     }
@@ -724,7 +786,7 @@ impl Registry {
         let mut candidates = Vec::new();
         walk.node(doc.root(), room, None, &mut body, pages.map(|_| &mut candidates));
         if let Some(pages) = pages {
-            Hosts::collect(pages, candidates).attach(&mut body);
+            Hosts::collect(pages, candidates, &mut body, count == 1).attach(&mut body);
         }
         walk.pages = None;
         // What stands at the ends of pages has the whole width of the text.
@@ -805,11 +867,16 @@ mod tests {
     #[test]
     fn a_margin_anchor_prefers_its_side_of_the_sheet_but_avoids_its_edges() {
         let sheet = SheetHosts {
+            top: Au::ZERO,
             height: Au(900),
+            table: None,
             paragraphs: vec![(Au(50), 1), (Au(315), 2), (Au(455), 3), (Au(580), 4), (Au(850), 5)],
         };
         assert_eq!(sheet.nearest(Au(5)), Some(2));
         assert_eq!(sheet.nearest(Au(430)), Some(3));
         assert_eq!(sheet.nearest(Au(855)), Some(4));
+        // A deep footer leaves less usable text area than the physical sheet.
+        let inset = SheetHosts { top: Au(60), height: Au(600), table: Some(6), ..sheet };
+        assert_eq!(inset.nearest(Au(855)), Some(3));
     }
 }

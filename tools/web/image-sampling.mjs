@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { glyphOrigin, magnified, pageContext, sample } from '../../shell/image-sampling.js';
+import { fineStroke, glyphOrigin, magnified, pageContext, sample } from '../../shell/image-sampling.js';
 
 function draw(data, x, width) {
     const source = { data, width: data.length / 4, height: 1 };
@@ -98,4 +98,44 @@ test('glyphs use the nearest quarter pixel without bias at a tie', () => {
         assert.ok(Math.abs(glyphOrigin(x) - x) < 0.125);
         assert.equal(glyphOrigin(x + 1), glyphOrigin(x) + 1);
     }
+});
+
+test('thin synthetic bold strokes share a double-resolution tile with their fill', () => {
+    const calls = [];
+    const ink = {
+        setTransform(...args) { calls.push(['transform', ...args]); },
+        clearRect(...args) { calls.push(['clear', ...args]); },
+        fill(path) { calls.push(['fill', path]); },
+        stroke(path) { calls.push(['stroke', path]); },
+    };
+    let allocated = 0;
+    const ownerDocument = {
+        createElement() {
+            allocated++;
+            ink.canvas = { getContext: () => ink };
+            return ink.canvas;
+        },
+    };
+    const context = {
+        canvas: { ownerDocument }, lineWidth: 32, fillStyle: '#174f68',
+        setTransform: ink.setTransform,
+        drawImage(canvas, ...args) { assert.equal(canvas, ink.canvas); calls.push(['draw', ...args]); },
+    };
+    const paint = (size, box) => fineStroke(context, 'stem', box, size, 0, 10.25, 30);
+    const box = [-16, -128, 64, 512];
+    assert.equal(paint(1 / 32, box), false);
+    assert.equal(paint(1 / 64, undefined), false);
+    assert.equal(paint(1 / 64, [0, 0, 5000, 10]), false);
+    assert.equal(allocated, 0);
+    assert.equal(paint(1 / 64, box), true);
+    assert.deepEqual(calls, [
+        ['transform', 1, 0, 0, 1, 0, 0], ['clear', 0, 0, 8, 24],
+        ['transform', 1 / 32, 0, 0, -1 / 32, 2.5, 18],
+        ['fill', 'stem'], ['stroke', 'stem'],
+        ['transform', 1, 0, 0, 1, 0, 0], ['draw', 0, 0, 8, 24, 9, 21, 4, 12],
+    ]);
+    assert.equal(ink.strokeStyle, context.fillStyle);
+    assert.equal(ink.lineWidth, context.lineWidth);
+    assert.equal(paint(1 / 64, box), true);
+    assert.equal(allocated, 1);
 });

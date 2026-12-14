@@ -140,3 +140,40 @@ export function glyphOrigin(x) {
     const nearest = Math.round(phase) + 0; // Normalize negative zero near the left edge.
     return Math.abs(phase - nearest) === 0.5 ? x : nearest / 4;
 }
+
+// At less than one pixel, a canvas can paint a stroke as a translucent
+// hairline over a separately antialiased fill. Resolve both together at
+// twice the resolution. Use a single small scratch surface per document.
+const tiles = new WeakMap();
+
+export function fineStroke(context, path, bounds, size, lean, x, y) {
+    const weight = size * context.lineWidth;
+    if (weight >= 1 || !bounds) return false;
+    const doc = context.canvas.ownerDocument;
+    if (!doc) return false;
+    const [minX, minY, maxX, maxY] = bounds;
+    const skew = Math.abs(lean) * Math.max(Math.abs(minY), Math.abs(maxY));
+    const left = Math.floor(x + size * (minX - skew)) - 1;
+    const top = Math.floor(y - size * maxY) - 1;
+    const w = Math.ceil(x + size * (maxX + skew)) + 1 - left;
+    const h = Math.ceil(y - size * minY) + 1 - top;
+    if (!(w > 0 && h > 0 && w <= 64 && h <= 64)) return false;
+    if (!tiles.has(doc)) {
+        const tile = doc.createElement('canvas');
+        tile.width = tile.height = 128;
+        tiles.set(doc, tile.getContext('2d', software));
+    }
+    const ink = tiles.get(doc);
+    if (!ink) return false;
+    ink.setTransform(1, 0, 0, 1, 0, 0);
+    ink.clearRect(0, 0, 2 * w, 2 * h);
+    ink.fillStyle = ink.strokeStyle = context.fillStyle;
+    ink.lineJoin = 'round';
+    ink.lineWidth = context.lineWidth;
+    ink.setTransform(2 * size, 0, 2 * lean * size, -2 * size, 2 * (x - left), 2 * (y - top));
+    ink.fill(path);
+    ink.stroke(path);
+    context.setTransform(1, 0, 0, 1, 0, 0);
+    context.drawImage(ink.canvas, 0, 0, 2 * w, 2 * h, left, top, w, h);
+    return true;
+}

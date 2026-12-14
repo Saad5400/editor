@@ -13609,3 +13609,62 @@ fn field_geometry_answers_have_the_same_identity_and_no_private_payload() {
         assert!(item.said.iter().all(|(key, _)| matches!(key, "id" | "flows")));
     }
 }
+
+#[test]
+fn paginated_word_prose_keeps_a_short_page_opening_together() {
+    use ed_api::inline::{Piece, Prose};
+    let mut world = World::new(sheet(260, 20 + 8 * 16));
+    world.write(&["short"; 12]);
+    world.settle();
+    let second = (0..12).find(|i| world.pages.frame(world.block(*i)).unwrap().0 == 1).unwrap();
+    let keeps = |prose: Prose| {
+        prose
+            .body
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, p)| {
+                let Piece::Text(p) = p else { return None };
+                assert!(!p.block.rules.keep.break_before);
+                p.block.rules.keep.with_next.then_some(i)
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(keeps(world.registry.prose_on_pages(world.doc(), &world.pages)), [second]);
+    assert_eq!(keeps(world.registry.prose(world.doc(), world.pages.geometry())), [] as [usize; 0]);
+}
+
+#[test]
+fn paginated_word_prose_anchors_an_illustration_on_a_table_only_sheet() {
+    use ed_api::inline::Piece;
+    let mut world = World::new(sheet(260, 20 + 6 * 16));
+    world.write(&["before", "after"]);
+    world.table(0, 1, 2);
+    world.name_cells();
+    let end = world.texts().len() - 1;
+    world.field(end, 1, "mark", "Sign", "signature");
+    world.run(
+        field::SET_FIELD,
+        &Args::new()
+            .with("id", word("mark"))
+            .with("x", int(640))
+            .with("y", int(5000))
+            .with("page-relative", AttrValue::Bool(true))
+            .with("sheet-index", int(1)),
+    );
+    world.caret(0, 0);
+    world.run(paragraph::SET_SPACING, &Args::new().with(paragraph::SPACE_AFTER, int(i64::from(pt(90).0))));
+    for at in [3, end] {
+        world.caret(at, 0);
+        world.run(paragraph::SET_KEEP, &Args::new().with(paragraph::PAGE_BREAK, AttrValue::Bool(true)));
+    }
+    world.settle();
+    assert_eq!(world.pages.frame(world.block(1)).unwrap().0, 1);
+    assert!(world.pages.frame(world.block(end)).unwrap().0 > 1);
+    let table_has_mark = |body: &[Piece]| {
+        let Piece::Grid(grid) = &body[1] else { panic!("expected table") };
+        let Piece::Text(p) = &grid.rows[0].cells[0].pieces[0] else { panic!("cell paragraph") };
+        p.text.iter().any(|s| s.look.object.as_ref().is_some_and(|o| o.sheet_index == Some(1)))
+    };
+    assert!(table_has_mark(&world.registry.prose_on_pages(world.doc(), &world.pages).body));
+    assert!(!table_has_mark(&world.registry.prose(world.doc(), world.pages.geometry()).body));
+}

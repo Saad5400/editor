@@ -22,3 +22,15 @@ that size for proportional leading.
 
 Reflow in the reader can still change both page count and anchor locations.
 Measure numbered blocks and the printed positions of the artwork separately.
+
+Use the middle third of the space between the text margins when choosing
+a host. A deep footer can put the lower third of the sheet outside that
+space. On a sheet containing only tables, use the first suitable table
+starting there. The Word writer already lifts its page drawings into a
+short paragraph just before the table. Skip annotated first cells.
+
+When the first paragraph starts at the top margin of a new single-column
+sheet, let it stay with the following block if both fit in the upper half
+of the body. Restrict this hint to whole blocks at a natural break. It
+adds no page breaks and leaves ordinary prose, clipboard contents and the
+source document untouched. Readers can still reflow the editable text.

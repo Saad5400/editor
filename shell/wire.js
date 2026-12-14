@@ -518,7 +518,7 @@ export function overlay(bytes) {
 }
 
 /** Glyph shapes from the engine's reply, as paths in font units with y upwards. */
-export function outlines(bytes, ids, into) {
+export function outlines(bytes, ids, into, bounds) {
     const all = words(bytes);
     const numbers = new Float32Array(all.buffer, all.byteOffset, all.length);
     let at = 1;
@@ -526,8 +526,20 @@ export function outlines(bytes, ids, into) {
         const end = at + 1 + all[at];
         at += 1;
         const path = new Path2D();
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
         while (at < end) {
             const kind = all[at];
+            if (bounds) {
+                // The hull of the end and control points contains every curve.
+                const points = kind < 2 ? 1 : kind === 2 ? 2 : kind === 3 ? 3 : 0;
+                for (let i = 0; i < points; i++) {
+                    const x = numbers[at + i * 2 + 1], y = numbers[at + i * 2 + 2];
+                    minX = Math.min(minX, x);
+                    minY = Math.min(minY, y);
+                    maxX = Math.max(maxX, x);
+                    maxY = Math.max(maxY, y);
+                }
+            }
             if (kind === 0) {
                 path.moveTo(numbers[at + 1], numbers[at + 2]);
                 at += 3;
@@ -552,6 +564,7 @@ export function outlines(bytes, ids, into) {
                 at += 1;
             }
         }
+        if (bounds && minX <= maxX) bounds.set(id, [minX, minY, maxX, maxY]);
         into.set(id, path);
     }
     return all[0];
