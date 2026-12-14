@@ -123,8 +123,11 @@ impl Plan {
 }
 
 fn lines_to_purge(grid: &GridBody, axis: Axis, gone: &dyn Fn(u64) -> bool) -> BTreeSet<LineId> {
-    let corners: BTreeSet<LineId> =
-        grid.regions().flat_map(|(_, region)| [region.r1, region.r2, region.c1, region.c2]).collect();
+    let corners: BTreeSet<LineId> = grid
+        .regions()
+        .filter(|(_, region)| !dead(&region.del, gone))
+        .flat_map(|(_, region)| [region.r1, region.r2, region.c1, region.c2])
+        .collect();
     let purgeable = |line: &&Line| dead(&line.del, gone) && !corners.contains(&line.id);
     grid.lines(axis).iter().filter(purgeable).map(|line| line.id).collect()
 }

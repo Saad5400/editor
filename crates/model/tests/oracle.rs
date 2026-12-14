@@ -1585,6 +1585,31 @@ fn a_merged_block_still_forwards_after_its_join_character_is_purged() {
     assert_eq!(text, "abXd");
 }
 
+#[test]
+fn a_row_held_only_by_a_dead_region_is_purged_with_what_points_into_it() {
+    let (doc, grid, rows, cols) = table();
+    let a = id(0, 100);
+    let doc = doc
+        .apply_all(&[
+            Op::SetRegion { id: id(5, 1), grid, r1: rows[0], c1: cols[0], r2: rows[0], c2: cols[1] },
+            Op::PutRange {
+                id: id(5, 2),
+                kind: RangeKind(1),
+                start: Anchor::Elem(a, Side::Before),
+                end: Anchor::Elem(a, Side::After),
+                data: None,
+            },
+        ])
+        .unwrap();
+    let mut gone = chars(0, 10, 11);
+    gone.insert(IdRange { actor: ActorId::new(5), start: 1, end: 2 });
+    let cut = doc.apply_at(&Op::Delete { op: id(6, 1), elems: gone }, 2).unwrap().0;
+    let purged = cut.purge_before(3).unwrap();
+    purged.check().unwrap();
+    assert!(purged.container_of(a).is_none(), "the row went with its region");
+    assert!(purged.range(id(5, 2)).is_none(), "a range inside the row goes with it");
+}
+
 const LOCK: RangeKind = RangeKind(77);
 
 /// The document in reading order: one entry per node start, grid line set, character and node end. Each
