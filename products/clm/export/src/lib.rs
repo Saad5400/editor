@@ -149,10 +149,12 @@ impl Walk<'_> {
         let stories = [kind_id(&Name::new(document::PAGE_HEAD)), kind_id(&Name::new(document::PAGE_FOOT))];
         let title = kind_id(&Name::new(clause::TITLE));
         let mut found = Vec::new();
+        let top = holder.id() == self.doc.root().id();
         for child in children.iter().map(Child::node).filter(|child| child.is_live()) {
             if stories.contains(&child.kind()) {
                 continue;
             }
+            let first = found.len();
             let hidden = ed_api::is_hidden(child);
             match child.body() {
                 // A clause's title that is not shown is its clause's title still.
@@ -167,6 +169,10 @@ impl Walk<'_> {
                 }
                 Body::Blocks(_) if !hidden => found.extend(self.blocks(child, place)),
                 _ => {}
+            }
+            if let Some(block) = found.get_mut(first).filter(|_| top && !self.pages.contains_key(&child.id()))
+            {
+                starts_page(child, &mut block.json);
             }
         }
         found
@@ -340,6 +346,32 @@ impl Walk<'_> {
             story.insert("distance".to_owned(), pixels(edge));
         }
         Some(Value::Object(story))
+    }
+}
+
+/// Where a block of the document itself starts a page, as only this editor says it: `edPageBreak`,
+/// and `edSection` with the settings of the section it starts (ADR 0068), in this editor's names.
+fn starts_page(node: &Node, json: &mut Value) {
+    let mut attrs = Map::new();
+    if flag(node, paragraph::PAGE_BREAK) == Some(true) {
+        attrs.insert("edPageBreak".to_owned(), json!(true));
+    }
+    if flag(node, document::SECTION) == Some(true) {
+        let mut section = Map::new();
+        for name in document::settings() {
+            match node.attr(key(name)) {
+                Some(AttrValue::Int(value)) => section.insert(name.to_owned(), json!(value)),
+                Some(AttrValue::Str(words)) => section.insert(name.to_owned(), json!(&**words)),
+                _ => None,
+            };
+        }
+        attrs.insert("edSection".to_owned(), Value::Object(section));
+    }
+    if let (false, Some(json)) = (attrs.is_empty(), json.as_object_mut()) {
+        let Value::Object(own) = json.entry("attrs").or_insert_with(|| Value::Object(Map::new())) else {
+            return;
+        };
+        own.extend(attrs);
     }
 }
 

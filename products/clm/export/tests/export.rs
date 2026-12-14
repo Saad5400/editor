@@ -851,3 +851,28 @@ fn a_margin_signature_round_trips_in_page_coordinates() {
     assert_eq!(field["x"], 150);
     assert_eq!(field["y"], 975);
 }
+
+#[test]
+fn page_breaks_and_sections_round_trip_and_are_kept_only_where_a_command_would_set_them() {
+    let old = holds(
+        r#"{"type":"doc","attrs":{"pageLayout":{"width":794,"height":1123}},"content":[
+        {"type":"paragraph","content":[{"type":"text","text":"one"}]},
+        {"type":"paragraph","attrs":{"edSection":{"page-width":53904,"page-height":38112,"margin-top":2304,"page-numbers":"foot-center","margin-end":-5}},"content":[{"type":"text","text":"wide"}]},
+        {"type":"paragraph","attrs":{"edPageBreak":true},"content":[{"type":"text","text":"next"}]},
+        {"type":"table","attrs":{"edSection":{}},"content":[{"type":"tableRow","content":[{"type":"tableCell","content":[
+            {"type":"paragraph","attrs":{"edSection":{"page-width":53904},"edPageBreak":true},"content":[{"type":"text","text":"cell"}]}]}]}]},
+        {"type":"horizontalRule","attrs":{"edPageBreak":true}}
+    ]}"#,
+    );
+    let content = old["content"].as_array().unwrap();
+    assert_eq!(content[0]["attrs"].get("edSection"), None);
+    assert_eq!(
+        content[1]["attrs"]["edSection"],
+        json!({"page-width":53904,"page-height":38112,"margin-top":2304,"page-numbers":"foot-center"})
+    );
+    assert_eq!(content[2]["attrs"]["edPageBreak"], true);
+    assert_eq!(content[3]["attrs"]["edSection"], json!({}));
+    let cell = &all(&old, "tableCell")[0]["content"][0]["attrs"];
+    assert_eq!((cell.get("edSection"), cell.get("edPageBreak")), (None, None));
+    assert_eq!(content[4]["attrs"]["edPageBreak"], true);
+}

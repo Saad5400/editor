@@ -546,6 +546,33 @@ impl Writer {
         Ok(())
     }
 
+    /// Where a block of the document itself starts a page, as `ed-clm-export` writes it: a page
+    /// break, and the section it starts with the settings a command would take (ADR 0068).
+    fn page_start(&mut self, id: Option<NodeId>, node: &Value) -> Result<(), ImportError> {
+        let attrs = node.get("attrs");
+        let Some(id) = id.filter(|id| self.doc.parent_of(*id) == Some(self.doc.root().id())) else {
+            return Ok(());
+        };
+        if attrs.and_then(|attrs| attrs.get("edPageBreak")).and_then(Value::as_bool) == Some(true) {
+            self.set(id, paragraph::PAGE_BREAK, AttrValue::Bool(true))?;
+        }
+        let Some(section) = attrs.and_then(|attrs| attrs.get("edSection")).and_then(Value::as_object) else {
+            return Ok(());
+        };
+        self.set(id, document::SECTION, AttrValue::Bool(true))?;
+        for name in document::settings() {
+            let given = match section.get(name) {
+                Some(Value::Number(number)) => number.as_i64().map(AttrValue::Int),
+                Some(Value::String(words)) => Some(word(words)),
+                _ => None,
+            };
+            if let Some(given) = given.filter(|given| document::admits(name, given)) {
+                self.set(id, name, given)?;
+            }
+        }
+        Ok(())
+    }
+
     /// The look the marks of a stretch of text stand for.
     fn look(&mut self, marks: Option<&Value>, base: &Props) -> Props {
         let mut changes = Vec::new();
@@ -1290,6 +1317,7 @@ impl Writer {
         let kind = if title.is_some() { heading::NODE } else { paragraph::NODE };
         let id = self.block(place, kind, &setting)?;
         self.spacing(id, node)?;
+        self.page_start(Some(id), node)?;
         let number = node.get("attrs").and_then(|attrs| attrs.get("wordParagraphIndex"));
         if let (Some(blocks), Some(number)) = (&mut self.story, number.and_then(Value::as_u64)) {
             blocks.insert(number, id);
@@ -1330,6 +1358,7 @@ impl Writer {
             "content": rows
         });
         let made = self.table(place, &table)?;
+        self.page_start(made, node)?;
         if let Some(grid) = made {
             let lines = if divided { table::LINES_BETWEEN } else { table::NO_LINES };
             self.set(grid, table::LINES, word(lines))?;
@@ -1396,6 +1425,7 @@ impl Writer {
                 "bulletList" | "orderedList" => self.list(place, node, 0, base)?,
                 "table" => {
                     let grid = self.table(place, node)?;
+                    self.page_start(grid, node)?;
                     self.of_clause(grid, base)?;
                 }
                 // A row that stands outside any table is a table of one row.
@@ -1420,7 +1450,8 @@ impl Writer {
                 "horizontalRule" => {
                     let mut ruled = base.clone();
                     ruled.attrs.push((rule::RULE, AttrValue::Bool(true)));
-                    self.block(place, paragraph::NODE, &ruled)?;
+                    let id = self.block(place, paragraph::NODE, &ruled)?;
+                    self.page_start(Some(id), node)?;
                 }
                 "blockquote" => {
                     let mut inner = base.clone();
@@ -1596,6 +1627,7 @@ impl Writer {
         let block = self.block(place, clause::TITLE, &title)?;
         if let Some(first) = parts.iter().find(|part| is(part, "clauseTitle")) {
             self.spacing(block, first)?;
+            self.page_start(Some(block), first)?;
             self.inline(block, first.get("content"), &title.text)?;
         }
         // Leave the title-to-body gap to the clause style unless a block explicitly sets it.
