@@ -310,6 +310,9 @@ impl Room {
     /// A new actor number, never given before for this document, also across restarts.
     fn actor(&mut self) -> Result<u64, String> {
         let actor = self.next_actor;
+        if ActorId::new(actor).is_derived() {
+            return Err("no actor numbers left".to_owned());
+        }
         let next = actor.checked_add(1).ok_or("no actor numbers left")?;
         std::fs::write(&self.actors, next.to_le_bytes()).map_err(|error| error.to_string())?;
         self.next_actor = next;
@@ -408,9 +411,8 @@ fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// Put a document that was made elsewhere — brought over from an older editor — under a name in a
 /// directory of documents, so that a hub opened on the directory serves it. Refused if anything is
-/// stored under the name already: a document people may have written in is never replaced. The
-/// document must be written by no user's number (below `FIRST_USER`), as the import writes: the first
-/// user of its room is given the first user's number.
+/// stored under the name already. The room reserves every existing writer's ids when
+/// it opens the checkpoint, including those in an edited snapshot.
 pub fn seed(dir: &std::path::Path, doc: &str, document: Document) -> Result<(), String> {
     if !named(doc) {
         return Err("a document's name is letters, digits, - and _".to_owned());
@@ -518,13 +520,20 @@ impl Hub {
             Some(door) => Arc::new(Gate { allows: door.allows, seated: Arc::clone(&seated) }),
             None => Arc::new(AllowAll),
         };
+        // A restored snapshot has its original ids, but may have no
+        // actors file. Keep both sources of the high-water mark.
+        let mut next_actor = FIRST_USER;
         let sequencer = Sequencer::new(self.blank.clone(), policy)
             .with_repair(ActorId::new(REPAIRER), 1, repair)
-            .with_store(Box::new(store))
+            .with_store_observing(Box::new(store), |actor| {
+                if !actor.is_derived() {
+                    next_actor = next_actor.max(actor.get().saturating_add(1));
+                }
+            })
             .map_err(|error| error.to_string())?;
         let actors = dir.join("actors");
         let stored = std::fs::read(&actors).ok().and_then(|bytes| bytes.first_chunk::<8>().copied());
-        let next_actor = stored.map_or(FIRST_USER, u64::from_le_bytes).max(FIRST_USER);
+        let next_actor = stored.map_or(next_actor, u64::from_le_bytes).max(next_actor);
         let writers = dir.join("writers");
         let wrote = std::fs::read_to_string(&writers).unwrap_or_default();
         let wrote = wrote.lines().filter_map(|line| line.split_once('\t'));

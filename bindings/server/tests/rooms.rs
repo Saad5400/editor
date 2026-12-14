@@ -1763,3 +1763,33 @@ fn earlier_room_passes_expire_when_access_changes_and_removed_tabs_lose_their_se
     assert!(hub.info("deal", reader.as_bytes()).is_err());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_room_rebuilt_from_an_edited_snapshot_allocates_new_writers() {
+    let dir = fresh("take-actors");
+    let owner = |doc: &str| pass_for(doc, "backend", "owner");
+    let hub = guarded(&dir);
+    let mut author = come_in(&hub, "source", 0, "sam", "editor").unwrap();
+    author.session.dispatch(&typed("نسخة أولى"));
+    settle(&hub, std::slice::from_mut(&mut author));
+    let snapshot = hub.snapshot("source", &owner("source")).unwrap();
+    hub.take("recovered", &owner("recovered"), &snapshot).unwrap();
+    hub.take("copy", &owner("copy"), &snapshot).unwrap();
+    hub.leave(&author.seat);
+    drop(hub);
+    let hub = guarded(&dir);
+    let mut peer = come_in(&hub, "recovered", 0, "other", "editor").unwrap();
+    assert!(peer.actor > author.actor, "an imported text run still owns its writer id");
+    peer.session.dispatch(&typed("More "));
+    settle(&hub, std::slice::from_mut(&mut peer));
+    assert_eq!(texts(&peer.session), ["More نسخة أولى"]);
+    let add = Args::new().with("text", AttrValue::Str(Arc::from("edited")));
+    assert_eq!(hub.run("copy", &owner("copy"), "add-block", &add), Ok(true));
+    let copied = come_in(&hub, "copy", 0, "another", "editor").unwrap();
+    assert!(copied.actor > peer.actor);
+    assert_eq!(texts(&copied.session), ["نسخة أولى", "edited"]);
+    hub.leave(&peer.seat);
+    hub.leave(&copied.seat);
+    drop(hub);
+    std::fs::remove_dir_all(dir).unwrap();
+}

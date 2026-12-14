@@ -26,6 +26,21 @@ Status: accepted, 2026-11-12. Source: `editor-study/study/10-core-model-spec.md`
 7. In the browser, `shell/sync.js` comes into a room, makes the editor from the welcome, sends what the
    editor's outbox holds after every change and gives the editor the commits that arrive.
 
+## Reopening a document from an edited snapshot
+
+A snapshot can contain edits from an earlier room even when the new store
+has no transactions or actor counter file. When decoding the checkpoint,
+observe the actors of individual ids, text runs and id ranges. Include
+acknowledged writers and the actors in the log. Allocate new actors after
+all those writers and respect a higher counter already stored on disk.
+Derived cell identities are outside the namespace of writing sessions.
+Reserve the repair actor's counters through the end of any stored span.
+
+This needs no change to snapshot or checkpoint bytes. A fresh room grants
+no seats for the actors it discovers this way. A snapshot on its own does
+not contain version history or access generations. Recover those from a
+consistent backup of the document service.
+
 ## Enforced by
 
 | Decision | Enforcing artifact |

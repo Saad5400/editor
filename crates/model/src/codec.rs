@@ -437,11 +437,12 @@ impl Writer {
 
 struct Reader<'a> {
     rest: &'a [u8],
+    ids: Option<&'a mut dyn FnMut(ActorId, u64)>,
 }
 
 impl<'a> Reader<'a> {
     fn new(bytes: &'a [u8]) -> Read<Self> {
-        let mut reader = Self { rest: bytes };
+        let mut reader = Self { rest: bytes, ids: None };
         if reader.byte()? != VERSION {
             return Err(DecodeError::Version);
         }
@@ -505,7 +506,15 @@ impl<'a> Reader<'a> {
 
     fn id(&mut self) -> Read<ElemId> {
         let actor = ActorId::new(self.u64()?);
-        ElemId::new(actor, self.u64()?).map_err(|_| DecodeError::Malformed)
+        let id = ElemId::new(actor, self.u64()?).map_err(|_| DecodeError::Malformed)?;
+        self.used(actor, id.counter().saturating_add(1));
+        Ok(id)
+    }
+
+    fn used(&mut self, actor: ActorId, next: u64) {
+        if let Some(observe) = &mut self.ids {
+            observe(actor, next);
+        }
     }
 
     fn maybe_id(&mut self) -> Read<Option<ElemId>> {
@@ -579,6 +588,7 @@ impl<'a> Reader<'a> {
         if range.start >= range.end {
             return Err(DecodeError::Malformed);
         }
+        self.used(range.actor, range.end);
         Ok(range)
     }
 
@@ -997,7 +1007,9 @@ impl Reader<'_> {
                     if text.is_empty() {
                         return Err(DecodeError::Malformed);
                     }
-                    runs.push(TextRun::new(next_key(&mut last), actor, start, text, del, props));
+                    let run = TextRun::new(next_key(&mut last), actor, start, text, del, props);
+                    self.used(actor, start.saturating_add(run.len()));
+                    runs.push(run);
                 }
                 Body::Inline(runs.into_iter().collect())
             }
@@ -1136,7 +1148,19 @@ impl Document {
     /// Read a document written by [`Document::snapshot`]. It has the same content and the same state hash;
     /// its internal ordering keys are new.
     pub fn from_snapshot(bytes: &[u8]) -> Read<Self> {
+        Self::decode_snapshot(Reader::new(bytes)?)
+    }
+
+    /// Read a snapshot and report the exclusive end of each id or span.
+    /// A store can reserve the ids of earlier writers while decoding. Only
+    /// use the observations when the whole snapshot decoded successfully.
+    pub fn from_snapshot_observing(bytes: &[u8], mut observe: impl FnMut(ActorId, u64)) -> Read<Self> {
         let mut reader = Reader::new(bytes)?;
+        reader.ids = Some(&mut observe);
+        Self::decode_snapshot(reader)
+    }
+
+    fn decode_snapshot(mut reader: Reader<'_>) -> Read<Self> {
         let root = reader.tree()?;
         let mut doc = Self {
             root,

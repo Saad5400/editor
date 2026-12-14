@@ -413,3 +413,46 @@ fn a_damaged_log_is_never_read_as_something_else() {
         assert_eq!(opened.log_since(0).unwrap(), prefix);
     }
 }
+
+#[test]
+fn a_snapshot_can_hold_actors_and_repairs_that_never_wrote_to_this_store() {
+    struct NoRepair;
+    impl ed_model::Repair for NoRepair {
+        fn repair(&self, _: ActorId, _: &Document, _: &Document, _: &[Op], _: &mut u64) -> Vec<Op> {
+            Vec::new()
+        }
+    }
+
+    let document = blank()
+        .apply_all(&[
+            Op::InsertNode {
+                id: id(201, 1),
+                kind: KindId(8),
+                shape: Shape::Inline,
+                pos: NodePos::FirstIn(id(1, 1)),
+            },
+            Op::InsertText {
+                id0: id(2, 11),
+                at: Anchor::Start(id(201, 1)),
+                text: Arc::from("aب🙂"),
+                props: TextProps::Inherit,
+            },
+        ])
+        .unwrap();
+    let disk = Shared::default();
+    let mut server =
+        Sequencer::new(document.clone(), Arc::new(AllowAll)).with_store(Box::new(disk.clone())).unwrap();
+    server.checkpoint().unwrap();
+    drop(server);
+    for (start, expected) in [(1, 14), (19, 19)] {
+        let mut writers = Vec::new();
+        let opened = Sequencer::new(blank(), Arc::new(AllowAll))
+            .with_repair(ActorId::new(2), start, Arc::new(NoRepair))
+            .with_store_observing(Box::new(disk.clone()), |actor| writers.push(actor))
+            .unwrap();
+        assert_eq!(opened.repair_counter(), Some(expected));
+        assert!(writers.contains(&ActorId::new(201)));
+        assert_eq!(opened.acked(ActorId::new(201)), 0);
+        assert_eq!(opened.state().state_hash(), document.state_hash());
+    }
+}

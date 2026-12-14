@@ -249,7 +249,18 @@ impl Sequencer {
 
     /// Keep every commit in `store` from now on, and continue from what it already holds: its checkpoint
     /// and the commits after it. With an empty store the sequencer keeps the state it was made with.
-    pub fn with_store(mut self, mut store: Box<dyn Store>) -> Result<Self, OpenError> {
+    pub fn with_store(self, store: Box<dyn Store>) -> Result<Self, OpenError> {
+        self.with_store_observing(store, |_| {})
+    }
+
+    /// Open a store and report actors already represented in its checkpoint
+    /// or log. A snapshot can have writers without an acknowledged transaction
+    /// in this store. Only use these observations after a successful open.
+    pub fn with_store_observing(
+        mut self,
+        mut store: Box<dyn Store>,
+        mut observe: impl FnMut(ActorId),
+    ) -> Result<Self, OpenError> {
         let (checkpoint, records) = store.load().map_err(OpenError::Store)?;
         if let Some(bytes) = checkpoint {
             let bad = OpenError::Decode(DecodeError::Truncated);
@@ -270,9 +281,18 @@ impl Sequencer {
                 let (Some(actor), Some(txn)) = (take(), take()) else {
                     return Err(bad);
                 };
+                observe(ActorId::new(actor));
                 self.acked.insert(ActorId::new(actor), txn);
             }
-            self.state = Document::from_snapshot(rest).map_err(OpenError::Decode)?;
+            self.state = Document::from_snapshot_observing(rest, |actor, next| {
+                observe(actor);
+                if let Some((repairer, _, used)) = &mut self.repair
+                    && *repairer == actor
+                {
+                    *used = (*used).max(next);
+                }
+            })
+            .map_err(OpenError::Decode)?;
             self.base = seq;
             if let Some((_, _, used)) = &mut self.repair {
                 *used = (*used).max(counter);
@@ -295,6 +315,7 @@ impl Sequencer {
             if commit.state_hash.is_some_and(|hash| hash != state.state_hash()) {
                 return Err(wrong);
             }
+            observe(commit.actor);
             self.used_by_repair(&commit);
             self.state = state;
             if commit.txn != 0 {
