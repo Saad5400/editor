@@ -14,6 +14,7 @@ use ed_bind_server::{FileKind, Printer};
 use ed_layout::{Geometry, Paginator, Policy, Resources};
 use ed_text::Font;
 
+pub mod blocks;
 pub mod verbs;
 
 /// The sheet of a document that says nothing about its own: A4 with margins of an inch.
@@ -61,13 +62,11 @@ fn take_out(tx: &mut ed_api::Tx<'_>, left: Vec<ed_api::model::AttrValue>) {
     }
 }
 
-/// The document as it read before its open suggestions: each of them left.
-pub fn unanswered_left(doc: &Document, registry: &Registry) -> Document {
+/// The document as it read before its open suggestions: each of them left, or why they cannot be.
+pub fn unanswered_left(doc: &Document, registry: &Registry) -> Result<Document, String> {
     let mut tx = printing(doc, registry);
-    if leave_unanswered(&mut tx, registry).is_err() {
-        return doc.clone();
-    }
-    tx.doc().clone()
+    leave_unanswered(&mut tx, registry)?;
+    Ok(tx.doc().clone())
 }
 
 fn leave_unanswered(tx: &mut ed_api::Tx<'_>, registry: &Registry) -> Result<(), String> {
@@ -76,28 +75,44 @@ fn leave_unanswered(tx: &mut ed_api::Tx<'_>, registry: &Registry) -> Result<(), 
     registry.normalise(tx).map(|_| ()).map_err(|why| format!("the open suggestions cannot be left: {why:?}"))
 }
 
-/// The copy of a document someone outside the workspace is handed. Only what was agreed is kept:
-/// fields filled with `values` (those the document has none of, or that take no such value, are
-/// passed over), open suggestions left as before them, the clauses that were left taken out, no range
-/// of any kind — comments are ranges — and nothing of what was deleted or suggested. Whatever cannot be
-/// taken out is an error: the document as it was is never handed over instead.
+/// What a field of a copy for outsiders is filled with: its value (`None` empties it) and, when said, the
+/// name the application keeps for it (`Some(None)` takes it away).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Filled {
+    pub value: Option<String>,
+    pub reference: Option<Option<String>>,
+}
+
+/// The copy of a contract someone outside the workspace is handed ([`outsider_copy`]), with the fields
+/// filled with `values` as `ContractVariableInjectionService::inject` fills them — a field the document
+/// has none of, or that takes no such value, is passed over — and the clauses that were left taken out.
 pub fn cleaned_copy(
     doc: &Document,
     registry: &Registry,
-    values: &BTreeMap<String, String>,
+    values: &BTreeMap<String, Filled>,
+) -> Result<Document, String> {
+    let copy = outsider_copy(doc, registry, |tx| {
+        fill_leniently(tx, registry, values);
+        let left = left_clauses(tx.doc(), registry);
+        take_out(tx, left);
+    })?;
+    if !left_clauses(&copy, registry).is_empty() {
+        return Err("the copy still holds a clause that was left".to_owned());
+    }
+    Ok(copy)
+}
+
+/// The copy of any document someone outside is handed: open suggestions left as before them, what
+/// `agreed` does, no range of any kind — comments are ranges — and nothing of what was deleted or
+/// suggested. Whatever cannot be taken out is an error: the document as it was is never handed over.
+pub fn outsider_copy(
+    doc: &Document,
+    registry: &Registry,
+    agreed: impl FnOnce(&mut ed_api::Tx<'_>),
 ) -> Result<Document, String> {
     let mut tx = printing(doc, registry);
-    for (id, value) in values {
-        // A value for a field long gone stays in the application's records; it is no reason to refuse.
-        if ed_product_clm::field::find(tx.doc(), id).is_some() {
-            let word = |text: &str| ed_api::model::AttrValue::Str(Arc::from(text));
-            let args = ed_api::Args::new().with("id", word(id)).with("value", word(value));
-            let _ = tx.run(ed_product_clm::field::SET_FIELD, &args);
-        }
-    }
     leave_unanswered(&mut tx, registry)?;
-    let left = left_clauses(tx.doc(), registry);
-    take_out(&mut tx, left);
+    agreed(&mut tx);
     let mut ranges = ed_api::base::IdRangeSet::new();
     for (id, _) in tx.doc().ranges().filter(|(_, range)| range.is_live()) {
         ranges.insert_id(id);
@@ -114,13 +129,56 @@ pub fn cleaned_copy(
         .map_err(|(why, _)| format!("the copy cannot be made: {why:?}"))?;
     let copy =
         sealed.purge_before(u64::MAX).map_err(|why| format!("what was deleted cannot be purged: {why:?}"))?;
-    if copy.ranges().next().is_some()
-        || copy.suggestions().next().is_some()
-        || !left_clauses(&copy, registry).is_empty()
-    {
+    if copy.ranges().next().is_some() || copy.suggestions().next().is_some() {
         return Err("the copy still holds what is not handed over".to_owned());
     }
     Ok(copy)
+}
+
+/// Fill fields by their names for the application, passing over any the document has not or that will
+/// not take what is said.
+fn fill_leniently(tx: &mut ed_api::Tx<'_>, registry: &Registry, values: &BTreeMap<String, Filled>) {
+    use ed_api::model::AttrValue;
+    let asked =
+        registry.ask(&ed_api::Name::new(ed_product_clm::field::FIELDS), tx.doc(), &ed_api::Args::new());
+    let data: BTreeMap<String, Option<String>> = asked
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|told| match (told.said.get("id"), told.said.get("data")) {
+            (Some(AttrValue::Str(id)), Some(AttrValue::Str(data))) => {
+                Some((id.to_string(), Some(data.to_string())))
+            }
+            (Some(AttrValue::Str(id)), _) => Some((id.to_string(), None)),
+            _ => None,
+        })
+        .collect();
+    let word = |text: &str| AttrValue::Str(Arc::from(text));
+    for (id, filled) in values {
+        let Some(now) = data.get(id) else { continue };
+        let value = filled.value.as_deref().map_or(AttrValue::Null, word);
+        let mut args = ed_api::Args::new().with("id", word(id)).with("value", value);
+        if let Some(reference) = &filled.reference {
+            args = args.with(
+                "data",
+                referenced(now.as_deref(), reference.as_deref()).map_or(AttrValue::Null, |data| word(&data)),
+            );
+        }
+        let _ = tx.run(ed_product_clm::field::SET_FIELD, &args);
+    }
+}
+
+/// A field's data (`description`, `settings`, `reference_id`, as the import keeps them) with its
+/// `reference_id` said again; `None` when nothing is left.
+fn referenced(data: Option<&str>, reference: Option<&str>) -> Option<String> {
+    let mut kept = data
+        .and_then(|data| serde_json::from_str::<serde_json::Value>(data).ok())
+        .and_then(|data| data.as_object().cloned())
+        .unwrap_or_default();
+    match reference.filter(|reference| !reference.is_empty()) {
+        Some(reference) => kept.insert("reference_id".to_owned(), serde_json::Value::from(reference)),
+        None => kept.remove("reference_id"),
+    };
+    (!kept.is_empty()).then(|| serde_json::Value::Object(kept).to_string())
 }
 
 /// The document with fields filled as a request for a file says, each by its name for the
@@ -441,7 +499,7 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
         // Suggestions not answered yet are no part of what is agreed: the file reads as before them.
         let before;
         let doc = if wanted.clean || wanted.as_before {
-            before = unanswered_left(doc, registry);
+            before = unanswered_left(doc, registry)?;
             &before
         } else {
             doc

@@ -6,11 +6,15 @@
 //! | `import [--want …]` | the old editor's JSON | `{"snapshot": base64, "left_out": {kind: times}, …wanted}` |
 //! | `read --want …` | a snapshot's bytes | `{…wanted}` |
 //! | `print pdf\|docx` | `{"snapshot": base64, …}` and how the file is wanted, as `POST …/pdf` took it | the file |
-//! | `clean` | `{"snapshot": base64, "values": {…}}` | the snapshot someone outside the workspace is handed |
+//! | `outsider` | `{"snapshot": base64, "values": {…}}` | the snapshot someone outside the workspace is handed |
+//! | `replace-blocks [--want …]` | `{"snapshot": base64, "old": the old editor's JSON, "blocks": [name, …]}` | `{"snapshot": base64, …wanted}`: the named blocks as `old` has them (`crate::blocks`) |
 //!
 //! What may be wanted: `old` (the old editor's JSON), `text`, `html`, `places` (where fields stand on
 //! the file's pages), or the name of anything a plugin answers (`fields`, `images`, `clauses`, …),
 //! answered as its records. Fonts are read from `--fonts <directory>` by what lays a document out.
+//!
+//! The values of `outsider` are by field name: words, `null` to empty the field, or
+//! `{"value": words | null, "reference_id": words | null}`.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -59,7 +63,7 @@ struct Asked {
 fn asked(args: &[String]) -> Result<Asked, Failure> {
     let wrong = |why: &str| {
         Failure::Failed(format!(
-            "{why}; usage: ed-clm import|read|print pdf|docx|clean [--fonts <directory>] [--want a,b]"
+            "{why}; usage: ed-clm import|read|print pdf|docx|outsider|replace-blocks [--fonts <directory>] [--want a,b]"
         ))
     };
     let mut args = args.iter();
@@ -120,10 +124,35 @@ pub fn answer(args: &[String], input: &[u8]) -> Result<Vec<u8>, Failure> {
                 .ok_or_else(|| Failure::Refused("a file is asked for as a POST for one asks".to_owned()))?;
             printer(&doc, &registry, &ed_bind_server::Wanted { kind, ..wanted }).map_err(Failure::Refused)
         }
-        ("clean", None) => {
+        ("outsider", None) => {
             let doc = sound(&snapshot_in(input)?)?;
             let values = values_in(input)?;
             super::cleaned_copy(&doc, &registry, &values).map(|doc| doc.snapshot()).map_err(Failure::Refused)
+        }
+        ("replace-blocks", None) => {
+            let set_in = fonts()?;
+            let doc = sound(&snapshot_in(input)?)?;
+            let said: Value = serde_json::from_slice(input)
+                .map_err(|_| Failure::Refused("a request that is no JSON".to_owned()))?;
+            let old = said.get("old").filter(|old| old.is_object()).ok_or_else(|| {
+                Failure::Refused("the blocks are sent as the old editor's JSON under `old`".to_owned())
+            })?;
+            let names: Vec<String> = said
+                .get("blocks")
+                .and_then(Value::as_array)
+                .map(|names| names.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+                .filter(|names: &Vec<String>| !names.is_empty())
+                .ok_or_else(|| {
+                    Failure::Refused("the blocks to change are named under `blocks`".to_owned())
+                })?;
+            let read = super::reader_in(Some(Arc::clone(&set_in)))(old.to_string().as_bytes());
+            let (wanted_doc, _) = read.map_err(Failure::Refused)?;
+            let changed = super::blocks::with_blocks_from(&doc, &registry, &wanted_doc, &names)
+                .map_err(Failure::Refused)?;
+            let mut said = Map::new();
+            said.insert("snapshot".to_owned(), Value::String(base64(&changed.snapshot())));
+            wanted(&changed, &registry, &asked.want, &|| Ok(Arc::clone(&set_in)), &mut said)?;
+            Ok(Value::Object(said).to_string().into_bytes())
         }
         (verb, kind) => Err(Failure::Failed(format!("no such verb: {verb} {}", kind.unwrap_or_default()))),
     }
@@ -147,18 +176,33 @@ fn snapshot_in(input: &[u8]) -> Result<Vec<u8>, Failure> {
         .ok_or_else(|| Failure::Refused("a snapshot is sent in base64 under `snapshot`".to_owned()))
 }
 
-/// What a request of JSON says to fill fields with, under `values`: words by the fields' names.
-fn values_in(input: &[u8]) -> Result<std::collections::BTreeMap<String, String>, Failure> {
+/// What a request of JSON says to fill fields with, under `values`, by the fields' names.
+fn values_in(input: &[u8]) -> Result<std::collections::BTreeMap<String, super::Filled>, Failure> {
     let said: Value = serde_json::from_slice(input)
         .map_err(|_| Failure::Refused("a request that is no JSON".to_owned()))?;
+    let words = |value: Option<&Value>| match value {
+        None | Some(Value::Null) => Some(None),
+        Some(Value::String(text)) => Some(Some(text.clone())),
+        Some(_) => None,
+    };
+    let filled = |value: &Value| match value {
+        Value::Object(said) => Some(super::Filled {
+            value: words(said.get("value"))?,
+            reference: said
+                .get("reference_id")
+                .map(|reference| words(Some(reference)))
+                .map_or(Some(None), |said| said.map(Some))?,
+        }),
+        other => Some(super::Filled { value: words(Some(other))?, reference: None }),
+    };
     match said.get("values") {
         None | Some(Value::Null) => Ok(std::collections::BTreeMap::new()),
         Some(Value::Object(fields)) => fields
             .iter()
-            .map(|(id, value)| Some((id.clone(), value.as_str()?.to_owned())))
+            .map(|(id, value)| Some((id.clone(), filled(value)?)))
             .collect::<Option<_>>()
-            .ok_or_else(|| Failure::Refused("values are words".to_owned())),
-        Some(_) => Err(Failure::Refused("values are an object of words".to_owned())),
+            .ok_or_else(|| Failure::Refused("values are words, null, or {value, reference_id}".to_owned())),
+        Some(_) => Err(Failure::Refused("values are an object by the fields' names".to_owned())),
     }
 }
 

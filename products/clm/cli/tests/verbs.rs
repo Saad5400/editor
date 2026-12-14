@@ -214,7 +214,7 @@ const AGREED: &str = r#"{"type":"doc","content":[
         {"type":"clauseBody","content":[{"type":"paragraph","content":[{"type":"text","text":"نص البند المقبول"}]}]}]}]}"#;
 
 #[test]
-fn clean_keeps_only_what_was_agreed_and_fills_the_values() {
+fn outsider_keeps_only_what_was_agreed_and_fills_the_values() {
     use ed_base::{ActorId, ElemId};
     use ed_model::{Op, Side, TextProps};
     let registry = Registry::build(&plugins()).unwrap();
@@ -250,8 +250,8 @@ fn clean_keeps_only_what_was_agreed_and_fills_the_values() {
     {
         assert!(holds(&all, words), "the working document holds {words}");
     }
-    let body = json!({"snapshot": base64(&all), "values": {"tenant": "شركة الأمل", "gone-long-ago": "x"}});
-    let handed = ok(&["clean"], body.to_string().as_bytes());
+    let body = json!({"snapshot": base64(&all), "values": {"tenant": {"value": "شركة الأمل", "reference_id": "ref-7"}, "gone-long-ago": "x"}});
+    let handed = ok(&["outsider"], body.to_string().as_bytes());
     // A comment, an open suggestion, a clause that was left: not one word of them in the bytes.
     for words in ["ملاحظة داخلية سرية", "اقتراح لم يقبل", "نص البند المتروك", "بند متروك"]
     {
@@ -264,6 +264,50 @@ fn clean_keeps_only_what_was_agreed_and_fills_the_values() {
         text.contains("شركة الأمل") && text.contains("يلتزم بالدفع") && text.contains("نص البند المقبول"),
         "{text}"
     );
+    let field = |bytes: &[u8]| json_of(&ok(&["read", "--want", "fields"], bytes))["fields"][0].clone();
+    assert!(field(&handed)["data"].as_str().unwrap().contains("ref-7"), "{}", field(&handed));
+    // A value the application keeps as none empties the field, as `inject` does.
+    let emptied = json!({"snapshot": base64(&handed), "values": {"tenant": null}});
+    assert_eq!(field(&ok(&["outsider"], emptied.to_string().as_bytes()))["value"], Value::Null);
+}
+
+#[test]
+fn replace_blocks_changes_only_the_named_blocks_and_keeps_comments_elsewhere() {
+    use ed_base::ActorId;
+    let registry = Registry::build(&plugins()).unwrap();
+    let doc = read_in(AGREED);
+    let blocks = ed_api::text_blocks(&doc);
+    let (first, kept) = (blocks[0].id(), blocks[2].id());
+    let word = |text: &str| AttrValue::Str(text.into());
+    let mut tx =
+        ed_api::Tx::new(registry.schema(), &[], ActorId::new(200), &doc, 1, None, None).within(&registry);
+    let comment = |on: ed_model::NodeId, quote: &str, text: &str| {
+        Args::new()
+            .with("ref", word(&on.to_string()))
+            .with("quote", word(quote))
+            .with("text", word(text))
+            .with("who", word("كاتب"))
+    };
+    tx.run("add-comment", &comment(kept, "نص", "تعليق يبقى")).unwrap();
+    let commented = tx.doc().clone();
+    let old = json_of(&ok(&["read", "--fonts", &fonts_arg(), "--want", "old"], &commented.snapshot()))["old"]
+        .clone();
+    let name = old["content"][0]["attrs"]["id"].as_str().unwrap().to_owned();
+    let mut changed = old.clone();
+    changed["content"][0]["content"] = json!([{"type": "text", "text": "نص جديد كتبه المراجع"}]);
+    let body = json!({"snapshot": base64(&commented.snapshot()), "old": changed, "blocks": [name]});
+    let said = json_of(&ok(
+        &["replace-blocks", "--fonts", &fonts_arg(), "--want", "text"],
+        body.to_string().as_bytes(),
+    ));
+    let after =
+        Document::from_snapshot(&unbase64_usual(said["snapshot"].as_str().unwrap()).unwrap()).unwrap();
+    assert!(said["text"].as_str().unwrap().contains("نص جديد كتبه المراجع"), "{}", said["text"]);
+    assert_eq!(after.text(first).unwrap(), "نص جديد كتبه المراجع");
+    assert!(after.contains_node(kept) && after.ranges().filter(|(_, range)| range.is_live()).count() == 1);
+    let missing =
+        json!({"snapshot": base64(&commented.snapshot()), "old": changed, "blocks": ["no-such-block"]});
+    assert_eq!(ed(&["replace-blocks", "--fonts", &fonts_arg()], missing.to_string().as_bytes()).1, 2);
 }
 
 #[test]
@@ -278,7 +322,7 @@ fn what_is_no_request_is_refused_with_exit_two_and_a_reason() {
         (&["import", "--fonts", &fonts], &[0xff, 0xfe]),
         (&["print", "pdf", "--fonts", &fonts], b"{\"snapshot\": \"\"}"),
         (&["print", "docx", "--fonts", &fonts], b"[1, 2]"),
-        (&["clean"], b"{\"snapshot\": \"bm90IGEgc25hcHNob3Q=\"}"),
+        (&["outsider"], b"{\"snapshot\": \"bm90IGEgc25hcHNob3Q=\"}"),
     ];
     for (args, input) in refused {
         let (out, code, why) = ed(args, input);
