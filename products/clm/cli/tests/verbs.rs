@@ -311,6 +311,36 @@ fn replace_blocks_changes_only_the_named_blocks_and_keeps_comments_elsewhere() {
 }
 
 #[test]
+fn run_makes_a_comment_and_a_suggestion_the_outsider_copy_has_none_of() {
+    let doc = read_in(AGREED);
+    let block = json_of(&ok(&["read", "--want", "blocks"], &doc.snapshot()))["blocks"][0]["id"].clone();
+    let run = |snapshot: &[u8], command: &str, args: Value, suggest: bool| {
+        let body =
+            json!({"snapshot": base64(snapshot), "command": command, "args": args, "suggest": suggest});
+        ok(&["run"], body.to_string().as_bytes())
+    };
+    let commented = run(
+        &doc.snapshot(),
+        "add-comment",
+        json!({"ref": block, "quote": "يلتزم", "text": "SECRET-NOTE-7731", "who": "w"}),
+        false,
+    );
+    let suggested = run(&commented, "add-block", json!({"text": "SECRET-SUGG-7731"}), true);
+    let working = Document::from_snapshot(&suggested).unwrap();
+    assert_eq!((working.ranges().count(), working.suggestions().count()), (1, 1));
+    let handed = ok(&["outsider"], json!({"snapshot": base64(&suggested)}).to_string().as_bytes());
+    assert!(!holds(&handed, "SECRET-NOTE-7731") && !holds(&handed, "SECRET-SUGG-7731"));
+    assert_eq!(
+        ed(
+            &["run"],
+            json!({"snapshot": base64(&suggested), "command": "no-such-command"}).to_string().as_bytes()
+        )
+        .1,
+        2
+    );
+}
+
+#[test]
 fn what_is_no_request_is_refused_with_exit_two_and_a_reason() {
     let fonts = fonts_arg();
     let snapshot = read_in(ARABIC).snapshot();

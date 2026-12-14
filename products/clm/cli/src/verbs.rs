@@ -7,6 +7,7 @@
 //! | `read --want …` | a snapshot's bytes | `{…wanted}` |
 //! | `print pdf\|docx` | `{"snapshot": base64, …}` and how the file is wanted, as `POST …/pdf` took it | the file |
 //! | `outsider` | `{"snapshot": base64, "values": {…}}` | the snapshot someone outside the workspace is handed |
+//! | `run` | `{"snapshot": base64, "command": name, "args": {…}, "actor": n, "suggest": bool}` | the snapshot after the command (`crate::run`) |
 //! | `replace-blocks [--want …]` | `{"snapshot": base64, "old": the old editor's JSON, "blocks": [name, …]}` | `{"snapshot": base64, …wanted}`: the named blocks as `old` has them (`crate::blocks`) |
 //!
 //! What may be wanted: `old` (the old editor's JSON), `text`, `html`, `places` (where fields stand on
@@ -63,7 +64,7 @@ struct Asked {
 fn asked(args: &[String]) -> Result<Asked, Failure> {
     let wrong = |why: &str| {
         Failure::Failed(format!(
-            "{why}; usage: ed-clm import|read|print pdf|docx|outsider|replace-blocks [--fonts <directory>] [--want a,b]"
+            "{why}; usage: ed-clm import|read|print pdf|docx|outsider|replace-blocks|run [--fonts <directory>] [--want a,b]"
         ))
     };
     let mut args = args.iter();
@@ -128,6 +129,22 @@ pub fn answer(args: &[String], input: &[u8]) -> Result<Vec<u8>, Failure> {
             let doc = sound(&snapshot_in(input)?)?;
             let values = values_in(input)?;
             super::cleaned_copy(&doc, &registry, &values).map(|doc| doc.snapshot()).map_err(Failure::Refused)
+        }
+        ("run", None) => {
+            let doc = sound(&snapshot_in(input)?)?;
+            let said: Value = serde_json::from_slice(input)
+                .map_err(|_| Failure::Refused("a request that is no JSON".to_owned()))?;
+            let command = said
+                .get("command")
+                .and_then(Value::as_str)
+                .ok_or_else(|| Failure::Refused("the command is named under `command`".to_owned()))?;
+            let args = super::run::args_of(said.get("args"))
+                .ok_or_else(|| Failure::Refused("args are words, whole numbers, yes or no".to_owned()))?;
+            let actor = said.get("actor").and_then(Value::as_u64).unwrap_or(super::run::APPLICATION);
+            let suggest = said.get("suggest").and_then(Value::as_bool).unwrap_or(false);
+            super::run::run(&doc, &registry, actor, command, &args, suggest)
+                .map(|doc| doc.snapshot())
+                .map_err(Failure::Refused)
         }
         ("replace-blocks", None) => {
             let set_in = fonts()?;

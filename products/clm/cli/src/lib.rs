@@ -15,6 +15,7 @@ use ed_layout::{Geometry, Paginator, Policy, Resources};
 use ed_text::Font;
 
 pub mod blocks;
+pub mod run;
 pub mod verbs;
 
 /// The sheet of a document that says nothing about its own: A4 with margins of an inch.

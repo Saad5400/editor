@@ -7,9 +7,6 @@ use std::sync::Arc;
 use ed_api::model::{AttrValue, Document, Node, NodeId, TextProps};
 use ed_api::{Name, Registry, Tx, attr_key};
 
-/// The actor the application's own changes are made as: one no page is ever given.
-pub const APPLICATION: u64 = 1 << 62;
-
 /// The text of a block made what another block's is: what it held deleted, the other's text put in
 /// with the looks and objects each stretch has there.
 pub fn replace_text(tx: &mut Tx<'_>, into: NodeId, from: &Node) -> Result<(), String> {
@@ -48,7 +45,7 @@ pub fn with_blocks_from(
     wanted: &Document,
     names: &[String],
 ) -> Result<Document, String> {
-    let actor = ed_api::base::ActorId::new(APPLICATION);
+    let actor = ed_api::base::ActorId::new(crate::run::APPLICATION);
     let mut next = 1_u64;
     let bytes = doc.snapshot();
     Document::from_snapshot_observing(&bytes, |seen, end| {
