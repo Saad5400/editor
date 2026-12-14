@@ -318,6 +318,7 @@ dependencies = [
  "ed-plugin-rule",
  "ed-plugin-suggest",
  "ed-plugin-table",
+ "ed-sync",
  "ed-text",
  "serde_json",
 ]

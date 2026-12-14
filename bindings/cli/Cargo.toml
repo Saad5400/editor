@@ -34,6 +34,7 @@ ed-docx.workspace = true
 ed-html.workspace = true
 ed-layout.workspace = true
 ed-pdf.workspace = true
+ed-sync.workspace = true
 ed-plugin-clause.workspace = true
 ed-plugin-comment.workspace = true
 ed-plugin-document.workspace = true

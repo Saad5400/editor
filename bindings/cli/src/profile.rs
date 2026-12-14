@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use ed_api::inline::Fonts;
-use ed_api::model::Document;
+use ed_api::model::{AllowAll, Document, Policy};
 use ed_api::{Plugin, Registry, Tx};
 use ed_bind_server::Reader;
 use serde_json::Value;
@@ -39,6 +39,11 @@ pub trait Profile: Send + Sync {
     /// A picture written into its own address (`data:`), as the documents of this profile write them.
     fn written(&self) -> fn(&str) -> Option<Vec<u8>> {
         written_picture
+    }
+
+    /// What the holder of a seat of this name may do, for `save`; `None` for no seat, who may do nothing.
+    fn seat(&self, name: &str) -> Option<Arc<dyn Policy>> {
+        (name == "writer").then(|| Arc::new(AllowAll) as Arc<dyn Policy>)
     }
 
     /// What fills the fields of the copy for outsiders, from the request: `values` by the fields' names,

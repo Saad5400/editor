@@ -53,5 +53,5 @@ for (ADRs 0028, 0029, 0035) needs no room: a document in, a projection or a file
 
 ## Not built yet
 
-`save` (the replay of a host's commits, step S4); ids of a clean copy renumbered to one actor; an
+Ids of a clean copy renumbered to one actor; an
 allow-list of attributes for outsiders.

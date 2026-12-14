@@ -365,3 +365,26 @@ fn what_is_no_request_is_refused_with_exit_two_and_a_reason() {
         assert_eq!(ed(args, &snapshot).1, 1, "{args:?}");
     }
 }
+
+#[test]
+fn save_keeps_what_an_editor_wrote_and_drops_what_a_reader_wrote() {
+    use ed_api::base::{ActorId, ElemId};
+    use ed_model::{Anchor, Op, TextProps, Txn};
+    let blank = ed_clm_cli::product::blank_by(5).unwrap();
+    let paragraph = ElemId::new(ActorId::new(5), 2).unwrap();
+    let typed = |actor: u64, words: &str| {
+        let op = Op::InsertText {
+            id0: ElemId::new(ActorId::new(actor), 10).unwrap(),
+            at: Anchor::Start(paragraph),
+            text: words.into(),
+            props: TextProps::Inherit,
+        };
+        base64(&Txn { actor: ActorId::new(actor), id: 1, base_seq: 0, ops: vec![op].into() }.encode())
+    };
+    let body = json!({"snapshot": base64(&blank.snapshot()), "seq": 0, "term": 1,
+        "seats": {"700": "editor", "900": "reader"}, "txns": [typed(700, "EDITOR-WROTE "), typed(900, "READER-WROTE ")]});
+    let said = json_of(&ok(&["save", "--want", "text"], body.to_string().as_bytes()));
+    let text = said["text"].as_str().unwrap();
+    assert!(text.contains("EDITOR-WROTE") && !text.contains("READER-WROTE"), "{said}");
+    assert_eq!(said["refused"], json!([2]));
+}

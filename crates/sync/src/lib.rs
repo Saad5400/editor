@@ -1,5 +1,6 @@
 //! The server side: one sequencer per document orders transactions into a log.
 
+mod host;
 mod store;
 mod versions;
 
@@ -10,6 +11,7 @@ use std::sync::Arc;
 use ed_base::ActorId;
 use ed_model::{Commit, CommitBody, DecodeError, Document, Op, Policy, Repair, Txn};
 
+pub use host::{Host, REPAIR_BIT, repair_actor};
 pub use store::{FileStore, Loaded, MemoryStore, Store, StoreError, frame, unframe};
 pub use versions::Version;
 
@@ -108,6 +110,25 @@ impl Sequencer {
     pub fn with_repair(mut self, actor: ActorId, first_counter: u64, repair: Arc<dyn Repair>) -> Self {
         self.repair = Some((actor, repair, first_counter));
         self
+    }
+
+    /// Go on from a state another sequencer made: its commits up to `seq` are not in this log, and
+    /// `acked` is, per actor, the last transaction it took.
+    #[must_use]
+    pub fn resumed(mut self, seq: u64, acked: BTreeMap<ActorId, u64>) -> Self {
+        self.base = seq;
+        self.acked = acked;
+        self
+    }
+
+    /// Per actor, the last transaction committed, before the checkpoint or since.
+    pub fn all_acked(&self) -> BTreeMap<ActorId, u64> {
+        let mut acked = self.acked.clone();
+        for (actor, txn) in self.by_txn.keys() {
+            let last = acked.entry(*actor).or_default();
+            *last = (*last).max(*txn);
+        }
+        acked
     }
 
     /// The first id counter the repairing actor has not used; to be stored with the log.

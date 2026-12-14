@@ -8,6 +8,7 @@
 //! | `print pdf\|docx` | `{"snapshot": base64, "notes": […], …}` and how the file is wanted, as `POST …/pdf` took it | the file, with the notes as comments (`crate::run::noted`) |
 //! | `outsider` | `{"snapshot": base64, "values": {…}}` | the snapshot someone outside is handed |
 //! | `run` | `{"snapshot": base64, "command": name, "args": {…}, "actor": n, "suggest": bool}` | the snapshot after the command (`crate::run`) |
+//! | `save [--want …]` | `{"snapshot": base64, "seq": n, "term": t, "txns": [base64], "seats": {actor: seat}, …}` | the snapshot the transactions make where their writers may write (`crate::save`) |
 //! | `replace-blocks [--want …]` | `{"snapshot": base64, "from": base64 \| "old": what the profile reads, "blocks": [name, …], "suggested_by": who}` | `{"snapshot": base64, …wanted}`: the named blocks as the other has them (`crate::blocks`), or as `who` suggests them |
 //!
 //! What may be wanted: `text`, `html`, `places` (where fields stand on the file's pages), what the
@@ -68,7 +69,7 @@ struct Asked {
 fn asked(args: &[String]) -> Result<Asked, Failure> {
     let wrong = |why: &str| {
         Failure::Failed(format!(
-            "{why}; usage: editor-cli [--profile <name>] import|read|print pdf|docx|outsider|replace-blocks|run [--fonts <directory>] [--want a,b]"
+            "{why}; usage: editor-cli [--profile <name>] import|read|print pdf|docx|outsider|replace-blocks|run|save [--fonts <directory>] [--want a,b]"
         ))
     };
     let mut args = args.iter().peekable();
@@ -175,6 +176,12 @@ pub fn answer(args: &[String], input: &[u8]) -> Result<Vec<u8>, Failure> {
                 .map_err(Failure::Refused)
         }
         ("replace-blocks", None) => replace_blocks(*profile, &registry, input, &asked.want, &fonts),
+        ("save", None) => {
+            let registry = Arc::new(registry);
+            let (host, mut said) = crate::save::replay(*profile, &registry, input)?;
+            wanted(host.state(), &registry, *profile, &asked.want, &fonts, &mut said)?;
+            Ok(Value::Object(said).to_string().into_bytes())
+        }
         (verb, kind) => Err(Failure::Failed(format!("no such verb: {verb} {}", kind.unwrap_or_default()))),
     }
 }

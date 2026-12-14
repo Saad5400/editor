@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use ed_api::Plugin;
 use ed_api::inline::Fonts;
-use ed_api::model::Document;
+use ed_api::model::{Document, Policy};
 use ed_bind_server::Reader;
 use serde_json::Value;
 
@@ -34,6 +34,11 @@ impl Profile for Clm {
 
     fn written(&self) -> fn(&str) -> Option<Vec<u8>> {
         ed_clm_cli::import::picture_bytes
+    }
+
+    fn seat(&self, name: &str) -> Option<Arc<dyn Policy>> {
+        let seat = ed_clm_cli::product::Seat::named(name)?;
+        Some(Arc::new(ed_clm_cli::product::Seats::new(seat)))
     }
 
     fn outsider_fill(&self, request: &Value) -> Result<Fill, Failure> {

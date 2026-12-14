@@ -143,3 +143,49 @@ fn a_file_carries_the_notes_and_the_suggestions_the_application_gives() {
     let file = ok(&["print", "docx", "--fonts", &fonts], body.as_bytes());
     assert!(file.windows(17).any(|at| at == b"word/comments.xml"));
 }
+
+#[test]
+fn a_save_keeps_what_writers_did_drops_what_others_did_and_takes_nothing_twice() {
+    use ed_api::model::{Anchor, TextProps, Txn};
+    let paragraph = ElemId::new(ActorId::new(1), 2).unwrap();
+    let typed = |actor: u64, txn: u64, words: &str| {
+        let op = Op::InsertText {
+            id0: ElemId::new(ActorId::new(actor), txn * 100).unwrap(),
+            at: Anchor::Start(paragraph),
+            text: words.into(),
+            props: TextProps::Inherit,
+        };
+        base64(&Txn { actor: ActorId::new(actor), id: txn, base_seq: 0, ops: vec![op].into() }.encode())
+    };
+    let txns = [typed(7, 1, "WRITER-ONE "), typed(9, 1, "READER-TRIED "), typed(7, 2, "WRITER-TWO ")];
+    let save = |seats: Value, hash: Option<&str>, acked: Value, rebase: bool| -> Value {
+        let body = json!({"snapshot": base64(&blank()), "seq": 40, "term": 3, "acked": acked,
+            "seats": seats, "txns": txns, "hash": hash, "rebase": rebase});
+        serde_json::from_slice(&ok(&["save", "--want", "text"], body.to_string().as_bytes())).unwrap()
+    };
+    let all = save(json!({"7": "writer", "9": "writer"}), None, json!({}), false);
+    assert_eq!((all["seq"].as_u64(), all["same"].as_bool()), (Some(43), Some(false)));
+    // The host's own state hash said back: the save is the same document the host holds.
+    let host = all["state_hash"].as_str().unwrap();
+    assert_eq!(
+        save(json!({"7": "writer", "9": "writer"}), Some(host), json!({}), false)["same"],
+        json!(true)
+    );
+    // A reader, or an actor nobody seated, keeps its place and writes nothing; the rest is kept.
+    for seats in [json!({"7": "writer", "9": "reader"}), json!({"7": "writer"})] {
+        let saved = save(seats, Some(host), json!({}), false);
+        let text = saved["text"].as_str().unwrap();
+        assert!(text.contains("WRITER-ONE") && text.contains("WRITER-TWO"), "{saved}");
+        assert!(!text.contains("READER-TRIED"), "{saved}");
+        assert_eq!(
+            (saved["refused"].clone(), saved["seq"].clone(), saved["same"].clone()),
+            (json!([42]), json!(43), json!(false))
+        );
+        assert_eq!(saved["acked"], json!({"7": 2, "9": 1}));
+    }
+    // Saved before: a writer's transaction is not taken again, and none is put where it was not.
+    let again = save(json!({"7": "writer", "9": "writer"}), None, json!({"7": 1}), true);
+    assert_eq!((again["stale"].clone(), again["seq"].clone()), (json!([0]), json!(42)));
+    assert_eq!(again["text"].as_str().unwrap().matches("WRITER-ONE").count(), 0);
+    assert_eq!(ed(&["save"], br#"{"snapshot": "AAAA", "seq": 0, "term": 1, "txns": []}"#).1, 2);
+}
