@@ -20,8 +20,8 @@ pub use ed_layout as layout;
 pub use ed_model as model;
 pub use name::{Name, attr_key, kind_id, prop_key, range_kind};
 pub use prose::{
-    CarriesFn, Ended, EndsFn, Fold, FoldsFn, GridFn, Laid, Landmarks, LinkFn, ListsFn, NotesFn, OverFn,
-    Picked, PicksFn, Stands, TITLES, TitleFn, starts_at_right,
+    CarriesFn, EndPages, Ended, EndsFn, Fold, FoldsFn, GridFn, Laid, Landmarks, LinkFn, ListsFn, NotesFn,
+    OverFn, Picked, PicksFn, Stands, TITLES, TitleFn, starts_at_right,
 };
 pub use registry::{CORE, CommitRepair, Plugin, ROUNDS, RegisterError, Registrar, Registry};
 pub use schema::{AttrSpec, Content, NodeSpec, Problem, PropSpec, Schema, Scope, ValueType};

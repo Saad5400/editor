@@ -210,6 +210,8 @@ pub struct Sheet<'a> {
     pub shown: usize,
     /// The block its section starts at; `None` in the document's own section.
     pub section: Option<NodeId>,
+    /// The page is the first of its section.
+    pub first: bool,
     pub(crate) layouts: &'a Layouts,
     pub(crate) policy: &'a Policy,
     pub(crate) labels: &'a Labels,

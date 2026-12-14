@@ -425,6 +425,14 @@ impl Registrar<'_> {
         self.build.said.ends.push(Arc::new(ends));
     }
 
+    /// Whether even pages have ends of their own, for whoever reads the document as prose.
+    pub fn even_pages<F>(&mut self, even: F)
+    where
+        F: Fn(&ed_model::Document) -> bool + Send + Sync + 'static,
+    {
+        self.build.said.evens.push(Arc::new(even));
+    }
+
     /// What the children of a node are labelled with, where that depends on the children before: the
     /// number of a list item. The function is handed the shown children of one node in order and answers
     /// with a label or none for each. It reads nodes, never pages.

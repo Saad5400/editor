@@ -24,6 +24,8 @@ pub struct Prose {
     /// page's number and `{pages}` for how many there are.
     pub head: Option<End>,
     pub foot: Option<End>,
+    /// Even pages show ends of their own (`End::even`, `OwnEnd::even`): Word's even and odd heads.
+    pub even_pages: bool,
     /// How many columns the text of its pages is set in and the room between two: one where it
     /// says nothing.
     pub columns: (usize, Au),
@@ -42,6 +44,22 @@ pub struct ProseSection {
     pub first_number: Option<usize>,
     /// Where its pages show their number and in what words, and how the numbers are written.
     pub numbers: Option<SectionNumbers>,
+    /// What it has at the head and the foot of its pages of its own; what it does not have is the
+    /// section's before it.
+    pub head: Option<OwnEnd>,
+    pub foot: Option<OwnEnd>,
+}
+
+/// What a section has of its own at one end of its pages: for every page, its first page, its
+/// even pages. Each that is `None` is the section's before it; the first page's is only its own.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct OwnEnd {
+    pub edge: Option<Au>,
+    /// Its first page shows nothing at this end.
+    pub skip_first: bool,
+    pub every: Option<Vec<Piece>>,
+    pub first: Option<Vec<Piece>>,
+    pub even: Option<Vec<Piece>>,
 }
 
 /// A section's page numbers: at the head or the foot, a line whose text says `{page}` and
@@ -63,6 +81,8 @@ pub struct End {
     pub pieces: Vec<Piece>,
     /// What stands there on the first page in place of it: other words for that page.
     pub first: Option<Vec<Piece>>,
+    /// What stands there on even pages where they have ends of their own.
+    pub even: Option<Vec<Piece>>,
 }
 
 /// A note about a stretch of text: who wrote it, and its words.

@@ -440,6 +440,7 @@ impl Paginator {
                         pages: 1,
                         shown: 1,
                         section,
+                        first: true,
                         layouts: &self.layouts,
                         policy: &self.policy,
                         labels: &self.labels,
@@ -630,6 +631,11 @@ impl Paginator {
                 pages: self.pages.len(),
                 shown: made.shown,
                 section: made.section,
+                first: page == 0
+                    || self
+                        .pages
+                        .get(page.saturating_sub(1))
+                        .is_some_and(|before| before.section != made.section),
                 layouts: &self.layouts,
                 policy: &self.policy,
                 labels: &self.labels,
@@ -879,6 +885,11 @@ impl Paginator {
             pages,
             shown: page.shown,
             section: page.section,
+            first: number <= 1
+                || self
+                    .pages
+                    .get(number.saturating_sub(2))
+                    .is_some_and(|before| before.section != page.section),
             layouts: &self.layouts,
             policy: &self.policy,
             labels: &self.labels,

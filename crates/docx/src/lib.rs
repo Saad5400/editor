@@ -9,7 +9,7 @@ mod zip;
 use core::fmt::Write;
 
 use ed_display::Color;
-use ed_inline::{End, Prose, ProseSection};
+use ed_inline::{Piece, Prose, ProseSection};
 
 use crate::part::{Book, Part, twips};
 
@@ -87,12 +87,14 @@ fn styles(family: Option<&str>, complex: Option<&str>, loose_ends: bool) -> Stri
     out
 }
 
-/// Word reads the file as one of its own day, not as an old one it must stay close to.
-const SETTINGS: &str = concat!(
-    r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
-    r#"<w:compat><w:compatSetting w:name="compatibilityMode" "#,
-    r#"w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>"#,
-);
+/// Word reads the file as one of its own day, not as an old one it must stay close to; even pages
+/// have heads and feet of their own where the document says so.
+fn settings(even_pages: bool) -> String {
+    let even = if even_pages { "<w:evenAndOddHeaders/>" } else { "" };
+    format!(
+        r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{even}<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>"#
+    )
+}
 
 /// The links of one part, as the file that lists them.
 fn links(part: &Part, more: &[(&str, &str, &str)]) -> String {
@@ -116,13 +118,13 @@ fn links(part: &Part, more: &[(&str, &str, &str)]) -> String {
     out
 }
 
-/// What stands at one end of every page, as a part of its own.
-fn end(book: &mut Book<'_>, end: &End, tag: &str) -> Part {
+/// What stands at one end of pages, as a part of its own.
+fn end(book: &mut Book<'_>, pieces: &[Piece], tag: &str) -> Part {
     let mut part = Part::new(true);
     let _ = write!(part.xml, "{XML}<w:{tag} {SPACES}>");
-    book.pieces(&mut part, &end.pieces);
+    book.pieces(&mut part, pieces);
     // A part holds a paragraph at least.
-    if end.pieces.is_empty() {
+    if pieces.is_empty() {
         part.xml.push_str("<w:p/>");
     }
     let _ = write!(part.xml, "</w:{tag}>");
@@ -167,33 +169,6 @@ fn root(about: bool, kinds: &mut String) -> String {
     root
 }
 
-/// Which parts stand at the ends of a section's pages — there is a head, a foot, a head and a foot
-/// of the first page's own — written into the section's settings. Where one end is left off the
-/// first page, or has other words there, that page is a title's page with ends of its own: its own
-/// words, none for an end that is left off, the same again for an end that says nothing of it.
-/// Whether the first page is such a page.
-fn references(out: &mut String, prose: &Prose, [head, foot, first_head, first_foot]: [bool; 4]) -> bool {
-    let skips = |end: &Option<End>| end.as_ref().is_some_and(|end| end.skip_first);
-    let title_page = skips(&prose.head) || skips(&prose.foot) || first_head || first_foot;
-    if head {
-        out.push_str(r#"<w:headerReference w:type="default" r:id="rIdHead"/>"#);
-        if first_head {
-            out.push_str(r#"<w:headerReference w:type="first" r:id="rIdHeadFirst"/>"#);
-        } else if title_page && !skips(&prose.head) {
-            out.push_str(r#"<w:headerReference w:type="first" r:id="rIdHead"/>"#);
-        }
-    }
-    if foot {
-        out.push_str(r#"<w:footerReference w:type="default" r:id="rIdFoot"/>"#);
-        if first_foot {
-            out.push_str(r#"<w:footerReference w:type="first" r:id="rIdFootFirst"/>"#);
-        } else if title_page && !skips(&prose.foot) {
-            out.push_str(r#"<w:footerReference w:type="first" r:id="rIdFoot"/>"#);
-        }
-    }
-    title_page
-}
-
 /// Text set in columns is set so in Word: as many, as far apart, each as wide as the others.
 fn columns(xml: &mut String, (count, gap): (usize, ed_base::Au)) {
     if count > 1 {
@@ -204,16 +179,17 @@ fn columns(xml: &mut String, (count, gap): (usize, ed_base::Au)) {
 /// The sections of prose: those it says, or its one section on its sheet.
 fn sections_of(prose: &Prose) -> Vec<ProseSection> {
     if prose.sections.is_empty() {
-        vec![ProseSection { at: 0, sheet: prose.sheet, first_number: None, numbers: None }]
+        vec![ProseSection {
+            at: 0,
+            sheet: prose.sheet,
+            first_number: None,
+            numbers: None,
+            head: None,
+            foot: None,
+        }]
     } else {
         prose.sections.clone()
     }
-}
-
-/// Where one section's head or foot is, by relation: `Some` for each end it names.
-struct Ends {
-    head: Option<String>,
-    foot: Option<String>,
 }
 
 /// What a section's page numbers are written in, as Word names it.
@@ -225,23 +201,13 @@ fn number_format(digits: ed_inline::Digits) -> &'static str {
     }
 }
 
-/// A section's own properties: its ends, its sheet, its numbers and its columns.
-fn section_xml(prose: &Prose, section: &ProseSection, ends: &Ends, first: Option<[bool; 4]>) -> String {
+/// A section's own properties: the parts at its ends, its sheet, its numbers and its columns.
+fn section_xml(prose: &Prose, section: &ProseSection, ends: &SectionEnds) -> String {
     let mut xml = String::from("<w:sectPr>");
-    let title_page = if let Some(has) = first {
-        references(&mut xml, prose, has)
-    } else {
-        if let Some(id) = &ends.head {
-            let _ = write!(xml, r#"<w:headerReference w:type="default" r:id="{id}"/>"#);
-        }
-        if let Some(id) = &ends.foot {
-            let _ = write!(xml, r#"<w:footerReference w:type="default" r:id="{id}"/>"#);
-        }
-        false
-    };
+    xml.push_str(&ends.references);
     let sheet = section.sheet;
     let (left, right) = if sheet.rtl { (sheet.end, sheet.start) } else { (sheet.start, sheet.end) };
-    let edge = |end: Option<&End>, margin| twips(end.map_or(margin, |end| end.edge).min(margin));
+    let edge = |edge: Option<ed_base::Au>, margin| twips(edge.map_or(margin, |edge| edge.min(margin)));
     let orient = if sheet.width > sheet.height { r#" w:orient="landscape""# } else { "" };
     let _ = write!(
         xml,
@@ -252,8 +218,8 @@ fn section_xml(prose: &Prose, section: &ProseSection, ends: &Ends, first: Option
         twips(right),
         twips(sheet.bottom),
         twips(left),
-        edge(prose.head.as_ref(), sheet.top),
-        edge(prose.foot.as_ref(), sheet.bottom),
+        edge(ends.edges[0], sheet.top),
+        edge(ends.edges[1], sheet.bottom),
     );
     let format = section.numbers.as_ref().map(|numbers| number_format(numbers.digits));
     if format.is_some() || section.first_number.is_some() {
@@ -267,7 +233,7 @@ fn section_xml(prose: &Prose, section: &ProseSection, ends: &Ends, first: Option
         xml.push_str("/>");
     }
     columns(&mut xml, prose.columns);
-    if title_page {
+    if ends.title_page {
         xml.push_str("<w:titlePg/>");
     }
     if sheet.rtl {
@@ -280,58 +246,192 @@ fn section_xml(prose: &Prose, section: &ProseSection, ends: &Ends, first: Option
 /// A part made for the file besides the document: its relation, kind, name and what it holds.
 type Extra = (String, &'static str, String, Part);
 
-/// The head and the foot each section names, and the parts made for them: a section's numbers
-/// stand in a head or a foot of its own, the document's with a line for them.
-fn section_ends(book: &mut Book<'_>, prose: &Prose, sections: &[ProseSection]) -> (Vec<Ends>, Vec<Extra>) {
-    let mut extra: Vec<Extra> = Vec::new();
-    let any_numbers =
-        |head: bool| sections.iter().any(|section| section.numbers.as_ref().is_some_and(|n| n.head == head));
-    let mut ends_of = Vec::new();
-    for (index, section) in sections.iter().enumerate() {
-        let mut ends = Ends { head: None, foot: None };
-        for at_head in [true, false] {
-            let (base, tag, kind, id) = if at_head {
-                (&prose.head, "hdr", "header", "rIdHead")
-            } else {
-                (&prose.foot, "ftr", "footer", "rIdFoot")
-            };
-            let slot = if at_head { &mut ends.head } else { &mut ends.foot };
-            match section.numbers.as_ref().filter(|numbers| numbers.head == at_head) {
-                Some(numbers) => {
-                    let mut pieces = base.as_ref().map(|end| end.pieces.clone()).unwrap_or_default();
-                    pieces.push(ed_inline::Piece::Text(numbers.line.clone()));
-                    let edge = base.as_ref().map_or(ed_base::Au::ZERO, |end| end.edge);
-                    let part = end(book, &End { edge, skip_first: false, pieces, first: None }, tag);
-                    let name = format!("{kind}{}.xml", index.saturating_add(3));
-                    let own_id = format!("{id}S{index}");
-                    extra.push((own_id.clone(), kind, name, part));
-                    *slot = Some(own_id);
-                }
-                None if base.is_some() => *slot = Some(id.to_owned()),
-                // Word gives a section that names no head the one before it had: one that has
-                // none where another has numbers names an empty one.
-                None if any_numbers(at_head) => *slot = Some(format!("{id}None")),
-                None => {}
+/// The pages of a section a part stands on, as Word names them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    Every,
+    First,
+    Even,
+}
+
+/// What a part at an end of pages holds: the words of a section's own (by its index; the
+/// document's own is the first) of a kind, or none; and, where a section shows its numbers at
+/// that end, a line with them (by that section's index).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Holds {
+    head: bool,
+    words: Option<(Kind, usize)>,
+    numbers: Option<usize>,
+}
+
+impl Holds {
+    /// The relation the part is named by and the name of its file.
+    fn named(self) -> (String, String) {
+        let (end, kind) = if self.head { ("Head", "header") } else { ("Foot", "footer") };
+        let said = match (self.words, self.numbers) {
+            (Some((Kind::Every, 0)), None) => return (format!("rId{end}"), format!("{kind}1.xml")),
+            (Some((Kind::First, 0)), None) => return (format!("rId{end}First"), format!("{kind}2.xml")),
+            (Some((Kind::Every, _)) | None, Some(at)) => {
+                return (format!("rId{end}S{at}"), format!("{kind}{}.xml", at.saturating_add(3)));
+            }
+            (None, None) => return (format!("rId{end}None"), format!("{kind}9.xml")),
+            (Some((Kind::Every, from)), None) => format!("Own{from}"),
+            (Some((Kind::First, from)), None) => format!("First{from}"),
+            (Some((Kind::Even, from)), None) => format!("Even{from}"),
+            (Some((Kind::First, _)), Some(at)) => format!("FirstS{at}"),
+            (Some((Kind::Even, _)), Some(at)) => format!("EvenS{at}"),
+        };
+        (format!("rId{end}{said}"), format!("{kind}-{said}.xml"))
+    }
+}
+
+/// What a section names at the ends of its pages, written into its settings; how far each end
+/// stands from the sheet's edge; whether its first page has ends of its own.
+struct SectionEnds {
+    references: String,
+    edges: [Option<ed_base::Au>; 2],
+    title_page: bool,
+}
+
+/// What a section shows at one end of its pages, of a kind: its own, or the section's before it;
+/// a first page's only its own. With the section whose it is.
+fn shown<'a>(
+    prose: &'a Prose,
+    sections: &'a [ProseSection],
+    at: usize,
+    head: bool,
+    kind: Kind,
+) -> Option<(&'a [Piece], usize)> {
+    let document = if head { prose.head.as_ref() } else { prose.foot.as_ref() };
+    let own = |index: usize| {
+        let section = sections.get(index)?;
+        let end = if head { section.head.as_ref() } else { section.foot.as_ref() }?;
+        match kind {
+            Kind::Every => end.every.as_deref(),
+            Kind::First => end.first.as_deref(),
+            Kind::Even => end.even.as_deref(),
+        }
+    };
+    let from_document = || {
+        let end = document?;
+        match kind {
+            Kind::Every => Some(end.pieces.as_slice()),
+            Kind::First => end.first.as_deref(),
+            Kind::Even => end.even.as_deref(),
+        }
+        .map(|pieces| (pieces, 0))
+    };
+    if kind == Kind::First {
+        return if at == 0 { from_document() } else { own(at).map(|pieces| (pieces, at)) };
+    }
+    (1..=at).rev().find_map(|index| own(index).map(|pieces| (pieces, index))).or_else(from_document)
+}
+
+/// Whether a section's first page shows nothing of its own at one end.
+fn skips_first(prose: &Prose, section: &ProseSection, at: usize, head: bool) -> bool {
+    if at == 0 {
+        let end = if head { prose.head.as_ref() } else { prose.foot.as_ref() };
+        return end.is_some_and(|end| end.skip_first);
+    }
+    let end = if head { section.head.as_ref() } else { section.foot.as_ref() };
+    end.is_some_and(|end| end.skip_first)
+}
+
+/// The parts at the ends of pages each section names, made where it is the first to name one; and
+/// the parts made. A section names every part its pages show — its own, or the same again as the
+/// section's before it — so that Word, which gives a section that names none the one before it,
+/// shows what this editor does; a part with nothing in it where one end shows nothing that another
+/// section shows something at.
+fn section_ends(
+    book: &mut Book<'_>,
+    prose: &Prose,
+    sections: &[ProseSection],
+) -> (Vec<SectionEnds>, Vec<Extra>) {
+    let mut named: Vec<Vec<(bool, Kind, Option<Holds>)>> = Vec::new();
+    let mut title_pages = Vec::new();
+    for (at, section) in sections.iter().enumerate() {
+        let title_page = [true, false].into_iter().any(|head| {
+            skips_first(prose, section, at, head) || shown(prose, sections, at, head, Kind::First).is_some()
+        });
+        title_pages.push(title_page);
+        let mut parts = Vec::new();
+        for head in [true, false] {
+            let numbers = section.numbers.as_ref().is_some_and(|numbers| numbers.head == head).then_some(at);
+            let kinds = [(Kind::Every, true), (Kind::First, title_page), (Kind::Even, prose.even_pages)];
+            for (kind, _) in kinds.into_iter().filter(|(_, used)| *used) {
+                let words = match kind {
+                    Kind::First if !skips_first(prose, section, at, head) => {
+                        shown(prose, sections, at, head, Kind::First)
+                            .map(|(_, from)| (Kind::First, from))
+                            .or_else(|| {
+                                shown(prose, sections, at, head, Kind::Every)
+                                    .map(|(_, from)| (Kind::Every, from))
+                            })
+                    }
+                    Kind::First => None,
+                    kind => shown(prose, sections, at, head, kind).map(|(_, from)| (kind, from)),
+                };
+                let holds = (words.is_some() || numbers.is_some()).then_some(Holds { head, words, numbers });
+                parts.push((head, kind, holds));
             }
         }
-        ends_of.push(ends);
+        named.push(parts);
     }
-    for (at_head, kind, tag, id) in
-        [(true, "header", "hdr", "rIdHeadNone"), (false, "footer", "ftr", "rIdFootNone")]
-    {
-        let named = |ends: &Ends| {
-            if at_head { ends.head.as_deref() == Some(id) } else { ends.foot.as_deref() == Some(id) }
-        };
-        if ends_of.iter().any(named) {
-            let part = end(
-                book,
-                &End { edge: ed_base::Au::ZERO, skip_first: false, pieces: Vec::new(), first: None },
-                tag,
-            );
-            extra.push((id.to_owned(), kind, format!("{kind}9.xml"), part));
+    let [any_head, any_foot] = [true, false]
+        .map(|head| named.iter().flatten().any(|(at_head, _, holds)| *at_head == head && holds.is_some()));
+    let mut extra: Vec<(Holds, Extra)> = Vec::new();
+    let mut all = Vec::new();
+    for (at, names) in named.into_iter().enumerate() {
+        let mut references = String::new();
+        for (head, kind, holds) in names {
+            // The document's own first and even pages show nothing where no part is named.
+            let holds = match holds {
+                Some(holds) => holds,
+                None if (if head { any_head } else { any_foot }) && (at > 0 || kind == Kind::Every) => {
+                    Holds { head, words: None, numbers: None }
+                }
+                None => continue,
+            };
+            if !extra.iter().any(|(made, _)| *made == holds) {
+                let mut pieces = holds
+                    .words
+                    .and_then(|(kind, from)| shown(prose, sections, from, head, kind))
+                    .map(|(pieces, _)| pieces.to_vec())
+                    .unwrap_or_default();
+                let line = holds.numbers.and_then(|index| sections.get(index)?.numbers.as_ref());
+                if let Some(numbers) = line {
+                    pieces.push(Piece::Text(numbers.line.clone()));
+                }
+                let (tag, kind_name) = if head { ("hdr", "header") } else { ("ftr", "footer") };
+                let part = end(book, &pieces, tag);
+                let (id, name) = holds.named();
+                extra.push((holds, (id, kind_name, name, part)));
+            }
+            let (id, _) = holds.named();
+            let element = if head { "headerReference" } else { "footerReference" };
+            let kind = match kind {
+                Kind::Every => "default",
+                Kind::First => "first",
+                Kind::Even => "even",
+            };
+            let _ = write!(references, r#"<w:{element} w:type="{kind}" r:id="{id}"/>"#);
         }
+        let edges = [true, false].map(|head| {
+            let own = (1..=at).rev().find_map(|index| {
+                let section = sections.get(index)?;
+                let end = if head { section.head.as_ref() } else { section.foot.as_ref() }?;
+                end.edge
+            });
+            let document = if head { prose.head.as_ref() } else { prose.foot.as_ref() };
+            own.or_else(|| document.map(|end| end.edge))
+        });
+        all.push(SectionEnds {
+            references,
+            edges,
+            title_page: title_pages.get(at).copied().unwrap_or(false),
+        });
     }
-    (ends_of, extra)
+    (all, extra.into_iter().map(|(_, made)| made).collect())
 }
 
 /// The document as a Word file. Each section but the last ends with an empty paragraph that holds
@@ -347,22 +447,12 @@ pub fn export_with_complex_font(prose: &Prose, sources: &Sources<'_>, complex: O
     let mut book = Book::new(sources, needs_direction);
     let mut body = Part::new(false);
     let _ = write!(body.xml, "{XML}<w:document {SPACES}><w:body>");
-    let head = prose.head.as_ref().map(|head| end(&mut book, head, "hdr"));
-    let foot = prose.foot.as_ref().map(|foot| end(&mut book, foot, "ftr"));
-    // Other words for the first page, where an end has them: a part of their own.
-    let mut own = |found: &Option<End>, tag: &str| {
-        let pieces = found.as_ref()?.first.clone()?;
-        Some(end(&mut book, &End { edge: ed_base::Au::ZERO, skip_first: false, pieces, first: None }, tag))
-    };
-    let (first_head, first_foot) = (own(&prose.head, "hdr"), own(&prose.foot, "ftr"));
     let sections = sections_of(prose);
     let (ends_of, extra) = section_ends(&mut book, prose, &sections);
-    let has = [head.is_some(), foot.is_some(), first_head.is_some(), first_foot.is_some()];
     for (index, (section, ends)) in sections.iter().zip(&ends_of).enumerate() {
         let to = sections.get(index.saturating_add(1)).map_or(prose.body.len(), |next| next.at);
         book.pieces(&mut body, prose.body.get(section.at..to).unwrap_or(&[]));
-        let first = (index == 0 && section.numbers.is_none()).then_some(has);
-        let xml = section_xml(prose, section, ends, first);
+        let xml = section_xml(prose, section, ends);
         if index.saturating_add(1) < sections.len() {
             let _ = write!(body.xml, "<w:p><w:pPr>{xml}</w:pPr></w:p>");
         } else {
@@ -392,21 +482,7 @@ pub fn export_with_complex_font(prose: &Prose, sources: &Sources<'_>, complex: O
         more.push(("rIdComments", "comments", "comments.xml"));
     }
     let text = |text: String| text.into_bytes();
-    let mut files: Vec<(String, Vec<u8>)> = std::mem::take(&mut files_extra);
-    for (part, id, kind, name) in [
-        (&head, "rIdHead", "header", "header1.xml"),
-        (&foot, "rIdFoot", "footer", "footer1.xml"),
-        (&first_head, "rIdHeadFirst", "header", "header2.xml"),
-        (&first_foot, "rIdFootFirst", "footer", "footer2.xml"),
-    ] {
-        let Some(part) = part else { continue };
-        let _ = write!(kinds, r#"<Override PartName="/word/{name}" ContentType="{KINDS}.{kind}+xml"/>"#);
-        more.push((id, kind, name));
-        files.push((format!("word/{name}"), text(part.xml.clone())));
-        if !part.links.is_empty() || !part.leads.is_empty() {
-            files.push((format!("word/_rels/{name}.rels"), text(links(part, &[]))));
-        }
-    }
+    let files: Vec<(String, Vec<u8>)> = std::mem::take(&mut files_extra);
     // How the file's lists count, in a part of their own.
     let listed = !book.lists.is_empty();
     if listed {
@@ -425,7 +501,7 @@ pub fn export_with_complex_font(prose: &Prose, sources: &Sources<'_>, complex: O
         ("word/document.xml".to_owned(), text(body.xml.clone())),
         ("word/_rels/document.xml.rels".to_owned(), text(links(&body, &more))),
         ("word/styles.xml".to_owned(), text(styles(sources.family, complex, prose.loose_ends))),
-        ("word/settings.xml".to_owned(), text(format!("{XML}{SETTINGS}"))),
+        ("word/settings.xml".to_owned(), text(format!("{XML}{}", settings(prose.even_pages)))),
     ];
     if noted {
         all.push(("word/comments.xml".to_owned(), text(part::notes(&prose.notes))));

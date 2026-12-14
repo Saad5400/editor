@@ -71,11 +71,13 @@ pub const PAGE_HEAD: &str = "page-head";
 pub const PAGE_FOOT: &str = "page-foot";
 /// Give the document blocks for the head of every page, or for its foot, if it has none: one paragraph,
 /// holding `text` if there is some. With `first` true: blocks for the first page only, which stand
-/// there in place of the others.
+/// there in place of the others; with `even` true, for even pages. With `section` (the block a
+/// section starts at): that section's own, in place of the section's before it.
 pub const ADD_PAGE_HEAD: &str = "add-page-head";
 pub const ADD_PAGE_FOOT: &str = "add-page-foot";
 /// Take the blocks at the head of every page away, or those at its foot; with `first` true, those
-/// of the first page only.
+/// of the first page only; with `even`, of even pages. With `section`, that section's own: it
+/// shows the section's before it again.
 pub const REMOVE_PAGE_HEAD: &str = "remove-page-head";
 pub const REMOVE_PAGE_FOOT: &str = "remove-page-foot";
 /// How far the blocks at the head stand from the top of the sheet, and those at the foot end from its
@@ -89,10 +91,19 @@ pub const STORY_SKIP_FIRST: &str = "skip-first";
 /// place of the ones every other page has — other words for the first page. A document has at
 /// most one of these at each end, beside the one for every page.
 pub const STORY_FIRST: &str = "first-only";
+/// On the blocks at the head or the foot: `true` on those that stand on even pages, where the
+/// document says even pages have their own (`even-pages`).
+pub const STORY_EVEN: &str = "even-only";
+/// On the blocks at the head or the foot: the block the section they are of starts at, as its id.
+/// Without it they are the document's own section's. A section without its own blocks of a kind
+/// shows those of the section before it (ADR 0077).
+pub const STORY_SECTION: &str = "of-section";
+/// On the document: `true` where even pages show blocks at the head and the foot of their own.
+pub const EVEN_PAGES: &str = "even-pages";
 /// Say of the blocks at the head of pages, or of those at their foot, whether the first page shows
 /// them (`skip-first`: true, false or nothing) and how far they stand from the sheet's edge
 /// (`edge`, in 1/64 point, or nothing for the usual). With `first` true, of the blocks of the
-/// first page only.
+/// first page only; with `even` true, of even pages; with `section`, of that section's own.
 pub const SET_PAGE_HEAD: &str = "set-page-head";
 pub const SET_PAGE_FOOT: &str = "set-page-foot";
 /// The room between those blocks and the text of the page.
@@ -154,29 +165,109 @@ fn furnish(sheet: &Sheet<'_>, head: bool, list: &mut List) {
 
 /// The document's blocks for the head of every page, or for its foot: the first child of that kind.
 pub fn story(doc: &ed_api::model::Document, head: bool) -> Option<Arc<Node>> {
-    story_of(doc, head, false)
+    own_story(doc, head, Which::Every, None)
 }
 
 /// The document's blocks for the head of its first page only, or for its foot.
 pub fn first_story(doc: &ed_api::model::Document, head: bool) -> Option<Arc<Node>> {
-    story_of(doc, head, true)
+    own_story(doc, head, Which::First, None)
 }
 
-/// Whether blocks at an end of pages are those of the first page only.
-fn first_only(node: &Node) -> bool {
-    node.attr(attr_key(&Name::new(STORY_FIRST))) == Some(&AttrValue::Bool(true))
+/// The pages blocks at an end of pages stand on: every page, a section's first, even pages.
+pub use ed_api::EndPages as Which;
+
+fn flag(node: &Node, name: &str) -> bool {
+    node.attr(attr_key(&Name::new(name))) == Some(&AttrValue::Bool(true))
 }
 
-fn story_of(doc: &ed_api::model::Document, head: bool, first: bool) -> Option<Arc<Node>> {
-    let kind = kind_id(&Name::new(if head { PAGE_HEAD } else { PAGE_FOOT }));
-    let Body::Blocks(children) = doc.root().body() else {
-        return None;
-    };
-    children
-        .iter()
-        .map(ed_api::model::Child::node)
-        .find(|child| child.is_live() && child.kind() == kind && first_only(child) == first)
-        .cloned()
+fn which(node: &Node) -> Which {
+    if flag(node, STORY_FIRST) {
+        Which::First
+    } else if flag(node, STORY_EVEN) {
+        Which::Even
+    } else {
+        Which::Every
+    }
+}
+
+/// The section blocks at an end of pages are of: `None` for the document's own.
+fn section_of(node: &Node) -> Option<ed_api::model::NodeId> {
+    match node.attr(attr_key(&Name::new(STORY_SECTION))) {
+        Some(AttrValue::Str(id)) => id.parse().ok(),
+        _ => None,
+    }
+}
+
+/// Whether the document says even pages have ends of their own.
+pub fn even_pages(doc: &ed_api::model::Document) -> bool {
+    flag(doc.root(), EVEN_PAGES)
+}
+
+/// The blocks at the ends of pages, and the blocks the sections start at in order: read in one
+/// walk over the document's own children.
+pub(crate) struct Stories {
+    found: Vec<(Arc<Node>, bool, Which, Option<ed_api::model::NodeId>)>,
+    starts: Vec<ed_api::model::NodeId>,
+}
+
+impl Stories {
+    pub(crate) fn of(doc: &ed_api::model::Document) -> Self {
+        let (head, foot) = (kind_id(&Name::new(PAGE_HEAD)), kind_id(&Name::new(PAGE_FOOT)));
+        let mut found = Vec::new();
+        let mut starts = Vec::new();
+        if let Body::Blocks(children) = doc.root().body() {
+            for child in children.iter().map(ed_api::model::Child::node).filter(|child| child.is_live()) {
+                if child.kind() == head || child.kind() == foot {
+                    found.push((Arc::clone(child), child.kind() == head, which(child), section_of(child)));
+                } else if sections::starts(child) && !ed_api::is_hidden(child) {
+                    starts.push(child.id());
+                }
+            }
+        }
+        // Those of a section that is no longer one stand nowhere.
+        found.retain(|(.., section)| section.is_none_or(|section| starts.contains(&section)));
+        Self { found, starts }
+    }
+
+    /// A section's own blocks of a kind at one end.
+    fn own(&self, head: bool, kind: Which, section: Option<ed_api::model::NodeId>) -> Option<&Arc<Node>> {
+        self.found
+            .iter()
+            .find(|(_, at_head, which, of)| *at_head == head && *which == kind && *of == section)
+            .map(|(node, ..)| node)
+    }
+
+    /// The blocks of a kind a section shows at one end: its own, or the section's before it.
+    fn linked(&self, head: bool, kind: Which, section: Option<ed_api::model::NodeId>) -> Option<&Arc<Node>> {
+        let at = section.and_then(|section| self.starts.iter().position(|start| *start == section));
+        let before =
+            self.starts.iter().take(at.map_or(0, |at| at.saturating_add(1))).rev().copied().map(Some);
+        before.chain([None]).find_map(|section| self.own(head, kind, section))
+    }
+
+    /// Every set of blocks, the document's own section's first and each kind in order.
+    fn all(&self) -> impl Iterator<Item = (&Arc<Node>, bool, Which, Option<ed_api::model::NodeId>)> {
+        let sections = std::iter::once(None).chain(self.starts.iter().copied().map(Some));
+        let sections: Vec<_> = sections.collect();
+        [true, false].into_iter().flat_map(move |head| {
+            let sections = sections.clone();
+            sections.into_iter().flat_map(move |section| {
+                [Which::Every, Which::First, Which::Even].into_iter().filter_map(move |kind| {
+                    self.own(head, kind, section).map(|node| (node, head, kind, section))
+                })
+            })
+        })
+    }
+}
+
+/// A section's own blocks of a kind at one end of pages: `None` for the document's own section.
+pub fn own_story(
+    doc: &ed_api::model::Document,
+    head: bool,
+    kind: Which,
+    section: Option<ed_api::model::NodeId>,
+) -> Option<Arc<Node>> {
+    Stories::of(doc).own(head, kind, section).cloned()
 }
 
 /// A question: the blocks at the head and the foot of pages — for each there is, `where` it
@@ -187,8 +278,8 @@ pub const ENDS: &str = "ends";
 
 fn told(doc: &ed_api::model::Document, _: &Args) -> Vec<ed_api::Told> {
     let mut found = Vec::new();
-    for (head, first) in [(true, false), (true, true), (false, false), (false, true)] {
-        let Some(story) = story_of(doc, head, first) else { continue };
+    let stories = Stories::of(doc);
+    for (story, head, kind, section) in stories.all() {
         let Body::Blocks(children) = story.body() else { continue };
         let lines: Vec<String> = children
             .iter()
@@ -199,8 +290,13 @@ fn told(doc: &ed_api::model::Document, _: &Args) -> Vec<ed_api::Told> {
         let mut said = Args::new()
             .with("where", AttrValue::Str(Arc::from(if head { "head" } else { "foot" })))
             .with("text", AttrValue::Str(Arc::from(lines.join("\n"))));
-        if first {
-            said = said.with("first", AttrValue::Bool(true));
+        match kind {
+            Which::First => said = said.with("first", AttrValue::Bool(true)),
+            Which::Even => said = said.with("even", AttrValue::Bool(true)),
+            Which::Every => {}
+        }
+        if let Some(section) = section {
+            said = said.with("section", AttrValue::Str(Arc::from(section.to_string())));
         }
         if story.attr(attr_key(&Name::new(STORY_SKIP_FIRST))) == Some(&AttrValue::Bool(true)) {
             said = said.with("skip-first", AttrValue::Bool(true));
@@ -210,23 +306,68 @@ fn told(doc: &ed_api::model::Document, _: &Args) -> Vec<ed_api::Told> {
     found
 }
 
-/// Whether a command is about the blocks of the first page only.
-fn first(args: &Args) -> Result<bool, CommandError> {
-    match args.get("first") {
+fn yes(args: &Args, name: &str) -> Result<bool, CommandError> {
+    match args.get(name) {
         None | Some(AttrValue::Null) => Ok(false),
-        Some(AttrValue::Bool(first)) => Ok(*first),
-        Some(_) => Err(CommandError::BadArg(Arc::from("first"))),
+        Some(AttrValue::Bool(yes)) => Ok(*yes),
+        Some(_) => Err(CommandError::BadArg(Arc::from(name))),
     }
 }
 
-/// The blocks a page shows at one end: the first page its own where it has them, and otherwise
-/// those of every page — unless they say the first page does not show them.
+/// Which blocks a command is about: of the first page (`first`), of even pages (`even`), or of
+/// every page; of a section's own (`section`, the block it starts at) or of the document's.
+fn which_args(
+    doc: &ed_api::model::Document,
+    args: &Args,
+) -> Result<(Which, Option<ed_api::model::NodeId>), CommandError> {
+    let kind = match (yes(args, "first")?, yes(args, "even")?) {
+        (true, true) => return Err(CommandError::BadArg(Arc::from("even"))),
+        (true, false) => Which::First,
+        (false, true) => Which::Even,
+        (false, false) => Which::Every,
+    };
+    let section = match args.get("section") {
+        None | Some(AttrValue::Null) => None,
+        Some(AttrValue::Str(id)) => {
+            let found = id.parse().ok().filter(|id| Stories::of(doc).starts.contains(id));
+            Some(found.ok_or_else(|| CommandError::BadArg(Arc::from("section")))?)
+        }
+        Some(_) => return Err(CommandError::BadArg(Arc::from("section"))),
+    };
+    Ok((kind, section))
+}
+
+/// The blocks a page shows at one end. A section's first page is its title's page where it has
+/// blocks of its own for that page or says it shows none at an end: it shows its own, none where
+/// those of every page say so, and else those of every page, even or odd, as in Word. Other pages
+/// show those of even pages on an even page, where they have their own, and else those of every
+/// page. Each that a section does not have of its own is the section's before it.
 fn shown_story(sheet: &Sheet<'_>, head: bool) -> Option<Arc<Node>> {
-    let every = story(sheet.doc, head);
-    if sheet.number != 1 {
-        return every;
+    let stories = Stories::of(sheet.doc);
+    if sheet.first {
+        // The document's first page is its own section's first, whatever section it is in.
+        let owners = [Some(sheet.section), (sheet.number == 1 && sheet.section.is_some()).then_some(None)];
+        let skips =
+            |end: bool, owner| stories.own(end, Which::Every, owner).is_some_and(|every| skips_first(every));
+        let titled = |owner| {
+            [true, false]
+                .into_iter()
+                .any(|end| stories.own(end, Which::First, owner).is_some() || skips(end, owner))
+        };
+        if let Some(owner) = owners.into_iter().flatten().find(|owner| titled(*owner)) {
+            if let Some(first) = stories.own(head, Which::First, owner) {
+                return Some(Arc::clone(first));
+            }
+            return if skips(head, owner) {
+                None
+            } else {
+                stories.linked(head, Which::Every, sheet.section).cloned()
+            };
+        }
     }
-    first_story(sheet.doc, head).or_else(|| every.filter(|node| !skips_first(node)))
+    let kind =
+        if even_pages(sheet.doc) && sheet.shown.is_multiple_of(2) { Which::Even } else { Which::Every };
+    stories.linked(head, kind, sheet.section).cloned()
 }
 
 /// Blocks of an end of pages laid out as wide as the page's text, and how far they stand from the
@@ -262,14 +403,19 @@ fn ends(doc: &ed_api::model::Document, sheet: &Geometry) -> Vec<ed_api::Ended> {
     use ed_api::inline::{Align, BlockStyle, Passage, Stretch};
     let root = doc.root();
     let mut found = Vec::new();
+    let stories = Stories::of(doc);
+    for (node, head, kind, section) in stories.all() {
+        let edge = length(node, STORY_EDGE, 0, MARGIN).unwrap_or(EDGE);
+        found.push(ed_api::Ended {
+            head,
+            edge,
+            skip_first: skips_first(node),
+            pages: kind,
+            section,
+            what: ed_api::Stands::Blocks(Arc::clone(node)),
+        });
+    }
     for head in [true, false] {
-        for (node, first_only) in [(story(doc, head), false), (first_story(doc, head), true)] {
-            let Some(node) = node else { continue };
-            let edge = length(&node, STORY_EDGE, 0, MARGIN).unwrap_or(EDGE);
-            let skip_first = skips_first(&node);
-            let what = ed_api::Stands::Blocks(node);
-            found.push(ed_api::Ended { head, edge, skip_first, first_only, what });
-        }
         let (name, align) = if head { (HEADER, HEADER_ALIGN) } else { (FOOTER, FOOTER_ALIGN) };
         let Some(AttrValue::Str(template)) = root.attr(attr_key(&Name::new(name))) else {
             continue;
@@ -313,7 +459,8 @@ fn ends(doc: &ed_api::model::Document, sheet: &Geometry) -> Vec<ed_api::Ended> {
             head,
             edge,
             skip_first: false,
-            first_only: false,
+            pages: Which::Every,
+            section: None,
             what: ed_api::Stands::Line(Box::new(passage)),
         });
     }
@@ -323,11 +470,20 @@ fn ends(doc: &ed_api::model::Document, sheet: &Geometry) -> Vec<ed_api::Ended> {
 /// The room the blocks at the head and at the foot need: from the sheet's edge to their far side, and
 /// a little more before the text.
 fn story_room(sheet: &Sheet<'_>) -> (Au, Au) {
-    // Every page has the same room for its text: as much as the larger of the two takes, the
-    // blocks of every page and those of the first, and also where the first page shows none.
+    // Every page of a section has the same room for its text: as much as the largest of what its
+    // pages show takes — the blocks of every page, of the first, of even pages — and also where
+    // the first page shows none. The document's first page's count in every section.
+    let stories = Stories::of(sheet.doc);
+    let section = sheet.section;
+    let even = even_pages(sheet.doc);
     let needs = |head: bool| {
-        let all = [story(sheet.doc, head), first_story(sheet.doc, head)];
-        let takes = |node: &Arc<Node>| {
+        let all = [
+            stories.linked(head, Which::Every, section),
+            stories.own(head, Which::First, None),
+            stories.own(head, Which::First, section).filter(|_| section.is_some()),
+            stories.linked(head, Which::Even, section).filter(|_| even),
+        ];
+        let takes = |node: &&Arc<Node>| {
             laid_story(sheet, node).map(|(fragment, edge)| edge.plus(fragment.size.block).plus(STORY_GAP))
         };
         all.iter().flatten().filter_map(takes).max().unwrap_or(Au::ZERO)
@@ -440,13 +596,18 @@ fn stories(r: &mut Registrar<'_>) -> Result<(), RegisterError> {
         value: ValueType::Int,
         on: Scope::Only(stories.to_vec()),
     })?;
-    for name in [STORY_SKIP_FIRST, STORY_FIRST] {
+    for name in [STORY_SKIP_FIRST, STORY_FIRST, STORY_EVEN] {
         r.attr(AttrSpec {
             name: Name::new(name),
             value: ValueType::Bool,
             on: Scope::Only(stories.to_vec()),
         })?;
     }
+    r.attr(AttrSpec {
+        name: Name::new(STORY_SECTION),
+        value: ValueType::Str,
+        on: Scope::Only(stories.to_vec()),
+    })?;
     for (command, head) in [(SET_PAGE_HEAD, true), (SET_PAGE_FOOT, false)] {
         r.command(&Name::new(command), move |tx, args| {
             let skip = match args.get(STORY_SKIP_FIRST) {
@@ -463,7 +624,8 @@ fn stories(r: &mut Registrar<'_>) -> Result<(), RegisterError> {
                 }
                 Some(_) => return Err(CommandError::BadArg(Arc::from(STORY_EDGE))),
             };
-            let Some(node) = story_of(tx.doc(), head, first(args)?) else {
+            let (kind, section) = which_args(tx.doc(), args)?;
+            let Some(node) = own_story(tx.doc(), head, kind, section) else {
                 return Ok(Applied::NotApplicable);
             };
             let mut changed = false;
@@ -479,46 +641,56 @@ fn stories(r: &mut Registrar<'_>) -> Result<(), RegisterError> {
     }
     for (command, head) in [(REMOVE_PAGE_HEAD, true), (REMOVE_PAGE_FOOT, false)] {
         r.command(&Name::new(command), move |tx, args| {
-            let Some(node) = story_of(tx.doc(), head, first(args)?) else {
+            let (kind, section) = which_args(tx.doc(), args)?;
+            let Some(node) = own_story(tx.doc(), head, kind, section) else {
                 return Ok(Applied::NotApplicable);
             };
             tx.delete_node(node.id())?;
             Ok(Applied::Yes)
         })?;
     }
-    // A new one holds one paragraph, with `text` in it if there is some, and says from the start that it
-    // is not shown: it is never part of the flow.
-    let plain = kind_id(&Name::new(paragraph::NODE));
     for (command, name) in [(ADD_PAGE_HEAD, PAGE_HEAD), (ADD_PAGE_FOOT, PAGE_FOOT)] {
-        let (kind, head) = (kind_id(&Name::new(name)), name == PAGE_HEAD);
-        r.command(&Name::new(command), move |tx, args| {
-            let text = match args.get("text") {
-                None | Some(AttrValue::Null) => None,
-                Some(AttrValue::Str(text))
-                    if text.len() <= LONGEST && !text.chars().any(char::is_control) =>
-                {
-                    Some(Arc::clone(text)).filter(|text| !text.is_empty())
-                }
-                Some(_) => return Err(CommandError::BadArg(Arc::from("text"))),
-            };
-            let first = first(args)?;
-            if story_of(tx.doc(), head, first).is_some() {
-                return Ok(Applied::NotApplicable);
-            }
-            let root = tx.doc().root().id();
-            let made = tx.insert_node(kind, NodePos::FirstIn(root))?;
-            tx.set_attr(made, attr_key(&Name::new(ed_api::HIDDEN)), Some(AttrValue::Bool(true)))?;
-            if first {
-                tx.set_attr(made, attr_key(&Name::new(STORY_FIRST)), Some(AttrValue::Bool(true)))?;
-            }
-            let block = tx.insert_node(plain, NodePos::FirstIn(made))?;
-            if let Some(text) = text {
-                tx.insert_text(block, 0, &text, ed_api::model::TextProps::Inherit)?;
-            }
-            Ok(Applied::Yes)
-        })?;
+        r.command(&Name::new(command), move |tx, args| add_story(tx, args, name))?;
     }
     Ok(())
+}
+
+/// A new one holds one paragraph, with `text` in it if there is some, and says from the start that it
+/// is not shown: it is never part of the flow.
+fn add_story(tx: &mut ed_api::Tx<'_>, args: &Args, name: &str) -> Result<Applied, CommandError> {
+    let plain = kind_id(&Name::new(paragraph::NODE));
+    let (kind, head) = (kind_id(&Name::new(name)), name == PAGE_HEAD);
+    let text = match args.get("text") {
+        None | Some(AttrValue::Null) => None,
+        Some(AttrValue::Str(text)) if text.len() <= LONGEST && !text.chars().any(char::is_control) => {
+            Some(Arc::clone(text)).filter(|text| !text.is_empty())
+        }
+        Some(_) => return Err(CommandError::BadArg(Arc::from("text"))),
+    };
+    let (which, section) = which_args(tx.doc(), args)?;
+    if own_story(tx.doc(), head, which, section).is_some() {
+        return Ok(Applied::NotApplicable);
+    }
+    let root = tx.doc().root().id();
+    let made = tx.insert_node(kind, NodePos::FirstIn(root))?;
+    tx.set_attr(made, attr_key(&Name::new(ed_api::HIDDEN)), Some(AttrValue::Bool(true)))?;
+    let flag = match which {
+        Which::First => Some(STORY_FIRST),
+        Which::Even => Some(STORY_EVEN),
+        Which::Every => None,
+    };
+    if let Some(flag) = flag {
+        tx.set_attr(made, attr_key(&Name::new(flag)), Some(AttrValue::Bool(true)))?;
+    }
+    if let Some(section) = section {
+        let id = AttrValue::Str(Arc::from(section.to_string()));
+        tx.set_attr(made, attr_key(&Name::new(STORY_SECTION)), Some(id))?;
+    }
+    let block = tx.insert_node(plain, NodePos::FirstIn(made))?;
+    if let Some(text) = text {
+        tx.insert_text(block, 0, &text, ed_api::model::TextProps::Inherit)?;
+    }
+    Ok(Applied::Yes)
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -529,7 +701,8 @@ pub fn plugin() -> Arc<dyn Plugin> {
 }
 
 /// Set what a document says of its pages: any of their sides and margins, their columns, the
-/// side they start at, and whether they end loosely; an argument of nothing takes a setting away.
+/// side they start at, whether they end loosely and whether even pages have ends of their own;
+/// an argument of nothing takes a setting away.
 fn set_page(tx: &mut ed_api::Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let mut changes = Vec::new();
     for name in LENGTHS {
@@ -560,6 +733,12 @@ fn set_page(tx: &mut ed_api::Tx<'_>, args: &Args) -> Result<Applied, CommandErro
             changes.push((PAGE_ENDS, Some(AttrValue::Str(Arc::clone(ends)))));
         }
         Some(_) => return Err(CommandError::BadArg(Arc::from(PAGE_ENDS))),
+    }
+    match args.get(EVEN_PAGES) {
+        None => {}
+        Some(AttrValue::Null | AttrValue::Bool(false)) => changes.push((EVEN_PAGES, None)),
+        Some(AttrValue::Bool(true)) => changes.push((EVEN_PAGES, Some(AttrValue::Bool(true)))),
+        Some(_) => return Err(CommandError::BadArg(Arc::from(EVEN_PAGES))),
     }
     match args.get(PAGE_DIRECTION) {
         None => {}
@@ -619,6 +798,8 @@ impl Plugin for Document {
         r.attr(AttrSpec { name: Name::new(PAGE_DIRECTION), value: ValueType::Str, on: on() })?;
         r.attr(AttrSpec { name: Name::new(PAGE_SHEETS), value: ValueType::Str, on: on() })?;
         r.attr(AttrSpec { name: Name::new(PAGE_ENDS), value: ValueType::Str, on: on() })?;
+        r.attr(AttrSpec { name: Name::new(EVEN_PAGES), value: ValueType::Bool, on: on() })?;
+        r.even_pages(even_pages);
         r.loose_ends(|doc| {
             matches!(doc.root().attr(attr_key(&Name::new(PAGE_ENDS))), Some(AttrValue::Str(ends)) if &**ends == "loose")
         });

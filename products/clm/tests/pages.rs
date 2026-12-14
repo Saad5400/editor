@@ -10190,6 +10190,110 @@ fn the_first_page_has_a_head_of_its_own_where_the_document_gives_it_one() {
 }
 
 #[test]
+fn a_section_shows_its_own_head_or_the_one_before_it_and_even_pages_their_own() {
+    let mut world = World::new(sheet(260, 300));
+    world.write(&[LATIN; 36]);
+    world.run(document::ADD_PAGE_HEAD, &Args::new().with("text", word("HEAD")));
+    world.run(document::ADD_PAGE_FOOT, &Args::new().with("text", word("FOOT")));
+    for block in [24, 12] {
+        world.caret(block, 0);
+        world.run(document::INSERT_SECTION, &Args::new());
+    }
+    let (second, third) = (world.block(12), world.block(24));
+    let ends_on = |world: &mut World| -> Vec<(Option<NodeId>, Vec<String>)> {
+        let pages = world.settle();
+        (0..pages.len())
+            .map(|page| {
+                let words = lettered(&world.pages.show(page).unwrap()).into_iter().map(|run| run.3);
+                let ends = words.filter(|word| word.chars().all(|c| c.is_ascii_uppercase()));
+                (pages[page].section, ends.collect())
+            })
+            .collect()
+    };
+    let at = |text: &[&str]| text.iter().map(|text| (*text).to_owned()).collect::<Vec<_>>();
+    // A section of its own says nothing of its ends: it shows the document's.
+    let before = ends_on(&mut world);
+    assert!(before.iter().any(|(section, _)| *section == Some(third)) && before.len() >= 6, "{before:?}");
+    assert!(before.iter().all(|(_, ends)| *ends == at(&["HEAD", "FOOT"])), "{before:?}");
+    // The second section's own head stands on its pages and on the third's, which says none.
+    let own = |section: NodeId| Args::new().with("section", word(&section.to_string()));
+    world.run(document::ADD_PAGE_HEAD, &own(second).with("text", word("SECOND")));
+    for (section, ends) in ends_on(&mut world) {
+        let head = if section.is_some() { "SECOND" } else { "HEAD" };
+        assert_eq!(ends, at(&[head, "FOOT"]), "{section:?}");
+    }
+    assert_eq!(world.try_run(document::ADD_PAGE_HEAD, &own(second)), Ok(Ran::NotApplicable), "it has one");
+    // Even pages show their own at both ends where the document says they have them: none until
+    // there are, as in Word.
+    world.run(document::SET_PAGE, &Args::new().with(document::EVEN_PAGES, AttrValue::Bool(true)));
+    let even = ends_on(&mut world);
+    assert!(even.iter().skip(1).step_by(2).all(|(_, ends)| ends.is_empty()), "{even:?}");
+    world.run(
+        document::ADD_PAGE_HEAD,
+        &Args::new().with("even", AttrValue::Bool(true)).with("text", word("EVEN")),
+    );
+    for (page, (section, ends)) in ends_on(&mut world).into_iter().enumerate() {
+        let odd = if section.is_some() { at(&["SECOND", "FOOT"]) } else { at(&["HEAD", "FOOT"]) };
+        assert_eq!(ends, if page % 2 == 1 { at(&["EVEN"]) } else { odd }, "page {page}");
+    }
+    // A section's first page has its own where the section gives it one.
+    let first_of_third = ends_on(&mut world).iter().position(|(section, _)| *section == Some(third)).unwrap();
+    let cover = own(third).with("first", AttrValue::Bool(true)).with("text", word("THIRD"));
+    world.run(document::ADD_PAGE_HEAD, &cover);
+    let pages_now = ends_on(&mut world);
+    assert_eq!(pages_now[first_of_third].1, at(&["THIRD", "FOOT"]));
+    assert!(
+        pages_now.iter().filter(|(_, ends)| ends.contains(&"THIRD".to_owned())).count() == 1,
+        "{pages_now:?}"
+    );
+    // Even or odd, that page is the title's page: its other end is every page's, as in Word.
+    let again = Args::new().with("from", word(&third.to_string())).with(document::PAGE_NUMBER_START, int(2));
+    world.run(document::SET_SECTION, &again);
+    let pages_now = ends_on(&mut world);
+    assert_eq!(world.pages.pages()[first_of_third].shown, 2);
+    assert_eq!(pages_now[first_of_third].1, at(&["THIRD", "FOOT"]));
+    assert_eq!(pages_now[first_of_third + 2].1, at(&["EVEN"]));
+    // Every page is as a layout made from nothing has it.
+    let mut fresh = world.fresh();
+    fresh.update(world.doc());
+    while !fresh.run(64) {}
+    for page in 0..pages_now.len() {
+        assert_eq!(fresh.show(page), world.pages.show(page), "page {page}");
+    }
+    // Read as prose: the document's even pages, and what each section has of its own.
+    let prose = world.registry.prose(world.doc(), sheet(260, 300));
+    let said = |pieces: Option<&Vec<ed_api::inline::Piece>>| format!("{pieces:?}");
+    assert!(prose.even_pages && said(prose.head.as_ref().unwrap().even.as_ref()).contains("EVEN"));
+    let [_, two, three] = prose.sections.as_slice() else { panic!("{:?}", prose.sections) };
+    assert!(said(two.head.as_ref().unwrap().every.as_ref()).contains("SECOND") && two.foot.is_none());
+    let third_own = three.head.as_ref().unwrap();
+    assert!(third_own.every.is_none() && said(third_own.first.as_ref()).contains("THIRD"));
+    // Asked, each is told with its section and its pages.
+    let told = world.registry.ask(&Name::new(document::ENDS), world.doc(), &Args::new()).unwrap();
+    let of = |section: NodeId| AttrValue::Str(Arc::from(section.to_string()));
+    assert!(told.iter().any(|told| told.said.get("section") == Some(&of(second))));
+    assert!(told.iter().any(|told| told.said.get("even") == Some(&AttrValue::Bool(true))));
+    // Taken away, the second section shows the document's head again, and so does the third.
+    world.run(document::REMOVE_PAGE_HEAD, &own(second));
+    assert!(
+        ends_on(&mut world)
+            .iter()
+            .step_by(2)
+            .all(|(_, ends)| ends.first().is_some_and(|head| head != "SECOND"))
+    );
+    // A section that goes takes its own with it.
+    world.run(document::REMOVE_SECTION, &Args::new().with("id", word(&third.to_string())));
+    assert!(document::own_story(world.doc(), true, document::Which::First, Some(third)).is_none());
+    assert!(!ends_on(&mut world).iter().any(|(_, ends)| ends.contains(&"THIRD".to_owned())));
+    // A block that starts no section is none to name; a page is no first and an even one.
+    let bad = |name: &str| Err(CommandError::BadArg(Arc::from(name)));
+    assert_eq!(world.try_run(document::ADD_PAGE_FOOT, &own(world.block(3))), bad("section"));
+    let both = Args::new().with("first", AttrValue::Bool(true)).with("even", AttrValue::Bool(true));
+    assert_eq!(world.try_run(document::ADD_PAGE_FOOT, &both), bad("even"));
+    world.doc().check().unwrap();
+}
+
+#[test]
 fn the_head_of_pages_is_left_off_the_first_page_where_it_says_so() {
     let mut world = World::new(sheet(260, 300));
     world.write(&[LATIN; 12]);

@@ -99,10 +99,25 @@ pub struct Ended {
     pub edge: Au,
     /// Not on the first page.
     pub skip_first: bool,
-    /// On the first page only, in place of what stands on the others.
-    pub first_only: bool,
+    /// The pages it stands on.
+    pub pages: EndPages,
+    /// The block the section it is of starts at; `None` for the document's own (ADR 0077).
+    pub section: Option<ed_model::NodeId>,
     pub what: Stands,
 }
+
+/// The pages something at an end of pages stands on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EndPages {
+    Every,
+    /// A section's first page only, in place of what stands on the others.
+    First,
+    /// Even pages only, where they have ends of their own.
+    Even,
+}
+
+/// Says whether even pages have ends of their own.
+pub(crate) type EvenFn = dyn Fn(&Document) -> bool + Send + Sync;
 
 #[derive(Clone, Debug)]
 pub enum Stands {
@@ -125,6 +140,7 @@ pub(crate) struct Said {
     pub(crate) notes: Vec<Arc<NotesFn>>,
     pub(crate) links: Vec<Arc<LinkFn>>,
     pub(crate) ends: Vec<Arc<EndsFn>>,
+    pub(crate) evens: Vec<Arc<EvenFn>>,
     pub(crate) numbers: Vec<Arc<NumbersFn>>,
     pub(crate) picks: Vec<Arc<PicksFn>>,
     pub(crate) folds: Vec<Arc<FoldsFn>>,
@@ -1041,11 +1057,30 @@ impl Registry {
         // What stands at the ends of pages has the whole width of the text.
         let room = whole;
         let (mut head, mut foot): (Option<End>, Option<End>) = (None, None);
+        let (starts, mut sections) = self.prose_sections(doc, &said, &walk.met.borrow());
         for ended in self.said().ends.iter().flat_map(|ends| ends(doc, &sheet)) {
             let pieces = match ended.what {
                 Stands::Blocks(node) => walk.children(&node, room),
                 Stands::Line(passage) => vec![Piece::text(*passage)],
             };
+            // A section's own: on that section, where it is one of the prose's.
+            if let Some(section) = ended.section {
+                let Some(at) = starts.iter().position(|start| *start == Some(section)) else { continue };
+                let Some(own) = sections.get_mut(at) else { continue };
+                let end = if ended.head { &mut own.head } else { &mut own.foot };
+                let end = end.get_or_insert_with(ed_inline::OwnEnd::default);
+                let slot = match ended.pages {
+                    EndPages::First => &mut end.first,
+                    EndPages::Even => &mut end.even,
+                    EndPages::Every => {
+                        end.edge = Some(ended.edge);
+                        end.skip_first |= ended.skip_first;
+                        &mut end.every
+                    }
+                };
+                slot.get_or_insert_with(Vec::new).extend(pieces);
+                continue;
+            }
             let end = if ended.head { &mut head } else { &mut foot };
             // An end there was nothing of yet stands as far from the edge as its first part says.
             let end = end.get_or_insert_with(|| End {
@@ -1053,21 +1088,24 @@ impl Registry {
                 skip_first: false,
                 pieces: Vec::new(),
                 first: None,
+                even: None,
             });
-            if ended.first_only {
-                end.first.get_or_insert_with(Vec::new).extend(pieces);
-            } else {
-                end.skip_first |= ended.skip_first;
-                end.pieces.extend(pieces);
+            match ended.pages {
+                EndPages::First => end.first.get_or_insert_with(Vec::new).extend(pieces),
+                EndPages::Even => end.even.get_or_insert_with(Vec::new).extend(pieces),
+                EndPages::Every => {
+                    end.skip_first |= ended.skip_first;
+                    end.pieces.extend(pieces);
+                }
             }
         }
-        let sections = self.prose_sections(doc, &said, &walk.met.borrow());
         Prose {
             sheet,
             body,
             notes,
             head,
             foot,
+            even_pages: self.said().evens.iter().any(|even| even(doc)),
             columns,
             sections,
             loose_ends: self.layouts().ends_loosely(doc),
@@ -1080,12 +1118,13 @@ impl Registry {
         doc: &Document,
         said: &[ed_layout::Section],
         met: &[(ed_model::NodeId, usize)],
-    ) -> Vec<ed_inline::ProseSection> {
+    ) -> (Vec<Option<ed_model::NodeId>>, Vec<ed_inline::ProseSection>) {
         let numbers = |node: Option<ed_model::NodeId>, sheet: &Geometry| {
             self.said().numbers.iter().find_map(|numbers| numbers(doc, node, sheet))
         };
         let root = doc.root().id();
         let mut found: Vec<ed_inline::ProseSection> = Vec::new();
+        let mut starts = Vec::new();
         for section in said {
             let node = (section.node != root).then_some(section.node);
             let at = match node {
@@ -1096,16 +1135,19 @@ impl Registry {
                 },
             };
             let numbers = numbers(node, &section.geometry);
+            starts.push(node);
             found.push(ed_inline::ProseSection {
                 at,
                 sheet: section.geometry,
                 first_number: section.first_number,
                 numbers,
+                head: None,
+                foot: None,
             });
         }
         let alone = found.len() == 1
             && found.iter().all(|section| section.numbers.is_none() && section.first_number.is_none());
-        if alone { Vec::new() } else { found }
+        if alone { (Vec::new(), Vec::new()) } else { (starts, found) }
     }
 }
 

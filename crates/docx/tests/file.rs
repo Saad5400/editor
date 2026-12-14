@@ -97,6 +97,7 @@ fn prose(body: Vec<Piece>) -> Prose {
         notes: Vec::new(),
         head: None,
         foot: None,
+        even_pages: false,
         columns: (1, Au::ZERO),
         sections: Vec::new(),
     }
@@ -410,6 +411,7 @@ fn text_keeps_its_look() {
         skip_first: false,
         first: None,
         pieces: vec![Piece::text(Passage { text: vec![to("x", "https://h.example")], ..plain("") })],
+        even: None,
     };
     let parts = parts(&Prose { head: Some(head), ..self::prose(vec![]) });
     assert!(
@@ -897,8 +899,9 @@ fn what_stands_at_the_ends_of_pages_is_in_parts_of_its_own() {
         skip_first: false,
         first: None,
         pieces: vec![Piece::text(plain("Page {page} of {pages}."))],
+        even: None,
     };
-    let head = End { edge: Au::points(100), skip_first: false, pieces: vec![], first: None };
+    let head = End { edge: Au::points(100), skip_first: false, pieces: vec![], first: None, even: None };
     let prose = Prose { head: Some(head), foot: Some(foot), ..prose(vec![Piece::text(plain("{page}"))]) };
     let parts = parts(&prose);
     let kinds = &parts["[Content_Types].xml"];
@@ -917,6 +920,7 @@ fn what_stands_at_the_ends_of_pages_is_in_parts_of_its_own() {
         skip_first: false,
         first: None,
         pieces: vec![Piece::text(plain("صفحة {page} من {pages}"))],
+        even: None,
     };
     let said = self::parts(&Prose { foot: Some(arabic), ..self::prose(vec![]) })["word/footer1.xml"].clone();
     assert_eq!(
@@ -1090,6 +1094,7 @@ fn pictures_are_carried_in_the_file() {
         skip_first: false,
         pieces: vec![Piece::text(with_objects(logo, 1))],
         first: None,
+        even: None,
     };
     let parts = self::parts(&Prose { head: Some(head), ..self::prose(vec![]) });
     assert!(parts["word/_rels/header1.xml.rels"].contains(r#"Id="rIdPicture1""#));
@@ -1264,6 +1269,15 @@ fn what_is_under_review_is_written_as_word_shows_it() {
     assert!(!self::parts(&self::prose(vec![Piece::text(plain("x"))])).contains_key("word/comments.xml"));
 }
 
+fn section(
+    at: usize,
+    sheet: Geometry,
+    first_number: Option<usize>,
+    numbers: Option<ed_inline::SectionNumbers>,
+) -> ed_inline::ProseSection {
+    ed_inline::ProseSection { at, sheet, first_number, numbers, head: None, foot: None }
+}
+
 #[test]
 fn each_section_is_a_sect_pr_of_its_own() {
     let landscape = Geometry { width: Au::points(842), height: Au::points(595), ..a4(false) };
@@ -1274,9 +1288,9 @@ fn each_section_is_a_sect_pr_of_its_own() {
         digits: ed_inline::Digits::Roman,
     };
     let sections = vec![
-        ed_inline::ProseSection { at: 0, sheet: a4(false), first_number: None, numbers: None },
-        ed_inline::ProseSection { at: 1, sheet: landscape, first_number: Some(1), numbers: Some(numbers) },
-        ed_inline::ProseSection { at: 2, sheet: letter, first_number: None, numbers: None },
+        section(0, a4(false), None, None),
+        section(1, landscape, Some(1), Some(numbers)),
+        section(2, letter, None, None),
     ];
     let body = vec![Piece::text(plain("one")), Piece::text(plain("two")), Piece::text(plain("three"))];
     let said = parts(&Prose { sections, ..prose(body) });
@@ -1303,6 +1317,66 @@ fn each_section_is_a_sect_pr_of_its_own() {
     // A document of one section is written as before: one at the end of the body.
     let one = parts(&prose(vec![Piece::text(plain("one"))]));
     assert_eq!(one["word/document.xml"].matches("<w:sectPr>").count(), 1);
+}
+
+#[test]
+fn a_section_s_own_ends_and_even_pages_are_parts_each_section_names() {
+    let words = |text: &str| vec![Piece::text(plain(text))];
+    let head = End {
+        edge: Au::points(30),
+        skip_first: false,
+        pieces: words("every head"),
+        first: None,
+        even: Some(words("even head")),
+    };
+    let own = ed_inline::OwnEnd { every: Some(words("second head")), ..ed_inline::OwnEnd::default() };
+    let cover = ed_inline::OwnEnd { first: Some(words("third cover")), ..ed_inline::OwnEnd::default() };
+    let sections = vec![
+        section(0, a4(false), None, None),
+        ed_inline::ProseSection { head: Some(own), ..section(1, a4(false), None, None) },
+        ed_inline::ProseSection { head: Some(cover), ..section(2, a4(false), None, None) },
+    ];
+    let body = vec![Piece::text(plain("one")), Piece::text(plain("two")), Piece::text(plain("three"))];
+    let prose = Prose { head: Some(head), even_pages: true, sections, ..prose(body) };
+    let said = parts(&prose);
+    assert!(
+        said["word/settings.xml"].contains("<w:evenAndOddHeaders/><w:compat>"),
+        "{}",
+        said["word/settings.xml"]
+    );
+    let document = &said["word/document.xml"];
+    let at = |text: &str| document.find(text).unwrap();
+    let (first, second, third) =
+        (&document[..at(">two<")], &document[at(">two<")..at(">three<")], &document[at(">three<")..]);
+    // Each section names every part its pages show, its own or the one before it again, so that
+    // Word gives none the one before it on its own.
+    let refs = |part: &str| part.matches("<w:headerReference").count();
+    assert!(first.contains(r#"<w:headerReference w:type="default" r:id="rIdHead"/><w:headerReference w:type="even" r:id="rIdHeadEven0"/><w:pgSz"#), "{first}");
+    assert!(second.contains(r#"<w:headerReference w:type="default" r:id="rIdHeadOwn1"/><w:headerReference w:type="even" r:id="rIdHeadEven0"/>"#), "{second}");
+    assert!(third.contains(r#"<w:headerReference w:type="default" r:id="rIdHeadOwn1"/><w:headerReference w:type="first" r:id="rIdHeadFirst2"/><w:headerReference w:type="even" r:id="rIdHeadEven0"/>"#), "{third}");
+    assert_eq!((refs(first), refs(second), refs(third)), (2, 2, 3));
+    // Only the third has a title's page; the first section's says nothing of one.
+    assert!(!first.contains("titlePg") && !second.contains("titlePg") && third.contains("<w:titlePg/>"));
+    assert!(
+        said["word/header-Own1.xml"].contains("second head")
+            && said["word/header-Even0.xml"].contains("even head")
+    );
+    assert!(
+        said["word/header-First2.xml"].contains("third cover")
+            && said["word/header1.xml"].contains("every head")
+    );
+    let links = &said["word/_rels/document.xml.rels"];
+    for id in ["rIdHead", "rIdHeadEven0", "rIdHeadOwn1", "rIdHeadFirst2"] {
+        assert_eq!(links.matches(&format!(r#"Id="{id}""#)).count(), 1, "{links}");
+    }
+    // No foot anywhere: none is named.
+    assert!(!document.contains("footerReference") && !said.keys().any(|name| name.contains("footer")));
+    // Without even pages of their own, none is named and the file says nothing of them.
+    let odd = parts(&Prose { even_pages: false, ..prose.clone() });
+    assert!(
+        !odd["word/document.xml"].contains(r#"w:type="even""#)
+            && !odd["word/settings.xml"].contains("evenAndOdd")
+    );
 }
 
 #[test]

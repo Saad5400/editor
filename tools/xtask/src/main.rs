@@ -339,13 +339,19 @@ fn pdf_test() -> Result<(), String> {
 }
 
 /// Write the contract example as a Word file and check the file from outside: its parts read as zip
-/// and XML, and — where `LibreOffice` is at hand — opened and printed. Needs `python3`.
+/// and XML, and — where `LibreOffice` is at hand — opened and printed. Then the same of a document
+/// whose sections and even pages have heads and feet of their own, its PDF too. Needs `python3`.
 fn docx_test() -> Result<(), String> {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
     let dir = std::env::var("CARGO_TARGET_DIR").unwrap_or_else(|_| "target".to_owned());
     let out = format!("{dir}/contract.docx");
     run(&cargo, &["run", "-q", "-p", "ed-product-clm", "--example", "pdf", "--", &out])?;
-    run("python3", &["tools/docx/test.py", &out])
+    run("python3", &["tools/docx/test.py", &out])?;
+    let (pdf, docx) = (format!("{dir}/ends.pdf"), format!("{dir}/ends.docx"));
+    for out in [&pdf, &docx] {
+        run(&cargo, &["run", "-q", "-p", "ed-product-clm", "--example", "ends", "--", out])?;
+    }
+    run("python3", &["tools/docx/ends.py", &pdf, &docx])
 }
 
 fn arch_check() -> Result<(), String> {

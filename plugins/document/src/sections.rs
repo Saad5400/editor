@@ -214,7 +214,22 @@ fn open_at(tx: &mut Tx<'_>, block: NodeId) -> Result<(), CommandError> {
     Ok(())
 }
 
-/// Take settings away from a section; one left saying nothing is no section.
+/// The blocks at the ends of pages a section has of its own.
+fn own_ends(doc: &Document, block: NodeId) -> Vec<NodeId> {
+    let kinds = [crate::PAGE_HEAD, crate::PAGE_FOOT].map(|name| ed_api::kind_id(&Name::new(name)));
+    let of = AttrValue::Str(Arc::from(block.to_string()));
+    let Body::Blocks(children) = doc.root().body() else { return Vec::new() };
+    children
+        .iter()
+        .map(ed_api::model::Child::node)
+        .filter(|child| child.is_live() && kinds.contains(&child.kind()))
+        .filter(|child| child.attr(attr_key(&Name::new(crate::STORY_SECTION))) == Some(&of))
+        .map(|child| child.id())
+        .collect()
+}
+
+/// Take settings away from a section; one left saying nothing, and with no ends of its own, is no
+/// section.
 fn forget(tx: &mut Tx<'_>, block: &Node, names: &[&str]) -> Result<(), CommandError> {
     for name in names {
         let key = attr_key(&Name::new(name));
@@ -224,7 +239,7 @@ fn forget(tx: &mut Tx<'_>, block: &Node, names: &[&str]) -> Result<(), CommandEr
     }
     let now = tx.doc().node(block.id());
     let says = now.is_some_and(|now| settings().any(|name| now.attr(attr_key(&Name::new(name))).is_some()));
-    if !says {
+    if !says && own_ends(tx.doc(), block.id()).is_empty() {
         tx.set_attr(block.id(), attr_key(&Name::new(SECTION)), None)?;
     }
     Ok(())
@@ -308,6 +323,10 @@ pub(crate) fn remove(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandErr
     let Some(node) = tx.doc().node(block).filter(|node| starts(node)) else {
         return Ok(Applied::NotApplicable);
     };
+    // Its own ends go with it: the pages show the section's before it.
+    for own in own_ends(tx.doc(), block) {
+        tx.delete_node(own)?;
+    }
     let all: Vec<&str> = settings().collect();
     forget(tx, &node, &all)?;
     tx.set_attr(block, attr_key(&Name::new(SECTION)), None)?;
@@ -347,6 +366,9 @@ pub(crate) fn told(doc: &Document, _: &Args) -> Vec<ed_api::Told> {
         let holder = node.clone().unwrap_or_else(|| Arc::clone(doc.root()));
         if let Some(start) = holder.attr(attr_key(&Name::new(PAGE_NUMBER_START))) {
             said = said.with(PAGE_NUMBER_START, start.clone());
+        }
+        if section.is_none() && crate::even_pages(doc) {
+            said = said.with(crate::EVEN_PAGES, AttrValue::Bool(true));
         }
         let says: Vec<&str> =
             settings().filter(|name| holder.attr(attr_key(&Name::new(name))).is_some()).collect();

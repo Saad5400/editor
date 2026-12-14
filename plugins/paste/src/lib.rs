@@ -43,8 +43,10 @@ pub const ID: &str = "paste";
 /// `between`). A block of text that says `0.block` was
 /// carried as what its plugin wrote of it — a block of a clause — and is made that again.
 ///
-/// With `into` — `head`, `foot`, `first-head`, `first-foot` — the content is what stands at the
-/// head or the foot of pages, of every page or of the first only, in place of what stood there.
+/// With `into` — `head`, `foot`, `first-head`, `first-foot`, `even-head`, `even-foot` — the
+/// content is what stands at the head or the foot of pages, of every page, of the first only or
+/// of even pages, in place of what stood there; with `section` (the block a section starts at),
+/// that section's own.
 ///
 /// With `after` — the name an application gave a block, or the block's own id, or `true` for
 /// the document's last block — the content is put in blocks of its own after that block: what
@@ -813,12 +815,26 @@ fn paste(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     }
     // Content for the head or the foot of pages takes the place of what stood there, and the
     // caret stays where it was.
-    if let Some(into) = one_of(args, "into", &["head", "foot", "first-head", "first-foot"])? {
-        let (head, first) = (into.ends_with("head"), into.starts_with("first"));
-        let stood = |doc: &ed_api::model::Document| {
-            if first { document::first_story(doc, head) } else { document::story(doc, head) }
+    let ends = ["head", "foot", "first-head", "first-foot", "even-head", "even-foot"];
+    if let Some(into) = one_of(args, "into", &ends)? {
+        let head = into.ends_with("head");
+        let (first, even) = (into.starts_with("first"), into.starts_with("even"));
+        let kind = match (first, even) {
+            (true, _) => document::Which::First,
+            (_, true) => document::Which::Even,
+            _ => document::Which::Every,
         };
-        let which = Args::new().with("first", AttrValue::Bool(first));
+        // A section's own, where one is named.
+        let mut which = Args::new().with("first", AttrValue::Bool(first)).with("even", AttrValue::Bool(even));
+        let section = match args.get("section") {
+            None | Some(AttrValue::Null) => None,
+            Some(AttrValue::Str(id)) => {
+                which = which.with("section", AttrValue::Str(Arc::clone(id)));
+                Some(id.parse().map_err(|_| CommandError::BadArg(Arc::from("section")))?)
+            }
+            Some(_) => return Err(CommandError::BadArg(Arc::from("section"))),
+        };
+        let stood = |doc: &ed_api::model::Document| document::own_story(doc, head, kind, section);
         let before = tx.selection();
         if stood(tx.doc()).is_some() {
             tx.run(if head { document::REMOVE_PAGE_HEAD } else { document::REMOVE_PAGE_FOOT }, &which)?;
