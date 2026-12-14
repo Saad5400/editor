@@ -2386,7 +2386,7 @@ fn how_the_document_differs_from_an_earlier_version_is_shown_and_told_and_it_goe
     }
     // What going back would do, told before it is done: what comes back, what goes; nothing done.
     assert_ne!(session.visible_hash(), seen_then);
-    let ahead = told(&session.restore_preview(&then)).unwrap();
+    let ahead = told(&session.restore_preview(&then, "", "")).unwrap();
     let ahead_of =
         |what: &str| ahead.iter().filter(|record| record.contains(&pair("what", what))).collect::<Vec<_>>();
     assert!(
@@ -2415,6 +2415,69 @@ fn how_the_document_differs_from_an_earlier_version_is_shown_and_told_and_it_goe
     junk.extend(4u32.to_le_bytes());
     junk.extend([9, 9, 9, 9]);
     assert!(matches!(reply(&session.dispatch(&junk)).results.as_slice(), [Err(_)]));
+}
+
+#[test]
+fn one_clause_goes_back_to_an_earlier_version_and_the_rest_of_the_document_stays() {
+    use ed_product_clm::clause;
+    let mut session = open(7);
+    let clause = |id: &str, title: &str, body: &str| {
+        Request::default()
+            .run(clause::INSERT_CLAUSE, &[("id", Arg::Str(id))])
+            .typed(title)
+            .press(DOWN, false)
+            .typed(body)
+    };
+    send(&mut session, clause("pay", "Pay", "in ten days").press(DOC_END, false));
+    send(&mut session, clause("end", "End", "at once").layout(4));
+    let then = session.snapshot();
+    let before = texts(&session);
+    // Since then: the first clause written in and a block added to it, and the second taken out whole.
+    let mut edits = Request::default().press(DOC_START, false).press(DOWN, false).press(LINE_END, false);
+    edits = edits.typed(" or later").run(editing::SPLIT_BLOCK, &[]).typed("and more");
+    edits = edits.run(clause::REMOVE_CLAUSE, &[("id", Arg::Str("end"))]).layout(4);
+    assert!(send(&mut session, edits).results.iter().all(Result::is_ok));
+    let now = texts(&session);
+    assert_eq!(now, ["Pay", "in ten days or later", "and more"]);
+    let within = |code: u32, snapshot: &[u8], value: &str| {
+        let mut bytes = code.to_le_bytes().to_vec();
+        for part in [snapshot, b"clause".as_slice(), value.as_bytes()] {
+            bytes.extend((part.len() as u32).to_le_bytes());
+            bytes.extend_from_slice(part);
+            while !bytes.len().is_multiple_of(4) {
+                bytes.push(0);
+            }
+        }
+        bytes
+    };
+    // What it would bring back is told first: the clause alone, nothing done.
+    let ahead = told(&session.restore_preview(&then, "clause", "end")).unwrap();
+    let texts_of = |what: &str| -> Vec<String> {
+        let is = |record: &&Vec<(String, String)>| record.contains(&pair("what", what));
+        ahead
+            .iter()
+            .filter(is)
+            .filter_map(|record| record.iter().find(|(key, _)| key == "text"))
+            .map(|(_, text)| text.clone())
+            .collect()
+    };
+    assert_eq!(texts_of("inserted").concat(), "Endat once", "{ahead:?}");
+    assert_eq!(texts_of("deleted"), Vec::<String>::new(), "{ahead:?}");
+    assert_eq!(texts(&session), now);
+    // It comes back where it stood, as it read; the other clause keeps what was written since.
+    assert_eq!(before, ["Pay", "in ten days", "End", "at once"]);
+    let restored = reply(&session.dispatch(&within(22, &then, "end")));
+    assert_eq!(restored.results, [Ok(2)]);
+    let wanted = ["Pay", "in ten days or later", "and more", "End", "at once"];
+    assert_eq!(texts(&session), wanted);
+    // Going back the other clause too reads as then; one step back undoes one clause.
+    assert_eq!(reply(&session.dispatch(&within(22, &then, "pay"))).results, [Ok(2)]);
+    assert_eq!(texts(&session), before);
+    assert_eq!(told(&session.compare(&then)), Some(vec![]));
+    send(&mut session, Request::default().word(4));
+    assert_eq!(texts(&session), wanted);
+    // A clause that already reads so changes nothing.
+    assert_eq!(reply(&session.dispatch(&within(22, &then, "end"))).results, [Ok(0)]);
 }
 
 #[test]
@@ -4287,6 +4350,41 @@ fn two_documents_that_share_no_history_are_read_against_each_other_by_their_word
             pair("inserted", "now")
         ]
     );
+
+    // A field that says another value, its words as they were, is told by its name and what
+    // changed, and not as looks; a block that reads as one the earlier had elsewhere moved.
+    let filled = |actor: u64, lines: &[&str], value: &str| {
+        dressed(actor, lines, &|session, ids| {
+            pick(session, &ids[0], 11, 11);
+            let made = [("id", Arg::Str("who")), ("name", Arg::Str("Party")), ("type", Arg::Str("text"))];
+            assert!(send(session, Request::default().run(field::INSERT_FIELD, &made)).results[0].is_ok());
+            let set = [("id", Arg::Str("who")), ("value", Arg::Str(value))];
+            assert!(send(session, Request::default().run(field::SET_FIELD, &set)).results[0].is_ok());
+        })
+    };
+    let then = filled(7, &["Signed by:  today", "Moved", "Stays"], "Ali");
+    let now = filled(9, &["Signed by:  today", "Stays", "Moved"], "Omar");
+    let against = Session::open_against(&plugins(), Arc::new(AllowAll), &now, &then).unwrap();
+    let told = self::told(&against.differences()).unwrap();
+    let of = |record: &Vec<(String, String)>, key: &str| {
+        record.iter().find(|(name, _)| name == key).map(|(_, value)| value.clone()).unwrap_or_default()
+    };
+    let said: Vec<_> = told.iter().map(|record| (of(record, "what"), of(record, "text"))).collect();
+    assert_eq!(said, [pair("object", "\u{FFFC}"), pair("moved", "Moved")], "{told:?}");
+    for said in
+        [("field", "who"), ("keys", "field-value"), ("field-value", "Omar"), ("was-field-value", "Ali")]
+    {
+        assert!(told[0].contains(&pair(said.0, said.1)), "{told:?}");
+    }
+    assert_eq!(
+        texts(&against),
+        ["Signed by: \u{FFFC} today", "Stays", "Moved"],
+        "nothing put back of what moved"
+    );
+    // Read on a page of the later one alone, the same is told.
+    let mut alone = open_on(11, &now);
+    let again = self::told(&alone.compare(&then)).unwrap();
+    assert_eq!(again.iter().map(|record| (of(record, "what"), of(record, "text"))).collect::<Vec<_>>(), said);
 }
 
 /// A request to show words in place of stretches of blocks: each stretch's block, ends, words,

@@ -1,7 +1,9 @@
 //! An editing session: a replica plus id allocation, suggestion mode and id-based undo.
 
 use ed_base::ElemId;
-use ed_model::{AttrValue, Did, Document, Fail, Op, Outcome, Proposed, Status, SuggestionId, Txn, invert};
+use ed_model::{
+    AttrValue, Did, Document, Fail, Node, Op, Outcome, Proposed, Status, SuggestionId, Txn, invert,
+};
 
 use crate::replica::Replica;
 
@@ -77,6 +79,16 @@ pub struct Session {
     counter: u64,
     undo: Vec<Vec<Entry>>,
     redo: Vec<Vec<Entry>>,
+}
+
+/// Ids of an actor from a counter on, `n` at a time, the counter kept past them.
+fn ids_from(actor: ed_base::ActorId, counter: &mut u64) -> impl FnMut(u64) -> Option<ElemId> + '_ {
+    move |n: u64| {
+        let first = ElemId::new(actor, *counter).ok()?;
+        first.offset(n.checked_sub(1)?).ok()?;
+        *counter = counter.checked_add(n)?;
+        Some(first)
+    }
 }
 
 impl Session {
@@ -195,22 +207,34 @@ impl Session {
     /// Go back to an earlier version of this document, as one undo step: everything is put back to read as
     /// `old` did. `None` when it already does; why not, when it is no version of this document or the
     /// edit is not allowed.
-    pub fn restore(&mut self, old: &Document) -> Result<Option<Txn>, String> {
-        let actor = self.replica.actor();
+    /// With `within`, only the document's own blocks it picks go back, as `Document::restore_ops_within`.
+    pub fn restore(
+        &mut self,
+        old: &Document,
+        within: Option<&dyn Fn(&Node) -> bool>,
+    ) -> Result<Option<Txn>, String> {
         let mut counter = self.counter;
-        let mut fresh = |n: u64| {
-            let first = ElemId::new(actor, counter).ok()?;
-            first.offset(n.checked_sub(1)?).ok()?;
-            counter = counter.checked_add(n)?;
-            Some(first)
+        let ops = {
+            let (now, mut fresh) = (self.replica.view(), ids_from(self.replica.actor(), &mut counter));
+            match within {
+                Some(within) => now.restore_ops_within(old, within, &mut fresh).map(|(ops, _)| ops),
+                None => now.restore_ops(old, &mut fresh),
+            }
         };
-        let ops = self.replica.view().restore_ops(old, &mut fresh).ok_or("no version of this document")?;
+        let ops = ops.ok_or("no version of this document")?;
         if ops.is_empty() {
             return Ok(None);
         }
         let txn = self.edit(ops).map_err(|(fail, _)| format!("{fail:?}"))?;
         self.counter = self.counter.max(counter);
         Ok(Some(txn))
+    }
+
+    /// What the document would read as after `restore(old, Some(within))`, with nothing done.
+    pub fn restored(&self, old: &Document, within: &dyn Fn(&Node) -> bool) -> Option<Document> {
+        let mut counter = self.counter;
+        let mut fresh = ids_from(self.replica.actor(), &mut counter);
+        self.replica.view().restore_ops_within(old, within, &mut fresh).map(|(_, doc)| doc)
     }
 
     /// Undo the latest step that still applies. A step that no longer applies is dropped and the

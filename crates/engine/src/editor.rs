@@ -7,7 +7,7 @@ use ed_api::{
     Touched, Tx,
 };
 use ed_model::{
-    Anchor, AttrValue, Commit, Document, NodeId, Op, PropChange, Side, Status, SuggestionId, Txn,
+    Anchor, AttrValue, Commit, Document, Node, NodeId, Op, PropChange, Side, Status, SuggestionId, Txn,
 };
 
 use crate::replica::{Received, Replica, ReplicaError};
@@ -247,9 +247,13 @@ impl Editor {
     }
 
     /// Go back to an earlier version, as one undo step; see `Session::restore`.
-    pub fn restore(&mut self, old: &Document) -> Result<Option<Txn>, String> {
+    pub fn restore(
+        &mut self,
+        old: &Document,
+        within: Option<&dyn Fn(&Node) -> bool>,
+    ) -> Result<Option<Txn>, String> {
         let before = self.view().clone();
-        let Some(txn) = self.session.restore(old)? else { return Ok(None) };
+        let Some(txn) = self.session.restore(old, within)? else { return Ok(None) };
         self.changed(&before, Some(&txn.ops), Origin::Local);
         Ok(Some(txn))
     }

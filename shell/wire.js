@@ -165,9 +165,12 @@ export class Request {
         return this.word(20).str(id).word(Math.max(0, Math.round(length)));
     }
 
-    /** Make the document read again as an earlier version of itself did: that version's snapshot. */
-    restoreTo(snapshot) {
-        return this.word(12).bytes(snapshot);
+    /**
+     * Make the document read again as an earlier version of itself did: that version's snapshot. With
+     * `within`, `[name, value]` of a setting, only the document's own blocks that say it so.
+     */
+    restoreTo(snapshot, within = null) {
+        return within ? this.word(22).bytes(snapshot).str(within[0]).str(String(within[1])) : this.word(12).bytes(snapshot);
     }
 
     /**

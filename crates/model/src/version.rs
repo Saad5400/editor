@@ -588,6 +588,59 @@ impl Document {
         work.ranges(old)?;
         Some(work.ops)
     }
+
+    /// [`Self::restore_ops`] for the document's own blocks that `within` picks, and nothing else: they
+    /// read as those `old` had that it picks, where the first of them stands now — or, all gone since,
+    /// before the nearest block after them then that is still there. With the document as it would read.
+    pub fn restore_ops_within(
+        &self,
+        old: &Self,
+        within: &dyn Fn(&Node) -> bool,
+        fresh: &mut dyn FnMut(u64) -> Option<ElemId>,
+    ) -> Option<(Vec<Op>, Self)> {
+        let (Body::Blocks(then), Body::Blocks(now)) = (&old.root.body, &self.root.body) else { return None };
+        if old.root.id != self.root.id {
+            return None;
+        }
+        let live = |node: &&Arc<Node>| node.is_live();
+        let then: Vec<Arc<Node>> = then.iter().map(crate::node::Child::node).filter(live).cloned().collect();
+        let now: Vec<Arc<Node>> = now.iter().map(crate::node::Child::node).filter(live).cloned().collect();
+        let olds: Vec<&Arc<Node>> = then.iter().filter(|node| within(node)).collect();
+        let ids: BTreeSet<NodeId> = olds.iter().map(|node| node.id()).collect();
+        let picked: Vec<NodeId> = now.iter().filter(|node| within(node)).map(|node| node.id()).collect();
+        let stays = |node: &&Arc<Node>| !ids.contains(&node.id()) && !picked.contains(&node.id());
+        let prev = match (picked.first(), olds.first()) {
+            (Some(first), _) => now.iter().take_while(|node| node.id() != *first).filter(stays).last(),
+            (None, Some(first)) => {
+                let after = then.iter().skip_while(|node| node.id() != first.id()).filter(stays);
+                let next = after.map(|node| node.id()).find(|id| now.iter().any(|is| is.id() == *id));
+                now.iter().take_while(|node| Some(node.id()) != next).filter(stays).last()
+            }
+            (None, None) => return Some((Vec::new(), self.clone())),
+        };
+        let mut work = Work {
+            doc: self.clone(),
+            ops: Vec::new(),
+            fresh,
+            copies: BTreeMap::new(),
+            nodes: BTreeMap::new(),
+        };
+        let mut at = prev.map(|node| node.id());
+        let mut kept = BTreeSet::new();
+        for node in olds {
+            let made = work.node(node, self.root.id, at, old)?;
+            kept.insert(made);
+            at = Some(made);
+        }
+        let mut extra = IdRangeSet::new();
+        for id in picked.into_iter().filter(|id| !kept.contains(id)) {
+            if let Some(node) = work.doc.node(id) {
+                live_inside(&node, true, &mut extra);
+            }
+        }
+        work.delete(extra)?;
+        Some((work.ops, work.doc))
+    }
 }
 
 /// How a document differs from an earlier version of itself, by id. Deleted content that was brought back

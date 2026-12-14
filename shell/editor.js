@@ -1610,22 +1610,25 @@ export class EditorView {
     /**
      * Make the document read again as an earlier version did: one change, undone by one step.
      * `{ changed: false }` when it already reads so; `{ refused }`, with why, when it may not be
-     * done here — or, with `expect`, when the document no longer has that `visibleHash()`.
+     * done here — or, with `expect`, when the document no longer has that `visibleHash()`. With
+     * `within`, one setting's name and value (`{ clause: 'pay' }`), only the document's own blocks
+     * that say it go back: where the first of them stands, or where they stood, and nothing else.
      */
-    restoreTo(snapshot, { expect } = {}) {
+    restoreTo(snapshot, { expect, within } = {}) {
         if (expect !== undefined && expect !== this.visibleHash()) {
             return { refused: 'changed since' };
         }
-        return this.send(new Request().restoreTo(snapshot), true).results[0];
+        return this.send(new Request().restoreTo(snapshot, within && Object.entries(within)[0]), true).results[0];
     }
 
     /**
      * What `restoreTo(snapshot)` would change, as `compare` tells it, before anything is done:
      * `inserted` comes back, `deleted` goes. `hash` is the `visibleHash()` it was read at, the
-     * `expect` for `restoreTo`. Null for a snapshot that cannot be read.
+     * `expect` for `restoreTo`. Null for a snapshot that cannot be read. `within` as for `restoreTo`.
      */
-    restorePreview(snapshot) {
-        const differences = answers(this.engine.restore_preview(snapshot));
+    restorePreview(snapshot, { within } = {}) {
+        const [name, value] = (within && Object.entries(within)[0]) ?? ['', ''];
+        const differences = answers(this.engine.restore_preview(snapshot, name, String(value)));
         return differences && { differences, hash: this.visibleHash() };
     }
 

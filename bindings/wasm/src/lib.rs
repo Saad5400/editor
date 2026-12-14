@@ -639,7 +639,14 @@ fn by_words(
     let mut tx =
         ed_api::Tx::new(registry.schema(), &[], ActorId::new(BACK), now, 1, None, None).within(registry);
     let (mut marked, mut records) = (Vec::new(), Vec::new());
-    let mut lay = |tx: &ed_api::Tx<'_>, node: NodeId, from: u64, to: u64, what: &str, text: &str| {
+    // An object's settings then and now, for one told by its name and settings.
+    let mut lay = |tx: &ed_api::Tx<'_>,
+                   node: NodeId,
+                   from: u64,
+                   to: u64,
+                   what: &str,
+                   text: &str,
+                   object: Option<(&ed_model::Props, &ed_model::Props)>| {
         let ends =
             tx.doc().anchor_at(node, from, Side::Before).zip(tx.doc().anchor_at(node, to, Side::After));
         let Some((from, to)) = ends.filter(|_| to > from) else { return };
@@ -647,10 +654,28 @@ fn by_words(
             "deleted" => (DELETED, Where::Char(from)),
             "inserted" => (INSERTED, Where::Char(from)),
             "restyled" => (RESTYLED, Where::Block(node)),
+            "object" => (CHANGED, Where::Char(from)),
             _ => (CHANGED, Where::Block(node)),
         };
         marked.push(Marked { from, to, color: Color(color), struck: what == "deleted", under: false });
-        records.push((Args::new().with("what", word(what)).with("text", word(text)), place));
+        let mut said = Args::new().with("what", word(what)).with("text", word(text));
+        if let Some((props, then)) = object {
+            said = object_said(registry, said, props, Some(then));
+        }
+        // A block that moved says what it says of itself, its clause among it, as one that moved by its id does.
+        let attrs = tx.doc().node(node).filter(|_| what == "moved").map(|node| {
+            node.attrs()
+                .filter_map(|(key, value, _)| {
+                    Some((registry.schema().attr(key)?.0.to_string(), value?.clone()))
+                })
+                .collect::<Vec<_>>()
+        });
+        for (key, value) in
+            attrs.unwrap_or_default().into_iter().filter(|(key, value)| !said_already(key) && short(value))
+        {
+            said = said.with(&key, value);
+        }
+        records.push((said, place));
     };
     // What a block is and says of itself, to tell two blocks that read the same apart.
     let settings = |doc: &Document, block: NodeId| {
@@ -665,6 +690,22 @@ fn by_words(
     };
     // The blocks both have, as they read; between two of them, the others pair place by place.
     let mut same = alike(&old_words, &new_words);
+    // A block that reads as one the earlier had, and that the others do not pair, was moved: each
+    // with the first such of the earlier, by its place in this one and in that.
+    let (paired_old, paired_new): (BTreeSet<usize>, BTreeSet<usize>) = same.iter().copied().unzip();
+    let mut left: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (at, text) in
+        old_words.iter().enumerate().rev().filter(|(at, text)| !text.is_empty() && !paired_old.contains(at))
+    {
+        left.entry(text.as_str()).or_default().push(at);
+    }
+    let moved: BTreeMap<usize, usize> = new_words
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| !paired_new.contains(at))
+        .filter_map(|(at, text)| Some((at, left.get_mut(text.as_str())?.pop()?)))
+        .collect();
+    let went: BTreeSet<usize> = moved.values().copied().collect();
     same.push((old_words.len(), new_words.len()));
     let (mut was, mut is) = (0_usize, 0_usize);
     let mut last: Option<NodeId> = None;
@@ -672,14 +713,16 @@ fn by_words(
         let both = to_was.saturating_sub(was).min(to_is.saturating_sub(is));
         for step in 0..to_was.saturating_sub(was).max(to_is.saturating_sub(is)) {
             let (before, after) = (was.saturating_add(step), is.saturating_add(step));
-            let old_block = there.get(before).copied().filter(|_| before < to_was);
+            let old_block = there.get(before).copied().filter(|_| before < to_was && !went.contains(&before));
             let old_text = old_block.and_then(|_| old_words.get(before));
             let block = here.get(after).copied().filter(|_| after < to_is);
             match (old_block.zip(old_text), block) {
                 // A block of each at a like place that share words: read word by word, what the
                 // earlier one had before what this one has in its place.
                 (Some((old_block, old_text)), Some(block))
-                    if step < both && share(old_text, new_words.get(after)) =>
+                    if step < both
+                        && !moved.contains_key(&after)
+                        && share(old_text, new_words.get(after)) =>
                 {
                     let new_text = new_words.get(after).cloned().unwrap_or_default();
                     let (gone, come) = (tokens(old, old_block, old_text), tokens(now, block, &new_text));
@@ -696,13 +739,13 @@ fn by_words(
                         if !out.is_empty() {
                             let ends = (then, then.saturating_add(units(&out)));
                             let went = write_as_it_was(&mut tx, block, at, &as_units, &looks, ends);
-                            lay(&tx, block, at, at.saturating_add(went), "deleted", &out);
+                            lay(&tx, block, at, at.saturating_add(went), "deleted", &out, None);
                             at = at.saturating_add(went);
                             then = ends.1;
                         }
                         if !put.is_empty() {
                             let end = at.saturating_add(units(&put));
-                            lay(&tx, block, at, end, "inserted", &put);
+                            lay(&tx, block, at, end, "inserted", &put, None);
                             at = end;
                         }
                         at = at.saturating_add(come.get(to_c).map_or(0, |(piece, _)| units(piece)));
@@ -739,28 +782,36 @@ fn by_words(
                             let all = (0, units(old_text));
                             let went =
                                 write_as_it_was(&mut tx, new, 0, &as_units, &looks_of(old, old_block), all);
-                            lay(&tx, new, 0, went, "deleted", old_text);
+                            lay(&tx, new, 0, went, "deleted", old_text, None);
                             last = Some(new);
                         }
                     }
                     if let Some(block) = block {
                         let text = new_words.get(after).cloned().unwrap_or_default();
-                        lay(&tx, block, 0, units(&text), "inserted", &text);
+                        let what = if moved.contains_key(&after) { "moved" } else { "inserted" };
+                        lay(&tx, block, 0, units(&text), what, &text, None);
                         last = Some(block);
                     }
                 }
             }
         }
         // The block both have, as it reads: told where it is another kind of block or says
-        // other things of itself, or where only the looks of its words are others.
+        // other things of itself, where a field or picture in it says other things, or where only
+        // the looks of its words are others.
         if let Some((block, old_block)) = here.get(to_is).copied().zip(there.get(to_was).copied()) {
             let text = new_words.get(to_is).cloned().unwrap_or_default();
+            let objects: Vec<u64> = text
+                .encode_utf16()
+                .zip(0_u64..)
+                .filter(|(unit, _)| *unit == 0xFFFC)
+                .map(|(_, at)| at)
+                .collect();
             let looks = |doc: &Document, block: NodeId| -> Vec<_> {
                 // Stretches that follow each other in one look are one stretch, however they
-                // were written.
+                // were written; an object is told by itself.
                 let mut merged: Vec<(u64, u64, String)> = Vec::new();
                 for (from, to, props) in looks_of(doc, block) {
-                    let look = format!("{props:?}");
+                    let look = if objects.contains(&from) { String::new() } else { format!("{props:?}") };
                     match merged.last_mut() {
                         Some(last) if last.2 == look => last.1 = to,
                         _ => merged.push((from, to, look)),
@@ -768,16 +819,41 @@ fn by_words(
                 }
                 merged
             };
+            let (is, was) = (looks_of(now, block), looks_of(old, old_block));
+            let at = |looks: &[(u64, u64, ed_model::Props)], at: u64| {
+                looks.iter().find(|(from, to, _)| *from <= at && at < *to).map(|(.., props)| props.clone())
+            };
+            for object in &objects {
+                if let Some((props, then)) =
+                    at(&is, *object).zip(at(&was, *object)).filter(|(one, other)| one != other)
+                {
+                    lay(
+                        &tx,
+                        block,
+                        *object,
+                        object.saturating_add(1),
+                        "object",
+                        "\u{FFFC}",
+                        Some((&props, &then)),
+                    );
+                }
+            }
             if settings(now, block) != settings(old, old_block) {
-                lay(&tx, block, 0, units(&text), "changed", &text);
+                lay(&tx, block, 0, units(&text), "changed", &text, None);
             } else if looks(now, block) != looks(old, old_block) {
-                lay(&tx, block, 0, units(&text), "restyled", &text);
+                lay(&tx, block, 0, units(&text), "restyled", &text, None);
             }
             last = Some(block);
         }
         (was, is) = (to_was.saturating_add(1), to_is.saturating_add(1));
     }
     (tx.doc().clone(), marked, records)
+}
+
+/// Whether a block says a setting, by its name, as a value: what a restore of some blocks goes by.
+fn within(name: &str, value: &str) -> impl Fn(&ed_model::Node) -> bool + use<> {
+    let (key, value) = (ed_api::attr_key(&ed_api::Name::new(name)), AttrValue::Str(Arc::from(value)));
+    move |node| node.attr(key) == Some(&value)
 }
 
 /// The actor that puts back what was taken out, in a document shown against an earlier version:
@@ -1297,12 +1373,15 @@ impl Session {
                 }
                 Done::Nothing
             }
-            12 => {
-                // Make the document read again as an earlier version of itself did: its snapshot.
-                let Ok(old) = Document::from_snapshot(input.bytes()?) else {
+            code @ (12 | 22) => {
+                // Make the document read again as an earlier version of itself did: its snapshot; with
+                // 22, only its own blocks that say a setting — a name and a value — as those that did.
+                let snapshot = input.bytes()?;
+                let within = if code == 22 { Some(within(input.str()?, input.str()?)) } else { None };
+                let Ok(old) = Document::from_snapshot(snapshot) else {
                     return Some(Done::Refused("a version that cannot be read".to_owned()));
                 };
-                match self.view.write(|editor| editor.restore(&old)) {
+                match self.view.write(|editor| editor.restore(&old, within.as_ref().map(|one| one as _))) {
                     Ok(txn) => self.sent(txn),
                     Err(reason) => Done::Refused(reason),
                 }
@@ -2220,10 +2299,18 @@ impl Session {
             return out.0;
         };
         let now = self.view.editor().view().clone();
-        let differs = differences(self.view.editor().registry(), &now, &old, true);
-        let records = differs.records.iter().filter(|(said, _)| self.tells(said));
+        let registry = self.view.editor().registry();
+        let (marked, records) = if unrelated(&now, &old) {
+            // Read by their words, as `open_against` reads them: only what lies on this one's text is laid over it.
+            let (_, marked, records) = by_words(registry, &now, &old);
+            (marked.into_iter().filter(|one| now.anchor_offset(&one.from).is_some()).collect(), records)
+        } else {
+            let differs = differences(registry, &now, &old, true);
+            (differs.marked, differs.records)
+        };
+        let records = records.iter().filter(|(said, _)| self.tells(said));
         let records = records.map(|(said, place)| place.told(&now, said.clone())).collect();
-        self.mark_compared(differs.marked);
+        self.mark_compared(marked);
         self.told(records, None, &mut out);
         out.0
     }
@@ -2249,13 +2336,22 @@ impl Session {
     /// What going back to an earlier version would change, told as `compare` tells it but before
     /// anything is done: what would come back is `inserted`, what would go `deleted`. Nothing is
     /// marked and no record has a place. A single word 0 for a snapshot that cannot be read.
-    pub fn restore_preview(&self, snapshot: &[u8]) -> Vec<u8> {
+    /// With a setting's `name`, only the document's own blocks that say it as `value` would go back.
+    pub fn restore_preview(&self, snapshot: &[u8], name: &str, value: &str) -> Vec<u8> {
         let mut out = Out::default();
         let Ok(old) = Document::from_snapshot(snapshot) else {
             out.word(0);
             return out.0;
         };
         let now = self.view.editor().view();
+        let old = if name.is_empty() {
+            old
+        } else if let Some(after) = self.view.editor().session().restored(&old, &within(name, value)) {
+            after
+        } else {
+            out.word(0);
+            return out.0;
+        };
         let records = if unrelated(&old, now) {
             by_words(self.view.editor().registry(), &old, now).2
         } else {
@@ -2434,8 +2530,8 @@ macro_rules! export {
                 self.0.differences()
             }
 
-            pub fn restore_preview(&self, snapshot: &[u8]) -> Vec<u8> {
-                self.0.restore_preview(snapshot)
+            pub fn restore_preview(&self, snapshot: &[u8], name: &str, value: &str) -> Vec<u8> {
+                self.0.restore_preview(snapshot, name, value)
             }
 
             pub fn visible_hash(&self) -> String {
