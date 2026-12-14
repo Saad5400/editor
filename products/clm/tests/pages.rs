@@ -5370,6 +5370,29 @@ impl World {
 }
 
 #[test]
+fn clause_title_spacing_defaults_to_one_point_and_respects_overrides() {
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&[""]);
+    world.clause(0, 0, "c1");
+    world.type_text("Hello");
+    world.caret(1, 0);
+    world.type_text("World");
+    world.caret(0, 0);
+    let geometry = world.pages.geometry();
+    let check = |world: &mut World, gap| {
+        let pages = world.settle();
+        let found = pieces(&pages[0], &geometry);
+        assert_eq!(found[1].y, found[0].y.plus(found[0].text.para.rows[0].height).plus(pt(gap)));
+    };
+    check(&mut world, 1);
+    for (value, gap) in [(int(0), 0), (int(768), 12), (AttrValue::Null, 1)] {
+        world.run(paragraph::SET_SPACING, &Args::new().with(paragraph::SPACE_AFTER, value));
+        check(&mut world, gap);
+        assert_eq!(world.attr(1, paragraph::SPACE_BEFORE), None);
+    }
+}
+
+#[test]
 fn a_clause_is_a_numbered_title_and_the_blocks_that_say_they_belong_to_it() {
     let mut world = World::new(sheet(260, 2000));
     world.write(&["intro", ""]);
@@ -13925,4 +13948,22 @@ fn a_short_answer_in_another_script_keeps_the_field_and_neighbouring_lines_still
         world.fill("answer", value);
         assert_eq!(measure(&mut world), initial, "{value}");
     }
+}
+
+#[test]
+fn parallel_passages_are_not_editable_as_table_cells() {
+    let mut world = World::new(sheet(480, 800));
+    world.write(&["البند الأول", "Annual rent"]);
+    world.run("split-languages", &Args::new().with("languages", word("ar en")));
+    world.caret(0, 1);
+    let before = world.doc().state_hash();
+    let cells = world.registry.ask(&Name::new(table::CELLS), world.doc(), &Args::new()).unwrap();
+    assert_eq!(cells.len(), 4);
+    assert!(cells.iter().all(|c| c.said.get("parallel") == Some(&AttrValue::Bool(true))));
+    for command in [table::DELETE_TABLE, table::PICK_TABLE, "pick-row", "pick-column"] {
+        assert_eq!(world.try_run(command, &Args::new()), Ok(Ran::NotApplicable), "{command}");
+    }
+    assert_eq!(world.doc().state_hash(), before);
+    world.type_text("X");
+    assert!(world.texts()[0].contains('X'));
 }

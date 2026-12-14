@@ -526,11 +526,24 @@ impl Writer {
         if above > 0.0 || kind != paragraph::NODE {
             self.set(id, paragraph::SPACE_BEFORE, AttrValue::Int(units(above)))?;
         }
-        if kind != paragraph::NODE {
+        if kind != paragraph::NODE && kind != clause::TITLE {
             self.set(id, paragraph::SPACE_AFTER, AttrValue::Int(0))?;
         }
         self.report.blocks = self.report.blocks.saturating_add(1);
         Ok(id)
+    }
+
+    /// Explicit paragraph spacing from our JSON export, in 1/64 point, wins over legacy margins.
+    fn spacing(&mut self, id: NodeId, node: &Value) -> Result<(), ImportError> {
+        for (field, name) in
+            [("edSpaceBefore", paragraph::SPACE_BEFORE), ("edSpaceAfter", paragraph::SPACE_AFTER)]
+        {
+            let value = node.get("attrs").and_then(|attrs| attrs.get(field)).and_then(Value::as_i64);
+            if let Some(value) = value.filter(|value| (0..=256_000).contains(value)) {
+                self.set(id, name, AttrValue::Int(value))?;
+            }
+        }
+        Ok(())
     }
 
     /// The look the marks of a stretch of text stand for.
@@ -1276,6 +1289,7 @@ impl Writer {
         }
         let kind = if title.is_some() { heading::NODE } else { paragraph::NODE };
         let id = self.block(place, kind, &setting)?;
+        self.spacing(id, node)?;
         let number = node.get("attrs").and_then(|attrs| attrs.get("wordParagraphIndex"));
         if let (Some(blocks), Some(number)) = (&mut self.story, number.and_then(Value::as_u64)) {
             blocks.insert(number, id);
@@ -1581,10 +1595,11 @@ impl Writer {
         }
         let block = self.block(place, clause::TITLE, &title)?;
         if let Some(first) = parts.iter().find(|part| is(part, "clauseTitle")) {
+            self.spacing(block, first)?;
             self.inline(block, first.get("content"), &title.text)?;
         }
-        // Its body stood sixteen pixels under its title.
-        self.gap = Some(16.0);
+        // Leave the title-to-body gap to the clause style unless a block explicitly sets it.
+        self.gap = Some(0.0);
         let mut titles = 0usize;
         for part in parts {
             if is(&part, "clauseTitle") {

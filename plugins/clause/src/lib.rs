@@ -850,7 +850,7 @@ impl Plugin for Clause {
             r.stays_at_split(&Name::new(name));
         }
         let keep = Keep { with_next: true, ..Keep::default() };
-        let rules = Rules { keep, space_before: Au::points(12), space_after: Au::points(6) };
+        let rules = Rules { keep, space_before: Au::points(12), space_after: Au::points(1) };
         r.text_layout(&title, title_look(), BlockStyle { rules, ..BlockStyle::default() })?;
         // A title's number stands in room of its own before the title's text.
         r.block_style(|node, style| {

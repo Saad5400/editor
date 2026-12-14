@@ -2520,12 +2520,12 @@ export class EditorView {
         const field = name === 'insert-field';
         const given = field && !args.id ? { ...args, id: fresh() } : args;
         if (!field || !float) {
-            return this.run(name, given);
+            return this.run(name, given, { still: true });
         }
         // It is put in at the corner of its block, seen there, and taken the rest of the way: one
         // step to take back.
         return this.together(() => {
-            const done = this.run(name, { ...given, x: 0, y: 0 });
+            const done = this.run(name, { ...given, x: 0, y: 0 }, { still: true });
             const where = () => (this.ask('fields') ?? []).find((other) => other.id === given.id);
             const first = where();
             if (first && first.page === page) {
@@ -2860,7 +2860,9 @@ export class EditorView {
             const rows = take(lines - 1);
             const edges = rows.map(() => take(take(1)[0]).map((edge) => x + edge + RULE / 2));
             const inside = (cell) => cell.x >= x - AU && cell.x <= x + width && cell.y >= y && cell.y <= y + height;
-            grids.push({ page, x, y, width, height, tops, rows, edges, table: cells.find(inside)?.table ?? null });
+            const first = cells.find(inside);
+            // Bilingual columns use grid geometry, without interactive table borders.
+            if (!first?.parallel) grids.push({ page, x, y, width, height, tops, rows, edges, table: first?.table ?? null });
         }
         cells.grids = grids;
         return grids;
@@ -3069,7 +3071,7 @@ export class EditorView {
         }
         if (picture) {
             if (corner && moved) {
-                this.run('set-image-size', { index, width: Math.round(box.width), height: Math.round(box.height) });
+                this.run('set-image-size', { index, width: Math.round(box.width), height: Math.round(box.height) }, { still: true });
             } else if (moved) {
                 this.together(() => this.shiftPicture(index, { x: field.x + box.across, y: field.y + box.down }));
             } else {
@@ -3086,13 +3088,13 @@ export class EditorView {
         if (corner && field.floats) {
             // The corner across from the one drawn stays where it is, whichever side the block's lines start at.
             this.together(() => {
-                this.run('set-field', { id: field.id, width: whole(box.width), height: whole(box.height), manual: true });
+                this.run('set-field', { id: field.id, width: whole(box.width), height: whole(box.height), manual: true }, { still: true });
                 this.shift(field.id, box.x, box.y);
             });
             return;
         }
         if (corner) {
-            this.run('set-field', { id: field.id, width: whole(box.width), height: whole(box.height), manual: true });
+            this.run('set-field', { id: field.id, width: whole(box.width), height: whole(box.height), manual: true }, { still: true });
             return;
         }
         this.shift(field.id, box.x, box.y);
@@ -3295,12 +3297,13 @@ export class EditorView {
             return;
         }
         const to = (side) => ({ id, x: Math.round(was.across + side * across), y: Math.round(was.down + down) });
-        this.run('set-field', to(1));
+        // The caret may be on another page. The pointer sets the viewport for a drop.
+        this.run('set-field', to(1), { still: true });
         // In a block that reads from the right, further across is further left: if the box went the
         // other way, it is put the way the mouse went.
         const now = where();
         if (now && across !== 0 && (now.x - was.x) * across < 0) {
-            this.run('set-field', to(-1));
+            this.run('set-field', to(-1), { still: true });
         }
     }
 

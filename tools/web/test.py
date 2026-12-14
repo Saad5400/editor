@@ -2385,6 +2385,39 @@ def object_hands(browser, url):
     page.close()
 
 
+def last_page_drag(browser, url):
+    page = browser.new_page(viewport={'width': 1200, 'height': 800})
+    page.goto(url.replace('index.html', 'element.html'))
+    page.wait_for_function("window.heard.includes('ready')")
+    page.evaluate("window.v=document.querySelector('ed-editor').view; v.focus()")
+    page.evaluate("""() => {
+        v.run('insert-text', {text:'First'});
+        v.run('split-block');
+        v.run('set-keep', {'page-break-before':true});
+        v.run('insert-text', {text:'Last'});
+        v.run('insert-field', {id:'end', name:'End', type:'text', x:180*64,y:510*64});
+        v.run('pick-block',{ref:v.ask('blocks')[0].id,from:0,to:0});
+        v.host.scrollTop = v.host.scrollHeight;
+    }""")
+    page.wait_for_timeout(100)
+    def last():
+        return page.evaluate("""() => {
+            const f = v.ask('fields')[0];
+            const b = v.boxOf(f);
+            return [b.left+b.width/2,b.top+b.height/2,v.host.scrollTop,f.page,v.state.caret.page];
+        }""")
+    before = last()
+    page.mouse.move(*before[:2])
+    page.mouse.down()
+    page.mouse.move(before[0]+36,before[1]-20,steps=6)
+    page.mouse.up()
+    moved = last()
+    check('moving a field on the last page never follows the caret on the first page',
+          before[2] > 500 and before[3:] == [1,0] and moved[2:] == before[2:] and abs(moved[0]-before[0]-36)<1,
+          (before,moved))
+    page.close()
+
+
 def picture_checks(browser, url):
     """The bar at a picture that was pressed on: floating, keeping, describing, cutting, taking out."""
     faults = []
@@ -5748,6 +5781,7 @@ def main():
             find_checks(browser, url)
             said_checks(browser, url)
             object_hands(browser, url)
+            last_page_drag(browser, url)
             picture_checks(browser, url)
             ruler_checks(browser, url)
             spell_checks(browser, url)
@@ -5996,6 +6030,7 @@ def main():
         find_checks(browser, url)
         said_checks(browser, url)
         object_hands(browser, url)
+        last_page_drag(browser, url)
         picture_checks(browser, url)
         ruler_checks(browser, url)
         spell_checks(browser, url)

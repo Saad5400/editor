@@ -1673,10 +1673,10 @@ fn blocks_stand_and_are_set_as_the_old_style_sheet_had_them() {
         line("c2", 16, 12, 1500, 18),
         line("d", 16, 14, 1714, 24),
         line("k1", 28, 20, 1400, 28),
-        line("body one", 16, 14, 1714, 24),
+        line("body one", -1, 14, 1714, 24),
         line("more", 16, 14, 1714, 24),
         line("k2", 57, 20, 1400, 28),
-        line("body two", 16, 14, 1714, 24),
+        line("body two", -1, 14, 1714, 24),
         line("more", 16, 14, 1714, 24),
         line("e", 49, 14, 1714, 24),
         line("i1", 16, 14, 1714, 24),
@@ -1690,6 +1690,7 @@ fn blocks_stand_and_are_set_as_the_old_style_sheet_had_them() {
     assert_eq!(prop(&doc, all[0], 0, marks::BOLD, true), Some(AttrValue::Bool(false)));
     assert_eq!(attr(&doc, all[0], paragraph::SPACE_AFTER), Some(AttrValue::Int(0)));
     assert_eq!(prop(&doc, all[10], 0, marks::BOLD, true), Some(AttrValue::Bool(false)));
+    assert_eq!(attr(&doc, all[10], paragraph::SPACE_AFTER), None);
     assert_eq!(prop(&doc, all[1], 0, marks::BOLD, true), None);
 }
 

@@ -326,6 +326,19 @@ const CLAUSES: &str = r#"{"type":"doc","content":[
 ]}"#;
 
 #[test]
+fn clause_title_spacing_and_body_overrides_survive_round_trip() {
+    let mut old: Value = serde_json::from_str(CLAUSES).unwrap();
+    let parts = &mut old["content"][1]["content"];
+    parts[0]["attrs"] = json!({"edSpaceAfter": 0, "edSpaceBefore": 321});
+    parts[1]["content"][0]["attrs"]["edSpaceBefore"] = json!(777);
+    let written = round(&round(&old.to_string()).to_string());
+    let parts = &written["content"][1]["content"];
+    assert_eq!(parts[0]["attrs"]["edSpaceAfter"], 0);
+    assert_eq!(parts[0]["attrs"]["edSpaceBefore"], 321);
+    assert_eq!(parts[1]["content"][0]["attrs"]["edSpaceBefore"], 777);
+}
+
+#[test]
 fn clauses_keep_their_title_their_body_and_what_they_say() {
     let old = holds(CLAUSES);
     let kinds: Vec<&str> =

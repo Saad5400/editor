@@ -193,8 +193,16 @@ impl Walk<'_> {
             (false, None) => "paragraph",
         };
         json.insert("type".to_owned(), json!(kind));
-        if !titles {
-            json.insert("attrs".to_owned(), Value::Object(Self::settings(node, &content, level, place)));
+        let mut attrs = if titles { Map::new() } else { Self::settings(node, &content, level, place) };
+        for (field, name) in
+            [("edSpaceBefore", paragraph::SPACE_BEFORE), ("edSpaceAfter", paragraph::SPACE_AFTER)]
+        {
+            if let Some(value) = count(node, name) {
+                attrs.insert(field.to_owned(), json!(value));
+            }
+        }
+        if !attrs.is_empty() {
+            json.insert("attrs".to_owned(), Value::Object(attrs));
         }
         if !content.is_empty() {
             json.insert("content".to_owned(), Value::Array(content));

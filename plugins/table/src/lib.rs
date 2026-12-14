@@ -673,6 +673,11 @@ fn place(doc: &Document, from: NodeId) -> Option<Place> {
         if holder.kind() == table_kind
             && let Body::Grid(grid) = holder.body()
         {
+            // Paired passages share grid layout, but only the languages plugin may
+            // change their structure. Stop before scanning potentially thousands of rows.
+            if holder.attr(key(COLUMN_NAMES)).is_some() {
+                return None;
+            }
             let (rows, cols) = lines(&holder);
             for (row, row_id) in rows.iter().enumerate() {
                 for (col, col_id) in cols.iter().enumerate() {
@@ -765,6 +770,9 @@ fn said_of(table: &Node, cell: &Node, table_number: usize, row: usize, col: usiz
     }
     if flipped(table) {
         said = said.with("side", AttrValue::Str(Arc::from(OTHER)));
+    }
+    if table.attr(key(COLUMN_NAMES)).is_some() {
+        said = said.with("parallel", AttrValue::Bool(true));
     }
     if locked(table) {
         said = said.with("locked", AttrValue::Bool(true));
