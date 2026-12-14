@@ -91,3 +91,42 @@ export function magnified(context, image, x, y, w, h) {
     context.drawImage(source.canvas, left, top);
     return true;
 }
+
+// Some accelerated canvases quantize all the edges in a glyph to four
+// coverage steps. Check a shallow diagonal once per document, using a
+// page-sized surface because small canvases can use a different renderer.
+// No document content is read. Only the choice of context is retained.
+const pageOptions = new WeakMap();
+const software = { willReadFrequently: true };
+
+function edgeLevels(doc, options) {
+    const canvas = doc.createElement('canvas');
+    try {
+        canvas.width = canvas.height = 512;
+        const ctx = canvas.getContext('2d', options);
+        if (!ctx) return 0;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(64, 1);
+        ctx.lineTo(0, 1);
+        ctx.fill();
+        const data = ctx.getImageData(0, 0, 64, 1).data;
+        const alpha = new Set();
+        for (let i = 3; i < data.length; i += 4) alpha.add(data[i]);
+        return alpha.size;
+    } catch {
+        return 0;
+    } finally {
+        canvas.width = canvas.height = 0;
+    }
+}
+
+export function pageContext(canvas) {
+    const doc = canvas.ownerDocument;
+    if (!pageOptions.has(doc)) {
+        const levels = edgeLevels(doc);
+        const preferSoftware = levels > 0 && levels < 16 && edgeLevels(doc, software) > levels;
+        pageOptions.set(doc, preferSoftware ? software : undefined);
+    }
+    return canvas.getContext('2d', pageOptions.get(doc));
+}

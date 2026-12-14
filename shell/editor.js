@@ -3,7 +3,7 @@
 
 import { MAC, keyRequest, shortcutKey } from './keyboard.js';
 import { brought } from './clip.js';
-import { magnified } from './image-sampling.js';
+import { magnified, pageContext } from './image-sampling.js';
 import { crop } from './crop.js';
 import { tip } from './tip.js';
 import { iconOf } from './toolbar.js';
@@ -888,7 +888,7 @@ export class EditorView {
         canvas.height = Math.round(height * ratio);
         canvas.style.width = `${width}px`;
         canvas.style.height = `${height}px`;
-        const context = canvas.getContext('2d');
+        const context = pageContext(canvas);
         context.setTransform(1, 0, 0, 1, 0, 0);
         context.fillStyle = '#fff';
         context.fillRect(0, 0, canvas.width, canvas.height);
@@ -2241,7 +2241,7 @@ export class EditorView {
             }
         }
         const k = (this.scale * ratio) / AU;
-        const main = entry.main.getContext('2d');
+        const main = pageContext(entry.main);
         main.setTransform(1, 0, 0, 1, 0, 0);
         main.fillStyle = '#fff';
         main.fillRect(0, 0, width, height);

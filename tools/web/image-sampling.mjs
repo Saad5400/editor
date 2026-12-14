@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { magnified, sample } from '../../shell/image-sampling.js';
+import { magnified, pageContext, sample } from '../../shell/image-sampling.js';
 
 function draw(data, x, width) {
     const source = { data, width: data.length / 4, height: 1 };
@@ -54,4 +54,36 @@ test('the raster cache follows visible canvases and is bounded per page', () => 
     assert.equal(copies, 10);
     magnified(page(), images[0], 0, 0, 4, 4);
     assert.equal(copies, 11);
+});
+
+function sheet(defaultShades, alternateShades) {
+    let probes = 0;
+    const ownerDocument = {
+        createElement: () => ({
+            getContext: (_, options) => {
+                probes++;
+                const shades = options?.willReadFrequently ? alternateShades : defaultShades;
+                return {
+                    beginPath() {}, moveTo() {}, lineTo() {}, fill() {},
+                    getImageData() {
+                        if (shades === 0) throw new Error('Canvas readback disabled');
+                        return { data: Uint8ClampedArray.from({length: 256}, (_, i) => Math.floor(i / 4) % shades) };
+                    },
+                };
+            },
+        }),
+    };
+    return { ownerDocument, getContext: (_, options) => Boolean(options?.willReadFrequently), probes: () => probes };
+}
+
+test('use the alternate rasterizer only when it improves coarse glyph edges', () => {
+    const coarse = sheet(5, 64);
+    assert.equal(pageContext(coarse), true);
+    assert.equal(pageContext(coarse), true);
+    assert.equal(coarse.probes(), 2);
+    assert.equal(pageContext(sheet(5, 5)), false);
+    const precise = sheet(64, 64);
+    assert.equal(pageContext(precise), false);
+    assert.equal(precise.probes(), 1);
+    assert.equal(pageContext(sheet(0, 64)), false);
 });
