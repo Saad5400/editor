@@ -790,10 +790,12 @@ export class EditorView {
      */
     fieldOverGround(field) {
         const tint = this.dressed?.looks.get(field.id)?.tint ?? field.tint;
-        if (!Number.isInteger(tint) || getComputedStyle(this.host).getPropertyValue('--ed-field-over').trim()) {
+        const alpha = Number.isInteger(tint) ? (tint & 255) / 255 : 0;
+        if (alpha === 0 || getComputedStyle(this.host).getPropertyValue('--ed-field-over').trim()) {
             return '';
         }
-        const parts = [24, 16, 8].map((shift) => (tint >>> shift) & 255);
+        // The colour as the paper shows it: a clear tint is the paper, never black.
+        const parts = [24, 16, 8].map((shift) => 255 - (255 - ((tint >>> shift) & 255)) * alpha);
         const deeper = parts.map((part) => Math.round(Math.min(255, Math.max(0, (255 - 1.5 * (255 - part)) / Math.max(part, 1)) * 255)));
         return `rgb(${deeper.join(' ')})`;
     }

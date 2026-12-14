@@ -4173,9 +4173,11 @@ def field_hands(page, place_of, screen, scale):
     page.mouse.move(left + wide / 2, top + tall / 2)
     framed = page.evaluate("""(() => { const f = document.querySelector('.ed-field.ed-hover');
         return f && [f.dataset.field, f.querySelectorAll('i').length, getComputedStyle(document.querySelector('.ed-pages')).cursor]; })()""")
-    deeper = page.evaluate("""(() => { const v = window.editor; v.dress({ moved: { tint: 0xfff3d6ff } }); v.placeFields();
-        const f = document.querySelector('.ed-field.ed-hover'); const said = [f.style.background, f.style.mixBlendMode]; v.dress(); v.placeFields(); return [...said, f.style.background]; })()""")
-    check('under the mouse a field of a colour of its own is drawn deeper in that colour, not greyed', deeper == ['rgb(255, 249, 231)', 'multiply', ''], deeper)
+    deeper = page.evaluate("""(() => { const v = window.editor; const f = () => document.querySelector('.ed-field.ed-hover');
+        const said = (tint) => { v.dress({ moved: { tint } }); v.placeFields(); return [f().style.background, f().style.mixBlendMode, getComputedStyle(f()).backgroundColor]; };
+        const out = [said(0xfff3d6ff), said(0), said(0xfff3d600)]; v.dress(); v.placeFields(); return [...out, f().style.background]; })()""")
+    check('under the mouse a field of a colour of its own is drawn deeper in that colour, a clear one as a usual field, never black',
+          deeper[0][:2] == ['rgb(255, 249, 231)', 'multiply'] and deeper[1] == deeper[2] == ['', '', 'rgba(0, 0, 0, 0.05)'] and deeper[3] == '', deeper)
     page.evaluate("() => { window.clicked = []; window.editor.onField = (field) => window.clicked.push(field.id); }")
     page.mouse.down()
     page.mouse.up()
