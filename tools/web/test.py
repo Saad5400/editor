@@ -5593,6 +5593,8 @@ def main():
             <w:tbl><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="3000"/></w:tblGrid>
               <w:tr><w:trPr><w:cantSplit/><w:trHeight w:val="600"/><w:tblHeader/></w:trPr><w:tc><w:tcPr><w:shd w:val="clear" w:fill="FFEE00"/></w:tcPr><w:p><w:r><w:t>h1</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:vAlign w:val="center"/></w:tcPr><w:p><w:r><w:t>h2</w:t></w:r></w:p></w:tc></w:tr>
               <w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:p><w:r><w:t>c1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>c2</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+            <w:p><w:r><w:br w:type="page"/></w:r></w:p><w:p><w:r><w:t>after a lone break</w:t></w:r></w:p>
+            <w:p><w:r><w:br w:type="page"/><w:t>led by a break</w:t></w:r></w:p>
             <w:p><w:r><w:t>noted</w:t></w:r><w:r><w:footnoteReference w:id="2"/></w:r><w:r><w:t xml:space="preserve"> and on</w:t></w:r></w:p>
             <w:sectPr xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:headerReference w:type="default" r:id="rIdH"/><w:headerReference w:type="first" r:id="rIdF"/><w:footerReference w:type="default" r:id="rIdT"/><w:titlePg/></w:sectPr>
             </w:body></w:document>'''
@@ -5638,7 +5640,11 @@ def main():
             view.send(new window.wire.Request().press(8, false).press(9, true));
             const copied = view.engine.picked_html();
             const cells = view.ask('cells');
-            return { ends, done, said, loud, broken, table: copied.slice(copied.indexOf('<table')), notes: (view.ask('notes') ?? []).map((note) => [note.number, note.text]), head: cells.filter((cell) => cell.head).length, whole: cells.filter((cell) => cell.whole).length, tall: cells[0]?.['height-said'] ?? null, fill: cells[0]?.fill ?? null, stand: cells[1]?.stand ?? null, texts: view.ask('blocks').map((block) => block.text) };
+            for (let turn = 0; turn < 50 && !view.state.complete; turn += 1) {
+                view.send(new window.wire.Request().layout(50));
+            }
+            const placed = view.ask('blocks').map((block) => [block.text, block.page, block.y]);
+            return { placed, ends, done, said, loud, broken, table: copied.slice(copied.indexOf('<table')), notes: (view.ask('notes') ?? []).map((note) => [note.number, note.text]), head: cells.filter((cell) => cell.head).length, whole: cells.filter((cell) => cell.whole).length, tall: cells[0]?.['height-said'] ?? null, fill: cells[0]?.fill ?? null, stand: cells[1]?.stand ?? null, texts: view.ask('blocks').map((block) => block.text) };
         }""", base64.b64encode(packed_styles.getvalue()).decode())
         first, second, third = (styled['said'] + [{}, {}, {}])[:3]
         expected_first = {'indent-start': 36 * 64, 'first-line': 18 * 64, 'space-after': 12 * 64, 'line-percent': 150, 'keep-next': True, 'tabs': '28800:e:d', 'text-size': 14 * 64}
@@ -5649,6 +5655,14 @@ def main():
         check('and what stands at the head and the foot of its pages, the first page\'s own too, with the numbers it counts', styled['ends'] == [['head', False, False, 'Page {page}\nsecond line'], ['head', True, False, 'First only'], ['foot', False, True, 'of {pages}']], styled['ends'])
         table_said = re.sub(r'</?span[^>]*>| dir="ltr"| data-ed-set="[^"]*"', '', styled.get('table', ''))
         check('and its page breaks, its capitals, and what its tables say of their cells, columns and rows', styled['texts'][3:9] == ['before a break', 'SHOUT', 'h1', 'h2', 'c1', 'c2'] and styled['broken'].get('page-break-before') is True and table_said.replace('<table dir="rtl">', '<table>').startswith('<table><colgroup><col style="width:100pt"><col style="width:150pt"></colgroup><tr><td style="background-color:#ffee00;"><p>h1</p></td><td style="vertical-align:middle;"><p>h2</p></td></tr>') and styled.get('head') == 2 and styled.get('whole') == 4 and styled.get('tall') == 30 * 64 and styled.get('fill') == 0xFFEE00FF and styled.get('stand') == 'middle', (styled['texts'], styled['broken'], table_said, styled.get('head'), styled.get('whole'), styled.get('tall'), styled.get('fill'), styled.get('stand')))
+        broken_placed = styled.get('placed', [])
+        broken_texts = [text for text, *_ in broken_placed]
+        start_of = lambda text: next(([page, y] for said, page, y in broken_placed if said == text), None)
+        top_of = lambda page: min(y for _, at, y in broken_placed if at == page)
+        lone, led = start_of('after a lone break'), start_of('led by a break')
+        check('a paragraph of a page break alone leaves no empty line: the next paragraph starts the next page, and text after a break at the start of its paragraph starts one too',
+              'c2' in broken_texts and broken_texts[broken_texts.index('c2') + 1:broken_texts.index('c2') + 3] == ['after a lone break', 'led by a break'] and lone and led
+              and lone[0] == start_of('c2')[0] + 1 and lone[1] == top_of(lone[0]) and led[0] == lone[0] + 1 and led[1] == top_of(led[0]), broken_placed)
         # A saved version is shown on a page of its own, to be looked at and not written in, and how
         # it differs from another is shown there: two earlier versions compared.
         versions = page.evaluate("""async () => {

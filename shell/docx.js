@@ -574,6 +574,7 @@ class Reader {
                         // What follows starts a page: the paragraph the break stands in, where
                         // nothing of it stands before the break, and the next one otherwise.
                         this.breaks = true;
+                        this.leads ||= !out.length;
                     } else if (piece.localName === 'br') {
                         write('\n');
                     } else if (piece.localName === 'drawing' || piece.localName === 'pict') {
@@ -637,11 +638,18 @@ class Reader {
         } else if ((this.listed || listing) && block.runs.some((run) => run.text?.trim())) {
             block.contents = true;
         }
+        // A paragraph of a break alone ends its page, as Word shows it: the next starts the next page.
+        const starts = block.set['page-break-before'] === true;
+        if (this.breaks && !block.runs.length && !starts && !block.list && this.depth === 0 && !this.ends && !child(settings, 'sectPr')) {
+            this.leads = false;
+            return;
+        }
         // A break with nothing of the paragraph before it starts the page with this paragraph.
-        if (this.breaks && !block.runs.length) {
+        if (this.breaks && !starts && (this.leads || !block.runs.length)) {
             this.breaks = false;
             block.set['page-break-before'] = true;
         }
+        this.leads = false;
         // A paragraph that holds a section's settings ends that section: empty, it is no text.
         const ended = this.depth === 0 ? child(settings, 'sectPr') : null;
         if (!ended || block.runs.length || block.list) {
