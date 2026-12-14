@@ -13,7 +13,7 @@ fn main() -> Result<(), String> {
     let read = |name: &str| std::fs::read(dir.join(name)).map_err(|error| format!("{name}: {error}"));
     let doc = Document::from_snapshot(&read("snapshot.bin")?).map_err(|why| format!("{why:?}"))?;
     let registry = Registry::build(&ed_product_clm::plugins()).map_err(|why| format!("{why:?}"))?;
-    let pages = ed_clm_server::paginate(&doc, &registry, &ed_clm_server::fonts(&fonts)?)?;
+    let pages = ed_clm_cli::paginate(&doc, &registry, &ed_clm_cli::fonts(&fonts)?)?;
     let count = pages.pages().len();
     let expected: usize = std::fs::read_to_string(dir.join("count.txt"))
         .map_err(|e| e.to_string())?

@@ -90,9 +90,9 @@ const LAYERS: &[(&str, &[&str], &[&str])] = &[
     ),
     ("ed-clm-import", &["ed-api", "ed-html", "ed-product-clm"], &["serde_json"]),
     ("ed-clm-export", &["ed-api", "ed-product-clm"], &["serde_json"]),
-    ("ed-clm-migrate", &["ed-bind-server", "ed-clm-import", "ed-clm-server"], &[]),
+    ("ed-clm-migrate", &["ed-bind-server", "ed-clm-cli", "ed-clm-import"], &[]),
     (
-        "ed-clm-server",
+        "ed-clm-cli",
         &[
             "ed-api",
             "ed-base",
@@ -108,6 +108,7 @@ const LAYERS: &[(&str, &[&str], &[&str])] = &[
         ],
         &["serde_json"],
     ),
+    ("ed-clm-server", &["ed-bind-server", "ed-clm-cli", "ed-product-clm"], &[]),
     ("ed-clm-wasm", &["ed-bind-wasm", "ed-clm-export", "ed-product-clm"], &["wasm-bindgen"]),
     ("ed-spell-wasm", &[], &["spellbook", "wasm-bindgen"]),
     ("xtask", &[], &["serde_json"]),
@@ -229,6 +230,8 @@ fn wasm_test() -> Result<(), String> {
         "xtask",
         "--exclude",
         "ed-bind-server",
+        "--exclude",
+        "ed-clm-cli",
         "--exclude",
         "ed-clm-server",
         "--exclude",

@@ -1,11 +1,11 @@
 """Bugs planted in what a second reading found: a font file's weights said backwards, a look with every suggestion answered, marks told where they are now, who wrote in a document, weights said by family, fields at the head of pages."""
 CMD = ('cargo test -q -p ed-bind-wasm --test session && cargo test -q -p ed-bind-server --test rooms'
-       ' && cargo test -q -p ed-clm-server a_font_file_of_many_weights && cargo test -q -p ed-clm-import a_field_in_the_text')
+       ' && cargo test -q -p ed-clm-cli a_font_file_of_many_weights && cargo test -q -p ed-clm-import a_field_in_the_text')
 F = 'crates/text/src/font.rs'
 W = 'bindings/wasm/src/lib.rs'
 V = 'crates/engine/src/view.rs'
 H = 'bindings/server/src/lib.rs'
-S = 'products/clm/server/src/lib.rs'
+S = 'products/clm/cli/src/lib.rs'
 I = 'products/clm/import/src/lib.rs'
 MUTANTS = [
  ('weights said backwards are kept backwards', F, "        Some((one.min(other), whole(axis.default_value()), one.max(other)))", "        Some((one, whole(axis.default_value()), other))"),

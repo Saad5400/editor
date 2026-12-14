@@ -1,8 +1,8 @@
 """Bugs planted in making a document a PDF file on the server."""
-CMD = 'cargo test -q -p ed-bind-server -p ed-clm-server --test rooms --test print'
+CMD = 'cargo test -q -p ed-bind-server -p ed-clm-cli --test rooms --test print'
 H = 'bindings/server/src/lib.rs'
 A = 'bindings/server/src/api.rs'
-P = 'products/clm/server/src/lib.rs'
+P = 'products/clm/cli/src/lib.rs'
 MUTANTS = [
  ('a file is handed over without a pass', H, '        self.admitted(doc, pass).map_err(Refusal::Door)?;\n        let Some(printer) = &self.printer else {', '        let Some(printer) = &self.printer else {'),
  ('a name that is no document\'s is printed', H, '''        if !named(doc) {\n            return Err(Refusal::Room("a document's name is letters, digits, - and _".to_owned()));\n        }\n        self.admitted(doc, pass).map_err(Refusal::Door)?;\n        let Some(printer)''', '''        self.admitted(doc, pass).map_err(Refusal::Door)?;\n        let Some(printer)'''),

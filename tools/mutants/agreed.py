@@ -1,6 +1,6 @@
 """Bugs planted in leaving the clauses that were left out of the file to sign."""
-CMD = 'cargo test -q -p ed-clm-server'
-S = 'products/clm/server/src/lib.rs'
+CMD = 'cargo test -q -p ed-clm-cli'
+S = 'products/clm/cli/src/lib.rs'
 MUTANTS = [
  ('the file to sign has the clauses that were left', S, "            agreed = without_left(doc, registry);\n            &agreed", "            agreed = doc.clone();\n            &agreed"),
  ('every file is without them', S, "        let doc = if wanted.clean {\n            agreed = without_left(doc, registry);", "        let doc = if true {\n            agreed = without_left(doc, registry);"),

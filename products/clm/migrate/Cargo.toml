@@ -9,7 +9,7 @@ license.workspace = true
 [dependencies]
 ed-bind-server.workspace = true
 ed-clm-import.workspace = true
-ed-clm-server.workspace = true
+ed-clm-cli.workspace = true
 
 [lints]
 workspace = true

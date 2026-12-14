@@ -116,7 +116,8 @@ fn args(said: Option<&Value>) -> Option<Args> {
     Some(args)
 }
 
-fn record(said: &Args) -> Value {
+/// What a plugin told, as the application reads it: words, whole numbers, yes or no, nothing.
+pub fn record(said: &Args) -> Value {
     let pair = |(name, value): (&str, &AttrValue)| {
         let value = match value {
             AttrValue::Null => Value::Null,
@@ -232,6 +233,12 @@ fn wanted(method: &str, body: &[u8]) -> Option<Wanted> {
     if method == "GET" {
         return Some(Wanted::default());
     }
+    wanted_of(body)
+}
+
+/// How a request's body of JSON wants a file made, as a `POST` for one says it. `None` if the body is
+/// not that.
+pub fn wanted_of(body: &[u8]) -> Option<Wanted> {
     let kind = FileKind::default();
     let said = serde_json::from_slice::<Value>(body).ok()?;
     let clean = match said.get("clean") {

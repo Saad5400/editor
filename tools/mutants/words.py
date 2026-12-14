@@ -1,8 +1,8 @@
 """Bugs planted in two documents read against each other by their words, in a PDF contract's pages each at its own size, and in quotes found over fields."""
-CMD = ('cargo test -q -p ed-bind-wasm --test session && cargo test -q -p ed-clm-server --test print a_contract_that_is_a_pdf'
+CMD = ('cargo test -q -p ed-bind-wasm --test session && cargo test -q -p ed-clm-cli --test print a_contract_that_is_a_pdf'
        ' && cargo test -q -p ed-clm-import --test import')
 W = 'bindings/wasm/src/lib.rs'
-S = 'products/clm/server/src/lib.rs'
+S = 'products/clm/cli/src/lib.rs'
 C = 'plugins/comment/src/lib.rs'
 I = 'products/clm/import/src/lib.rs'
 MUTANTS = [

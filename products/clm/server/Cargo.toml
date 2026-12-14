@@ -7,20 +7,12 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
-ed-api.workspace = true
-ed-base.workspace = true
 ed-bind-server.workspace = true
-ed-clm-export.workspace = true
-ed-clm-import.workspace = true
-ed-docx.workspace = true
-ed-html.workspace = true
-ed-layout.workspace = true
-ed-pdf.workspace = true
+ed-clm-cli.workspace = true
 ed-product-clm.workspace = true
-ed-text.workspace = true
-serde_json.workspace = true
 
 [dev-dependencies]
+ed-api.workspace = true
 ed-model.workspace = true
 
 [lints]

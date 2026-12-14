@@ -1,9 +1,9 @@
 """Bugs planted in what a file says it is called and who wrote it."""
-CMD = 'cargo test -q -p ed-docx -p ed-bind-server -p ed-clm-server'
+CMD = 'cargo test -q -p ed-docx -p ed-bind-server -p ed-clm-cli'
 D = 'crates/docx/src/lib.rs'
 P = 'crates/pdf/src/lib.rs'
 A = 'bindings/server/src/api.rs'
-V = 'products/clm/server/src/lib.rs'
+V = 'products/clm/cli/src/lib.rs'
 MUTANTS = [
  ('a Word file has the part though nothing is said', D, "    (title.is_some() || author.is_some()).then(|| {", "    true.then(|| {"),
  ('blanks count as a name', D, "said.map(str::trim).filter(|said| !said.is_empty()).map(part::safe)", "said.map(part::safe)"),

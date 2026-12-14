@@ -1,12 +1,12 @@
 """Bugs planted in reading a document as prose and writing it as a Word file."""
-CMD = 'cargo test -q -p ed-docx -p ed-product-clm -p ed-clm-server -p ed-bind-server --test file --test pages --test print --test rooms'
+CMD = 'cargo test -q -p ed-docx -p ed-product-clm -p ed-clm-cli -p ed-bind-server --test file --test pages --test print --test rooms'
 D = 'crates/docx/src/part.rs'
 L = 'crates/docx/src/lib.rs'
 Z = 'crates/docx/src/zip.rs'
 A = 'crates/api/src/prose.rs'
 T = 'plugins/table/src/lib.rs'
 O = 'plugins/document/src/lib.rs'
-P = 'products/clm/server/src/lib.rs'
+P = 'products/clm/cli/src/lib.rs'
 H = 'bindings/server/src/api.rs'
 MUTANTS = [
  ('lengths are twice what they are', 'crates/docx/src/part.rs', 'i64::from(length.0).saturating_mul(5).div_euclid(16)', 'i64::from(length.0).saturating_mul(5).div_euclid(8)'),
@@ -80,8 +80,8 @@ MUTANTS = [
  ('the blocks at the head are at the default edge whatever they say', 'plugins/document/src/lib.rs', 'let edge = length(&node, STORY_EDGE, 0, MARGIN).unwrap_or(EDGE);\n            found.push(ed_api::Ended', 'let edge = EDGE;\n            found.push(ed_api::Ended'),
  ('the line at the foot is always in the middle', 'plugins/document/src/lib.rs', '            Some(AttrValue::Str(word)) if &**word == "end" => Align::End,\n            _ => Align::Center,\n        };\n        // The line reads as its own words do', '            _ => Align::Center,\n        };\n        // The line reads as its own words do'),
  ('the line at the head is read for the foot too', 'plugins/document/src/lib.rs', 'let (name, align) = if head { (HEADER, HEADER_ALIGN) } else { (FOOTER, FOOTER_ALIGN) };\n        let Some(AttrValue::Str(template)) = root.attr(attr_key(&Name::new(name))) else {\n            continue;', 'let (name, align) = if head { (HEADER, HEADER_ALIGN) } else { (HEADER, FOOTER_ALIGN) };\n        let Some(AttrValue::Str(template)) = root.attr(attr_key(&Name::new(name))) else {\n            continue;'),
- ('a clean Word file keeps the colours of fields', 'products/clm/server/src/lib.rs', 'let plain: &[ed_api::display::Color] = if wanted.clean { &marks } else { &[] };', 'let plain: &[ed_api::display::Color] = &[];'),
- ('a Word file asked for is a PDF', 'products/clm/server/src/lib.rs', '        if wanted.kind == FileKind::Word {', '        if false {'),
+ ('a clean Word file keeps the colours of fields', 'products/clm/cli/src/lib.rs', 'let plain: &[ed_api::display::Color] = if wanted.clean { &marks } else { &[] };', 'let plain: &[ed_api::display::Color] = &[];'),
+ ('a Word file asked for is a PDF', 'products/clm/cli/src/lib.rs', '        if wanted.kind == FileKind::Word {', '        if false {'),
  ('a Word file is asked for and a PDF is made', 'bindings/server/src/api.rs', 'let kind = if *file == "docx" { FileKind::Word } else { FileKind::Pdf };', 'let kind = FileKind::Pdf;'),
  ('a Word file is called a PDF', 'bindings/server/src/lib.rs', '            Self::Word => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",', '            Self::Word => "application/pdf",'),
  ('signs between letters of one direction run as the block', 'crates/docx/src/part.rs', 'found.extend(core::iter::repeat_n(if last == next { last } else { block_rtl }, open));', 'found.extend(core::iter::repeat_n(block_rtl, open));'),

@@ -1,8 +1,8 @@
 """Bugs planted in a field's words that go on over lines in its box, and in the server's backdrop and cover."""
-CMD = 'cargo test -q -p ed-product-clm -p ed-clm-server --test pages --test print -- a_field_too_long a_field_is a_picture_behind a_contract_is_handed fields_'
+CMD = 'cargo test -q -p ed-product-clm -p ed-clm-cli --test pages --test print -- a_field_too_long a_field_is a_picture_behind a_contract_is_handed fields_'
 B = 'crates/inline/src/block.rs'
 P = 'crates/inline/src/para.rs'
-S = 'products/clm/server/src/lib.rs'
+S = 'products/clm/cli/src/lib.rs'
 MUTANTS = [
  ('a long value stays on one line', B, "        if wide <= room {\n            return (line, wide);\n        }", "        if true {\n            return (line, wide);\n        }"),
  ('a box is as tall as its first line', B, "                    .rows\n                    .last()\n                    .filter(|_| !text.is_empty())", "                    .rows\n                    .first()\n                    .filter(|_| !text.is_empty())"),

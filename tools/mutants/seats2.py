@@ -1,6 +1,6 @@
 """Bugs planted in: the seat that only comments, the sealed message to the application, fields
 settled once their party signed, three dashes for a rule."""
-CMD = 'cargo test -q -p ed-product-clm -p ed-bind-wasm -p ed-clm-server --test pages --test session --test print'
+CMD = 'cargo test -q -p ed-product-clm -p ed-bind-wasm -p ed-clm-server --test pages --test session --test server'
 C = 'products/clm/src/lib.rs'
 S = 'products/clm/server/src/lib.rs'
 F = 'plugins/field/src/lib.rs'

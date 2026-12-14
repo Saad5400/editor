@@ -88,7 +88,7 @@ fn signed(secret: &[u8], pass: &Pass, words: &str) -> Option<String> {
 }
 
 /// Bytes in base64 as most write it: with `+` and `/`, and `=` to fill up.
-pub(crate) fn base64(bytes: &[u8]) -> String {
+pub fn base64(bytes: &[u8]) -> String {
     const USUAL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let letter = |bits: u32| USUAL.get((bits & 63) as usize).copied().map_or('A', char::from);
     let mut out = String::with_capacity(bytes.len().div_ceil(3).saturating_mul(4));
@@ -104,7 +104,7 @@ pub(crate) fn base64(bytes: &[u8]) -> String {
 }
 
 /// What [`base64`] wrote, or the same in the letters a pass is written in.
-pub(crate) fn unbase64_usual(text: &str) -> Option<Vec<u8>> {
+pub fn unbase64_usual(text: &str) -> Option<Vec<u8>> {
     unbase64(&text.trim_end_matches('=').replace('+', "-").replace('/', "_"))
 }
 

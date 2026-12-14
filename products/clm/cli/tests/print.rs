@@ -1,4 +1,4 @@
-//! A contract made into a PDF file by the server's printer.
+//! A contract made into a PDF file or a Word file by the printer `ed-clm` runs.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -11,8 +11,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use ed_api::{Args, Registry};
-use ed_bind_server::{FileKind, Hub, Refusal};
-use ed_clm_server::{named, printer};
+use ed_bind_server::FileKind;
+use ed_clm_cli::{named, printer};
 use ed_model::{AttrValue, Document};
 use ed_product_clm::{blank, plugins};
 
@@ -113,23 +113,6 @@ fn a_contract_is_made_into_a_pdf_file_in_the_fonts_of_a_directory() {
 }
 
 #[test]
-fn a_file_of_secrets_holds_the_one_in_use_and_those_still_good() {
-    use ed_clm_server::secrets;
-    let (new, old) = ("n".repeat(32), "o".repeat(40));
-    // One secret, with the line's end a file has.
-    assert_eq!(secrets(format!("{new}\n").as_bytes()), Ok((new.clone().into_bytes(), vec![])));
-    // The first line's is the one in use; those under it are still good. Empty lines and the room
-    // around a secret are nothing.
-    let both = format!("\n  {new} \r\n\n{old}\n");
-    assert_eq!(secrets(both.as_bytes()), Ok((new.clone().into_bytes(), vec![old.clone().into_bytes()])));
-    // None at all, or one too short to be a secret — whichever line it is on — is no file of secrets.
-    assert!(secrets(b"").is_err() && secrets(b" \n\n").is_err());
-    assert!(secrets("s".repeat(31).as_bytes()).is_err());
-    assert!(secrets(format!("{new}\nshort").as_bytes()).is_err());
-    assert!(secrets("s".repeat(32).as_bytes()).is_ok());
-}
-
-#[test]
 fn the_file_to_sign_is_without_the_clauses_that_were_left() {
     let json = r#"{"type":"doc","content":[
       {"type":"paragraph","content":[{"type":"text","text":"Agreed opening."}]},
@@ -159,7 +142,7 @@ fn the_file_to_sign_is_without_the_clauses_that_were_left() {
     assert!(before.contains(&"Left wording.".to_owned()) && before.len() == 9, "{before:?}");
     // The clause that may be left and was is gone, title and wording; one that was taken, one not
     // answered yet and one that may not be left at all stay. The document itself is as it was.
-    let agreed = ed_clm_server::without_left(&doc, &registry);
+    let agreed = ed_clm_cli::without_left(&doc, &registry);
     let expected = [
         "Agreed opening.",
         "Taken title",
@@ -181,7 +164,7 @@ fn the_file_to_sign_is_without_the_clauses_that_were_left() {
     // A document with nothing left is itself; so the files are: clean and not, a contract without
     // such a clause differs only by its fields' colours, one with it by more.
     let plain = written(&["Nothing was left."]);
-    assert_eq!(texts(&ed_clm_server::without_left(&plain, &registry)), ["Nothing was left."]);
+    assert_eq!(texts(&ed_clm_cli::without_left(&plain, &registry)), ["Nothing was left."]);
     let print = printer(&fonts()).unwrap();
     let word = |clean: bool| ed_bind_server::Wanted {
         kind: FileKind::Word,
@@ -254,7 +237,7 @@ fn the_file_to_sign_is_without_the_tables_and_the_clauses_inside_a_clause_that_w
     assert_eq!(read(&doc, FileKind::Text, true), read(&never, FileKind::Text, true));
     // Every file to sign — the PDF and the Word file among them — is made of the document
     // without the clause: two tables in it, and none of the clause's blocks.
-    let agreed = ed_clm_server::without_left(&doc, &registry);
+    let agreed = ed_clm_cli::without_left(&doc, &registry);
     let tables = |doc: &Document| {
         let ed_api::model::Body::Blocks(children) = doc.root().body() else { panic!("blocks expected") };
         let live = children.iter().map(ed_api::model::Child::node).filter(|node| node.is_live());
@@ -459,7 +442,7 @@ fn a_contract_that_is_a_pdf_comes_out_a_page_for_a_page_as_large_as_its_own() {
 /// as the file's.
 #[test]
 fn the_fields_of_a_contract_are_told_where_they_stand_on_the_pages_of_its_file() {
-    let place = ed_clm_server::placer(ed_clm_server::fonts(&fonts()).unwrap());
+    let place = ed_clm_cli::placer(ed_clm_cli::fonts(&fonts()).unwrap());
     let field = |id: &str| {
         format!(
             r#"{{"type":"variable","attrs":{{"id":"{id}","name":"{id}","type":"text","width":120,"height":20}}}}"#
@@ -582,7 +565,7 @@ fn bold_and_italic_of_a_family_with_one_file_are_drawn_in_the_pdf() {
         assert_eq!(words, ["Whereas", "the", "parties", "agree"], "{name}");
     }
     // The fonts of the directory say which are drawn so, for whoever writes the file.
-    let held = ed_clm_server::fonts(&dir).unwrap();
+    let held = ed_clm_cli::fonts(&dir).unwrap();
     let crimson = [Arc::<str>::from("crimsontext")];
     let heavy = Arc::clone(&held.chain(&crimson, true, false)[0]);
     let usual = Arc::clone(&held.chain(&crimson, false, false)[0]);
@@ -591,7 +574,7 @@ fn bold_and_italic_of_a_family_with_one_file_are_drawn_in_the_pdf() {
     assert_eq!(usual.look(), None);
     // A file of many weights has a bold of its own: it wins, and only its italic leans.
     std::fs::copy(fonts().join("ReadexPro-Variable.ttf"), dir.join("readexpro.ttf")).unwrap();
-    let held = ed_clm_server::fonts(&dir).unwrap();
+    let held = ed_clm_cli::fonts(&dir).unwrap();
     let readex = [Arc::<str>::from("Readex Pro")];
     let own = Arc::clone(&held.chain(&readex, true, false)[0]);
     assert_eq!((own.look(), own.weight()), (None, Some(700)));
@@ -668,7 +651,7 @@ fn a_long_table_has_the_same_rows_on_each_page_of_the_file_as_on_the_screen() {
     let json = format!(r#"{{"type":"doc","content":[{{"type":"table","content":[{}]}}]}}"#, rows.join(","));
     let (doc, _) = ed_clm_import::import(&json).unwrap();
     // The pages as the editor lays them out, in the fonts of the directory.
-    let set_in = ed_clm_server::fonts(&fonts()).unwrap();
+    let set_in = ed_clm_cli::fonts(&fonts()).unwrap();
     let on_screen = ed_clm_import::stands(&doc, Some(&set_in));
     let pages = on_screen.iter().map(|(_, page, _)| *page).max().unwrap() + 1;
     assert!(pages >= 2, "forty rows are more than a page");
@@ -761,165 +744,6 @@ fn a_contract_is_made_into_a_word_file() {
 }
 
 #[test]
-fn the_server_hands_the_application_a_document_as_a_file() {
-    let dir = fresh("hub");
-    let plain = Hub::new(dir.clone(), &plugins(), blank().unwrap()).unwrap();
-    assert_eq!(plain.print("deal", &[]), Ok(None), "a server given no printer makes no file");
-    drop(plain);
-    let hub =
-        Hub::new(dir.clone(), &plugins(), blank().unwrap()).unwrap().with_printer(printer(&fonts()).unwrap());
-    let file = hub.print("deal", &[]).unwrap().unwrap();
-    assert!(file.starts_with(b"%PDF-"));
-    // What the application writes from its own side is in the next file.
-    let word = |text: &str| AttrValue::Str(Arc::from(text));
-    let typed = Args::new().with("text", word("x"));
-    assert_eq!(hub.run("deal", &[], "insert-text", &typed), Ok(false), "no caret on this side");
-    assert!(matches!(hub.print("../x", &[]), Err(Refusal::Room(_))));
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn the_application_is_told_that_documents_changed_once_for_what_a_moment_gathers() {
-    use std::io::{Read as _, Write as _};
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = format!("http://{}/editor/changed", listener.local_addr().unwrap());
-    let heard = ed_clm_server::notifier(&address, std::time::Duration::from_millis(150)).unwrap();
-    // Three changes in a moment, of two documents: one message, each document's last commit.
-    heard("deal", 3);
-    heard("other", 9);
-    heard("deal", 4);
-    let (mut stream, _) = listener.accept().unwrap();
-    let mut seen = Vec::new();
-    let mut chunk = [0_u8; 1024];
-    while !String::from_utf8_lossy(&seen).contains("]}") {
-        let got = stream.read(&mut chunk).unwrap();
-        assert!(got > 0, "{}", String::from_utf8_lossy(&seen));
-        seen.extend_from_slice(&chunk[..got]);
-    }
-    stream.write_all(b"HTTP/1.1 204 No Content\r\ncontent-length: 0\r\n\r\n").unwrap();
-    drop(stream);
-    let message = String::from_utf8(seen).unwrap();
-    assert!(message.starts_with("POST /editor/changed HTTP/1.1\r\n"), "{message}");
-    assert!(message.contains("content-type: application/json\r\n"), "{message}");
-    assert!(
-        message.ends_with(r#"{"documents":[{"doc":"deal","seq":4},{"doc":"other","seq":9}]}"#),
-        "{message}"
-    );
-    // A later change is a later message.
-    heard("deal", 5);
-    let (mut stream, _) = listener.accept().unwrap();
-    let mut later = [0_u8; 1024];
-    let got = stream.read(&mut later).unwrap();
-    assert!(String::from_utf8_lossy(&later[..got]).contains(r#"{"doc":"deal","seq":5}"#));
-    // An address that is none is refused when the server starts; one nobody listens at loses the
-    // message and nothing else.
-    for bad in ["https://x/y", "x:1/y", "http://", "http://:80/x", ""] {
-        assert!(ed_clm_server::notifier(bad, std::time::Duration::ZERO).is_err(), "{bad}");
-    }
-    let nobody = ed_clm_server::notifier("http://127.0.0.1:9/x", std::time::Duration::ZERO).unwrap();
-    nobody("deal", 1);
-    assert!(
-        ed_clm_server::notifier("http://localhost/x", std::time::Duration::ZERO).is_ok(),
-        "port 80 when none is said"
-    );
-}
-
-#[test]
-fn what_the_application_is_told_is_sealed_and_told_again_when_it_is_not_taken() {
-    use std::io::{Read as _, Write as _};
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = format!("http://{}/changed", listener.local_addr().unwrap());
-    let secret = b"a secret of thirty-two bytes, or more".to_vec();
-    let gathered = std::time::Duration::from_millis(60);
-    let heard = ed_clm_server::notifier_sealed(&address, gathered, Some(secret.clone())).unwrap();
-    heard("deal", 7);
-    // The whole of one message as it arrives, answered with a status.
-    // A message that never comes fails the test instead of holding it for ever.
-    listener.set_nonblocking(true).unwrap();
-    let take = |status: &str| {
-        // Five seconds, in waits of five milliseconds.
-        let mut waits = 0;
-        let mut stream = loop {
-            match listener.accept() {
-                Ok((stream, _)) => break stream,
-                Err(_) if waits < 1000 => {
-                    waits += 1;
-                    std::thread::sleep(std::time::Duration::from_millis(5));
-                }
-                Err(error) => panic!("no message came: {error}"),
-            }
-        };
-        stream.set_nonblocking(false).unwrap();
-        stream.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
-        let mut seen = Vec::new();
-        let mut chunk = [0_u8; 1024];
-        while !String::from_utf8_lossy(&seen).contains("]}") {
-            let got = stream.read(&mut chunk).unwrap();
-            assert!(got > 0);
-            seen.extend_from_slice(&chunk[..got]);
-        }
-        stream.write_all(format!("HTTP/1.1 {status}\r\ncontent-length: 0\r\n\r\n").as_bytes()).unwrap();
-        String::from_utf8(seen).unwrap()
-    };
-    // Refused once, the same message comes again; taken, it comes no more.
-    let first = take("500 Internal Server Error");
-    let second = take("204 No Content");
-    assert_eq!(first, second);
-    let body = r#"{"documents":[{"doc":"deal","seq":7}]}"#;
-    assert!(first.ends_with(body), "{first}");
-    // Its seal is the body's HMAC-SHA256 under the secret, as the application works it out itself.
-    let seal = ed_bind_server::pass::seal(&secret, body.as_bytes()).unwrap();
-    // The value PHP's `hash_hmac('sha256', $body, $secret)` gives for the same body and secret.
-    assert_eq!(seal, "b2094cb77f664ec336dc1aaff8b7ea0aea37cdfedb1094cddf881062997cadd4");
-    assert!(first.contains(&format!("\r\nx-editor-signature: {seal}\r\n")), "{first}");
-    assert_ne!(
-        ed_bind_server::pass::seal(b"another secret of thirty-two bytes!!", body.as_bytes()).unwrap(),
-        seal
-    );
-    assert_ne!(ed_bind_server::pass::seal(&secret, b"another body").unwrap(), seal);
-    // Nothing more arrives for that change: the next message is the next change's.
-    heard("deal", 8);
-    let next = take("200 OK");
-    assert!(next.ends_with(r#"{"documents":[{"doc":"deal","seq":8}]}"#), "{next}");
-    // Never taken, a message is tried three times and then given up.
-    heard("deal", 9);
-    for _ in 0..3 {
-        assert!(take("503 Service Unavailable").contains(r#""seq":9"#));
-    }
-    heard("deal", 10);
-    assert!(take("200 OK").contains(r#""seq":10"#), "the fourth message is the next change");
-    // Without a secret nothing is sealed.
-    let plain = ed_clm_server::notifier(&address, gathered).unwrap();
-    plain("x", 1);
-    assert!(!take("200 OK").contains("x-editor-signature"));
-}
-
-#[test]
-fn the_server_makes_a_document_of_a_file_the_old_editor_stored() {
-    let dir = fresh("brought");
-    let old = r#"{"type":"doc","content":[{"type":"paragraph","attrs":{"id":"p-1"},"content":[{"type":"text","text":"the first party"}]},{"type":"mystery"},{"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Terms"}]}]}"#;
-    let plain = Hub::new(dir.clone(), &plugins(), blank().unwrap()).unwrap();
-    assert_eq!(plain.bring("deal", &[], old.as_bytes()), Ok(None), "a server given no reader reads no file");
-    assert!(!dir.join("deal").exists());
-    drop(plain);
-    let hub =
-        Hub::new(dir.clone(), &plugins(), blank().unwrap()).unwrap().with_reader(ed_clm_server::reader());
-    let left_out = hub.bring("deal", &[], old.as_bytes()).unwrap().unwrap();
-    assert_eq!(left_out.values().sum::<usize>(), 1, "{left_out:?}");
-    let blocks = hub.ask("deal", &[], "blocks", &Args::new()).unwrap().unwrap();
-    let texts: Vec<&str> = blocks.iter().map(|told| told.said.str("text").unwrap()).collect();
-    assert_eq!(texts, ["the first party", "Terms"]);
-    assert_eq!(blocks[0].said.str("ref"), Ok("p-1"));
-    // Never over a document that is stored, and not from what is no such file.
-    assert!(matches!(hub.bring("deal", &[], old.as_bytes()), Err(Refusal::Room(_))));
-    assert!(matches!(hub.bring("other", &[], b"not json"), Err(Refusal::Room(_))));
-    assert!(matches!(hub.bring("other", &[], &[0xff, 0xfe]), Err(Refusal::Room(_))));
-    assert!(matches!(hub.bring("../x", &[], old.as_bytes()), Err(Refusal::Room(_))));
-    assert!(!dir.join("other").exists());
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn a_file_is_made_with_fields_filled_for_it_alone_and_pages_after_its_last() {
     let json = r#"{"type":"doc","content":[{"type":"paragraph","content":[
         {"type":"text","text":"Sold to "},
@@ -1007,12 +831,12 @@ fn a_family_stands_in_for_another_and_names_are_one_whatever_their_spaces() {
     std::fs::remove_file(order).unwrap();
     // A family that stands in: text that asks for Arial is set in it.
     assert_eq!(made("Arial"), first);
-    std::fs::write(dir.join(ed_clm_server::STAND_INS), "# what stands in\nArial = Crimson Text\n\n").unwrap();
+    std::fs::write(dir.join(ed_clm_cli::STAND_INS), "# what stands in\nArial = Crimson Text\n\n").unwrap();
     assert_eq!(made("Arial"), crimson);
     assert_eq!(made("arial"), crimson);
     // What names no family of the directory, or a family that has fonts of its own, is said.
     for bad in ["Arial = Nobody", "Arial", "Amiri = crimsontext"] {
-        std::fs::write(dir.join(ed_clm_server::STAND_INS), bad).unwrap();
+        std::fs::write(dir.join(ed_clm_cli::STAND_INS), bad).unwrap();
         assert!(printer(&dir).err().is_some_and(|why| why.contains("stand-ins.txt")), "{bad}");
     }
     // One file for many weights is known by the table that says so.
@@ -1021,9 +845,9 @@ fn a_family_stands_in_for_another_and_names_are_one_whatever_their_spaces() {
     many.extend([0; 12]);
     many.extend(b"fvar");
     many.extend([0; 12]);
-    assert!(ed_clm_server::of_many_weights(&many));
+    assert!(ed_clm_cli::of_many_weights(&many));
     let one = std::fs::read(fonts().join("Amiri-Regular.ttf")).unwrap();
-    assert!(!ed_clm_server::of_many_weights(&one) && !ed_clm_server::of_many_weights(b"short"));
+    assert!(!ed_clm_cli::of_many_weights(&one) && !ed_clm_cli::of_many_weights(b"short"));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1073,7 +897,7 @@ fn a_font_file_of_many_weights_is_read_at_the_weights_said_for_its_family() {
             a4_for_test(),
         );
         let mut held = ed_api::inline::Fonts::new();
-        let said = std::fs::read_to_string(dir.join(ed_clm_server::WEIGHTS)).unwrap_or_default();
+        let said = std::fs::read_to_string(dir.join(ed_clm_cli::WEIGHTS)).unwrap_or_default();
         let mut weights = said.split_whitespace().filter_map(|word| word.parse::<u16>().ok());
         let (plain, heavy) = (weights.next(), weights.next().unwrap_or(700));
         held.add("readexpro", false, false, at(plain));
@@ -1098,7 +922,7 @@ fn a_font_file_of_many_weights_is_read_at_the_weights_said_for_its_family() {
     // Lighter letters are narrower: at 300 the words take a line less than at 700.
     let usual = lines(false);
     let heavy_usual = lines(true);
-    std::fs::write(dir.join(ed_clm_server::WEIGHTS), "# plain, then bold\nReadex Pro = 160 300\n").unwrap();
+    std::fs::write(dir.join(ed_clm_cli::WEIGHTS), "# plain, then bold\nReadex Pro = 160 300\n").unwrap();
     let light = lines(false);
     let heavy_light = lines(true);
     assert!(usual.0 >= 1 && heavy_usual.0 >= usual.0, "{usual:?} {heavy_usual:?}");
@@ -1113,7 +937,7 @@ fn a_font_file_of_many_weights_is_read_at_the_weights_said_for_its_family() {
         "readexpro = 300 600 700",
         "readexpro = 0 600",
     ] {
-        std::fs::write(dir.join(ed_clm_server::WEIGHTS), bad).unwrap();
+        std::fs::write(dir.join(ed_clm_cli::WEIGHTS), bad).unwrap();
         assert!(printer(&dir).err().is_some_and(|why| why.contains("weights.txt")), "{bad}");
     }
     // A family is the same family however its name is written; one that is not here, or whose
@@ -1125,7 +949,7 @@ fn a_font_file_of_many_weights_is_read_at_the_weights_said_for_its_family() {
         ("Nobody = 300 600", false),
         ("Amiri = 300 600", false),
     ] {
-        std::fs::write(dir.join(ed_clm_server::WEIGHTS), line).unwrap();
+        std::fs::write(dir.join(ed_clm_cli::WEIGHTS), line).unwrap();
         let why = printer(&dir).err();
         assert_eq!(why.is_none(), sound, "{line}: {why:?}");
         assert!(why.is_none_or(|why| why.contains("weights.txt")), "{line}");
@@ -1223,7 +1047,7 @@ fn fields_on_pages_of_other_sizes_are_told_on_their_own_page() {
     let letter = Args::new().with("from", id(2));
     tx.run("set-section", &letter.with("page-width", points(612)).with("page-height", points(792))).unwrap();
     let doc = tx.doc().clone();
-    let told = ed_clm_server::placer(ed_clm_server::fonts(&fonts()).unwrap())(&doc);
+    let told = ed_clm_cli::placer(ed_clm_cli::fonts(&fonts()).unwrap())(&doc);
     let size = |page: &serde_json::Value| (page["width"].as_f64().unwrap(), page["height"].as_f64().unwrap());
     let pages: Vec<(f64, f64)> = told["pages"].as_array().unwrap().iter().map(size).collect();
     assert_eq!(pages, [(595.0, 842.0), (842.0, 595.0), (612.0, 792.0)], "{told}");
@@ -1243,38 +1067,4 @@ fn fields_on_pages_of_other_sizes_are_told_on_their_own_page() {
         .map(|(at, _)| text[at..].split('[').nth(1).unwrap().split(']').next().unwrap().trim().to_owned())
         .collect();
     assert_eq!(boxes, ["0 0 595 842", "0 0 842 595", "0 0 612 792"], "{boxes:?}");
-}
-
-#[test]
-fn restoring_an_import_that_ended_with_a_table_does_not_add_an_empty_paragraph() {
-    let dir = fresh("restore-table");
-    let original = r#"{"type":"doc","content":[
-        {"type":"table","content":[{"type":"tableRow","content":[
-            {"type":"tableCell","content":[{"type":"paragraph","content":[{"type":"text","text":"المبلغ"}]}]},
-            {"type":"tableCell","content":[{"type":"paragraph","content":[{"type":"text","text":"100 SAR"}]}]}
-        ]}]}
-    ]}"#;
-    let hub =
-        Hub::new(dir.clone(), &plugins(), blank().unwrap()).unwrap().with_reader(ed_clm_server::reader());
-    assert!(hub.bring("deal", &[], original.as_bytes()).unwrap().unwrap().is_empty());
-    let texts = || {
-        hub.ask("deal", &[], "blocks", &Args::new())
-            .unwrap()
-            .unwrap()
-            .iter()
-            .map(|b| b.said.str("text").unwrap().to_string())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(texts(), ["المبلغ", "100 SAR"]);
-    let start = hub.save("deal", &[], Some("قبل التعديل")).unwrap().unwrap();
-    let add = Args::new().with("text", AttrValue::Str(Arc::from("due next month")));
-    assert_eq!(hub.run("deal", &[], "add-block", &add), Ok(true));
-    let later = hub.save("deal", &[], Some("after")).unwrap().unwrap();
-    assert_eq!(hub.restore("deal", &[], start.seq), Ok(true));
-    assert_eq!(texts(), ["المبلغ", "100 SAR"]);
-    assert_eq!(hub.restore("deal", &[], start.seq), Ok(false));
-    assert_eq!(hub.restore("deal", &[], later.seq), Ok(true));
-    assert_eq!(texts(), ["المبلغ", "100 SAR", "due next month"]);
-    drop(hub);
-    std::fs::remove_dir_all(dir).unwrap();
 }

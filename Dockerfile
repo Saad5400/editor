@@ -1,17 +1,19 @@
-# The editor's server for an application to run beside itself, with the files a page needs.
+# The editor's server for an application to run beside itself, with the files a page needs, and
+# `ed-clm`, the program the application runs itself (static, so it runs in any Linux image).
 # Build: docker build -t adalah-it/editor-server .
 FROM rust:1-bookworm AS build
 WORKDIR /src
 COPY rust-toolchain.toml .
-RUN rustup show
+RUN rustup show && rustup target add x86_64-unknown-linux-musl
 RUN cargo install wasm-bindgen-cli --version 0.2.130 --locked
 COPY . .
-RUN cargo build --release --locked -p ed-clm-server -p ed-clm-migrate
+RUN cargo build --release --locked -p ed-clm-server -p ed-clm-migrate \
+    && cargo build --release --locked -p ed-clm-cli --target x86_64-unknown-linux-musl
 RUN cargo xtask web
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/*
-COPY --from=build /src/target/release/ed-clm-server /src/target/release/ed-clm-migrate /usr/local/bin/
+COPY --from=build /src/target/release/ed-clm-server /src/target/release/ed-clm-migrate /src/target/x86_64-unknown-linux-musl/release/ed-clm /usr/local/bin/
 # What a browser fetches: publish both directories side by side under one path of the application.
 COPY --from=build /src/shell /srv/editor/shell
 COPY --from=build /src/dictionaries /srv/editor/dictionaries
