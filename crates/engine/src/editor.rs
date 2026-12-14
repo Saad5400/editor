@@ -247,11 +247,11 @@ impl Editor {
     }
 
     /// Go back to an earlier version, as one undo step; see `Session::restore`.
-    pub fn restore(&mut self, old: &Document) -> Option<Txn> {
+    pub fn restore(&mut self, old: &Document) -> Result<Option<Txn>, String> {
         let before = self.view().clone();
-        let txn = self.session.restore(old)?;
+        let Some(txn) = self.session.restore(old)? else { return Ok(None) };
         self.changed(&before, Some(&txn.ops), Origin::Local);
-        Some(txn)
+        Ok(Some(txn))
     }
 
     pub fn undo(&mut self) -> Option<Txn> {

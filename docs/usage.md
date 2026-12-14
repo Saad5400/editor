@@ -696,6 +696,8 @@ server gives the same of a stored document: `/v1/docs/<doc>/old`.
   is from `GET /v1/docs/<doc>` (`writers`).
 - **Versions**: `link.saveVersion(name)`, `link.versions()`, `link.version(seq)`;
   `view.compare(snapshot)` shows what differs on the pages, `view.restoreTo(snapshot)` goes back.
+  `view.restorePreview(snapshot)` tells what going back would change, with the `hash` it read;
+  `view.restoreTo(snapshot, { expect: hash })` is refused if the document changed since.
   A version that shares no history with the document — one brought over from the old editor, each read in by itself — is not compared so (everything would read as gone and come): show the two on a page of their own, `mount(host, { snapshot: newer, against: older })` or the element's `snapshot` and `against`, where they are read against each other by their words.
 - **The connection**: `link.onState = (state) => …` with `live`, `away`, `refused`. A page whose
   connection was cut comes back by itself with what it wrote meanwhile.

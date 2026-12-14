@@ -1166,8 +1166,10 @@ impl Session {
                 let Ok(old) = Document::from_snapshot(input.bytes()?) else {
                     return Some(Done::Refused("a version that cannot be read".to_owned()));
                 };
-                let txn = self.view.write(|editor| editor.restore(&old));
-                self.sent(txn)
+                match self.view.write(|editor| editor.restore(&old)) {
+                    Ok(txn) => self.sent(txn),
+                    Err(reason) => Done::Refused(reason),
+                }
             }
             11 => {
                 // Start again from the server's document, after too long away to be told what was
@@ -2090,6 +2092,32 @@ impl Session {
         out.0
     }
 
+    /// What going back to an earlier version would change, told as `compare` tells it but before
+    /// anything is done: what would come back is `inserted`, what would go `deleted`. Nothing is
+    /// marked and no record has a place. A single word 0 for a snapshot that cannot be read.
+    pub fn restore_preview(&self, snapshot: &[u8]) -> Vec<u8> {
+        let mut out = Out::default();
+        let Ok(old) = Document::from_snapshot(snapshot) else {
+            out.word(0);
+            return out.0;
+        };
+        let now = self.view.editor().view();
+        let records = if unrelated(&old, now) {
+            by_words(self.view.editor().registry(), &old, now).2
+        } else {
+            differences(&old, now, false).records
+        };
+        let records = records.into_iter().map(|(said, _)| Where::Nowhere.told(now, said)).collect();
+        self.told(records, None, &mut out);
+        out.0
+    }
+
+    /// What a reader sees of the document, as a hash: equal for two documents that read the same
+    /// under the same ids. Hexadecimal.
+    pub fn visible_hash(&self) -> String {
+        format!("{:032x}", self.view.editor().view().visible_hash())
+    }
+
     pub fn picked_text(&self) -> String {
         self.view.picked_text()
     }
@@ -2250,6 +2278,14 @@ macro_rules! export {
 
             pub fn differences(&self) -> Vec<u8> {
                 self.0.differences()
+            }
+
+            pub fn restore_preview(&self, snapshot: &[u8]) -> Vec<u8> {
+                self.0.restore_preview(snapshot)
+            }
+
+            pub fn visible_hash(&self) -> String {
+                self.0.visible_hash()
             }
 
             /// A document as it would read with every open suggestion taken, or every one left.

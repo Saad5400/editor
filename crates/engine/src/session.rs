@@ -193,8 +193,9 @@ impl Session {
     }
 
     /// Go back to an earlier version of this document, as one undo step: everything is put back to read as
-    /// `old` did. `None` when it already does, or the edit is not allowed.
-    pub fn restore(&mut self, old: &Document) -> Option<Txn> {
+    /// `old` did. `None` when it already does; why not, when it is no version of this document or the
+    /// edit is not allowed.
+    pub fn restore(&mut self, old: &Document) -> Result<Option<Txn>, String> {
         let actor = self.replica.actor();
         let mut counter = self.counter;
         let mut fresh = |n: u64| {
@@ -203,13 +204,13 @@ impl Session {
             counter = counter.checked_add(n)?;
             Some(first)
         };
-        let ops = self.replica.view().restore_ops(old, &mut fresh)?;
+        let ops = self.replica.view().restore_ops(old, &mut fresh).ok_or("no version of this document")?;
         if ops.is_empty() {
-            return None;
+            return Ok(None);
         }
-        let txn = self.edit(ops).ok()?;
+        let txn = self.edit(ops).map_err(|(fail, _)| format!("{fail:?}"))?;
         self.counter = self.counter.max(counter);
-        Some(txn)
+        Ok(Some(txn))
     }
 
     /// Undo the latest step that still applies. A step that no longer applies is dropped and the

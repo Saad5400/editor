@@ -1589,9 +1589,31 @@ export class EditorView {
         this.suggest(on === true);
     }
 
-    /** Make the document read again as an earlier version did: one change, undone by one step. */
-    restoreTo(snapshot) {
+    /**
+     * Make the document read again as an earlier version did: one change, undone by one step.
+     * `{ changed: false }` when it already reads so; `{ refused }`, with why, when it may not be
+     * done here — or, with `expect`, when the document no longer has that `visibleHash()`.
+     */
+    restoreTo(snapshot, { expect } = {}) {
+        if (expect !== undefined && expect !== this.visibleHash()) {
+            return { refused: 'changed since' };
+        }
         return this.send(new Request().restoreTo(snapshot), true).results[0];
+    }
+
+    /**
+     * What `restoreTo(snapshot)` would change, as `compare` tells it, before anything is done:
+     * `inserted` comes back, `deleted` goes. `hash` is the `visibleHash()` it was read at, the
+     * `expect` for `restoreTo`. Null for a snapshot that cannot be read.
+     */
+    restorePreview(snapshot) {
+        const differences = answers(this.engine.restore_preview(snapshot));
+        return differences && { differences, hash: this.visibleHash() };
+    }
+
+    /** What a reader sees of the document, as a hash: equal for two that read the same under the same ids. */
+    visibleHash() {
+        return this.engine.visible_hash();
     }
 
     /** The server's whole document, after too long away to be told what was missed. */

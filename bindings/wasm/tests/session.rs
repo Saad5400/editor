@@ -2325,7 +2325,7 @@ fn a_version_read_against_an_earlier_one_shows_what_was_taken_out_struck_where_i
 fn how_the_document_differs_from_an_earlier_version_is_shown_and_told_and_it_goes_back() {
     let mut session = open(7);
     send(&mut session, Request::default().typed("one two three").layout(4));
-    let then = session.snapshot();
+    let (then, seen_then) = (session.snapshot(), session.visible_hash());
     // Since then: a word written at the end, one taken out, one made bold, the block made a title.
     let changes = Request::default()
         .typed(" four")
@@ -2384,10 +2384,29 @@ fn how_the_document_differs_from_an_earlier_version_is_shown_and_told_and_it_goe
     while !back.len().is_multiple_of(4) {
         back.push(0);
     }
+    // What going back would do, told before it is done: what comes back, what goes; nothing done.
+    assert_ne!(session.visible_hash(), seen_then);
+    let ahead = told(&session.restore_preview(&then)).unwrap();
+    let ahead_of =
+        |what: &str| ahead.iter().filter(|record| record.contains(&pair("what", what))).collect::<Vec<_>>();
+    assert!(
+        matches!(ahead_of("inserted").as_slice(), [one] if one.contains(&pair("text", "two "))),
+        "{ahead:?}"
+    );
+    assert!(
+        matches!(ahead_of("deleted").as_slice(), [one] if one.contains(&pair("text", " four"))),
+        "{ahead:?}"
+    );
+    assert_eq!(session.snapshot(), before.0);
     let _ = session.take_outbox();
+    // A seat that may not write is told so: refused, not "already reads so".
+    session.seat_as(ed_product_clm::seated("reader"));
+    assert!(matches!(reply(&session.dispatch(&back)).results.as_slice(), [Err(_)]));
+    session.seat_as(ed_product_clm::seated("owner"));
     let restored = reply(&session.dispatch(&back));
     assert_eq!(restored.results, [Ok(2)]);
     assert_eq!(texts(&session), ["one two three"]);
+    assert_eq!(session.visible_hash(), seen_then);
     assert_eq!(told(&session.compare(&then)), Some(vec![]));
     assert_ne!(session.take_outbox(), [] as [u8; 0]);
     send(&mut session, Request::default().word(4));

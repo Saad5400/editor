@@ -1585,11 +1585,11 @@ fn going_back_to_a_version_is_one_step_that_can_be_undone() {
 
     // Going back reads exactly as the version did, under the same ids, and the server agrees.
     let old = server.version(version.seq).unwrap().unwrap();
-    let txn = session.restore(&old).unwrap();
+    let txn = session.restore(&old).unwrap().unwrap();
     send(&mut session, &mut server, txn);
     assert_eq!(session.replica().view().text(para).unwrap(), "the agreed text");
     assert_eq!(server.state().visible_hash(), agreed);
-    assert!(session.restore(&old).is_none(), "nothing is left to restore");
+    assert!(matches!(session.restore(&old), Ok(None)), "nothing is left to restore");
     // One undo takes the whole restore back; one redo applies it again.
     let txn = session.undo().unwrap();
     send(&mut session, &mut server, txn);
