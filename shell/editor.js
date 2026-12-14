@@ -1172,16 +1172,6 @@ export class EditorView {
     }
 
     /**
-     * Where the caret stands: `{ id, ref, offset }` — its block's id, the name the application
-     * gave the block if it gave one, and how far into the block's text, in UTF-16 units. Null
-     * where there is no caret.
-     */
-    where() {
-        const { attrs, at } = this.look();
-        return at ? { id: at.id, ref: attrs.ref ?? null, offset: at.offset } : null;
-    }
-
-    /**
      * Show other words in place of stretches of blocks in this view alone — what a reviewer
      * proposed, say — in place of those shown before; none shows the text as it is. Each stretch:
      * `{ ref, from, to, words, ink, back, struck }` — the block (its name or id), where the
@@ -1309,6 +1299,16 @@ export class EditorView {
             element.style.left = `${this.leftOf(block.page) + (fromRight ? edge + gap : edge - gap - wide)}px`;
             element.style.top = `${this.top(block.page) + block.y * k + (line - tall) / 2}px`;
         }
+    }
+
+    /**
+     * Where the caret stands: `{ id, ref, offset }` — its block's id, the name the application
+     * gave the block if it gave one, and how far into the block's text, in UTF-16 units. Null
+     * where there is no caret.
+     */
+    where() {
+        const { attrs, at } = this.look();
+        return at ? { id: at.id, ref: attrs.ref ?? null, offset: at.offset } : null;
     }
 
     /**
@@ -2004,6 +2004,10 @@ export class EditorView {
             }
             this.handles = [];
             this.menu?.remove();
+            if (this.touchTold) {
+                this.touchTold = null;
+                this.onTouchMenu?.(null);
+            }
             return;
         }
         const doc = this.host.ownerDocument;
@@ -2037,26 +2041,42 @@ export class EditorView {
         this.placeMenu(found);
     }
 
+    /** What the finger's menu does: `copy`, `cut`, `paste` or `all` (pick everything). */
+    touchDo(name) {
+        const does = {
+            copy: () => this.toClipboard(),
+            cut: async () => {
+                await this.toClipboard();
+                this.send(new Request().run('delete-backward'), true);
+            },
+            paste: () => this.fromClipboard(),
+            all: () => this.send(new Request().press(MOTION.docStart, false).press(MOTION.docEnd, true)),
+        };
+        return does[name]?.();
+    }
+
     /**
      * Beside what a finger picked stands a small menu, above its first line: copy, cut, paste, and
      * pick everything. A finger has no keys for these. Its words are the application's to say
      * (`options.words`); the clipboard is the browser's, which may ask the user before it is read.
      */
     placeMenu(found) {
+        // An application that draws the menu itself is told where the picked text's first line stands.
+        if (this.onTouchMenu) {
+            const upper = found[0].page < found[1].page || (found[0].page === found[1].page && found[0].y <= found[1].y) ? found[0] : found[1];
+            const said = `${upper.page}:${upper.x}:${upper.y}:${upper.height}`;
+            if (said !== this.touchTold) {
+                this.touchTold = said;
+                this.onTouchMenu({ page: upper.page, x: upper.x, y: upper.y, height: upper.height });
+            }
+            return;
+        }
         if (!this.menu) {
             const doc = this.host.ownerDocument;
             this.menu = doc.createElement('div');
             this.menu.className = 'ed-menu';
-            const does = {
-                copy: () => this.toClipboard(),
-                cut: async () => {
-                    await this.toClipboard();
-                    this.send(new Request().run('delete-backward'), true);
-                },
-                paste: () => this.fromClipboard(),
-                all: () => this.send(new Request().press(MOTION.docStart, false).press(MOTION.docEnd, true)),
-            };
-            for (const [name, run] of Object.entries(does)) {
+            for (const name of ['copy', 'cut', 'paste', 'all']) {
+                const run = () => this.touchDo(name);
                 const button = doc.createElement('button');
                 button.type = 'button';
                 button.dataset.does = name;
@@ -3633,6 +3653,7 @@ export class EditorView {
                 this.carried.held = [startX - box.left, startY - box.top];
                 this.pages.append(this.carryGhost);
             }
+            this.fade(frames);
         }
         this.carried.moved = true;
         this.carried.pointer = { clientX: event.clientX, clientY: event.clientY };
@@ -3826,7 +3847,6 @@ export class EditorView {
             if (event.key === 'Home' && (MAC ? event.metaKey : event.ctrlKey)) {
                 this.host.scrollTop = 0;
             }
-            this.fade(frames);
         }
     }
 
@@ -3956,6 +3976,39 @@ export class EditorView {
         const [done] = this.send(this.request().run('set-link', address === '' ? {} : { value: address }), true).results;
         this.focus();
         return !done.refused;
+    }
+
+    /**
+     * The link the caret stands in, the caret left where it is: `{ address, text, id, from, to }`
+     * — its words, its block's id and from where to where it runs there, in UTF-16 units. Null
+     * where something is picked or the caret is in no link.
+     */
+    linkAround() {
+        const address = this.look().props.link;
+        const at = this.where();
+        if (typeof address !== 'string' || !at || this.picked()) {
+            return null;
+        }
+        // The caret is put at each place on either side, unseen, until it is out of the link.
+        const kept = this.engine.selection();
+        const put = (from, to) => this.engine.dispatch(new Request().run('pick-block', { ref: at.id, from, to }).encode());
+        const inside = (offset) => {
+            put(offset, offset);
+            const { props, at: now } = this.look();
+            return props.link === address && now?.offset === offset;
+        };
+        let [from, to] = [at.offset, at.offset];
+        while (from > 0 && at.offset - from < 4000 && inside(from - 1)) {
+            from -= 1;
+        }
+        while (to - at.offset < 4000 && inside(to + 1)) {
+            to += 1;
+        }
+        // What the caret is told of is the character before it: the link runs from before the first place in it.
+        put(from - 1, to);
+        const text = this.engine.picked_text();
+        this.engine.dispatch(new Request().select(kept).encode());
+        return { address, text, id: at.id, from: from - 1, to };
     }
 
     /**
@@ -4173,39 +4226,6 @@ export class EditorView {
             this.send(new Request().select(after), true);
         });
         return done;
-    }
-
-    /**
-     * The link the caret stands in, the caret left where it is: `{ address, text, id, from, to }`
-     * — its words, its block's id and from where to where it runs there, in UTF-16 units. Null
-     * where something is picked or the caret is in no link.
-     */
-    linkAround() {
-        const address = this.look().props.link;
-        const at = this.where();
-        if (typeof address !== 'string' || !at || this.picked()) {
-            return null;
-        }
-        // The caret is put at each place on either side, unseen, until it is out of the link.
-        const kept = this.engine.selection();
-        const put = (from, to) => this.engine.dispatch(new Request().run('pick-block', { ref: at.id, from, to }).encode());
-        const inside = (offset) => {
-            put(offset, offset);
-            const { props, at: now } = this.look();
-            return props.link === address && now?.offset === offset;
-        };
-        let [from, to] = [at.offset, at.offset];
-        while (from > 0 && at.offset - from < 4000 && inside(from - 1)) {
-            from -= 1;
-        }
-        while (to - at.offset < 4000 && inside(to + 1)) {
-            to += 1;
-        }
-        // What the caret is told of is the character before it: the link runs from before the first place in it.
-        put(from - 1, to);
-        const text = this.engine.picked_text();
-        this.engine.dispatch(new Request().select(kept).encode());
-        return { address, text, id: at.id, from: from - 1, to };
     }
 
     /**
