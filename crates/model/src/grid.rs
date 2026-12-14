@@ -202,13 +202,31 @@ impl GridBody {
             Axis::Row => next.rows = lines,
             Axis::Col => next.cols = lines,
         }
-        next.sealed()
+        if next.cells.is_empty() { next } else { next.sealed() }
     }
 
     pub(crate) fn with_cell(&self, row: LineId, col: LineId, cell: Arc<Node>) -> Self {
         let mut next = self.clone();
+        let added = cell.summary();
         next.cells = next.cells.insert((row, col), Child(cell));
-        next.sealed()
+        // A split creates several thousand cells. Recounting every previous cell after
+        // each insert, attribute change and move makes that operation quadratic.
+        // No lines hidden means each cell contributes its own summary in full.
+        let all_live = |lines: &Seq<Line>| usize::try_from(lines.summary().visible) == Ok(lines.len());
+        if !all_live(&self.rows) || !all_live(&self.cols) {
+            return next.sealed();
+        }
+        let previous = self.cell(row, col).map(|old| old.summary()).unwrap_or_default();
+        let total = &mut next.below;
+        total.visible_nodes = total.visible_nodes.saturating_sub(previous.visible_nodes);
+        total.visible_chars = total.visible_chars.saturating_sub(previous.visible_chars);
+        total.visible_utf16 = total.visible_utf16.saturating_sub(previous.visible_utf16);
+        total.live_items = total.live_items.saturating_sub(previous.live_items);
+        total.total_nodes = total.total_nodes.saturating_sub(previous.total_nodes);
+        total.total_chars = total.total_chars.saturating_sub(previous.total_chars);
+        total.add(&added);
+        total.max_key = None;
+        next
     }
 
     pub(crate) fn with_regions(&self, regions: PMap<RegionId, Region>) -> Self {

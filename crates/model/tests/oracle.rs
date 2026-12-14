@@ -2176,3 +2176,37 @@ fn check_redline(new: &Document, old: &Document) -> Result<(), TestCaseError> {
     }
     Ok(())
 }
+
+#[test]
+fn cell_replacements_count_unicode_once_even_after_hiding_and_restoring_a_column() {
+    let (doc, grid, _, cols) = table();
+    let counts = |doc: &Document| {
+        let summary = doc.node(grid).unwrap().summary();
+        (summary.visible_chars, summary.visible_utf16, summary.total_chars, summary.visible_nodes)
+    };
+    let before = counts(&doc);
+    let write = Op::InsertText {
+        id0: id(2, 1),
+        at: Anchor::Elem(id(0, 101), Side::After),
+        text: Arc::from("س🚲"),
+        props: TextProps::Inherit,
+    };
+    let edited = doc.apply(&write).unwrap().0;
+    assert_eq!(counts(&edited), (6, 7, 6, before.3));
+    let mut elems = IdRangeSet::new();
+    elems.insert_id(cols[1]);
+    let hidden = edited.apply(&Op::Delete { op: id(1, 1), elems: elems.clone() }).unwrap().0;
+    let hidden = hidden
+        .apply(&Op::InsertText {
+            id0: id(3, 1),
+            at: Anchor::Elem(id(0, 101), Side::After),
+            text: Arc::from("A"),
+            props: TextProps::Inherit,
+        })
+        .unwrap()
+        .0;
+    assert_eq!(counts(&hidden), (2, 2, 7, before.3 - 4));
+    let restored = hidden.apply(&Op::Restore { op: id(1, 1), elems }).unwrap().0;
+    assert_eq!(counts(&restored), (7, 8, 7, before.3));
+    assert_eq!(counts(&doc), before);
+}
