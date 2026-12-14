@@ -6206,6 +6206,41 @@ def main():
         keep.wait_for_timeout(300)
         check('turned on its side and back, the column keeps the paragraph at the top of the window', upright != 'Part 00' and turned[0] == upright and turned[1] > 600 and keep.evaluate(at_top) == upright, (upright, turned))
         keep.close()
+        # In the column, a field or a picture that floats on the printed page shows, held or tapped, that page with it marked; nothing moves.
+        printed = browser.new_page(viewport={'width': 400, 'height': 700}, has_touch=True)
+        printed.goto(url.replace('index.html', 'plain.html'))
+        printed.wait_for_function('window.editor !== undefined')
+        before = printed.evaluate("""async () => {
+            const e = window.editor, R = window.wire.Request, M = window.wire.MOTION;
+            for (let n = 0; n < 40; n += 1) e.run('insert-text', { text: `Part ${n} ` + 'of the terms the parties agree to. '.repeat(1 + (n % 6)) }) && e.run('split-block');
+            e.send(new R().press(M.docStart, false));
+            for (let n = 0; n < 25; n += 1) e.send(new R().press(M.blockDown, false));
+            e.run('insert-field', { id: 'floats', name: 'Sign', type: 'signature', width: 100 * 64, height: 30 * 64, x: 300 * 64, y: 40 * 64 });
+            for (let n = 0; n < 5; n += 1) e.send(new R().press(M.blockDown, false));
+            e.run('insert-image', { src: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', width: 80 * 64, height: 50 * 64, x: 60 * 64, y: 100 * 64 });
+            await e.whenComplete();
+            const text = e.ask('blocks').map((b) => b.text).join('|');
+            return { field: e.ask('fields').find((f) => f.id === 'floats'), image: e.ask('images')[0], text };
+        }""")
+        printed.evaluate("""() => { const e = window.editor; e.setReading(true); const f = e.ask('fields').find((f) => f.id === 'floats');
+            e.host.scrollTop = e.top(f.page) + f.y * e.scale / 64 - 300; e.draw(); e.holdField('floats'); }""")
+        printed.wait_for_selector('.ed-printed')
+        card = printed.evaluate("""(() => { const e = window.editor, card = document.querySelector('.ed-printed'), c = card.querySelector('canvas');
+            const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let [l, t] = [c.width, c.height];
+            for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) { const i = (y * c.width + x) * 4; if (d[i] > 200 && d[i + 1] > 60 && d[i + 1] < 150 && d[i + 2] < 60) { l = Math.min(l, x); t = Math.min(t, y); } }
+            return [card.textContent, l / c.width, t / c.width, e.reading]; })()""")
+        sheet = 595 * 64
+        check('a held field that floats on the printed page shows that page in the column, the field marked where it is printed', str(before['field']['page'] + 1) in card[0] and abs(card[1] - before['field']['x'] / sheet) < 0.03 and abs(card[2] - before['field']['y'] / sheet) < 0.03 and card[3] is True, (card, before['field']))
+        printed.evaluate("""() => { const e = window.editor; e.holdField(null); const i = e.ask('images')[0]; e.host.scrollTop = e.top(i.page) + i.y * e.scale / 64 - 300; e.draw(); }""")
+        gone = printed.evaluate("document.querySelectorAll('.ed-printed').length")
+        tap = printed.evaluate("(() => { const e = window.editor, s = e.spot(e.ask('images')[0]), b = e.pages.getBoundingClientRect(); return [b.left + s.left + 10, b.top + s.top + 10, e.host.scrollTop]; })()")
+        printed.touchscreen.tap(tap[0], tap[1])
+        printed.wait_for_selector('.ed-printed')
+        tapped = printed.evaluate("[document.querySelector('.ed-printed').textContent, window.editor.host.scrollTop]")
+        printed.evaluate("window.editor.setReading(false)")
+        after = printed.evaluate("({ field: window.editor.ask('fields').find((f) => f.id === 'floats'), image: window.editor.ask('images')[0], text: window.editor.ask('blocks').map((b) => b.text).join('|') })")
+        check('a tapped picture that floats shows its printed page too, the column not moved, and nothing of the document changed', gone == 0 and str(before['image']['page'] + 1) in tapped[0] and abs(tapped[1] - tap[2]) < 2 and after['text'] == before['text'] and all(after[kind][side] == before[kind][side] for kind in ('field', 'image') for side in ('page', 'x', 'y')), (gone, tapped, tap, after))
+        printed.close()
         # The editor as an element of a page: it opens, says so, takes keys, tells of changes, and
         # leaves nothing behind when it is taken off the page; put back, it opens again.
         plain = browser.new_page(viewport={'width': 900, 'height': 700})

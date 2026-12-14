@@ -47,8 +47,8 @@ const LOOKS = ['bold', 'italic', 'underline', 'strike', 'code', 'raise', 'font',
 
 /** The words the view shows itself; `words` in the options replace any. */
 export const WORDS = {
-    ar: { copy: 'نسخ', cut: 'قص', paste: 'لصق', all: 'تحديد الكل', link: 'عنوان الرابط', ok: 'موافق', remove: 'إزالة', cancel: 'إلغاء', alt: 'وصف ما تعرضه الصورة بالكلمات', grip: 'اسحب لنقل الفقرة', gripMenu: 'اسحب لنقل الفقرة، أو اضغط لعرض ما يمكن فعله بها', plus: 'إدراج عنصر هنا', change: 'تغيير الرابط', text: 'نص المستند. للخروج من المحرر اضغط Escape ثم Tab', blank: 'فارغ', heading: 'عنوان:', item: 'بند:' },
-    en: { copy: 'Copy', cut: 'Cut', paste: 'Paste', all: 'Select all', link: 'Link address', ok: 'OK', remove: 'Remove', cancel: 'Cancel', alt: 'What the picture shows, in words', grip: 'Drag to move the block', gripMenu: 'Drag to move the block, or press for what can be done with it', plus: 'Put something in here', change: 'Change the link', text: 'Document text. To leave the editor press Escape, then Tab', blank: 'blank', heading: 'Heading:', item: 'List item:' },
+    ar: { copy: 'نسخ', cut: 'قص', paste: 'لصق', all: 'تحديد الكل', link: 'عنوان الرابط', ok: 'موافق', remove: 'إزالة', cancel: 'إلغاء', alt: 'وصف ما تعرضه الصورة بالكلمات', grip: 'اسحب لنقل الفقرة', gripMenu: 'اسحب لنقل الفقرة، أو اضغط لعرض ما يمكن فعله بها', plus: 'إدراج عنصر هنا', change: 'تغيير الرابط', text: 'نص المستند. للخروج من المحرر اضغط Escape ثم Tab', blank: 'فارغ', heading: 'عنوان:', item: 'بند:', printed: 'في الصفحة {page} عند الطباعة' },
+    en: { copy: 'Copy', cut: 'Cut', paste: 'Paste', all: 'Select all', link: 'Link address', ok: 'OK', remove: 'Remove', cancel: 'Cancel', alt: 'What the picture shows, in words', grip: 'Drag to move the block', gripMenu: 'Drag to move the block, or press for what can be done with it', plus: 'Put something in here', change: 'Change the link', text: 'Document text. To leave the editor press Escape, then Tab', blank: 'blank', heading: 'Heading:', item: 'List item:', printed: 'On page {page} when printed' },
 };
 
 /** How the engine colours what is picked, and the caret, as the display list says them. */
@@ -96,6 +96,9 @@ const STYLE = `
 :is(.ed-frame, .ed-field) i[data-at='sw']::before { left: calc(50% - 2px); bottom: calc(50% - 2px); border-bottom-width: 2px; border-left-width: 2px; border-bottom-left-radius: 4px; }
 :is(.ed-frame, .ed-field) i[data-at='se']::before { right: calc(50% - 2px); bottom: calc(50% - 2px); border-bottom-width: 2px; border-right-width: 2px; border-bottom-right-radius: 4px; }
 .ed-frame.ed-kept i, .ed-field.ed-still i { display: none; }
+.ed-printed { position: absolute; z-index: 4; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px; border-radius: 8px;
+  background: #fff; box-shadow: 0 2px 10px rgb(0 0 0 / 0.2); font: 12px system-ui, sans-serif; color: #333; cursor: pointer; }
+.ed-printed canvas { border: 1px solid #ddd; }
 .ed-carried { position: absolute; box-sizing: border-box; border-radius: 3px; background: var(--ed-field-carried, transparent);
   border: 1px solid var(--ed-field-frame, #1c7ed6); opacity: var(--ed-field-carried-opacity, 0.6); pointer-events: none; z-index: 3; overflow: hidden; }
 .ed-drop-chip { position: absolute; box-sizing: border-box; border: 1px solid var(--ed-drop-chip-line, rgb(74 114 187 / 0.4)); border-radius: 4px;
@@ -709,6 +712,7 @@ export class EditorView {
     holdField(id) {
         this.fieldOpen = id ?? null;
         this.placeFields();
+        this.placePrinted();
     }
 
     /**
@@ -1788,8 +1792,7 @@ export class EditorView {
      * everyone else sees it as they chose to. With `false` the pages are shown as they are printed.
      * The caret stays where it stood in the window if it was in it, else the line at the window's top.
      */
-    setReading(on) {
-        const kept = this.inView();
+    setReading(on, kept = this.inView()) {
         this.reading = on === true;
         this.host.classList.toggle('ed-reading', this.reading);
         let sheet = this.printSheet;
@@ -1810,6 +1813,95 @@ export class EditorView {
         const answer = this.send(new Request().reading(this.reading, { ...lengths, rtl: sheet.rtl === true }));
         this.showAgain(kept);
         return answer;
+    }
+
+    /**
+     * Where a picture (`{ image }`, its number among `ask('images')`) or a field (`{ field }`, its
+     * id) stands on the printed page — `{ page, x, y, width, height }` as `ask` tells them — also
+     * while the document is read as one column. With `canvas` that page is drawn into it `width`
+     * pixels wide, as `thumbnail` draws one, the thing marked on it. Null for one not on a page.
+     */
+    printedPlace({ image, field } = {}, canvas = null, width = 120) {
+        const find = () => (field !== undefined ? (this.ask('fields') ?? []).find((one) => one.id === field) : (this.ask('images') ?? [])[image]);
+        const [was, kept] = [this.reading, this.reading ? this.inView() : null];
+        this.flipping = was;
+        if (was) {
+            this.setReading(false, null);
+        }
+        try {
+            let found = find();
+            while (found && found.page === undefined && !this.state.complete) {
+                if (this.send(new Request().layout(8)).gaveUp) {
+                    break;
+                }
+                found = find();
+            }
+            const placed = found?.page === undefined ? null : { page: found.page, x: found.x, y: found.y, width: found.width, height: found.height };
+            if (placed && canvas && this.thumbnail(placed.page, canvas, width)) {
+                const context = canvas.getContext('2d');
+                context.setTransform(1, 0, 0, 1, 0, 0);
+                const k = canvas.width / (this.sheetOf(placed.page).width * AU);
+                context.fillStyle = 'rgb(232 89 12 / 0.25)';
+                context.strokeStyle = '#e8590c';
+                context.lineWidth = Math.max(1, canvas.width / width) * 2;
+                context.fillRect(placed.x * k, placed.y * k, placed.width * k, placed.height * k);
+                context.strokeRect(placed.x * k, placed.y * k, placed.width * k, placed.height * k);
+            }
+            return placed;
+        } finally {
+            if (was) {
+                this.setReading(true, kept);
+                this.flipping = false;
+            }
+        }
+    }
+
+    /** In the column to read, a picture or a field that floats on the printed page shows, once pressed or held, a small picture of that page with it marked; a press on that lets it go. */
+    placePrinted() {
+        if (this.flipping) {
+            return;
+        }
+        const picture = this.reading && this.pictured && !this.grab ? this.pictureHeld() : null;
+        const field = this.reading && !this.grab && !picture ? (this.fieldOpen ? this.fieldsKnown().find((known) => known.id === this.fieldOpen) : this.fieldPicked()) : null;
+        const wanted = picture?.floats ? { image: picture.index } : field?.floats ? { field: field.id } : null;
+        const key = wanted && JSON.stringify(wanted);
+        if (key !== this.printedFor) {
+            this.printedFor = key;
+            this.printed?.remove();
+            this.printed = null;
+            // Laid out as printed and back once the press is done with, not while it is.
+            setTimeout(() => wanted && this.printedFor === key && this.showPrinted(wanted), 0);
+        }
+        const found = this.printed && (picture ?? field);
+        if (found?.page !== undefined) {
+            // Under it: a finger's menu stands above what it picked.
+            const spot = this.spot(found);
+            Object.assign(this.printed.style, { left: `${spot.left}px`, top: `${spot.top + found.height * (this.scale / AU) + 24}px` });
+        }
+    }
+
+    /** The card `placePrinted` shows. */
+    showPrinted(wanted) {
+        const card = this.host.ownerDocument.createElement('div');
+        card.className = 'ed-printed';
+        const canvas = this.host.ownerDocument.createElement('canvas');
+        const told = this.host.ownerDocument.createElement('span');
+        card.append(canvas, told);
+        const placed = this.printedPlace(wanted, canvas, 120);
+        if (!placed || this.printedFor !== JSON.stringify(wanted)) {
+            return;
+        }
+        told.textContent = this.words.printed.replace('{page}', String(placed.page + 1));
+        card.title = told.textContent;
+        card.addEventListener('pointerdown', (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            card.remove();
+            this.printed = null;
+        });
+        this.printed = card;
+        this.pages.append(card);
+        this.draw();
     }
 
     /** What the window shows, to show again once the pages are laid out anew: the caret where it is in the window, else the line at its top. */
@@ -2052,6 +2144,7 @@ export class EditorView {
         this.placeFrame();
         this.placeFields();
         this.placeChips();
+        this.placePrinted();
     }
 
     /**

@@ -98,4 +98,6 @@ every page, on screen only. The PDF request takes the same as `cover` and `backd
 `view.setZoom(z)`, `view.fitWidth()`, `view.fitPage()`, `view.setGaps({ top, between, side })`,
 `view.thumbnail(page, canvas, width)` for a page strip, and `view.setReading(true)` for the
 one-column reading layout on phones. Switching it, or turning the phone, keeps the picked text and
-the paragraph at the top of the window. None of these change the document or its files.
+the paragraph at the top of the window. In the reading layout a floating picture or field stands in
+its line; pressed or held, it shows a small picture of its printed page with it marked
+(`view.printedPlace`). None of these change the document or its files.

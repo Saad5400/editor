@@ -137,6 +137,7 @@ without a server.
 | `pageSetup(settings, { apply?, page? })` | page size, margins, numbers; `apply`: `document`, `section`, `from`, `page` |
 | `setZoom(z)`, `zoom`, `fitWidth()`, `fitPage()` | |
 | `setReading(on)`, `reading` | single-column reading layout |
+| `printedPlace({ image } \| { field }, canvas?, width?)` | where a floating picture or field stands on the printed page, also in the reading layout; draws that page with it marked |
 | `setGaps({ top, between, side })` | |
 | `revealPage(page)`, `revealBlock(ref)` | scroll to it |
 | `thumbnail(page, canvas, width?)` | draw a page thumbnail |
