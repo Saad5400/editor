@@ -1124,6 +1124,42 @@ fn a_field_is_its_text_on_its_colour() {
 }
 
 #[test]
+fn a_flowing_value_keeps_its_own_direction_between_the_label_and_reference() {
+    let render = |rtl: bool, value: &str| {
+        let field = Shown::Boxed { text: Arc::from(value), fill: Color(0), flows: true, fits: false };
+        let mut passage = with_objects(object(field, None), 1);
+        passage.rtl = rtl;
+        passage.text.splice(0..0, plain("الخدمات  ").text);
+        passage.text.extend(plain("  / SA-9-851").text);
+        runs(&only(passage)).into_iter().map(|(s, _)| s).collect::<Vec<_>>()
+    };
+    for (rtl, value) in [(false, "تدريب، تدقيق"), (true, "Cedar Works 92"), (true, "اسم A")] {
+        let parts = render(rtl, value);
+        let start = parts.iter().position(|s| s == "\u{2068}").unwrap();
+        let end = parts.iter().position(|s| s == "\u{2069}").unwrap();
+        assert_eq!(parts[..start].concat(), "الخدمات  ");
+        assert_eq!(parts[start + 1..end].concat(), value);
+        assert_eq!(parts[end + 1..].concat(), "  / SA-9-851");
+    }
+    assert_eq!(render(true, "تدريب").concat(), "الخدمات  تدريب  / SA-9-851");
+    assert_eq!(render(false, "ACME731").concat(), "الخدمات  ACME731  / SA-9-851");
+}
+
+#[test]
+fn a_flowing_value_cannot_end_its_isolate_or_start_another_one() {
+    let field = Shown::Boxed {
+        text: Arc::from("س\u{2069}A\u{2068}B\u{202E}C\tD\nE"),
+        fill: Color(0xABCD_EFFF),
+        flows: true,
+        fits: false,
+    };
+    let xml = only(with_objects(object(field, None), 1));
+    let words = runs(&xml).into_iter().map(|(s, _)| s).collect::<String>();
+    assert_eq!(words, "\u{2068}\u{A0}س A B C D E\u{A0}\u{2069}");
+    assert!(!xml.contains("<w:br/>") && !xml.contains("<w:tab/>"));
+}
+
+#[test]
 fn a_floating_field_centres_its_value_without_centring_its_host() {
     let value = Shown::Boxed { text: Arc::from("Annual"), fill: Color::BLACK, flows: false, fits: false };
     let field = object(value, Some((Au::points(100), Au::points(120))));

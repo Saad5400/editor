@@ -946,7 +946,7 @@ impl<'a> Book<'a> {
                 let inner = TextStyle { object: None, ..look.clone() };
                 part.alone(text, around, &inner, None);
             }
-            Shown::Boxed { text, fill, .. } => {
+            Shown::Boxed { text, fill, flows, .. } => {
                 let inner = TextStyle { object: None, highlight: None, ..look.clone() };
                 let fill = self.fill(Some(*fill));
                 if object.float.is_none() {
@@ -956,11 +956,28 @@ impl<'a> Book<'a> {
                         let blanks = i64::from(asked.min(room).0).div_euclid(third).clamp(3, 60);
                         let blank = "\u{A0}".repeat(usize::try_from(blanks).unwrap_or(3));
                         part.alone(&blank, around, &inner, fill);
-                    } else if fill.is_some() {
-                        // Its colour reaches a little past its text on both sides, as its box does.
-                        part.alone(&format!("\u{A0}{text}\u{A0}"), around, &inner, fill);
                     } else {
-                        part.alone(text, around, &inner, fill);
+                        // An RTL run describes the letters inside the value, but
+                        // does not stop a reader grouping it with an adjacent
+                        // RTL label. Match the page's first-strong isolate when
+                        // the field carries text against the paragraph direction.
+                        let cleaned = flows.then(|| ed_inline::flowing_chars(text).collect::<String>());
+                        let value = cleaned.as_deref().unwrap_or(text);
+                        let isolate =
+                            *flows && value.chars().filter_map(strong).any(|rtl| rtl != passage.rtl);
+                        // Keep the marks in separate unshaded runs so the words
+                        // themselves can still be selected and edited as before.
+                        if isolate {
+                            part.alone("\u{2068}", around, &inner, None);
+                        }
+                        if fill.is_some() {
+                            part.alone(&format!("\u{A0}{value}\u{A0}"), around, &inner, fill);
+                        } else {
+                            part.alone(value, around, &inner, None);
+                        }
+                        if isolate {
+                            part.alone("\u{2069}", around, &inner, None);
+                        }
                     }
                     return;
                 }

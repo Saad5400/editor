@@ -7,7 +7,7 @@ mod para;
 mod prose;
 mod style;
 
-pub use block::{Digits, EMPTY_BOX, PageNumbers, TICKED_BOX, TextBlock, numeral, one_line};
+pub use block::{Digits, EMPTY_BOX, PageNumbers, TICKED_BOX, TextBlock, flowing_chars, numeral, one_line};
 pub use ed_text::{Affinity, Base, Font, graphemes};
 pub use fonts::Fonts;
 pub use para::{BAR, LABEL_GAP, Para, RULE, Row, TextPiece};

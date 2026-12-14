@@ -69,6 +69,16 @@ its padding counted twice in the minimum row height. These adjustments affect
 only the Word projection. They leave manual breaks, the source document and
 the PDF unchanged. A different reader or font can still change line breaks.
 
+An inline value can have a different text direction from its paragraph. A
+run's direction alone does not keep adjacent Arabic words from exchanging
+sides with the value. For a flowing field containing a strong character in
+the opposite direction, the writer surrounds the editable value with
+first-strong isolate and pop directional isolate (U+2068 and U+2069).
+Each formatting mark occupies a separate run. Extractors that concatenate
+all Word text nodes will see the marks. Layout and Word share the character
+filter that prevents controls inside a value from closing the isolate.
+Floating fields already have their own paragraph.
+
 The table plugin supplies its default rule colour, spacing and rule inset with
 the grid. The Word writer accounts for the rule inside the cell padding and places
 the table's outer gaps on adjacent paragraphs. Only explicit colours travel as

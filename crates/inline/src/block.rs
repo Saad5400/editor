@@ -520,6 +520,12 @@ fn is_steering(sign: char) -> bool {
     matches!(sign, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
+/// The characters of an inline value. A control in the value cannot open
+/// or close a directional scope in the surrounding paragraph.
+pub fn flowing_chars(text: &str) -> impl Iterator<Item = char> {
+    text.chars().map(|sign| if sign.is_control() || is_steering(sign) { ' ' } else { sign })
+}
+
 /// The words a look's object stands for where they flow with the line, as they are set — on one
 /// line, whatever they hold — and the look they are set in. `None` for any other look.
 fn flowing(look: &TextStyle, reading: bool) -> Option<(String, TextStyle)> {
@@ -535,7 +541,7 @@ fn flowing(look: &TextStyle, reading: bool) -> Option<(String, TextStyle)> {
     // A little room at each side inside their colour keeps them from running into the words beside them.
     let mut words = String::from(ISOLATE);
     words.push(ROOM);
-    words.extend(text.chars().map(|sign| if sign.is_control() || is_steering(sign) { ' ' } else { sign }));
+    words.extend(flowing_chars(text));
     words.push(ROOM);
     words.push(END_ISOLATE);
     Some((words, TextStyle { object: None, highlight: Some(*fill), ..look.clone() }))
