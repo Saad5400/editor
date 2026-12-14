@@ -300,11 +300,20 @@ pub(crate) struct Part {
     numbers: bool,
     /// The text being written is one a suggestion would take out.
     taken_out: bool,
+    /// Page-relative objects encountered while emitting the outermost table.
+    margin: Option<String>,
 }
 
 impl Part {
     pub(crate) fn new(numbers: bool) -> Self {
-        Self { xml: String::new(), links: Vec::new(), leads: Vec::new(), numbers, taken_out: false }
+        Self {
+            xml: String::new(),
+            links: Vec::new(),
+            leads: Vec::new(),
+            numbers,
+            taken_out: false,
+            margin: None,
+        }
     }
 
     /// The name this part knows a picture's file by.
@@ -361,7 +370,7 @@ pub(crate) struct Book<'a> {
     /// The pictures' files, each under its name in the file.
     pub(crate) media: Vec<(String, Vec<u8>)>,
     /// The file of each picture asked for so far, by its address; `None` for one there is no file of.
-    known: BTreeMap<String, Option<String>>,
+    known: BTreeMap<String, Option<Picture>>,
     webp_left: usize,
     /// How many shapes were drawn: each has a number of its own.
     shapes: u32,
@@ -431,6 +440,40 @@ pub(crate) fn numbering(lists: &[(Counted, Option<(u8, u64)>)]) -> String {
         out.push_str("</w:num>");
     }
     out
+}
+
+#[derive(Clone)]
+struct Picture {
+    name: String,
+    size: Option<imagesize::ImageSize>,
+}
+
+impl Picture {
+    // Negative source cropping extends the image with transparent space. Use the
+    // original pixel ratio, keeping the Word drawing box and its anchor intact.
+    fn inset(&self, width: Au, height: Au) -> String {
+        let Some(size) = self.size else { return String::new() };
+        let across = i128::from(width.0).saturating_mul(i128::try_from(size.height).unwrap_or(0));
+        let down = i128::from(height.0).saturating_mul(i128::try_from(size.width).unwrap_or(0));
+        let shorter = across.min(down);
+        if shorter <= 0 || across == down {
+            return String::new();
+        }
+        // DrawingML uses thousandths of a percent per side. Round to nearest.
+        let extra = across.max(down).saturating_sub(shorter);
+        let pad = extra
+            .saturating_mul(50_000)
+            .saturating_add(shorter.div_euclid(2))
+            .div_euclid(shorter)
+            .min(i128::from(i32::MAX));
+        if pad == 0 {
+            String::new()
+        } else if across > down {
+            format!(r#"<a:srcRect l="-{pad}" r="-{pad}"/>"#)
+        } else {
+            format!(r#"<a:srcRect t="-{pad}" b="-{pad}"/>"#)
+        }
+    }
 }
 
 /// Word cannot reliably display WebP. Keep the first frame, including its alpha channel.
@@ -525,7 +568,7 @@ impl<'a> Book<'a> {
     }
 
     /// The file of a picture inside the Word file, fetched the first time it is asked for.
-    fn file(&mut self, src: &str) -> Option<String> {
+    fn file(&mut self, src: &str) -> Option<Picture> {
         if let Some(known) = self.known.get(src) {
             return known.clone();
         }
@@ -536,8 +579,9 @@ impl<'a> Book<'a> {
                 bytes
             };
             let name = format!("media/image{}.{}", self.media.len().saturating_add(1), kind(&bytes)?);
+            let size = imagesize::blob_size(&bytes).ok();
             self.media.push((name.clone(), bytes));
-            Some(name)
+            Some(Picture { name, size })
         });
         self.known.insert(src.to_owned(), found.clone());
         found
@@ -563,7 +607,21 @@ impl<'a> Book<'a> {
                 // A table left with no rows or no columns is nothing: Word reads no such table.
                 Piece::Grid(grid) if grid.rows.is_empty() || grid.columns.is_empty() => {}
                 Piece::Grid(grid) => {
+                    let outer = part.margin.is_none();
+                    if outer {
+                        part.margin = Some(String::new());
+                    }
+                    let start = part.xml.len();
                     self.grid(part, grid);
+                    if outer && let Some(objects) = part.margin.take().filter(|s| !s.is_empty()) {
+                        // Writer clips page anchors to a cell even with layoutInCell disabled.
+                        // Keep a minimal host paragraph attached to the first row. Nested
+                        // tables contribute to the same host outside the outermost table.
+                        let host = format!(
+                            r#"<w:p><w:pPr><w:keepNext/><w:spacing w:before="0" w:after="0" w:line="1" w:lineRule="exact"/></w:pPr>{objects}</w:p>"#
+                        );
+                        part.xml.insert_str(start, &host);
+                    }
                     gap = grid.space_after;
                     // Two tables with nothing between would be read as one, and no part ends in one.
                     if !matches!(next, Some(Piece::Text(_))) {
@@ -639,10 +697,17 @@ impl<'a> Book<'a> {
                 let uniform = thousandths >= 1500
                     && passage.text.iter().all(|stretch| {
                         let look = &stretch.look;
-                        let text = look.object.as_ref().is_none_or(|object| {
-                            object.float.is_none() && matches!(object.shown, Shown::Boxed { .. })
-                        });
-                        look.size == passage.look.size && look.rise == Au::ZERO && text
+                        // An anchor paints outside the line. Its size and text
+                        // style do not contribute to the line's height.
+                        if let Some(object) = &look.object {
+                            if object.float.is_some() {
+                                return true;
+                            }
+                            if !matches!(object.shown, Shown::Boxed { .. }) {
+                                return false;
+                            }
+                        }
+                        look.size == passage.look.size && look.rise == Au::ZERO
                     });
                 let rule = if uniform { "exact" } else { "atLeast" };
                 let _ = write!(out, r#" w:line="{}" w:lineRule="{rule}""#, twips(height).clamp(20, 31680));
@@ -755,7 +820,14 @@ impl<'a> Book<'a> {
         // What an object says runs, where it says nothing of its own, as the text around it does.
         for at in 0..stretch.text.chars().count() {
             let around = ways.get(at).copied().unwrap_or(passage.rtl);
+            let start = part.xml.len();
             self.object(part, object, look, around, passage);
+            if object.page_relative
+                && object.float.is_some()
+                && let Some(margin) = &mut part.margin
+            {
+                margin.push_str(&part.xml.split_off(start));
+            }
         }
     }
 
@@ -815,17 +887,18 @@ impl<'a> Book<'a> {
         match &object.shown {
             Shown::Picture(src) => {
                 let Some(file) = self.file(src) else { return };
-                let id = part.link(&file);
+                let id = part.link(&file.name);
                 // A picture keeps its shape in the room it has.
                 let width = asked.min(room);
                 let scaled =
                     i64::from(tall.0).saturating_mul(i64::from(width.0)).div_euclid(i64::from(asked.0));
                 let height = Au(i32::try_from(scaled).unwrap_or(i32::MAX)).max(least);
+                let inset = file.inset(width, height);
                 let (open, close) = self.shape(object, width, height, passage);
                 let (cx, cy, number) = (emu(width), emu(height), self.shapes);
                 let _ = write!(
                     part.xml,
-                    r#"<w:r><w:drawing>{open}<a:graphic><a:graphicData uri="{PICTURE}"><pic:pic><pic:nvPicPr><pic:cNvPr id="{number}" name="Picture {number}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="{id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>{close}</w:drawing></w:r>"#
+                    r#"<w:r><w:drawing>{open}<a:graphic><a:graphicData uri="{PICTURE}"><pic:pic><pic:nvPicPr><pic:cNvPr id="{number}" name="Picture {number}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="{id}"/>{inset}<a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>{close}</w:drawing></w:r>"#
                 );
             }
             // A box to tick is the sign for one: Word's fonts have it.

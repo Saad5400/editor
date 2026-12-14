@@ -415,10 +415,27 @@ pub fn printer(dir: &Path) -> Result<Arc<Printer>, String> {
         // The colours that mark the fields to fill, the usual ones and those fields say for
         // themselves: not in the file that is signed and kept.
         let marks = ed_product_clm::field::colours(doc);
-        if let Some(read) =
-            unpaged(doc, registry, wanted, &picture, family.as_deref(), arabic.as_deref(), &marks)
-        {
-            return Ok(read);
+        match wanted.kind {
+            FileKind::Text => return Ok(ed_html::plain(&registry.prose(doc, a4()).body).into_bytes()),
+            FileKind::Html => return Ok(ed_html::read(&registry.prose(doc, a4()).body).into_bytes()),
+            FileKind::Word => {
+                let sources = ed_docx::Sources {
+                    image: &picture,
+                    plain: if wanted.clean { &marks } else { &[] },
+                    family: family.as_deref(),
+                    review: !wanted.clean,
+                    title: wanted.title.as_deref(),
+                    author: wanted.author.as_deref(),
+                };
+                // Word clips margin artwork positioned relative to a narrow table cell.
+                // Preserve editable prose even when the native layout cannot be made.
+                let prose = match paginate(doc, registry, &fonts) {
+                    Ok(pages) => registry.prose_on_pages(doc, &pages),
+                    Err(_) => registry.prose(doc, a4()),
+                };
+                return Ok(ed_docx::export_with_complex_font(&prose, &sources, arabic.as_deref()));
+            }
+            FileKind::Pdf => {}
         }
         let pages = paginate(doc, registry, &fonts)?;
         let mut lists: Vec<_> = (0..pages.pages().len()).filter_map(|page| pages.show(page)).collect();
@@ -477,37 +494,6 @@ pub fn paginate(doc: &Document, registry: &Registry, fonts: &Arc<Fonts>) -> Resu
         return Err("the document could not be laid out on pages".to_owned());
     }
     Ok(pages)
-}
-
-/// The files that are not made of pages: the document's words alone, its words with their looks as
-/// HTML, and a Word file. `None` for a file of pages.
-fn unpaged(
-    doc: &Document,
-    registry: &Registry,
-    wanted: &ed_bind_server::Wanted,
-    picture: &dyn Fn(&str) -> Option<Vec<u8>>,
-    family: Option<&str>,
-    arabic: Option<&str>,
-    marks: &[ed_api::display::Color],
-) -> Option<Vec<u8>> {
-    match wanted.kind {
-        FileKind::Pdf => None,
-        // Read as the text reads now.
-        FileKind::Text => Some(ed_html::plain(&registry.prose(doc, a4()).body).into_bytes()),
-        FileKind::Html => Some(ed_html::read(&registry.prose(doc, a4()).body).into_bytes()),
-        FileKind::Word => {
-            // The file to sign and keep reads as the text reads now; any other shows what is under review.
-            let sources = ed_docx::Sources {
-                image: picture,
-                plain: if wanted.clean { marks } else { &[] },
-                family,
-                review: !wanted.clean,
-                title: wanted.title.as_deref(),
-                author: wanted.author.as_deref(),
-            };
-            Some(ed_docx::export_with_complex_font(&registry.prose(doc, a4()), &sources, arabic))
-        }
-    }
 }
 
 /// How large each page of the file is, and what is told of the file beside its pages — its

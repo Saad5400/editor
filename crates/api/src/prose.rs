@@ -146,6 +146,7 @@ struct Cuts {
 }
 
 struct Walk<'a> {
+    pages: Option<&'a ed_layout::Paginator>,
     registry: &'a Registry,
     labels: Labels,
     rtl: bool,
@@ -297,7 +298,19 @@ impl Walk<'_> {
         let mut at = 0_u64;
         if let Body::Inline(runs) = node.body() {
             for run in runs.iter().filter(|run| run.is_live() && !run.text().is_empty()) {
-                let look = styles.text(run.props(), &start);
+                let mut look = styles.text(run.props(), &start);
+                if let Some(pages) = self.pages
+                    && let Some(object) = &mut look.object
+                    && !object.page_relative
+                    && !object.wrap
+                    && let Some((x, _)) = object.float
+                    && (x < Au::ZERO || x.plus(object.width) > room)
+                    && let Some((page, rect)) = pages.object(node.id(), at)
+                {
+                    object.float = Some((rect.x, rect.y));
+                    object.page_relative = true;
+                    object.sheet_index = Some(page);
+                }
                 let link = self.registry.said().links.iter().find_map(|link| link(run.props()));
                 whole.push_str(run.text());
                 // The run in pieces, cut at every edge that falls inside it.
@@ -531,6 +544,7 @@ impl Registry {
         let labels = self.layouts().labels(doc);
         let cuts = BTreeMap::new();
         let walk = Walk {
+            pages: None,
             registry: self,
             labels,
             rtl: sheet.rtl,
@@ -560,13 +574,24 @@ impl Registry {
     /// The document as prose, on the sheet it asks for; what it does not say about its sheet is as on
     /// `otherwise`.
     pub fn prose(&self, doc: &Document, otherwise: Geometry) -> Prose {
+        self.read_prose(doc, otherwise, None)
+    }
+
+    /// Project overhanging objects onto the page for readers that clip them to
+    /// the column or table cell. Supply the settled layout of this document.
+    pub fn prose_on_pages(&self, doc: &Document, pages: &ed_layout::Paginator) -> Prose {
+        self.read_prose(doc, pages.geometry(), Some(pages))
+    }
+
+    fn read_prose(&self, doc: &Document, otherwise: Geometry, pages: Option<&ed_layout::Paginator>) -> Prose {
         let sheet = self.layouts().geometry(doc, otherwise);
         let (cuts, notes) = review(self, doc);
         let labels = self.layouts().labels(doc);
         let said = self.layouts().sections(doc, sheet);
         let starts =
             said.iter().map(|section| section.node).filter(|node| *node != doc.root().id()).collect();
-        let walk = Walk {
+        let mut walk = Walk {
+            pages,
             registry: self,
             labels,
             rtl: sheet.rtl,
@@ -584,6 +609,7 @@ impl Registry {
             Au(whole.minus(Au(gap.0.saturating_mul(count.saturating_sub(1)))).0.div_euclid(count)).max(Au(1));
         let mut body = Vec::new();
         walk.node(doc.root(), room, None, &mut body);
+        walk.pages = None;
         // What stands at the ends of pages has the whole width of the text.
         let room = whole;
         let (mut head, mut foot): (Option<End>, Option<End>) = (None, None);

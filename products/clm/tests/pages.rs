@@ -13489,3 +13489,34 @@ fn the_paragraph_and_the_field_at_its_start_report_different_kinds_of_positions(
     assert!(fields[0].object);
     assert!(!paragraphs[0].object);
 }
+
+#[test]
+fn an_overhanging_picture_can_be_written_in_page_coordinates_without_moving_inline_text() {
+    use ed_api::inline::Piece;
+    let mut world = World::new(sheet(260, 2000));
+    world.write(&["a😀bc"]);
+    let far = |points: i32| int(i64::from(pt(points).0));
+    world.caret(0, 3);
+    world.run(
+        image::INSERT_IMAGE,
+        &Args::new()
+            .with("width", far(40))
+            .with("height", far(20))
+            .with("src", word("/stamp.png"))
+            .with("x", far(-15))
+            .with("y", far(8)),
+    );
+    world.settle();
+    let anchor = |pieces: &[Piece]| {
+        let Piece::Text(passage) = &pieces[0] else { panic!() };
+        passage.text.iter().find_map(|run| run.look.object.clone()).unwrap()
+    };
+    let ordinary = world.registry.prose(world.doc(), world.pages.geometry());
+    assert!(!anchor(&ordinary.body).page_relative);
+    let projected = world.registry.prose_on_pages(world.doc(), &world.pages);
+    let object = anchor(&projected.body);
+    assert!(object.page_relative);
+    let (page, rect) = world.pages.object(text_blocks(world.doc())[0], 3).unwrap();
+    assert_eq!(object.sheet_index, Some(page));
+    assert_eq!(object.float, Some((rect.x, rect.y)));
+}

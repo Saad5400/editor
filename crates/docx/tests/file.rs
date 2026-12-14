@@ -1339,3 +1339,76 @@ fn a_page_anchored_signature_uses_sheet_coordinates_in_word() {
     assert!(doc.contains(r#"<wp:positionH relativeFrom="page"><wp:posOffset>228600<"#));
     assert!(doc.contains(r#"<wp:positionV relativeFrom="page"><wp:posOffset>8318500<"#));
 }
+
+#[test]
+fn a_picture_is_centred_inside_each_box_without_changing_the_line_or_the_anchor() {
+    let mut png = Vec::new();
+    let mut encoder = png::Encoder::new(&mut png, 1, 1);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.write_header().unwrap().write_image_data(&[0, 100, 200, 255]).unwrap();
+    let seal = object(Shown::Picture(Arc::from("/seal")), None);
+    let mut tall = object(Shown::Picture(Arc::from("/seal")), Some((Au::points(30), Au::points(5))));
+    tall.object.as_mut().unwrap().width = Au::points(30);
+    let mut square = seal.clone();
+    square.object.as_mut().unwrap().width = Au::points(60);
+    let doc = prose(vec![
+        Piece::text(with_objects(seal, 1)),
+        Piece::text(with_objects(tall, 1)),
+        Piece::text(with_objects(square, 1)),
+    ]);
+    let sources = Sources {
+        image: &|_| Some(png.clone()),
+        plain: &[],
+        family: None,
+        review: false,
+        title: None,
+        author: None,
+    };
+    let parts = unpack(&export(&doc, &sources));
+    let xml = std::str::from_utf8(&parts.iter().find(|(k, _)| k == "word/document.xml").unwrap().1).unwrap();
+    assert_eq!(times(xml, r#"<a:srcRect l="-50000" r="-50000"/>"#), 1);
+    assert_eq!(times(xml, r#"<a:srcRect t="-50000" b="-50000"/>"#), 1);
+    assert_eq!(times(xml, "<a:srcRect"), 2);
+    assert!(xml.contains(r#"<wp:extent cx="1524000" cy="762000"/>"#));
+    assert!(xml.contains(r#"<wp:extent cx="381000" cy="762000"/>"#));
+    assert_eq!(parts.iter().filter(|(k, _)| k.starts_with("word/media/")).count(), 1);
+    assert_eq!(parts.iter().find(|(k, _)| k == "word/media/image1.png").unwrap().1, png);
+}
+
+#[test]
+fn an_anchor_does_not_raise_the_line_it_is_attached_to() {
+    let mut anchor = object(Shown::Picture(Arc::from("/logo.png")), Some((Au::points(10), Au::points(20))));
+    anchor.size = Au::points(30);
+    let mut passage = with_objects(anchor, 1);
+    passage.look.size = Au::points(12);
+    passage.block.leading = Leading::OfSize(1500);
+    let said = body(&prose(vec![Piece::text(passage)]));
+    assert!(said.contains(r#"w:line="360" w:lineRule="exact""#));
+    assert!(said.contains("<wp:anchor"));
+}
+
+#[test]
+fn margin_artwork_and_text_are_never_clipped_by_their_table_cell() {
+    let anchored = |shown| {
+        let mut look = object(shown, Some((Au::points(100), Au::points(700))));
+        look.object.as_mut().unwrap().page_relative = true;
+        Piece::text(with_objects(look, 1))
+    };
+    let seal = || Shown::Picture(Arc::from("/logo.png"));
+    let mut c = cell(0, 3, 1, "inside");
+    c.pieces.extend([
+        anchored(seal()),
+        anchored(Shown::Boxed { text: Arc::from("margin"), fill: Color::BLACK, flows: false, fits: false }),
+        Piece::text(with_objects(object(seal(), None), 1)),
+    ]);
+    let table = grid(vec![GridRow { height: None, cells: vec![c] }]);
+    let xml = body(&prose(vec![Piece::Grid(table)]));
+    let (before, inside) = xml.split_once("<w:tbl>").unwrap();
+    assert_eq!(times(before, "<wp:anchor "), 2);
+    assert!(before.contains("margin"));
+    assert!(before.contains("<w:keepNext/>"));
+    assert!(inside.contains("inside"));
+    assert!(inside.contains("<wp:inline "));
+    assert!(!inside.contains("<wp:anchor "));
+}

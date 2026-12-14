@@ -11,7 +11,11 @@ const LAYERS: &[(&str, &[&str], &[&str])] = &[
     ("ed-sync", &["ed-base", "ed-model"], &[]),
     ("ed-display", &["ed-base"], &[]),
     ("ed-pdf", &["ed-base", "ed-display"], &["krilla", "png"]),
-    ("ed-docx", &["ed-base", "ed-display", "ed-inline", "ed-layout"], &["flate2", "image-webp", "png"]),
+    (
+        "ed-docx",
+        &["ed-base", "ed-display", "ed-inline", "ed-layout"],
+        &["flate2", "image-webp", "imagesize", "png"],
+    ),
     ("ed-html", &["ed-base", "ed-display", "ed-inline"], &[]),
     ("ed-layout", &["ed-base", "ed-display", "ed-model"], &[]),
     ("ed-text", &["ed-base"], &["harfrust", "icu_segmenter", "unicode-bidi"]),
