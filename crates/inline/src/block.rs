@@ -211,7 +211,7 @@ impl Looks<'_> {
                 let (line, across) = self.fitted(text, &inner, room);
                 let tall = line.rows.first().map_or(least, |row| row.height);
                 Some(Drawn {
-                    what: What::Boxed { text: Arc::new(line), fill: ed_display::Color(0) },
+                    what: What::Boxed { text: Arc::new(line), fill: ed_display::Color(0), descent: None },
                     width: across.max(least),
                     height: tall,
                     float: None,
@@ -225,9 +225,20 @@ impl Looks<'_> {
                 let mut inner = TextStyle { object: None, highlight: None, ..look.clone() };
                 let pad = BOX_PAD.times(2);
                 if *fits {
-                    inner.size = self.named(text, &inner, asked.min(room).minus(pad), height);
+                    inner.size = self.fit_size(text, &inner, asked.min(room).minus(pad), height, NAME_SIZE);
                 }
-                let (line, across) = self.fitted(text, &inner, room.minus(pad));
+                let (mut line, mut across) = self.fitted(text, &inner, room.minus(pad));
+                // An inline box rests on its surrounding typeface, even when its label and
+                // value use different scripts. A taller fallback must not move its neighbours.
+                let mut descent = None;
+                if !*fits && float.is_none() && !object.middle && line.rows.len() == 1 && !text.is_empty() {
+                    let reference = one_line(" ", &inner, Base::Auto, self.fonts);
+                    descent = reference.rows.first().map(|row| row.height.minus(row.baseline));
+                    if line.rows.first().is_some_and(|row| row.height > height) {
+                        inner.size = self.fit_size(text, &inner, room.minus(pad), height, inner.size);
+                        (line, across) = self.fitted(text, &inner, room.minus(pad));
+                    }
+                }
                 // A box without text is as tall as it says: a bar of colour may be thinner than a line.
                 let tall = line
                     .rows
@@ -236,7 +247,7 @@ impl Looks<'_> {
                     .map_or(Au::ZERO, |row| row.top.plus(row.height));
                 let width = asked.max(across.plus(pad)).min(room);
                 Some(Drawn {
-                    what: What::Boxed { text: Arc::new(line), fill: *fill },
+                    what: What::Boxed { text: Arc::new(line), fill: *fill, descent },
                     width,
                     height: height.max(tall),
                     float,
@@ -249,12 +260,11 @@ impl Looks<'_> {
         }
     }
 
-    /// The size a name is written in inside the box it names what is to come into, `room` wide
-    /// and `tall`: no larger than the text around it nor than text usually is, and smaller until
+    /// Fit a line inside a box up to the requested size, and smaller until
     /// its one line lies inside the box — but never too small to read, where it goes on over lines
     /// as any box's words do.
-    fn named(&self, text: &str, look: &TextStyle, room: Au, tall: Au) -> Au {
-        let mut size = sane(look.size).min(NAME_SIZE);
+    fn fit_size(&self, text: &str, look: &TextStyle, room: Au, tall: Au, limit: Au) -> Au {
+        let mut size = sane(look.size).min(limit);
         // The size that makes `had` no more than `room`, a hair under it: what was rounded on
         // the way does not push the line out again.
         let less = |size: Au, room: Au, had: Au| {

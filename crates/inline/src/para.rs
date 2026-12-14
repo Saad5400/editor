@@ -62,6 +62,7 @@ pub(crate) enum What {
     Boxed {
         text: Arc<Para>,
         fill: Color,
+        descent: Option<Au>,
     },
     /// A square to tick: its outline, and filled inside where it is ticked.
     Tick(bool),
@@ -816,6 +817,7 @@ impl Drawn {
         let under = match &self.what {
             // A picture and a box to tick stand on the line.
             What::Picture(_) | What::Tick(_) => Au::ZERO,
+            What::Boxed { descent: Some(under), .. } => *under,
             What::Boxed { text, .. } => {
                 text.rows.last().map_or(Au::ZERO, |row| row.height.minus(row.baseline))
             }
@@ -851,7 +853,7 @@ impl Drawn {
                     list.push(Item::Fill { rect: inner, color: TICK });
                 }
             }
-            What::Boxed { text, fill } => {
+            What::Boxed { text, fill, .. } => {
                 // A box of no colour at all is its text alone.
                 if fill.0 & 0xFF != 0 {
                     list.push(Item::Fill { rect, color: *fill });

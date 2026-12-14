@@ -13901,3 +13901,28 @@ fn moving_objects_to_the_caret_preserves_their_properties() {
     assert_eq!(fields[0].said.str("id"), Ok("sig"));
     assert_eq!(fields[0].said.str("name"), Ok("توقيع"));
 }
+
+#[test]
+fn a_short_answer_in_another_script_keeps_the_field_and_neighbouring_lines_still() {
+    let mut world = World::new(sheet(480, 2000));
+    world.write(&["قبل", "تاريخ الإصدار: ______", "بعد"]);
+    world.field(1, 15, "answer", "نص", "text");
+    world.run(
+        field::SET_FIELD,
+        &Args::new().with("id", word("answer")).with("party", word("p")).with("width", int(12000)),
+    );
+    let measure = |world: &mut World| {
+        let pages = world.settle();
+        let rect = boxes(&paint(&pages[0]))[0].1;
+        let lines: Vec<_> = pieces(&pages[0], &world.pages.geometry())
+            .iter()
+            .map(|piece| (piece.y, piece.text.para.rows[0].baseline))
+            .collect();
+        (rect, lines)
+    };
+    let initial = measure(&mut world);
+    for value in ["H", "Hello", "السلام", "2026", "عقد 42", ""] {
+        world.fill("answer", value);
+        assert_eq!(measure(&mut world), initial, "{value}");
+    }
+}
