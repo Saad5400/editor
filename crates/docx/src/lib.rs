@@ -342,7 +342,9 @@ pub fn export(prose: &Prose, sources: &Sources<'_>) -> Vec<u8> {
 
 /// Use the host's complex-script fallback for runs without an explicit font.
 pub fn export_with_complex_font(prose: &Prose, sources: &Sources<'_>, complex: Option<&str>) -> Vec<u8> {
-    let mut book = Book::new(sources);
+    // Headers and footers can be shared across sections with different directions.
+    let needs_direction = prose.sheet.rtl || prose.sections.iter().any(|s| s.sheet.rtl);
+    let mut book = Book::new(sources, needs_direction);
     let mut body = Part::new(false);
     let _ = write!(body.xml, "{XML}<w:document {SPACES}><w:body>");
     let head = prose.head.as_ref().map(|head| end(&mut book, head, "hdr"));

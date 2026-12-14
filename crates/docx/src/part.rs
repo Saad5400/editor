@@ -366,6 +366,8 @@ impl Part {
 
 /// The whole file while it is written: what all its parts share.
 pub(crate) struct Book<'a> {
+    /// A table can inherit a right-to-left section or outer table.
+    explicit_table_direction: bool,
     sources: &'a Sources<'a>,
     /// The pictures' files, each under its name in the file.
     pub(crate) media: Vec<(String, Vec<u8>)>,
@@ -565,8 +567,9 @@ const SHAPE: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessin
 const PICTURE: &str = "http://schemas.openxmlformats.org/drawingml/2006/picture";
 
 impl<'a> Book<'a> {
-    pub(crate) fn new(sources: &'a Sources<'a>) -> Self {
+    pub(crate) fn new(sources: &'a Sources<'a>, explicit_table_direction: bool) -> Self {
         Self {
+            explicit_table_direction,
             sources,
             media: Vec::new(),
             known: BTreeMap::new(),
@@ -663,7 +666,10 @@ impl<'a> Book<'a> {
                         part.margin = Some(String::new());
                     }
                     let start = part.xml.len();
+                    let outer_direction = self.explicit_table_direction;
+                    self.explicit_table_direction |= grid.rtl;
                     self.grid(part, grid);
+                    self.explicit_table_direction = outer_direction;
                     if outer && let Some(objects) = part.margin.take().filter(|s| !s.is_empty()) {
                         // Writer clips page anchors to a cell even with layoutInCell disabled.
                         // Keep a minimal host paragraph attached to the first row. Nested
@@ -1041,6 +1047,8 @@ impl<'a> Book<'a> {
         part.xml.push_str("<w:tbl><w:tblPr>");
         if grid.rtl {
             part.xml.push_str("<w:bidiVisual/>");
+        } else if self.explicit_table_direction {
+            part.xml.push_str(r#"<w:bidiVisual w:val="0"/>"#);
         }
         let _ = write!(part.xml, r#"<w:tblW w:w="{whole}" w:type="dxa"/>"#);
         let line = format!(

@@ -1514,3 +1514,15 @@ fn a_sized_row_with_multiple_paragraphs_counts_the_top_inset_only_once() {
     assert_eq!(times(&xml, r#"w:before="60" w:after="0""#), 1);
     assert!(xml.contains(r#"<w:bottom w:w="60" w:type="dxa"/></w:tcMar>"#));
 }
+
+#[test]
+fn an_english_table_on_an_arabic_sheet_keeps_its_leftmost_column() {
+    let table = grid(vec![GridRow {
+        height: None,
+        cells: vec![cell(0, 1, 1, "Service"), cell(1, 2, 1, "Billing period")],
+    }]);
+    let document = Prose { sheet: a4(true), ..prose(vec![Piece::Grid(table)]) };
+    let xml = body(&document);
+    assert!(xml.contains(r#"<w:tblPr><w:bidiVisual w:val="0"/><w:tblW"#));
+    assert!(xml.find("Service").unwrap() < xml.find("Billing period").unwrap());
+}

@@ -46,3 +46,10 @@ the natural font metrics would expand it and the current run has at least
 raised text and inline objects. The adjustment affects only the paginated
 projection. It leaves ordinary prose, clipboard contents and the source
 document untouched. Readers can still wrap lines differently.
+
+A Word table can inherit the direction of a right-to-left section. In a
+document with such sections, specify each table's physical direction,
+including left-to-right tables and those in shared headers. Do the same
+inside a right-to-left table. The logical order of cells stays intact.
+Check the horizontal order of printed cell labels independently of the
+number of rows, page numbers and paragraph text.
