@@ -272,6 +272,70 @@ fn review(registry: &Registry, doc: &Document) -> (BTreeMap<ed_model::NodeId, Cu
     (cuts, notes)
 }
 
+/// A page anchor in an editable file needs a body paragraph on that page.
+/// Prefer a paragraph near the middle, away from either page break. Positions
+/// are indices into the flat prose body, never into a table or header.
+#[derive(Default)]
+struct Hosts(BTreeMap<usize, (i32, usize)>);
+
+impl Hosts {
+    fn collect(pages: &ed_layout::Paginator, candidates: Vec<(ed_model::NodeId, usize)>) -> Self {
+        let mut hosts = Self::default();
+        let mut places = pages.places();
+        for (node, index) in candidates {
+            let Some((number, rect)) = places.frame(node) else { continue };
+            let Some(page) = pages.pages().get(number) else { continue };
+            let distance = rect.y.0.saturating_sub(page.sheet.height.0.div_euclid(2)).saturating_abs();
+            let host = hosts.0.entry(number).or_insert((distance, index));
+            if distance < host.0 {
+                *host = (distance, index);
+            }
+        }
+        hosts
+    }
+
+    fn gather(&self, pieces: &mut [Piece], moved: &mut BTreeMap<usize, Vec<Stretch>>) {
+        for piece in pieces {
+            match piece {
+                Piece::Grid(grid) => {
+                    for cell in grid.rows.iter_mut().flat_map(|row| &mut row.cells) {
+                        self.gather(&mut cell.pieces, moved);
+                    }
+                }
+                // A comment's endpoints count stretches. Leave annotated
+                // passages and open changes in their original order.
+                Piece::Text(p) if p.marks.is_empty() => p.text.retain(|run| {
+                    if run.change.is_none()
+                        && let Some(object) = &run.look.object
+                        && object.page_relative
+                        && object.float.is_some()
+                        && !object.wrap
+                        && let Some((_, host)) = object.sheet_index.and_then(|i| self.0.get(&i))
+                    {
+                        moved.entry(*host).or_default().push(run.clone());
+                        return false;
+                    }
+                    true
+                }),
+                Piece::Text(_) => {}
+            }
+        }
+    }
+
+    fn attach(&self, body: &mut [Piece]) {
+        if self.0.is_empty() {
+            return;
+        }
+        let mut moved = BTreeMap::new();
+        self.gather(body, &mut moved);
+        for (index, runs) in moved {
+            if let Some(Piece::Text(p)) = body.get_mut(index) {
+                p.text.extend(runs);
+            }
+        }
+    }
+}
+
 impl Walk<'_> {
     fn passage(&self, node: &Node, text: &TextStyle, block: &BlockStyle, room: Au) -> Passage {
         let styles = self.registry.styles();
@@ -368,6 +432,17 @@ impl Walk<'_> {
 
     fn children(&self, node: &Node, room: Au) -> Vec<Piece> {
         let mut found = Vec::new();
+        self.append_children(node, room, &mut found, None);
+        found
+    }
+
+    fn append_children(
+        &self,
+        node: &Node,
+        room: Au,
+        found: &mut Vec<Piece>,
+        mut hosts: Option<&mut Vec<(ed_model::NodeId, usize)>>,
+    ) {
         if let Body::Blocks(children) = node.body() {
             let layouts = self.registry.layouts();
             let shown: Vec<Arc<Node>> = children
@@ -384,13 +459,19 @@ impl Walk<'_> {
                 }
             }
             for (child, listed) in shown.iter().zip(listed) {
-                self.node(child, room, listed, &mut found);
+                self.node(child, room, listed, found, hosts.as_deref_mut());
             }
         }
-        found
     }
 
-    fn node(&self, node: &Arc<Node>, room: Au, listed: Option<Listed>, found: &mut Vec<Piece>) {
+    fn node(
+        &self,
+        node: &Arc<Node>,
+        room: Au,
+        listed: Option<Listed>,
+        found: &mut Vec<Piece>,
+        hosts: Option<&mut Vec<(ed_model::NodeId, usize)>>,
+    ) {
         let layouts = self.registry.layouts();
         if !node.is_live() || layouts.hides(node) {
             return;
@@ -401,7 +482,16 @@ impl Walk<'_> {
         if let Some((text, block)) = self.registry.said().texts.get(&node.kind()) {
             let whole = || Passage { list: listed, ..self.passage(node, text, block, room) };
             match self.only.as_ref().map(|only| only.get(&node.id())) {
-                None => found.push(Piece::text(whole())),
+                None => {
+                    let passage = whole();
+                    if let Some(hosts) = hosts
+                        && passage.marks.is_empty()
+                        && passage.text.iter().any(|s| s.look.object.is_none() && s.change.is_none())
+                    {
+                        hosts.push((node.id(), found.len()));
+                    }
+                    found.push(Piece::text(passage));
+                }
                 Some(Some((from, to))) => found.push(Piece::text(cut(whole(), *from, *to))),
                 Some(None) => {}
             }
@@ -427,7 +517,7 @@ impl Walk<'_> {
             Some(Model::Flow(flow)) => room.minus(flow.start).minus(flow.end),
             _ => room,
         };
-        found.extend(self.children(node, room));
+        self.append_children(node, room, found, hosts);
     }
 }
 
@@ -560,7 +650,7 @@ impl Registry {
         let inside = spans.first().map(|(node, ..)| crate::text_nodes_around(doc, *node));
         let flows = inside.is_some_and(|around| around == crate::text_nodes(doc));
         if flows {
-            walk.node(doc.root(), sheet.body().inline, None, &mut body);
+            walk.node(doc.root(), sheet.body().inline, None, &mut body, None);
         } else {
             for ended in self.said().ends.iter().flat_map(|ends| ends(doc, &sheet)) {
                 if let Stands::Blocks(node) = ended.what {
@@ -578,7 +668,8 @@ impl Registry {
     }
 
     /// Project overhanging objects onto the page for readers that clip them to
-    /// the column or table cell. Supply the settled layout of this document.
+    /// the column or table cell. Page-pinned objects are attached to a body
+    /// paragraph on their sheet. Supply the settled layout of this document.
     pub fn prose_on_pages(&self, doc: &Document, pages: &ed_layout::Paginator) -> Prose {
         self.read_prose(doc, pages.geometry(), Some(pages))
     }
@@ -608,7 +699,11 @@ impl Registry {
         let room =
             Au(whole.minus(Au(gap.0.saturating_mul(count.saturating_sub(1)))).0.div_euclid(count)).max(Au(1));
         let mut body = Vec::new();
-        walk.node(doc.root(), room, None, &mut body);
+        let mut candidates = Vec::new();
+        walk.node(doc.root(), room, None, &mut body, pages.map(|_| &mut candidates));
+        if let Some(pages) = pages {
+            Hosts::collect(pages, candidates).attach(&mut body);
+        }
         walk.pages = None;
         // What stands at the ends of pages has the whole width of the text.
         let room = whole;
@@ -634,7 +729,16 @@ impl Registry {
             }
         }
         let sections = self.prose_sections(doc, &said, &walk.met.borrow());
-        Prose { sheet, body, notes, head, foot, columns, sections }
+        Prose {
+            sheet,
+            body,
+            notes,
+            head,
+            foot,
+            columns,
+            sections,
+            loose_ends: self.layouts().ends_loosely(doc),
+        }
     }
 
     /// The sections of a document as prose: none where it is one section that shows no numbers.

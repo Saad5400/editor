@@ -14,6 +14,8 @@ use crate::style::{BlockStyle, TextStyle};
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Prose {
     pub sheet: Geometry,
+    /// A lone line is allowed at the top or bottom of a page.
+    pub loose_ends: bool,
     pub body: Vec<Piece>,
     /// The notes written about stretches of its text: comments. Where each starts and ends is said
     /// by the blocks of text (`Passage::marks`).

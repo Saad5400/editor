@@ -51,7 +51,7 @@ const KINDS: &str = "application/vnd.openxmlformats-officedocument.wordprocessin
 
 /// What a document starts from where it says nothing: its font if one is given, twelve points, lines
 /// as tall as their font, no room between paragraphs.
-fn styles(family: Option<&str>, complex: Option<&str>) -> String {
+fn styles(family: Option<&str>, complex: Option<&str>, loose_ends: bool) -> String {
     let mut out = format!(
         r#"{XML}<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr>"#
     );
@@ -65,7 +65,13 @@ fn styles(family: Option<&str>, complex: Option<&str>) -> String {
     }
     out.push_str(concat!(
         r#"<w:sz w:val="24"/><w:szCs w:val="24"/><w:lang w:val="en-US" w:bidi="ar-SA"/></w:rPr></w:rPrDefault>"#,
-        r#"<w:pPrDefault><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>"#,
+        "<w:pPrDefault><w:pPr>",
+    ));
+    if loose_ends {
+        out.push_str(r#"<w:widowControl w:val="0"/>"#);
+    }
+    out.push_str(concat!(
+        r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>"#,
         r#"</w:pPr></w:pPrDefault></w:docDefaults>"#,
         r#"<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>"#,
     ));
@@ -416,7 +422,7 @@ pub fn export_with_complex_font(prose: &Prose, sources: &Sources<'_>, complex: O
         ("_rels/.rels".to_owned(), text(root)),
         ("word/document.xml".to_owned(), text(body.xml.clone())),
         ("word/_rels/document.xml.rels".to_owned(), text(links(&body, &more))),
-        ("word/styles.xml".to_owned(), text(styles(sources.family, complex))),
+        ("word/styles.xml".to_owned(), text(styles(sources.family, complex, prose.loose_ends))),
         ("word/settings.xml".to_owned(), text(format!("{XML}{SETTINGS}"))),
     ];
     if noted {

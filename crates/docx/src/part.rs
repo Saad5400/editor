@@ -509,6 +509,54 @@ fn kind(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+fn leading(out: &mut String, passage: &Passage, in_table: bool) {
+    match passage.block.leading {
+        Leading::Font => {}
+        Leading::Percent(percent) => {
+            let line = i64::from(percent).saturating_mul(12).div_euclid(5).clamp(24, 31680);
+            let _ = write!(out, r#" w:line="{line}" w:lineRule="auto""#);
+        }
+        Leading::Exact(height) => {
+            let _ = write!(out, r#" w:line="{}" w:lineRule="exact""#, twips(height).clamp(20, 31680));
+        }
+        // Word can add a font's own leading to an at-least line. Preserve
+        // the paragraph spacing when it holds 1.5 times every run size.
+        // Raised text, large runs and inline pictures still need room to grow.
+        Leading::OfSize(thousandths) => {
+            // A table can specify one base size for an empty cell and
+            // another for all its text. Native lines use the latter.
+            let mut size = passage.look.size;
+            if in_table
+                && let Some(first) = passage.text.first()
+                && passage.text.iter().all(|s| s.look.object.is_none() && s.look.size == first.look.size)
+            {
+                size = first.look.size;
+            }
+            let size = i64::from(size.0);
+            let height = size.saturating_mul(i64::from(thousandths)).div_euclid(1000);
+            let height = Au(i32::try_from(height).unwrap_or(i32::MAX));
+            let fits = thousandths >= 1500
+                && passage.text.iter().all(|stretch| {
+                    let look = &stretch.look;
+                    // An anchor paints outside the line. Its size and text
+                    // style do not contribute to the line's height.
+                    if let Some(object) = &look.object {
+                        if object.float.is_some() {
+                            return true;
+                        }
+                        if !matches!(object.shown, Shown::Boxed { .. }) {
+                            return false;
+                        }
+                    }
+                    look.rise == Au::ZERO
+                        && i64::from(look.size.0).saturating_mul(3) <= i64::from(height.0).saturating_mul(2)
+                });
+            let rule = if fits { "exact" } else { "atLeast" };
+            let _ = write!(out, r#" w:line="{}" w:lineRule="{rule}""#, twips(height).clamp(20, 31680));
+        }
+    }
+}
+
 /// The room between the sides of a field's box and its text.
 const BOX_PAD: Au = Au(4 * 64);
 /// A paragraph that takes next to no room: what Word asks for after a table.
@@ -624,7 +672,13 @@ impl<'a> Book<'a> {
                     }
                     gap = grid.space_after;
                     // Two tables with nothing between would be read as one, and no part ends in one.
-                    if !matches!(next, Some(Piece::Text(_))) {
+                    if let Some(Piece::Grid(next)) = next {
+                        let line = twips(gap.plus(next.space_before)).clamp(20, 31680);
+                        let _ = write!(
+                            part.xml,
+                            r#"<w:p><w:pPr><w:spacing w:line="{line}" w:lineRule="exact"/></w:pPr></w:p>"#
+                        );
+                    } else if next.is_none() {
                         part.xml.push_str(SLIVER);
                     }
                 }
@@ -679,40 +733,7 @@ impl<'a> Book<'a> {
             twips(block.rules.space_before.plus(above)).max(0),
             twips(block.rules.space_after.plus(below)).max(0)
         );
-        match block.leading {
-            Leading::Font => {}
-            Leading::Percent(percent) => {
-                let line = i64::from(percent).saturating_mul(12).div_euclid(5).clamp(24, 31680);
-                let _ = write!(out, r#" w:line="{line}" w:lineRule="auto""#);
-            }
-            Leading::Exact(height) => {
-                let _ = write!(out, r#" w:line="{}" w:lineRule="exact""#, twips(height).clamp(20, 31680));
-            }
-            // A uniform, generously spaced line has a known height. Mixed sizes, raised text,
-            // tight leading and pictures must still be able to increase it in Word.
-            Leading::OfSize(thousandths) => {
-                let size = i64::from(passage.look.size.0);
-                let height = size.saturating_mul(i64::from(thousandths)).div_euclid(1000);
-                let height = Au(i32::try_from(height).unwrap_or(i32::MAX));
-                let uniform = thousandths >= 1500
-                    && passage.text.iter().all(|stretch| {
-                        let look = &stretch.look;
-                        // An anchor paints outside the line. Its size and text
-                        // style do not contribute to the line's height.
-                        if let Some(object) = &look.object {
-                            if object.float.is_some() {
-                                return true;
-                            }
-                            if !matches!(object.shown, Shown::Boxed { .. }) {
-                                return false;
-                            }
-                        }
-                        look.size == passage.look.size && look.rise == Au::ZERO
-                    });
-                let rule = if uniform { "exact" } else { "atLeast" };
-                let _ = write!(out, r#" w:line="{}" w:lineRule="{rule}""#, twips(height).clamp(20, 31680));
-            }
-        }
+        leading(out, passage, part.margin.is_some());
         out.push_str("/>");
         let _ = write!(out, r#"<w:ind w:left="{left}" w:right="{}""#, twips(block.indent_end));
         match shift {
@@ -857,12 +878,17 @@ impl<'a> Book<'a> {
         } else {
             across
         };
-        let (horizontal, vertical) =
-            if object.page_relative { ("page", "page") } else { ("column", "paragraph") };
+        // Paragraph positioning in Word starts above the paragraph spacing.
+        // The editor counts from the text frame, below that spacing.
+        let (horizontal, vertical, y) = if object.page_relative {
+            ("page", "page", down)
+        } else {
+            ("column", "paragraph", down.plus(passage.block.rules.space_before))
+        };
         let open = format!(
             r#"<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="{number}" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="{horizontal}"><wp:posOffset>{}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="{vertical}"><wp:posOffset>{}</wp:posOffset></wp:positionV>{size}{wrapped}{named}"#,
             emu(from_left),
-            emu(down)
+            emu(y)
         );
         (open, "</wp:anchor>")
     }
@@ -949,7 +975,15 @@ impl<'a> Book<'a> {
         }
     }
 
-    fn cell(&mut self, part: &mut Part, grid: &Grid, col: usize, cols: usize, cell: Option<&GridCell>) {
+    fn cell(
+        &mut self,
+        part: &mut Part,
+        grid: &Grid,
+        col: usize,
+        cols: usize,
+        cell: Option<&GridCell>,
+        inset: Option<Au>,
+    ) {
         let wide: i64 = grid.columns.iter().skip(col).take(cols).map(|width| twips(*width)).sum();
         let _ = write!(part.xml, r#"<w:tc><w:tcPr><w:tcW w:w="{wide}" w:type="dxa"/>"#);
         if cols > 1 {
@@ -966,13 +1000,29 @@ impl<'a> Book<'a> {
         if let Some(fill) = self.fill(cell.fill) {
             let _ = write!(part.xml, r#"<w:shd w:val="clear" w:color="auto" w:fill="{}"/>"#, hex(fill));
         }
+        // Some readers add cell margins outside an explicit row minimum.
+        // For a simple row, keep its insets on the paragraph inside instead.
+        // Merged cells and multi-block content keep their normal cell margins.
+        let padded = match (inset, cell.pieces.as_slice()) {
+            (Some(pad), [Piece::Text(passage)]) => {
+                part.xml.push_str(
+                    r#"<w:tcMar><w:top w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/></w:tcMar>"#,
+                );
+                Some((pad, passage))
+            }
+            _ => None,
+        };
         match cell.stand {
             Stand::Top => {}
             Stand::Middle => part.xml.push_str(r#"<w:vAlign w:val="center"/>"#),
             Stand::Bottom => part.xml.push_str(r#"<w:vAlign w:val="bottom"/>"#),
         }
         part.xml.push_str("</w:tcPr>");
-        self.pieces(part, &cell.pieces);
+        if let Some((pad, passage)) = padded {
+            self.passage(part, passage, pad, pad);
+        } else {
+            self.pieces(part, &cell.pieces);
+        }
         // A cell holds a paragraph at least.
         if cell.pieces.is_empty() {
             part.xml.push_str("<w:p/>");
@@ -1027,6 +1077,15 @@ impl<'a> Book<'a> {
             if !about.is_empty() {
                 let _ = write!(part.xml, "<w:trPr>{about}</w:trPr>");
             }
+            let inset = (row.height.is_some()
+                && down > 0
+                && over.is_empty()
+                && row.cells.len() == grid.columns.len()
+                && row
+                    .cells
+                    .iter()
+                    .all(|c| c.rows == 1 && c.cols == 1 && matches!(c.pieces.as_slice(), [Piece::Text(_)])))
+            .then(|| grid.pad_down.minus(grid.rule_inset));
             let mut places: Vec<(usize, usize, Option<&GridCell>)> =
                 over.iter().map(|(col, cols, _)| (*col, *cols, None)).collect();
             places.extend(row.cells.iter().map(|cell| (cell.col, cell.cols.max(1), Some(cell))));
@@ -1039,14 +1098,14 @@ impl<'a> Book<'a> {
                     continue;
                 }
                 for hole in next..col {
-                    self.cell(part, grid, hole, 1, Some(&GridCell::EMPTY));
+                    self.cell(part, grid, hole, 1, Some(&GridCell::EMPTY), None);
                 }
                 let cols = cols.min(grid.columns.len().saturating_sub(col));
-                self.cell(part, grid, col, cols, cell);
+                self.cell(part, grid, col, cols, cell, inset);
                 next = col.saturating_add(cols);
             }
             for hole in next..grid.columns.len() {
-                self.cell(part, grid, hole, 1, Some(&GridCell::EMPTY));
+                self.cell(part, grid, hole, 1, Some(&GridCell::EMPTY), None);
             }
             for (.., left) in &mut over {
                 *left = left.saturating_sub(1);

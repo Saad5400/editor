@@ -92,6 +92,7 @@ fn plain(text: &str) -> Passage {
 fn prose(body: Vec<Piece>) -> Prose {
     Prose {
         sheet: a4(false),
+        loose_ends: false,
         body,
         notes: Vec::new(),
         head: None,
@@ -1411,4 +1412,78 @@ fn margin_artwork_and_text_are_never_clipped_by_their_table_cell() {
     assert!(inside.contains("inside"));
     assert!(inside.contains("<wp:inline "));
     assert!(!inside.contains("<wp:anchor "));
+}
+
+#[test]
+fn loose_page_ends_are_preserved_without_disabling_keep_rules() {
+    let mut passage = plain("An editable heading");
+    passage.block.rules.keep.with_next = true;
+    let mut doc = prose(vec![Piece::text(passage)]);
+    assert!(!parts(&doc)["word/styles.xml"].contains("widowControl"));
+    doc.loose_ends = true;
+    let file = parts(&doc);
+    assert!(file["word/styles.xml"].contains(r#"<w:pPrDefault><w:pPr><w:widowControl w:val="0"/>"#));
+    assert!(file["word/document.xml"].contains("<w:keepNext/>"));
+}
+
+#[test]
+fn a_font_change_that_still_has_ample_room_does_not_expand_a_line() {
+    let mut p = plain("Terms");
+    p.block.leading = Leading::OfSize(1800);
+    p.look.size = Au::points(10);
+    p.text[0].look.size = Au::points(12);
+    assert!(body(&prose(vec![Piece::text(p.clone())])).contains(r#"w:line="360" w:lineRule="exact""#));
+    p.text[0].look.size = Au::points(13);
+    assert!(body(&prose(vec![Piece::text(p.clone())])).contains(r#"w:line="360" w:lineRule="atLeast""#));
+    p.text[0].look.size = Au::points(10);
+    p.text[0].look.rise = Au::points(2);
+    assert!(body(&prose(vec![Piece::text(p)])).contains(r#"w:line="360" w:lineRule="atLeast""#));
+}
+
+#[test]
+fn two_tables_keep_both_halves_of_the_gap_in_the_separator() {
+    let row = GridRow { height: None, cells: vec![cell(0, 3, 1, "contents")] };
+    let first = Grid { space_after: Au::points(5), ..grid(vec![row.clone()]) };
+    let second = Grid { space_before: Au::points(7), ..grid(vec![row]) };
+    let xml = body(&prose(vec![Piece::Grid(first), Piece::Grid(second)]));
+    assert!(xml.contains(
+        r#"</w:tbl><w:p><w:pPr><w:spacing w:line="240" w:lineRule="exact"/></w:pPr></w:p><w:tbl>"#
+    ));
+}
+
+#[test]
+fn a_minimum_row_height_includes_the_padding_once_and_stays_editable() {
+    let row =
+        GridRow { height: Some(Au::points(40)), cells: (0..3).map(|i| cell(i, 1, 1, "editable")).collect() };
+    let table =
+        grid(vec![row, GridRow { height: Some(Au::points(40)), cells: vec![cell(0, 3, 1, "merged")] }]);
+    let xml = body(&prose(vec![Piece::Grid(table)]));
+    assert_eq!(times(&xml, r#"w:val="800" w:hRule="atLeast""#), 2);
+    assert_eq!(times(&xml, "<w:tcMar>"), 3);
+    assert_eq!(times(&xml, r#"w:before="60" w:after="60""#), 3);
+    assert!(xml.contains("merged"));
+}
+
+#[test]
+fn a_uniform_cell_uses_its_text_size_for_relative_leading() {
+    let mut p = plain("العقد");
+    p.block.leading = Leading::OfSize(1500);
+    p.look.size = Au::points(9);
+    p.text[0].look.size = Au::points(11);
+    let c = GridCell { pieces: vec![Piece::text(p)], ..cell(0, 3, 1, "") };
+    let table = grid(vec![GridRow { height: None, cells: vec![c] }]);
+    let xml = body(&prose(vec![Piece::Grid(table)]));
+    assert!(xml.contains(r#"w:line="330" w:lineRule="exact""#));
+}
+
+#[test]
+fn a_paragraph_anchor_starts_after_its_spacing_but_page_anchors_do_not() {
+    let look = object(Shown::Picture(Arc::from("/logo.png")), Some((Au::points(3), Au::points(10))));
+    let mut p = with_objects(look, 1);
+    p.block.rules.space_before = Au::points(12);
+    let xml = body(&prose(vec![Piece::text(p.clone())]));
+    assert!(xml.contains(r#"<wp:positionV relativeFrom="paragraph"><wp:posOffset>279400</wp:posOffset>"#));
+    p.text[0].look.object.as_mut().unwrap().page_relative = true;
+    let xml = body(&prose(vec![Piece::text(p)]));
+    assert!(xml.contains(r#"<wp:positionV relativeFrom="page"><wp:posOffset>127000</wp:posOffset>"#));
 }

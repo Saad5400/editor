@@ -2863,6 +2863,7 @@ fn a_document_whose_pages_end_loosely_lets_a_line_stand_alone_at_a_page_s_end() 
             world.run(document::SET_PAGE, &Args::new().with(document::PAGE_ENDS, word("loose")));
         }
         world.settle();
+        assert_eq!(world.registry.prose_on_pages(world.doc(), &world.pages).loose_ends, loose);
         world.pages.frame(world.block(short)).unwrap().0
     };
     // A document that says nothing carries the paragraph whole to the next page where fewer
@@ -13472,6 +13473,24 @@ fn a_field_assigned_to_a_sheet_stays_there_after_a_break_in_the_body() {
     assert_eq!((sheet, rect.x, rect.y), (0, pt(10), pt(400)));
     assert_eq!(world.pages.places().object(node, 4), Some((sheet, rect)));
     assert_eq!(world.pages.places().object_boxes(node, 4), vec![rect]);
+    // Editable exports use a host on the requested page, while ordinary
+    // prose and the source document keep their original anchor.
+    let anchored = |prose: ed_api::inline::Prose| {
+        prose
+            .body
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| {
+                let ed_api::inline::Piece::Text(p) = p else { return None };
+                p.text
+                    .iter()
+                    .any(|s| s.look.object.as_ref().is_some_and(|o| o.sheet_index == Some(0)))
+                    .then_some(i)
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(anchored(world.registry.prose_on_pages(world.doc(), &world.pages)), [0]);
+    assert_eq!(anchored(world.registry.prose(world.doc(), world.pages.geometry())), [1]);
     world.run(field::REMOVE_FIELD, &Args::new().with("id", word("sign")));
     let pages = world.settle();
     assert!(pages.iter().all(|p| boxes(&paint(p)).is_empty()));
