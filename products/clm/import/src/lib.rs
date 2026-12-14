@@ -558,7 +558,13 @@ impl Writer {
         if attrs.and_then(|attrs| attrs.get("edPageBreak")).and_then(Value::as_bool) == Some(true) {
             self.set(id, paragraph::PAGE_BREAK, AttrValue::Bool(true))?;
         }
-        let Some(section) = attrs.and_then(|attrs| attrs.get("edSection")).and_then(Value::as_object) else {
+        let none = serde_json::Map::new();
+        // PHP writes a section that says nothing of its own, `{}`, as `[]`.
+        let Some(section) = attrs.and_then(|attrs| attrs.get("edSection")).and_then(|said| match said {
+            Value::Object(section) => Some(section),
+            Value::Array(said) if said.is_empty() => Some(&none),
+            _ => None,
+        }) else {
             return Ok(());
         };
         self.set(id, document::SECTION, AttrValue::Bool(true))?;

@@ -878,7 +878,8 @@ fn page_breaks_and_sections_round_trip_and_are_kept_only_where_a_command_would_s
         {"type":"paragraph","attrs":{"edPageBreak":true},"content":[{"type":"text","text":"next"}]},
         {"type":"table","attrs":{"edSection":{}},"content":[{"type":"tableRow","content":[{"type":"tableCell","content":[
             {"type":"paragraph","attrs":{"edSection":{"page-width":53904},"edPageBreak":true},"content":[{"type":"text","text":"cell"}]}]}]}]},
-        {"type":"horizontalRule","attrs":{"edPageBreak":true}}
+        {"type":"horizontalRule","attrs":{"edPageBreak":true}},
+        {"type":"paragraph","attrs":{"edSection":[]},"content":[{"type":"text","text":"as PHP writes it"}]}
     ]}"#,
     );
     let content = old["content"].as_array().unwrap();
@@ -892,6 +893,7 @@ fn page_breaks_and_sections_round_trip_and_are_kept_only_where_a_command_would_s
     let cell = &all(&old, "tableCell")[0]["content"][0]["attrs"];
     assert_eq!((cell.get("edSection"), cell.get("edPageBreak")), (None, None));
     assert_eq!(content[4]["attrs"]["edPageBreak"], true);
+    assert_eq!(content[5]["attrs"]["edSection"], json!({}));
 }
 
 #[test]
