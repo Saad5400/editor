@@ -1115,9 +1115,23 @@ fn a_field_is_its_text_on_its_colour() {
     let said = only(Passage { rtl: true, ..with_objects(floating.clone(), 1) });
     assert!(said.contains("<wp:anchor ") && said.contains(r#"<wps:cNvSpPr txBox="1"/>"#), "{said}");
     assert!(said.contains(r#"<a:solidFill><a:srgbClr val="FFF1C2"/></a:solidFill>"#), "{said}");
-    assert!(said.contains("<w:txbxContent><w:p><w:pPr><w:bidi/></w:pPr><w:r>"), "{said}");
+    assert!(
+        said.contains(r#"<w:txbxContent><w:p><w:pPr><w:bidi/><w:jc w:val="center"/></w:pPr><w:r>"#),
+        "{said}"
+    );
     assert!(said.contains(">توقيع</w:t></w:r></w:p></w:txbxContent>"), "{said}");
     assert!(clean(Passage { rtl: true, ..with_objects(floating, 1) }).contains("<a:noFill/><a:ln>"));
+}
+
+#[test]
+fn a_floating_field_centres_its_value_without_centring_its_host() {
+    let value = Shown::Boxed { text: Arc::from("Annual"), fill: Color::BLACK, flows: false, fits: false };
+    let field = object(value, Some((Au::points(100), Au::points(120))));
+    let xml = only(with_objects(field, 1));
+    let (host, value) = xml.split_once("<w:txbxContent>").unwrap();
+    assert!(host.contains(r#"<w:jc w:val="left"/>"#));
+    assert!(value.starts_with(r#"<w:p><w:pPr><w:jc w:val="center"/></w:pPr>"#));
+    assert!(value.contains(">Annual</w:t>"));
 }
 
 #[test]

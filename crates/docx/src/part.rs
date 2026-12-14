@@ -964,6 +964,8 @@ impl<'a> Book<'a> {
                     }
                     return;
                 }
+                // The page centres a value inside its box. The drawing's anchor
+                // controls vertical placement. Its paragraph centres it across.
                 let (open, close) = self.shape(object, asked, tall, passage);
                 let (cx, cy, pad) = (emu(asked), emu(tall), emu(BOX_PAD));
                 let colour = fill.map_or_else(
@@ -972,7 +974,7 @@ impl<'a> Book<'a> {
                 );
                 let _ = write!(
                     part.xml,
-                    r#"<w:r><w:drawing>{open}<a:graphic><a:graphicData uri="{SHAPE}"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>{colour}<a:ln><a:noFill/></a:ln></wps:spPr><wps:txbx><w:txbxContent><w:p><w:pPr>{}</w:pPr>"#,
+                    r#"<w:r><w:drawing>{open}<a:graphic><a:graphicData uri="{SHAPE}"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>{colour}<a:ln><a:noFill/></a:ln></wps:spPr><wps:txbx><w:txbxContent><w:p><w:pPr>{}<w:jc w:val="center"/></w:pPr>"#,
                     if passage.rtl { "<w:bidi/>" } else { "" }
                 );
                 part.alone(text, passage.rtl, &inner, None);
