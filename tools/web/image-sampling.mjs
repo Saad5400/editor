@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { magnified, pageContext, sample } from '../../shell/image-sampling.js';
+import { glyphOrigin, magnified, pageContext, sample } from '../../shell/image-sampling.js';
 
 function draw(data, x, width) {
     const source = { data, width: data.length / 4, height: 1 };
@@ -86,4 +86,16 @@ test('use the alternate rasterizer only when it improves coarse glyph edges', ()
     assert.equal(pageContext(precise), false);
     assert.equal(precise.probes(), 1);
     assert.equal(pageContext(sheet(0, 64)), false);
+});
+
+test('glyphs use the nearest quarter pixel without bias at a tie', () => {
+    assert.equal(glyphOrigin(557.65625), 557.75);
+    assert.equal(glyphOrigin(478.375), 478.375);
+    assert.equal(glyphOrigin(552.625), 552.625);
+    for (let i = -128; i <= 128; i++) {
+        const x = i / 32;
+        assert.equal(glyphOrigin(x) + glyphOrigin(-x), 0);
+        assert.ok(Math.abs(glyphOrigin(x) - x) < 0.125);
+        assert.equal(glyphOrigin(x + 1), glyphOrigin(x) + 1);
+    }
 });

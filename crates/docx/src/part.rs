@@ -636,8 +636,11 @@ impl<'a> Book<'a> {
     }
 
     pub(crate) fn pieces(&mut self, part: &mut Part, pieces: &[Piece]) {
+        self.spaced_pieces(part, pieces, Au::ZERO);
+    }
+
+    fn spaced_pieces(&mut self, part: &mut Part, pieces: &[Piece], mut gap: Au) {
         let mut after = pieces.iter().skip(1);
-        let mut gap = Au::ZERO;
         for piece in pieces {
             let next = after.next();
             match piece {
@@ -1002,26 +1005,29 @@ impl<'a> Book<'a> {
         }
         // Some readers add cell margins outside an explicit row minimum.
         // For a simple row, keep its insets on the paragraph inside instead.
-        // Merged cells and multi-block content keep their normal cell margins.
-        let padded = match (inset, cell.pieces.as_slice()) {
-            (Some(pad), [Piece::Text(passage)]) => {
-                part.xml.push_str(
-                    r#"<w:tcMar><w:top w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/></w:tcMar>"#,
-                );
-                Some((pad, passage))
-            }
-            _ => None,
-        };
+        // When a cell spans rows or contains several paragraphs, only
+        // its top inset belongs to the first paragraph.
+        let simple = cell.rows == 1 && cell.pieces.len() == 1;
+        let inset = inset.filter(|_| cell.cols == 1 && matches!(cell.pieces.first(), Some(Piece::Text(_))));
+        if let Some(pad) = inset {
+            let bottom = if simple { 0 } else { twips(pad) };
+            let _ = write!(
+                part.xml,
+                r#"<w:tcMar><w:top w:w="0" w:type="dxa"/><w:bottom w:w="{bottom}" w:type="dxa"/></w:tcMar>"#
+            );
+        }
         match cell.stand {
             Stand::Top => {}
             Stand::Middle => part.xml.push_str(r#"<w:vAlign w:val="center"/>"#),
             Stand::Bottom => part.xml.push_str(r#"<w:vAlign w:val="bottom"/>"#),
         }
         part.xml.push_str("</w:tcPr>");
-        if let Some((pad, passage)) = padded {
+        if let (Some(pad), [Piece::Text(passage)]) = (inset, cell.pieces.as_slice())
+            && simple
+        {
             self.passage(part, passage, pad, pad);
         } else {
-            self.pieces(part, &cell.pieces);
+            self.spaced_pieces(part, &cell.pieces, inset.unwrap_or(Au::ZERO));
         }
         // A cell holds a paragraph at least.
         if cell.pieces.is_empty() {
@@ -1077,15 +1083,7 @@ impl<'a> Book<'a> {
             if !about.is_empty() {
                 let _ = write!(part.xml, "<w:trPr>{about}</w:trPr>");
             }
-            let inset = (row.height.is_some()
-                && down > 0
-                && over.is_empty()
-                && row.cells.len() == grid.columns.len()
-                && row
-                    .cells
-                    .iter()
-                    .all(|c| c.rows == 1 && c.cols == 1 && matches!(c.pieces.as_slice(), [Piece::Text(_)])))
-            .then(|| grid.pad_down.minus(grid.rule_inset));
+            let inset = (row.height.is_some() && down > 0).then(|| grid.pad_down.minus(grid.rule_inset));
             let mut places: Vec<(usize, usize, Option<&GridCell>)> =
                 over.iter().map(|(col, cols, _)| (*col, *cols, None)).collect();
             places.extend(row.cells.iter().map(|cell| (cell.col, cell.cols.max(1), Some(cell))));

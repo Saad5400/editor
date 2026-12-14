@@ -276,7 +276,22 @@ fn review(registry: &Registry, doc: &Document) -> (BTreeMap<ed_model::NodeId, Cu
 /// Prefer a paragraph near the middle, away from either page break. Positions
 /// are indices into the flat prose body, never into a table or header.
 #[derive(Default)]
-struct Hosts(BTreeMap<usize, (i32, usize)>);
+struct Hosts(BTreeMap<usize, SheetHosts>);
+
+struct SheetHosts {
+    height: Au,
+    paragraphs: Vec<(Au, usize)>,
+}
+
+impl SheetHosts {
+    fn nearest(&self, y: Au) -> Option<usize> {
+        // Bias the host toward the artwork without following it all the
+        // way into a margin where small reflows can move it to another page.
+        let third = self.height.0.max(0).div_euclid(3);
+        let target = y.0.clamp(third, third.saturating_mul(2));
+        self.paragraphs.iter().min_by_key(|(at, _)| at.0.abs_diff(target)).map(|(_, i)| *i)
+    }
+}
 
 impl Hosts {
     fn collect(pages: &ed_layout::Paginator, candidates: Vec<(ed_model::NodeId, usize)>) -> Self {
@@ -285,11 +300,11 @@ impl Hosts {
         for (node, index) in candidates {
             let Some((number, rect)) = places.frame(node) else { continue };
             let Some(page) = pages.pages().get(number) else { continue };
-            let distance = rect.y.0.saturating_sub(page.sheet.height.0.div_euclid(2)).saturating_abs();
-            let host = hosts.0.entry(number).or_insert((distance, index));
-            if distance < host.0 {
-                *host = (distance, index);
-            }
+            let sheet = hosts
+                .0
+                .entry(number)
+                .or_insert_with(|| SheetHosts { height: page.sheet.height, paragraphs: Vec::new() });
+            sheet.paragraphs.push((rect.y, index));
         }
         hosts
     }
@@ -308,11 +323,12 @@ impl Hosts {
                     if run.change.is_none()
                         && let Some(object) = &run.look.object
                         && object.page_relative
-                        && object.float.is_some()
+                        && let Some((_, y)) = object.float
                         && !object.wrap
-                        && let Some((_, host)) = object.sheet_index.and_then(|i| self.0.get(&i))
+                        && let Some(sheet) = object.sheet_index.and_then(|i| self.0.get(&i))
+                        && let Some(host) = sheet.nearest(y)
                     {
-                        moved.entry(*host).or_default().push(run.clone());
+                        moved.entry(host).or_default().push(run.clone());
                         return false;
                     }
                     true
@@ -773,5 +789,21 @@ impl Registry {
         let alone = found.len() == 1
             && found.iter().all(|section| section.numbers.is_none() && section.first_number.is_none());
         if alone { Vec::new() } else { found }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_margin_anchor_prefers_its_side_of_the_sheet_but_avoids_its_edges() {
+        let sheet = SheetHosts {
+            height: Au(900),
+            paragraphs: vec![(Au(50), 1), (Au(315), 2), (Au(455), 3), (Au(580), 4), (Au(850), 5)],
+        };
+        assert_eq!(sheet.nearest(Au(5)), Some(2));
+        assert_eq!(sheet.nearest(Au(430)), Some(3));
+        assert_eq!(sheet.nearest(Au(855)), Some(4));
     }
 }

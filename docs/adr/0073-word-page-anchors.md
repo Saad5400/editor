@@ -16,8 +16,8 @@ defaults. Keep explicit page breaks and heading keep rules independent of
 this choice. Use the separator paragraph between tables for their requested
 spacing. Simple rows with a minimum height carry their vertical insets on
 the text paragraph. This prevents the reader from adding them outside the
-minimum, and lets the row grow when edited. Merged cells and multi-block
-cells keep their usual margins. Cell text with a uniform run size uses
+minimum, and lets the row grow when edited. Horizontal merges and nested
+tables keep their usual margins. Multi-paragraph cells and vertical merges move only their top inset. Cell text with a uniform run size uses
 that size for proportional leading.
 
 Reflow in the reader can still change both page count and anchor locations.

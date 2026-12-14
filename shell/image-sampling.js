@@ -130,3 +130,13 @@ export function pageContext(canvas) {
     }
     return canvas.getContext('2d', pageOptions.get(doc));
 }
+
+// Use four horizontal subpixel positions per device pixel so repeated
+// stems have consistent coverage, as in subpixel PDF text rasterization.
+// At a tie neither phase is closer. Keep the exact origin instead of
+// pushing the stem to one side. Layout and caret positions stay exact.
+export function glyphOrigin(x) {
+    const phase = x * 4;
+    const nearest = Math.round(phase) + 0; // Normalize negative zero near the left edge.
+    return Math.abs(phase - nearest) === 0.5 ? x : nearest / 4;
+}

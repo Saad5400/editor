@@ -3,7 +3,7 @@
 
 import { MAC, keyRequest, shortcutKey } from './keyboard.js';
 import { brought } from './clip.js';
-import { magnified, pageContext } from './image-sampling.js';
+import { glyphOrigin, magnified, pageContext } from './image-sampling.js';
 import { crop } from './crop.js';
 import { tip } from './tip.js';
 import { iconOf } from './toolbar.js';
@@ -2360,7 +2360,7 @@ export class EditorView {
                 const path = font.paths.get(item.ids[n * 3]);
                 const x = k * (item.x + item.at[n * 3 + 1] - lean * item.at[n * 3 + 2]);
                 const y = k * (item.y + item.at[n * 3 + 2]);
-                context.setTransform(size, 0, lean * size, -size, x, y);
+                context.setTransform(size, 0, lean * size, -size, glyphOrigin(x), y);
                 context.fill(path);
                 if (font.heavy) {
                     context.stroke(path);

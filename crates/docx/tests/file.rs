@@ -1487,3 +1487,30 @@ fn a_paragraph_anchor_starts_after_its_spacing_but_page_anchors_do_not() {
     let xml = body(&prose(vec![Piece::text(p)]));
     assert!(xml.contains(r#"<wp:positionV relativeFrom="page"><wp:posOffset>127000</wp:posOffset>"#));
 }
+
+#[test]
+fn a_vertical_merge_takes_its_top_inset_once_in_the_starting_row() {
+    let rows = vec![
+        GridRow {
+            height: Some(Au::points(42)),
+            cells: vec![cell(0, 1, 2, "service"), cell(1, 2, 1, "terms")],
+        },
+        GridRow { height: None, cells: vec![cell(1, 1, 1, "a"), cell(2, 1, 1, "b")] },
+    ];
+    let xml = body(&prose(vec![Piece::Grid(grid(rows))]));
+    assert_eq!(times(&xml, "<w:tcMar>"), 1);
+    assert!(xml.contains(r#"w:before="60" w:after="0""#));
+    assert!(xml.contains("<w:vMerge/></w:tcPr><w:p/>"));
+}
+
+#[test]
+fn a_sized_row_with_multiple_paragraphs_counts_the_top_inset_only_once() {
+    let mut first = cell(0, 1, 1, "first");
+    first.pieces.push(Piece::text(plain("second")));
+    let table =
+        grid(vec![GridRow { height: Some(Au::points(42)), cells: vec![first, cell(1, 2, 1, "joint")] }]);
+    let xml = body(&prose(vec![Piece::Grid(table)]));
+    assert_eq!(times(&xml, "<w:tcMar>"), 1);
+    assert_eq!(times(&xml, r#"w:before="60" w:after="0""#), 1);
+    assert!(xml.contains(r#"<w:bottom w:w="60" w:type="dxa"/></w:tcMar>"#));
+}
