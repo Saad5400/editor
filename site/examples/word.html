@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Word files · Editor</title>
+        <link rel="stylesheet" href="style.css" />
+    </head>
+    <body>
+        <div class="strip">
+            <a href="../examples.html">← Examples</a>
+            <input type="file" id="file" accept=".docx" />
+            <button id="html">Save as HTML</button>
+            <button id="text">Save as text</button>
+            <span class="note">Or drop a .docx on the page. It is read in your browser; nothing is uploaded.</span>
+        </div>
+        <div class="pages" id="host"></div>
+        <pre class="out" id="out">Open a Word file to read it as a new document, with its page size, margins, headers and footers.
+Word output (.docx) is made by the server or by: editor-cli print docx --fonts fonts &lt; request.json</pre>
+        <script type="module">
+            import { mount } from '../shell/mount.js';
+            import { FONTS } from './fonts.js';
+
+            const host = document.getElementById('host');
+            const out = document.getElementById('out');
+            let view = (await mount(host, { fonts: FONTS, lang: 'en', placeholder: 'Open or drop a .docx file', reading: 'auto' })).view;
+
+            document.getElementById('file').addEventListener('change', async (event) => {
+                const file = event.target.files[0];
+                if (!file) {
+                    return;
+                }
+                view.destroy();
+                host.replaceChildren();
+                view = (await mount(host, { fonts: FONTS, lang: 'en', reading: 'auto' })).view;
+                const left = [];
+                const read = await view.bringWord(file, { sheet: true, left });
+                await view.whenComplete();
+                out.textContent = read
+                    ? `Read ${file.name}: ${view.state.pages} pages, ${view.count().words} words.` + (left.length ? `\nNot brought in: ${left.join(', ')}` : '')
+                    : `${file.name} is not a Word file.`;
+                window.view = view;
+            });
+            const save = (name, data, type) => {
+                const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([data], { type })), download: name });
+                link.click();
+            };
+            document.getElementById('html').onclick = () => save('document.html', `<!doctype html><meta charset="utf-8">${view.html()}`, 'text/html');
+            document.getElementById('text').onclick = () => save('document.txt', view.text(), 'text/plain');
+            window.view = view;
+        </script>
+    </body>
+</html>

@@ -4,7 +4,7 @@ namespace App\Services\Editor;
 
 /**
  * The application's own side of the editor's server: questions, commands and files over HTTP
- * (docs/hosting.md, section 4, in the editor's repository). Every call is made in a seat, with a
+ * (docs/collaboration.md, section 4, in the editor's repository). Every call is made in a seat, with a
  * pass signed for it here.
  */
 final class EditorServer

@@ -1,0 +1,9 @@
+html, body { margin: 0; height: 100%; font: 14px/1.4 system-ui, sans-serif; color: #1f2329; }
+body { display: flex; flex-direction: column; }
+.strip { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 8px 12px; background: #f1f3f5; border-bottom: 1px solid #dee2e6; }
+.strip a { color: inherit; font-weight: 600; text-decoration: none; }
+.strip button, .strip select, .strip input { font: inherit; }
+.strip button.on { background: #dbe7ff; }
+.note { color: #495057; }
+.pages { flex: 1; min-height: 0; }
+pre.out { margin: 0; max-height: 30vh; overflow: auto; padding: 8px 12px; background: #fafbfc; border-top: 1px solid #dee2e6; font-size: 12px; white-space: pre-wrap; }

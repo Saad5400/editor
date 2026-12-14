@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Minimal embed · Editor</title>
+        <link rel="stylesheet" href="style.css" />
+    </head>
+    <body>
+        <div class="strip">
+            <a href="../examples.html">← Examples</a>
+            <button id="bold"><b>B</b></button>
+            <button id="title">Heading</button>
+            <button id="undo">Undo</button>
+            <span class="note" id="count"></span>
+        </div>
+        <div class="pages" id="host"></div>
+        <script type="module">
+            import { mount } from '../shell/mount.js';
+            import { FONTS } from './fonts.js';
+
+            const { view } = await mount(document.getElementById('host'), { fonts: FONTS, lang: 'en', placeholder: 'Start writing…', reading: 'auto' });
+            view.bring('<h1>Hello</h1><p>This is the editor with no toolbar of its own: the buttons above are plain HTML.</p>');
+
+            const bold = document.getElementById('bold');
+            bold.onclick = () => view.run('toggle-bold');
+            document.getElementById('title').onclick = () => view.run('set-heading', { level: view.look().attrs.level ? 0 : 2 });
+            document.getElementById('undo').onclick = () => view.undo();
+            view.onChange(() => {
+                bold.classList.toggle('on', view.look().seen.bold === true);
+                document.getElementById('count').textContent = `${view.count().words} words`;
+            });
+            view.focus();
+            window.view = view;
+        </script>
+    </body>
+</html>

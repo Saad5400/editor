@@ -1,9 +1,9 @@
 # AGENTS.md
 
 A document editor engine in Rust: a small core that names no node type, with every feature as a
-compiled-in plugin crate. It will replace the Tiptap editor in CLM.
+compiled-in plugin crate. General purpose; its first application is CLM, where it replaces a Tiptap editor.
 
-For people: `README.md`, then `docs/usage.md` (an application's developer), `docs/plugins.md` (adding a
+For people: `README.md`, then `docs/getting-started.md` and `docs/api.md` (an application's developer), `docs/plugins.md` (adding a
 feature), `docs/development.md` (working on the engine). Keep them true when what they describe changes;
 `docs/commands.md` is written by `cargo run -q -p ed-product-clm --example commands`.
 
@@ -48,7 +48,7 @@ feature), `docs/development.md` (working on the engine). Keep them true when wha
 | `bindings/wasm` | `ed-bind-wasm` | the editor as the browser holds it: a session taking requests as bytes and giving replies, pages, marks, glyph shapes and an outbox as bytes; `export!` wraps it for a product |
 | `bindings/cli` | `ed-bind-cli` | `editor-cli`, the program an application runs once a request (ADR 0075): `import|read|print|outsider|run|replace-blocks` over snapshots, places on pages, PDF and Word files, the copy handed to outsiders; `--profile` adds an application's own (`clm` with the feature `clm`) |
 | `bindings/server` | `ed-bind-server` | the server's rooms: one per document, ordering, storing and handing out everyone's changes; `serve` puts them on WebSocket connections |
-| `plugins/paragraph`, `plugins/document`, `plugins/field`, `plugins/clause`, `plugins/rule`, `plugins/quote`, `plugins/heading`, `plugins/image`, `plugins/list`, `plugins/table`, `plugins/marks`, `plugins/editing` | `ed-plugin-*` | the real plugins; each depends on `ed-api` only, and on the paragraph plugin where it uses its names |
+| `plugins/paragraph`, `plugins/document`, `plugins/field`, `plugins/clause`, `plugins/rule`, `plugins/quote`, `plugins/heading`, `plugins/image`, `plugins/list`, `plugins/table`, `plugins/marks`, `plugins/editing`, `plugins/languages`, `plugins/note`, `plugins/paste` | `ed-plugin-*` | the real plugins; each depends on `ed-api` only, and on the paragraph plugin where it uses its names |
 | `products/clm` | `ed-product-clm` | the one place the set of plugins is named; its tests run the real plugins with real fonts |
 | `products/clm/wasm-editor` | `ed-clm-wasm` | the contract editor built for the browser: one line, the only crate that may use `wasm-bindgen` |
 | `products/clm/import` | `ed-clm-import` | documents of the old editor (its stored JSON) made into documents of this one, with a report of what was left out |
@@ -56,11 +56,12 @@ feature), `docs/development.md` (working on the engine). Keep them true when wha
 | `products/clm/migrate` | `ed-clm-migrate` | the program that moves old documents under the server: `ed-clm-migrate <file> <directory>` |
 | `products/clm/cli` | `ed-clm-cli` | the contracts' profile of `editor-cli` (`--profile clm`, ADR 0075): the old editor's JSON read and written, fields filled as CLM fills them |
 | `products/clm/server` | `ed-clm-server` | the server program for contracts: `ed-clm-server <address> <directory> <secret file | --open> [application's address [fonts [address to tell]]]`; only who shows a pass signed with the secret comes in (ADR 0023); on the second address the application asks and runs commands over HTTP (ADR 0028) and, with a directory of fonts, is handed a contract as a PDF file (ADR 0029) or a Word file (ADR 0035), and is told when contracts change (ADR 0033) |
-| `shell` | — | the browser side, plain JavaScript modules: `wire.js` (requests, replies, lists), `editor.js` (pages on canvases, keys, mouse, clipboard), `sync.js` (the link to the server), `mount.js` (the editor on a page in one call — what an application imports; see `docs/hosting.md`), `plain.html` (the editor alone), `index.html` (a page to try it on; with `?server=ws://…&doc=name` it shares the document); `shell/pkg` is build output |
+| `shell` | — | the browser side, plain JavaScript modules: `wire.js` (requests, replies, lists), `editor.js` (pages on canvases, keys, mouse, clipboard), `sync.js` (the link to the server), `mount.js` (the editor on a page in one call — what an application imports; see `docs/collaboration.md`), `plain.html` (the editor alone), `index.html` (a page to try it on; with `?server=ws://…&doc=name` it shares the document); `shell/pkg` is build output |
 | `tools/testkit` | `ed-testkit` | toy plugins whose every name comes from a seed |
 | `tools/xtask` | `xtask` | `arch-check`, `ci`, `wasm-test` (every test again inside 32-bit wasm under Node; `tools/wasi/run.mjs`), `web` (build the editor for the browser into `shell/pkg`), `web-test` (drive it in a real browser; `tools/web/test.py`, needs `uv` and the Chromium that the named release of Playwright downloaded: `uv run --with playwright==1.63.0 playwright install chromium`), `pdf-test` (write the contract example as a PDF and read it back with `qpdf`, `pdftotext`, `pdftoppm`; `tools/pdf/test.py`), `docx-test` (write it as a Word file, read it back as zip and XML, open and print it with LibreOffice where that is at hand; `tools/docx/test.py`), `sync-test` (the server and two pages of a real browser writing one document; `tools/web/sync.py`) |
 | `integrations/clm` | — | what goes into the CLM repository, ready to copy: PHP for passes and the server's HTTP side (`php/check.php` tries it against a running server), a Vue component over `shell/element.js`, the steps |
 | `fixtures/fonts` | — | two openly licensed fonts the text tests and their digest are tied to |
+| `site` | — | the docs site: `book.toml` (mdBook over `docs/`), `playground/`, `examples/`; `cargo xtask site` builds it all into `target/site`, `.github/workflows/pages.yml` publishes it |
 
 ## Status
 

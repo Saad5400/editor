@@ -1,5 +1,7 @@
-//! Repository tasks: `cargo xtask arch-check`, `cargo xtask ci`.
+//! Repository tasks: `cargo xtask arch-check`, `cargo xtask ci`, `cargo xtask site`.
 #![allow(clippy::print_stdout, clippy::print_stderr, reason = "a command-line tool reports on the terminal")]
+
+mod site;
 
 use std::collections::BTreeSet;
 use std::process::{Command, ExitCode};
@@ -183,6 +185,7 @@ fn main() -> ExitCode {
         "all" => all(),
         "wasm-test" => wasm_test(),
         "web" => web(),
+        "site" => web().and_then(|()| site::build()),
         "web-test" => web().and_then(|()| web_test()),
         "webkit-test" => web().and_then(|()| webkit_test()),
         "firefox-test" => web().and_then(|()| firefox_test()),
@@ -190,7 +193,7 @@ fn main() -> ExitCode {
         "pdf-test" => pdf_test(),
         "sync-test" => web().and_then(|()| sync_test()),
         "docx-test" => docx_test(),
-        _ => Err("usage: cargo xtask <arch-check|ci|all|wasm-test|web|web-test|webkit-test|firefox-test|monkey-test|pdf-test|docx-test|sync-test>"
+        _ => Err("usage: cargo xtask <arch-check|ci|all|wasm-test|web|site|web-test|webkit-test|firefox-test|monkey-test|pdf-test|docx-test|sync-test>"
             .to_owned()),
     };
     match result {

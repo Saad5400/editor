@@ -1,0 +1,15 @@
+[book]
+title = "Editor"
+description = "A paged document editor for the browser, written in Rust: pages, Arabic and Latin text, collaboration, PDF and Word."
+language = "en"
+src = "src"
+
+[output.html]
+git-repository-url = "https://github.com/Saad5400/editor"
+edit-url-template = "https://github.com/Saad5400/editor/edit/main/docs/{path}"
+site-url = "/editor/"
+no-section-label = true
+
+[output.html.fold]
+enable = true
+level = 0

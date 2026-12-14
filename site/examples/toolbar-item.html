@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Custom toolbar items · Editor</title>
+        <link rel="stylesheet" href="style.css" />
+    </head>
+    <body>
+        <div class="strip"><a href="../examples.html">← Examples</a><span class="note">The last three buttons are items this page defines.</span></div>
+        <div class="pages" id="pages"></div>
+        <script type="module">
+            import { mount } from '../shell/mount.js';
+            import { toolbar } from '../shell/toolbar.js';
+            import { FONTS } from './fonts.js';
+
+            const YELLOW = 0xffe066ff;
+            const today = {
+                name: 'today',
+                label: 'Date',
+                title: 'Insert today’s date',
+                run: (view) => view.run('insert-text', { text: new Date().toISOString().slice(0, 10) }),
+                can: (view) => view.can('insert-text', { text: '0' }),
+            };
+            const marker = {
+                name: 'marker',
+                label: 'Marker',
+                icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M3 13h10M5 10l6-6 2 2-6 6H5z" fill="none" stroke="currentColor"/></svg>',
+                on: (look) => look.props.highlight === YELLOW,
+                run: (view) => view.run('set-highlight', view.look().props.highlight === YELLOW ? {} : { value: YELLOW }),
+            };
+            const size = {
+                name: 'size-presets',
+                options: [['', 'Size'], [String(10 * 64), 'Small'], [String(14 * 64), 'Large'], [String(20 * 64), 'Huge']],
+                on: (look) => String(look.props.size ?? ''),
+                run: (view, value) => view.run('set-size', value ? { value: Number(value) } : {}),
+            };
+
+            const bar = document.createElement('div');
+            const host = document.getElementById('pages');
+            host.before(bar);
+            const { view } = await mount(host, { fonts: FONTS, lang: 'en', reading: 'auto' });
+            toolbar(view, bar, {
+                lang: 'en',
+                items: ['undo', 'redo', '|', 'bold', 'italic', 'underline', '|', 'bullets', 'numbers', '|', today, marker, size],
+                words: { bold: 'Bold (Ctrl+B)' },
+            });
+            view.bring('<h2>Meeting notes</h2><p>Select some words and press Marker. Put the caret anywhere and press Date.</p>');
+            view.focus();
+            window.view = view;
+        </script>
+    </body>
+</html>

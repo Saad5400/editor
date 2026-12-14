@@ -1,155 +1,254 @@
-# Adding to the editor: plugins and products
+# Writing a plugin
 
-For someone who wants a feature the editor does not have, or an editor for something other than
-contracts. Everything the editor can do is a plugin; the core knows no kind of node, no property
-and no command by name.
+Everything the editor can do is a plugin. To add a kind of block, a text style, a command or a
+question, you write a small Rust crate and build the editor with it. This page builds one from
+scratch: a **callout** paragraph (a tinted box with a bar down its side) and a **term** mark
+(defined terms shown bold and blue), with commands for both and a question that lists callouts.
 
-## The idea
+If you only need new buttons or menu entries that combine existing commands, you do not need a
+plugin: see [Customising](customising.md).
 
-- A **plugin** is a Rust crate that depends on `ed-api` and nothing else of the engine (and on
-  another plugin where it uses that plugin's names). It registers what it brings with a
-  `Registrar`: kinds of node, attributes and properties, commands, questions, how its nodes look
-  and are laid out, what it repairs.
-- A **product** names the set of plugins that make one editor. `products/clm` is the contract
-  editor: `plugins()` is the list, and beside it are that product's seats, its server and its
-  browser build.
-- Plugins are compiled in. There is no loading at run time, on purpose: the browser, the server
-  and every user's page must hold exactly the same rules, or their documents drift apart.
+## How plugins work
 
-## A plugin, whole
+- A plugin is a crate that depends on `ed-api` (and on another plugin when it uses that plugin's
+  names). It implements `Plugin` and registers what it brings with a `Registrar`.
+- Everything is known **by name**: nodes, attributes, properties, commands, questions. Two
+  plugins that register the same name fail when the registry is built.
+- A **product** is the list of plugins one editor is built with (`products/clm` is the default).
+  Plugins are compiled in; there is no run-time loading, so every browser, the server and the
+  CLI apply the same rules.
+- The same plugin code runs in the browser (wasm) and natively on the server. That is why it must
+  be deterministic: no clock, no randomness, no floats, no `HashMap` iteration order.
 
-`plugins/rule` is the smallest real one — a line across the page — and shows most of what a plugin
-does in ninety lines:
+## The plugin, whole
+
+`Cargo.toml`:
+
+```toml
+[package]
+name = "my-plugin-callout"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+ed-api = { git = "https://github.com/Saad5400/editor" }
+ed-plugin-paragraph = { git = "https://github.com/Saad5400/editor" }
+```
+
+`src/lib.rs` (compiled against `main` when this page was written):
 
 ```rust
-impl Plugin for Rule {
-    fn id(&self) -> Name { Name::new("rule") }
+use std::sync::Arc;
 
-    // Registered after the paragraph plugin: this one uses its node.
-    fn requires(&self) -> Vec<Name> { vec![Name::new(paragraph::ID)] }
+use ed_api::display::Color;
+use ed_api::model::AttrValue;
+use ed_api::{
+    Applied, Args, AttrSpec, CommandError, Name, Plugin, PropSpec, RegisterError, Registrar, Scope, Told,
+    Tx, ValueType, attr_key, prop_key, text_nodes,
+};
+use ed_plugin_paragraph as paragraph;
+
+pub const ID: &str = "callout";
+pub const CALLOUT: &str = "callout";
+pub const TERM: &str = "term";
+/// Make the caret's paragraph a callout, or a plain paragraph again.
+pub const TOGGLE_CALLOUT: &str = "toggle-callout";
+/// Mark the picked words as a defined term, or unmark them.
+pub const TOGGLE_TERM: &str = "toggle-term";
+/// Every callout: `text`, and where it stands on the pages.
+pub const CALLOUTS: &str = "callouts";
+
+pub struct Callout;
+
+pub fn plugin() -> Arc<dyn Plugin> {
+    Arc::new(Callout)
+}
+
+fn is_callout(node: &ed_api::model::Node) -> bool {
+    node.attr(attr_key(&Name::new(CALLOUT))) == Some(&AttrValue::Bool(true))
+}
+
+fn toggle_callout(tx: &mut Tx<'_>) -> Result<Applied, CommandError> {
+    let Some(node) = tx.head().and_then(|(id, _)| tx.doc().node(id)) else {
+        return Ok(Applied::NotApplicable);
+    };
+    let value = (!is_callout(&node)).then_some(AttrValue::Bool(true));
+    tx.set_attr(node.id(), attr_key(&Name::new(CALLOUT)), value)?;
+    Ok(Applied::Yes)
+}
+
+fn toggle_term(tx: &mut Tx<'_>) -> Result<Applied, CommandError> {
+    let spans: Vec<_> = tx.spans().into_iter().filter(|(_, from, to)| to > from).collect();
+    if spans.is_empty() {
+        return Ok(Applied::NotApplicable);
+    }
+    let key = prop_key(&Name::new(TERM), true);
+    for (node, from, to) in spans {
+        tx.set_props(node, from, to, vec![(key, Some(AttrValue::Bool(true)))])?;
+    }
+    Ok(Applied::Yes)
+}
+
+fn callouts(doc: &ed_api::model::Document, _: &Args) -> Vec<Told> {
+    text_nodes(doc)
+        .into_iter()
+        .filter(|id| doc.node(*id).is_some_and(|node| node.is_live() && is_callout(&node)))
+        .map(|id| {
+            let text = doc.text(id).unwrap_or_default();
+            Told { at: Some((id, 0)), ..Told::from(Args::new().with("text", AttrValue::Str(Arc::from(text))))}
+        })
+        .collect()
+}
+
+impl Plugin for Callout {
+    fn id(&self) -> Name {
+        Name::new(ID)
+    }
+
+    fn requires(&self) -> Vec<Name> {
+        vec![Name::new(paragraph::ID)]
+    }
 
     fn register(&self, r: &mut Registrar<'_>) -> Result<(), RegisterError> {
-        // An attribute paragraphs may carry.
         let on = Scope::Only(vec![Name::new(paragraph::NODE)]);
-        r.attr(AttrSpec { name: Name::new("rule"), value: ValueType::Bool, on })?;
-        // When a block is split, the new half does not inherit it.
-        r.stays_at_split(&Name::new("rule"));
-        // How it looks: the layout of text asks every plugin what a block's settings mean.
+        r.attr(AttrSpec { name: Name::new(CALLOUT), value: ValueType::Bool, on })?;
+        r.prop(PropSpec { name: Name::new(TERM), value: ValueType::Bool, inherits: true, on: Scope::Everywhere })?;
         r.block_style(|node, style| {
-            if is_rule(node) {
-                style.ruled = Some(COLOR);
+            if is_callout(node) {
+                style.fill = Some(Color(0xFFF4_E5FF));
+                style.barred = Some((Color(0xF08C_00FF), ed_api::base::Au(0)));
             }
         });
-        // What the user can do.
-        r.command(&Name::new("insert-rule"), |tx, _| insert(tx))?;
-        // What is put right after every change, by anyone: text typed into a rule makes it a
-        // paragraph again.
-        r.normaliser(0, mend);
+        r.text_style(|props, style| {
+            if props.get(prop_key(&Name::new(TERM), true)) == Some(&AttrValue::Bool(true)) {
+                style.bold = true;
+                style.color = Color(0x1C7E_D6FF);
+            }
+        });
+        r.command(&Name::new(TOGGLE_CALLOUT), |tx, _| toggle_callout(tx))?;
+        r.command(&Name::new(TOGGLE_TERM), |tx, _| toggle_term(tx))?;
+        r.answer(&Name::new(CALLOUTS), callouts)?;
         Ok(())
     }
 }
 ```
 
-A command is a function over a transaction. It reads the document as it stands, makes changes
-through the transaction, and says whether it did anything:
+What each part does:
+
+- **`attr`** adds a block attribute (here only on paragraphs). **`prop`** adds a text property;
+  `inherits: true` means text typed next to it carries it on, like bold.
+- **`block_style`** and **`text_style`** say what they look like. Layout calls every plugin's
+  style functions for every block and stretch of text; later plugins have the last word.
+- **`command`** is a function over a transaction `Tx`. It reads the document (`tx.doc()`), the
+  caret (`tx.head()`) or selection (`tx.spans()`), changes it through `tx`, and answers
+  `Applied::Yes` or `Applied::NotApplicable`. Everything it does is one transaction: one undo
+  step, sent to the server as one, refused as one if the user's role does not allow part of it.
+- **`answer`** is a question. A `Told` record with `at` gets `page`, `x`, `y`, `width`, `height`
+  added by the layout, so the browser can place things beside it.
+
+A real example of each: `plugins/rule` (90 lines, the smallest), `plugins/marks` (text
+properties), `plugins/table` (its own layout), `plugins/field` (inline objects),
+`plugins/comment` (ranges over text).
+
+## Build an editor with it
+
+Make a product crate that lists your plugins next to the standard ones, and a wasm crate that
+exports it:
 
 ```rust
-fn insert(tx: &mut Tx<'_>) -> Result<Applied, CommandError> {
-    let Some(here) = tx.head().and_then(|(node, _)| tx.doc().node(node)) else {
-        return Ok(Applied::NotApplicable);          // no caret: nothing to do
-    };
-    let plain = kind_id(&Name::new(paragraph::NODE));
-    let rule = tx.insert_node(plain, NodePos::After(here.id()))?;
-    tx.set_attr(rule, key(), Some(AttrValue::Bool(true)))?;
-    let after = tx.insert_node(plain, NodePos::After(rule))?;
-    tx.place_caret(after, 0)?;
-    Ok(Applied::Yes)
+// my-editor-wasm/src/lib.rs   (crate-type = ["cdylib", "rlib"])
+use std::sync::Arc;
+
+use ed_api::Plugin;
+
+pub fn plugins() -> Vec<Arc<dyn Plugin>> {
+    let mut all = ed_product_clm::plugins();
+    all.push(my_plugin_callout::plugin());
+    all
 }
+
+ed_bind_wasm::export!(plugins, ed_product_clm::blank, ed_product_clm::blank_by, ed_product_clm::seated);
 ```
 
-Everything the command pushed is one transaction: one step for undo, sent to the server as one,
-refused as one if the user's seat may not make any part of it.
+The four arguments are: the plugin list, a blank document, a blank document started by a given
+writer, and the access policy for a role name. Here the last three are reused from the default
+product; write your own `seated` to define other roles (see `products/clm/src/lib.rs`). Depend on
+`wasm-bindgen = "=0.2.130"` (the version the shell is built with).
+
+Build it for the browser. `shell/mount.js` imports `./pkg/ed_clm_wasm.js`, so keep that file
+name:
+
+```bash
+cargo build --release --target wasm32-unknown-unknown -p my-editor-wasm
+wasm-bindgen --target web --out-dir shell/pkg --out-name ed_clm_wasm \
+    target/wasm32-unknown-unknown/release/my_editor_wasm.wasm
+wasm-opt -Oz shell/pkg/ed_clm_wasm_bg.wasm -o shell/pkg/ed_clm_wasm_bg.wasm   # optional, −20 %
+```
+
+Then use it like any built-in feature:
+
+```js
+view.run('toggle-callout');
+view.ask('callouts');                          // [{ text, page, x, y, width, height }]
+toolbar(view, bar, { items: [...STANDARD, '|', {
+    name: 'term', label: 'Term', run: (v) => v.run('toggle-term'), can: (v) => v.can('toggle-term'),
+}] });
+```
+
+If you also run the server or `editor-cli`, build them from the same plugin list, or they will
+refuse (or mis-draw) what your plugin writes.
 
 ## What a plugin can register
 
-| To | Call on the `Registrar` | An example |
+| To | `Registrar` method | See |
 | --- | --- | --- |
-| add a kind of node | `node`, with what it holds and the groups it is in | `plugins/heading` |
-| say how a node is laid out | `text_layout` for text in lines; `layout` for anything else | `plugins/paragraph`, `plugins/table` |
-| add a setting of nodes or a look of text | `attr`, `prop` | `plugins/paragraph`, `plugins/marks` |
-| say what settings and looks mean on the page | `block_style`, `text_style`, `node_text_style` | `plugins/marks` |
-| let the user or the application do something | `command` | every plugin |
-| act before another plugin's command | `before` (the first to say yes wins) | `plugins/list`: Tab in an item, `1.` and a space |
-| let the application ask about the document | `answer` | `plugins/field`: `fields` |
-| keep the document sound after any change | `normaliser`; `filter` to refuse a change | `plugins/table`, `plugins/document` |
+| add a kind of node | `node` (content and groups) | `plugins/heading` |
+| lay a node out | `text_layout` for text in lines, `layout` for anything else | `plugins/paragraph`, `plugins/table` |
+| add a block attribute or a text property | `attr`, `prop` | `plugins/paragraph`, `plugins/marks` |
+| say how they look | `block_style`, `text_style`, `node_text_style` | `plugins/marks` |
+| add a command | `command` | every plugin |
+| act before another plugin's command | `before` (first to answer `Yes` wins) | `plugins/list`: Tab, `1.` + space |
+| answer a question | `answer` | `plugins/field` |
+| keep the document valid after any change | `normaliser`; `filter` refuses a change | `plugins/table`, `plugins/document` |
 | number things | `labels` | `plugins/list`, `plugins/clause` |
-| draw on every page, or leave room on it | `furniture`, `room`, `stands`, `sheet` | `plugins/document`: heads, feet, margins |
-| anchor something to text without changing it | `range` | `plugins/comment` |
-| lay a colour behind text on everyone's pages | `lays_over` | `plugins/comment` |
-| say what one user's view may fold away by a name, and what of it stays shown | `folds` (ADR 0064) | `plugins/clause` |
-| be read into Word and PDF files | `grid`, `page_ends`, `title`, `leads` | `plugins/table`, `plugins/document`, `plugins/heading`, `plugins/marks` |
-| be copied and pasted as what it is | `carries` for a block, `Object.carried` for an object in a line, both written with `ed_api::carried::write` | `plugins/clause`, `plugins/field` |
-| stand in the middle of its line, not on the baseline | `Object.middle`: centred where a small letter's middle is, the line as tall above and below as it needs | `plugins/field` |
-| keep state of its own beside the document | `state` | `tools/testkit` |
+| draw on every page, or reserve room on it | `furniture`, `room`, `stands`, `sheet` | `plugins/document` |
+| anchor something to text | `range`; `lays_over` to colour it | `plugins/comment` |
+| let one user fold content away | `folds` | `plugins/clause` |
+| feed Word and PDF output | `grid`, `page_ends`, `title`, `leads` | `plugins/table`, `plugins/heading` |
+| copy and paste as itself | `carries` | `plugins/clause`, `plugins/field` |
+| keep state beside the document | `state` | `tools/testkit` |
 
-The doc comment on each of these in `crates/api/src/registry.rs` says exactly what it promises.
+The doc comment on each method in `crates/api/src/registry.rs` says exactly what it promises.
 
 ## Rules a plugin lives by
 
-- **Names are the interface.** A node, attribute, property, command and question is known by its
-  name; two plugins that register the same name are refused when the registry is built. Export
-  your names as constants and document what a command takes above its constant: that comment is
-  the reference the application's developers read.
-- **Read nodes, never pages.** A plugin's functions are handed the document (or one node) and must
-  answer from that alone. The same function runs in the browser and on the server and must give
-  the same answer in both: no clock, no randomness, no floating point, no `HashMap` (its order
-  differs between runs). The lints refuse most of this.
-- **Never trust what is stored.** Another program, or another version of yours, may have written
-  any value into an attribute. Clamp, check, and fall back: see how `plugins/table` reads a width.
-- **No panics.** `unwrap`, `expect`, indexing and unchecked arithmetic are refused by the lints
-  outside tests. A command that cannot go on returns `NotApplicable` or an error.
-- **Test with the real thing.** `products/clm/tests/pages.rs` has a `World`: a document, an editor
-  and pages with real fonts. Write the story of your feature there — do, look, undo — and then
-  break your code once to see the test fail.
+- **Names are the interface.** Export them as constants and document each command's arguments
+  in a doc comment above its constant: [Commands](commands.md) points readers there.
+- **Answer from the document alone.** Same input, same output, in the browser and on the server.
+- **Never trust stored values.** Another program or version may have written anything into an
+  attribute: clamp, check, fall back (see how `plugins/table` reads a width).
+- **No panics.** `unwrap`, `expect`, indexing and unchecked arithmetic are lint errors outside
+  tests. Return `NotApplicable` or an error instead.
+- **Test the story.** `products/clm/tests/pages.rs` has a `World` (a document, an editor and
+  pages with real fonts) to write a feature's test as a story: do, look, undo. Then break your
+  code once and watch the test fail.
 
-## Adding a plugin to the contract editor
+## Adding a plugin to this repository
 
-1. `plugins/<name>/Cargo.toml` (copy `plugins/rule`'s) and `src/lib.rs`.
-2. Add the crate to `members` and `[workspace.dependencies]` in the root `Cargo.toml`.
-3. Add it to `LAYERS` in `tools/xtask/src/main.rs` with the crates it may depend on: the gate
-   refuses a dependency that is not listed. A plugin depends on `ed-api`, and on other plugins
-   only for their names.
-4. Add it to `products/clm/Cargo.toml`, re-export it and put it in `plugins()` in
-   `products/clm/src/lib.rs`. Its place in the list matters where two plugins have a say in the
-   same thing: later style functions have the last word, earlier `before` hooks run first.
-5. Write its test, an ADR in `docs/adr/` if it decides something, and run
+1. `plugins/<name>/` with `Cargo.toml` (copy `plugins/rule`) and `src/lib.rs`.
+2. Add it to `members` and `[workspace.dependencies]` in the root `Cargo.toml`.
+3. Add it to `LAYERS` in `tools/xtask/src/main.rs` with what it may depend on.
+4. Add it to `plugins()` in `products/clm/src/lib.rs`. Order matters: later style functions win,
+   earlier `before` hooks run first.
+5. Write its test, an ADR if it decides something, and regenerate the command list:
    `cargo run -q -p ed-product-clm --example commands > docs/commands.md`.
 
-## Another product
+## The browser side is not a plugin
 
-A product is three small things, all in `products/clm` to copy:
+Changing how the editor behaves in the browser (drawing, keys, mouse) is the shell:
+`shell/editor.js`, `shell/mount.js`. They are plain modules: edit and reload. Anything that
+changes the **document** belongs in a plugin, so the server and every other page agree.
 
-- `plugins()`: the list. Leave out fields and clauses and you have a plain document editor.
-- An empty document (`blank()`), and — if you want seats — a `Policy` saying what each may do.
-- Its builds: `products/clm/wasm-editor` is one line,
-  `ed_bind_wasm::export!(plugins, blank, seated)`, and `products/clm/server/src/main.rs` puts
-  `ed-bind-server`'s rooms on sockets with that product's printer and door.
-
-The shell needs no change: it knows nothing of plugins. It sends the commands your toolbar names
-and draws what the engine says.
-
-## Changing how the editor looks or behaves in the browser
-
-That is the shell, not a plugin: `shell/editor.js` (drawing, keys, mouse, touch), `shell/sync.js`
-(the link to the server), `shell/mount.js` (what an application calls). They are plain modules
-without a build step; change them and reload. A key that should run a command is one line in
-`key()` in `editor.js`. Anything that changes *the document* belongs in a plugin instead, so that
-the server and every other page agree about it.
-
-### Answer positions
-
-A query record about an inline object uses `Told { object: true, at: Some((node, offset)), .. }`.
-A text position at the same offset uses `object: false`, including the start of a
-paragraph that stores a floating field. Each can be on a different page. A record
-about an entire node still uses `of`. The browser resolves coordinates and page
-filters according to that distinction.
+A question's record about an inline object uses `Told { object: true, at: Some((node, offset)), .. }`;
+a text position at the same offset uses `object: false`; a record about a whole node uses `of`.
+The browser resolves page and coordinates from that.

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>A command of your own · Editor</title>
+        <link rel="stylesheet" href="style.css" />
+    </head>
+    <body>
+        <div class="strip"><a href="../examples.html">← Examples</a><span class="note">“Signature block” is one undo step, on the toolbar, in the <b>/</b> menu and on Ctrl/⌘+Shift+G.</span></div>
+        <ed-editor class="pages" toolbar="undo redo | bold italic | bullets numbers" menus lang="en" reading="auto"></ed-editor>
+        <script type="module">
+            import '../shell/element.js';
+            import { SLASH } from '../shell/menus.js';
+            import { FONTS } from './fonts.js';
+
+            function signatureBlock(view) {
+                return view.together(() => {
+                    view.run('insert-rule');
+                    view.run('insert-text', { text: 'Name: ______________' });
+                    view.run('split-block');
+                    view.run('insert-text', { text: 'Date: ______________' });
+                });
+            }
+            const item = {
+                name: 'signature-block',
+                label: 'Signature block',
+                keys: 'Mod+Shift+G',
+                run: signatureBlock,
+                can: (view) => view.can('insert-rule'),
+            };
+
+            const editor = document.querySelector('ed-editor');
+            editor.setAttribute('fonts', JSON.stringify(FONTS));
+            editor.tools = ['undo', 'redo', '|', 'bold', 'italic', '|', 'bullets', 'numbers', '|', item];
+            editor.menuOptions = { slash: [...SLASH, '|', item] };
+            editor.addEventListener('ready', ({ detail: { view } }) => {
+                view.bring('<h2>Letter of intent</h2><p>Put the caret at the end of this line and press “Signature block”.</p>');
+                view.onKey = (event) => {
+                    if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'g') {
+                        signatureBlock(view);
+                        return true;
+                    }
+                    return false;
+                };
+                view.focus();
+                window.view = view;
+            });
+        </script>
+    </body>
+</html>

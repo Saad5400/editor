@@ -2,7 +2,7 @@
 
 Nothing in the CLM repository uses the editor yet. This directory holds the pieces that go into it,
 ready to copy, and says which of them were tried and how. The general guides are
-[`docs/usage.md`](../../docs/usage.md) and [`docs/hosting.md`](../../docs/hosting.md).
+[`docs/getting-started.md`](../../docs/getting-started.md) and [`docs/collaboration.md`](../../docs/collaboration.md).
 
 ## What is here
 
@@ -20,7 +20,7 @@ outside the application.
 
 ## The steps
 
-1. **Run the server** beside CLM (see `docs/hosting.md`, section 1): a directory for the documents,
+1. **Run the server** beside CLM (see `docs/collaboration.md`, section 1): a directory for the documents,
    a secret of at least 32 bytes, a directory with the fonts. In development:
 
    ```bash
@@ -67,17 +67,17 @@ outside the application.
    ```
 
    Serve `shell/spell-pkg/` and `dictionaries/` beside the shell for `spelling`.
-   `toolbar`, `menus` and `ruler` are the ready ones (`docs/usage.md`: their items, words and
+   `toolbar`, `menus` and `ruler` are the ready ones (`docs/customising.md`: their items, words and
    look are CLM's to change); finding and replacing (Ctrl+F, Ctrl+H) is there unless
    `:find="false"`. The editor's own words are Arabic unless `lang="en"`. A contract that is the pages of a PDF takes `profile="pages"`, a saved
    message or what a clause is for `profile="text"`. Or drive it from CLM's own toolbar: `editor.value.run('toggle-bold')`,
    `editor.value.ask('fields', { waiting: true })`. A clause is folded to its title for this
    user alone with `editor.value.fold(id)` — the old editor's rule for clauses not decided yet
-   is three lines in `docs/usage.md`. Every command and question:
+   is three lines in `docs/forms.md`. Every command and question:
    [`docs/commands.md`](../../docs/commands.md).
 
 6. **Move the stored contracts** once: `ed-clm-migrate <file> <documents>` with the old editor's
-   JSON, one document a line (`docs/hosting.md`). All 244 contracts of the development database
+   JSON, one document a line (`docs/collaboration.md`). All 244 contracts of the development database
    come over with nothing left out; production has not been tried.
 
 7. **From CLM's own side** — workflows, signing, exports — use `EditorServer`:

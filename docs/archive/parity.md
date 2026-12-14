@@ -128,7 +128,7 @@ Nothing in CLM itself uses this editor yet (`integrations/clm/README.md`). Every
 | Placeholders on empty blocks; `is-empty` classes | `met differently` | `placeholder`, `hint` (drawn on the page) | Words only; no HTML or component, no classes |
 | Live-template sessions | `met differently` | `view.stops([{ ref, from, to }])`: Tab and Shift+Tab through the places, later places moved along by what is typed (`app_checks` in `tools/web/test.py`) | The places are given by the application as block and offsets; nothing in the document marks them |
 | Caret scroll margin; suppressible scroll-into-view | `met` | `reveal()` keeps 24 px; `view.run(name, args, { still: true })` does not scroll | — |
-| Keyboard shortcuts | `met` | "Keys" in `docs/usage.md`; `keyDown` in `shell/editor.js` | Not checked key by key. Mod-Shift-V is "paste words alone" here |
+| Keyboard shortcuts | `met` | "Keyboard" in `docs/api.md`; `keyDown` in `shell/editor.js` | Not checked key by key. Mod-Shift-V is "paste words alone" here |
 | Drop cursor, gap cursor, node selection | `met differently` | `showDrop`; a picture or a field picked by a click | A gap cursor is not needed: every place is text |
 | Read-only editors that accept programmatic transactions; `setEditable` | `met` | `view.setEditable`; `view.run(name, args, { force: true })` writes while it is off | — |
 

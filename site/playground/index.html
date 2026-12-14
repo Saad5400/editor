@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Playground · Editor</title>
+        <link rel="icon" href="data:," />
+        <style>
+            html,
+            body {
+                margin: 0;
+                height: 100%;
+                font: 14px/1.4 system-ui, sans-serif;
+                color: #1f2329;
+            }
+            body {
+                display: grid;
+                grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 320px;
+            }
+            header {
+                grid-column: 1 / -1;
+                display: flex;
+                flex-wrap: wrap;
+                gap: 6px 14px;
+                align-items: center;
+                padding: 8px 12px;
+                background: #f1f3f5;
+                border-bottom: 1px solid #dee2e6;
+            }
+            header a {
+                color: inherit;
+                font-weight: 600;
+                text-decoration: none;
+            }
+            header label {
+                display: inline-flex;
+                gap: 4px;
+                align-items: center;
+            }
+            select,
+            button,
+            textarea {
+                font: inherit;
+            }
+            #stage {
+                min-width: 0;
+                min-height: 0;
+            }
+            ed-editor {
+                height: 100%;
+            }
+            aside {
+                display: flex;
+                flex-direction: column;
+                gap: 8px;
+                padding: 10px 12px;
+                overflow: auto;
+                border-inline-start: 1px solid #dee2e6;
+                background: #fafbfc;
+            }
+            aside h2 {
+                margin: 6px 0 0;
+                font-size: 12px;
+                text-transform: uppercase;
+                letter-spacing: 0.04em;
+                color: #868e96;
+            }
+            aside textarea {
+                width: 100%;
+                box-sizing: border-box;
+                min-height: 56px;
+                font-family: ui-monospace, monospace;
+                font-size: 12px;
+            }
+            aside pre {
+                margin: 0;
+                max-height: 220px;
+                overflow: auto;
+                padding: 6px;
+                background: #fff;
+                border: 1px solid #dee2e6;
+                font-size: 12px;
+                white-space: pre-wrap;
+                word-break: break-word;
+            }
+            .row {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 6px;
+            }
+            body.dark ed-editor {
+                --ed-bar-back: #1f2329;
+                --ed-bar-ink: #e9ecef;
+                --ed-bar-line: #343a40;
+                --ed-bar-hover: #2b3036;
+                --ed-bar-on: #364fc7;
+                --ed-bar-on-line: #4c6ef5;
+                --ed-bar-field: #2b3036;
+                --ed-list-back: #1f2329;
+                --ed-list-ink: #e9ecef;
+                --ed-list-line: #343a40;
+                --ed-list-on: #2b3036;
+                --ed-tip-back: #000;
+                --ed-tip-ink: #fff;
+                --ed-ruler-back: #1f2329;
+                --ed-ruler-ink: #e9ecef;
+                background: #101214;
+            }
+            @media (max-width: 760px) {
+                body {
+                    grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+                }
+                aside {
+                    max-height: 38vh;
+                    border-inline-start: 0;
+                    border-top: 1px solid #dee2e6;
+                }
+                aside.closed > :not(h2:first-child) {
+                    display: none;
+                }
+            }
+        </style>
+    </head>
+    <body>
+        <header>
+            <a href="../index.html">← Docs</a>
+            <label>Sample <select id="sample">
+                <option value="en">English</option>
+                <option value="ar">العربية (RTL)</option>
+                <option value="blank">Blank</option>
+            </select></label>
+            <label><input id="suggest" type="checkbox" /> Suggesting</label>
+            <label><input id="readonly" type="checkbox" /> Read-only</label>
+            <label><input id="dark" type="checkbox" /> Dark bars</label>
+            <label><input id="spelling" type="checkbox" /> Spelling (8 MB)</label>
+            <span id="told"></span>
+        </header>
+        <div id="stage"></div>
+        <aside id="panel">
+            <h2 id="toggle">Console</h2>
+            <textarea id="command" spellcheck="false">view.run('set-heading', { level: 2 })</textarea>
+            <div class="row">
+                <button id="go">Run</button>
+                <button data-try="view.ask('blocks')">ask blocks</button>
+                <button data-try="view.look()">look()</button>
+                <button data-try="view.ask('titles')">ask titles</button>
+                <button data-try="view.count()">count()</button>
+            </div>
+            <pre id="out">The editor is in the variable <b>view</b>. Try a command above.</pre>
+            <h2>Export</h2>
+            <div class="row">
+                <button id="html">HTML</button>
+                <button id="text">Text</button>
+                <button id="snapshot">Snapshot</button>
+                <label><input id="word" type="file" accept=".docx" hidden /><button id="open">Open .docx…</button></label>
+            </div>
+        </aside>
+        <script type="module">
+            import '../shell/element.js';
+
+            const fonts = [
+                { family: 'Amiri', url: '../fonts/Amiri-Regular.ttf', fallback: true },
+                { family: 'Crimson Text', url: '../fonts/CrimsonText-Regular.ttf' },
+                { family: 'Readex Pro', url: '../fonts/ReadexPro-Variable.ttf', weight: 300, boldWeight: 600 },
+            ];
+            const SAMPLES = {
+                en:
+                    '<h1>Project proposal</h1>' +
+                    '<p>This proposal describes a <b>document editor</b> that lays out <i>real pages</i>, shared by several people at once.</p>' +
+                    '<h2>Goals</h2>' +
+                    '<ol><li>Pages on screen match the PDF exactly.</li><li>Arabic and English in one document.</li><li>Suggestions and comments for review.</li></ol>' +
+                    '<h2>Budget</h2>' +
+                    '<table><tr><td><b>Item</b></td><td><b>Cost</b></td></tr><tr><td>Design</td><td>$4,000</td></tr><tr><td>Build</td><td>$12,000</td></tr></table>' +
+                    '<blockquote><p>Type <b>/</b> at the start of a line for the insert menu, or select text for the formatting bar.</p></blockquote>' +
+                    '<p>النص العربي يجري من اليمين إلى اليسار في السطر نفسه.</p>',
+                ar:
+                    '<h1>مذكرة تفاهم</h1>' +
+                    '<p>تهدف هذه المذكرة إلى تنظيم التعاون بين <b>الطرف الأول</b> و<b>الطرف الثاني</b> في إعداد المستندات ومراجعتها.</p>' +
+                    '<h2>أولًا: نطاق التعاون</h2>' +
+                    '<ol><li>إعداد مسودات المستندات خلال عشرة أيام عمل.</li><li>مراجعة الملاحظات والرد عليها كتابةً.</li></ol>' +
+                    '<h2>ثانيًا: الجدول الزمني</h2>' +
+                    '<table><tr><td><b>المرحلة</b></td><td><b>المدة</b></td></tr><tr><td>الإعداد</td><td>أسبوعان</td></tr><tr><td>المراجعة</td><td>أسبوع</td></tr></table>' +
+                    '<p>English words such as <i>Memorandum of Understanding</i> sit inside Arabic lines.</p>',
+            };
+
+            const stage = document.getElementById('stage');
+            const out = document.getElementById('out');
+            const told = document.getElementById('told');
+            const show = (value) => {
+                out.textContent = typeof value === 'string' ? value : JSON.stringify(value, (key, v) => (typeof v === 'bigint' ? String(v) : v), 2);
+            };
+            const download = (name, data, type) => {
+                const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([data], { type })), download: name });
+                link.click();
+                URL.revokeObjectURL(link.href);
+            };
+
+            function open() {
+                const sample = document.getElementById('sample').value;
+                const arabic = sample === 'ar';
+                const editor = document.createElement('ed-editor');
+                editor.setAttribute('lang', arabic ? 'ar' : 'en');
+                editor.setAttribute('dir', arabic ? 'rtl' : 'ltr');
+                editor.setAttribute('fonts', JSON.stringify(fonts));
+                editor.setAttribute('toolbar', '');
+                editor.setAttribute('toolbar-rows', 'one');
+                editor.setAttribute('menus', '');
+                editor.setAttribute('reading', 'auto');
+                editor.setAttribute('placeholder', arabic ? 'اكتب هنا…' : 'Start writing…');
+                if (window.innerWidth >= 760) {
+                    editor.setAttribute('ruler', 'cm');
+                }
+                if (document.getElementById('spelling').checked) {
+                    editor.setAttribute('spelling', '');
+                }
+                editor.addEventListener('ready', ({ detail: { view } }) => {
+                    window.view = view;
+                    if (SAMPLES[sample]) {
+                        view.bring(SAMPLES[sample]);
+                    }
+                    view.onChange(() => (told.textContent = `${view.state.pages} page${view.state.pages === 1 ? '' : 's'}`));
+                    view.suggest(document.getElementById('suggest').checked, 'Reviewer');
+                    view.setEditable(!document.getElementById('readonly').checked);
+                    view.focus();
+                });
+                editor.addEventListener('failed', ({ detail }) => show(`Could not start: ${detail.reason}`));
+                stage.replaceChildren(editor);
+            }
+
+            document.getElementById('sample').addEventListener('change', open);
+            document.getElementById('spelling').addEventListener('change', open);
+            document.getElementById('suggest').addEventListener('change', (event) => window.view?.suggest(event.target.checked, 'Reviewer'));
+            document.getElementById('readonly').addEventListener('change', (event) => window.view?.setEditable(!event.target.checked));
+            document.getElementById('dark').addEventListener('change', (event) => document.body.classList.toggle('dark', event.target.checked));
+            document.getElementById('toggle').addEventListener('click', () => document.getElementById('panel').classList.toggle('closed'));
+            const evaluate = (code) => {
+                try {
+                    show(new Function('view', `return (${code});`)(window.view));
+                } catch (error) {
+                    show(String(error));
+                }
+            };
+            document.getElementById('go').addEventListener('click', () => evaluate(document.getElementById('command').value));
+            for (const button of document.querySelectorAll('[data-try]')) {
+                button.addEventListener('click', () => {
+                    document.getElementById('command').value = button.dataset.try;
+                    evaluate(button.dataset.try);
+                });
+            }
+            document.getElementById('html').addEventListener('click', () => show(window.view.html()));
+            document.getElementById('text').addEventListener('click', () => show(window.view.text()));
+            document.getElementById('snapshot').addEventListener('click', () => download('document.snapshot', window.view.snapshot(), 'application/octet-stream'));
+            document.getElementById('open').addEventListener('click', () => document.getElementById('word').click());
+            document.getElementById('word').addEventListener('change', async (event) => {
+                const file = event.target.files[0];
+                if (file) {
+                    show((await window.view.bringWord(file)) ? `Read ${file.name}` : `${file.name} is not a Word file`);
+                }
+            });
+            if (window.innerWidth < 760) {
+                document.getElementById('panel').classList.add('closed');
+            }
+            open();
+        </script>
+    </body>
+</html>

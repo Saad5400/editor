@@ -34,7 +34,7 @@ application's look. ADR 0053 (menus on the pages), ADR 0043 (cells picked from c
    or the application (a function). One switch for every bar, list and grip of the shell, so
    that an application that draws its own tips draws them all.
 7. Everything the shell draws takes its colours, corners, shadows and letters from CSS
-   variables, all listed in `docs/usage.md` (The look).
+   variables, all listed in `docs/theming.md`.
 
 ## Not done
 

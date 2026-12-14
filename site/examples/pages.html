@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Pages and PDF · Editor</title>
+        <link rel="stylesheet" href="style.css" />
+        <style>
+            main { flex: 1; min-height: 0; display: flex; }
+            #thumbs { width: 110px; overflow: auto; padding: 8px; background: #f8f9fa; border-inline-end: 1px solid #dee2e6; }
+            #thumbs canvas { display: block; margin: 0 auto 8px; box-shadow: 0 1px 3px rgb(0 0 0 / 0.2); cursor: pointer; }
+            @media (max-width: 600px) { #thumbs { display: none; } }
+        </style>
+    </head>
+    <body>
+        <div class="strip">
+            <a href="../examples.html">← Examples</a>
+            <select id="size"><option value="595x842">A4</option><option value="612x792">Letter</option><option value="420x595">A5</option></select>
+            <label><input type="checkbox" id="landscape" /> Landscape</label>
+            <select id="margins"><option value="72">Normal margins</option><option value="36">Narrow</option><option value="108">Wide</option></select>
+            <select id="numbers"><option value="foot-center">Numbers at foot</option><option value="head-end">Numbers at head</option><option value="none">No numbers</option></select>
+            <label><input type="checkbox" id="reading" /> Reading column</label>
+            <button id="pdf">Snapshot for PDF</button>
+        </div>
+        <main>
+            <div id="thumbs"></div>
+            <div class="pages" id="host"></div>
+        </main>
+        <pre class="out" id="out">PDF and Word files are made by the server or by editor-cli from the snapshot, with the same layout:
+  editor-cli print pdf --fonts fonts &lt; request.json &gt; document.pdf
+where request.json is {"snapshot": "&lt;the snapshot in base64&gt;"}.</pre>
+        <script type="module">
+            import { mount } from '../shell/mount.js';
+            import { FONTS } from './fonts.js';
+
+            const { view } = await mount(document.getElementById('host'), { fonts: FONTS, lang: 'en' });
+            const para = '<p>The engine breaks lines and pages itself, so the pages here are the pages of the PDF. Widows and orphans are kept apart, headings stay with the paragraph after them, and table header rows repeat on every page.</p>';
+            view.bring('<h1>Pages</h1>' + `<h2>Section one</h2>${para.repeat(6)}<h2>Section two</h2>${para.repeat(6)}`);
+            view.run('add-page-head', { text: 'Pages and PDF example' });
+
+            const value = (id) => document.getElementById(id).value;
+            const apply = () => {
+                const [w, h] = value('size').split('x').map(Number);
+                const wide = document.getElementById('landscape').checked;
+                const margin = Number(value('margins')) * 64;
+                view.pageSetup({
+                    'page-width': (wide ? h : w) * 64,
+                    'page-height': (wide ? w : h) * 64,
+                    'margin-top': margin,
+                    'margin-bottom': margin,
+                    'margin-start': margin,
+                    'margin-end': margin,
+                    'page-numbers': value('numbers'),
+                });
+            };
+            for (const id of ['size', 'landscape', 'margins', 'numbers']) {
+                document.getElementById(id).addEventListener('change', apply);
+            }
+            document.getElementById('reading').addEventListener('change', (event) => view.setReading(event.target.checked));
+            document.getElementById('pdf').addEventListener('click', () => {
+                const bytes = view.snapshot();
+                let binary = '';
+                bytes.forEach((byte) => (binary += String.fromCharCode(byte)));
+                const link = Object.assign(document.createElement('a'), {
+                    href: URL.createObjectURL(new Blob([JSON.stringify({ snapshot: btoa(binary), title: 'Pages example' })], { type: 'application/json' })),
+                    download: 'request.json',
+                });
+                link.click();
+            });
+
+            const thumbs = document.getElementById('thumbs');
+            let drawn = null;
+            view.onChange(({ docChanged, pages }) => {
+                if (!docChanged && drawn === view.state.pages) {
+                    return;
+                }
+                drawn = view.state.pages;
+                thumbs.replaceChildren();
+                for (let page = 0; page < view.state.pages; page++) {
+                    const canvas = document.createElement('canvas');
+                    view.thumbnail(page, canvas, 90);
+                    canvas.onclick = () => view.revealPage(page);
+                    thumbs.append(canvas);
+                }
+            });
+            apply();
+            if (window.innerWidth < 600) {
+                view.fitWidth();
+            }
+            window.view = view;
+        </script>
+    </body>
+</html>

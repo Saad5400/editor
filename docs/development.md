@@ -14,6 +14,7 @@ short form.
 | `uv`, Chromium for Playwright 1.63.0 | `web-test`, `sync-test` | `uv run --with playwright==1.63.0 playwright install chromium` |
 | `qpdf`, poppler (`pdftotext`, `pdftoppm`, `pdfinfo`) | `pdf-test`, `sync-test` | your package manager |
 | LibreOffice | the last part of `docx-test` | optional: without it the Word file is read back but not opened |
+| `mdbook`, `wasm-opt` (binaryen) | `cargo xtask site` | `cargo install mdbook --locked`; `wasm-opt` is optional |
 
 The release of Playwright is named in `tools/xtask/src/main.rs` because each release drives only
 the Chromium it downloaded itself.
@@ -40,6 +41,7 @@ and chaining `&& git commit` commits on a red gate.
 | `cargo xtask sync-test` | the server, two pages, the application's HTTP side, files | two minutes |
 | `cargo xtask wasm-test` | every test again inside 32-bit wasm, the kind of machine a browser is | minutes |
 | `cargo xtask pdf-test`, `docx-test` | the files, read back with tools from outside | seconds |
+| `cargo xtask site` | the docs site, playground and examples with a built editor, into `target/site` ([Maintenance](maintenance.md#the-docs-site)) | a minute after `web` |
 
 `ED_CASES=24 cargo test …` sets how many cases the random tests try — fewer while you work, many
 more for a long soak; without it each test tries its usual number.
@@ -61,10 +63,23 @@ Word files opened by LibreOffice.
 
 ## Where things are
 
+```
+crates/        the engine: model, layout, text, the plugin API, sync, PDF and Word writers
+plugins/       one crate per feature; each depends on the plugin API only
+products/clm/  the default product: its plugin list, roles, server, browser build, CLM's import
+bindings/      the engine for the browser (wasm), the server's rooms, and editor-cli
+shell/         the browser side: plain JavaScript modules, no build step
+site/          the docs site's book.toml, playground and examples
+tools/         cargo xtask, browser and file checks, mutation lists
+docs/          this guide, ADRs (docs/adr), the archive of old work logs
+fixtures/      openly licensed fonts and images the tests use
+dictionaries/  Hunspell dictionaries for spell checking, with their licences
+```
+
 `AGENTS.md` has the table of crates. The short version:
 
 - `crates/model` is the document: a tree whose every character and node has an id that never
-  changes, operations that can be applied in any order by different people and still agree,
+  changes, operations addressed by those ids (so edits made at once by different people still apply once the server has ordered them),
   suggestions, ranges, versions.
 - `crates/layout`, `crates/text`, `crates/inline` turn it into pages: shaping, line breaking in
   both directions, where a page ends, what a page draws.
@@ -96,9 +111,8 @@ line first (`docs/adr/0001` for the layers, `0002` for the plugin API).
   plants each in turn and reports which the tests caught. A survivor means a test is missing, or
   the code is doing nothing. Add to the list when you add a part.
 - **Decisions are written down.** `docs/adr/NNNN-….md`: what was decided, the test that enforces
-  each decision, and what is not built yet. `docs/archive/remaining.md` is the one list of what is
-  missing; an item leaves it in the commit that builds it. `docs/archive/status.md` says what is built and
-  what proves it.
+  each decision, and what is not built yet. The old backlog and work log are kept in
+  `docs/archive/` and no longer updated.
 
 ## Writing a test
 

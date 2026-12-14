@@ -61,7 +61,7 @@ that carry its name), ADR 0042 (a setting of one user's view).
    others than before the request, whatever made them so; `Engine.folded()` lists them. The
    shell: `view.fold(id, true | false)`, `view.folded()`, `foldsChanged` in what `onChange`
    hears, and `folded` on every record of `ask('clauses')`. Which clauses start folded is the
-   application's: the old editor's rule is three lines there (`docs/usage.md`).
+   application's: the old editor's rule is three lines there (`docs/forms.md`).
 
 ## Enforced by
 
