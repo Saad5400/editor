@@ -2418,6 +2418,72 @@ fn how_the_document_differs_from_an_earlier_version_is_shown_and_told_and_it_goe
 }
 
 #[test]
+fn a_field_a_setting_and_a_row_that_differ_from_an_earlier_version_are_told_by_name() {
+    let mut session = open(7);
+    let made = [
+        ("id", Arg::Str("who")),
+        ("name", Arg::Str("Buyer")),
+        ("type", Arg::Str("text")),
+        ("party", Arg::Str("4")),
+    ];
+    let start = Request::default()
+        .typed("Name ")
+        .run(field::INSERT_FIELD, &made)
+        .run(editing::SPLIT_BLOCK, &[])
+        .run(table::INSERT_TABLE, &[("rows", Arg::Int(2)), ("cols", Arg::Int(2))])
+        .layout(4);
+    send(&mut session, start);
+    let then = session.snapshot();
+    // Since then: the field filled and handed to another party, a row added, the sheet narrower, a word bold.
+    let filled = [("id", Arg::Str("who")), ("value", Arg::Str("Ali")), ("party", Arg::Str("5"))];
+    let narrow = [(document::PAGE_WIDTH, Arg::Int(i64::from(Au::points(300).0)))];
+    let changes = Request::default()
+        .run(field::SET_FIELD, &filled)
+        .run(table::ADD_ROW, &[])
+        .run(document::SET_PAGE, &narrow)
+        .press(DOC_START, false)
+        .press(3, true)
+        .run(marks::TOGGLE_BOLD, &[])
+        .layout(4);
+    assert!(send(&mut session, changes).results.iter().all(Result::is_ok));
+    let differs = told(&session.compare(&then)).unwrap();
+    let find = |what: &str| differs.iter().find(|record| record.contains(&pair("what", what))).cloned();
+    let object = find("object").unwrap_or_else(|| panic!("{differs:?}"));
+    for said in [("field", "who"), ("field-name", "Buyer"), ("keys", "field-party field-value")] {
+        assert!(object.contains(&pair(said.0, said.1)), "{object:?}");
+    }
+    for said in [("field-party", "5"), ("was-field-party", "4"), ("field-value", "Ali")] {
+        assert!(object.contains(&pair(said.0, said.1)), "{object:?}");
+    }
+    let settings = find("settings").unwrap_or_else(|| panic!("{differs:?}"));
+    assert!(settings.contains(&pair("keys", "page-width")), "{settings:?}");
+    let row = find("row").unwrap_or_else(|| panic!("{differs:?}"));
+    assert!(row.contains(&pair("how", "inserted")), "{row:?}");
+    assert!(find("restyled").is_some(), "{differs:?}");
+    // Looks left out: what only changed its look is neither told nor marked; the field still is.
+    let yellow =
+        |session: &Session| marks(session).0.iter().filter(|(found, _)| *found == Color(0xF59F_0055)).count();
+    assert_eq!(yellow(&session), 1);
+    session.show_looks(false);
+    let plain = told(&session.compare(&then)).unwrap();
+    assert!(plain.iter().all(|record| !record.contains(&pair("what", "restyled"))), "{plain:?}");
+    assert!(plain.iter().any(|record| record.contains(&pair("what", "object"))), "{plain:?}");
+    assert_eq!(yellow(&session), 0);
+    let against = Session::open_against(&plugins(), Arc::new(AllowAll), &session.snapshot(), &then).unwrap();
+    let mut against = against;
+    assert!(
+        told(&against.differences()).unwrap().iter().any(|record| record.contains(&pair("what", "restyled")))
+    );
+    against.show_looks(false);
+    assert!(
+        told(&against.differences())
+            .unwrap()
+            .iter()
+            .all(|record| !record.contains(&pair("what", "restyled")))
+    );
+}
+
+#[test]
 fn a_step_that_may_not_be_undone_now_waits_until_it_may() {
     let may = ed_product_clm::seated("owner");
     let mut session = Session::open_as(&plugins(), may, 7, 1, 0, &blank().unwrap().snapshot()).unwrap();
@@ -3575,7 +3641,8 @@ fn the_old_editor_s_review_cases_hold_for_suggestions_and_comments() {
         .iter()
         .map(|record| (said(record, "what"), said(record, "text"), said(record, "actor")))
         .collect();
-    assert_eq!(row, [("deleted".to_owned(), "second row".to_owned(), "21".to_owned())]);
+    let told_row = ("row".to_owned(), String::new(), String::new());
+    assert_eq!(row, [("deleted".to_owned(), "second row".to_owned(), "21".to_owned()), told_row]);
     // And they are shown: under the table they were taken out of, where a reader looks for them.
     assert_eq!(texts(&against), ["Before", "first row", "second row", ""]);
 

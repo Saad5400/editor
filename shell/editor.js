@@ -1546,8 +1546,12 @@ export class EditorView {
      * `link.version(seq)` gives it — and tell it: what was written since is laid over in green, what
      * only changed its look in yellow, a block that changed or moved in blue, and a red stroke stands
      * where something was taken out. Gives a record for each: `{ what, text, page, x, y, … }` with
-     * `what` one of `inserted`, `deleted`, `restyled`, `changed`, `moved`. Nothing for a snapshot
-     * shows the differences no longer. Null for a snapshot that cannot be read.
+     * `what` one of `inserted`, `deleted`, `restyled`, `changed`, `moved`; `object` for a field or
+     * picture whose settings changed, with what it says (`field`, `field-party`, …), `keys` naming
+     * those that changed and `was-<key>` for what each said then; `settings` for the document or a
+     * table, with `keys`; `row` or `column` with `how` (`inserted`, `deleted`). A changed or moved
+     * block says its own settings too (`clause`, …). Nothing for a snapshot shows the differences
+     * no longer. Null for a snapshot that cannot be read.
      */
     compare(snapshot = null) {
         const differs = answers(this.engine.compare(snapshot ?? new Uint8Array()));
@@ -1565,6 +1569,15 @@ export class EditorView {
      */
     differences() {
         return answers(this.engine.differences());
+    }
+
+    /** Whether what only changed its look is shown and told by `compare` and `differences`; on at first. */
+    showLooks(on) {
+        this.engine.show_looks(on === true);
+        for (const entry of this.shown.values()) {
+            entry.drawn = '';
+        }
+        this.draw();
     }
 
     /**

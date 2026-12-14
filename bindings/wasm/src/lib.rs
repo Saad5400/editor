@@ -83,6 +83,9 @@ pub struct Session {
     elsewhere: bool,
     /// How the document differs from the version it was opened against, where it was.
     against: Vec<(Args, Where)>,
+    /// What is laid over the text to show how it differs, looks included; and whether looks are shown.
+    compared: Vec<Marked>,
+    looks: bool,
     /// Which of the stretches an application asked a group to mark each one shown is.
     marked_as: BTreeMap<String, Vec<u32>>,
 }
@@ -224,7 +227,7 @@ struct Differs {
 /// How `now` differs from `old`: what was written since in green, what only changed its look in
 /// yellow, a block whose kind or setting changed or that was moved in blue; with `strokes`, a red
 /// stroke where something was taken out, and the record of it placed there.
-fn differences(now: &Document, old: &Document, strokes: bool) -> Differs {
+fn differences(registry: &Registry, now: &Document, old: &Document, strokes: bool) -> Differs {
     let differs = now.redline(old);
     let mut found = Differs { marked: Vec::new(), records: Vec::new(), gone: Vec::new() };
     let word = |text: &str| AttrValue::Str(Arc::from(text));
@@ -241,10 +244,12 @@ fn differences(now: &Document, old: &Document, strokes: bool) -> Differs {
     let stretches = [(&differs.inserted, "inserted", INSERTED), (&differs.restyled, "restyled", RESTYLED)];
     for (ranges, what, color) in stretches {
         for range in ranges.iter() {
-            for (piece, _) in now.char_props(range) {
+            for (piece, props) in now.char_props(range) {
                 let (Some(first), Some(last)) = (first_of(piece), last_of(piece)) else { continue };
                 let Some((text, ..)) = run(now, piece) else { continue };
                 let ends = (Anchor::Elem(first, Side::Before), Anchor::Elem(last, Side::After));
+                // An object — a field, a picture — whose settings changed is no matter of looks: blue.
+                let color = if what == "restyled" && text == "\u{FFFC}" { CHANGED } else { color };
                 found.marked.push(Marked {
                     from: ends.0,
                     to: ends.1,
@@ -255,8 +260,12 @@ fn differences(now: &Document, old: &Document, strokes: bool) -> Differs {
                 // Whose writing it is: the number every letter of theirs carries. What only
                 // changed its look says who wrote it, not who changed it.
                 let actor = AttrValue::Int(i64::try_from(piece.actor.get()).unwrap_or(i64::MAX));
-                let said =
+                let mut said =
                     Args::new().with("what", word(what)).with("text", word(&text)).with("actor", actor);
+                if text == "\u{FFFC}" {
+                    let then = old.char_props(piece).into_iter().next().map(|(_, props)| props);
+                    said = object_said(registry, said, &props, then.as_ref().filter(|_| what == "restyled"));
+                }
                 found.records.push((said, Where::Char(ends.0)));
             }
         }
@@ -265,6 +274,7 @@ fn differences(now: &Document, old: &Document, strokes: bool) -> Differs {
         for (piece, props) in old.char_props(range) {
             let Some((text, block, offset)) = run(old, piece) else { continue };
             let said = Args::new().with("what", word("deleted")).with("text", word(&text));
+            let said = if text == "\u{FFFC}" { object_said(registry, said, &props, None) } else { said };
             // Who took it out: the number their writing carries, where the document still knows.
             let said = match now.taken_out_by(piece) {
                 Some(who) => said.with("actor", AttrValue::Int(i64::try_from(who.get()).unwrap_or(i64::MAX))),
@@ -287,16 +297,139 @@ fn differences(now: &Document, old: &Document, strokes: bool) -> Differs {
             found.records.push((said, was.map_or(Where::Nowhere, Where::Char)));
         }
     }
+    blocks_told(registry, now, old, &differs, &mut found);
+    found
+}
+
+/// Blocks that changed or moved, with what they say of themselves and the settings that changed;
+/// blocks with no text whose settings changed; rows and columns added or taken out.
+fn blocks_told(
+    registry: &Registry,
+    now: &Document,
+    old: &Document,
+    differs: &ed_model::Redline,
+    found: &mut Differs,
+) {
+    let word = |text: &str| AttrValue::Str(Arc::from(text));
+    let attrs = |doc: &Document, node| -> BTreeMap<String, AttrValue> {
+        let attrs = doc.node(node).map(|node| {
+            let named = |(key, value, _): (_, Option<&AttrValue>, _)| {
+                Some((registry.schema().attr(key)?.0.to_string(), value?.clone()))
+            };
+            node.attrs().filter_map(named).collect()
+        });
+        attrs.unwrap_or_default()
+    };
     for (nodes, what) in [(&differs.changed, "changed"), (&differs.moved, "moved")] {
-        for node in nodes.iter().filter(|node| now.text_len(**node).is_some()) {
+        for node in nodes {
+            let (is, was) = (attrs(now, *node), attrs(old, *node));
+            let mut keys: Vec<&String> =
+                is.keys().chain(was.keys()).filter(|key| is.get(*key) != was.get(*key)).collect();
+            keys.dedup();
+            let keys = keys.into_iter().map(String::as_str).collect::<Vec<_>>().join(" ");
+            let short = is.iter().filter(|(key, value)| !said_already(key) && short(value));
+            let said = short.fold(Args::new(), |said, (key, value)| said.with(key, value.clone()));
+            let said = said.with("keys", word(&keys));
+            let Some(end) = now.text_len(*node) else {
+                // A block that holds no text — the document itself, a table: what it says of itself changed.
+                let place = if *node == now.root().id() { Where::Nowhere } else { Where::Block(*node) };
+                found.records.push((said.with("what", word("settings")), place));
+                continue;
+            };
             let text = now.text(*node).unwrap_or_default();
-            let end = now.text_len(*node).unwrap_or(0);
             let ends = now.anchor_at(*node, 0, Side::Before).zip(now.anchor_at(*node, end, Side::After));
             if let Some((from, to)) = ends {
                 found.marked.push(Marked { from, to, color: Color(CHANGED), struck: false, under: false });
             }
-            let said = Args::new().with("what", word(what)).with("text", word(&text));
+            let said = said.with("what", word(what)).with("text", word(&text));
             found.records.push((said, Where::Block(*node)));
+        }
+    }
+    // Rows and columns added to or taken from a table both have; a table added or taken whole is told by its text.
+    for (doc, other, set, how) in
+        [(now, old, &differs.inserted, "inserted"), (old, now, &differs.deleted, "deleted")]
+    {
+        for (grid, what) in lines_in(doc, set) {
+            if other.node(grid).is_some_and(|node| node.is_live()) {
+                let said = Args::new().with("what", word(what)).with("how", word(how));
+                found.records.push((said, Where::Block(grid)));
+            }
+        }
+    }
+}
+
+/// Keys a record of a difference says itself, which what a node or object says of itself does not take.
+fn said_already(key: &str) -> bool {
+    ["what", "text", "keys", "how", "actor", "page", "x", "y", "width", "height"].contains(&key)
+}
+
+/// A value short enough to be told with a difference: not a picture's bytes.
+fn short(value: &AttrValue) -> bool {
+    !matches!(value, AttrValue::Str(text) if text.len() > 200)
+}
+
+/// A record of an object — a field, a picture — with what it says of itself, by name. With what it
+/// said then, it is told as an `object` whose `keys` differ, each with what it said then as `was-` and
+/// its name.
+fn object_said(
+    registry: &Registry,
+    said: Args,
+    props: &ed_model::Props,
+    then: Option<&ed_model::Props>,
+) -> Args {
+    let name = |key| registry.schema().prop(key).map(|(name, _)| name.to_string());
+    let mut said = said;
+    for (key, value) in props.iter().filter(|(_, value)| short(value)) {
+        if let Some(name) = name(key).filter(|name| !said_already(name)) {
+            said = said.with(&name, value.clone());
+        }
+    }
+    let Some(then) = then else { return said };
+    let differ = |key: &ed_model::PropKey| props.get(*key) != then.get(*key);
+    let mut keys: Vec<String> =
+        props.iter().chain(then.iter()).map(|(key, _)| key).filter(differ).filter_map(name).collect();
+    keys.sort();
+    keys.dedup();
+    for (key, value) in then.iter().filter(|(key, value)| differ(key) && short(value)) {
+        if let Some(name) = name(key) {
+            said = said.with(&format!("was-{name}"), value.clone());
+        }
+    }
+    said.with("what", AttrValue::Str(Arc::from("object")))
+        .with("keys", AttrValue::Str(Arc::from(keys.join(" "))))
+}
+
+/// The rows and columns of a document's tables that a set holds, each with its table.
+fn lines_in(doc: &Document, set: &ed_base::IdRangeSet) -> Vec<(ed_model::NodeId, &'static str)> {
+    use ed_model::Body;
+    let mut found = Vec::new();
+    let mut stack = vec![Arc::clone(doc.root())];
+    while let Some(node) = stack.pop() {
+        if !node.is_live() {
+            continue;
+        }
+        match node.body() {
+            Body::Blocks(children) => stack.extend(children.iter().map(|child| Arc::clone(child.node()))),
+            Body::Grid(grid) => {
+                let live = |line: &&ed_model::Line| line.is_live();
+                for (lines, what) in [
+                    (grid.rows().filter(live).collect::<Vec<_>>(), "row"),
+                    (grid.cols().filter(live).collect(), "column"),
+                ] {
+                    found.extend(
+                        lines.iter().filter(|line| set.contains(line.id())).map(|_| (node.id(), what)),
+                    );
+                }
+                for row in grid.rows().filter(live) {
+                    stack.extend(
+                        grid.cols()
+                            .filter(live)
+                            .filter_map(|col| grid.cell(row.id(), col.id()))
+                            .map(Arc::clone),
+                    );
+                }
+            }
+            Body::Leaf | Body::Inline(_) => {}
         }
     }
     found
@@ -825,11 +958,11 @@ impl Session {
         if unrelated(&now, &old) {
             let (shown, marked, records) = by_words(&registry, &now, &old);
             let mut session = Self::of(&registry, may, 7, 1, 0, shown);
-            session.view.set_marked(COMPARED, marked);
+            session.mark_compared(marked);
             session.against = records;
             return Ok(session);
         }
-        let mut differs = differences(&now, &old, false);
+        let mut differs = differences(&registry, &now, &old, false);
         let (shown, back) = put_back(&registry, &now, &old, &differs.gone);
         for (record, from, to) in back {
             differs.marked.push(Marked { from, to, color: Color(DELETED), struck: true, under: false });
@@ -841,7 +974,7 @@ impl Session {
             }
         }
         let mut session = Self::of(&registry, may, 7, 1, 0, shown);
-        session.view.set_marked(COMPARED, differs.marked);
+        session.mark_compared(differs.marked);
         session.against = differs.records;
         Ok(session)
     }
@@ -868,6 +1001,8 @@ impl Session {
             suggests_as: None,
             elsewhere: false,
             against: Vec::new(),
+            compared: Vec::new(),
+            looks: true,
             marked_as: BTreeMap::new(),
         };
         // What the document came with — open suggestions, comments — shows from the start.
@@ -879,7 +1014,8 @@ impl Session {
     /// told as `compare` tells; nothing for a document opened by itself.
     pub fn differences(&self) -> Vec<u8> {
         let doc = self.view.editor().view();
-        let records = self.against.iter().map(|(said, place)| place.told(doc, said.clone())).collect();
+        let records = self.against.iter().filter(|(said, _)| self.tells(said));
+        let records = records.map(|(said, place)| place.told(doc, said.clone())).collect();
         let mut out = Out::default();
         self.told(records, None, &mut out);
         out.0
@@ -2075,7 +2211,7 @@ impl Session {
     pub fn compare(&mut self, snapshot: &[u8]) -> Vec<u8> {
         let mut out = Out::default();
         if snapshot.is_empty() {
-            self.view.set_marked(COMPARED, Vec::new());
+            self.mark_compared(Vec::new());
             self.told(Vec::new(), None, &mut out);
             return out.0;
         }
@@ -2084,12 +2220,30 @@ impl Session {
             return out.0;
         };
         let now = self.view.editor().view().clone();
-        let differs = differences(&now, &old, true);
-        let records = differs.records.iter().map(|(said, place)| place.told(&now, said.clone())).collect();
-        let marked = differs.marked;
-        self.view.set_marked(COMPARED, marked);
+        let differs = differences(self.view.editor().registry(), &now, &old, true);
+        let records = differs.records.iter().filter(|(said, _)| self.tells(said));
+        let records = records.map(|(said, place)| place.told(&now, said.clone())).collect();
+        self.mark_compared(differs.marked);
         self.told(records, None, &mut out);
         out.0
+    }
+
+    /// Whether what only changed its look is shown and told, in `compare` and `differences`: yellow
+    /// on the pages and `restyled` records. An object whose settings changed is told either way.
+    pub fn show_looks(&mut self, on: bool) {
+        self.looks = on;
+        let marked = core::mem::take(&mut self.compared);
+        self.mark_compared(marked);
+    }
+
+    fn mark_compared(&mut self, marked: Vec<Marked>) {
+        let shown = marked.iter().filter(|one| self.looks || one.color != Color(RESTYLED)).copied().collect();
+        self.view.set_marked(COMPARED, shown);
+        self.compared = marked;
+    }
+
+    fn tells(&self, said: &Args) -> bool {
+        self.looks || said.get("what") != Some(&AttrValue::Str(Arc::from("restyled")))
     }
 
     /// What going back to an earlier version would change, told as `compare` tells it but before
@@ -2105,7 +2259,7 @@ impl Session {
         let records = if unrelated(&old, now) {
             by_words(self.view.editor().registry(), &old, now).2
         } else {
-            differences(&old, now, false).records
+            differences(self.view.editor().registry(), &old, now, false).records
         };
         let records = records.into_iter().map(|(said, _)| Where::Nowhere.told(now, said)).collect();
         self.told(records, None, &mut out);
@@ -2286,6 +2440,10 @@ macro_rules! export {
 
             pub fn visible_hash(&self) -> String {
                 self.0.visible_hash()
+            }
+
+            pub fn show_looks(&mut self, on: bool) {
+                self.0.show_looks(on);
             }
 
             /// A document as it would read with every open suggestion taken, or every one left.
