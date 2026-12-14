@@ -13668,3 +13668,85 @@ fn paginated_word_prose_anchors_an_illustration_on_a_table_only_sheet() {
     assert!(table_has_mark(&world.registry.prose_on_pages(world.doc(), &world.pages).body));
     assert!(!table_has_mark(&world.registry.prose(world.doc(), world.pages.geometry()).body));
 }
+
+#[test]
+fn word_can_group_the_opening_lines_only_when_the_last_sheet_has_room() {
+    use ed_api::inline::Piece;
+    for (count, expected) in [(20, vec![8, 9, 16]), (24, vec![8, 16])] {
+        let mut world = World::new(sheet(260, 20 + 8 * 16));
+        world.write(&vec!["short"; count]);
+        world.settle();
+        let projected = world.registry.prose_on_pages(world.doc(), &world.pages);
+        let kept = projected
+            .body
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| {
+                let Piece::Text(p) = p else { return None };
+                p.block.rules.keep.with_next.then_some(i)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(kept, expected);
+    }
+}
+
+#[test]
+fn word_keeps_a_continuation_with_the_next_paragraph_before_a_short_final_sheet() {
+    use ed_api::inline::Piece;
+    for (count, keep) in [(14, true), (17, false)] {
+        let mut world = World::new(sheet(260, 20 + 8 * 16));
+        let mut paragraphs = vec!["short"; count];
+        paragraphs[6] = LATIN;
+        world.write(&paragraphs);
+        world.settle();
+        assert_eq!(world.pages.places().frames(world.block(6)).len(), 2);
+        let projected = world.registry.prose_on_pages(world.doc(), &world.pages);
+        let Piece::Text(p) = &projected.body[6] else { panic!("expected text") };
+        assert_eq!(p.block.rules.keep.with_next, keep);
+    }
+}
+
+#[test]
+fn word_projects_uniform_tall_font_lines_without_freezing_mixed_sizes() {
+    use ed_api::inline::{Leading, Piece};
+    for (to, expected) in [(4, Leading::Exact(pt(24))), (2, Leading::OfSize(1500))] {
+        let mut world = World::new(sheet(260, 500));
+        world.write(&["abcd"]);
+        world.run(paragraph::SET_LINE_HEIGHT, &Args::new().with("of-size", int(1500)));
+        world.pick(0, 0, to);
+        world.run(marks::SET_FONT, &Args::new().with("value", word("amiri")));
+        world.run(marks::SET_SIZE, &Args::new().with("value", int(i64::from(pt(16).0))));
+        world.settle();
+        let leading = |p: &Piece| {
+            let Piece::Text(p) = p else { panic!("expected text") };
+            p.block.leading
+        };
+        assert_eq!(leading(&world.registry.prose_on_pages(world.doc(), &world.pages).body[0]), expected);
+        assert_eq!(
+            leading(&world.registry.prose(world.doc(), world.pages.geometry()).body[0]),
+            Leading::OfSize(1500)
+        );
+    }
+}
+
+#[test]
+fn word_accounts_for_the_descender_below_a_tall_inline_picture() {
+    use ed_api::inline::Piece;
+    let mut world = World::new(sheet(260, 500));
+    world.write(&["a b"]);
+    world.picture(0, 1, 60, 48);
+    world.run(paragraph::SET_LINE_HEIGHT, &Args::new().with("of-size", int(1500)));
+    world.run(paragraph::SET_SPACING, &Args::new().with(paragraph::SPACE_BEFORE, int(i64::from(pt(12).0))));
+    let pages = world.settle();
+    let below = pieces(&pages[0], &world.pages.geometry())[0].text.para.shaped.strut.1;
+    assert!(below > Au::ZERO);
+    let gap = |p: &Piece| {
+        let Piece::Text(p) = p else { panic!("expected text") };
+        p.block.rules.space_before
+    };
+    assert_eq!(
+        gap(&world.registry.prose_on_pages(world.doc(), &world.pages).body[0]),
+        pt(12).minus(Au(below.0 / 2))
+    );
+    assert_eq!(gap(&world.registry.prose(world.doc(), world.pages.geometry()).body[0]), pt(12));
+}

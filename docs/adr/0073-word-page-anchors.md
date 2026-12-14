@@ -23,14 +23,26 @@ that size for proportional leading.
 Reflow in the reader can still change both page count and anchor locations.
 Measure numbered blocks and the printed positions of the artwork separately.
 
-Use the middle third of the space between the text margins when choosing
-a host. A deep footer can put the lower third of the sheet outside that
+Choose the paragraph whose center is nearest the target in the middle
+third of the text area. Prefer hosts in the middle half when available. A deep footer can put the lower third of the sheet outside that
 space. On a sheet containing only tables, use the first suitable table
 starting there. The Word writer already lifts its page drawings into a
 short paragraph just before the table. Skip annotated first cells.
 
-When the first paragraph starts at the top margin of a new single-column
-sheet, let it stay with the following block if both fit in the upper half
-of the body. Restrict this hint to whole blocks at a natural break. It
-adds no page breaks and leaves ordinary prose, clipboard contents and the
-source document untouched. Readers can still reflow the editable text.
+For single-column sheets, consider short neighboring blocks in the first
+half of the page. The first whole paragraph at the top stays with the next
+block. Additional pairs in the top third qualify only when there is room
+for the pair on the final sheet before the next manual break or document
+end. If the final sheet is less than a third full, keep a short continuation
+on the preceding page with its neighbor. Otherwise a reader can pull that
+line back, collapse the gap before the next paragraph and lose the final
+sheet. These hints introduce no manual breaks.
+
+For a one-line paragraph dominated by a tall inline picture, account for
+half the text descender in the gap above it. For text in a uniform family
+and size, use the measured line height when all lines have the same height,
+the natural font metrics would expand it and the current run has at least
+1.5 em of room. Preserve flexible leading for mixed sizes, mixed families,
+raised text and inline objects. The adjustment affects only the paginated
+projection. It leaves ordinary prose, clipboard contents and the source
+document untouched. Readers can still wrap lines differently.

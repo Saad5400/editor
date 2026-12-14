@@ -291,7 +291,15 @@ impl SheetHosts {
         // way into a margin where small reflows can move it to another page.
         let third = self.height.0.max(0).div_euclid(3);
         let target = self.top.plus(Au(y.minus(self.top).0.clamp(third, third.saturating_mul(2)))).0;
-        self.paragraphs.iter().min_by_key(|(at, _)| at.0.abs_diff(target)).map(|(_, i)| *i).or(self.table)
+        // A paragraph beyond a large table can be close to the target
+        // but too near the page edge to survive reflow.
+        let middle = self.top.plus(Au(self.height.0.div_euclid(2)));
+        let radius = self.height.0.max(0).div_euclid(4).cast_unsigned();
+        self.paragraphs
+            .iter()
+            .min_by_key(|(at, _)| (at.0.abs_diff(middle.0) > radius, at.0.abs_diff(target)))
+            .map(|(_, i)| *i)
+            .or(self.table)
     }
 }
 
@@ -304,6 +312,107 @@ fn table_host(grid: &mut Grid) -> Option<&mut Passage> {
     p.marks.is_empty().then_some(p)
 }
 
+/// Native page breaks are soft. A Word reader can reclaim enough room
+/// for a short paragraph to creep back across the break. Link nearby
+/// paragraphs only where there is space to absorb reflow before the
+/// next explicit break, without introducing any additional hard breaks.
+struct Placement {
+    index: usize,
+    start: usize,
+    end: usize,
+    top: Au,
+    bottom: Au,
+}
+
+fn keep_openings<'a>(
+    pages: &[ed_layout::Page],
+    body: &mut [Piece],
+    backwards: impl Iterator<Item = &'a Placement>,
+) {
+    let Some(mut last) = pages.len().checked_sub(1) else { return };
+    let mut next: Option<&Placement> = None;
+    for here in backwards {
+        let following = next.replace(here);
+        let Some(Piece::Text(p)) = body.get_mut(here.index) else { continue };
+        if p.block.rules.keep.break_before {
+            last = here.start.saturating_sub(1);
+            next = None;
+            continue;
+        }
+        let Some(after) = following else { continue };
+        if here.end == 0
+            || here.index.checked_add(1) != Some(after.index)
+            || here.end != after.start
+            || after.start != after.end
+        {
+            continue;
+        }
+        let Some(page) = pages.get(here.end) else { continue };
+        let height = page.sheet.body().block;
+        let top = page.sheet.top;
+        if after.bottom > top.plus(Au(height.0.div_euclid(2))) {
+            continue;
+        }
+        if here.start == here.end && here.top == top {
+            p.block.rules.keep.with_next = true;
+            continue;
+        }
+        if here.end >= last || here.bottom > top.plus(Au(height.0.div_euclid(3))) {
+            continue;
+        }
+        let Some(final_page) = pages.get(last) else { continue };
+        let used = final_page.body.size.block;
+        let available = final_page.sheet.body().block;
+        let fits = if here.start == here.end {
+            after.bottom.minus(here.top) <= available.minus(used)
+        } else {
+            // Losing a continuation line can suppress the following gap
+            // and pull a short final page back onto the preceding one.
+            here.end.checked_add(1) == Some(last) && used.times(3) <= available
+        };
+        p.block.rules.keep.with_next |= fits;
+    }
+}
+
+// A reader includes the text descender under an inline drawing. Native
+// layout shares that extra height above and below its baseline. Account
+// for the first half in the available gap, leaving the drawing free to grow.
+fn project_spacing(p: &mut Passage, para: &ed_inline::Para) {
+    let ed_inline::Leading::OfSize(thousandths) = p.block.leading else { return };
+    let Some(row) = para.rows.first() else { return };
+    let lead = row.height;
+    let size = row.line.size;
+    if row.line.tall == lead
+        && para.rows.len() == 1
+        && lead >= size.times(2)
+        && p.text.iter().any(|s| {
+            s.look
+                .object
+                .as_ref()
+                .is_some_and(|o| o.float.is_none() && matches!(o.shown, ed_inline::Shown::Picture(_)))
+        })
+    {
+        let below = para.shaped.strut.1;
+        p.block.rules.space_before = p.block.rules.space_before.minus(Au(below.0.div_euclid(2)));
+    }
+    let Some(first) = p.text.iter().find(|s| s.look.object.is_none()) else { return };
+    // For a uniform font with tall ascenders, an at-least line can grow
+    // past its requested depth. Preserve the actual line height only when
+    // there is 1.5 em of room for every run. Leave mixed typography alone.
+    let nominal = i64::from(p.look.size.0).saturating_mul(i64::from(thousandths)).div_euclid(1000);
+    if i64::from(size.0).saturating_mul(3) > nominal.saturating_mul(2)
+        && thousandths >= 1500
+        && row.line.ascent.plus(row.line.descent) > lead
+        && para.rows.iter().all(|r| r.height == lead && r.line.tall == Au::ZERO && r.line.size == size)
+        && p.text.iter().all(|s| match &s.look.object {
+            Some(o) => o.float.is_some(),
+            None => s.look.rise == Au::ZERO && s.look.size == size && s.look.families == first.look.families,
+        })
+    {
+        p.block.leading = ed_inline::Leading::Exact(lead);
+    }
+}
+
 impl Hosts {
     fn collect(
         pages: &ed_layout::Paginator,
@@ -311,53 +420,53 @@ impl Hosts {
         body: &mut [Piece],
         single_column: bool,
     ) -> Self {
+        let by_node: BTreeMap<_, _> = candidates.into_iter().collect();
         let mut hosts = Self::default();
-        let mut places = pages.places();
-        let mut opening: Option<(usize, usize)> = None;
-        for (node, index) in candidates {
-            let Some((number, rect)) = places.frame(node) else { continue };
-            let Some(page) = pages.pages().get(number) else { continue };
-            let top = page.sheet.top;
-            let height = page.sheet.body().block;
-            let sheet = hosts.0.entry(number).or_insert_with(|| SheetHosts {
-                top,
-                height,
-                paragraphs: Vec::new(),
-                table: None,
-            });
-            // Keep a short opening paragraph with its immediate neighbour
-            // when both fit in the first half of the native text area.
-            // This is a soft hint. Never introduce a manual page break.
-            let fits = rect.y.plus(rect.height) <= top.plus(Au(height.0.div_euclid(2)))
-                && (opening.is_some() || rect.y == top)
-                && places.frames(node).len() == 1;
-            if let Some((previous, start)) = opening.take()
-                && previous == number
-                && start.checked_add(1) == Some(index)
-                && fits
-                && let Some(Piece::Text(p)) = body.get_mut(start)
-            {
-                p.block.rules.keep.with_next = true;
-            }
-            match body.get_mut(index) {
-                Some(Piece::Text(p)) => {
-                    sheet.paragraphs.push((rect.y, index));
-                    if single_column
-                        && number > 0
-                        && rect.y == top
-                        && fits
-                        && !p.block.rules.keep.break_before
-                    {
-                        opening = Some((number, index));
+        let mut placements = BTreeMap::<usize, Placement>::new();
+        // Visit each page once. Only top-level passages and tables from
+        // the prose walk can host artwork or contribute a page hint.
+        for (number, page) in pages.pages().iter().enumerate() {
+            for (fragment, rect) in ed_layout::boxes_of_page(page) {
+                let Some(&index) = by_node.get(&fragment.node) else { continue };
+                let bottom = rect.y.plus(rect.height);
+                if let Some(previous) = placements.get_mut(&index) {
+                    if previous.end != number {
+                        previous.end = number;
+                        previous.top = rect.y;
+                        previous.bottom = bottom;
                     }
+                    continue;
                 }
-                Some(Piece::Grid(grid)) if sheet.table.is_none() => {
-                    if table_host(grid).is_some() {
-                        sheet.table = Some(index);
+                placements
+                    .insert(index, Placement { index, start: number, end: number, top: rect.y, bottom });
+                let sheet = hosts.0.entry(number).or_insert_with(|| SheetHosts {
+                    top: page.sheet.top,
+                    height: page.sheet.body().block,
+                    paragraphs: Vec::new(),
+                    table: None,
+                });
+                match body.get_mut(index) {
+                    Some(Piece::Text(p)) => {
+                        if let Some(piece) = fragment
+                            .payload
+                            .as_ref()
+                            .and_then(|v| v.as_any().downcast_ref::<ed_inline::TextPiece>())
+                        {
+                            project_spacing(p, &piece.para);
+                        }
+                        sheet.paragraphs.push((rect.y.plus(Au(rect.height.0.div_euclid(2))), index));
                     }
+                    Some(Piece::Grid(grid)) if sheet.table.is_none() => {
+                        if table_host(grid).is_some() {
+                            sheet.table = Some(index);
+                        }
+                    }
+                    _ => {}
                 }
-                _ => {}
             }
+        }
+        if single_column {
+            keep_openings(pages.pages(), body, placements.values().rev());
         }
         hosts
     }
@@ -753,7 +862,8 @@ impl Registry {
     /// Project overhanging objects onto the page for readers that clip them to
     /// the column or table cell. Page-pinned objects are attached to a body
     /// paragraph on their sheet. Short page openings can stay with their
-    /// neighbour in editable exports. Supply the settled layout of this document.
+    /// neighbour. The projection reads line spacing from the settled layout.
+    /// Supply the completed pages of this document.
     pub fn prose_on_pages(&self, doc: &Document, pages: &ed_layout::Paginator) -> Prose {
         self.read_prose(doc, pages.geometry(), Some(pages))
     }
@@ -878,5 +988,12 @@ mod tests {
         // A deep footer leaves less usable text area than the physical sheet.
         let inset = SheetHosts { top: Au(60), height: Au(600), table: Some(6), ..sheet };
         assert_eq!(inset.nearest(Au(855)), Some(3));
+        let across_table = SheetHosts {
+            top: Au(60),
+            height: Au(420),
+            table: None,
+            paragraphs: vec![(Au(185), 1), (Au(457), 2)],
+        };
+        assert_eq!(across_table.nearest(Au(510)), Some(1));
     }
 }
