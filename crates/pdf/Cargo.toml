@@ -10,6 +10,7 @@ license.workspace = true
 ed-base.workspace = true
 ed-display.workspace = true
 krilla.workspace = true
+png.workspace = true
 
 [lints]
 workspace = true

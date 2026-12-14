@@ -1,6 +1,8 @@
 //! Pages as a PDF file: what each page's display list draws, drawn again on paper. The same glyphs at
 //! the same places as on screen, with the text they stand for, so that it can be copied and searched.
 
+mod ink;
+
 use std::collections::BTreeMap;
 
 use ed_base::Au;
@@ -163,7 +165,10 @@ impl Writer<'_> {
         }
         let image = (self.sources.image)(src).and_then(|bytes| {
             let read: fn(krilla::Data, bool) -> Result<Image, String> = match bytes.get(..4) {
-                Some([0x89, b'P', b'N', b'G']) => Image::from_png,
+                Some([0x89, b'P', b'N', b'G']) => {
+                    let pixels = ink::extend(&bytes).unwrap_or(bytes);
+                    return Image::from_png(pixels.into(), true).ok();
+                }
                 Some([0xFF, 0xD8, ..]) => Image::from_jpeg,
                 Some([b'G', b'I', b'F', _]) => Image::from_gif,
                 Some([b'R', b'I', b'F', b'F']) => Image::from_webp,
