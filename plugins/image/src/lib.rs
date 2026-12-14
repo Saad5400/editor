@@ -69,13 +69,16 @@ pub const SET_IMAGE_PLACE: &str = "set-image-place";
 /// the picture or start after it, and none stands under it. Otherwise the picture lies over
 /// the text.
 pub const WRAP: &str = "image-wrap";
+/// True on a picture the text goes round: no line stands beside it, the text goes on under it, as
+/// Word's wrapping top and bottom.
+pub const CLEAR: &str = "image-clear";
 /// True on a picture that floats from the sheet's corner: its `image-x` and `image-y` are counted
 /// from the top left of the page its block starts on, not from its block's corner.
 pub const PAGE: &str = "image-page";
 /// True on a picture that floats under the text of its page, as a letterhead or a watermark lies.
 pub const BEHIND: &str = "image-behind";
 /// Say whether the text of a floating picture's block goes round it: the picture that is
-/// `index` among the document's, `value` true or false.
+/// `index` among the document's, `value` true or false; with `clear` true, only above and under it.
 pub const SET_IMAGE_WRAP: &str = "set-image-wrap";
 /// True on a picture that keeps its size and its place: nothing makes it larger or moves it
 /// until that is taken off.
@@ -129,7 +132,7 @@ fn told(doc: &Document, args: &Args) -> Vec<Told> {
                 if run.props().get(key(LOCKED)) == Some(&AttrValue::Bool(true)) {
                     said = said.with("locked", AttrValue::Bool(true));
                 }
-                for (name, told) in [(WRAP, "wraps"), (PAGE, "page"), (BEHIND, "behind")] {
+                for (name, told) in [(WRAP, "wraps"), (CLEAR, "clear"), (PAGE, "page"), (BEHIND, "behind")] {
                     if floats && run.props().get(key(name)) == Some(&AttrValue::Bool(true)) {
                         said = said.with(told, AttrValue::Bool(true));
                     }
@@ -198,6 +201,7 @@ fn look(props: &Props, style: &mut TextStyle) {
             page_relative: props.get(key(PAGE)) == Some(&AttrValue::Bool(true)),
             sheet_index: None,
             wrap: props.get(key(WRAP)) == Some(&AttrValue::Bool(true)),
+            clear: props.get(key(CLEAR)) == Some(&AttrValue::Bool(true)),
             behind: props.get(key(BEHIND)) == Some(&AttrValue::Bool(true)),
             said: match props.get(key(ALT)) {
                 Some(AttrValue::Str(said)) if !said.is_empty() => Some(Arc::clone(said)),
@@ -275,7 +279,7 @@ pub fn brought(
 pub fn floating(
     x: Option<&AttrValue>,
     y: Option<&AttrValue>,
-    flags: [Option<&AttrValue>; 3],
+    flags: [Option<&AttrValue>; 4],
 ) -> Option<Vec<(PropKey, Option<AttrValue>)>> {
     let far = |said: Option<&AttrValue>| match said {
         None => Some(None),
@@ -287,7 +291,7 @@ pub fn floating(
         return (y.is_none() && flags.iter().all(Option::is_none)).then(Vec::new);
     }
     let mut found = vec![(key(X), x), (key(Y), Some(y?))];
-    for (said, name) in flags.into_iter().zip([PAGE, BEHIND, WRAP]) {
+    for (said, name) in flags.into_iter().zip([PAGE, BEHIND, WRAP, CLEAR]) {
         match said {
             None | Some(AttrValue::Bool(false)) => {}
             Some(AttrValue::Bool(true)) => found.push((key(name), Some(AttrValue::Bool(true)))),
@@ -413,19 +417,26 @@ fn wrap(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
         Some(AttrValue::Bool(true)) => Some(AttrValue::Bool(true)),
         Some(_) => return Err(CommandError::BadArg(Arc::from("value"))),
     };
+    let clear = match args.get("clear") {
+        None | Some(AttrValue::Null | AttrValue::Bool(false)) => None,
+        Some(AttrValue::Bool(true)) => value.clone(),
+        Some(_) => return Err(CommandError::BadArg(Arc::from("clear"))),
+    };
     let (node, from, to) = numbered(tx, args)?;
-    let now = tx.doc().ids_between(node, from, to).is_some_and(|ids| {
-        ids.iter().any(|range| {
-            tx.doc()
-                .char_props(range)
-                .iter()
-                .any(|(_, props)| props.get(key(WRAP)) == Some(&AttrValue::Bool(true)))
+    let now = |name: &str| {
+        tx.doc().ids_between(node, from, to).is_some_and(|ids| {
+            ids.iter().any(|range| {
+                tx.doc()
+                    .char_props(range)
+                    .iter()
+                    .any(|(_, props)| props.get(key(name)) == Some(&AttrValue::Bool(true)))
+            })
         })
-    });
-    if kept(tx, (node, from, to)) || now == value.is_some() {
+    };
+    if kept(tx, (node, from, to)) || (now(WRAP) == value.is_some() && now(CLEAR) == clear.is_some()) {
         return Ok(Applied::NotApplicable);
     }
-    tx.set_props(node, from, to, vec![(key(WRAP), value)])?;
+    tx.set_props(node, from, to, vec![(key(WRAP), value), (key(CLEAR), clear)])?;
     Ok(Applied::Yes)
 }
 
@@ -478,6 +489,7 @@ impl Plugin for Image {
         r.prop(spec(ALT, ValueType::Str))?;
         r.prop(spec(LOCKED, ValueType::Bool))?;
         r.prop(spec(WRAP, ValueType::Bool))?;
+        r.prop(spec(CLEAR, ValueType::Bool))?;
         r.prop(spec(PAGE, ValueType::Bool))?;
         r.prop(spec(BEHIND, ValueType::Bool))?;
         r.command(&Name::new(SET_IMAGE_WRAP), wrap)?;

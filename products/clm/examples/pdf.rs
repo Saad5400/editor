@@ -146,6 +146,18 @@ fn main() {
     view.press(ed_engine::Motion::BlockDown, false);
     view.run(&Name::new(note::INSERT_NOTE), &Args::new().with("text", word("Approved by both parties.")))
         .unwrap();
+    // A picture floating at the start of a clause on a later page, its text only above and under it.
+    view.press(ed_engine::Motion::DocEnd, false);
+    for _ in 0..25 {
+        view.press(ed_engine::Motion::BlockUp, false);
+    }
+    let floating = Args::new().with("src", word("/fixtures/images/red.png")).with("width", side(160));
+    view.run(&Name::new(image::INSERT_IMAGE), &floating.with("height", side(50))).unwrap();
+    let second = || Args::new().with("index", AttrValue::Int(1));
+    let corner = second().with("x", AttrValue::Int(0)).with("y", AttrValue::Int(0));
+    view.run(&Name::new(image::SET_IMAGE_PLACE), &corner).unwrap();
+    let clear = second().with("value", AttrValue::Bool(true)).with("clear", AttrValue::Bool(true));
+    view.run(&Name::new(image::SET_IMAGE_WRAP), &clear).unwrap();
     view.layout(usize::MAX);
     let count = view.pages().pages().len();
     let lists: Vec<_> = (0..count).filter_map(|page| view.pages().show(page)).collect();

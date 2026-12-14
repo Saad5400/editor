@@ -1035,6 +1035,7 @@ fn object(shown: Shown, float: Option<(Au, Au)>) -> TextStyle {
         page_relative: false,
         sheet_index: None,
         wrap: false,
+        clear: false,
         behind: false,
         said: None,
         carried: None,
@@ -1134,6 +1135,17 @@ fn pictures_are_carried_in_the_file() {
         "{said}"
     );
     assert!(said.contains(r#"<wp:extent cx="1524000" cy="762000"/>"#) && said.contains("<wp:wrapNone/>"));
+    // The text going round it, at its sides or only above and under it.
+    for (clear, wrapped) in
+        [(false, r#"<wp:wrapSquare wrapText="bothSides"/>"#), (true, "<wp:wrapTopAndBottom/>")]
+    {
+        let mut round = floating.clone();
+        if let Some(object) = &mut round.object {
+            (object.wrap, object.clear) = (true, clear);
+        }
+        let said = only(Passage { room: Au::points(60), ..with_objects(round, 1) });
+        assert!(said.contains(wrapped) && !said.contains("<wp:wrapNone/>"), "{said}");
+    }
     let from_right = only(Passage { rtl: true, room: Au::points(400), ..with_objects(floating.clone(), 1) });
     // 400 - 30 - 120 points from the left.
     assert!(from_right.contains("<wp:posOffset>3175000</wp:posOffset></wp:positionH>"), "{from_right}");

@@ -51,6 +51,8 @@ pub struct Object {
     /// An object that floats takes room from the lines of its own block: they end before it or
     /// start after it, and none is set under it. Otherwise it lies over the text.
     pub wrap: bool,
+    /// Taking room so, it has no line beside it: the text goes on under it.
+    pub clear: bool,
     /// A floating object drawn under the text of its page, as Word's letterheads are.
     pub behind: bool,
     /// Words for whoever cannot see the object: what a file that keeps such words says of it.

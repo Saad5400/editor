@@ -194,7 +194,7 @@ fn run(args: &Args, under: &str) -> Result<Run, CommandError> {
             return Err(bad(&pictured));
         };
         let mut looks = image::brought(src, width, height, said("alt")).ok_or_else(|| bad(&pictured))?;
-        let flags = [said("page"), said("behind"), said("wrap")];
+        let flags = [said("page"), said("behind"), said("wrap"), said("clear")];
         looks.extend(image::floating(said("x"), said("y"), flags).ok_or_else(|| bad(&pictured))?);
         return Ok(Run { text: Arc::from(image::OBJECT.to_string()), looks, plain: false, object: None });
     }

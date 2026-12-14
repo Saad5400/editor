@@ -28,6 +28,8 @@ pub struct Kept {
     pub right: Au,
     pub top: Au,
     pub bottom: Au,
+    /// No line stands beside it.
+    pub clear: bool,
 }
 
 /// The lines of a grid a fragment rules, from its corner: where each of its rows starts and, last,

@@ -893,7 +893,11 @@ impl<'a> Book<'a> {
             return (open, "</wp:inline>");
         };
         // Text goes round it where it asks for that, and under it otherwise.
-        let wrapped = if object.wrap { r#"<wp:wrapSquare wrapText="bothSides"/>"# } else { "<wp:wrapNone/>" };
+        let wrapped = match (object.wrap, object.clear) {
+            (true, true) => "<wp:wrapTopAndBottom/>",
+            (true, false) => r#"<wp:wrapSquare wrapText="bothSides"/>"#,
+            _ => "<wp:wrapNone/>",
+        };
         // Counted from the left of the column, whichever side the block's lines start at.
         let from_left = if passage.rtl && !object.page_relative {
             passage.room.minus(across).minus(width)

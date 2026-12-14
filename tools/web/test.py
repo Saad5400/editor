@@ -5547,10 +5547,12 @@ def main():
                     const done = await view.bringWord(bytes, { sheet: true });
                     view.send(new window.wire.Request().layout(3));
                     const foot = window.wire.list(view.engine.page(0)).filter((item) => item.glyphs).length;
-                    return { sheet: found.sheet, head: found.head, foot: found.foot, done, pages: view.state.pages, blocks: view.ask('blocks').length, foot_drawn: foot, notes: view.ask('notes').map((note) => note.text), footed: !view.can('set-notes-place', { value: 'foot' }) };
+                    return { sheet: found.sheet, head: found.head, foot: found.foot, done, pages: view.state.pages, blocks: view.ask('blocks').length, foot_drawn: foot, notes: view.ask('notes').map((note) => note.text), footed: !view.can('set-notes-place', { value: 'foot' }), floating: view.ask('images').filter((image) => image.floats).map(({ wraps, clear, across, down }) => ({ wraps, clear, across, down })) };
                 }""", packed)
                 a4 = {'page-width': 38080, 'page-height': 53888, 'margin-top': 4608, 'margin-bottom': 4608, 'margin-start': 4608, 'margin-end': 4608, 'page-dir': 'rtl'}
                 check('opened as a new document, a Word file gives its sheet and the foot of its pages', opened['sheet'] == a4 and opened['head'] is None and opened['foot'] == {'text': 'صفحة {page} من {pages}', 'align': 'center'} and opened['done'] is True and opened['blocks'] > 8 and opened['pages'] >= 2, opened)
+                floating = opened['floating']
+                check('and a picture the text goes round only above and under, at its paragraph\'s corner', len(floating) == 1 and floating[0]['wraps'] is True and floating[0]['clear'] is True and abs(floating[0]['across']) <= 64 and floating[0]['down'] == 0, floating)
                 check('and its footnotes as notes at the foot of their pages', opened['notes'] == ['Approved by both parties.'] and opened['footed'] is True, (opened['notes'], opened['footed']))
             else:
                 print('web-test: no Word file of this editor here (cargo xtask docx-test leaves one), none is read back')

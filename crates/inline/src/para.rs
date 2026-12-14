@@ -28,6 +28,7 @@ pub(crate) struct Paint {
 }
 
 /// An object as it is drawn.
+#[allow(clippy::struct_excessive_bools, reason = "separate facts about where an object stands")]
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct Drawn {
     pub(crate) what: What,
@@ -39,6 +40,8 @@ pub(crate) struct Drawn {
     pub(crate) sheet_index: Option<usize>,
     /// Floating, it takes room from the lines of its block.
     pub(crate) wrap: bool,
+    /// And has none of them beside it.
+    pub(crate) clear: bool,
     /// Floating, it is drawn under the page's text.
     pub(crate) behind: bool,
     /// Centred on its line: how far it reaches below the baseline. Nothing for one that stands on it.
@@ -53,6 +56,7 @@ struct Hole {
     to: Au,
     top: Au,
     bottom: Au,
+    clear: bool,
 }
 
 /// The room left between a hole and the text beside it.
@@ -174,7 +178,9 @@ impl Setting<'_> {
         let (lead, room) = (self.lead(first), self.room(first));
         let ends = lead.plus(room);
         let (mut at_start, mut at_end, mut under) = (Au::ZERO, Au::ZERO, top);
+        let mut clear = false;
         for hole in holes.iter().filter(|hole| hole.top < top.plus(tall) && hole.bottom > top) {
+            clear |= hole.clear;
             // A hole takes the side its middle is nearer to.
             let middle = hole.from.0.saturating_add(hole.to.0).div_euclid(2);
             if middle < self.inline.0.div_euclid(2) {
@@ -185,7 +191,7 @@ impl Setting<'_> {
             under = under.max(hole.bottom);
         }
         let (at_start, at_end) = (at_start.max(Au::ZERO), at_end.max(Au::ZERO));
-        if room.minus(at_start).minus(at_end) < KEPT.min(room) && under > top {
+        if (clear || room.minus(at_start).minus(at_end) < KEPT.min(room)) && under > top {
             return Err(under);
         }
         Ok((at_start, at_end))
@@ -265,6 +271,7 @@ impl Para {
                         to: across.plus(drawn.width),
                         top: down,
                         bottom: down.plus(drawn.height),
+                        clear: drawn.clear,
                     })
                 },
             );
@@ -276,7 +283,7 @@ impl Para {
             } else {
                 (kept.left, kept.right)
             };
-            Hole { from, to, top: kept.top, bottom: kept.bottom }
+            Hole { from, to, top: kept.top, bottom: kept.bottom, clear: kept.clear }
         });
         let holes: Vec<Hole> = own.chain(others).collect();
         let mut rows: Vec<Row> = Vec::new();
@@ -998,6 +1005,7 @@ impl Payload for TextPiece {
                     right: left.plus(drawn.width),
                     top,
                     bottom: top.plus(drawn.height),
+                    clear: drawn.clear,
                 })
             })
             .collect()

@@ -30,4 +30,5 @@ user of Word reaches for once a picture floats.
 
 Text before the picture's block going round it (a picture drawn upward); tables and text in
 other holders going round it; text on both sides of one picture; a shape of the room other
-than the picture's box.
+than the picture's box. Text only above and under a picture, and Word's own such pictures read
+back, are ADR 0080.

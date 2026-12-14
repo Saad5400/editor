@@ -414,8 +414,39 @@ class Reader {
                 // What stands at the head or the foot of Word's pages lies under the text.
                 picture.float = { x, y, page: true, behind: Boolean(this.ends) || behind };
             }
+        } else if (anchor && this.depth === 0) {
+            const beside = this.beside(anchor, picture);
+            if (beside) {
+                picture.float = beside;
+            }
         }
         return picture;
+    }
+
+    /**
+     * Where a picture the text goes round stands from its paragraph's corner, in 1/64 point, and
+     * whether the text goes on only above and under it: null where it is not counted from its paragraph.
+     */
+    beside(anchor, picture) {
+        const clear = anchor.getElementsByTagNameNS(WP, 'wrapTopAndBottom').length > 0;
+        const round = clear || ['wrapSquare', 'wrapTight', 'wrapThrough'].some((name) => anchor.getElementsByTagNameNS(WP, name).length);
+        const [across, down] = ['positionH', 'positionV'].map((name) => anchor.getElementsByTagNameNS(WP, name)[0]);
+        const length = (at) => Number(at?.getElementsByTagNameNS(WP, 'posOffset')[0]?.textContent ?? 0) / 12700 * 64;
+        if (!round || !['paragraph', 'line'].includes(down?.getAttribute('relativeFrom')) || !Number.isFinite(length(down))) {
+            return null;
+        }
+        const offset = across?.getElementsByTagNameNS(WP, 'posOffset')[0] ? length(across) : null;
+        const align = across?.getElementsByTagNameNS(WP, 'align')[0]?.textContent.trim();
+        const left = this.placed(across?.getAttribute('relativeFrom'), Number.isFinite(offset) ? offset : null, align, picture.width, true);
+        if (left === null) {
+            return null;
+        }
+        const page = this.about.page;
+        const room = page.width - page.left - page.right;
+        // Word counts from the left; this editor from the side the paragraph's lines start at.
+        const x = this.rtl ? room - (left - page.left) - picture.width : left - page.left;
+        const far = (units) => Math.round(Math.min(Math.max(units, -FAR), FAR));
+        return { x: far(x), y: far(length(down)), wrap: true, ...(clear && { clear: true }) };
     }
 
     /** A picture drawn as Word draws a watermark, in a shape of its own: its file, its size, where it floats. */
@@ -588,6 +619,7 @@ class Reader {
         if (on(first(sources, 'bidi'))) {
             block.dir = 'rtl';
         }
+        this.rtl = block.dir === 'rtl';
         // Word's left and right mean the start and the end of a line, whichever side it starts at.
         block.align = { center: 'center', both: 'justify', distribute: 'justify', right: 'end', end: 'end' }[firstValue(sources, 'jc', 'val')] ?? null;
         // A page break asked for before this paragraph, by a break in the one before it.

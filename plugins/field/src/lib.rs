@@ -357,6 +357,7 @@ fn look(props: &Props, style: &mut TextStyle) {
             _ => None,
         },
         wrap: false,
+        clear: false,
         behind: false,
         said: None,
         carried: Some(Arc::from(carried(props))),

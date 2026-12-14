@@ -82,6 +82,9 @@ picture = links.get(blip.get(f'{R}embed'))
 check('the picture is in the file, as the file it was', picture and box.read(f'word/{picture}').startswith(b'\x89PNG'), picture)
 extent = signed.find('.//{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}extent')
 check('it is as large as the document says: 60 by 30 points', (extent.get('cx'), extent.get('cy')) == ('762000', '381000'), extent.attrib)
+WP = '{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}'
+anchors = [p.find(f'.//{WP}anchor') for p in paragraphs if p.find(f'.//{WP}anchor') is not None]
+check('a picture floats from its paragraph, the text only above and under it', len(anchors) == 1 and has(anchors[0], f'{WP}wrapTopAndBottom') and anchors[0].find(f'{WP}positionV').get('relativeFrom') == 'paragraph', [list(a) for a in anchors])
 
 tables = body.findall(f'{W}tbl')
 check('there is one table', len(tables) == 1, len(tables))
@@ -111,6 +114,19 @@ numbering = parts['word/numbering.xml']
 formats = [shape.find(f'{W}lvl/{W}numFmt').get(f'{W}val') for shape in numbering.iter(f'{W}abstractNum')]
 check('a part says what each list counts with', formats == ['decimal', 'decimal', 'lowerLetter'] and len(list(numbering.iter(f'{W}num'))) == 3, formats)
 
+def pushed(pdf):
+    """Whether a clause on some page starts a picture's height further down than the others."""
+    import re
+    layout = subprocess.run(['pdftotext', '-bbox', pdf, '-'], capture_output=True, text=True).stdout
+    most = 0
+    for page in layout.split('<page ')[1:]:
+        tops = [float(top) for top in re.findall(r'yMin="([\d.]+)"[^>]*>12,500<', page)]
+        gaps = [b - a for a, b in zip(tops, tops[1:])]
+        if len(gaps) >= 2:
+            most = max([most] + [gap - min(gaps) for gap in gaps if gap - min(gaps) < 80])
+    return most >= 45
+
+
 office = next((name for name in ['soffice', 'libreoffice'] if subprocess.run(['which', name], capture_output=True).returncode == 0), None)
 if office is None:
     print(f'docx-test: {checks} checks passed; LibreOffice is not here, so the file was not opened as Word would')
@@ -129,6 +145,7 @@ for said in ['Second Party', '12,500', 'Signed in Riyadh', 'approved', 'First Pa
     check(f'{said!r} is printed', ''.join(said.split()) in plain, plain[:300])
 first = ''.join(subprocess.run(['pdftotext', '-f', '1', '-l', '1', pdf, '-'], capture_output=True, text=True).stdout.split())
 check('the footnote is printed on the first page, under its text', 'Approvedbybothparties.' in first and first.index('Approvedbybothparties.') > first.index('SecondParty'), first[-300:])
+check('the text of the clause under the floating picture starts under it, not beside it', pushed(pdf))
 last = subprocess.run(['pdftotext', '-f', str(pages), '-l', str(pages), pdf, '-'], capture_output=True, text=True).stdout
 check('the foot of the last page says its number and how many there are', str(pages) in ''.join(c for c in last if c.isdigit() or c == ' ').split(), last[-200:])
 print(f'docx-test: {checks} checks passed, the file opened and printed by LibreOffice on {pages} pages')

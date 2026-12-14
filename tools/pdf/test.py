@@ -1,6 +1,6 @@
 """Check the PDF the contract example writes, with tools from outside: qpdf, pdftotext, pdftoppm.
 Usage: test.py contract.pdf [directory for pictures]"""
-import subprocess, sys, tempfile, os
+import re, subprocess, sys, tempfile, os
 from PIL import Image
 
 pdf = sys.argv[1]
@@ -44,6 +44,15 @@ for number in range(1, pages + 1):
 check('underlined Latin text is there', has('Signed in Riyadh'))
 first = ''.join(run('pdftotext', '-f', '1', '-l', '1', pdf, '-').stdout.split())
 check('the note stands at the foot of the first page, under its text', 'Approvedbybothparties.' in first and first.index('Approvedbybothparties.') > first.index('SecondParty'), first[-300:])
+
+layout = run('pdftotext', '-bbox', pdf, '-').stdout
+most = 0
+for sheet in layout.split('<page ')[1:]:
+    tops = [float(top) for top in re.findall(r'yMin="([\d.]+)"[^>]*>12,500<', sheet)]
+    gaps = [b - a for a, b in zip(tops, tops[1:])]
+    if len(gaps) >= 2:
+        most = max([most] + [gap - min(gaps) for gap in gaps if gap - min(gaps) < 80])
+check('the text of the clause under the floating picture starts under it, not beside it', most >= 45, most)
 
 # The first page as a picture: ink where the text is, the red of the picture, the lines of the table.
 subprocess.run(['pdftoppm', '-r', '72', '-f', '1', '-l', '1', '-png', pdf, os.path.join(shots, 'pdf')], check=True)

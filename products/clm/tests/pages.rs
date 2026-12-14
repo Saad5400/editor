@@ -209,6 +209,7 @@ fn tools() -> Arc<dyn Plugin> {
                     page_relative: false,
                     sheet_index: None,
                     wrap: false,
+                    clear: false,
                     behind: false,
                     said: None,
                     carried: None,
@@ -9347,6 +9348,15 @@ fn the_text_of_a_block_goes_round_a_picture_that_floats_and_asks_for_it() {
     assert!(round.len() > over.len(), "narrower lines are more lines");
     let told = world.registry.ask(&Name::new(image::IMAGES), world.doc(), &Args::new()).unwrap();
     assert_eq!(told[0].said.get("wraps"), Some(&AttrValue::Bool(true)));
+    // Only above and under it, as Word's top and bottom: no line beside it, the first under its foot.
+    let clear = nth().with("value", AttrValue::Bool(true)).with("clear", AttrValue::Bool(true));
+    world.run(image::SET_IMAGE_WRAP, &clear);
+    let apart = lines(&mut world);
+    assert!(apart.iter().all(|(x, ..)| *x == pt(10)) && apart[0].1 >= picture_bottom, "{apart:?}");
+    let told = world.registry.ask(&Name::new(image::IMAGES), world.doc(), &Args::new()).unwrap();
+    assert_eq!(told[0].said.get("clear"), Some(&AttrValue::Bool(true)));
+    world.run(image::SET_IMAGE_WRAP, &nth().with("value", AttrValue::Bool(true)));
+    assert_eq!(lines(&mut world), round);
     // At the other edge the lines end before it and start where they always do.
     world.run(image::SET_IMAGE_PLACE, &nth().with("x", far(200)).with("y", far(0)));
     let ending = lines(&mut world);
@@ -9417,6 +9427,14 @@ fn the_text_of_the_blocks_after_a_floating_picture_goes_round_it_too() {
     assert!(under.iter().all(|(x, _)| *x == pt(10)), "{round:?}");
     let first_under = round.iter().find(|(x, y)| *x == pt(10) && *y > top).unwrap();
     assert!(first_under.1 < foot.plus(pt(28)), "{round:?}");
+    // Only above and under it, the blocks after it have no line beside it either.
+    let clear = nth().with("value", AttrValue::Bool(true)).with("clear", AttrValue::Bool(true));
+    world.run(image::SET_IMAGE_WRAP, &clear);
+    let apart = starts(&mut world);
+    assert!(apart.iter().all(|(x, _)| *x == pt(10)), "{apart:?}");
+    assert!(apart.iter().filter(|(_, y)| *y > top).all(|(_, y)| *y >= foot), "{apart:?}");
+    world.run(image::SET_IMAGE_WRAP, &nth().with("value", AttrValue::Bool(true)));
+    assert_eq!(starts(&mut world), round);
     // Words written into the block before change nothing of that; taken off, all is as before.
     world.caret(2, 0);
     world.type_text("More. ");

@@ -182,6 +182,7 @@ impl Looks<'_> {
                 let height = Au(i32::try_from(scaled).unwrap_or(i32::MAX)).max(least);
                 let wrap = object.wrap && float.is_some();
                 Some(Drawn {
+                    clear: wrap && object.clear,
                     what: What::Picture(Arc::clone(src)),
                     width,
                     height,
@@ -204,6 +205,7 @@ impl Looks<'_> {
                     page_relative: false,
                     sheet_index: None,
                     wrap: false,
+                    clear: false,
                     behind: false,
                     under: Au::ZERO,
                 })
@@ -220,6 +222,7 @@ impl Looks<'_> {
                     page_relative: false,
                     sheet_index: None,
                     wrap: false,
+                    clear: false,
                     behind: false,
                     under: Au::ZERO,
                 })
@@ -257,6 +260,7 @@ impl Looks<'_> {
                     page_relative: object.page_relative,
                     sheet_index: object.sheet_index,
                     wrap: false,
+                    clear: false,
                     behind: object.behind && float.is_some(),
                     under: Au::ZERO,
                 })
@@ -613,6 +617,7 @@ impl TextBlock {
                 page_relative: false,
                 sheet_index: None,
                 wrap: false,
+                clear: false,
                 behind: false,
                 said: None,
                 carried: None,
