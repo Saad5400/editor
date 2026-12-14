@@ -2494,6 +2494,12 @@ def picture_checks(browser, url):
     over = page.evaluate(f"{view}.pages.style.cursor")
     check('a pressed picture has a frame with a handle at each corner, any of which makes it larger or smaller in its shape',
           frame is not None and abs(frame[2] - box[2]) < 2 and frame[4] == 4 and larger[0] > 120 and abs(larger[0] - 2 * larger[1]) <= 1 and larger[2] == 1 and over == 'grab', (frame, box, larger, over))
+    # Its frame and handles are a field's: the same line, and the same corner brackets in size, stroke and colour.
+    looks = page.evaluate(f"""(() => {{ const v = {view}; const field = document.createElement('div'); field.className = 'ed-field'; field.innerHTML = '<i data-at="nw"></i>'; v.pages.append(field);
+        const look = (frame) => {{ const corner = getComputedStyle(frame.querySelector('i[data-at=nw]'), '::before'); const hit = frame.querySelector('i[data-at=nw]').getBoundingClientRect();
+            return [getComputedStyle(frame).boxShadow, getComputedStyle(frame).borderRadius, corner.width, corner.borderTopWidth, corner.borderLeftWidth, corner.borderRightWidth, corner.borderTopColor, Math.round(hit.width), getComputedStyle(frame.querySelector('i[data-at=nw]')).cursor]; }};
+        const both = [look(document.querySelector('.ed-frame')), look(field)]; field.remove(); return both; }})()""")
+    check("a picture's frame and handles look as a field's", looks[0] == looks[1] and looks[0][3:6] == ['2px', '2px', '0px'], looks)
     # Kept as it is: it says so, and is neither floated nor cut until that is taken off.
     press('lock')
     kept = page.evaluate(f"[{images}[0].locked === true, {state('lock')}, {state('float')}, {state('crop')}]")
@@ -2505,6 +2511,20 @@ def picture_checks(browser, url):
     wrap_off = page.evaluate(state('wrap'))
     press('float')
     floats = page.evaluate(f"[{images}[0].floats, {state('float')}]")
+    # Floating, it keeps a handle at each corner; drawn by its upper one, its lower corner stays where it was, one step to take back.
+    frame = page.evaluate("(() => { const f = document.querySelector('.ed-frame'); const r = f.getBoundingClientRect(); return [r.left, r.top, [...f.querySelectorAll('i')].filter((i) => getComputedStyle(i).display !== 'none').length]; })()")
+    was = page.evaluate(f"{images}[0]")
+    page.mouse.move(frame[0], frame[1])
+    page.mouse.down()
+    page.mouse.move(frame[0] - 30, frame[1] - 15, steps=4)
+    page.mouse.up()
+    grown = page.evaluate(f"{images}[0]")
+    page.evaluate(f"{view}.undo()")
+    back = page.evaluate(f"{images}[0]")
+    check('a picture that floats is drawn larger by its upper corner, its lower corner staying, one step to take back',
+          frame[2] == 4 and grown['width'] > was['width'] + 20 * 64 and abs(grown['x'] + grown['width'] - was['x'] - was['width']) < 64
+          and abs(grown['y'] + grown['height'] - was['y'] - was['height']) < 64 and [back[k] for k in 'x y width height'.split()] == [was[k] for k in 'x y width height'.split()],
+          (frame, was, grown, back))
     # Floating, the text of its block goes round it where that is asked, and lies under it again.
     press('wrap')
     round_ = page.evaluate(f"[{images}[0].wraps === true, {state('wrap')}]")
@@ -4211,16 +4231,26 @@ def field_hands(page, place_of, screen, scale):
     back = texts()
     check('a field in its line is carried by the mouse into another line, keeping its name, one step to take back',
           ghost and line and '￼' in along[0] and along[1] == 'before  after' and 'moved' in ids and back == made, (ghost, line, made, along, ids, back))
-    # Let go off the text, it floats with its box where it was let go.
+    # Let go off the text, it floats with its box where it was let go; Escape on the way gives the move up.
     was = place_of('moved')
     left, top, wide, tall = page.evaluate(screen, was)
     page.mouse.move(left + wide / 2, top + tall / 2)
     page.mouse.down()
     page.mouse.move(left + wide / 2 + 40, top + tall / 2 + 120, steps=5)
+    page.keyboard.press('Escape')
+    page.mouse.up()
+    stayed = [place_of('moved'), texts(), page.locator('.ed-carried, .ed-drop-caret').count()]
+    page.mouse.move(left + wide / 2, top + tall / 2)
+    page.mouse.down()
+    page.mouse.move(left + wide / 2 + 40, top + tall / 2 + 120, steps=5)
     page.mouse.up()
     floated = place_of('moved')
-    check('a field in its line let go off the text floats where it was let go',
-          floated['floats'] is True and abs(floated['x'] - was['x'] - 40 * scale) < 64 and abs(floated['y'] - was['y'] - 120 * scale) < 64, (was, floated))
+    page.evaluate("window.editor.undo()")
+    unfloated = [place_of('moved'), texts()]
+    page.evaluate("window.editor.redo()")
+    check('a field in its line let go off the text floats where it was let go, one step to take back, and Escape gives the move up',
+          floated['floats'] is True and abs(floated['x'] - was['x'] - 40 * scale) < 64 and abs(floated['y'] - was['y'] - 120 * scale) < 64
+          and stayed == [was, made, 0] and unfloated == [was, made] and place_of('moved') == floated, (was, stayed, floated, unfloated))
     # Drawn by its upper corner at the start, the box grows that way and its other corner stays.
     left, top, wide, tall = page.evaluate(screen, floated)
     page.mouse.move(left + wide / 2, top + tall / 2)

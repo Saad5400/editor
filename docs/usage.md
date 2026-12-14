@@ -327,7 +327,7 @@ CSS variables, set on any element around the editor. The defaults are in bracket
 | What is picked, the caret, spelling | `--ed-selection-text` (optional ink for selected text), `--ed-selection` (the colour behind what is picked; the engine's light blue where unset), `--ed-cells-picked` (behind cells picked whole, from the line above them to the line under them; as `--ed-selection` where unset), `--ed-caret` (black), `--ed-spell-color` (the line under a word not known, red; `speller`'s `color` wins) |
 | Tips | `--ed-tip-back`, `--ed-tip-ink`, `--ed-tip-line`, `--ed-tip-radius` (6px), `--ed-tip-shadow`, `--ed-tip-font`, `--ed-tip-keys` |
 | Find and replace | `--ed-find-back`, `--ed-find-ink`, `--ed-find-line`, `--ed-find-accent`, `--ed-find-accent-ink`, `--ed-find-hover`, `--ed-find-radius` (10px), `--ed-find-shadow`, `--ed-find-font`, `--ed-find-pad` (8px), `--ed-find-gap` (6px), `--ed-find-item-height` (28px: buttons and the boxes to type in), `--ed-find-item-radius` (6px), `--ed-find-field-width` (190px) |
-| Fields | `--ed-field-over`, `--ed-field-frame`, `--ed-field-carried`, `--ed-field-carried-opacity`, `--ed-drop-chip`, `--ed-drop-chip-line` (the outline of a carried field beside the caret), `--ed-drop-caret` (the line where what is dragged would go) |
+| Fields | `--ed-field-over`, `--ed-field-frame` (the corner brackets of a field and a picture), `--ed-frame-line` (the line round them), `--ed-field-carried`, `--ed-field-carried-opacity`, `--ed-drop-chip`, `--ed-drop-chip-line` (the outline of a carried field beside the caret), `--ed-drop-caret` (the line where what is dragged would go) |
 | Ruler | `--ed-ruler-back`, `--ed-ruler-ink`, `--ed-ruler-accent`, `--ed-ruler-margin`, `--ed-ruler-font` |
 
 The grip, the sign and what they stand on also carry `part="grip"`, `part="plus"` and
@@ -857,16 +857,18 @@ A picture's file that the user pastes or drops on a page is put in where the car
 call `view.insertPicture(file)` with the `File` of a file input. Give `mount` an `upload(file)` that
 keeps the file and resolves with its address, and the document names the picture by that address;
 an `upload` that could not keep the file resolves with nothing, or fails — no picture is put in, and saying so to the user is yours;
-without one, a picture under about 3 MB is kept inside the document. A click on a picture picks it;
-its lower corner makes it larger or smaller. Drag the picture itself to put it in a line
+without one, a picture under about 3 MB is kept inside the document. A click on a picture picks it
+and frames it as a field is framed: a bracket at each corner draws it larger or smaller, the corner
+across staying, in its line or floating. Drag the picture itself to put it in a line
 or float it on the page. Hold Shift during the drag to float it even over text, or Ctrl
 (Command on a Mac) to use the nearest line. Escape cancels the drag. A locked picture stays put.
 
 For placement controls, `view.movePicture(view.pictureHeld(), { float: box })` floats the
 selected picture at the given page coordinates, and `view.movePicture(view.pictureHeld(), {})`
-returns it to its text anchor. Use `view.floatField(id, true)` or `view.floatField(id, false)`
-for fields. The `set-field` and `set-image-place` commands accept `'at-caret': true` to move
-the original object to the current caret and change placement in one transaction.
+returns it to its text anchor. A field is placed the same way, by dragging it: onto words it
+stands in their line, off the text it floats. The `set-field` and `set-image-place` commands
+accept `'at-caret': true` to move the original object to the current caret and change placement
+in one transaction.
 
 `view.insertPicture(file)` puts a picture in at the caret (kept by your `upload`, or inside the
 document when small); a file pasted or dropped on a page goes the same way. With

@@ -78,30 +78,24 @@ const STYLE = `
 .ed-block-handle { position: absolute; box-sizing: border-box; pointer-events: none; z-index: 1;
   background: var(--ed-block-handle-back, transparent); border: var(--ed-block-handle-border, 0 solid transparent); border-radius: var(--ed-block-handle-radius, 6px);
   box-shadow: var(--ed-block-handle-shadow, none); }
-.ed-frame { position: absolute; box-sizing: border-box; border: 1.5px solid #1c7ed6; pointer-events: none; z-index: 2; }
-.ed-frame i { position: absolute; width: 10px; height: 10px; margin: -6px; box-sizing: border-box; background: #fff; border: 1.5px solid #1c7ed6;
-  border-radius: 2px; pointer-events: auto; touch-action: none; }
-.ed-frame i[data-at='nw'] { left: 0; top: 0; cursor: nwse-resize; }
-.ed-frame i[data-at='ne'] { right: 0; top: 0; cursor: nesw-resize; }
-.ed-frame i[data-at='sw'] { left: 0; bottom: 0; cursor: nesw-resize; }
-.ed-frame i[data-at='se'] { right: 0; bottom: 0; cursor: nwse-resize; }
-.ed-frame.ed-kept i, .ed-frame.ed-floats i:not([data-at='se']) { display: none; }
-.ed-field { position: absolute; box-sizing: border-box; border-radius: 4px; pointer-events: none; z-index: 2; }
+.ed-frame, .ed-field { position: absolute; box-sizing: border-box; border-radius: 4px; pointer-events: none; z-index: 2; }
+.ed-frame, .ed-field:not(.ed-still) { box-shadow: inset 0 0 0 1px var(--ed-frame-line, rgb(28 126 214 / 0.45)); }
+.ed-frame.ed-kept { box-shadow: none; border: 1px dashed var(--ed-field-frame, #1c7ed6); }
 .ed-field.ed-hover { background: var(--ed-field-over, rgb(0 0 0 / 0.05)); }
-.ed-field i { position: absolute; width: 18px; height: 18px; pointer-events: auto; touch-action: none; }
+:is(.ed-frame, .ed-field) i { position: absolute; width: 18px; height: 18px; pointer-events: auto; touch-action: none; }
 .ed-field.ed-small i { width: 14px; height: 14px; }
-.ed-field i::before { content: ''; position: absolute; box-sizing: border-box; width: 10px; height: 10px; border: 0 solid var(--ed-field-frame, #1c7ed6);
+:is(.ed-frame, .ed-field) i::before { content: ''; position: absolute; box-sizing: border-box; width: 10px; height: 10px; border: 0 solid var(--ed-field-frame, #1c7ed6);
   filter: drop-shadow(0 0 1px rgb(255 255 255 / 0.85)); }
 .ed-field.ed-small i::before { width: 7px; height: 7px; }
-.ed-field i[data-at='nw'] { left: 0; top: 0; transform: translate(-50%, -50%); cursor: nwse-resize; }
-.ed-field i[data-at='ne'] { right: 0; top: 0; transform: translate(50%, -50%); cursor: nesw-resize; }
-.ed-field i[data-at='sw'] { left: 0; bottom: 0; transform: translate(-50%, 50%); cursor: nesw-resize; }
-.ed-field i[data-at='se'] { right: 0; bottom: 0; transform: translate(50%, 50%); cursor: nwse-resize; }
-.ed-field i[data-at='nw']::before { left: calc(50% - 2px); top: calc(50% - 2px); border-top-width: 2px; border-left-width: 2px; border-top-left-radius: 4px; }
-.ed-field i[data-at='ne']::before { right: calc(50% - 2px); top: calc(50% - 2px); border-top-width: 2px; border-right-width: 2px; border-top-right-radius: 4px; }
-.ed-field i[data-at='sw']::before { left: calc(50% - 2px); bottom: calc(50% - 2px); border-bottom-width: 2px; border-left-width: 2px; border-bottom-left-radius: 4px; }
-.ed-field i[data-at='se']::before { right: calc(50% - 2px); bottom: calc(50% - 2px); border-bottom-width: 2px; border-right-width: 2px; border-bottom-right-radius: 4px; }
-.ed-field.ed-still i { display: none; }
+:is(.ed-frame, .ed-field) i[data-at='nw'] { left: 0; top: 0; transform: translate(-50%, -50%); cursor: nwse-resize; }
+:is(.ed-frame, .ed-field) i[data-at='ne'] { right: 0; top: 0; transform: translate(50%, -50%); cursor: nesw-resize; }
+:is(.ed-frame, .ed-field) i[data-at='sw'] { left: 0; bottom: 0; transform: translate(-50%, 50%); cursor: nesw-resize; }
+:is(.ed-frame, .ed-field) i[data-at='se'] { right: 0; bottom: 0; transform: translate(50%, 50%); cursor: nwse-resize; }
+:is(.ed-frame, .ed-field) i[data-at='nw']::before { left: calc(50% - 2px); top: calc(50% - 2px); border-top-width: 2px; border-left-width: 2px; border-top-left-radius: 4px; }
+:is(.ed-frame, .ed-field) i[data-at='ne']::before { right: calc(50% - 2px); top: calc(50% - 2px); border-top-width: 2px; border-right-width: 2px; border-top-right-radius: 4px; }
+:is(.ed-frame, .ed-field) i[data-at='sw']::before { left: calc(50% - 2px); bottom: calc(50% - 2px); border-bottom-width: 2px; border-left-width: 2px; border-bottom-left-radius: 4px; }
+:is(.ed-frame, .ed-field) i[data-at='se']::before { right: calc(50% - 2px); bottom: calc(50% - 2px); border-bottom-width: 2px; border-right-width: 2px; border-bottom-right-radius: 4px; }
+.ed-frame.ed-kept i, .ed-field.ed-still i { display: none; }
 .ed-carried { position: absolute; box-sizing: border-box; border-radius: 3px; background: var(--ed-field-carried, transparent);
   border: 1px solid var(--ed-field-frame, #1c7ed6); opacity: var(--ed-field-carried-opacity, 0.6); pointer-events: none; z-index: 3; overflow: hidden; }
 .ed-drop-chip { position: absolute; box-sizing: border-box; border: 1px solid var(--ed-drop-chip-line, rgb(74 114 187 / 0.4)); border-radius: 4px;
@@ -1951,7 +1945,7 @@ export class EditorView {
 
     /**
      * The picture last pressed on has a frame round it, with a handle at each corner to draw it
-     * larger or smaller by (one that floats: at its lower corner; one kept as it is: none).
+     * larger or smaller by, as a field's (one kept as it is: none).
      */
     placeFrame() {
         const found = this.pictured && this.editable && !this.grab ? this.pictureHeld() : null;
@@ -3092,7 +3086,11 @@ export class EditorView {
         }
         if (picture) {
             if (corner && moved) {
-                this.run('set-image-size', { index, width: Math.round(box.width), height: Math.round(box.height) }, { still: true });
+                // As a field's: the corner across from the one drawn stays where it is.
+                this.together(() => {
+                    this.run('set-image-size', { index, width: Math.round(box.width), height: Math.round(box.height) }, { still: true });
+                    if (field.floats) this.shiftPicture(index, { x: box.x, y: box.y });
+                });
             } else if (moved) {
                 this.together(() => this.shiftPicture(index, { x: field.x + box.across, y: field.y + box.down }));
             } else {
@@ -3238,17 +3236,6 @@ export class EditorView {
             const place = float ? { x: 0, y: 0, 'page-relative': false } : { x: null, y: null };
             const moved = this.run('set-field', { id: field.id, 'at-caret': true, ...place, ...size }, { still: true });
             if (float && moved?.changed) this.shift(field.id, float.x, float.y);
-        });
-    }
-
-    /** Switch a field in place, keeping its original text anchor for the return trip. */
-    floatField(id, floating) {
-        const field = this.fieldsKnown().find(item => item.id === id);
-        if (!this.editable || this.without.includes('editing') || !field || field.floats === floating) return;
-        this.together(() => {
-            const place = floating ? { x: 0, y: 0 } : { x: null, y: null };
-            this.run('set-field', { id, ...place }, { still: true });
-            if (floating) this.shift(id, field.x, field.y);
         });
     }
 
