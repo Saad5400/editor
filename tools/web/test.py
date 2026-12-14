@@ -6257,10 +6257,10 @@ def main():
         tap = printed.evaluate("(() => { const e = window.editor, s = e.spot(e.ask('images')[0]), b = e.pages.getBoundingClientRect(); return [b.left + s.left + 10, b.top + s.top + 10, e.host.scrollTop]; })()")
         printed.touchscreen.tap(tap[0], tap[1])
         printed.wait_for_selector('.ed-printed')
-        tapped = printed.evaluate("[document.querySelector('.ed-printed').textContent, window.editor.host.scrollTop]")
+        tapped = printed.evaluate("(() => { const e = window.editor, card = document.querySelector('.ed-printed').getBoundingClientRect(), i = e.boxOf(e.ask('images')[0]); return [document.querySelector('.ed-printed').textContent, e.host.scrollTop, card.right <= i.left || card.left >= i.left + i.width, card.toJSON(), i]; })()")
         printed.evaluate("window.editor.setReading(false)")
         after = printed.evaluate("({ field: window.editor.ask('fields').find((f) => f.id === 'floats'), image: window.editor.ask('images')[0], text: window.editor.ask('blocks').map((b) => b.text).join('|') })")
-        check('a tapped picture that floats shows its printed page too, the column not moved, and nothing of the document changed', gone == 0 and str(before['image']['page'] + 1) in tapped[0] and abs(tapped[1] - tap[2]) < 2 and after['text'] == before['text'] and all(after[kind][side] == before[kind][side] for kind in ('field', 'image') for side in ('page', 'x', 'y')), (gone, tapped, tap, after))
+        check('a tapped picture that floats shows its printed page too, beside it where there is room, the column not moved, and nothing of the document changed', tapped[2] and gone == 0 and str(before['image']['page'] + 1) in tapped[0] and abs(tapped[1] - tap[2]) < 2 and after['text'] == before['text'] and all(after[kind][side] == before[kind][side] for kind in ('field', 'image') for side in ('page', 'x', 'y')), (gone, tapped, tap, after))
         printed.close()
         # A box shown large to be filled on a telephone fills the window's width, stands above what a keyboard leaves of the window, and goes back as it was; the document is untouched.
         large = browser.new_page(viewport={'width': 390, 'height': 800}, has_touch=True)

@@ -1900,9 +1900,12 @@ export class EditorView {
         }
         const found = this.printed && (picture ?? field);
         if (found?.page !== undefined) {
-            // Under it: a finger's menu stands above what it picked.
+            // Beside it where there is room, else under it: a finger's menu stands above what it picked and a page's own menu under it.
             const spot = this.spot(found);
-            Object.assign(this.printed.style, { left: `${spot.left}px`, top: `${spot.top + found.height * (this.scale / AU) + 24}px` });
+            const [wide, high, card] = [found.width * (this.scale / AU), found.height * (this.scale / AU), this.printed.offsetWidth];
+            const [from, to] = [this.host.scrollLeft, this.host.scrollLeft + this.host.clientWidth];
+            const left = spot.left - card - 8 >= from + 4 ? spot.left - card - 8 : spot.left + wide + 8 + card <= to - 4 ? spot.left + wide + 8 : null;
+            Object.assign(this.printed.style, left === null ? { left: `${spot.left}px`, top: `${spot.top + high + 24}px` } : { left: `${left}px`, top: `${spot.top}px` });
         }
     }
 
