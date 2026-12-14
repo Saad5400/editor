@@ -644,13 +644,10 @@ export class EditorView {
 
     /**
      * The colour a CSS variable of the page says, as the canvas paints it; null where it says none.
-     * Read again only when the page's style may have changed: once a frame.
+     * Share values between sheets of the same draw. A theme can change between draws in one frame.
      */
     cssColor(name) {
-        const now = typeof performance === 'undefined' ? 0 : Math.floor(performance.now() / 16);
-        if (this.inks?.frame !== now) {
-            this.inks = { frame: now, said: new Map(), style: getComputedStyle(this.host) };
-        }
+        this.inks ??= { said: new Map(), style: getComputedStyle(this.host) };
         if (!this.inks.said.has(name)) {
             const said = this.inks.style.getPropertyValue(name).trim();
             let ink = null;
@@ -1198,6 +1195,7 @@ export class EditorView {
      * Says how many are shown.
      */
     standIn(stretches = []) {
+        this.inks = null;
         const color = (value, name) => rgba(value ?? this.cssColor(name));
         const request = new Request().word(stretches.length);
         const targets = [];
@@ -1924,6 +1922,7 @@ export class EditorView {
 
     /** Show the pages in the window, and only those. */
     draw() {
+        this.inks = null;
         const { pages } = this.state;
         this.size();
         const step = this.pageHeight + this.gap;

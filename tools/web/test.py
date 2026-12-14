@@ -815,6 +815,24 @@ def round_four_checks(browser, url):
     later = page.evaluate(f"{view}.fontsLoaded()")
     check('only the fonts the document names are fetched at the start, and a family chosen later is fetched then',
           start[0] == ['amiri'] and start[1] == ['fonts', 'program', 'ready', 'room', 'start'] and first == ['Amiri-Regular.ttf'] and later == ['amiri', 'crimson'], (start, first, later))
+    # A component can synchronously restyle and repaint within a single animation frame.
+    colours = page.evaluate(f"""() => {{
+        const v = {view};
+        const style = {element}.style;
+        const now = performance.now;
+        try {{
+            performance.now = () => 8000;
+            return ['#010203','#040506'].map(ink => {{
+                style.setProperty('--ed-selection', ink);
+                v.draw();
+                return v.cssColor('--ed-selection');
+            }});
+        }} finally {{
+            performance.now = now;
+            style.removeProperty('--ed-selection');
+        }}
+    }}""")
+    check('a second draw in one frame sees a new selection colour', colours == ['#010203','#040506'], colours)
     # What is picked and the caret are painted in the page's colours.
     page.evaluate(f"{element}.style.cssText = '--ed-selection: rgb(0 200 0 / 0.5); --ed-caret: rgb(220 0 0)'")
     page.evaluate(f"(() => {{ const v = {view}; v.run('pick-block', {{ ref: v.ask('blocks')[0].id, from: 0, to: 10 }}); v.draw(); }})()")
