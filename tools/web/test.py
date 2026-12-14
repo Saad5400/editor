@@ -1551,6 +1551,16 @@ def look_checks(browser, url):
     check('a sign is put in from a box of signs, and the titles are listed with their pages and brought up to date in one step',
           signed == ['Intro§', 0] and listed == [['Intro§', None], ['First part\t1', 'contents-0'], ['Second part\t1', 'contents-1'], ['First part', None]] and indent
           and count == 3 and again == ['First part\t1', 'Second part\t1', 'Third part\t2'] and undone == 2, (signed, listed, indent, count, again, undone))
+    # And by itself, a while after the user's own change, as part of that change's step.
+    lines = f"{view}.ask('blocks').filter((block) => /^contents-/.test(block.ref ?? '')).map((block) => block.text)"
+    page.keyboard.press('ControlOrMeta+End')
+    page.keyboard.type(' again')
+    page.wait_for_timeout(1500)
+    kept = page.evaluate(lines)
+    page.evaluate(f"{view}.undo()")
+    page.wait_for_timeout(1000)
+    back = page.evaluate(lines)
+    check('the list of titles is brought up to date by itself after a change, and taken back with it', kept == ['First part\t1', 'Second part\t1', 'Third part again\t2'] and back == ['First part\t1', 'Second part\t1'], (kept, back))
     # Escape, then Tab, leaves the pages; Tab alone is the text's. The field that takes keys says what it is.
     page.evaluate(f"{view}.focus()")
     page.keyboard.press('Tab')

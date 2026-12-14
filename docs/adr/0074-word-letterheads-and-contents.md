@@ -45,4 +45,5 @@ the pictures in their lines, at the top of the head; the contents as words with 
 - A picture keeps its own shape inside its box (ADR 0072): one Word stretches to another shape
   is drawn smaller, in the middle of its box.
 - Fading, a watermark of words, Word's links from a line of the contents to its title.
-- Contents brought up to date at every edit; a level range (`\o "1-3"`) other than all titles.
+- A level range (`\o "1-3"`) other than all titles. Contents are brought up to date after
+  every change of the user's since ADR 0078.

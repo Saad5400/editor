@@ -1467,11 +1467,15 @@ export class EditorView {
     }
 
     undo() {
-        return this.send(new Request().undo(), true);
+        const answer = this.send(new Request().undo(), true);
+        clearTimeout(this.contentsDue);
+        return answer;
     }
 
     redo() {
-        return this.send(new Request().redo(), true);
+        const answer = this.send(new Request().redo(), true);
+        clearTimeout(this.contentsDue);
+        return answer;
     }
 
     /** Commits from the server, as byte arrays. */
@@ -1655,6 +1659,9 @@ export class EditorView {
             answer.gaveUp = step.gaveUp;
         }
         this.state = { pages: answer.pages, caret: answer.caret, complete: answer.complete };
+        if (answer.docChanged && !commits && !this.freshening) {
+            this.keepContents();
+        }
         // A matching server acknowledgement leaves the displayed document untouched.
         const confirmed = commits && !answer.docChanged && !answer.foldsChanged && !answer.selectionChanged
             && were?.complete && answer.complete && were.pages === answer.pages && !answer.results[0]?.refused;
@@ -4379,6 +4386,31 @@ export class EditorView {
             });
         });
         return titles.length;
+    }
+
+    /**
+     * A while after the user's own change, the list `contents()` wrote, or a Word file's, is
+     * written again from the titles and their pages, as part of that change's step to take back.
+     * Not while they compose, suggest or only read.
+     */
+    keepContents() {
+        clearTimeout(this.contentsDue);
+        this.contentsDue = setTimeout(() => {
+            if (this.composing) {
+                this.keepContents();
+                return;
+            }
+            const listed = (this.ask('blocks') ?? []).some((block) => /^contents-\d+$/.test(block.ref ?? ''));
+            if (!listed || !this.editable || this.seat === 'reader' || this.suggests) {
+                return;
+            }
+            this.freshening = true;
+            try {
+                this.amend(() => this.contents());
+            } finally {
+                this.freshening = false;
+            }
+        }, 800);
     }
 
     /**
