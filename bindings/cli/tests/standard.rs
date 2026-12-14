@@ -75,3 +75,71 @@ fn a_snapshot_is_changed_read_printed_and_copied_for_outsiders() {
     assert_eq!(ed(&["read", "--want", "old"], &written).1, 2);
     assert_eq!(ed(&["--profile", "no-such", "read", "--want", "text"], &written).1, 1);
 }
+
+#[test]
+fn a_file_carries_the_notes_and_the_suggestions_the_application_gives() {
+    use ed_api::{Args, Registry};
+    use ed_bind_cli::{Profile, Standard};
+    let run = |snapshot: &[u8], command: &str, args: Value| {
+        let body = json!({"snapshot": base64(snapshot), "command": command, "args": args});
+        ok(&["run"], body.to_string().as_bytes())
+    };
+    let written = run(&blank(), "add-block", json!({"text": "The price is high"}));
+    let written = run(&written, "add-block", json!({"text": "Its cost is low"}));
+    let blocks: Value = serde_json::from_slice(&ok(&["read", "--want", "blocks"], &written)).unwrap();
+    let id = blocks["blocks"].as_array().unwrap().iter().find(|b| b["text"] == "The price is high").unwrap()
+        ["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // Suggested as another snapshot has the block: only the words that differ are taken out and written.
+    let wanted = run(&written, "write-block", json!({"ref": id, "text": "The price is fair"}));
+    let body =
+        json!({"snapshot": base64(&written), "from": base64(&wanted), "blocks": [id], "suggested_by": "Ann"});
+    let said: Value = serde_json::from_slice(&ok(
+        &["replace-blocks", "--want", "suggestions,text"],
+        body.to_string().as_bytes(),
+    ))
+    .unwrap();
+    let told = &said["suggestions"][0];
+    assert_eq!(
+        (&told["who"], &told["inserted"], &told["deleted"]),
+        (&json!("Ann"), &json!("fair"), &json!("high")),
+        "{said}"
+    );
+    // Notes: on their words in their own block, with their answers; one whose words are not there
+    // but in another block, and one about no words, on the first words, saying what they were about.
+    let notes = json!([
+        {"ref": id, "quote": "price", "who": "Ben", "text": "Which price?", "answers": [{"who": "Ann", "text": "The rent"}]},
+        {"ref": id, "quote": "cost", "who": "Cy", "text": "Too much", "unplaced": "«cost» Too much"},
+        {"who": "Dee", "text": "On the whole"},
+    ]);
+    let registry = Registry::build(&Standard.plugins()).unwrap();
+    let commented = ed_bind_cli::run::noted(
+        &Document::from_snapshot(&written).unwrap(),
+        &registry,
+        notes.as_array().unwrap(),
+    )
+    .unwrap();
+    let comments = registry.ask(&Name::new("comments"), &commented, &Args::new()).unwrap();
+    let word = |told: &ed_api::Told, key: &str| match told.said.get(key) {
+        Some(ed_api::model::AttrValue::Str(said)) => said.to_string(),
+        _ => String::new(),
+    };
+    let said: Vec<[String; 3]> =
+        comments.iter().map(|one| ["who", "text", "about"].map(|key| word(one, key))).collect();
+    let about = |who: &str, text: &str, about: &str| [who, text, about].map(str::to_owned);
+    assert_eq!(
+        said,
+        [
+            about("Ben", "Which price?", "price"),
+            about("Ann", "The rent", "price"),
+            about("Cy", "«cost» Too much", "The price is high"),
+            about("Dee", "On the whole", "The price is high"),
+        ]
+    );
+    let fonts = format!("{}/../../fixtures/fonts", env!("CARGO_MANIFEST_DIR"));
+    let body = json!({"snapshot": base64(&written), "notes": notes}).to_string();
+    let file = ok(&["print", "docx", "--fonts", &fonts], body.as_bytes());
+    assert!(file.windows(17).any(|at| at == b"word/comments.xml"));
+}

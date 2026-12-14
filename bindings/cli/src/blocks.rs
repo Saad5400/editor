@@ -1,6 +1,6 @@
 //! What the application writes into some blocks of a stored document — a review note taken or taken
-//! back — as a change of that document, so that nothing else of it is touched: not its comments, its
-//! suggestions, its sections or the ids the rest is known by.
+//! back, or suggested — as a change of that document, so that nothing else of it is touched: not its
+//! comments, its suggestions, its sections or the ids the rest is known by.
 
 use std::sync::Arc;
 
@@ -84,4 +84,61 @@ pub fn with_blocks_from(
     let ops = tx.finish().ops;
     doc.apply_txn(actor, &ops, &ed_api::model::AllowAll, 1)
         .map_err(|(why, _)| format!("the change cannot be made: {why:?}"))
+}
+
+/// `doc` with the text of each named block made as `wanted` has it, as an open suggestion `who`
+/// makes: only what differs between the two is taken out and written.
+pub fn suggested(
+    doc: &Document,
+    registry: &Registry,
+    wanted: &Document,
+    names: &[String],
+    who: &str,
+) -> Result<Document, String> {
+    let actor = crate::run::APPLICATION.saturating_add(1);
+    let mut doc = doc.clone();
+    for name in names {
+        let (Some(into), Some(there)) = (named(&doc, name).map(|node| node.id()), named(wanted, name)) else {
+            return Err(format!("no block is named {name}"));
+        };
+        doc = crate::run::change(&doc, registry, actor, Some(who), |tx| differ(tx, into, &there))?;
+    }
+    Ok(doc)
+}
+
+/// The text of a block made what another block's is, by taking out and writing only what differs.
+fn differ(tx: &mut Tx<'_>, into: NodeId, from: &Node) -> Result<(), String> {
+    let failed = |why: ed_api::CommandError| format!("the text of a block cannot be changed: {why:?}");
+    let ed_api::model::Body::Inline(runs) = from.body() else {
+        return Err("a block that holds no text".to_owned());
+    };
+    let runs: Vec<_> = runs.iter().filter(|run| run.is_live()).collect();
+    let old = tx.doc().text(into).ok_or("a block that holds no text")?;
+    let new: String = runs.iter().map(|run| run.text()).collect();
+    let same = |one: &str, other: &str, from_end: bool| -> usize {
+        let pairs: Box<dyn Iterator<Item = (char, char)>> = if from_end {
+            Box::new(one.chars().rev().zip(other.chars().rev()))
+        } else {
+            Box::new(one.chars().zip(other.chars()))
+        };
+        pairs.take_while(|(a, b)| a == b).map(|(a, _)| a.len_utf8()).sum()
+    };
+    let head = same(&old, &new, false);
+    let tail = same(old.get(head..).unwrap_or(""), new.get(head..).unwrap_or(""), true);
+    let units = |text: &str| u64::try_from(text.encode_utf16().count()).unwrap_or(u64::MAX);
+    let (start, gone) = (units(old.get(..head).unwrap_or("")), old.len().saturating_sub(tail));
+    if gone > head {
+        tx.delete_text(into, start, units(old.get(..gone).unwrap_or(""))).map_err(failed)?;
+    }
+    let (made, mut at, mut put) = (new.len().saturating_sub(tail), 0_usize, start);
+    for run in runs {
+        let (begins, text) = (at, run.text());
+        at = at.saturating_add(text.len());
+        let piece = text.get(head.max(begins).saturating_sub(begins)..made.min(at).saturating_sub(begins));
+        if let Some(piece) = piece.filter(|piece| !piece.is_empty()) {
+            tx.insert_text(into, put, piece, TextProps::Set(run.props().clone())).map_err(failed)?;
+            put = put.saturating_add(units(piece));
+        }
+    }
+    Ok(())
 }

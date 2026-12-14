@@ -33,7 +33,8 @@ pub const COMMENTS: &str = "comments";
 /// where the quote was kept cut short. A quote of several lines is the end of
 /// that block, the blocks after it whole, and the start of the last. Words that are not found
 /// make no comment — but a quote of one line whose block is gone, or holds it no longer, is
-/// looked for through the whole document, and the first block that holds it is taken.
+/// looked for through the whole document, and the first block that holds it is taken, unless
+/// `here` says the words are looked for in the block named alone.
 pub const ADD_COMMENT: &str = "add-comment";
 /// Answer the comment of this `id`: `text`, and `who` writes it. The answer is about the same words.
 pub const REPLY_COMMENT: &str = "reply-comment";
@@ -520,7 +521,8 @@ fn ends(tx: &Tx<'_>, args: &Args, look: Look) -> Result<Option<(Anchor, Anchor)>
 
 fn add(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     let (text, who) = (words(args, "text", LONGEST.0, false)?, words(args, "who", LONGEST.1, true)?);
-    let Some((start, end)) = ends(tx, args, Look::First)? else {
+    let look = if args.get("here") == Some(&AttrValue::Bool(true)) { Look::Here } else { Look::First };
+    let Some((start, end)) = ends(tx, args, look)? else {
         return Ok(Applied::NotApplicable);
     };
     let id = tx.fresh(1)?;

@@ -3419,6 +3419,18 @@ fn an_anchor_carries_only_its_thread_and_never_moves_to_other_words() {
     let remove = Request::default().run(comment::REMOVE_COMMENT, &[("id", Arg::Str(&id))]);
     assert_eq!(send(&mut commenter, remove).results, [Ok(2)]);
     assert_eq!(one(&commenter, "t-4"), None);
+    // A field is a character of its block: picked whole, an anchor on it goes with its block, and is
+    // detached once the field is taken out.
+    let made = [("id", Arg::Str("f-1")), ("name", Arg::Str("Party")), ("type", Arg::Str("text"))];
+    send(&mut session, Request::default().press(DOC_START, false).run(field::INSERT_FIELD, &made));
+    let pick = Request::default().run(field::PICK_FIELD, &[("id", Arg::Str("f-1"))]);
+    send(&mut session, pick.run(comment::ADD_ANCHOR, &[("thread", Arg::Str("t-5"))]));
+    let on = one(&session, "t-5").unwrap();
+    assert_eq!([&*on[0], &*on[1], &*on[4], &*on[5]], ["false", "\u{FFFC}", "0", "1"]);
+    send(&mut session, Request::default().run(paragraph::MOVE_BLOCK_DOWN, &[]));
+    assert_eq!(one(&session, "t-5").unwrap()[0], "false");
+    send(&mut session, Request::default().run(field::REMOVE_FIELD, &[("id", Arg::Str("f-1"))]));
+    assert_eq!(one(&session, "t-5"), detached("\u{FFFC}", ""));
 }
 
 #[test]

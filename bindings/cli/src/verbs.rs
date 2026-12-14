@@ -5,10 +5,10 @@
 //! | --- | --- | --- |
 //! | `import [--want …]` | a document the profile reads (`--profile clm`: the old editor's JSON) | `{"snapshot": base64, "left_out": {kind: times}, …wanted}` |
 //! | `read --want …` | a snapshot's bytes | `{…wanted}` |
-//! | `print pdf\|docx` | `{"snapshot": base64, …}` and how the file is wanted, as `POST …/pdf` took it | the file |
+//! | `print pdf\|docx` | `{"snapshot": base64, "notes": […], …}` and how the file is wanted, as `POST …/pdf` took it | the file, with the notes as comments (`crate::run::noted`) |
 //! | `outsider` | `{"snapshot": base64, "values": {…}}` | the snapshot someone outside is handed |
 //! | `run` | `{"snapshot": base64, "command": name, "args": {…}, "actor": n, "suggest": bool}` | the snapshot after the command (`crate::run`) |
-//! | `replace-blocks [--want …]` | `{"snapshot": base64, "from": base64 \| "old": what the profile reads, "blocks": [name, …]}` | `{"snapshot": base64, …wanted}`: the named blocks as the other has them (`crate::blocks`) |
+//! | `replace-blocks [--want …]` | `{"snapshot": base64, "from": base64 \| "old": what the profile reads, "blocks": [name, …], "suggested_by": who}` | `{"snapshot": base64, …wanted}`: the named blocks as the other has them (`crate::blocks`), or as `who` suggests them |
 //!
 //! What may be wanted: `text`, `html`, `places` (where fields stand on the file's pages), what the
 //! profile answers (`--profile clm`: `old`, the old editor's JSON), or the name of anything a plugin
@@ -144,7 +144,10 @@ pub fn answer(args: &[String], input: &[u8]) -> Result<Vec<u8>, Failure> {
         }
         ("print", Some(kind @ ("pdf" | "docx"))) => {
             let printer = super::printer(fonts_dir()?, profile.written()).map_err(Failure::Failed)?;
-            let doc = sound(&snapshot_in(input)?)?;
+            let mut doc = sound(&snapshot_in(input)?)?;
+            if let Some(notes) = request(input)?.get("notes").and_then(Value::as_array) {
+                doc = super::run::noted(&doc, &registry, notes).map_err(Failure::Refused)?;
+            }
             let kind = if kind == "pdf" { FileKind::Pdf } else { FileKind::Word };
             let wanted = ed_bind_server::wanted_of(input)
                 .ok_or_else(|| Failure::Refused("a file is asked for as a POST for one asks".to_owned()))?;
@@ -215,8 +218,11 @@ fn replace_blocks(
         })?)?,
         Other::Read(old, reader) => reader(old.to_string().as_bytes()).map_err(Failure::Refused)?.0,
     };
-    let changed =
-        super::blocks::with_blocks_from(&doc, registry, &wanted_doc, &names).map_err(Failure::Refused)?;
+    let changed = match said.get("suggested_by").and_then(Value::as_str) {
+        Some(who) => super::blocks::suggested(&doc, registry, &wanted_doc, &names, who),
+        None => super::blocks::with_blocks_from(&doc, registry, &wanted_doc, &names),
+    }
+    .map_err(Failure::Refused)?;
     let mut said = Map::new();
     said.insert("snapshot".to_owned(), Value::String(base64(&changed.snapshot())));
     let set_in = || set_in.clone().map_or_else(fonts, Ok);
