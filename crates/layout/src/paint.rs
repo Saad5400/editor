@@ -61,6 +61,9 @@ pub(crate) fn boxes_of(top: &Fragment, x: Au, y: Au, rtl: bool) -> Vec<(&Fragmen
 /// Everything the page shows.
 pub fn paint(page: &Page) -> List {
     let mut list = List::new();
+    for object in &page.pinned {
+        object.payload.under(object.rect, &mut list);
+    }
     draw(&boxes(page), page.sheet.rtl, &mut list);
     for object in &page.pinned {
         object.payload.paint(object.rect, &mut list);
@@ -83,6 +86,12 @@ pub fn paint_fragment(fragment: &Fragment, x: Au, y: Au, rtl: bool, list: &mut L
 }
 
 fn draw(found: &[(&Fragment, Rect)], rtl: bool, list: &mut List) {
+    // What floats behind the text is drawn first, under the text of every block.
+    for (fragment, at) in found {
+        if let Some(payload) = &fragment.payload {
+            payload.under(*at, list);
+        }
+    }
     for (fragment, at) in found {
         let Some(payload) = &fragment.payload else { continue };
         // What is only shown again is drawn where it is placed, with everything under it.

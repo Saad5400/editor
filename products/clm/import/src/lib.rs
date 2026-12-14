@@ -1031,15 +1031,23 @@ impl Writer {
                 let stated = block.attr(attr_key(&Name::new(paragraph::DIRECTION)));
                 matches!(stated, Some(AttrValue::Str(dir)) if &**dir == "rtl")
             });
-            let across =
-                if rtl { text_area.saturating_sub(units("x")).saturating_sub(wide) } else { units("x") };
+            // One said to stand from the sheet's corner is counted from its left whichever side the text starts.
+            let on = |name: &str| picture.get(name) == Some(&Value::Bool(true));
+            let across = if rtl && !on("page") {
+                text_area.saturating_sub(units("x")).saturating_sub(wide)
+            } else {
+                units("x")
+            };
             let key = |name: &str| prop_key(&Name::new(name), false);
+            let flag = |name: &str, said: &str| (key(name), on(said).then_some(AttrValue::Bool(true)));
             let props = Props::default().with(&[
                 (key(image::IMAGE), Some(word(&src))),
                 (key(image::WIDTH), Some(AttrValue::Int(wide))),
                 (key(image::HEIGHT), Some(AttrValue::Int(tall))),
                 (key(image::X), Some(AttrValue::Int(across.clamp(-256_000, 256_000)))),
                 (key(image::Y), Some(AttrValue::Int(units("y")))),
+                flag(image::PAGE, "page"),
+                flag(image::BEHIND, "behind"),
             ]);
             let id0 = self.fresh(1)?;
             let text = Arc::from(image::OBJECT.to_string());

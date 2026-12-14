@@ -245,6 +245,23 @@ fn what_floats_is_written_among_the_documents_attributes() {
     assert_eq!((&pictures[0]["width"], &pictures[0]["height"]), (&json!(140), &json!(60)));
 }
 
+#[test]
+fn a_letterhead_at_the_head_of_pages_is_written_and_read_again_from_the_sheet_s_corner_behind_the_text() {
+    let json = r#"{"type":"doc","attrs":{"dir":"rtl","wordPageHeader":{"content":[{"type":"paragraph","attrs":{"dir":"rtl"},"content":[{"type":"text","text":"شركة"}]}],
+        "images":[{"src":"https://example.com/letterhead.png","width":595,"height":842,"x":0,"y":0,"page":true,"behind":true}]}},
+      "content":[{"type":"paragraph","content":[{"type":"text","text":"text"}]}]}"#;
+    let once = round(json);
+    let pictures = once["attrs"]["wordPageHeader"]["images"].as_array().unwrap();
+    assert_eq!(pictures.len(), 1, "{once}");
+    let letterhead = &pictures[0];
+    assert_eq!(
+        (&letterhead["x"], &letterhead["y"], &letterhead["page"], &letterhead["behind"]),
+        (&json!(0), &json!(0), &json!(true), &json!(true))
+    );
+    assert_eq!((&letterhead["width"], &letterhead["height"]), (&json!(595), &json!(842)));
+    assert_eq!(round(&once.to_string())["attrs"]["wordPageHeader"], once["attrs"]["wordPageHeader"]);
+}
+
 const PDF: &str = r#"{"type":"doc","attrs":{"blockVariables":[
     {"id":"on-two","name":"Sign","type":"signature","value":"","width":120,"height":40,"settings":{"page":2,"relativeXPct":0.25,"relativeYPct":0.5,"widthPct":0.2,"heightPct":0.05}},
     {"id":"on-one","name":"Name","type":"text","value":"Sara","width":120,"height":40,"settings":{"page":1,"relativeXPct":0.1,"relativeYPct":0.9,"widthPct":0.3,"heightPct":0.03}}]},

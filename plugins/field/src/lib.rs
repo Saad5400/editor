@@ -357,6 +357,7 @@ fn look(props: &Props, style: &mut TextStyle) {
             _ => None,
         },
         wrap: false,
+        behind: false,
         said: None,
         carried: Some(Arc::from(carried(props))),
         // What is drawn into a box — a signature, initials, a stamp — stands in the middle of its line,

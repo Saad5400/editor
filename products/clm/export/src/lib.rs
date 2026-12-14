@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use ed_api::model::{AttrKey, AttrValue, Body, Child, Document, Node, NodeId, PropKey, Props};
 use ed_api::{Name, attr_key, kind_id, prop_key};
-use ed_product_clm::{clause, document, heading, list, paragraph, quote, rule};
+use ed_product_clm::{clause, document, heading, image, list, paragraph, quote, rule};
 use serde_json::{Map, Value, json};
 
 use crate::flow::{Block, Listed};
@@ -344,6 +344,32 @@ impl Walk<'_> {
         story.insert("content".to_owned(), Value::Array(flow::grouped(self.blocks(&holder, Place::Story))));
         if let Some(edge) = count(&holder, document::STORY_EDGE) {
             story.insert("distance".to_owned(), pixels(edge));
+        }
+        // What floats from the sheet's corner there, as a letterhead does, with where it stands.
+        let mut images = Vec::new();
+        let Body::Blocks(children) = holder.body() else { return Some(Value::Object(story)) };
+        for block in children.iter().map(Child::node).filter(|block| block.is_live()) {
+            let Body::Inline(runs) = block.body() else { continue };
+            for props in runs.iter().filter(|run| run.is_live()).map(ed_api::model::TextRun::props) {
+                let on = |name: &str| props.get(prop_named(name, false)) == Some(&AttrValue::Bool(true));
+                let (Some(x), Some(y)) = (number(props, image::X, false), number(props, image::Y, false))
+                else {
+                    continue;
+                };
+                if word(props, image::IMAGE, false).is_some() && on(image::PAGE) {
+                    let mut one = text::picture(props);
+                    one.extend([
+                        ("x".to_owned(), pixels(x)),
+                        ("y".to_owned(), pixels(y)),
+                        ("page".to_owned(), json!(true)),
+                    ]);
+                    one.insert("behind".to_owned(), json!(on(image::BEHIND)));
+                    images.push(Value::Object(one));
+                }
+            }
+        }
+        if !images.is_empty() {
+            story.insert("images".to_owned(), Value::Array(images));
         }
         Some(Value::Object(story))
     }

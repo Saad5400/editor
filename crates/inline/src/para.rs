@@ -39,6 +39,8 @@ pub(crate) struct Drawn {
     pub(crate) sheet_index: Option<usize>,
     /// Floating, it takes room from the lines of its block.
     pub(crate) wrap: bool,
+    /// Floating, it is drawn under the page's text.
+    pub(crate) behind: bool,
     /// Centred on its line: how far it reaches below the baseline. Nothing for one that stands on it.
     pub(crate) under: Au,
 }
@@ -596,7 +598,23 @@ impl Para {
         if rows.start != 0 {
             return;
         }
-        for drawn in self.paints.iter().filter_map(|paint| paint.object.as_ref()) {
+        self.paint_floats(at, false, list);
+    }
+
+    /// Draw what floats from this block under the page's text, if `rows` has the block's first line.
+    pub fn paint_under(&self, rows: &Range<usize>, at: Rect, list: &mut List) {
+        if rows.start == 0 {
+            self.paint_floats(at, true, list);
+        }
+    }
+
+    fn paint_floats(&self, at: Rect, behind: bool, list: &mut List) {
+        for drawn in self
+            .paints
+            .iter()
+            .filter_map(|paint| paint.object.as_ref())
+            .filter(|drawn| drawn.behind == behind)
+        {
             if let Some((x, top)) = self.floats_at(drawn, at) {
                 drawn.paint_box(x, top, list);
             }
@@ -920,7 +938,15 @@ impl Payload for Drawn {
     }
 
     fn paint(&self, at: Rect, list: &mut List) {
-        self.paint_box(at.x, at.y, list);
+        if !self.behind {
+            self.paint_box(at.x, at.y, list);
+        }
+    }
+
+    fn under(&self, at: Rect, list: &mut List) {
+        if self.behind {
+            self.paint_box(at.x, at.y, list);
+        }
     }
 }
 
@@ -979,6 +1005,10 @@ impl Payload for TextPiece {
 
     fn over(&self, at: Rect, list: &mut List) {
         self.para.paint_over(&self.rows, at, list);
+    }
+
+    fn under(&self, at: Rect, list: &mut List) {
+        self.para.paint_under(&self.rows, at, list);
     }
 
     fn hit(&self, at: Rect, x: Au, y: Au) -> Option<(u64, Affinity)> {

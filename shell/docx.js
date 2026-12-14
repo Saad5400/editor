@@ -8,6 +8,9 @@ const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 const WP = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
+const V = 'urn:schemas-microsoft-com:vml';
+/** How far a picture floats, either way, in 1/64 point. */
+const FAR = 4000 * 64;
 /** As many as the command takes, and the largest picture carried inside a document. */
 // `blocks` and `rows` are what one `paste` and one table take; a file may hold more of both, up
 // to `file` blocks and `long` rows of one table, and is handed over in parts.
@@ -88,14 +91,14 @@ function listed(format) {
 
 /** What the file's own parts say that its text refers to: titles' styles, lists, links, pictures. */
 async function setting(found) {
-    const about = { levels: new Map(), lists: new Map(), targets: new Map(), styles: new Map(), usual: null, every: { p: null, r: null } };
+    const about = { levels: new Map(), lists: new Map(), targets: new Map(), styles: new Map(), usual: null, every: { p: null, r: null }, left: new Set() };
     const styles = await xml(found, 'word/styles.xml');
     // What every paragraph and every run has unless a style or the text itself says otherwise.
     const defaults = child(styles?.documentElement, 'docDefaults');
     about.every = { p: child(child(defaults, 'pPrDefault'), 'pPr'), r: child(child(defaults, 'rPrDefault'), 'rPr') };
     for (const style of children(styles?.documentElement, 'style')) {
         const id = value(style, 'styleId');
-        about.styles.set(id, { p: child(style, 'pPr'), r: child(style, 'rPr'), based: value(child(style, 'basedOn')) });
+        about.styles.set(id, { p: child(style, 'pPr'), r: child(style, 'rPr'), based: value(child(style, 'basedOn')), name: value(child(style, 'name')) ?? '' });
         if (value(style, 'type') === 'paragraph' && ['1', 'true', 'on'].includes(value(style, 'default'))) {
             about.usual = id;
         }
@@ -324,12 +327,23 @@ class Reader {
         this.asked = '';
         // Where each section but the last ends: the block the next starts at, and its settings.
         this.sections = [];
+        // The fields the reader is in, outermost first: what each asks and whether its result is being read.
+        this.fields = [];
+        // The paragraph being read is a line of the file's table of contents; `here` where the
+        // table was never made and only stands for one.
+        this.listed = false;
+        // `head` or `foot` when what is read stands at the head or the foot of pages.
+        this.ends = null;
     }
 
-    /** A picture drawn in a run: its file read into an address, with the size it is drawn at. */
-    async picture(drawing) {
-        const blip = drawing.getElementsByTagNameNS(A, 'blip')[0];
-        const target = this.about.targets.get(blip?.getAttributeNS(R, 'embed'));
+    /** Whether the reader is in what a table of contents field shows. */
+    contents() {
+        return this.depth === 0 && !this.ends && this.fields.some((field) => field.shown && /^\s*TOC\b/.test(field.asked));
+    }
+
+    /** A picture's file, named as the part names it, read into an address. */
+    async source(id) {
+        const target = this.about.targets.get(id);
         const kind = KINDS[(target?.to.split('.').pop() ?? '').toLowerCase()];
         const bytes = kind ? await this.found.get(`word/${target.to.replace(/^\//, '')}`)?.() : null;
         if (!bytes || bytes.length > MOST.picture) {
@@ -339,11 +353,112 @@ class Reader {
         for (let at = 0; at < bytes.length; at += 0x8000) {
             text += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
         }
+        return `data:image/${kind};base64,${btoa(text)}`;
+    }
+
+    /**
+     * Where a floating picture's side stands from the sheet's left or top edge, in 1/64 point: by
+     * what Word counts it from, a length from there or a side to stand at. Null where it goes with
+     * its line.
+     */
+    placed(from, offset, align, size, across) {
+        const page = this.about.page;
+        const margin = across ? [page.left, page.width - page.left - page.right] : [page.top, page.height - page.top - page.bottom];
+        const frames = across
+            ? { page: [0, page.width], leftMargin: [0, page.left], rightMargin: [page.width - page.right, page.right] }
+            : { page: [0, page.height], topMargin: [0, page.top], bottomMargin: [page.height - page.bottom, page.bottom] };
+        let frame = frames[from] ?? (across || ['margin', 'insideMargin', 'outsideMargin'].includes(from) ? margin : null);
+        // Counted from its paragraph: at the head, from where the head stands; at the foot, it ends where the foot does.
+        if (!frame && this.ends) {
+            frame = this.ends === 'head' ? [page.head, 0] : [page.height - page.foot - size, 0];
+        }
+        if (!frame) {
+            return null;
+        }
+        const [start, room] = frame;
+        const at = offset ?? { center: (room - size) / 2, right: room - size, bottom: room - size, outside: room - size }[align] ?? 0;
+        return Math.round(Math.min(Math.max(start + at, -FAR), FAR));
+    }
+
+    /** A picture drawn in a run: its file read into an address, with the size it is drawn at. */
+    async picture(drawing) {
+        const blip = drawing.getElementsByTagNameNS(A, 'blip')[0];
+        const src = await this.source(blip?.getAttributeNS(R, 'embed'));
+        if (!src) {
+            return null;
+        }
         const extent = drawing.getElementsByTagNameNS(WP, 'extent')[0];
         // Sizes are said in units of which 12700 make a point.
         const side = (name) => Math.min(Math.max(Math.round((Number(extent?.getAttribute(name)) / 12700 || 150) * 64), 64), 4000 * 64);
         const alt = (drawing.getElementsByTagNameNS(WP, 'docPr')[0]?.getAttribute('descr') ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').slice(0, 300);
-        return { src: `data:image/${kind};base64,${btoa(text)}`, width: side('cx'), height: side('cy'), alt };
+        const picture = { src, width: side('cx'), height: side('cy'), alt };
+        if (['alphaModFix', 'lum', 'grayscl'].some((name) => blip.getElementsByTagNameNS(A, name).length)) {
+            this.about.left.add('faded-picture');
+        }
+        // One anchored at the head or the foot of pages, or over or under the text, floats from the
+        // sheet's corner; one the text goes round stands in its line.
+        const anchor = drawing.getElementsByTagNameNS(WP, 'anchor')[0];
+        const behind = ['1', 'true'].includes(anchor?.getAttribute('behindDoc'));
+        if (anchor && (this.ends || behind || anchor.getElementsByTagNameNS(WP, 'wrapNone').length)) {
+            const place = (name, across) => {
+                const at = anchor.getElementsByTagNameNS(WP, name)[0];
+                const offset = at?.getElementsByTagNameNS(WP, 'posOffset')[0];
+                const align = at?.getElementsByTagNameNS(WP, 'align')[0]?.textContent.trim();
+                const length = offset ? (Number(offset.textContent) / 12700) * 64 : null;
+                return this.placed(at?.getAttribute('relativeFrom'), Number.isFinite(length) ? length : null, align, across ? picture.width : picture.height, across);
+            };
+            const [x, y] = [place('positionH', true), place('positionV', false)];
+            if (x !== null && y !== null) {
+                // What stands at the head or the foot of Word's pages lies under the text.
+                picture.float = { x, y, page: true, behind: Boolean(this.ends) || behind };
+            }
+        }
+        return picture;
+    }
+
+    /** A picture drawn as Word draws a watermark, in a shape of its own: its file, its size, where it floats. */
+    async shape(drawn) {
+        const shape = [...drawn.getElementsByTagNameNS(V, 'shape'), ...drawn.getElementsByTagNameNS(V, 'rect')][0];
+        if (!shape) {
+            return null;
+        }
+        if (shape.getElementsByTagNameNS(V, 'textpath').length) {
+            this.about.left.add('text-watermark');
+            return null;
+        }
+        const data = shape.getElementsByTagNameNS(V, 'imagedata')[0];
+        const src = await this.source(data?.getAttributeNS(R, 'id'));
+        if (!src) {
+            this.about.left.add('shape');
+            return null;
+        }
+        const style = new Map(
+            (shape.getAttribute('style') ?? '').split(';').map((pair) => pair.split(':').map((part) => part.trim().toLowerCase())).filter((pair) => pair.length === 2),
+        );
+        const points = (said) => {
+            const found = /^(-?[\d.]+)(pt|in|cm|mm|px)?$/.exec(said ?? '');
+            return found ? Number(found[1]) * { pt: 1, in: 72, cm: 72 / 2.54, mm: 72 / 25.4, px: 0.75 }[found[2] ?? 'px'] * 64 : null;
+        };
+        const side = (name) => Math.min(Math.max(Math.round(points(style.get(name)) || 150 * 64), 64), FAR);
+        const picture = { src, width: side('width'), height: side('height'), alt: (shape.getAttribute('alt') ?? '').slice(0, 300) };
+        if (data.getAttribute('gain') || data.getAttribute('blacklevel')) {
+            this.about.left.add('faded-picture');
+        }
+        const behind = Number(style.get('z-index')) < 0;
+        if (style.get('position') === 'absolute' && (this.ends || behind)) {
+            const areas = { page: 'page', margin: 'margin', text: 'margin', 'left-margin-area': 'leftMargin', 'right-margin-area': 'rightMargin', 'top-margin-area': 'topMargin', 'bottom-margin-area': 'bottomMargin' };
+            const place = (across) => {
+                const [way, edge, size] = across ? ['horizontal', 'margin-left', picture.width] : ['vertical', 'margin-top', picture.height];
+                const align = style.get(`mso-position-${way}`);
+                const from = areas[style.get(`mso-position-${way}-relative`) ?? (across ? 'text' : 'line')] ?? 'paragraph';
+                return this.placed(from, !align || align === 'absolute' ? (points(style.get(edge)) ?? 0) : null, align, size, across);
+            };
+            const [x, y] = [place(true), place(false)];
+            if (x !== null && y !== null) {
+                picture.float = { x, y, page: true, behind: Boolean(this.ends) || behind };
+            }
+        }
+        return picture;
     }
 
     /** The stretches of a paragraph's runs, those inside links and inserted text too. */
@@ -356,6 +471,9 @@ class Reader {
                 const target = this.about.targets.get(part.getAttributeNS(R, 'id'));
                 const address = target?.outside && /^(https?:\/\/|mailto:)\S+$/i.test(target.to) && target.to.length <= 2048 ? target.to : null;
                 await this.runs(part, address, out);
+            } else if (part.localName === 'fldSimple' && /^\s*TOC\b/.test(value(part, 'instr') ?? '') && this.depth === 0 && !this.ends) {
+                // A table of contents Word never made: what it shows only stands for one.
+                this.listed = 'here';
             } else if (part.localName === 'fldSimple' && this.counts && counted(value(part, 'instr') ?? '')) {
                 out.push({ text: counted(value(part, 'instr')), looks: {} });
             } else if (['ins', 'smartTag', 'sdt', 'sdtContent', 'fldSimple'].includes(part.localName)) {
@@ -383,6 +501,14 @@ class Reader {
                     if (piece.localName === 'fldChar') {
                         const at = value(piece, 'fldCharType');
                         if (at === 'begin') {
+                            this.fields.push({ asked: '', shown: false });
+                        } else if (at === 'separate' && this.fields.length) {
+                            this.fields[this.fields.length - 1].shown = true;
+                        } else if (at === 'end') {
+                            this.fields.pop();
+                        }
+                        this.listed ||= this.contents();
+                        if (at === 'begin') {
                             this.field = 1;
                             this.asked = '';
                         } else if (at === 'separate' && this.counts && counted(this.asked)) {
@@ -397,6 +523,9 @@ class Reader {
                         }
                     } else if (piece.localName === 'instrText') {
                         this.asked += piece.textContent;
+                        if (this.fields.length) {
+                            this.fields[this.fields.length - 1].asked += piece.textContent;
+                        }
                     } else if (piece.localName === 't' && this.field === 2) {
                         // What the number showed when the file was stored.
                     } else if (piece.localName === 't') {
@@ -414,8 +543,8 @@ class Reader {
                         this.breaks = true;
                     } else if (piece.localName === 'br') {
                         write('\n');
-                    } else if (piece.localName === 'drawing') {
-                        const picture = await this.picture(piece);
+                    } else if (piece.localName === 'drawing' || piece.localName === 'pict') {
+                        const picture = piece.localName === 'drawing' ? await this.picture(piece) : await this.shape(piece);
                         if (picture) {
                             out.push({ picture, looks: {} });
                         }
@@ -463,7 +592,16 @@ class Reader {
             block.set['page-break-before'] = true;
             this.breaks = false;
         }
+        this.listed = this.contents();
         await this.runs(element, null, block.runs);
+        // A line of the file's table of contents, which this editor writes again from the titles.
+        const listing = this.depth === 0 && !this.ends && /^toc [1-9]$/i.test(this.about.styles.get(named)?.name ?? '');
+        if (this.listed === 'here') {
+            block.runs = [];
+            block.contents = true;
+        } else if ((this.listed || listing) && block.runs.some((run) => run.text?.trim())) {
+            block.contents = true;
+        }
         // A break with nothing of the paragraph before it starts the page with this paragraph.
         if (this.breaks && !block.runs.length) {
             this.breaks = false;
@@ -513,6 +651,8 @@ class Reader {
                     above[col].rows += 1;
                 } else {
                     const inside = new Reader(this.found, this.about, this.depth + 1);
+                    inside.ends = this.ends;
+                    inside.counts = this.counts;
                     await inside.body(cell);
                     // A cell with one empty paragraph has nothing in it.
                     const empty = inside.blocks.length === 1 && inside.blocks[0].kind === 'p' && !inside.blocks[0].runs.length && !inside.blocks[0].list;
@@ -684,8 +824,27 @@ export async function read(file, { without = [] } = {}) {
         }
         about[name] = notes;
     }
+    // The sheet of the first section, in 1/64 point: what a picture that floats is placed on.
+    const sized = body.getElementsByTagNameNS(W, 'sectPr')[0];
+    const twentieths = (element, name, usual) => Math.round((Number(value(element, name)) || usual) * 3.2);
+    const [size, margins] = [child(sized, 'pgSz'), child(sized, 'pgMar')];
+    about.page = {
+        width: twentieths(size, 'w', 11906),
+        height: twentieths(size, 'h', 16838),
+        left: twentieths(margins, 'left', 1440),
+        right: twentieths(margins, 'right', 1440),
+        top: twentieths(margins, 'top', 1440),
+        bottom: twentieths(margins, 'bottom', 1440),
+        head: twentieths(margins, 'header', 720),
+        foot: twentieths(margins, 'footer', 720),
+    };
     const reader = new Reader(found, about, 0);
     await reader.body(body);
+    // The lines of the file's table of contents, named as `view.contents()` names its own.
+    const listed = reader.blocks.filter((block) => block.contents);
+    listed.forEach((block, at) => {
+        block.ref = `contents-${at}`;
+    });
     // The last paragraph of a file is the one its sheet's settings hang on: empty, it is no text.
     const last = reader.blocks[reader.blocks.length - 1];
     if (reader.blocks.length > 1 && last.kind === 'p' && !last.runs.length && !last.list) {
@@ -756,17 +915,49 @@ export async function read(file, { without = [] } = {}) {
         }
         const inside = new Reader(found, { ...about, targets }, 1);
         inside.counts = true;
+        inside.ends = name === 'headerReference' ? 'head' : 'foot';
         await inside.body(part.documentElement);
-        const holds = inside.blocks.some((block) => block.kind === 'table' || block.runs?.length);
-        return holds ? said(inside.blocks.slice(0, 40), '', {}, without) : null;
+        return inside.blocks;
     };
+    // The sheet's own colour or picture, under all its text: a picture that fills the sheet,
+    // drawn with what stands at the head of pages.
+    const ground = child(text.documentElement, 'background');
+    const fill = ground?.getElementsByTagNameNS(V, 'fill')[0];
+    const colour = /^[0-9a-f]{6}$/i.exec(value(ground, 'color') ?? '');
+    const sheetWide = { x: 0, y: 0, page: true, behind: true };
+    let backdrop = null;
+    const painted = fill && new Reader(found, about, 1);
+    const picture = painted ? await painted.source(fill.getAttributeNS(R, 'id')) : null;
+    if (picture) {
+        backdrop = picture;
+        if (fill.getAttribute('type') === 'tile') {
+            about.left.add('tiled-background');
+        }
+    } else if (colour && colour[0].toLowerCase() !== 'ffffff') {
+        backdrop = `fill:${colour[0].toLowerCase()}ff`;
+    }
+    const grounded = (blocks) => {
+        if (!backdrop) {
+            return blocks;
+        }
+        const run = { picture: { src: backdrop, width: Math.min(about.page.width, FAR), height: Math.min(about.page.height, FAR), alt: '', float: sheetWide }, looks: {} };
+        const [top] = blocks ?? [];
+        if (top && top.kind !== 'table') {
+            return [{ ...top, runs: [run, ...top.runs] }, ...blocks.slice(1)];
+        }
+        return [{ kind: 'p', level: null, list: null, depth: 0, align: null, dir: null, set: {}, runs: [run] }, ...(blocks ?? [])];
+    };
+    const told = (blocks) => (blocks?.some((block) => block.kind === 'table' || block.runs?.length) ? said(blocks.slice(0, 40), '', {}, without) : null);
     const titled = on(child(section, 'titlePg'));
     const ends = {
-        head: await ended('headerReference', 'default'),
-        foot: await ended('footerReference', 'default'),
-        'first-head': titled ? await ended('headerReference', 'first') : null,
-        'first-foot': titled ? await ended('footerReference', 'first') : null,
+        head: told(grounded(await ended('headerReference', 'default'))),
+        foot: told(await ended('footerReference', 'default')),
+        'first-head': titled ? told(grounded(await ended('headerReference', 'first'))) : null,
+        'first-foot': titled ? told(await ended('footerReference', 'first')) : null,
     };
+    if (children(section, 'headerReference').concat(children(section, 'footerReference')).some((one) => value(one, 'type') === 'even')) {
+        about.left.add('even-page-ends');
+    }
     // Where a long file is cut into parts: after a block of text, so that the next part starts a
     // block of its own under it.
     const cuts = [];
@@ -790,6 +981,10 @@ export async function read(file, { without = [] } = {}) {
         ends,
         // The first page has ends of its own: where the file gives it none, it shows none.
         titled,
+        // The file has a table of contents, its lines named as `view.contents()` names its own.
+        contents: listed.length > 0,
+        // What the file has that is not brought in, by name.
+        left: [...about.left],
     };
 }
 

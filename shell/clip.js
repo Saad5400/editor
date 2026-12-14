@@ -709,6 +709,9 @@ export function said(given, under, args, without = []) {
         if (block.carried) {
             args[`${here}block`] = block.carried;
         }
+        if (block.ref) {
+            args[`${here}ref`] = block.ref;
+        }
         if (block.quote) {
             args[`${here}quote`] = true;
         }
@@ -728,6 +731,9 @@ export function said(given, under, args, without = []) {
                 args[`${here}${number}.height`] = run.picture.height;
                 if (run.picture.alt) {
                     args[`${here}${number}.alt`] = run.picture.alt;
+                }
+                for (const [name, said] of Object.entries(run.picture.float ?? {})) {
+                    args[`${here}${number}.${name}`] = said;
                 }
                 return;
             }

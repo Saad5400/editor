@@ -976,6 +976,7 @@ fn object(shown: Shown, float: Option<(Au, Au)>) -> TextStyle {
         page_relative: false,
         sheet_index: None,
         wrap: false,
+        behind: false,
         said: None,
         carried: None,
         middle: false,
@@ -1068,9 +1069,21 @@ fn pictures_are_carried_in_the_file() {
         "{said}"
     );
     assert!(said.contains(r#"<wp:extent cx="1524000" cy="762000"/>"#) && said.contains("<wp:wrapNone/>"));
-    let from_right = only(Passage { rtl: true, room: Au::points(400), ..with_objects(floating, 1) });
+    let from_right = only(Passage { rtl: true, room: Au::points(400), ..with_objects(floating.clone(), 1) });
     // 400 - 30 - 120 points from the left.
     assert!(from_right.contains("<wp:posOffset>3175000</wp:posOffset></wp:positionH>"), "{from_right}");
+    assert!(said.contains(r#"behindDoc="0""#), "{said}");
+    // A letterhead: counted from the sheet's corner and lying behind the text, whichever side.
+    let mut sheet = floating.clone();
+    if let Some(object) = &mut sheet.object {
+        (object.page_relative, object.behind) = (true, true);
+    }
+    let letterhead = only(Passage { rtl: true, room: Au::points(400), ..with_objects(sheet, 1) });
+    assert!(letterhead.contains(r#"behindDoc="1""#), "{letterhead}");
+    assert!(
+        letterhead.contains(r#"<wp:positionH relativeFrom="page"><wp:posOffset>381000</wp:posOffset>"#),
+        "{letterhead}"
+    );
     // A picture in what stands at the head of pages is linked from that part.
     let head = End {
         edge: Au::points(30),

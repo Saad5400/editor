@@ -161,6 +161,7 @@ fn look(props: &Props, style: &mut TextStyle) {
         page_relative: false,
         sheet_index: None,
         wrap: false,
+        behind: false,
         said: None,
         // Copied, it says which note it was: put in again in the same document it has that note's words.
         carried: named(props).map(|id| {

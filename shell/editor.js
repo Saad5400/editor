@@ -4311,8 +4311,19 @@ export class EditorView {
                 for (let at = old.length - 1; at >= titles.length; at -= 1) {
                     this.run('remove-block', { ref: `contents-${at}` });
                 }
+                // A line added, or one that stood for a list never made, is set as the list's lines are.
+                const kept = this.engine.selection();
+                const bare = old.length === 1 && !old[0].text ? [0] : [];
                 for (let at = old.length; at < titles.length; at += 1) {
                     this.run('add-block', { after: `contents-${at - 1}`, text: line(titles[at]), ref: `contents-${at}` });
+                    bare.push(at);
+                }
+                for (const at of bare.filter((at) => at < titles.length)) {
+                    this.run('pick-block', { ref: `contents-${at}` });
+                    set(titles[at]);
+                }
+                if (bare.length) {
+                    this.unpick(kept);
                 }
             }
             // The list itself may have moved the titles to other pages: what it says is made true.
@@ -4756,7 +4767,7 @@ export class EditorView {
      * and the foot of its pages: what opening a Word file as a new document does. Resolves false
      * where the file is not one, or nothing of it could go in.
      */
-    async bringWord(file, { sheet = false } = {}) {
+    async bringWord(file, { sheet = false, left = null } = {}) {
         let found = null;
         try {
             found = await readWord(file, { without: this.without });
@@ -4804,6 +4815,11 @@ export class EditorView {
         }
         // What the content's own command answered: the answers of the others come after it.
         const { results } = this.send(request, true);
+        // The file's table of contents is this editor's own from now on: written again from the titles.
+        if (found.contents) {
+            this.contents();
+        }
+        left?.push(...(found.left ?? []));
         return results.slice(numbered ? 1 : 0, results.length - run.length).some((done) => done?.changed);
     }
 

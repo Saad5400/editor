@@ -31,6 +31,10 @@ pub struct TextStyle {
 }
 
 /// What stands in a line in place of a character, and how large.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "separate facts about where an object stands, each set on its own"
+)]
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Object {
     pub shown: Shown,
@@ -47,6 +51,8 @@ pub struct Object {
     /// An object that floats takes room from the lines of its own block: they end before it or
     /// start after it, and none is set under it. Otherwise it lies over the text.
     pub wrap: bool,
+    /// A floating object drawn under the text of its page, as Word's letterheads are.
+    pub behind: bool,
     /// Words for whoever cannot see the object: what a file that keeps such words says of it.
     pub said: Option<Arc<str>>,
     /// What the object is, written out by the plugin whose it is, for whoever copies it: what a

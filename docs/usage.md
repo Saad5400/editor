@@ -830,6 +830,10 @@ titles, lists, tables, links and pictures — and resolves `false` where the fil
 nothing is sent anywhere. For a button: `<input type="file" accept=".docx">` and
 `view.bringWord(input.files[0])`. To open a file as a new document, with its sheet and the words
 at the head and foot of its pages: `view.bringWord(file, { sheet: true })` on an empty document.
+A letterhead, a watermark or the sheet's colour comes in as pictures under the text at the head
+and foot of pages, and Word's table of contents as this editor's own (`view.contents()`), its
+pages counted again. `bringWord(file, { left })` adds to the array `left` the names of what the
+file has that did not come in ([ADR 0074](adr/0074-word-letterheads-and-contents.md)).
 What is not read is listed in
 [ADR 0046](adr/0046-a-word-file-read-in.md).
 

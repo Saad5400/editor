@@ -69,6 +69,11 @@ pub const SET_IMAGE_PLACE: &str = "set-image-place";
 /// the picture or start after it, and none stands under it. Otherwise the picture lies over
 /// the text.
 pub const WRAP: &str = "image-wrap";
+/// True on a picture that floats from the sheet's corner: its `image-x` and `image-y` are counted
+/// from the top left of the page its block starts on, not from its block's corner.
+pub const PAGE: &str = "image-page";
+/// True on a picture that floats under the text of its page, as a letterhead or a watermark lies.
+pub const BEHIND: &str = "image-behind";
 /// Say whether the text of a floating picture's block goes round it: the picture that is
 /// `index` among the document's, `value` true or false.
 pub const SET_IMAGE_WRAP: &str = "set-image-wrap";
@@ -124,8 +129,10 @@ fn told(doc: &Document, args: &Args) -> Vec<Told> {
                 if run.props().get(key(LOCKED)) == Some(&AttrValue::Bool(true)) {
                     said = said.with("locked", AttrValue::Bool(true));
                 }
-                if floats && run.props().get(key(WRAP)) == Some(&AttrValue::Bool(true)) {
-                    said = said.with("wraps", AttrValue::Bool(true));
+                for (name, told) in [(WRAP, "wraps"), (PAGE, "page"), (BEHIND, "behind")] {
+                    if floats && run.props().get(key(name)) == Some(&AttrValue::Bool(true)) {
+                        said = said.with(told, AttrValue::Bool(true));
+                    }
                 }
                 // Of one that floats: how far from its block's corner, for a hand that moves it.
                 if let (true, Some(AttrValue::Int(across)), Some(AttrValue::Int(down))) =
@@ -188,9 +195,10 @@ fn look(props: &Props, style: &mut TextStyle) {
             width: side(props, WIDTH),
             height: side(props, HEIGHT),
             float: far(X).zip(far(Y)),
-            page_relative: false,
+            page_relative: props.get(key(PAGE)) == Some(&AttrValue::Bool(true)),
             sheet_index: None,
             wrap: props.get(key(WRAP)) == Some(&AttrValue::Bool(true)),
+            behind: props.get(key(BEHIND)) == Some(&AttrValue::Bool(true)),
             said: match props.get(key(ALT)) {
                 Some(AttrValue::Str(said)) if !said.is_empty() => Some(Arc::clone(said)),
                 _ => None,
@@ -259,6 +267,34 @@ pub fn brought(
         (key(HEIGHT), Some(height.clone())),
         (key(ALT), alt),
     ])
+}
+
+/// Where a picture brought from elsewhere floats, checked as `set-image-place` checks it: `x` and
+/// `y` in 1/64 point, from the sheet's corner with `page`, under the text with `behind`, the text
+/// round it with `wrap`. Nothing for a picture that stands in its line; `None` where it makes no sense.
+pub fn floating(
+    x: Option<&AttrValue>,
+    y: Option<&AttrValue>,
+    flags: [Option<&AttrValue>; 3],
+) -> Option<Vec<(PropKey, Option<AttrValue>)>> {
+    let far = |said: Option<&AttrValue>| match said {
+        None => Some(None),
+        Some(AttrValue::Int(units)) if (-FAR..=FAR).contains(units) => Some(Some(AttrValue::Int(*units))),
+        Some(_) => None,
+    };
+    let (x, y) = (far(x)?, far(y)?);
+    if x.is_none() {
+        return (y.is_none() && flags.iter().all(Option::is_none)).then(Vec::new);
+    }
+    let mut found = vec![(key(X), x), (key(Y), Some(y?))];
+    for (said, name) in flags.into_iter().zip([PAGE, BEHIND, WRAP]) {
+        match said {
+            None | Some(AttrValue::Bool(false)) => {}
+            Some(AttrValue::Bool(true)) => found.push((key(name), Some(AttrValue::Bool(true)))),
+            Some(_) => return None,
+        }
+    }
+    Some(found)
 }
 
 /// What is said in words of a picture, checked: a line, not too long; nothing for no words.
@@ -349,7 +385,11 @@ fn stand(tx: &mut Tx<'_>, args: &Args) -> Result<Applied, CommandError> {
     if kept(tx, (node, from, to)) {
         return Ok(Applied::NotApplicable);
     }
-    let changes = vec![(key(X), x), (key(Y), y)];
+    let mut changes = vec![(key(X), x), (key(Y), y)];
+    // A picture that stands in its line again is counted from nothing and lies over nothing.
+    if changes.iter().all(|(_, value)| value.is_none()) {
+        changes.extend([(key(PAGE), None), (key(BEHIND), None)]);
+    }
     if args.get("at-caret") == Some(&AttrValue::Bool(true)) {
         return tx.move_object(node, from, to, changes);
     }
@@ -438,6 +478,8 @@ impl Plugin for Image {
         r.prop(spec(ALT, ValueType::Str))?;
         r.prop(spec(LOCKED, ValueType::Bool))?;
         r.prop(spec(WRAP, ValueType::Bool))?;
+        r.prop(spec(PAGE, ValueType::Bool))?;
+        r.prop(spec(BEHIND, ValueType::Bool))?;
         r.command(&Name::new(SET_IMAGE_WRAP), wrap)?;
         r.command(&Name::new(SET_IMAGE_LOCK), lock)?;
         r.text_style(look);

@@ -67,6 +67,8 @@ does. Enforced by `a Word file's paragraphs are set as its styles say` in `web-t
   line), a first page's own; footnotes, comments and tracked changes as suggestions and
   comments here.
 - Column widths, the lines and shades of a table (cells that lie over others are read so).
-- Pictures that float, shapes, text boxes; a picture kept through the application's `upload`.
+- Pictures that float in the text round them, shapes, text boxes; a picture kept through the
+  application's `upload`. Letterheads, watermarks, the sheet's colour and the table of contents
+  are read (ADR 0074).
 - A file made by Word itself has not been read (LibreOffice's are); a file from the server's
   side (`POST` a `.docx` to make a document) is not there.

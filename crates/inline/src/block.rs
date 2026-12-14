@@ -189,6 +189,7 @@ impl Looks<'_> {
                     page_relative: object.page_relative,
                     sheet_index: object.sheet_index,
                     wrap,
+                    behind: object.behind && float.is_some(),
                     under: Au::ZERO,
                 })
             }
@@ -203,6 +204,7 @@ impl Looks<'_> {
                     page_relative: false,
                     sheet_index: None,
                     wrap: false,
+                    behind: false,
                     under: Au::ZERO,
                 })
             }
@@ -218,6 +220,7 @@ impl Looks<'_> {
                     page_relative: false,
                     sheet_index: None,
                     wrap: false,
+                    behind: false,
                     under: Au::ZERO,
                 })
             }
@@ -254,6 +257,7 @@ impl Looks<'_> {
                     page_relative: object.page_relative,
                     sheet_index: object.sheet_index,
                     wrap: false,
+                    behind: object.behind && float.is_some(),
                     under: Au::ZERO,
                 })
             }
@@ -609,6 +613,7 @@ impl TextBlock {
                 page_relative: false,
                 sheet_index: None,
                 wrap: false,
+                behind: false,
                 said: None,
                 carried: None,
                 middle: false,

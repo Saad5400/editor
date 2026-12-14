@@ -209,6 +209,7 @@ fn tools() -> Arc<dyn Plugin> {
                     page_relative: false,
                     sheet_index: None,
                     wrap: false,
+                    behind: false,
                     said: None,
                     carried: None,
                     middle: false,
@@ -7134,6 +7135,55 @@ fn the_blocks_at_the_head_of_pages_are_taken_away_and_say_they_are_not_shown() {
 }
 
 #[test]
+fn a_letterhead_brought_into_the_head_lies_behind_the_text_from_the_sheet_s_corner() {
+    let mut world = World::new(sheet(260, 400));
+    world.write(&["words over the letterhead"]);
+    let far = |points: i32| int(i64::from(pt(points).0));
+    let yes = AttrValue::Bool(true);
+    let picture = |src: &str, behind: bool| {
+        brought(&[
+            ("into", word("head")),
+            ("n", int(1)),
+            ("0.n", int(1)),
+            ("0.0.image", word(src)),
+            ("0.0.width", far(260)),
+            ("0.0.height", far(400)),
+            ("0.0.x", far(0)),
+            ("0.0.y", far(0)),
+            ("0.0.page", yes.clone()),
+            ("0.0.behind", AttrValue::Bool(behind)),
+        ])
+    };
+    world.run(paste::PASTE, &picture("/letterhead.png", true));
+    let list = paint(&world.settle()[0]);
+    let first_words = list.items.iter().position(|item| matches!(item, Item::Glyphs { .. }));
+    let drawn = list.items.iter().position(|item| matches!(item, Item::Image { .. }));
+    assert!(first_words.is_some() && drawn < first_words, "{drawn:?} {first_words:?}");
+    assert_eq!(
+        pictures(&list),
+        [(
+            "/letterhead.png".to_owned(),
+            ed_display::Rect { x: Au::ZERO, y: Au::ZERO, width: pt(260), height: pt(400) }
+        )]
+    );
+    // One that is not behind lies over the words.
+    world.run(paste::PASTE, &picture("/stamp.png", false));
+    let list = paint(&world.settle()[0]);
+    let last_words = list.items.iter().rposition(|item| matches!(item, Item::Glyphs { .. }));
+    let drawn =
+        list.items.iter().position(|item| matches!(item, Item::Image { src, .. } if &**src == "/stamp.png"));
+    assert!(drawn > last_words, "{drawn:?} {last_words:?}");
+    // In the text, it is told as one that floats from the sheet's corner behind the words.
+    let mut body = picture("/letterhead.png", true);
+    body = body.without("into").0;
+    world.run(paste::PASTE, &body);
+    let told = world.registry.ask(&Name::new(image::IMAGES), world.doc(), &Args::new()).unwrap();
+    assert_eq!((told[0].said.get("page"), told[0].said.get("behind")), (Some(&yes), Some(&yes)));
+    let bad = picture("/x.png", true).with("0.0.page", word("yes"));
+    assert_eq!(world.try_run(paste::PASTE, &bad), Err(CommandError::BadArg(Arc::from("0.0.image"))));
+}
+
+#[test]
 fn a_picture_may_float_and_may_be_one_colour() {
     let mut world = World::new(sheet(260, 2000));
     world.write(&["abcd", "below"]);
@@ -11172,6 +11222,25 @@ fn content_brought_from_elsewhere_goes_in_with_its_looks_and_kinds() {
     world.caret(0, 5);
     world.run(paste::PASTE, &brought(&[("n", int(3)), ("2.n", int(1)), ("2.0.text", word("!"))]));
     assert_eq!(world.texts()[..3], ["hello", "", "! there"]);
+    world.editor.undo().unwrap();
+    // A block brought may say the name it is known by, unless a block has that name already.
+    world.caret(0, 5);
+    let named = |second: &str| {
+        brought(&[
+            ("n", int(3)),
+            ("1.n", int(1)),
+            ("1.0.text", word("one")),
+            ("1.ref", word("contents-0")),
+            ("2.n", int(1)),
+            ("2.0.text", word("two")),
+            ("2.ref", word(second)),
+        ])
+    };
+    world.run(paste::PASTE, &named("contents-0"));
+    let refs: Vec<_> = (0..4).map(|at| world.attr(at, paragraph::REF)).collect();
+    assert_eq!(refs, [None, Some(word("contents-0")), None, None]);
+    world.editor.undo().unwrap();
+    assert_eq!(world.try_run(paste::PASTE, &named("")), Err(CommandError::BadArg(Arc::from("2.ref"))));
     world.doc().check().unwrap();
 }
 

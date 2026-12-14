@@ -4,6 +4,7 @@ The browser is the one named in ED_CHROME, else a Chromium that Playwright downl
 the one this Playwright wants."""
 import base64, functools, glob, http.server, os, re, subprocess, sys, tempfile, threading
 from playwright.sync_api import sync_playwright
+import word_files
 
 ROOT = __file__.rsplit('/tools/', 1)[0]
 # A folder for pictures of the pages, where one is named; a browser's name is no folder.
@@ -3629,6 +3630,78 @@ def sections_checks(browser, url):
     check('nothing went wrong on the pages', not faults, faults)
 
 
+def word_contents_and_ends_checks(browser, url):
+    """A Word file's table of contents comes in as this editor's own, its pages counted again; its letterhead, watermark and sheet colour lie under the text where Word draws them."""
+    faults = []
+    page = browser.new_page(viewport={'width': 900, 'height': 2400})
+    page.on('pageerror', lambda e: faults.append(str(e)))
+    def bring(name):
+        page.goto(url)
+        page.wait_for_function('window.editor !== undefined')
+        return page.evaluate("""async (packed) => {
+        const view = window.editor;
+        const left = [];
+        const done = await view.bringWord(Uint8Array.from(atob(packed), (letter) => letter.charCodeAt(0)), { sheet: true, left });
+        for (let turn = 0; turn < 500 && !view.state.complete; turn += 1) {
+            view.send(new window.wire.Request().layout(50));
+        }
+        return { done, left, lines: view.ask('blocks').filter((block) => block.ref).map((block) => [block.ref, block.text]), pages: view.state.pages };
+    }""", base64.b64encode(word_files.FILES[name]()).decode())
+    for name, said in [('contents-sdt-ar', 'المادة الأولى: التعريفات'), ('contents-field-en', 'Definitions'), ('contents-simple-en', 'Definitions')]:
+        read = bring(name)
+        check(f'{name}: the contents are the editor\'s own, a line a title, their pages counted again where Word\'s were stale',
+              read['done'] is True and [ref for ref, _ in read['lines']] == [f'contents-{at}' for at in range(4)]
+              and read['lines'][0][1] == f'{said}\t2' and [text.split('\t')[-1] for _, text in read['lines']] == ['2', '2', '3', '3'], read)
+    # They are kept up to date when asked: a title added is a line more.
+    grown = page.evaluate("""() => {
+        const view = window.editor;
+        view.run('add-block', { text: 'Appendix', ref: 'appendix' });
+        view.run('pick-block', { ref: 'appendix' });
+        view.run('set-heading', { level: 1 });
+        view.contents();
+        const blocks = view.ask('blocks');
+        const first = blocks.findIndex((block) => block.ref === 'contents-0');
+        return { lines: blocks.filter((block) => /^contents-/.test(block.ref ?? '')).map((block) => block.text), before: blocks[first - 1]?.text, texts: blocks.map((block) => block.text) };
+    }""")
+    check("a title added and the contents asked for again: a line more, for it, in the list that stands where Word's stood",
+          len(grown['lines']) == 5 and grown['lines'][-1].startswith('Appendix\t') and grown['before'] == 'Contents' and not any('Right-click' in text for text in grown['texts']), grown)
+    colour = lambda n, x, y: page.evaluate("""([n, x, y]) => {
+        window.editor.revealPage(n);
+        const canvas = document.querySelector(`.ed-page[data-page="${n}"] canvas`);
+        const at = canvas.getContext('2d').getImageData(Math.round(x * canvas.width), Math.round(y * canvas.height), 1, 1).data;
+        return [at[0], at[1], at[2]];
+    }""", [n, x, y])
+    near = lambda got, want: all(abs(a - b) < 30 for a, b in zip(got, want))
+    green, white = (20, 90, 60), (255, 255, 255)
+    read = bring('letterhead-ar')
+    page.wait_for_timeout(300)
+    check('a letterhead: the first page has its letterhead from the sheet\'s top, the others the line of words their head has',
+          read['pages'] == 3 and near(colour(0, 0.5, 0.02), green) and near(colour(0, 0.02, 0.955), green) and near(colour(1, 0.5, 0.02), white), read)
+    check('a band at the foot of every page, at the bottom of the sheet', all(near(colour(n, 0.5, 0.995), green) for n in range(3)))
+    read = bring('watermark-en')
+    page.wait_for_timeout(300)
+    marked = page.evaluate("""() => {
+        window.editor.revealPage(0);
+        const canvas = document.querySelector('.ed-page[data-page="0"] canvas');
+        const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+        let red = 0, dark = 0;
+        for (let y = Math.round(canvas.height * 0.3); y < canvas.height * 0.5; y += 1) for (let x = Math.round(canvas.width * 0.4); x < canvas.width * 0.6; x += 1) {
+            const at = (y * canvas.width + x) * 4;
+            red += data[at] > 150 && data[at + 1] < 80 ? 1 : 0;
+            dark += data[at] < 80 && data[at + 1] < 80 && data[at + 2] < 80 ? 1 : 0;
+        }
+        return { red, dark };
+    }""")
+    check('a watermark is drawn in the middle of the page and the words over it are seen', marked['red'] > 500 and marked['dark'] > 200 and read['left'] == ['faded-picture'], (marked, read))
+    bring('colour-en')
+    page.wait_for_timeout(300)
+    check("the sheet's own colour fills it, under the words", near(colour(0, 0.02, 0.02), (0xDD, 0xEB, 0xF7)) and near(colour(0, 0.98, 0.98), (0xDD, 0xEB, 0xF7)))
+    bring('background-en')
+    page.wait_for_timeout(300)
+    check("the sheet's own picture fills it", near(colour(0, 0.02, 0.98), (245, 237, 212)), colour(0, 0.02, 0.98))
+    page.close()
+    check('nothing went wrong while Word files came in', not faults, faults)
+
 def review_checks(browser, url):
     """Words a view shows in place of others, chips at blocks' starts, a hidden caret, suggesting as a property, a picture kept in its shape in a field's box."""
     faults = []
@@ -5825,6 +5898,7 @@ def main():
             sheet_checks(browser, url)
             review_checks(browser, url)
             sections_checks(browser, url)
+            word_contents_and_ends_checks(browser, url)
             synth_checks(browser, url)
             list_checks(browser, url)
             small_checks(browser, url)
@@ -6087,6 +6161,7 @@ def main():
         sheet_checks(browser, url)
         review_checks(browser, url)
         sections_checks(browser, url)
+        word_contents_and_ends_checks(browser, url)
         synth_checks(browser, url)
         list_checks(browser, url)
         small_checks(browser, url)

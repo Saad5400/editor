@@ -31,7 +31,9 @@ pub const ID: &str = "paste";
 /// itself — a title's, a clause's title's — and says nothing anywhere else. A stretch that says `0.0.object` is an object carried as itself —
 /// a field — written as its plugin wrote it out. A stretch that says `0.0.image` in place of text is a picture had
 /// from that address, `0.0.width` by `0.0.height` in 1/64 point, with `0.0.alt` for what it shows
-/// in words. A table says `0.rows` and `0.cols`, and each cell its own blocks
+/// in words; one that floats says `0.0.x` and `0.0.y` from its block's corner in 1/64 point, from the
+/// sheet's corner with `0.0.page`, under the page's text with `0.0.behind` and the text round it with
+/// `0.0.wrap`. A block says `0.ref` for the name it is known by, unless a block has that name. A table says `0.rows` and `0.cols`, and each cell its own blocks
 /// the same way under `0.<row>.<col>.`; a cell that lies over more than its own place says
 /// `0.<row>.<col>.cols` and `.rows`, and the places it lies over hold nothing; a cell may say the
 /// colour behind it (`.fill`) and where what it holds stands (`.stand`: `middle`, `bottom`). A
@@ -103,6 +105,8 @@ struct Words {
     set: Vec<(&'static str, AttrValue)>,
     /// What the block was carried as, for the plugin whose it is to make it that again.
     carried: Option<Args>,
+    /// The name it is known by, where no block has that name yet.
+    name: Option<Arc<str>>,
     runs: Vec<Run>,
 }
 
@@ -187,7 +191,9 @@ fn run(args: &Args, under: &str) -> Result<Run, CommandError> {
         let (Some(width), Some(height)) = (said("width"), said("height")) else {
             return Err(bad(&pictured));
         };
-        let looks = image::brought(src, width, height, said("alt")).ok_or_else(|| bad(&pictured))?;
+        let mut looks = image::brought(src, width, height, said("alt")).ok_or_else(|| bad(&pictured))?;
+        let flags = [said("page"), said("behind"), said("wrap")];
+        looks.extend(image::floating(said("x"), said("y"), flags).ok_or_else(|| bad(&pictured))?);
         return Ok(Run { text: Arc::from(image::OBJECT.to_string()), looks, plain: false, object: None });
     }
     // An object carried as itself: the command of its plugin puts it in.
@@ -349,12 +355,17 @@ fn blocks(args: &Args, under: &str, depth: usize) -> Result<Vec<Block>, CommandE
             Some(_) => return Err(bad(&format!("{under}quote"))),
         };
         let bracket = matches!(args.get(&format!("{under}bracket")), Some(AttrValue::Bool(true)));
+        let name = match args.get(&format!("{under}ref")) {
+            None | Some(AttrValue::Null) => None,
+            Some(AttrValue::Str(name)) if paragraph::nameable(name) => Some(Arc::clone(name)),
+            Some(_) => return Err(bad(&format!("{under}ref"))),
+        };
         let count = number(args, &format!("{under}n"), (0, MOST_RUNS), Some(0))?;
         let mut runs = Vec::new();
         for at in 0..count {
             runs.push(run(args, &format!("{under}{at}."))?);
         }
-        found.push(Block::Words(Words { level, list, bracket, align, dir, quote, set, carried, runs }));
+        found.push(Block::Words(Words { level, list, bracket, align, dir, quote, set, carried, name, runs }));
     }
     Ok(found)
 }
@@ -552,6 +563,8 @@ fn put(tx: &mut Tx<'_>, all: &[Block], brought: &mut Brought) -> Result<(), Comm
                 } else {
                     // What stood after the caret goes on into the new block, after what is brought.
                     let new = tx.split(node, at)?;
+                    // A block's name stays with the block it names.
+                    tx.set_attr(new, attr_key(&Name::new(paragraph::REF)), None)?;
                     dress(tx, new, words)?;
                     brought.push((new, words.carried.clone()));
                     (new, 0)
@@ -560,6 +573,13 @@ fn put(tx: &mut Tx<'_>, all: &[Block], brought: &mut Brought) -> Result<(), Comm
                 let carried =
                     brought.last().filter(|(node, _)| *node == target).and_then(|(_, told)| told.clone());
                 let at = write(tx, target, at, &words.runs, carried.as_ref())?;
+                let reference = attr_key(&Name::new(paragraph::REF));
+                if let Some(name) = &words.name
+                    && paragraph::find(tx.doc(), name).is_none()
+                    && tx.doc().node(target).is_some_and(|node| node.attr(reference).is_none())
+                {
+                    tx.set_attr(target, reference, Some(AttrValue::Str(Arc::clone(name))))?;
+                }
                 tx.place_caret(target, at)?;
                 here = false;
             }
