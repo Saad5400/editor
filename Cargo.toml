@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["bindings/server", "bindings/spell", "bindings/wasm", "crates/api", "crates/base", "crates/display", "crates/docx", "crates/engine", "crates/html", "crates/inline", "crates/layout", "crates/model", "crates/pdf", "crates/sync", "crates/text", "plugins/clause", "plugins/comment", "plugins/document", "plugins/editing", "plugins/field", "plugins/heading", "plugins/image", "plugins/languages", "plugins/list", "plugins/marks", "plugins/paragraph", "plugins/paste", "plugins/rule", "plugins/suggest", "plugins/table", "products/clm", "products/clm/export", "products/clm/import", "products/clm/cli", "products/clm/migrate", "products/clm/server", "products/clm/wasm-editor", "tools/testkit", "tools/xtask"]
+members = ["bindings/cli", "bindings/server", "bindings/spell", "bindings/wasm", "crates/api", "crates/base", "crates/display", "crates/docx", "crates/engine", "crates/html", "crates/inline", "crates/layout", "crates/model", "crates/pdf", "crates/sync", "crates/text", "plugins/clause", "plugins/comment", "plugins/document", "plugins/editing", "plugins/field", "plugins/heading", "plugins/image", "plugins/languages", "plugins/list", "plugins/marks", "plugins/paragraph", "plugins/paste", "plugins/rule", "plugins/suggest", "plugins/table", "products/clm", "products/clm/export", "products/clm/import", "products/clm/cli", "products/clm/migrate", "products/clm/server", "products/clm/wasm-editor", "tools/testkit", "tools/xtask"]
 
 [workspace.package]
 version = "0.0.0"
@@ -11,6 +11,7 @@ license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
 ed-api = { path = "crates/api" }
+ed-bind-cli = { path = "bindings/cli" }
 ed-bind-server = { path = "bindings/server" }
 ed-bind-wasm = { path = "bindings/wasm" }
 ed-base = { path = "crates/base" }

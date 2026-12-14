@@ -1,4 +1,4 @@
-//! A contract made into a PDF file or a Word file by the printer `ed-clm` runs.
+//! A contract made into a PDF file or a Word file by the printer `editor-cli --profile clm` runs.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -11,13 +11,19 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use ed_api::{Args, Registry};
+use ed_bind_cli::named;
 use ed_bind_server::FileKind;
-use ed_clm_cli::{named, printer};
+use ed_clm_cli::{import as ed_clm_import, product as ed_product_clm};
 use ed_model::{AttrValue, Document};
 use ed_product_clm::{blank, plugins};
 
+/// The printer as the contracts' profile makes it.
+fn printer(dir: &std::path::Path) -> Result<Arc<ed_bind_server::Printer>, String> {
+    ed_bind_cli::printer(dir, ed_clm_import::picture_bytes)
+}
+
 fn fonts() -> PathBuf {
-    PathBuf::from(format!("{}/../../../fixtures/fonts", env!("CARGO_MANIFEST_DIR")))
+    PathBuf::from(format!("{}/../../fixtures/fonts", env!("CARGO_MANIFEST_DIR")))
 }
 
 fn fresh(name: &str) -> PathBuf {
@@ -78,7 +84,7 @@ fn a_contract_is_made_into_a_pdf_file_in_the_fonts_of_a_directory() {
     let with_picture = ed_clm_import::import(pictured).unwrap().0;
     let without = print(&with_picture, &registry, &none).unwrap();
     let logo =
-        std::fs::read(format!("{}/../../../fixtures/images/red.png", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        std::fs::read(format!("{}/../../fixtures/images/red.png", env!("CARGO_MANIFEST_DIR"))).unwrap();
     let with_file = |address: &str, file: &[u8]| ed_bind_server::Wanted {
         pictures: ed_bind_server::Pictures::from([(address.to_owned(), file.to_vec())]),
         clean: false,
@@ -142,7 +148,7 @@ fn the_file_to_sign_is_without_the_clauses_that_were_left() {
     assert!(before.contains(&"Left wording.".to_owned()) && before.len() == 9, "{before:?}");
     // The clause that may be left and was is gone, title and wording; one that was taken, one not
     // answered yet and one that may not be left at all stay. The document itself is as it was.
-    let agreed = ed_clm_cli::without_left(&doc, &registry);
+    let agreed = ed_bind_cli::without_left(&doc, &registry);
     let expected = [
         "Agreed opening.",
         "Taken title",
@@ -164,7 +170,7 @@ fn the_file_to_sign_is_without_the_clauses_that_were_left() {
     // A document with nothing left is itself; so the files are: clean and not, a contract without
     // such a clause differs only by its fields' colours, one with it by more.
     let plain = written(&["Nothing was left."]);
-    assert_eq!(texts(&ed_clm_cli::without_left(&plain, &registry)), ["Nothing was left."]);
+    assert_eq!(texts(&ed_bind_cli::without_left(&plain, &registry)), ["Nothing was left."]);
     let print = printer(&fonts()).unwrap();
     let word = |clean: bool| ed_bind_server::Wanted {
         kind: FileKind::Word,
@@ -237,7 +243,7 @@ fn the_file_to_sign_is_without_the_tables_and_the_clauses_inside_a_clause_that_w
     assert_eq!(read(&doc, FileKind::Text, true), read(&never, FileKind::Text, true));
     // Every file to sign — the PDF and the Word file among them — is made of the document
     // without the clause: two tables in it, and none of the clause's blocks.
-    let agreed = ed_clm_cli::without_left(&doc, &registry);
+    let agreed = ed_bind_cli::without_left(&doc, &registry);
     let tables = |doc: &Document| {
         let ed_api::model::Body::Blocks(children) = doc.root().body() else { panic!("blocks expected") };
         let live = children.iter().map(ed_api::model::Child::node).filter(|node| node.is_live());
@@ -315,7 +321,7 @@ fn a_picture_behind_every_page_and_a_cover_before_the_first_are_in_the_file() {
     let print = printer(&fonts()).unwrap();
     let doc = written(&["A contract of one page."]);
     let logo =
-        std::fs::read(format!("{}/../../../fixtures/images/red.png", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        std::fs::read(format!("{}/../../fixtures/images/red.png", env!("CARGO_MANIFEST_DIR"))).unwrap();
     let sent = |backdrop: Option<&str>, cover: Option<&str>| ed_bind_server::Wanted {
         pictures: ed_bind_server::Pictures::from([("/brand/paper.png".to_owned(), logo.clone())]),
         backdrop: backdrop.map(str::to_owned),
@@ -351,7 +357,7 @@ fn a_contract_that_is_a_pdf_comes_out_a_page_for_a_page_as_large_as_its_own() {
     let registry = Registry::build(&plugins()).unwrap();
     let print = printer(&fonts()).unwrap();
     let logo =
-        std::fs::read(format!("{}/../../../fixtures/images/red.png", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        std::fs::read(format!("{}/../../fixtures/images/red.png", env!("CARGO_MANIFEST_DIR"))).unwrap();
     let pages: Vec<String> =
         (1..=3).map(|number| format!(r#"{{"type":"pdfPage","attrs":{{"number":{number}}}}}"#)).collect();
     let json =
@@ -442,7 +448,7 @@ fn a_contract_that_is_a_pdf_comes_out_a_page_for_a_page_as_large_as_its_own() {
 /// as the file's.
 #[test]
 fn the_fields_of_a_contract_are_told_where_they_stand_on_the_pages_of_its_file() {
-    let place = ed_clm_cli::placer(ed_clm_cli::fonts(&fonts()).unwrap());
+    let place = ed_bind_cli::placer(ed_bind_cli::fonts(&fonts()).unwrap(), &plugins());
     let field = |id: &str| {
         format!(
             r#"{{"type":"variable","attrs":{{"id":"{id}","name":"{id}","type":"text","width":120,"height":20}}}}"#
@@ -565,7 +571,7 @@ fn bold_and_italic_of_a_family_with_one_file_are_drawn_in_the_pdf() {
         assert_eq!(words, ["Whereas", "the", "parties", "agree"], "{name}");
     }
     // The fonts of the directory say which are drawn so, for whoever writes the file.
-    let held = ed_clm_cli::fonts(&dir).unwrap();
+    let held = ed_bind_cli::fonts(&dir).unwrap();
     let crimson = [Arc::<str>::from("crimsontext")];
     let heavy = Arc::clone(&held.chain(&crimson, true, false)[0]);
     let usual = Arc::clone(&held.chain(&crimson, false, false)[0]);
@@ -574,7 +580,7 @@ fn bold_and_italic_of_a_family_with_one_file_are_drawn_in_the_pdf() {
     assert_eq!(usual.look(), None);
     // A file of many weights has a bold of its own: it wins, and only its italic leans.
     std::fs::copy(fonts().join("ReadexPro-Variable.ttf"), dir.join("readexpro.ttf")).unwrap();
-    let held = ed_clm_cli::fonts(&dir).unwrap();
+    let held = ed_bind_cli::fonts(&dir).unwrap();
     let readex = [Arc::<str>::from("Readex Pro")];
     let own = Arc::clone(&held.chain(&readex, true, false)[0]);
     assert_eq!((own.look(), own.weight()), (None, Some(700)));
@@ -651,7 +657,7 @@ fn a_long_table_has_the_same_rows_on_each_page_of_the_file_as_on_the_screen() {
     let json = format!(r#"{{"type":"doc","content":[{{"type":"table","content":[{}]}}]}}"#, rows.join(","));
     let (doc, _) = ed_clm_import::import(&json).unwrap();
     // The pages as the editor lays them out, in the fonts of the directory.
-    let set_in = ed_clm_cli::fonts(&fonts()).unwrap();
+    let set_in = ed_bind_cli::fonts(&fonts()).unwrap();
     let on_screen = ed_clm_import::stands(&doc, Some(&set_in));
     let pages = on_screen.iter().map(|(_, page, _)| *page).max().unwrap() + 1;
     assert!(pages >= 2, "forty rows are more than a page");
@@ -707,7 +713,7 @@ fn a_contract_is_made_into_a_word_file() {
     let pictured = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"image","attrs":{"src":"/files/logo.png","width":120,"height":80}}]}]}"#;
     let with_picture = ed_clm_import::import(pictured).unwrap().0;
     let logo =
-        std::fs::read(format!("{}/../../../fixtures/images/red.png", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        std::fs::read(format!("{}/../../fixtures/images/red.png", env!("CARGO_MANIFEST_DIR"))).unwrap();
     let sent = ed_bind_server::Wanted {
         pictures: ed_bind_server::Pictures::from([("/files/logo.png".to_owned(), logo)]),
         ..word.clone()
@@ -754,7 +760,7 @@ fn a_file_is_made_with_fields_filled_for_it_alone_and_pages_after_its_last() {
     let registry = Registry::build(&plugins()).unwrap();
     let print = printer(&fonts()).unwrap();
     let logo =
-        std::fs::read(format!("{}/../../../fixtures/images/red.png", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        std::fs::read(format!("{}/../../fixtures/images/red.png", env!("CARGO_MANIFEST_DIR"))).unwrap();
     let asked = |kind, values: &[(&str, &str)], appendix: &[&str]| ed_bind_server::Wanted {
         kind,
         pictures: ed_bind_server::Pictures::from([("/proof/1.png".to_owned(), logo.clone())]),
@@ -831,12 +837,12 @@ fn a_family_stands_in_for_another_and_names_are_one_whatever_their_spaces() {
     std::fs::remove_file(order).unwrap();
     // A family that stands in: text that asks for Arial is set in it.
     assert_eq!(made("Arial"), first);
-    std::fs::write(dir.join(ed_clm_cli::STAND_INS), "# what stands in\nArial = Crimson Text\n\n").unwrap();
+    std::fs::write(dir.join(ed_bind_cli::STAND_INS), "# what stands in\nArial = Crimson Text\n\n").unwrap();
     assert_eq!(made("Arial"), crimson);
     assert_eq!(made("arial"), crimson);
     // What names no family of the directory, or a family that has fonts of its own, is said.
     for bad in ["Arial = Nobody", "Arial", "Amiri = crimsontext"] {
-        std::fs::write(dir.join(ed_clm_cli::STAND_INS), bad).unwrap();
+        std::fs::write(dir.join(ed_bind_cli::STAND_INS), bad).unwrap();
         assert!(printer(&dir).err().is_some_and(|why| why.contains("stand-ins.txt")), "{bad}");
     }
     // One file for many weights is known by the table that says so.
@@ -845,9 +851,9 @@ fn a_family_stands_in_for_another_and_names_are_one_whatever_their_spaces() {
     many.extend([0; 12]);
     many.extend(b"fvar");
     many.extend([0; 12]);
-    assert!(ed_clm_cli::of_many_weights(&many));
+    assert!(ed_bind_cli::of_many_weights(&many));
     let one = std::fs::read(fonts().join("Amiri-Regular.ttf")).unwrap();
-    assert!(!ed_clm_cli::of_many_weights(&one) && !ed_clm_cli::of_many_weights(b"short"));
+    assert!(!ed_bind_cli::of_many_weights(&one) && !ed_bind_cli::of_many_weights(b"short"));
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -897,7 +903,7 @@ fn a_font_file_of_many_weights_is_read_at_the_weights_said_for_its_family() {
             a4_for_test(),
         );
         let mut held = ed_api::inline::Fonts::new();
-        let said = std::fs::read_to_string(dir.join(ed_clm_cli::WEIGHTS)).unwrap_or_default();
+        let said = std::fs::read_to_string(dir.join(ed_bind_cli::WEIGHTS)).unwrap_or_default();
         let mut weights = said.split_whitespace().filter_map(|word| word.parse::<u16>().ok());
         let (plain, heavy) = (weights.next(), weights.next().unwrap_or(700));
         held.add("readexpro", false, false, at(plain));
@@ -922,7 +928,7 @@ fn a_font_file_of_many_weights_is_read_at_the_weights_said_for_its_family() {
     // Lighter letters are narrower: at 300 the words take a line less than at 700.
     let usual = lines(false);
     let heavy_usual = lines(true);
-    std::fs::write(dir.join(ed_clm_cli::WEIGHTS), "# plain, then bold\nReadex Pro = 160 300\n").unwrap();
+    std::fs::write(dir.join(ed_bind_cli::WEIGHTS), "# plain, then bold\nReadex Pro = 160 300\n").unwrap();
     let light = lines(false);
     let heavy_light = lines(true);
     assert!(usual.0 >= 1 && heavy_usual.0 >= usual.0, "{usual:?} {heavy_usual:?}");
@@ -937,7 +943,7 @@ fn a_font_file_of_many_weights_is_read_at_the_weights_said_for_its_family() {
         "readexpro = 300 600 700",
         "readexpro = 0 600",
     ] {
-        std::fs::write(dir.join(ed_clm_cli::WEIGHTS), bad).unwrap();
+        std::fs::write(dir.join(ed_bind_cli::WEIGHTS), bad).unwrap();
         assert!(printer(&dir).err().is_some_and(|why| why.contains("weights.txt")), "{bad}");
     }
     // A family is the same family however its name is written; one that is not here, or whose
@@ -949,7 +955,7 @@ fn a_font_file_of_many_weights_is_read_at_the_weights_said_for_its_family() {
         ("Nobody = 300 600", false),
         ("Amiri = 300 600", false),
     ] {
-        std::fs::write(dir.join(ed_clm_cli::WEIGHTS), line).unwrap();
+        std::fs::write(dir.join(ed_bind_cli::WEIGHTS), line).unwrap();
         let why = printer(&dir).err();
         assert_eq!(why.is_none(), sound, "{line}: {why:?}");
         assert!(why.is_none_or(|why| why.contains("weights.txt")), "{line}");
@@ -1047,7 +1053,7 @@ fn fields_on_pages_of_other_sizes_are_told_on_their_own_page() {
     let letter = Args::new().with("from", id(2));
     tx.run("set-section", &letter.with("page-width", points(612)).with("page-height", points(792))).unwrap();
     let doc = tx.doc().clone();
-    let told = ed_clm_cli::placer(ed_clm_cli::fonts(&fonts()).unwrap())(&doc);
+    let told = ed_bind_cli::placer(ed_bind_cli::fonts(&fonts()).unwrap(), &plugins())(&doc);
     let size = |page: &serde_json::Value| (page["width"].as_f64().unwrap(), page["height"].as_f64().unwrap());
     let pages: Vec<(f64, f64)> = told["pages"].as_array().unwrap().iter().map(size).collect();
     assert_eq!(pages, [(595.0, 842.0), (842.0, 595.0), (612.0, 792.0)], "{told}");

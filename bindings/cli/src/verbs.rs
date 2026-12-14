@@ -1,31 +1,34 @@
-//! What `ed-clm` does with one request: the verb and its options from the command line, the bytes it is
-//! handed on its input, and the bytes it answers with — or why it would not, or could not.
+//! What `editor-cli` does with one request: the verb and its options from the command line, the bytes it
+//! is handed on its input, and the bytes it answers with — or why it would not, or could not.
 //!
 //! | Verb | Input | Answer |
 //! | --- | --- | --- |
-//! | `import [--want …]` | the old editor's JSON | `{"snapshot": base64, "left_out": {kind: times}, …wanted}` |
+//! | `import [--want …]` | a document the profile reads (`--profile clm`: the old editor's JSON) | `{"snapshot": base64, "left_out": {kind: times}, …wanted}` |
 //! | `read --want …` | a snapshot's bytes | `{…wanted}` |
 //! | `print pdf\|docx` | `{"snapshot": base64, …}` and how the file is wanted, as `POST …/pdf` took it | the file |
-//! | `outsider` | `{"snapshot": base64, "values": {…}}` | the snapshot someone outside the workspace is handed |
+//! | `outsider` | `{"snapshot": base64, "values": {…}}` | the snapshot someone outside is handed |
 //! | `run` | `{"snapshot": base64, "command": name, "args": {…}, "actor": n, "suggest": bool}` | the snapshot after the command (`crate::run`) |
-//! | `replace-blocks [--want …]` | `{"snapshot": base64, "old": the old editor's JSON, "blocks": [name, …]}` | `{"snapshot": base64, …wanted}`: the named blocks as `old` has them (`crate::blocks`) |
+//! | `replace-blocks [--want …]` | `{"snapshot": base64, "from": base64 \| "old": what the profile reads, "blocks": [name, …]}` | `{"snapshot": base64, …wanted}`: the named blocks as the other has them (`crate::blocks`) |
 //!
-//! What may be wanted: `old` (the old editor's JSON), `text`, `html`, `places` (where fields stand on
-//! the file's pages), or the name of anything a plugin answers (`fields`, `images`, `clauses`, …),
-//! answered as its records. Fonts are read from `--fonts <directory>` by what lays a document out.
+//! What may be wanted: `text`, `html`, `places` (where fields stand on the file's pages), what the
+//! profile answers (`--profile clm`: `old`, the old editor's JSON), or the name of anything a plugin
+//! answers (`fields`, `images`, `clauses`, …), as its records. Fonts are read from `--fonts <directory>`
+//! by what lays a document out. `--profile <name>` picks the profile (`crate::profile`), `standard` if
+//! none is said.
 //!
-//! The values of `outsider` are by field name: words, `null` to empty the field, or
-//! `{"value": words | null, "reference_id": words | null}`.
+//! The values of `outsider` are by field name, words or `null` to empty the field; what more a profile
+//! takes is its own (`--profile clm`: `{"value": words | null, "reference_id": words | null}`).
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ed_api::inline::Fonts;
 use ed_api::model::Document;
 use ed_api::{Args, Name, Registry};
 use ed_bind_server::FileKind;
 use ed_bind_server::pass::{base64, unbase64_usual};
 use serde_json::{Map, Value};
+
+use crate::profile::{Fill, FontsAt, Profile};
 
 /// Why a request was not answered.
 #[derive(Debug, PartialEq, Eq)]
@@ -55,6 +58,7 @@ impl Failure {
 
 /// What the command line asks for.
 struct Asked {
+    profile: Option<String>,
     verb: String,
     kind: Option<String>,
     fonts: Option<PathBuf>,
@@ -64,14 +68,22 @@ struct Asked {
 fn asked(args: &[String]) -> Result<Asked, Failure> {
     let wrong = |why: &str| {
         Failure::Failed(format!(
-            "{why}; usage: ed-clm import|read|print pdf|docx|outsider|replace-blocks|run [--fonts <directory>] [--want a,b]"
+            "{why}; usage: editor-cli [--profile <name>] import|read|print pdf|docx|outsider|replace-blocks|run [--fonts <directory>] [--want a,b]"
         ))
     };
-    let mut args = args.iter();
+    let mut args = args.iter().peekable();
+    let mut profile = None;
+    while args.peek().is_some_and(|arg| *arg == "--profile") {
+        args.next();
+        profile = Some(args.next().ok_or_else(|| wrong("--profile names none"))?.clone());
+    }
     let verb = args.next().ok_or_else(|| wrong("no verb"))?.clone();
-    let mut asked = Asked { verb, kind: None, fonts: None, want: Vec::new() };
+    let mut asked = Asked { profile, verb, kind: None, fonts: None, want: Vec::new() };
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--profile" if asked.profile.is_none() => {
+                asked.profile = Some(args.next().ok_or_else(|| wrong("--profile names none"))?.clone());
+            }
             "--fonts" => {
                 asked.fonts =
                     Some(PathBuf::from(args.next().ok_or_else(|| wrong("--fonts names no directory"))?));
@@ -92,33 +104,46 @@ fn asked(args: &[String]) -> Result<Asked, Failure> {
 /// Answer one request: `args` are the command line after the program's name, `input` what it was handed.
 pub fn answer(args: &[String], input: &[u8]) -> Result<Vec<u8>, Failure> {
     let asked = asked(args)?;
-    let registry = Registry::build(&ed_product_clm::plugins())
+    let profile_name = asked.profile.as_deref().unwrap_or("standard");
+    let profiles = crate::profile::profiles();
+    let profile = profiles.iter().find(|profile| profile.name() == profile_name).ok_or_else(|| {
+        let known: Vec<_> = profiles.iter().map(|profile| profile.name()).collect();
+        Failure::Failed(format!("no profile is named {profile_name}; this program has {}", known.join(", ")))
+    })?;
+    let registry = Registry::build(&profile.plugins())
         .map_err(|why| Failure::Failed(format!("the plugins do not build: {why:?}")))?;
     let fonts_dir =
         || asked.fonts.as_deref().ok_or_else(|| Failure::Failed("no --fonts directory".to_owned()));
     let fonts = || fonts_dir().and_then(|dir| super::fonts(dir).map_err(Failure::Failed));
     match (asked.verb.as_str(), asked.kind.as_deref()) {
         ("import", None) => {
+            let reader = |fonts| {
+                let none = || {
+                    Failure::Failed(format!("the profile {profile_name} reads no other editor's documents"))
+                };
+                profile.reader(fonts).ok_or_else(none)
+            };
+            reader(None)?;
             let set_in = fonts()?;
             // Written again as the server wrote what it was sent: the ids the reader makes follow the text.
             let old: Value = serde_json::from_slice(input)
                 .map_err(|why| Failure::Refused(format!("the old editor's JSON cannot be read: {why}")))?;
-            let read = super::reader_in(Some(Arc::clone(&set_in)))(old.to_string().as_bytes());
+            let read = reader(Some(Arc::clone(&set_in)))?(old.to_string().as_bytes());
             let (doc, left_out) = read.map_err(Failure::Refused)?;
             let mut said = Map::new();
             said.insert("snapshot".to_owned(), Value::String(base64(&doc.snapshot())));
             said.insert("left_out".to_owned(), serde_json::json!(left_out));
-            wanted(&doc, &registry, &asked.want, &|| Ok(Arc::clone(&set_in)), &mut said)?;
+            wanted(&doc, &registry, *profile, &asked.want, &|| Ok(Arc::clone(&set_in)), &mut said)?;
             Ok(Value::Object(said).to_string().into_bytes())
         }
         ("read", None) => {
             let doc = sound(input)?;
             let mut said = Map::new();
-            wanted(&doc, &registry, &asked.want, &fonts, &mut said)?;
+            wanted(&doc, &registry, *profile, &asked.want, &fonts, &mut said)?;
             Ok(Value::Object(said).to_string().into_bytes())
         }
         ("print", Some(kind @ ("pdf" | "docx"))) => {
-            let printer = super::printer(fonts_dir()?).map_err(Failure::Failed)?;
+            let printer = super::printer(fonts_dir()?, profile.written()).map_err(Failure::Failed)?;
             let doc = sound(&snapshot_in(input)?)?;
             let kind = if kind == "pdf" { FileKind::Pdf } else { FileKind::Word };
             let wanted = ed_bind_server::wanted_of(input)
@@ -127,8 +152,8 @@ pub fn answer(args: &[String], input: &[u8]) -> Result<Vec<u8>, Failure> {
         }
         ("outsider", None) => {
             let doc = sound(&snapshot_in(input)?)?;
-            let values = values_in(input)?;
-            super::cleaned_copy(&doc, &registry, &values).map(|doc| doc.snapshot()).map_err(Failure::Refused)
+            let fill = profile.outsider_fill(&request(input)?)?;
+            outsider(&doc, &registry, fill).map(|doc| doc.snapshot()).map_err(Failure::Refused)
         }
         ("run", None) => {
             let doc = sound(&snapshot_in(input)?)?;
@@ -146,33 +171,63 @@ pub fn answer(args: &[String], input: &[u8]) -> Result<Vec<u8>, Failure> {
                 .map(|doc| doc.snapshot())
                 .map_err(Failure::Refused)
         }
-        ("replace-blocks", None) => {
-            let set_in = fonts()?;
-            let doc = sound(&snapshot_in(input)?)?;
-            let said: Value = serde_json::from_slice(input)
-                .map_err(|_| Failure::Refused("a request that is no JSON".to_owned()))?;
-            let old = said.get("old").filter(|old| old.is_object()).ok_or_else(|| {
-                Failure::Refused("the blocks are sent as the old editor's JSON under `old`".to_owned())
-            })?;
-            let names: Vec<String> = said
-                .get("blocks")
-                .and_then(Value::as_array)
-                .map(|names| names.iter().filter_map(Value::as_str).map(str::to_owned).collect())
-                .filter(|names: &Vec<String>| !names.is_empty())
-                .ok_or_else(|| {
-                    Failure::Refused("the blocks to change are named under `blocks`".to_owned())
-                })?;
-            let read = super::reader_in(Some(Arc::clone(&set_in)))(old.to_string().as_bytes());
-            let (wanted_doc, _) = read.map_err(Failure::Refused)?;
-            let changed = super::blocks::with_blocks_from(&doc, &registry, &wanted_doc, &names)
-                .map_err(Failure::Refused)?;
-            let mut said = Map::new();
-            said.insert("snapshot".to_owned(), Value::String(base64(&changed.snapshot())));
-            wanted(&changed, &registry, &asked.want, &|| Ok(Arc::clone(&set_in)), &mut said)?;
-            Ok(Value::Object(said).to_string().into_bytes())
-        }
+        ("replace-blocks", None) => replace_blocks(*profile, &registry, input, &asked.want, &fonts),
         (verb, kind) => Err(Failure::Failed(format!("no such verb: {verb} {}", kind.unwrap_or_default()))),
     }
+}
+
+/// `replace-blocks`: the named blocks of the snapshot made as another document has them.
+fn replace_blocks(
+    profile: &dyn Profile,
+    registry: &Registry,
+    input: &[u8],
+    want: &[String],
+    fonts: FontsAt<'_>,
+) -> Result<Vec<u8>, Failure> {
+    let set_in = profile.reader(None).map(|_| fonts()).transpose()?;
+    let doc = sound(&snapshot_in(input)?)?;
+    let said = request(input)?;
+    let reader = profile.reader(set_in.clone());
+    let old = said.get("old").filter(|old| old.is_object());
+    let other = match (said.get("from").and_then(Value::as_str), old, &reader) {
+        (Some(from), ..) => Other::Snapshot(from),
+        (None, Some(old), Some(reader)) => Other::Read(old, reader),
+        (None, _, Some(_)) => {
+            return Err(Failure::Refused(
+                "the blocks are sent as the old editor's JSON under `old`".to_owned(),
+            ));
+        }
+        (None, _, None) => {
+            return Err(Failure::Refused(
+                "the blocks are sent as a snapshot in base64 under `from`".to_owned(),
+            ));
+        }
+    };
+    let names: Vec<String> = said
+        .get("blocks")
+        .and_then(Value::as_array)
+        .map(|names| names.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+        .filter(|names: &Vec<String>| !names.is_empty())
+        .ok_or_else(|| Failure::Refused("the blocks to change are named under `blocks`".to_owned()))?;
+    let wanted_doc = match other {
+        Other::Snapshot(from) => sound(&unbase64_usual(from).ok_or_else(|| {
+            Failure::Refused("the blocks are sent as a snapshot in base64 under `from`".to_owned())
+        })?)?,
+        Other::Read(old, reader) => reader(old.to_string().as_bytes()).map_err(Failure::Refused)?.0,
+    };
+    let changed =
+        super::blocks::with_blocks_from(&doc, registry, &wanted_doc, &names).map_err(Failure::Refused)?;
+    let mut said = Map::new();
+    said.insert("snapshot".to_owned(), Value::String(base64(&changed.snapshot())));
+    let set_in = || set_in.clone().map_or_else(fonts, Ok);
+    wanted(&changed, registry, profile, want, &set_in, &mut said)?;
+    Ok(Value::Object(said).to_string().into_bytes())
+}
+
+/// Where `replace-blocks` takes the blocks from: a snapshot, or what the profile reads.
+enum Other<'a> {
+    Snapshot(&'a str),
+    Read(&'a Value, &'a Arc<ed_bind_server::Reader>),
 }
 
 /// A document from a snapshot's bytes, if they are one an editor wrote.
@@ -193,48 +248,41 @@ fn snapshot_in(input: &[u8]) -> Result<Vec<u8>, Failure> {
         .ok_or_else(|| Failure::Refused("a snapshot is sent in base64 under `snapshot`".to_owned()))
 }
 
-/// What a request of JSON says to fill fields with, under `values`, by the fields' names.
-fn values_in(input: &[u8]) -> Result<std::collections::BTreeMap<String, super::Filled>, Failure> {
-    let said: Value = serde_json::from_slice(input)
-        .map_err(|_| Failure::Refused("a request that is no JSON".to_owned()))?;
-    let words = |value: Option<&Value>| match value {
-        None | Some(Value::Null) => Some(None),
-        Some(Value::String(text)) => Some(Some(text.clone())),
-        Some(_) => None,
-    };
-    let filled = |value: &Value| match value {
-        Value::Object(said) => Some(super::Filled {
-            value: words(said.get("value"))?,
-            reference: said
-                .get("reference_id")
-                .map(|reference| words(Some(reference)))
-                .map_or(Some(None), |said| said.map(Some))?,
-        }),
-        other => Some(super::Filled { value: words(Some(other))?, reference: None }),
-    };
-    match said.get("values") {
-        None | Some(Value::Null) => Ok(std::collections::BTreeMap::new()),
-        Some(Value::Object(fields)) => fields
-            .iter()
-            .map(|(id, value)| Some((id.clone(), filled(value)?)))
-            .collect::<Option<_>>()
-            .ok_or_else(|| Failure::Refused("values are words, null, or {value, reference_id}".to_owned())),
-        Some(_) => Err(Failure::Refused("values are an object by the fields' names".to_owned())),
+/// A request of JSON.
+fn request(input: &[u8]) -> Result<Value, Failure> {
+    serde_json::from_slice(input).map_err(|_| Failure::Refused("a request that is no JSON".to_owned()))
+}
+
+/// The copy someone outside is handed ([`super::outsider_copy`]), with its fields filled as the profile
+/// fills them and the clauses that were left taken out.
+fn outsider(doc: &Document, registry: &Registry, fill: Fill) -> Result<Document, String> {
+    let copy = super::outsider_copy(doc, registry, |tx| {
+        fill(tx, registry);
+        let left = super::left_clauses(tx.doc(), registry);
+        super::take_out(tx, left);
+    })?;
+    if !super::left_clauses(&copy, registry).is_empty() {
+        return Err("the copy still holds a clause that was left".to_owned());
     }
+    Ok(copy)
 }
 
 /// Put what is wanted of a document into an answer.
 fn wanted(
     doc: &Document,
     registry: &Registry,
+    profile: &dyn Profile,
     want: &[String],
-    fonts: &dyn Fn() -> Result<Arc<Fonts>, Failure>,
+    fonts: FontsAt<'_>,
     said: &mut Map<String, Value>,
 ) -> Result<(), Failure> {
     for name in want {
+        if let Some(value) = profile.answer(name, doc, fonts) {
+            said.insert(name.clone(), value?);
+            continue;
+        }
         let value = match name.as_str() {
-            "old" => super::writer_in(Some(fonts()?))(doc),
-            "places" => super::placer(fonts()?)(doc),
+            "places" => super::placer(fonts()?, &profile.plugins())(doc),
             "text" => Value::String(ed_html::plain(&registry.prose(doc, super::a4()).body)),
             "html" => Value::String(ed_html::read(&registry.prose(doc, super::a4()).body)),
             question => {

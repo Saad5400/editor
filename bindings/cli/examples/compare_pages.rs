@@ -12,8 +12,8 @@ fn main() -> Result<(), String> {
     let dir = PathBuf::from(args.next().ok_or("missing capture directory")?);
     let read = |name: &str| std::fs::read(dir.join(name)).map_err(|error| format!("{name}: {error}"));
     let doc = Document::from_snapshot(&read("snapshot.bin")?).map_err(|why| format!("{why:?}"))?;
-    let registry = Registry::build(&ed_product_clm::plugins()).map_err(|why| format!("{why:?}"))?;
-    let pages = ed_clm_cli::paginate(&doc, &registry, &ed_clm_cli::fonts(&fonts)?)?;
+    let registry = Registry::build(&ed_clm_cli::product::plugins()).map_err(|why| format!("{why:?}"))?;
+    let pages = ed_bind_cli::paginate(&doc, &registry, &ed_bind_cli::fonts(&fonts)?)?;
     let count = pages.pages().len();
     let expected: usize = std::fs::read_to_string(dir.join("count.txt"))
         .map_err(|e| e.to_string())?

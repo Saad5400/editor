@@ -1,0 +1,62 @@
+[package]
+name = "ed-bind-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "editor-cli"
+path = "src/main.rs"
+
+[[test]]
+name = "clm"
+required-features = ["clm"]
+
+[[test]]
+name = "print"
+required-features = ["clm"]
+
+[[example]]
+name = "compare_pages"
+required-features = ["clm"]
+
+[features]
+# The contracts' profile (`--profile clm`): the old editor's JSON, its fields' names and plugin set.
+clm = ["dep:ed-clm-cli"]
+
+[dependencies]
+ed-api.workspace = true
+ed-base.workspace = true
+ed-bind-server.workspace = true
+ed-docx.workspace = true
+ed-html.workspace = true
+ed-layout.workspace = true
+ed-pdf.workspace = true
+ed-plugin-clause.workspace = true
+ed-plugin-comment.workspace = true
+ed-plugin-document.workspace = true
+ed-plugin-editing.workspace = true
+ed-plugin-field.workspace = true
+ed-plugin-heading.workspace = true
+ed-plugin-image.workspace = true
+ed-plugin-languages.workspace = true
+ed-plugin-list.workspace = true
+ed-plugin-marks.workspace = true
+ed-plugin-note.workspace = true
+ed-plugin-paragraph.workspace = true
+ed-plugin-paste.workspace = true
+ed-plugin-quote.workspace = true
+ed-plugin-rule.workspace = true
+ed-plugin-suggest.workspace = true
+ed-plugin-table.workspace = true
+ed-text.workspace = true
+serde_json.workspace = true
+ed-clm-cli = { workspace = true, optional = true }
+
+[dev-dependencies]
+ed-model.workspace = true
+
+[lints]
+workspace = true

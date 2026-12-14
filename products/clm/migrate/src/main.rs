@@ -27,7 +27,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let fonts = match args.next().map(|fonts| ed_clm_cli::fonts(Path::new(&fonts))).transpose() {
+    let fonts = match args.next().map(|fonts| ed_bind_cli::fonts(Path::new(&fonts))).transpose() {
         Ok(fonts) => fonts,
         Err(why) => {
             eprintln!("{why}");

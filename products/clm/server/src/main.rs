@@ -4,7 +4,7 @@
 //! With a second address it also takes the application's own questions and commands there over HTTP
 //! (see `ed_bind_server::serve_api`): an address only the application's own machines should reach.
 //! With a directory of fonts after it, it also answers there with a contract as a PDF file, set in
-//! those fonts (see `ed_clm_cli::printer`); and with an address of the application's after that
+//! those fonts (see `ed_bind_cli::printer`); and with an address of the application's after that
 //! (`http://host:port/path`) it tells the application there when contracts change
 //! (`ed_clm_server::notifier`).
 //! Only who shows a pass the application
@@ -81,14 +81,16 @@ fn main() -> ExitCode {
         }
     };
     // An old document is read in the fonts its files are made in, where a directory of them is given.
-    let set_in = match fonts.as_ref().map(|fonts| ed_clm_cli::fonts(&PathBuf::from(fonts))).transpose() {
+    let set_in = match fonts.as_ref().map(|fonts| ed_bind_cli::fonts(&PathBuf::from(fonts))).transpose() {
         Ok(fonts) => fonts,
         Err(reason) => {
             eprintln!("{reason}");
             return ExitCode::FAILURE;
         }
     };
-    let printer = match fonts.map(|fonts| ed_clm_cli::printer(&PathBuf::from(fonts))).transpose() {
+    let print =
+        |fonts: String| ed_bind_cli::printer(&PathBuf::from(fonts), ed_clm_cli::import::picture_bytes);
+    let printer = match fonts.map(print).transpose() {
         Ok(printer) => printer,
         Err(reason) => {
             eprintln!("{reason}");
@@ -101,7 +103,7 @@ fn main() -> ExitCode {
             let hub = hub.with_writer(ed_clm_cli::writer_in(set_in.clone()));
             // And where its fields stand on the pages of its file, for boxes the application places.
             let hub = match set_in.clone() {
-                Some(fonts) => hub.with_placer(ed_clm_cli::placer(fonts)),
+                Some(fonts) => hub.with_placer(ed_bind_cli::placer(fonts, &ed_product_clm::plugins())),
                 None => hub,
             };
             let hub = hub.with_reader(ed_clm_cli::reader_in(set_in));

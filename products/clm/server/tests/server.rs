@@ -13,7 +13,6 @@ use std::sync::Arc;
 
 use ed_api::Args;
 use ed_bind_server::{Hub, Refusal};
-use ed_clm_cli::printer;
 use ed_model::AttrValue;
 use ed_product_clm::{blank, plugins};
 
@@ -51,8 +50,9 @@ fn the_server_hands_the_application_a_document_as_a_file() {
     let plain = Hub::new(dir.clone(), &plugins(), blank().unwrap()).unwrap();
     assert_eq!(plain.print("deal", &[]), Ok(None), "a server given no printer makes no file");
     drop(plain);
-    let hub =
-        Hub::new(dir.clone(), &plugins(), blank().unwrap()).unwrap().with_printer(printer(&fonts()).unwrap());
+    let hub = Hub::new(dir.clone(), &plugins(), blank().unwrap())
+        .unwrap()
+        .with_printer(ed_bind_cli::printer(&fonts(), ed_clm_cli::import::picture_bytes).unwrap());
     let file = hub.print("deal", &[]).unwrap().unwrap();
     assert!(file.starts_with(b"%PDF-"));
     // What the application writes from its own side is in the next file.

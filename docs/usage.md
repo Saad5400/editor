@@ -983,6 +983,33 @@ sign and keep. `"as_before": true` makes any of the files — PDF, Word, HTML, t
 document read before its open suggestions: what they would write left out, what they would take
 out still there, until someone answers them. The file to sign and keep is always so.
 
+## The program `editor-cli`
+
+Your application can run the editor as a program, once a request, with no server: the verb and its
+options on the command line, the request on standard input, the answer on standard output (ADR 0075).
+Exit 0 is an answer, 2 a request refused, 1 anything else; the reason is one line on standard error.
+Build it with `cargo build --release -p ed-bind-cli` (add `--target x86_64-unknown-linux-musl` for a
+static binary, `--features clm` for CLM's profile).
+
+```sh
+editor-cli [--profile <name>] <verb> [--fonts <directory>] [--want a,b]
+```
+
+| Verb | Input | Answer |
+| --- | --- | --- |
+| `read --want …` | a snapshot | `{…wanted}`: `text`, `html`, `places`, or anything a plugin answers (`fields`, `blocks`, `clauses`, …) |
+| `print pdf` / `print docx` | `{"snapshot": base64, "pictures", "clean", "title", "values", …}` | the file |
+| `run` | `{"snapshot", "command", "args", "actor", "suggest"}` | the snapshot after the command |
+| `outsider` | `{"snapshot", "values"}` | the copy for someone outside: fields filled, open suggestions left, every comment and left clause gone |
+| `replace-blocks` | `{"snapshot", "from": base64 snapshot, "blocks": [name, …]}` | `{"snapshot", …wanted}` |
+| `import` | another editor's document, if the profile reads one | `{"snapshot", "left_out", …wanted}` |
+
+`--fonts` names the directory of fonts that `print` and `places` lay pages out in. Without
+`--profile` the program is `standard`: every plugin, snapshots only. A profile is what one
+application adds (`Profile` in `bindings/cli/src/profile.rs`): its plugins, another editor's format
+(`--profile clm` reads and writes CLM's old JSON: `import`, `--want old`, `old` in `replace-blocks`),
+and what its outsiders' copy is filled with.
+
 ## What is not there
 
 [`remaining.md`](remaining.md). The ones an application meets first: a table does not go

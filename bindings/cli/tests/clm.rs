@@ -1,4 +1,4 @@
-//! `ed-clm` run as the application runs it: one request on its input, the answer on its output, and
+//! `editor-cli --profile clm` run as the application runs it: one request on its input, the answer on its output, and
 //! the same answer the printer, the reader and the writers give in the program itself.
 #![allow(
     clippy::unwrap_used,
@@ -15,17 +15,18 @@ use std::process::{Command, Stdio};
 use ed_api::{Args, Registry};
 use ed_bind_server::pass::{base64, unbase64_usual};
 use ed_bind_server::{FileKind, Pictures, Wanted};
+use ed_clm_cli::product::plugins;
 use ed_model::{AttrValue, Document};
-use ed_product_clm::plugins;
 use serde_json::{Value, json};
 
 fn fonts() -> PathBuf {
-    PathBuf::from(format!("{}/../../../fixtures/fonts", env!("CARGO_MANIFEST_DIR")))
+    PathBuf::from(format!("{}/../../fixtures/fonts", env!("CARGO_MANIFEST_DIR")))
 }
 
 /// What the program answered and how it ended: its output, its exit code, its error line.
 fn ed(args: &[&str], input: &[u8]) -> (Vec<u8>, i32, String) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ed-clm"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_editor-cli"))
+        .args(["--profile", "clm"])
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -72,7 +73,7 @@ const SHEETS: &str = r#"{"type":"doc","attrs":{"pdfSheets":[{"width":595,"height
 
 /// The document the program itself makes of the old JSON, set in the fixtures' fonts.
 fn read_in(old: &str) -> Document {
-    let fonts = ed_clm_cli::fonts(&fonts()).unwrap();
+    let fonts = ed_bind_cli::fonts(&fonts()).unwrap();
     let written = serde_json::from_str::<Value>(old).unwrap().to_string();
     ed_clm_cli::reader_in(Some(fonts))(written.as_bytes()).unwrap().0
 }
@@ -100,13 +101,13 @@ fn import_makes_the_snapshot_the_reader_makes_and_says_what_was_left_out() {
 fn read_tells_the_old_json_the_places_and_what_plugins_answer_of_a_snapshot() {
     let registry = Registry::build(&plugins()).unwrap();
     let doc = read_in(ARABIC);
-    let set_in = ed_clm_cli::fonts(&fonts()).unwrap();
+    let set_in = ed_bind_cli::fonts(&fonts()).unwrap();
     let said = json_of(&ok(
         &["read", "--fonts", &fonts_arg(), "--want", "old,places,html,images,clauses"],
         &doc.snapshot(),
     ));
     assert_eq!(said["old"], ed_clm_cli::writer_in(Some(std::sync::Arc::clone(&set_in)))(&doc));
-    assert_eq!(said["places"], ed_clm_cli::placer(set_in)(&doc));
+    assert_eq!(said["places"], ed_bind_cli::placer(set_in, &plugins())(&doc));
     assert!(said["html"].as_str().unwrap().contains("عقد إيجار"));
     assert_eq!((said["images"].as_array().unwrap().len(), said["clauses"].as_array().unwrap().len()), (0, 0));
     // Read without fonts, what needs none is told; a page's place needs them.
@@ -139,9 +140,9 @@ const LETTERHEAD: &str = r#"{"type":"doc","attrs":{"dir":"rtl","wordPageHeader":
 #[test]
 fn print_makes_the_same_files_byte_for_byte_as_the_printer() {
     let registry = Registry::build(&plugins()).unwrap();
-    let print = ed_clm_cli::printer(&fonts()).unwrap();
+    let print = ed_bind_cli::printer(&fonts(), ed_clm_cli::import::picture_bytes).unwrap();
     let page =
-        std::fs::read(format!("{}/../../../fixtures/images/red.png", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        std::fs::read(format!("{}/../../fixtures/images/red.png", env!("CARGO_MANIFEST_DIR"))).unwrap();
     for (old, pictures) in [
         (ARABIC, json!({})),
         (BILINGUAL, json!({})),

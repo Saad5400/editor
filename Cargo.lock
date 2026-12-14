@@ -289,6 +289,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "ed-bind-cli"
+version = "0.0.0"
+dependencies = [
+ "ed-api",
+ "ed-base",
+ "ed-bind-server",
+ "ed-clm-cli",
+ "ed-docx",
+ "ed-html",
+ "ed-layout",
+ "ed-model",
+ "ed-pdf",
+ "ed-plugin-clause",
+ "ed-plugin-comment",
+ "ed-plugin-document",
+ "ed-plugin-editing",
+ "ed-plugin-field",
+ "ed-plugin-heading",
+ "ed-plugin-image",
+ "ed-plugin-languages",
+ "ed-plugin-list",
+ "ed-plugin-marks",
+ "ed-plugin-note",
+ "ed-plugin-paragraph",
+ "ed-plugin-paste",
+ "ed-plugin-quote",
+ "ed-plugin-rule",
+ "ed-plugin-suggest",
+ "ed-plugin-table",
+ "ed-text",
+ "serde_json",
+]
+
+[[package]]
 name = "ed-bind-server"
 version = "0.0.0"
 dependencies = [
@@ -327,17 +361,10 @@ name = "ed-clm-cli"
 version = "0.0.0"
 dependencies = [
  "ed-api",
- "ed-base",
  "ed-bind-server",
  "ed-clm-export",
  "ed-clm-import",
- "ed-docx",
- "ed-html",
- "ed-layout",
- "ed-model",
- "ed-pdf",
  "ed-product-clm",
- "ed-text",
  "serde_json",
 ]
 
@@ -369,8 +396,8 @@ dependencies = [
 name = "ed-clm-migrate"
 version = "0.0.0"
 dependencies = [
+ "ed-bind-cli",
  "ed-bind-server",
- "ed-clm-cli",
  "ed-clm-import",
 ]
 
@@ -379,6 +406,7 @@ name = "ed-clm-server"
 version = "0.0.0"
 dependencies = [
  "ed-api",
+ "ed-bind-cli",
  "ed-bind-server",
  "ed-clm-cli",
  "ed-model",

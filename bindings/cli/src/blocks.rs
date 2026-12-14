@@ -26,10 +26,10 @@ pub fn replace_text(tx: &mut Tx<'_>, into: NodeId, from: &Node) -> Result<(), St
     Ok(())
 }
 
-/// The block of text the old editor's JSON names `name`: by the name the application gave it, or by
-/// its own id for one never named (as `ed-clm-export` writes it).
+/// The block of text named `name`: by the name the application gave it (`ref`), or by
+/// its own id for one never named.
 pub fn named(doc: &Document, name: &str) -> Option<Arc<Node>> {
-    let given = attr_key(&Name::new(ed_product_clm::paragraph::REF));
+    let given = attr_key(&Name::new(ed_plugin_paragraph::REF));
     ed_api::text_blocks(doc).into_iter().find(|node| match node.attr(given) {
         Some(AttrValue::Str(said)) => &**said == name,
         _ => node.id().to_string() == name,
@@ -65,7 +65,7 @@ pub fn with_blocks_from(
             (None, Some(_), Some(after)) => {
                 let len = tx.doc().text_len(after).ok_or("a block that holds no text")?;
                 let made = tx.split(after, len).map_err(failed)?;
-                let given = attr_key(&Name::new(ed_product_clm::paragraph::REF));
+                let given = attr_key(&Name::new(ed_plugin_paragraph::REF));
                 tx.set_attr(made, given, Some(AttrValue::Str(Arc::from(name.as_str())))).map_err(failed)?;
                 made
             }

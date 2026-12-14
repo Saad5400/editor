@@ -1,4 +1,4 @@
-//! What the contracts' server adds to the rooms beyond what `ed_clm_cli` makes of a document: its
+//! What the contracts' server adds to the rooms beyond what `ed_bind_cli` and `ed_clm_cli` make of a document: its
 //! secrets, and how the application is told that a contract changed.
 
 use std::collections::BTreeMap;

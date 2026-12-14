@@ -1,4 +1,5 @@
-//! `ed-clm <verb> [options]`: one request on the input, its answer on the output (`ed_clm_cli::verbs`).
+//! `editor-cli [--profile <name>] <verb> [options]`: one request on the input, its answer on the output
+//! (`ed_bind_cli::verbs`).
 //! Exit 0 with the answer, 2 when what was handed in is refused, 1 when anything else went wrong; the
 //! reason is one line on the error output.
 #![allow(clippy::print_stderr, reason = "a program that says why it stopped")]
@@ -13,7 +14,7 @@ fn main() -> ExitCode {
         eprintln!("the input cannot be read: {error}");
         return ExitCode::FAILURE;
     }
-    match ed_clm_cli::verbs::answer(&args, &input) {
+    match ed_bind_cli::verbs::answer(&args, &input) {
         Ok(answer) => {
             let mut out = std::io::stdout().lock();
             if out.write_all(&answer).and_then(|()| out.flush()).is_err() {
