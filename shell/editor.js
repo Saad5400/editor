@@ -1786,8 +1786,10 @@ export class EditorView {
      * head and the foot of pages; what floats on the printed page — a field put beside the text —
      * stands in its line, where it belongs in the reading. Nothing in the document changes, and
      * everyone else sees it as they chose to. With `false` the pages are shown as they are printed.
+     * The caret stays where it stood in the window if it was in it, else the line at the window's top.
      */
     setReading(on) {
+        const kept = this.inView();
         this.reading = on === true;
         this.host.classList.toggle('ed-reading', this.reading);
         let sheet = this.printSheet;
@@ -1805,7 +1807,66 @@ export class EditorView {
         for (const entry of this.shown.values()) {
             entry.drawn = '';
         }
-        return this.send(new Request().reading(this.reading, { ...lengths, rtl: sheet.rtl === true }), true);
+        const answer = this.send(new Request().reading(this.reading, { ...lengths, rtl: sheet.rtl === true }));
+        this.showAgain(kept);
+        return answer;
+    }
+
+    /** What the window shows, to show again once the pages are laid out anew: the caret where it is in the window, else the line at its top. */
+    inView() {
+        if (!this.state) {
+            return null;
+        }
+        const k = this.scale / AU;
+        const [from, to] = [this.host.scrollTop, this.host.scrollTop + this.host.clientHeight];
+        const caret = this.state.caret;
+        if (caret) {
+            const at = this.top(caret.page) + caret.y * k;
+            if (at >= from && at + caret.height * k <= to) {
+                return { caret: true, down: at - from };
+            }
+        }
+        const after = (place) => this.top(place.page) + (place.y + place.height) * k > from;
+        for (const page of [this.pageAt(from), this.pageAt(from) + 1]) {
+            const block = (this.ask('blocks', { 'on-page': page }) ?? []).find((one) => (one.frames ?? []).some((frame) => frame.page === page && after(frame)));
+            if (block) {
+                const at = (offset) => this.ask('blocks', { ref: block.id, offset })?.[0];
+                let [low, high] = [0, block.text.length];
+                while (low < high) {
+                    const middle = (low + high) >> 1;
+                    const place = at(middle);
+                    if (place?.page !== undefined && after(place)) {
+                        high = middle;
+                    } else {
+                        low = middle + 1;
+                    }
+                }
+                const place = at(low);
+                return place?.page === undefined ? null : { id: block.id, offset: low, down: this.top(place.page) + place.y * k - from };
+            }
+        }
+        return null;
+    }
+
+    /** Scroll so that what `inView` kept stands where it stood in the window, laying out the pages up to it first. */
+    showAgain(kept) {
+        if (!kept) {
+            return;
+        }
+        const placed = () => (kept.caret ? this.state.caret : this.ask('blocks', { ref: kept.id, offset: kept.offset })?.[0]);
+        const down = (place) => this.top(place.page) + (place.y * this.scale) / AU - kept.down;
+        let place = placed();
+        // The pages under it are made too, or the window could not scroll as far.
+        while (!this.state.complete && (place?.page === undefined || this.top(this.state.pages) < down(place) + this.host.clientHeight)) {
+            if (this.send(new Request().layout(8)).gaveUp) {
+                break;
+            }
+            place = placed();
+        }
+        if (place?.page !== undefined) {
+            this.host.scrollTop = Math.max(0, down(place));
+            this.draw();
+        }
     }
 
     /** How far down the first page starts because a cover stands before it. */

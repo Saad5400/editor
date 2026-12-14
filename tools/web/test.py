@@ -6165,6 +6165,45 @@ def main():
         rises = [b[1] - a[1] for a, b in zip(steps[1], steps[1][1:])]
         check('read as one column, the lines of a paragraph run on across pages as within one', steps[0] is True and len(rises) > 2 and max(rises) < min(rises) * 2, (steps[0], rises[-4:]))
         seam.close()
+        # Switched between the printed pages and the column, or turned on its side, the window shows what it showed: what is picked where it is in view, else the paragraph at its top.
+        keep = browser.new_page(viewport={'width': 400, 'height': 700}, has_touch=True)
+        keep.goto(url.replace('index.html', 'plain.html'))
+        keep.wait_for_function('window.editor !== undefined')
+        keep.evaluate("""async () => {
+            const e = window.editor;
+            for (let n = 0; n < 60; n += 1) e.run('insert-text', { text: `Part ${String(n).padStart(2, '0')} ` + 'of the terms the parties agree to. '.repeat(1 + (n % 9)) }) && e.run('split-block');
+            await e.whenComplete();
+            e.fitWidth();
+            e.send(new window.wire.Request().press(window.wire.MOTION.docStart, false));
+            e.host.scrollTop = e.host.scrollHeight * 0.55;
+        }""")
+        at_top = """(() => { const e = window.editor, k = e.scale / 64;
+            return e.ask('blocks').find((b) => b.frames.some((f) => e.top(f.page) + (f.y + f.height) * k > e.host.scrollTop)).text.slice(0, 7); })()"""
+        was = keep.evaluate(at_top)
+        keep.evaluate("window.editor.setReading(true)")
+        read = keep.evaluate(at_top)
+        keep.evaluate("window.editor.setReading(false)")
+        check('with the caret out of the window, the column and the printed pages show the same paragraph at its top', was not in ('Part 00', None) and read == was == keep.evaluate(at_top), (was, read))
+        keep.evaluate("""() => { const e = window.editor, R = window.wire.Request, M = window.wire.MOTION;
+            for (let n = 0; n < 40; n += 1) e.send(new R().press(M.blockDown, false));
+            e.send(new R().press(M.wordRight, true)); e.send(new R().press(M.wordRight, true));
+            e.host.scrollTop -= 200; e.draw(); }""")
+        inside = "(() => { const e = window.editor, c = e.state.caret; return [e.pickedText()?.text, Math.round(e.top(c.page) + c.y * e.scale / 64 - e.host.scrollTop)]; })()"
+        picked = keep.evaluate(inside)
+        keep.evaluate("window.editor.setReading(true)")
+        reading = keep.evaluate(inside)
+        keep.evaluate("window.editor.setReading(false)")
+        printed = keep.evaluate(inside)
+        check('what is picked stays picked, where it stood in the window', picked[0] == 'Part 40 ' and 100 < picked[1] < 700 and all(one[0] == picked[0] and abs(one[1] - picked[1]) < 2 for one in (reading, printed)), (picked, reading, printed))
+        keep.evaluate("() => { const e = window.editor; e.setReading(true); e.send(new window.wire.Request().press(window.wire.MOTION.docStart, false)); e.host.scrollTop = e.host.scrollHeight * 0.4; e.draw(); }")
+        upright = keep.evaluate(at_top)
+        keep.set_viewport_size({'width': 700, 'height': 400})
+        keep.wait_for_timeout(300)
+        turned = keep.evaluate(f"[{at_top}, window.editor.readingWidth]")
+        keep.set_viewport_size({'width': 400, 'height': 700})
+        keep.wait_for_timeout(300)
+        check('turned on its side and back, the column keeps the paragraph at the top of the window', upright != 'Part 00' and turned[0] == upright and turned[1] > 600 and keep.evaluate(at_top) == upright, (upright, turned))
+        keep.close()
         # The editor as an element of a page: it opens, says so, takes keys, tells of changes, and
         # leaves nothing behind when it is taken off the page; put back, it opens again.
         plain = browser.new_page(viewport={'width': 900, 'height': 700})
