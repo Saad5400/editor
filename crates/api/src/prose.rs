@@ -312,11 +312,28 @@ fn table_host(grid: &mut Grid) -> Option<&mut Passage> {
     p.marks.is_empty().then_some(p)
 }
 
+fn can_host(p: &Passage) -> bool {
+    p.text.iter().any(|s| s.look.object.is_none() && s.change.is_none())
+}
+
+fn illustration(p: &Passage) -> bool {
+    p.text.iter().all(|s| s.change.is_none())
+        && (p.block.ruled.is_some()
+            || p.text.iter().any(|s| {
+                s.look
+                    .object
+                    .as_ref()
+                    .is_some_and(|o| o.float.is_none() && matches!(o.shown, ed_inline::Shown::Picture(_)))
+            }))
+}
+
 /// Native page breaks are soft. A Word reader can reclaim enough room
 /// for a short paragraph to creep back across the break. Link nearby
 /// paragraphs only where there is space to absorb reflow before the
 /// next explicit break, without introducing any additional hard breaks.
-struct Placement {
+struct Placement<'a> {
+    para: Option<&'a ed_inline::Para>,
+    illustration: bool,
     index: usize,
     start: usize,
     end: usize,
@@ -324,23 +341,76 @@ struct Placement {
     bottom: Au,
 }
 
-fn keep_openings<'a>(
+fn project_paragraph(
+    here: &Placement<'_>,
+    p: &mut Passage,
+    used: Au,
+    available: Au,
+    last: usize,
+    single_column: bool,
+) {
+    let tight = single_column && available.minus(used).times(10) <= available;
+    let Some(para) = here.para else { return };
+    let short = single_column
+        && here.end.saturating_add(1) >= last
+        && para.rows.first().is_some_and(|line| {
+            used <= line.height.times(2) || here.end == last && used.times(3) <= available
+        });
+    if !here.illustration {
+        project_spacing(p, para);
+        if here.start == here.end && (tight || short) {
+            project_lines(p, para, tight);
+        }
+    } else if tight
+        && p.block.ruled.is_some()
+        && p.text.is_empty()
+        && let Some(row) = para.rows.first()
+        && matches!(p.block.leading, ed_inline::Leading::OfSize(_))
+    {
+        // Word adds a 3/4 pt border and 1 pt clearance above the empty line.
+        p.block.leading = ed_inline::Leading::Exact(row.height.minus(Au(112)).max(Au::points(1)));
+    }
+}
+
+fn project_pages(
     pages: &[ed_layout::Page],
     body: &mut [Piece],
-    backwards: impl Iterator<Item = &'a Placement>,
+    placements: &BTreeMap<usize, Placement<'_>>,
+    single_column: bool,
 ) {
     let Some(mut last) = pages.len().checked_sub(1) else { return };
     let mut next: Option<&Placement> = None;
-    for here in backwards {
+    for here in placements.values().rev() {
         let following = next.replace(here);
-        let Some(Piece::Text(p)) = body.get_mut(here.index) else { continue };
+        let Some(piece) = body.get_mut(here.index) else { continue };
+        let Some(final_page) = pages.get(last) else { continue };
+        let used = final_page.body.size.block;
+        let available = final_page.sheet.body().block;
+        let spare = available.minus(used);
+        let Piece::Text(p) = piece else {
+            if let Piece::Grid(grid) = piece
+                && single_column
+                && here.start == last
+            {
+                project_minimums(grid, spare);
+            }
+            continue;
+        };
+        project_paragraph(here, p, used, available, last, single_column);
+        if !single_column {
+            continue;
+        }
         if p.block.rules.keep.break_before {
             last = here.start.saturating_sub(1);
             next = None;
             continue;
         }
         let Some(after) = following else { continue };
+        // Only prose can follow a standalone picture or rule. Carrying
+        // a whole table forward with it can displace the end of a page.
         if here.end == 0
+            || after.illustration
+            || (here.illustration && after.para.is_none())
             || here.index.checked_add(1) != Some(after.index)
             || here.end != after.start
             || after.start != after.end
@@ -357,14 +427,15 @@ fn keep_openings<'a>(
             p.block.rules.keep.with_next = true;
             continue;
         }
-        if here.end >= last || here.bottom > top.plus(Au(height.0.div_euclid(3))) {
+        if here.illustration || here.end >= last || here.bottom > top.plus(Au(height.0.div_euclid(3))) {
             continue;
         }
-        let Some(final_page) = pages.get(last) else { continue };
-        let used = final_page.body.size.block;
-        let available = final_page.sheet.body().block;
         let fits = if here.start == here.end {
-            after.bottom.minus(here.top) <= available.minus(used)
+            // On a full page the following paragraph can still split.
+            // Only the first block and its trailing gap have to move.
+            let pair = after.bottom.minus(here.top);
+            pair <= spare
+                || (height.minus(page.body.size.block) <= pair && after.top.minus(here.top) <= spare)
         } else {
             // Losing a continuation line can suppress the following gap
             // and pull a short final page back onto the preceding one.
@@ -413,6 +484,72 @@ fn project_spacing(p: &mut Passage, para: &ed_inline::Para) {
     }
 }
 
+// A merged cell spanning both axes retains its native cell margins.
+// Readers can add both margins outside the minimum height of its row.
+// Account for them once if they would displace the end of the section.
+fn project_minimums(grid: &mut Grid, spare: Au) {
+    let margins = grid.pad_down.minus(grid.rule_inset).times(2);
+    if margins <= spare || margins <= Au::ZERO {
+        return;
+    }
+    for row in &mut grid.rows {
+        if let Some(height) = row.height
+            && height > margins
+            && row.cells.iter().any(|c| c.rows > 1 && c.cols > 1)
+        {
+            row.height = Some(height.minus(margins));
+        }
+    }
+}
+
+// A reader sets one line height for the entire paragraph. Preserve the
+// measured total on crowded sheets with an oversized lead-in. At a short
+// ending, preserve the measured line minimum even if the paragraph's
+// default font is smaller than the text in it.
+fn project_lines(p: &mut Passage, para: &ed_inline::Para, tight: bool) {
+    use ed_inline::Leading;
+    let Leading::OfSize(scale) = p.block.leading else { return };
+    let Some(first) = para.rows.first() else { return };
+    if para.rows.len() < 2
+        || p.look.size <= Au::ZERO
+        || p.text.iter().any(|s| {
+            s.change.is_some()
+                || s.look.rise != Au::ZERO
+                || s.look.object.as_ref().is_some_and(|o| o.float.is_none())
+        })
+    {
+        return;
+    }
+    let Some(size) = para.rows.iter().map(|row| row.line.size).max() else { return };
+    let count = i32::try_from(para.rows.len()).unwrap_or(i32::MAX);
+    let mean = Au(para.height.0.div_euclid(count));
+    if tight {
+        if mean.times(3) >= size.times(4)
+            && first.height > mean
+            && para.rows.iter().any(|row| row.line.ascent.plus(row.line.descent) > row.height)
+        {
+            p.block.leading = Leading::Exact(mean);
+        }
+    } else if para.rows.iter().all(|row| row.height == mean)
+        && p.text.iter().all(|s| s.look.object.is_some() || s.look.size == size)
+    {
+        // The writer already emits exact spacing when the paragraph
+        // default accommodates every run at one and a half em.
+        let nominal = i64::from(p.look.size.0).saturating_mul(i64::from(scale)).div_euclid(1000);
+        if scale >= 1500 && nominal.saturating_mul(2) >= i64::from(size.0).saturating_mul(3) {
+            return;
+        }
+        let measured = i64::from(mean.0).saturating_mul(1000).div_euclid(i64::from(p.look.size.0));
+        if measured > i64::from(scale) {
+            p.block.leading = if mean.times(2) >= size.times(3) {
+                Leading::Exact(mean)
+            } else {
+                Leading::OfSize(u32::try_from(measured).unwrap_or(scale))
+            };
+        }
+    }
+}
+
 impl Hosts {
     fn collect(
         pages: &ed_layout::Paginator,
@@ -437,8 +574,19 @@ impl Hosts {
                     }
                     continue;
                 }
-                placements
-                    .insert(index, Placement { index, start: number, end: number, top: rect.y, bottom });
+                let para = fragment
+                    .payload
+                    .as_ref()
+                    .and_then(|v| v.as_any().downcast_ref::<ed_inline::TextPiece>())
+                    .map(|piece| piece.para.as_ref());
+                let illustration = matches!(body.get(index), Some(Piece::Text(p)) if !can_host(p));
+                placements.insert(
+                    index,
+                    Placement { index, start: number, end: number, top: rect.y, bottom, para, illustration },
+                );
+                if illustration {
+                    continue;
+                }
                 let sheet = hosts.0.entry(number).or_insert_with(|| SheetHosts {
                     top: page.sheet.top,
                     height: page.sheet.body().block,
@@ -446,14 +594,7 @@ impl Hosts {
                     table: None,
                 });
                 match body.get_mut(index) {
-                    Some(Piece::Text(p)) => {
-                        if let Some(piece) = fragment
-                            .payload
-                            .as_ref()
-                            .and_then(|v| v.as_any().downcast_ref::<ed_inline::TextPiece>())
-                        {
-                            project_spacing(p, &piece.para);
-                        }
+                    Some(Piece::Text(_)) => {
                         sheet.paragraphs.push((rect.y.plus(Au(rect.height.0.div_euclid(2))), index));
                     }
                     Some(Piece::Grid(grid)) if sheet.table.is_none() => {
@@ -465,9 +606,7 @@ impl Hosts {
                 }
             }
         }
-        if single_column {
-            keep_openings(pages.pages(), body, placements.values().rev());
-        }
+        project_pages(pages.pages(), body, &placements, single_column);
         hosts
     }
 
@@ -669,7 +808,7 @@ impl Walk<'_> {
                     let passage = whole();
                     if let Some(hosts) = hosts
                         && passage.marks.is_empty()
-                        && passage.text.iter().any(|s| s.look.object.is_none() && s.change.is_none())
+                        && (can_host(&passage) || illustration(&passage))
                     {
                         hosts.push((node.id(), found.len()));
                     }

@@ -13672,7 +13672,7 @@ fn paginated_word_prose_anchors_an_illustration_on_a_table_only_sheet() {
 #[test]
 fn word_can_group_the_opening_lines_only_when_the_last_sheet_has_room() {
     use ed_api::inline::Piece;
-    for (count, expected) in [(20, vec![8, 9, 16]), (24, vec![8, 16])] {
+    for (count, expected) in [(20, vec![8, 9, 16]), (23, vec![8, 9, 16]), (24, vec![8, 16])] {
         let mut world = World::new(sheet(260, 20 + 8 * 16));
         world.write(&vec!["short"; count]);
         world.settle();
@@ -13749,4 +13749,124 @@ fn word_accounts_for_the_descender_below_a_tall_inline_picture() {
         pt(12).minus(Au(below.0 / 2))
     );
     assert_eq!(gap(&world.registry.prose(world.doc(), world.pages.geometry()).body[0]), pt(12));
+}
+
+#[test]
+fn word_links_a_rule_or_standalone_picture_only_at_a_natural_opening() {
+    use ed_api::inline::Piece;
+    for offset in [8, 9] {
+        for picture in [false, true] {
+            let mut world = World::new(sheet(260, 20 + 8 * 16));
+            let mut lines = ["short"; 12];
+            lines[offset] = "";
+            world.write(&lines);
+            if picture {
+                world.picture(offset, 0, 20, 12);
+            } else {
+                world.caret(offset, 0);
+                world.run(rule::INSERT_RULE, &Args::new());
+                world.type_text("below");
+            }
+            world.settle();
+            assert_eq!(world.pages.frame(world.block(offset)).unwrap().0, 1);
+            let keeps = |p: &Piece| {
+                let Piece::Text(p) = p else { panic!("expected passage") };
+                assert!(!p.block.rules.keep.break_before);
+                p.block.rules.keep.with_next
+            };
+            let paged = world.registry.prose_on_pages(world.doc(), &world.pages);
+            assert_eq!(keeps(&paged.body[offset]), offset == 8);
+            assert!(!keeps(&world.registry.prose(world.doc(), world.pages.geometry()).body[offset]));
+        }
+    }
+}
+
+fn fill_last_page(world: &mut World) {
+    world.settle();
+    assert_eq!(world.pages.pages().len(), 1);
+    let mut sheet = world.pages.geometry();
+    sheet.height = world.pages.pages()[0].body.size.block.plus(sheet.top).plus(sheet.bottom);
+    world.pages.set_geometry(sheet);
+    world.settle();
+    assert_eq!(world.pages.pages().len(), 1);
+}
+
+#[test]
+fn word_counts_the_border_and_merged_cell_padding_once_on_a_full_sheet() {
+    use ed_api::inline::{Leading, Piece};
+    let mut world = World::new(sheet(260, 1000));
+    world.write(&["", "table"]);
+    world.caret(0, 0);
+    world.run(paragraph::SET_LINE_HEIGHT, &Args::new().with("of-size", int(1600)));
+    world.run(rule::INSERT_RULE, &Args::new());
+    world.table(2, 2, 3);
+    world.across((3, 0), (7, 0));
+    world.run(table::MERGE_CELLS, &Args::new());
+    world.caret(3, 0);
+    world.run(table::SET_ROW_HEIGHT, &Args::new().with("height", int(i64::from(pt(60).0))));
+    fill_last_page(&mut world);
+    let original = world.registry.prose(world.doc(), world.pages.geometry());
+    let paged = world.registry.prose_on_pages(world.doc(), &world.pages);
+    let Piece::Grid(grid) = &paged.body[3] else { panic!("expected table") };
+    let Piece::Grid(before) = &original.body[3] else { panic!("expected table") };
+    assert_eq!(before.rows[0].height, Some(pt(60)));
+    let pad = grid.pad_down.minus(grid.rule_inset);
+    assert!(pad > Au::ZERO);
+    assert_eq!(grid.rows[0].height, Some(pt(60).minus(pad.times(2))));
+    let Piece::Text(rule) = &paged.body[0] else { panic!("expected rule") };
+    let Piece::Text(old) = &original.body[0] else { panic!("expected rule") };
+    assert_eq!(old.block.leading, Leading::OfSize(1600));
+    let height = world.pages.frame(world.block(0)).unwrap().1.height;
+    assert_eq!(rule.block.leading, Leading::Exact(height.minus(Au(112))));
+}
+
+#[test]
+fn word_preserves_the_depth_of_a_wrapped_paragraph_with_a_taller_first_word() {
+    use ed_api::inline::{Leading, Piece};
+    let mut world = World::new(sheet(260, 1000));
+    world.write(&[LATIN]);
+    world.run(paragraph::SET_LINE_HEIGHT, &Args::new().with("of-size", int(1500)));
+    world.pick(0, 0, 3);
+    world.run(marks::SET_FONT, &Args::new().with("value", word("amiri")));
+    world.run(marks::SET_SIZE, &Args::new().with("value", int(i64::from(pt(13).0))));
+    fill_last_page(&mut world);
+    let projected = world.registry.prose_on_pages(world.doc(), &world.pages);
+    let Piece::Text(p) = &projected.body[0] else { panic!("expected paragraph") };
+    let geometry = world.pages.geometry();
+    let page = &world.pages.pages()[0];
+    let parts = pieces(page, &geometry);
+    let para = &parts[0].text.para;
+    assert!(para.rows.len() > 1);
+    assert!(para.rows[0].height > para.rows[1].height);
+    assert_eq!(p.block.leading, Leading::Exact(Au(para.height.0 / para.rows.len() as i32)));
+}
+
+#[test]
+fn word_uses_the_native_minimum_for_larger_uniform_runs_on_a_short_ending() {
+    use ed_api::inline::{Leading, Piece};
+    for (scale, expected) in [(1300, Leading::OfSize(1625)), (1600, Leading::Exact(pt(24)))] {
+        let mut world = World::new(sheet(260, 1000));
+        world.write(&[LATIN]);
+        world.run(paragraph::SET_LINE_HEIGHT, &Args::new().with("of-size", int(scale)));
+        world.pick(0, 0, LATIN.len());
+        world.run(marks::SET_SIZE, &Args::new().with("value", int(i64::from(pt(15).0))));
+        world.settle();
+        let projected = world.registry.prose_on_pages(world.doc(), &world.pages);
+        let Piece::Text(p) = &projected.body[0] else { panic!("expected paragraph") };
+        assert_eq!(p.block.leading, expected);
+    }
+}
+
+#[test]
+fn word_does_not_attach_an_opening_picture_to_a_table() {
+    use ed_api::inline::Piece;
+    let mut world = World::new(sheet(260, 20 + 8 * 16));
+    world.write(&["a", "b", "c", "d", "e", "f", "g", "h", ""]);
+    world.picture(8, 0, 20, 12);
+    world.table(8, 1, 2);
+    world.settle();
+    let projected = world.registry.prose_on_pages(world.doc(), &world.pages);
+    let Piece::Text(p) = &projected.body[8] else { panic!("expected picture") };
+    assert!(matches!(projected.body[9], Piece::Grid(_)));
+    assert!(!p.block.rules.keep.with_next);
 }

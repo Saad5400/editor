@@ -55,7 +55,19 @@ Status: accepted, 2026-11-12. Source: the old editor handed a contract over as a
 The server picks the default complex-script family from the same ordered fonts that
 cover Arabic on the page. Word gets fixed line spacing for uniform text of at least
 150% leading, including fields emitted as text. Taller runs, pictures, raised text
-and tighter lines retain a minimum height so the reader can accommodate them.
+and tighter lines ordinarily retain a minimum height so the reader can accommodate them.
+
+When the server supplies completed single-column pages, the projection uses the
+space before the next explicit break to decide which opening paragraphs can stay
+together. An opening picture or rule can stay with the following text without
+becoming a host for page artwork. Very short endings can retain the measured
+leading of uniform text. Where less than a tenth of the last page is free,
+a wrapped paragraph with an enlarged first line can use its measured average
+line height if that leaves at least four thirds of the largest run size. On
+a full final page, a table cell merged across both axes can otherwise have
+its padding counted twice in the minimum row height. These adjustments affect
+only the Word projection. They leave manual breaks, the source document and
+the PDF unchanged. A different reader or font can still change line breaks.
 
 The table plugin supplies its default rule colour, spacing and rule inset with
 the grid. The Word writer accounts for the rule inside the cell padding and places
