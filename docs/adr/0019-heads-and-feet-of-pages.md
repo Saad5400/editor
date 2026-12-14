@@ -72,9 +72,8 @@ All in `products/clm/tests/pages.rs` unless said.
 
 ## Not built yet
 
-Other heads on even pages, sections with heads of their own (Word's `wordSections`; the stored
-contracts have one section each), the room a head needs worked out once and kept rather than on
-every change.
+The room a head needs worked out once and kept rather than on every change. (Heads of even pages
+and of each section came on 2026-12-15: ADR 0077.)
 
 Since 2026-11-12 the first page may have a head and a foot of its own (`first-only` on a second
 holder of blocks at that end; `add-page-head`, `set-page-head`, `remove-page-head` and the foot's

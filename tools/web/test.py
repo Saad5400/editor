@@ -3699,6 +3699,17 @@ def word_contents_and_ends_checks(browser, url):
     bring('background-en')
     page.wait_for_timeout(300)
     check("the sheet's own picture fills it", near(colour(0, 0.02, 0.98), (245, 237, 212)), colour(0, 0.02, 0.98))
+    read = bring('sections-en')
+    ends = page.evaluate("""() => {
+        const view = window.editor;
+        const starts = view.ask('sections').map((one) => one.id ?? null);
+        const ends = view.ask('ends').map((end) => [end.where, end.first === true, end.even === true, end.section ? starts.indexOf(end.section) : 0, end.text]);
+        return { ends, even: view.ask('sections')[0]['even-pages'] === true };
+    }""")
+    check("a Word file's sections and even pages come with their own heads and feet, each section showing the one before's where it has none",
+          read['done'] is True and 'even-page-ends' not in read['left'] and ends['even'] is True
+          and sorted(ends['ends']) == sorted([['head', False, False, 0, 'Head one'], ['head', False, True, 0, 'Head even'], ['foot', False, False, 0, 'Foot one'],
+                                              ['head', False, False, 1, 'Head two'], ['head', True, False, 2, 'Cover three'], ['foot', True, False, 2, '']]), (read, ends))
     page.close()
     check('nothing went wrong while Word files came in', not faults, faults)
 

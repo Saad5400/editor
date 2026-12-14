@@ -29,8 +29,8 @@ the pictures in their lines, at the top of the head; the contents as words with 
    Word's tabs and indents. From then on it is this editor's list, brought up to date when asked.
 5. What the file has that is still not brought is told by name in `bringWord`'s `left`: a picture
    Word fades (`faded-picture`), a watermark of words (`text-watermark`), another shape (`shape`),
-   a sheet picture Word tiles (`tiled-background`, drawn once over the sheet), heads and feet of
-   even pages (`even-page-ends`).
+   a sheet picture Word tiles (`tiled-background`, drawn once over the sheet). Heads and feet of
+   even pages (`even-page-ends`) have been brought since ADR 0077.
 
 ## Enforced by
 

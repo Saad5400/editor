@@ -96,8 +96,9 @@ numbers, as Word's sections do. Before this a document had one sheet (ADR 0003, 
 
 ## Not built
 
-Other head and foot blocks per section and per even page (one set for the whole document);
-sections of other column counts or directions; Word's "continuous" and "odd page" breaks (a section
+Heads and feet of each section and of even pages came later (ADR 0077).
+
+Sections of other column counts or directions; Word's "continuous" and "odd page" breaks (a section
 always starts a new page); a section inside a clause or a cell.
 
 ## Enforced by

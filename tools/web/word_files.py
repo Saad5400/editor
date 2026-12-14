@@ -207,6 +207,22 @@ def colour():
     return pack(f'<w:background w:color="DDEBF7"/><w:body>{para("Coloured page", "Heading1")}{para(words)}{section(False)}</w:body>')
 
 
+def sections():
+    """English, three sections and even pages with heads of their own: the second section its own head, the third a cover's head on its first page and no foot there."""
+    line = lambda text: head(f'<w:p>{run(text)}</w:p>')
+    parts = [('header1.xml', 'header', line('Head one'), []), ('header2.xml', 'header', line('Head even'), []), ('header3.xml', 'header', line('Head two'), []),
+             ('header4.xml', 'header', line('Cover three'), []), ('footer1.xml', 'footer', foot(f'<w:p>{run("Foot one")}</w:p>'), [])]
+    rels = [f'<Relationship Id="rId{n}" Type="{REL}/{kind}" Target="{name}"/>' for n, (name, kind, _, _) in enumerate(parts)]
+    refs = lambda *said: ''.join(f'<w:{kind}Reference w:type="{type}" r:id="rId{n}"/>' for kind, type, n in said)
+    first = refs(('header', 'default', 0), ('header', 'even', 1), ('footer', 'default', 4))
+    second = refs(('header', 'default', 2))
+    third = refs(('header', 'first', 3), ('header', 'default', 2)) + '<w:titlePg/>'
+    words = 'The parties agree to the terms set out in this agreement. ' * 8
+    body = (para(words) + f'<w:p><w:pPr>{section(False, first)}</w:pPr></w:p>' + para(words) + f'<w:p><w:pPr>{section(False, second)}</w:pPr></w:p>'
+            + para(words) + section(False, third))
+    return pack(f'<w:body>{body}</w:body>', parts, rels, settings='<w:evenAndOddHeaders/>')
+
+
 FILES = {
     'contents-sdt-ar': lambda: contents('sdt'),
     'contents-field-en': lambda: contents('bare'),
@@ -215,6 +231,7 @@ FILES = {
     'watermark-en': watermark,
     'background-en': background,
     'colour-en': colour,
+    'sections-en': sections,
 }
 
 if __name__ == '__main__':

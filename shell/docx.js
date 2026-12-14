@@ -718,10 +718,15 @@ function sheetOf(section, fromRight) {
     return Object.fromEntries(Object.entries(sides).filter(([, side]) => side !== null));
 }
 
-/** The relation of the head or the foot a section shows on most pages. */
-function usual(section, name) {
-    const all = children(section, name);
-    return all.find((one) => (value(one, 'type') ?? 'default') === 'default')?.getAttributeNS(R, 'id') ?? null;
+/** The relation of the head or the foot a section names for its pages of a kind: `default`, `first`, `even`. */
+function named(section, name, type) {
+    return children(section, name).find((one) => (value(one, 'type') ?? 'default') === type)?.getAttributeNS(R, 'id') ?? null;
+}
+
+/** What a part at an end of pages says but for a line that counts pages: its words and pictures. */
+function bare(part) {
+    const kept = [...(part?.children ?? [])].filter((piece) => !(piece.localName === 'p' && line(piece)?.text.includes('{page}')));
+    return kept.map((piece) => `${piece.textContent}|${piece.getElementsByTagNameNS('*', 'blip').length}`).join('\n');
 }
 
 /** Where a section starts counting its pages again and how it writes their numbers. */
@@ -858,26 +863,55 @@ export async function read(file, { without = [] } = {}) {
     const fromRight = on(child(section, 'bidi'));
     const sheet = sheetOf(section, fromRight);
     const firstNumbers = numbersOf(section);
-    for (const [index, ended] of reader.sections.entries()) {
-        const element = reader.sections[index + 1]?.element ?? closing;
+    // Even pages with heads and feet of their own, where the file says so.
+    const evenPages = on(child((await xml(found, 'word/settings.xml'))?.documentElement, 'evenAndOddHeaders'));
+    const partOf = async (id) => {
+        const target = about.targets.get(id);
+        return target ? (await xml(found, `word/${target.to.replace(/^\//, '')}`))?.documentElement : null;
+    };
+    // Each kind of head and foot as the section before names it: one named by none is linked (ADR 0077).
+    const shown = Object.fromEntries(['headerReference', 'footerReference'].map((name) => [name, Object.fromEntries(['default', 'first', 'even'].map((type) => [type, named(section, name, type)]))]));
+    // A later section's own heads and feet: what says other than the one before's, and a title's page's.
+    const own = [];
+    let breaks = 0;
+    for (const [at, ended] of reader.sections.entries()) {
+        const element = reader.sections[at + 1]?.element ?? closing;
         const block = reader.blocks[ended.at];
         if (!block || !element || block.kind === 'table') {
             continue;
         }
+        const index = breaks++;
         Object.assign(block.set, { section: true }, sheetOf(element, fromRight), numbersOf(element));
-        // Its own numbers, where it names a head or a foot of its own that counts pages.
+        const titled = on(child(element, 'titlePg'));
         for (const [name, end] of [['footerReference', 'foot'], ['headerReference', 'head']]) {
-            const id = usual(element, name);
-            const target = about.targets.get(id);
-            if (!target || id === usual(section, name)) {
-                continue;
-            }
-            const counted = numbered((await xml(found, `word/${target.to.replace(/^\//, '')}`))?.documentElement);
-            if (counted) {
-                block.set['page-numbers'] = `${end}-${counted.align}`;
-                block.set['page-number-text'] = counted.text;
+            for (const type of ['default', 'even', 'first']) {
+                const before = shown[name][type];
+                const id = named(element, name, type) ?? before;
+                shown[name][type] = id;
+                if (type === 'first') {
+                    // A title's page shows its own, or an empty one where the file names none.
+                    if (titled && id !== shown[name].default) {
+                        own.push({ at: index, end, type, id });
+                    }
+                    continue;
+                }
+                if (!id || id === before || (type === 'even' && !evenPages)) {
+                    continue;
+                }
+                const part = await partOf(id);
+                const counted = type === 'default' ? numbered(part) : null;
+                if (bare(part) !== bare(await partOf(before))) {
+                    own.push({ at: index, end, type, id });
+                } else if (counted) {
+                    // The same with its numbers: those are the section's.
+                    block.set['page-numbers'] = `${end}-${counted.align}`;
+                    block.set['page-number-text'] = counted.text;
+                }
             }
         }
+    }
+    if (evenPages) {
+        sheet['even-pages'] = true;
     }
     if (section) {
         sheet['page-dir'] = fromRight ? 'rtl' : 'ltr';
@@ -899,9 +933,8 @@ export async function read(file, { without = [] } = {}) {
     };
     // What stands at the head and the foot of pages, as blocks with their looks: of every page,
     // and of the first where the file gives the first page its own.
-    const ended = async (name, type) => {
-        const said_so = children(section, name).find((one) => (value(one, 'type') ?? 'default') === type);
-        const target = about.targets.get(said_so?.getAttributeNS(R, 'id'));
+    const ended = async (name, type, id = named(section, name, type)) => {
+        const target = about.targets.get(id);
         const path = target ? `word/${target.to.replace(/^\//, '')}` : null;
         const part = path ? await xml(found, path) : null;
         if (!part) {
@@ -954,9 +987,15 @@ export async function read(file, { without = [] } = {}) {
         foot: told(await ended('footerReference', 'default')),
         'first-head': titled ? told(grounded(await ended('headerReference', 'first'))) : null,
         'first-foot': titled ? told(await ended('footerReference', 'first')) : null,
+        'even-head': evenPages ? told(grounded(await ended('headerReference', 'even'))) : null,
+        'even-foot': evenPages ? told(await ended('footerReference', 'even')) : null,
     };
-    if (children(section, 'headerReference').concat(children(section, 'footerReference')).some((one) => value(one, 'type') === 'even')) {
-        about.left.add('even-page-ends');
+    // Each later section's own, by its section break (`at`, from 0), as `paste` takes it (`into`).
+    const sections = [];
+    for (const { at, end, type, id } of own) {
+        const blocks = id ? await ended(end === 'head' ? 'headerReference' : 'footerReference', type, id) : null;
+        const into = `${{ default: '', first: 'first-', even: 'even-' }[type]}${end}`;
+        sections.push({ at, into, content: blocks && told(end === 'head' ? grounded(blocks) : blocks) });
     }
     // Where a long file is cut into parts: after a block of text, so that the next part starts a
     // block of its own under it.
@@ -979,6 +1018,8 @@ export async function read(file, { without = [] } = {}) {
         head: await end('headerReference'),
         foot: await end('footerReference'),
         ends,
+        // Later sections' own heads and feet; a section without its own shows the one before's.
+        sections,
         // The first page has ends of its own: where the file gives it none, it shows none.
         titled,
         // The file has a table of contents, its lines named as `view.contents()` names its own.

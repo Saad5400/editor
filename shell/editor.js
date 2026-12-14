@@ -4804,7 +4804,8 @@ export class EditorView {
      * Put a Word file's content (.docx: a `File`, a `Blob` or its bytes) in at the caret, with its
      * titles, lists, tables, looks, links and pictures. With `sheet` true the document also takes
      * the file's sheet — its size, its margins, the side it starts at — and the words at the head
-     * and the foot of its pages: what opening a Word file as a new document does. Resolves false
+     * and the foot of its pages, each section's and even pages' own: what opening a Word file as a
+     * new document does. Resolves false
      * where the file is not one, or nothing of it could go in.
      */
     async bringWord(file, { sheet = false, left = null } = {}) {
@@ -4817,6 +4818,8 @@ export class EditorView {
         if (!found?.content) {
             return false;
         }
+        // The sections there are before: those the file brings are the others.
+        const had = new Set(sheet ? (this.ask('sections') ?? []).map((one) => one.id).filter(Boolean) : []);
         const request = this.request();
         // How the file's first section numbers its pages is the document's: said before the
         // content, whose later sections keep their own.
@@ -4855,6 +4858,24 @@ export class EditorView {
         }
         // What the content's own command answered: the answers of the others come after it.
         const { results } = this.send(request, true);
+        // Later sections' own heads and feet, each named by the block its section starts at.
+        if (sheet && found.sections?.length) {
+            const starts = (this.ask('sections') ?? []).map((one) => one.id).filter((id) => id && !had.has(id));
+            const own = this.request();
+            for (const { at, into, content } of found.sections) {
+                const section = starts[at];
+                const end = into.endsWith('head') ? 'head' : 'foot';
+                if (!section) {
+                    continue;
+                }
+                if (content) {
+                    own.run('paste', { ...content, into, section });
+                } else {
+                    own.run(`add-page-${end}`, { section, first: into.startsWith('first'), even: into.startsWith('even') });
+                }
+            }
+            this.send(own);
+        }
         // The file's table of contents is this editor's own from now on: written again from the titles.
         if (found.contents) {
             this.contents();

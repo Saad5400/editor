@@ -453,6 +453,30 @@ widest page, `fitPage()` the tallest, `thumbnail` draws each page in its own sha
 the caret's page and sets its section's margins. Word files keep their sections both ways; the PDF
 has each page at its own size, and a field is told on its own page.
 
+### Heads and feet of a section, of first and even pages
+
+The words at the head and the foot of pages are blocks of their own (ADR 0019). Each section shows
+those of the section before it until it is given its own; even pages may have theirs (ADR 0077).
+
+```js
+view.run('add-page-head', { text: 'Every page' });                  // the document's
+view.run('add-page-head', { text: 'Cover', first: true });          // its first page's
+view.run('set-page', { 'even-pages': true });                       // even pages show their own…
+view.run('add-page-foot', { text: 'Even {page}', even: true });     // …this one, at the foot
+view.run('add-page-head', { section: id, text: 'Part two' });       // a section's own: no longer the one before's
+view.run('remove-page-head', { section: id });                      // the one before's again
+view.run('set-page-head', { section: id, 'skip-first': true });        // its own shows none on its first page
+view.run('paste', { html, into: 'even-head', section: id });        // a section's even head, pasted
+```
+
+`id` is the block the section starts at (`ask('sections')`); without `section` the command is the
+document's own. `first` and `even` say which pages; both at once is an error. As in Word, a first
+page's own are never passed on to the next section, a section's first page shows its own first
+page's where it has them at either end (and else every page's, even or odd), and with `even-pages`
+an even page without an even head or foot shows none at that end. `ask('ends')` tells each with
+`first`, `even` and `section` where it has them; `ask('sections')` says `even-pages` of the
+document's own. Word files keep all of these both ways.
+
 ## Clearing looks, copying them, counting words
 
 The bar's `indent` and `outdent` take an item of a list a level deeper or back and set any other
@@ -844,7 +868,7 @@ titles, lists, tables, links and pictures — and resolves `false` where the fil
 `.docx` dropped on a page does the same where it is dropped. The file is read in the browser;
 nothing is sent anywhere. For a button: `<input type="file" accept=".docx">` and
 `view.bringWord(input.files[0])`. To open a file as a new document, with its sheet and the words
-at the head and foot of its pages: `view.bringWord(file, { sheet: true })` on an empty document.
+at the head and foot of its pages, each section's and even pages' own: `view.bringWord(file, { sheet: true })` on an empty document.
 A letterhead, a watermark or the sheet's colour comes in as pictures under the text at the head
 and foot of pages, and Word's table of contents as this editor's own (`view.contents()`), its
 pages counted again. `bringWord(file, { left })` adds to the array `left` the names of what the
