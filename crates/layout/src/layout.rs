@@ -300,6 +300,9 @@ type Parts = BTreeMap<usize, (Arc<Node>, Found)>;
 #[derive(Clone, Default)]
 pub struct LabelsKept {
     parts: Parts,
+    // A holder with numbering continued through a table needs the labels of
+    // the entire subtree, not just the labels of its immediate children.
+    continued: BTreeMap<NodeId, (Arc<Node>, Found)>,
     /// For each node that holds blocks: the node as it was last gone through, and the labels its
     /// own blocks were given.
     own: BTreeMap<NodeId, (Arc<Node>, Found)>,
@@ -307,7 +310,11 @@ pub struct LabelsKept {
 
 impl core::fmt::Debug for LabelsKept {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("LabelsKept").field("parts", &self.parts.len()).field("own", &self.own.len()).finish()
+        f.debug_struct("LabelsKept")
+            .field("continued", &self.continued.len())
+            .field("parts", &self.parts.len())
+            .field("own", &self.own.len())
+            .finish()
     }
 }
 
@@ -614,26 +621,59 @@ impl Layouts {
         labels
     }
 
+    fn same_block(was: &Arc<Node>, now: &Arc<Node>) -> bool {
+        Arc::ptr_eq(was, now)
+            || (was.id() == now.id()
+                && was.kind() == now.kind()
+                && was
+                    .attrs()
+                    .map(|(key, value, _)| (key, value))
+                    .eq(now.attrs().map(|(key, value, _)| (key, value))))
+    }
+
+    // LabelFn reads block kinds and properties. A text edit replaces the
+    // ancestors too, so descend through changed paths and skip shared parts.
+    fn same_labelling(&self, was: &Arc<Node>, now: &Arc<Node>) -> bool {
+        if Arc::ptr_eq(was, now) {
+            return true;
+        }
+        if !Self::same_block(was, now) || was.is_live() != now.is_live() {
+            return false;
+        }
+        match (was.body(), now.body()) {
+            (Body::Inline(_), Body::Inline(_)) | (Body::Leaf, Body::Leaf) => true,
+            (Body::Blocks(left), Body::Blocks(right)) => {
+                let mut before = left.iter();
+                right.iter().all(|child| {
+                    before.next().is_some_and(|old| self.same_labelling(old.node(), child.node()))
+                }) && before.next().is_none()
+            }
+            (Body::Grid(_), Body::Grid(_)) => {
+                if self.labelled_through(was) != self.labelled_through(now) {
+                    return false;
+                }
+                let old = Self::rows_of(was);
+                let new = Self::rows_of(now);
+                old.len() == new.len()
+                    && old.iter().zip(&new).all(|(a, b)| {
+                        a.len() == b.len() && a.iter().zip(b).all(|(x, y)| self.same_labelling(x, y))
+                    })
+            }
+            _ => false,
+        }
+    }
+
     /// The labels of a node's own blocks: those it had when it was last gone through, where its
     /// blocks are the same in number, each the same block of the same kind saying the same of
     /// itself — a label is given by what blocks are and say, never by what they hold — and
     /// otherwise what the plugins give now.
     fn own_labels(&self, node: &Node, shown: &[Arc<Node>], kept: &LabelsKept) -> Found {
-        let alike = |was: &Arc<Node>, now: &Arc<Node>| {
-            Arc::ptr_eq(was, now)
-                || (was.id() == now.id()
-                    && was.kind() == now.kind()
-                    && was
-                        .attrs()
-                        .map(|(key, value, _)| (key, value))
-                        .eq(now.attrs().map(|(key, value, _)| (key, value))))
-        };
         if let Some((before, found)) = kept.own.get(&node.id())
             && let Body::Blocks(children) = before.body()
         {
             let mut old = children.iter().map(ed_model::Child::node).filter(|child| child.is_live());
-            let same =
-                shown.iter().all(|now| old.next().is_some_and(|was| alike(was, now))) && old.next().is_none();
+            let same = shown.iter().all(|now| old.next().is_some_and(|was| Self::same_block(was, now)))
+                && old.next().is_none();
             if same {
                 return Arc::clone(found);
             }
@@ -667,6 +707,12 @@ impl Layouts {
                     .map(|child| Arc::clone(child.node()))
                     .filter(|child| child.is_live())
                     .collect();
+                if let Some((before, labels)) = kept.continued.get(&node.id())
+                    && self.same_labelling(before, node)
+                {
+                    used.continued.insert(node.id(), (Arc::clone(node), Arc::clone(labels)));
+                    return Arc::clone(labels);
+                }
                 if shown.iter().any(|child| self.labelled_through(child)) {
                     // What a table labelled through holds counts in its holder's labels: nothing
                     // kept of the holder's own blocks alone is right for it.
@@ -696,7 +742,9 @@ impl Layouts {
                     {
                         found.extend(self.labels_under(child, kept, used).iter().cloned());
                     }
-                    return Arc::from(found);
+                    let labels: Found = Arc::from(found);
+                    used.continued.insert(node.id(), (Arc::clone(node), Arc::clone(&labels)));
+                    return labels;
                 }
                 let own = self.own_labels(node, &shown, kept);
                 found.extend(own.iter().cloned());

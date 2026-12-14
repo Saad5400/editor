@@ -218,13 +218,19 @@ const FLAGS: [&str; 3] = [KEEP_NEXT, KEEP_LINES, PAGE_BREAK];
 /// The block of text the application knows by a name, if there is one: the first in reading order.
 /// A block nobody named is known by its own `id`, as `BLOCKS` tells it.
 pub fn find(doc: &Document, name: &str) -> Option<NodeId> {
-    let named = |node: &NodeId| {
-        doc.node(*node)
-            .is_some_and(|node| matches!(node.attr(key(REF)), Some(AttrValue::Str(said)) if &**said == name))
-    };
-    let blocks = ed_api::text_nodes(doc);
-    let own = || name.parse::<NodeId>().ok().filter(|id| blocks.contains(id));
-    blocks.iter().copied().find(named).or_else(own)
+    let blocks = ed_api::text_blocks(doc);
+    by_name(&blocks, name).map(|node| node.id())
+}
+
+fn by_name<'a>(blocks: &'a [Arc<Node>], name: &str) -> Option<&'a Arc<Node>> {
+    let attr = key(REF);
+    blocks
+        .iter()
+        .find(|node| matches!(node.attr(attr), Some(AttrValue::Str(said)) if &**said == name))
+        .or_else(|| {
+            let id = name.parse::<NodeId>().ok()?;
+            blocks.iter().find(|node| node.id() == id)
+        })
 }
 
 /// A question: every block of text in reading order, each with its `text`, its own `id` — which
@@ -246,29 +252,31 @@ fn text_of(block: &Node) -> String {
 
 /// The answer to `BLOCKS`.
 fn told(doc: &Document, args: &Args) -> Vec<Told> {
-    let only = match args.get("ref") {
-        Some(AttrValue::Str(name)) => Some(find(doc, name)),
-        _ => None,
+    let blocks = ed_api::text_blocks(doc);
+    let (shown, single) = match args.get("ref") {
+        Some(AttrValue::Str(name)) => {
+            let Some(node) = by_name(&blocks, name) else { return Vec::new() };
+            (std::slice::from_ref(node), true)
+        }
+        _ => (blocks.as_slice(), false),
     };
-    let mut found = Vec::new();
-    for block in ed_api::text_blocks(doc) {
+    let mut found = Vec::with_capacity(shown.len());
+    let reference = key(REF);
+    for block in shown {
         let node = block.id();
-        let name = match block.attr(key(REF)).cloned() {
+        let name = match block.attr(reference).cloned() {
             Some(AttrValue::Str(name)) => Some(name),
             _ => None,
         };
-        if only.is_some_and(|only| only != Some(node)) {
-            continue;
-        }
         let mut said = Args::new()
-            .with("text", AttrValue::Str(Arc::from(text_of(&block))))
+            .with("text", AttrValue::Str(Arc::from(text_of(block))))
             .with("id", AttrValue::Str(Arc::from(node.to_string())));
         if let Some(name) = name {
             said = said.with("ref", AttrValue::Str(name));
         }
         // Asked about a place in the one block: where that place stands, not the block's start.
-        let place = match (only, args.get("offset")) {
-            (Some(_), Some(AttrValue::Int(offset))) => {
+        let place = match (single, args.get("offset")) {
+            (true, Some(AttrValue::Int(offset))) => {
                 u64::try_from(*offset).unwrap_or(0).min(doc.text_len(node).unwrap_or(0))
             }
             _ => 0,

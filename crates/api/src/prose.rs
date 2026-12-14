@@ -587,11 +587,17 @@ impl Registry {
     }
 
     /// The answer to [`TITLES`]: every title with words in it, in reading order.
-    pub(crate) fn titles(&self, doc: &Document) -> Vec<crate::Told> {
-        let labels = self.layouts().labels(doc);
+    pub(crate) fn titles(&self, doc: &Document, labels: Option<&Labels>) -> Vec<crate::Told> {
+        let computed;
+        let labels = if let Some(known) = labels {
+            known
+        } else {
+            computed = self.layouts().labels(doc);
+            &computed
+        };
         let mut found = Vec::new();
-        for id in crate::text_nodes(doc) {
-            let Some(node) = doc.node(id) else { continue };
+        for node in crate::text_blocks(doc) {
+            let id = node.id();
             let Some(level) = self.said().titles.iter().find_map(|title| title(&node)) else { continue };
             let text = doc.text(id).unwrap_or_default();
             if text.trim().is_empty() {

@@ -351,7 +351,14 @@ pub fn lines(node: &Node) -> (Vec<LineId>, Vec<LineId>) {
 }
 
 fn key(name: &str) -> AttrKey {
-    attr_key(&Name::new(name))
+    static KEYS: std::sync::LazyLock<std::collections::BTreeMap<&str, AttrKey>> =
+        std::sync::LazyLock::new(|| {
+            [WIDTH, HEIGHT, FILL, ALIGN, HEADER, ROWS_WHOLE, SIDE, LOCKED, COLUMN_NAMES]
+                .into_iter()
+                .map(|key| (key, attr_key(&Name::new(key))))
+                .collect()
+        });
+    KEYS.get(name).copied().unwrap_or_else(|| attr_key(&Name::new(name)))
 }
 
 /// Column names on a parallel table. Its first cell in each row chooses the visible columns.

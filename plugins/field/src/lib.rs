@@ -120,6 +120,8 @@ const DRAWN: [&str; 3] = ["signature", "initials", "stamp"];
 /// `floats` — and then how far `across` and `down` from its block's corner (or page top left with `page-relative`). Asked with `waiting` true: only the fields the document waits for before it is signed.
 /// Asked with `revision` true, the extra `revision` string compares the stored properties including inherited formatting. It excludes layout
 /// coordinates, so typing earlier in the document need not refresh a field inspector.
+/// With `geometry` true, return the id and `flows` for painting. Also asking
+/// for `revision` adds the revision and `floats` for tracking changes.
 /// Each record is about the field's character, so whoever lays the document out adds where its box
 /// stands.
 pub const FIELDS: &str = "fields";
@@ -166,8 +168,23 @@ pub fn plugin() -> Arc<dyn Plugin> {
     Arc::new(Field)
 }
 
+const WORDS: [&str; 11] =
+    [FIELD, NAME, KIND, VALUE, PARTY, DATA, FORMAT, DIRECTION, SHOWN, CHOICES, CALENDAR];
+const FLAGS: [&str; 5] = [REQUIRED, MANUAL, PAGE_RELATIVE, OTHER, SETTLED];
+const NUMBERS: [&str; 7] = [WIDTH, HEIGHT, X, Y, TINT, INK, SHEET_INDEX];
+
 fn key(name: &str) -> PropKey {
-    prop_key(&Name::new(name), false)
+    // The same property names are read on every run of every paragraph.
+    static KEYS: std::sync::LazyLock<std::collections::BTreeMap<&str, PropKey>> =
+        std::sync::LazyLock::new(|| {
+            WORDS
+                .into_iter()
+                .chain(FLAGS)
+                .chain(NUMBERS)
+                .map(|name| (name, prop_key(&Name::new(name), false)))
+                .collect()
+        });
+    KEYS.get(name).copied().unwrap_or_else(|| prop_key(&Name::new(name), false))
 }
 
 fn text<'a>(props: &'a Props, name: &str) -> Option<&'a Arc<str>> {
@@ -478,6 +495,7 @@ pub fn waiting(doc: &Document) -> Vec<Arc<str>> {
 /// The answer to `FIELDS`.
 fn told(doc: &Document, args: &Args) -> Vec<Told> {
     let only_waiting = matches!(args.get("waiting"), Some(AttrValue::Bool(true)));
+    let geometry = args.get("geometry") == Some(&AttrValue::Bool(true));
     let mut found = Vec::new();
     for holder in ed_api::text_blocks(doc) {
         let node = holder.id();
@@ -494,19 +512,23 @@ fn told(doc: &Document, args: &Args) -> Vec<Told> {
             if only_waiting && (filled || !must) {
                 continue;
             }
-            let mut field = Args::new()
-                .with("id", AttrValue::Str(Arc::clone(id)))
-                .with("required", AttrValue::Bool(must))
-                .with("filled", AttrValue::Bool(filled))
-                .with("floats", AttrValue::Bool(far(props, X).zip(far(props, Y)).is_some()));
-            if args.get("revision") == Some(&AttrValue::Bool(true)) {
-                let revision = format!("{:032x}", props.content_hash());
-                field = field.with("revision", AttrValue::Str(Arc::from(revision)));
-            }
-            // Only a field whose words flow with its line says so: it has no box to take by a corner.
+            let mut field = Args::new().with("id", AttrValue::Str(Arc::clone(id)));
             if flows(props) {
                 field = field.with("flows", AttrValue::Bool(true));
             }
+            let versioned = args.get("revision") == Some(&AttrValue::Bool(true));
+            if !geometry || versioned {
+                field = field.with("floats", AttrValue::Bool(far(props, X).zip(far(props, Y)).is_some()));
+            }
+            if versioned {
+                let revision = format!("{:032x}", props.content_hash());
+                field = field.with("revision", AttrValue::Str(Arc::from(revision)));
+            }
+            if geometry {
+                found.push(Told { object: true, said: field, at: Some((node, at)), of: None });
+                continue;
+            }
+            field = field.with("required", AttrValue::Bool(must)).with("filled", AttrValue::Bool(filled));
             if props.get(key(PAGE_RELATIVE)) == Some(&AttrValue::Bool(true)) {
                 field = field.with("page-relative", AttrValue::Bool(true));
             }
@@ -903,16 +925,14 @@ impl Plugin for Field {
             inherits: false,
             on: Scope::Everywhere,
         };
-        for name in [FIELD, NAME, KIND, VALUE, PARTY, DATA, FORMAT, DIRECTION, SHOWN, CHOICES, CALENDAR] {
+        for name in WORDS {
             r.prop(spec(name, ValueType::Str))?;
         }
-        r.prop(spec(REQUIRED, ValueType::Bool))?;
-        r.prop(spec(MANUAL, ValueType::Bool))?;
-        r.prop(spec(PAGE_RELATIVE, ValueType::Bool))?;
-        r.prop(spec(OTHER, ValueType::Bool))?;
-        r.prop(spec(SETTLED, ValueType::Bool))?;
+        for name in FLAGS {
+            r.prop(spec(name, ValueType::Bool))?;
+        }
         r.command(&Name::new(SETTLE_FIELDS), settle)?;
-        for name in [WIDTH, HEIGHT, X, Y, TINT, INK, SHEET_INDEX] {
+        for name in NUMBERS {
             r.prop(spec(name, ValueType::Int))?;
         }
         r.text_style(look);

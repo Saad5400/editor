@@ -2,6 +2,7 @@
 //! belong to it; nothing holds them but the name of the clause each one carries, as the items of a list
 //! are blocks that say their list. The number before a title is counted, never stored.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use ed_api::base::Au;
@@ -92,7 +93,14 @@ pub fn plugin() -> Arc<dyn Plugin> {
 }
 
 fn key(name: &str) -> AttrKey {
-    attr_key(&Name::new(name))
+    static KEYS: std::sync::LazyLock<std::collections::BTreeMap<&str, AttrKey>> =
+        std::sync::LazyLock::new(|| {
+            [CLAUSE, OPTIONAL, ACCEPTED, NUMBERED, LEFT_OUT]
+                .into_iter()
+                .map(|key| (key, attr_key(&Name::new(key))))
+                .collect()
+        });
+    KEYS.get(name).copied().unwrap_or_else(|| attr_key(&Name::new(name)))
 }
 
 fn is_title(node: &Node) -> bool {
@@ -425,7 +433,10 @@ pub fn strike_body(tx: &mut Tx<'_>, id: &str) -> Result<(), CommandError> {
 /// the blocks that carry its name anywhere else. Nothing twice, and nothing that stands inside
 /// something already there.
 pub fn body(doc: &Document, id: &str) -> Vec<NodeId> {
-    let blocks = members(doc, id);
+    body_of(doc, &members(doc, id))
+}
+
+fn body_of(doc: &Document, blocks: &[Arc<Node>]) -> Vec<NodeId> {
     let mut found =
         blocks.iter().find(|node| is_title(node)).map_or_else(Vec::new, |title| among(doc, title));
     let within = |found: &[NodeId], node: NodeId| {
@@ -506,19 +517,22 @@ pub fn among(doc: &Document, title: &Node) -> Vec<NodeId> {
         return Vec::new();
     };
     let after = children.iter_from(index.saturating_add(1)).map(Child::node);
-    let after: Vec<&Arc<Node>> = after.filter(|node| node.is_live() && !ed_api::is_hidden(node)).collect();
+    let mut found = Vec::new();
+    let after = after.filter(|node| node.is_live() && !ed_api::is_hidden(node));
     let mut reach = 0usize;
-    for (at, node) in after.iter().enumerate() {
+    for node in after {
+        found.push(node.id());
         let text = matches!(node.body(), Body::Inline(_));
         match clause_of(node) {
             None if !text => {}
             None => break,
             Some(other) if Some(other) != id => {}
             Some(_) if is_title(node) => break,
-            Some(_) => reach = at.saturating_add(1),
+            Some(_) => reach = found.len(),
         }
     }
-    after.iter().take(reach).map(|node| node.id()).collect()
+    found.truncate(reach);
+    found
 }
 
 /// What a view that folds a clause keeps of it and leaves out: the title stays, and the body
@@ -537,12 +551,23 @@ fn told(doc: &Document, args: &Args) -> Vec<ed_api::Told> {
         _ => None,
     };
     let word = |text: &str| AttrValue::Str(Arc::from(text));
-    let mut found = Vec::new();
-    for id in clauses(doc).into_iter().filter(|id| only.is_none_or(|only| only == id)) {
-        let blocks = members(doc, &id);
+    // Walk once for all clauses. The order is the order of their titles,
+    // even when block names sort differently or a title is hidden.
+    let mut names = Vec::new();
+    let mut groups: BTreeMap<Arc<str>, Vec<Arc<Node>>> = BTreeMap::new();
+    for block in ed_api::text_blocks_and(doc, &is_title) {
+        let Some(id) = clause_of(&block).filter(|id| only.is_none_or(|only| only == *id)) else { continue };
+        if is_title(&block) {
+            names.push(Arc::clone(id));
+        }
+        groups.entry(Arc::clone(id)).or_default().push(block);
+    }
+    let mut found = Vec::with_capacity(names.len());
+    for id in names {
+        let Some(blocks) = groups.get(&id) else { continue };
         let Some(title) = blocks.iter().find(|node| is_title(node)) else { continue };
         // Every block of text of the body, those in the cells of a table among them too.
-        let whole = body(doc, &id);
+        let whole = body_of(doc, blocks);
         let inside: Vec<NodeId> = texts_of(doc, &whole).iter().map(|node| node.id()).collect();
         let body: Vec<String> = inside.iter().map(|node| doc.text(*node).unwrap_or_default()).collect();
         // Of those, the ones that stand in the body themselves and not in a cell.

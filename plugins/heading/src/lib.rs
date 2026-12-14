@@ -55,7 +55,8 @@ fn level(node: &Node) -> Option<usize> {
 }
 
 fn numbered(node: &Node) -> bool {
-    node.attr(attr_key(&Name::new(NUMBERED))) == Some(&AttrValue::Bool(true))
+    static KEY: std::sync::LazyLock<AttrKey> = std::sync::LazyLock::new(|| attr_key(&Name::new(NUMBERED)));
+    node.attr(*KEY) == Some(&AttrValue::Bool(true))
 }
 
 /// What the titles among the children of one node are numbered with: each level counts on under

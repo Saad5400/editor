@@ -335,6 +335,42 @@ export function others(bytes) {
     return found;
 }
 
+/** The text blocks and their places, without their contents (Session::block_positions). */
+export function blockPositions(bytes) {
+    const all = words(bytes);
+    const signed = new Int32Array(all.buffer, all.byteOffset, all.length);
+    let at = 1;
+    const text = () => {
+        const length = all[at++];
+        const value = decoder.decode(bytes.subarray(at * 4, at * 4 + length));
+        at += Math.ceil(length / 4);
+        return value;
+    };
+    const readBox = (target) => {
+        target.page = all[at++];
+        target.x = signed[at++];
+        target.y = signed[at++];
+        target.width = signed[at++];
+        target.height = signed[at++];
+        return target;
+    };
+    const result = [];
+    for (let i = 0; i < all[0]; i++) {
+        const block = { id: text(), kind: text(), textLength: all[at++] + all[at++] * 0x100000000 };
+        if (all[at] === 0xffffffff) at++;
+        else block.end = readBox({});
+        if (all[at] === 0xffffffff) at++;
+        else readBox(block);
+        const count = all[at++];
+        if (count) {
+            block.frames = [];
+            for (let j = 0; j < count; j++) block.frames.push(readBox({}));
+        }
+        result.push(block);
+    }
+    return result;
+}
+
 /** What a question was answered with: an array of records, or null for a question nobody answers. */
 export function answers(bytes) {
     const all = words(bytes);

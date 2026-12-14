@@ -93,7 +93,11 @@ pub fn plugin() -> Arc<dyn Plugin> {
 }
 
 fn key(name: &str) -> AttrKey {
-    attr_key(&Name::new(name))
+    static KEYS: std::sync::LazyLock<std::collections::BTreeMap<&str, AttrKey>> =
+        std::sync::LazyLock::new(|| {
+            [LEVEL, START, CHECKED, BRACKET].into_iter().map(|key| (key, attr_key(&Name::new(key)))).collect()
+        });
+    KEYS.get(name).copied().unwrap_or_else(|| attr_key(&Name::new(name)))
 }
 
 /// The kind of list a node is an item of, if it is one this plugin knows.

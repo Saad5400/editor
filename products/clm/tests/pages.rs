@@ -13539,3 +13539,73 @@ fn an_overhanging_picture_can_be_written_in_page_coordinates_without_moving_inli
     assert_eq!(object.sheet_index, Some(page));
     assert_eq!(object.float, Some((rect.x, rect.y)));
 }
+
+#[test]
+fn typing_in_parallel_columns_reuses_the_same_numbers_but_a_list_edit_recounts() {
+    let mut world = World::new(sheet(480, 800));
+    world.write(&["شروط العقد", "Annual rent"]);
+    world.run("split-languages", &Args::new().with("languages", word("ar en")).with("part", word("terms")));
+    world.list(0, list::DECIMAL);
+    world.settle();
+    let first = world.block(0);
+    let original = Arc::clone(&world.pages.labels()[&first]);
+    world.caret(0, 0);
+    world.type_text("نص ");
+    world.settle();
+    assert!(Arc::ptr_eq(&world.pages.labels()[&first], &original));
+    world.list(0, list::BULLET);
+    world.settle();
+    assert_ne!(world.pages.labels().get(&first), Some(&original));
+    assert_eq!(*world.pages.labels(), world.registry.layouts().labels(world.doc()));
+}
+
+#[test]
+fn clause_queries_follow_title_order_and_keep_the_matching_body() {
+    let mut world = World::new(sheet(480, 800));
+    world.write(&["intro", ""]);
+    world.clause(1, 0, "alpha");
+    world.type_text("First written");
+    world.caret(2, 0);
+    world.type_text("Later body");
+    world.clause(0, 1, "zulu");
+    world.type_text("Earlier");
+    world.caret(2, 0);
+    world.type_text("Earlier body");
+    let query = |args: &Args| world.registry.ask(&Name::new(clause::CLAUSES), world.doc(), args).unwrap();
+    let all = query(&Args::new());
+    assert_eq!(all.len(), 2);
+    for (i, (id, body)) in [("zulu", "Earlier body"), ("alpha", "Later body")].into_iter().enumerate() {
+        assert_eq!(all[i].said.str("id"), Ok(id));
+        assert_eq!(all[i].said.str("text"), Ok(body));
+        assert_eq!(query(&Args::new().with("id", word(id))), [all[i].clone()]);
+    }
+}
+
+#[test]
+fn field_geometry_answers_have_the_same_identity_and_no_private_payload() {
+    let mut world = World::new(sheet(320, 600));
+    world.write(&["First", "Second"]);
+    world.field(0, 1, "one", "Sensitive name", "signature");
+    world.field(1, 0, "two", "Recipient", "text");
+    let query = |args: &Args| world.registry.ask(&Name::new(field::FIELDS), world.doc(), args).unwrap();
+    let complete = query(&Args::new());
+    let geometry = query(&Args::new().with("geometry", AttrValue::Bool(true)));
+    assert_eq!(geometry.len(), 2);
+    let versioned = Args::new().with("revision", AttrValue::Bool(true));
+    let ordinary = query(&versioned);
+    let compact = query(&versioned.with("geometry", AttrValue::Bool(true)));
+    for (item, all) in compact.iter().zip(ordinary) {
+        for name in ["revision", "floats", "flows", "id"] {
+            assert_eq!(item.said.get(name), all.said.get(name));
+        }
+        assert!(item.said.get("name").is_none());
+    }
+    for (item, all) in geometry.iter().zip(complete) {
+        assert_eq!(item.at, all.at);
+        assert!(item.object);
+        for name in ["id", "flows"] {
+            assert_eq!(item.said.get(name), all.said.get(name));
+        }
+        assert!(item.said.iter().all(|(key, _)| matches!(key, "id" | "flows")));
+    }
+}

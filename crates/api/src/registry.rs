@@ -864,11 +864,23 @@ impl Registry {
     /// What the plugin that answers this question says about the document; `None` for a question
     /// nobody answers.
     pub fn ask(&self, name: &Name, doc: &Document, args: &crate::Args) -> Option<Vec<crate::Told>> {
+        self.ask_with_labels(name, doc, args, None)
+    }
+
+    /// As [`Self::ask`], using the labels of the current revision if a
+    /// paginator has already numbered it. Plugin answers retain precedence.
+    pub fn ask_with_labels(
+        &self,
+        name: &Name,
+        doc: &Document,
+        args: &crate::Args,
+        labels: Option<&ed_layout::Labels>,
+    ) -> Option<Vec<crate::Told>> {
         if let Some((_, answer)) = self.answers.get(name) {
             return Some(answer(doc, args));
         }
         // The outline is nobody's and everybody's: whatever any plugin calls a title is in it.
-        (*name == Name::new(crate::TITLES)).then(|| self.titles(doc))
+        (*name == Name::new(crate::TITLES)).then(|| self.titles(doc, labels))
     }
 
     /// Every question, with the plugin that answers it.

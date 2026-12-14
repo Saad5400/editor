@@ -66,7 +66,8 @@ fn number_key() -> PropKey {
 }
 
 fn of_key() -> AttrKey {
-    attr_key(&Name::new(OF))
+    static KEY: std::sync::LazyLock<AttrKey> = std::sync::LazyLock::new(|| attr_key(&Name::new(OF)));
+    *KEY
 }
 
 /// The note a paragraph says it is of.

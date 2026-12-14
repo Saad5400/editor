@@ -8,7 +8,7 @@ import { crop } from './crop.js';
 import { tip } from './tip.js';
 import { iconOf } from './toolbar.js';
 import { read as readWord } from './docx.js';
-import { MOTION, PICK, Request, answers, ends, list, look, names, others, outlines, overlay, reply, rooms } from './wire.js';
+import { MOTION, PICK, Request, answers, blockPositions, ends, list, look, names, others, outlines, overlay, reply, rooms } from './wire.js';
 
 const AU = 64;
 // How thick a table's lines are, how near the mouse takes hold of one (in dots), and the least a
@@ -687,6 +687,13 @@ export class EditorView {
         return this.known;
     }
 
+    /** Field ids and geometry with their revision, without copying values or settings. */
+    fieldPositions() {
+        if (this.known) return this.known;
+        this.fieldGeometry ??= this.ask('fields', { geometry: true, revision: true }) ?? [];
+        return this.fieldGeometry;
+    }
+
     /** The field that alone is picked, as `ask('fields')` tells it: null where anything else is picked, or nothing. */
     fieldPicked() {
         const ends = this.picked();
@@ -793,8 +800,8 @@ export class EditorView {
     }
 
     /** The boxes of a page's fields are drawn with round corners: `view.fieldRadius` in 1/64 point, three points unless set. */
-    roundFields(page, items) {
-        const boxes = this.fieldsKnown().filter((field) => field.page === page && !field.flows);
+    roundFields(fields, items) {
+        const boxes = fields.filter((field) => !field.flows);
         const radius = this.fieldRadius ?? 3 * AU;
         const near = (a, b) => Math.abs(a - b) <= AU;
         for (const item of items) {
@@ -816,10 +823,10 @@ export class EditorView {
     }
 
     /** The colours `dress` gave, laid over what the page draws of each field: its box, and its words. */
-    dressFields(page, items) {
+    dressFields(fields, items) {
         const css = (color) => `rgb(${(color >>> 24) & 255} ${(color >>> 16) & 255} ${(color >>> 8) & 255} / ${(color & 255) / 255})`;
         const near = (a, b) => Math.abs(a - b) <= AU;
-        const boxes = this.dressed ? this.fieldsKnown().filter((field) => field.page === page && this.dressed.looks.has(field.id)) : [];
+        const boxes = this.dressed ? fields.filter((field) => this.dressed.looks.has(field.id)) : [];
         const parts = boxes.map((field) => {
             const lines = (field.lines ?? '').split(';').filter(Boolean).map((line) => line.split(' ').map(Number));
             const rects = [[field.x, field.y, field.width, field.height], ...lines];
@@ -1050,6 +1057,11 @@ export class EditorView {
      */
     snapshot() {
         return this.engine.snapshot();
+    }
+
+    /** The id, kind, UTF-16 textLength, start caret and frames of each text block. */
+    blockPositions(endsOf = '') {
+        return blockPositions(this.engine.block_positions(endsOf));
     }
 
     /**
@@ -1463,7 +1475,7 @@ export class EditorView {
 
     /** Commits from the server, as byte arrays. */
     receive(commits) {
-        return this.send(new Request().receive(commits));
+        return this.send(new Request().receive(commits), false, { commits: true });
     }
 
     /**
@@ -1592,17 +1604,29 @@ export class EditorView {
     }
 
     /** Send a request built by the caller: several records in one call. */
-    send(request, follow = false) {
+    send(request, follow = false, { commits = false } = {}) {
         const answer = reply(this.engine.dispatch(request.encode()));
         const were = this.state;
+        // One bounded step can reuse the untouched tail immediately. Avoid
+        // shortening the scroll range and repainting twice for a local edit.
+        if (answer.docChanged && !answer.complete && !answer.gaveUp && were?.complete && answer.pages < were.pages) {
+            const step = reply(this.engine.dispatch(new Request().layout(1).encode()));
+            answer.pages = step.pages;
+            answer.complete = step.complete;
+            answer.gaveUp = step.gaveUp;
+        }
         this.state = { pages: answer.pages, caret: answer.caret, complete: answer.complete };
-        // What was known of the tables' cells and of the blocks holds until the document or its
-        // pages change.
-        this.cells = null;
-        this.blocks = null;
-        this.pics = null;
-        this.boxes = null;
-        this.known = null;
+        // A matching server acknowledgement leaves the displayed document untouched.
+        const confirmed = commits && !answer.docChanged && !answer.foldsChanged && !answer.selectionChanged
+            && were?.complete && answer.complete && were.pages === answer.pages && !answer.results[0]?.refused;
+        if (!confirmed) {
+            this.cells = null;
+            this.blocks = null;
+            this.pics = null;
+            this.boxes = null;
+            this.known = null;
+            this.fieldGeometry = null;
+        }
         // The document may ask for a sheet of its own: the pages are as large as the engine says.
         this.sheet.width = answer.sheet.width / AU;
         this.sheet.height = answer.sheet.height / AU;
@@ -2250,8 +2274,14 @@ export class EditorView {
         }
         const over = (item) => whole && whole.page === page && item.fill && item.x < whole.x + whole.width && item.x + item.width > whole.x && item.y < whole.y + whole.height && item.y + item.height > whole.y;
         this.paint(main, whole ? behind.filter((item) => !over(item)) : behind, k);
-        this.roundFields(page, items);
-        this.dressFields(page, items);
+        // During repagination only this sheet is needed. Do not copy every
+        // field's settings and image data for an intermediate drawing.
+        const known = this.state.complete || this.known
+            ? this.fieldPositions()
+            : this.ask('fields', { 'on-page': page, geometry: true }) ?? [];
+        const fields = known.filter((field) => field.page === page);
+        this.roundFields(fields, items);
+        this.dressFields(fields, items);
         this.paint(main, items, k);
         if (selection.length) {
             // Clip at the real selection edges, including partial ligatures and mixed-direction runs.

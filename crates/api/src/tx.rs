@@ -334,7 +334,9 @@ pub const HIDDEN: &str = "hidden";
 
 /// Whether a node says it is not shown.
 pub fn is_hidden(node: &Node) -> bool {
-    node.attr(crate::attr_key(&crate::Name::new(HIDDEN))) == Some(&AttrValue::Bool(true))
+    static KEY: std::sync::LazyLock<AttrKey> =
+        std::sync::LazyLock::new(|| crate::attr_key(&Name::new(HIDDEN)));
+    node.attr(*KEY) == Some(&AttrValue::Bool(true))
 }
 
 /// Every node that holds text and is shown, in reading order.
@@ -345,7 +347,12 @@ pub fn text_nodes(doc: &Document) -> Vec<NodeId> {
 /// What `text_nodes` finds, each node itself and not its name: for whoever reads them all, since
 /// finding a node by its name goes down from the root every time.
 pub fn text_blocks(doc: &Document) -> Vec<Arc<Node>> {
-    blocks_under(Arc::clone(doc.root()), &|_| false)
+    text_blocks_and(doc, &|_| false)
+}
+
+/// As [`text_nodes_and`], returning the nodes without looking them up again.
+pub fn text_blocks_and(doc: &Document, also: &dyn Fn(&Node) -> bool) -> Vec<Arc<Node>> {
+    blocks_under(Arc::clone(doc.root()), also)
 }
 
 /// The text nodes under a node that are shown, in reading order: what `text_nodes` finds of a
@@ -415,8 +422,6 @@ fn text_under(top: Arc<Node>, also: &dyn Fn(&Node) -> bool) -> Vec<NodeId> {
 fn blocks_under(top: Arc<Node>, also: &dyn Fn(&Node) -> bool) -> Vec<Arc<Node>> {
     let mut found = Vec::new();
     let mut waiting: Vec<Arc<Node>> = vec![top];
-    let hidden = crate::attr_key(&crate::Name::new(HIDDEN));
-    let is_hidden = |node: &Node| node.attr(hidden) == Some(&AttrValue::Bool(true));
     while let Some(node) = waiting.pop() {
         if !node.is_live() || (is_hidden(&node) && !also(&node)) {
             continue;

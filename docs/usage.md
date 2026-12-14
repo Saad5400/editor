@@ -106,11 +106,14 @@ name's constant in the plugin's source, for example `SET_FIELD` in `plugins/fiel
 ## Questions: learning about the document
 
 ```js
+view.fieldPositions();                   // ids, revision, float flags and geometry for rendering
 view.ask('fields');                      // every field, with where its box stands
 view.ask('fields', { waiting: true });   // those the document waits for before it is signed
 view.ask('suggestions');                 // open suggestions: who, what they wrote, what they would take out
 view.ask('titles');                      // the outline: each title's level, text, number, page and place
 view.ask('comments');
+view.blockPositions();                   // ids, kinds, UTF-16 lengths, start carets and frames without the text
+view.blockPositions('clause-title');     // also the end caret of each clause title, where laid out
 view.ask('blocks', { ref: 'opening' });  // a block your application knows by a name
 view.ask('blocks')[0].id;                // every block has an id of its own, good wherever a `ref` is asked for
 view.ask('blocks', { ref: 'opening', offset: 12 }); // where a place inside that block stands

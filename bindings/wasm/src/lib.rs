@@ -1892,13 +1892,79 @@ impl Session {
             Some(AttrValue::Int(page)) => usize::try_from(*page).ok(),
             _ => None,
         });
-        let answer = asked.and_then(|(name, args)| editor.registry().ask(&name, editor.view(), &args));
+        let answer = asked.and_then(|(name, args)| {
+            editor.registry().ask_with_labels(&name, editor.view(), &args, Some(self.view.pages().labels()))
+        });
         let mut out = Out::default();
         let Some(records) = answer else {
             out.word(0);
             return out.0;
         };
         self.told(records, on, &mut out);
+        out.0
+    }
+
+    /// For controls over whole blocks, the text blocks in reading order without
+    /// copying their text. Each has its id, kind, UTF-16 length, start caret if
+    /// laid out, and a frame for every page it occupies. Include the end caret
+    /// for the requested kind so its controls need no lookup per block.
+    pub fn block_positions(&self, ends_of: &str) -> Vec<u8> {
+        #[derive(Default)]
+        struct Position {
+            start: Option<(usize, ed_api::display::Rect)>,
+            frames: Vec<(usize, ed_api::display::Rect)>,
+        }
+        let editor = self.view.editor();
+        let blocks = ed_api::text_blocks(editor.view());
+        let mut positions = std::collections::BTreeMap::new();
+        for (page, sheet) in self.view.pages().pages().iter().enumerate() {
+            for (part, area) in ed_layout::boxes_of_page(sheet) {
+                let at = positions.entry(part.node).or_insert_with(Position::default);
+                if at.start.is_none()
+                    && let Some(place) = part.payload.as_ref().and_then(|p| p.caret(area, 0, Affinity::After))
+                {
+                    at.start = Some((page, place));
+                }
+                if at.frames.last().is_none_or(|(last, _)| *last != page) {
+                    at.frames.push((page, area));
+                }
+            }
+        }
+        let mut out = Out::default();
+        out.count(blocks.len());
+        let rect = |out: &mut Out, page: usize, at: ed_api::display::Rect| {
+            out.count(page);
+            for side in [at.x, at.y, at.width, at.height] {
+                out.au(side);
+            }
+        };
+        let mut places = self.view.pages().places();
+        for block in blocks {
+            let node = block.id();
+            let kind = editor.registry().schema().name_of(block.kind());
+            out.bytes(node.to_string().as_bytes());
+            out.bytes(kind.map_or("", |name| name.as_str()).as_bytes());
+            let length = block.summary().visible_utf16;
+            out.long(length);
+            if kind.is_some_and(|k| k.as_str() == ends_of)
+                && let Some((page, end)) =
+                    places.caret(Hit { node, offset: length, affinity: Affinity::After })
+            {
+                rect(&mut out, page, end);
+            } else {
+                out.word(NOWHERE);
+            }
+            let position = positions.remove(&node).unwrap_or_default();
+            if let Some((page, start)) = position.start {
+                rect(&mut out, page, start);
+            } else {
+                out.word(NOWHERE);
+            }
+            out.count(position.frames.len());
+            for (page, frame) in position.frames {
+                rect(&mut out, page, frame);
+            }
+        }
         out.0
     }
 
@@ -2261,6 +2327,10 @@ macro_rules! export {
 
             pub fn overlay(&self, page: u32) -> Vec<u8> {
                 self.0.overlay(page)
+            }
+
+            pub fn block_positions(&self, ends_of: &str) -> Vec<u8> {
+                self.0.block_positions(ends_of)
             }
 
             pub fn grids(&self, page: u32) -> Vec<u8> {

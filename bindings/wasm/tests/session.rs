@@ -4355,3 +4355,53 @@ fn notes_on_preview_words_have_their_own_colour_and_hit_target() {
     assert!(page_text(&session).contains("ten new working days"));
     assert_eq!((session.snapshot(), session.take_outbox()), (before, vec![]));
 }
+
+#[test]
+fn block_positions_match_full_records_even_with_mixed_text_and_a_split_block() {
+    let mut session = open(7);
+    let long = "words that wrap ".repeat(600);
+    send(
+        &mut session,
+        Request::default().typed("عقد 😀").run(editing::SPLIT_BLOCK, &[]).typed(&long).layout(100),
+    );
+    let full = ask_all(&session, paragraph::BLOCKS, &[]).unwrap();
+    let bytes = session.block_positions("paragraph");
+    let all = words(&bytes);
+    assert_eq!(all[0] as usize, full.len());
+    let mut at = 1;
+    let text = |at: &mut usize| {
+        let len = all[*at] as usize;
+        let start = (*at + 1) * 4;
+        *at += 1 + len.div_ceil(4);
+        std::str::from_utf8(&bytes[start..start + len]).unwrap()
+    };
+    let get = |row: &[(String, String)], name: &str| row.iter().find(|(k, _)| k == name).unwrap().1.clone();
+    for row in full {
+        let id = text(&mut at);
+        assert_eq!(id, get(&row, "id"));
+        assert_eq!(text(&mut at), get(&row, "kind"));
+        let length = get(&row, "text").encode_utf16().count();
+        assert_eq!((all[at] as usize, all[at + 1]), (length, 0));
+        at += 2;
+        let end = ask_all(
+            &session,
+            paragraph::BLOCKS,
+            &[("ref", Arg::Str(id)), ("offset", Arg::Int(i64::try_from(length).unwrap()))],
+        )
+        .unwrap();
+        for point in [&end[0], &row] {
+            for key in ["page", "x", "y", "width", "height"] {
+                assert_eq!(all[at].cast_signed().to_string(), get(point, key));
+                at += 1;
+            }
+        }
+        let frames = get(&row, "frames");
+        assert_eq!(all[at] as usize, frames.split(';').count());
+        at += 1;
+        for part in frames.split([' ', ';']) {
+            assert_eq!(all[at].cast_signed().to_string(), part);
+            at += 1;
+        }
+    }
+    assert_eq!(at, all.len());
+}
