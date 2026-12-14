@@ -1562,6 +1562,12 @@ fn tables(doc: &Document) -> Vec<Arc<Node>> {
 /// the end, or takes away what followed it. A change elsewhere adds nothing: whoever may only
 /// fill a field, or write a note, is not held back by a table that already ended the document.
 fn followed(tx: &mut Tx<'_>) -> Result<(), CommandError> {
+    // The writing command already includes its caret paragraph. A terminal
+    // table is valid in an imported document. Adding a paragraph while
+    // replaying a restore or undo would change the saved text on the server.
+    if tx.is_commit() {
+        return Ok(());
+    }
     let last = |doc: &Document| -> Option<Arc<Node>> {
         let Body::Blocks(children) = doc.root().body() else {
             return None;

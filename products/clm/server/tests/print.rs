@@ -1244,3 +1244,37 @@ fn fields_on_pages_of_other_sizes_are_told_on_their_own_page() {
         .collect();
     assert_eq!(boxes, ["0 0 595 842", "0 0 842 595", "0 0 612 792"], "{boxes:?}");
 }
+
+#[test]
+fn restoring_an_import_that_ended_with_a_table_does_not_add_an_empty_paragraph() {
+    let dir = fresh("restore-table");
+    let original = r#"{"type":"doc","content":[
+        {"type":"table","content":[{"type":"tableRow","content":[
+            {"type":"tableCell","content":[{"type":"paragraph","content":[{"type":"text","text":"المبلغ"}]}]},
+            {"type":"tableCell","content":[{"type":"paragraph","content":[{"type":"text","text":"100 SAR"}]}]}
+        ]}]}
+    ]}"#;
+    let hub =
+        Hub::new(dir.clone(), &plugins(), blank().unwrap()).unwrap().with_reader(ed_clm_server::reader());
+    assert!(hub.bring("deal", &[], original.as_bytes()).unwrap().unwrap().is_empty());
+    let texts = || {
+        hub.ask("deal", &[], "blocks", &Args::new())
+            .unwrap()
+            .unwrap()
+            .iter()
+            .map(|b| b.said.str("text").unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(texts(), ["المبلغ", "100 SAR"]);
+    let start = hub.save("deal", &[], Some("قبل التعديل")).unwrap().unwrap();
+    let add = Args::new().with("text", AttrValue::Str(Arc::from("due next month")));
+    assert_eq!(hub.run("deal", &[], "add-block", &add), Ok(true));
+    let later = hub.save("deal", &[], Some("after")).unwrap().unwrap();
+    assert_eq!(hub.restore("deal", &[], start.seq), Ok(true));
+    assert_eq!(texts(), ["المبلغ", "100 SAR"]);
+    assert_eq!(hub.restore("deal", &[], start.seq), Ok(false));
+    assert_eq!(hub.restore("deal", &[], later.seq), Ok(true));
+    assert_eq!(texts(), ["المبلغ", "100 SAR", "due next month"]);
+    drop(hub);
+    std::fs::remove_dir_all(dir).unwrap();
+}

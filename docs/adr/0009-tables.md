@@ -27,6 +27,19 @@ core's grids (study 10 §3.1).
    selection only reaches into are emptied and stay. The two end blocks become one when they are side
    by side themselves.
 
+## Restoring an imported document
+
+A document imported from another editor can end with a table. Writing commands
+that put a table last include a following paragraph in the same undo step.
+That paragraph is a place for the user to type. The server must accept an
+existing table at the end of an imported version, including after undo and
+version restore. Commit repair still checks cell visibility and merges.
+
+The server regression in `products/clm/server/tests/print.rs` imports a
+two-cell table, appends a paragraph, restores the first version twice and
+then reopens the second. The first restore must match the imported blocks
+and the second request for the same version must produce no new commit.
+
 ## Enforced by
 
 | Decision | Enforcing artifact |
