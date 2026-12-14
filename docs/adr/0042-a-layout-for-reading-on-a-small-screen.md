@@ -11,7 +11,8 @@ Status: accepted, 2026-11-12. Source: Saad, 2026-11-12: on a telephone the docum
    as wide as the window, in letters of their true size, with narrow margins. The document keeps
    the side it starts at.
 3. What belongs to print is left out: the head and the foot of pages, the lines at the ends of
-   pages, page numbers. Pages are a few screens long with nothing between them: they read as one.
+   pages, page numbers. Pages are a few screens long with nothing between them and no margin at
+   their top or bottom: they read as one, a paragraph going on from one to the next as within one.
 4. What floats on the printed page — a field or a picture put beside the text — stands in its
    line, at the place of the text it is anchored to: where it belongs in the reading. Fields stay
    fields: they are clicked, filled and told as on the printed page.
@@ -24,7 +25,7 @@ Status: accepted, 2026-11-12. Source: Saad, 2026-11-12: on a telephone the docum
 | Decision | Enforcing artifact |
 | --- | --- |
 | 1–4 | `the_document_is_laid_out_to_be_read_on_a_small_screen_and_as_printed_again` in `products/clm/tests/pages.rs` |
-| 1, 2, 4, 5 | four checks in `cargo xtask web-test` on a page with a touch screen 400 pixels wide |
+| 1–5 | five checks in `cargo xtask web-test` on a page with a touch screen 400 pixels wide |
 
 ## Not built yet
 

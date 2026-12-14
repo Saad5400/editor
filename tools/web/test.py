@@ -6121,6 +6121,26 @@ def main():
         small.wait_for_timeout(200)
         printed = small.evaluate("({ width: window.editor.sheet.width, reading: window.editor.reading, text: window.editor.ask('blocks').map((b) => b.text).join('|'), field: window.editor.ask('fields').find((f) => f.id === 'floats') })")
         check('the printed pages come back on request, with the field floating where it did', printed['reading'] is False and printed['width'] == before['width'] and printed['text'] == typed and printed['field']['x'] == before['field']['x'], (printed, before))
+        # Read as one column, a paragraph goes on from one page to the next with no more room between two of its lines there than anywhere.
+        seam = browser.new_page(viewport={'width': 400, 'height': 700}, has_touch=True)
+        seam.goto(url.replace('index.html', 'plain.html?reading=auto'))
+        seam.wait_for_function('window.editor !== undefined')
+        steps = seam.evaluate("""async () => {
+            const e = window.editor;
+            e.run('insert-text', { text: 'word '.repeat(1200) });
+            await e.whenComplete();
+            e.send(new window.wire.Request().press(window.wire.MOTION.docStart, false));
+            const lines = [];
+            for (let n = 0; n < 300; n += 1) {
+                lines.push([e.state.caret.page, e.spot(e.state.caret).top]);
+                if (lines.at(-1)[0] !== lines[0][0]) break;
+                e.send(new window.wire.Request().press(window.wire.MOTION.down, false));
+            }
+            return [e.reading, lines];
+        }""")
+        rises = [b[1] - a[1] for a, b in zip(steps[1], steps[1][1:])]
+        check('read as one column, the lines of a paragraph run on across pages as within one', steps[0] is True and len(rises) > 2 and max(rises) < min(rises) * 2, (steps[0], rises[-4:]))
+        seam.close()
         # The editor as an element of a page: it opens, says so, takes keys, tells of changes, and
         # leaves nothing behind when it is taken off the page; put back, it opens again.
         plain = browser.new_page(viewport={'width': 900, 'height': 700})

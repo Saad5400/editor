@@ -64,7 +64,7 @@ const STYLE = `
 .ed-page { position: absolute; left: 0; background: #fff; border-radius: var(--ed-page-radius, 0); box-shadow: var(--ed-page-shadow, 0 1px 4px rgb(0 0 0 / 0.25)); cursor: inherit; }
 .ed-page canvas { border-radius: inherit; position: absolute; inset: 0; width: 100%; height: 100%; }
 .ed-host.ed-reading { background: #fff; }
-.ed-reading .ed-page { box-shadow: none; }
+.ed-reading .ed-page { box-shadow: none; border-radius: 0; }
 .ed-grip { position: absolute; box-sizing: border-box; width: var(--ed-grip-width, 14px); height: var(--ed-grip-height, 18px); border-radius: var(--ed-grip-radius, 3px); cursor: grab; z-index: 2;
   background: var(--ed-grip-back, radial-gradient(circle, var(--ed-grip-ink, #868e96) 1.2px, transparent 1.6px) 0 0 / 7px 6px); opacity: var(--ed-grip-rest, 0.55); touch-action: none; }
 .ed-grip:hover { opacity: 1; background-color: var(--ed-grip-hover, rgb(0 0 0 / 0.06)); }
@@ -1751,9 +1751,9 @@ export class EditorView {
         return this.reading ? 0 : this.gaps.between;
     }
 
-    /** The room above the first page: none where the document is read as one column. */
+    /** The room above the first page: a reading column's own margin where the document is read as one column. */
     get topGap() {
-        return this.reading ? 0 : this.gaps.top;
+        return this.reading ? 12 * this.scale : this.gaps.top;
     }
 
     /**
@@ -1785,9 +1785,9 @@ export class EditorView {
             this.scale = 96 / 72;
             this.readingWidth = this.host.clientWidth;
             const width = Math.max(160, Math.floor(this.readingWidth / this.scale));
-            // Pages a few screens long, with nothing between them: they read as one.
+            // Pages a few screens long, with nothing between them and no margin at their ends: they read as one.
             const height = Math.max(600, Math.floor((this.host.clientHeight / this.scale) * 3));
-            sheet = { width, height, top: 12, bottom: 12, start: 14, end: 14, rtl: this.printSheet.rtl };
+            sheet = { width, height, top: 0, bottom: 0, start: 14, end: 14, rtl: this.printSheet.rtl };
         }
         const lengths = Object.fromEntries(
             ['width', 'height', 'top', 'bottom', 'start', 'end'].map((side) => [side, Math.round(sheet[side] * AU)]),
