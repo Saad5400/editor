@@ -1307,6 +1307,20 @@ fn a_suggest_only_user_is_held_to_suggesting_by_the_server() {
         !send(&mut server, 1, vec![Op::Resolve { op: id(1, 42), id: own, accept: false }]),
         "withdrawing it"
     );
+
+    let (start, end) = (Anchor::Elem(ch(12), Side::Before), Anchor::Elem(ch(13), Side::After));
+    let range = |id| Op::PutRange { id, kind: RangeKind(7), start, end, data: None };
+    let data = |op, id| Op::SetRangeData { op, id, data: None };
+    assert!(send(&mut server, 2, vec![range(id(2, 50))]));
+    assert!(
+        send(&mut server, 1, vec![range(id(1, 50)), data(id(1, 51), id(1, 50))]),
+        "a comment of their own"
+    );
+    assert!(!send(&mut server, 1, vec![range(id(2, 52))]), "under someone else's id");
+    assert!(
+        !send(&mut server, 1, vec![data(id(1, 53), id(2, 50))]),
+        "changing or settling another's comment"
+    );
 }
 
 #[test]

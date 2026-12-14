@@ -400,8 +400,8 @@ pub enum Role {
     Owner,
     /// Everything outside locked content; may not create, change or remove a lock.
     Editor,
-    /// May change the text only through their own open suggestions, and may withdraw those. May annotate.
-    /// Locks apply as they do to an editor.
+    /// May change the text only through their own open suggestions, and withdraw those; may annotate, but
+    /// change only their own annotations. Locks apply as they do to an editor.
     Suggester,
     /// Nothing.
     Reader,
@@ -438,9 +438,11 @@ fn may_suggest(actor: ActorId, op: &Op, state: &Document) -> bool {
         id.actor() == actor && state.suggestion(*id).is_some_and(|found| found.status == Status::Open)
     };
     match op {
-        Op::OpenSuggestion { id, .. } => id.actor() == actor,
+        Op::OpenSuggestion { id, .. } | Op::PutRange { id, .. } | Op::SetRangeData { id, .. } => {
+            id.actor() == actor
+        }
         Op::Suggest { id, .. } | Op::Retract { id, .. } | Op::Resolve { id, accept: false, .. } => open(id),
-        Op::Materialise { .. } | Op::PutRange { .. } | Op::SetRangeData { .. } => true,
+        Op::Materialise { .. } => true,
         _ => false,
     }
 }
