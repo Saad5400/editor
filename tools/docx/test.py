@@ -74,6 +74,10 @@ coloured = next(r for r in signed.findall(f'{W}r') if 'approved' in text_of(r))
 check('a word keeps its colour', coloured.find(f'{W}rPr/{W}color').get(f'{W}val') == '00A030')
 blip = signed.find(f'.//{A}blip')
 check('a picture stands in its line', blip is not None and has(signed, f'{W}r/{W}drawing'))
+check('a note at the foot of the page is Word\'s own footnote', has(clause, f'{W}r/{W}footnoteReference') and 'Approved by both parties.' not in ''.join(texts), texts[-3:])
+footnotes = parts.get('word/footnotes.xml')
+noted = [text_of(note) for note in footnotes.findall(f'{W}footnote') if note.get(f'{W}type') is None] if footnotes is not None else []
+check('its words are in the part of footnotes, after the number Word counts', noted == [' Approved by both parties.'] and has(footnotes, f'.//{W}footnoteRef'), noted)
 picture = links.get(blip.get(f'{R}embed'))
 check('the picture is in the file, as the file it was', picture and box.read(f'word/{picture}').startswith(b'\x89PNG'), picture)
 extent = signed.find('.//{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}extent')
@@ -123,6 +127,8 @@ MARKS = [0x202A, 0x202B, 0x202C, 0x200E, 0x200F]
 plain = ''.join(c for c in words if ord(c) not in MARKS and not c.isspace())
 for said in ['Second Party', '12,500', 'Signed in Riyadh', 'approved', 'First Party', '1.1', '2.counted one', '3.counted two', 'a.lettered']:
     check(f'{said!r} is printed', ''.join(said.split()) in plain, plain[:300])
+first = ''.join(subprocess.run(['pdftotext', '-f', '1', '-l', '1', pdf, '-'], capture_output=True, text=True).stdout.split())
+check('the footnote is printed on the first page, under its text', 'Approvedbybothparties.' in first and first.index('Approvedbybothparties.') > first.index('SecondParty'), first[-300:])
 last = subprocess.run(['pdftotext', '-f', str(pages), '-l', str(pages), pdf, '-'], capture_output=True, text=True).stdout
 check('the foot of the last page says its number and how many there are', str(pages) in ''.join(c for c in last if c.isdigit() or c == ' ').split(), last[-200:])
 print(f'docx-test: {checks} checks passed, the file opened and printed by LibreOffice on {pages} pages')

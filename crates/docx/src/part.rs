@@ -825,6 +825,14 @@ impl<'a> Book<'a> {
     }
 
     fn stretch(&mut self, part: &mut Part, stretch: &Stretch, ways: &[bool], passage: &Passage) {
+        if let Some(foot) = stretch.foot {
+            let _ = write!(
+                part.xml,
+                r#"<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="{}"/></w:r>"#,
+                foot.saturating_add(2)
+            );
+            return;
+        }
         let look = &stretch.look;
         let Some(object) = &look.object else {
             let fill = self.fill(look.highlight);

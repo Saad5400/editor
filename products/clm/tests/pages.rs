@@ -8473,6 +8473,29 @@ fn notes_stand_at_the_foot_of_the_page_their_number_is_on_where_the_document_say
         world.try_run(note::SET_NOTES_PLACE, &Args::new().with("value", word(note::FOOT))),
         Ok(Ran::NotApplicable)
     );
+    // Read as prose for a Word file, each note is set at the foot: its sign stands for it in the
+    // text, and its words are pieces of the body said to be its own.
+    let footnotes = |world: &World| {
+        let prose = world.registry.prose(world.doc(), world.pages.geometry());
+        let passages = |at: &usize| match prose.body.get(*at) {
+            Some(ed_api::inline::Piece::Text(passage)) => passage.text.iter().map(|run| &*run.text).collect(),
+            _ => String::new(),
+        };
+        let signs: Vec<usize> = prose
+            .body
+            .iter()
+            .filter_map(
+                |piece| if let ed_api::inline::Piece::Text(passage) = piece { Some(passage) } else { None },
+            )
+            .flat_map(|passage| passage.text.iter().filter_map(|run| run.foot))
+            .collect();
+        let words: Vec<String> = prose.footnotes.iter().map(|at| at.iter().map(passages).collect()).collect();
+        (signs, words)
+    };
+    assert_eq!(
+        footnotes(&world),
+        (vec![0, 1], vec!["about the first".to_owned(), "about the last".to_owned()])
+    );
     let feet = at_feet(&mut world);
     // The first note is under the first page; the last under the page the last words are on.
     assert_eq!(feet.first(), Some(&1), "{feet:?}");
@@ -8518,6 +8541,7 @@ fn notes_stand_at_the_foot_of_the_page_their_number_is_on_where_the_document_say
     // Said nothing again, they are at the document's end, and the same letters are drawn.
     world.run(note::SET_NOTES_PLACE, &Args::new());
     assert!(at_feet(&mut world).iter().all(|count| *count == 0));
+    assert_eq!(footnotes(&world), (vec![], vec![]));
     assert_eq!(letters(&mut world), at_foot);
     let wrong = Args::new().with("value", word("side"));
     assert_eq!(world.try_run(note::SET_NOTES_PLACE, &wrong), Err(CommandError::BadArg(Arc::from("value"))));

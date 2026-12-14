@@ -12,7 +12,9 @@ use ed_engine::{Editor, Replica, View};
 use ed_layout::{Geometry, Paginator, Policy, Resources};
 use ed_model::{AllowAll, AttrValue};
 use ed_pdf::Sources;
-use ed_product_clm::{blank, document, editing, heading, image, list, marks, paragraph, plugins, table};
+use ed_product_clm::{
+    blank, document, editing, heading, image, list, marks, note, paragraph, plugins, table,
+};
 use ed_text::Font;
 
 fn file(path: &str) -> Vec<u8> {
@@ -84,6 +86,7 @@ fn main() {
         document::SET_FOOTER,
         Args::new().with("text", word("صفحة {page} من {pages}")).with("align", word("center")),
     );
+    run(note::SET_NOTES_PLACE, Args::new().with("value", word(note::FOOT)));
     run(heading::SET_HEADING, Args::new().with("level", AttrValue::Int(1)));
     run(paragraph::SET_ALIGN, Args::new().with("value", word("center")));
     run(editing::INSERT_TEXT, typed("عقد تقديم خدمات"));
@@ -138,6 +141,11 @@ fn main() {
         view.run(&Name::new(editing::INSERT_TEXT), &typed(clause)).unwrap();
         view.run(&Name::new(editing::SPLIT_BLOCK), &none()).unwrap();
     }
+    // A note at the foot of the first page, at the start of the first clause: Word's own footnote.
+    view.press(ed_engine::Motion::DocStart, false);
+    view.press(ed_engine::Motion::BlockDown, false);
+    view.run(&Name::new(note::INSERT_NOTE), &Args::new().with("text", word("Approved by both parties.")))
+        .unwrap();
     view.layout(usize::MAX);
     let count = view.pages().pages().len();
     let lists: Vec<_> = (0..count).filter_map(|page| view.pages().show(page)).collect();

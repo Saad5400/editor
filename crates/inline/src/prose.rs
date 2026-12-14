@@ -32,6 +32,9 @@ pub struct Prose {
     /// Its sections, the document's own first, where it has more than its own (ADR 0068); none
     /// where it is one section on `sheet`.
     pub sections: Vec<ProseSection>,
+    /// What is set at the foot of the page its sign is on, by the number the sign says
+    /// (`Stretch::foot`): the pieces of `body` that are its words.
+    pub footnotes: Vec<Vec<usize>>,
 }
 
 /// A stretch of a document whose pages are of a sheet and numbers of their own.
@@ -186,6 +189,8 @@ pub struct Stretch {
     pub link: Option<Arc<str>>,
     /// What an open suggestion did to it, and who made the suggestion.
     pub change: Option<(Change, Arc<str>)>,
+    /// It is the one sign of what is set at the foot of its page: of this number among `Prose::footnotes`.
+    pub foot: Option<usize>,
 }
 
 /// Which lines a grid is drawn with.

@@ -453,7 +453,7 @@ fn ends(doc: &ed_api::model::Document, sheet: &Geometry) -> Vec<ed_api::Ended> {
             carried: None,
             set: None,
             marks: Vec::new(),
-            text: vec![Stretch { text: Arc::from(text), look, link: None, change: None }],
+            text: vec![Stretch { text: Arc::from(text), look, link: None, change: None, foot: None }],
         };
         found.push(ed_api::Ended {
             head,

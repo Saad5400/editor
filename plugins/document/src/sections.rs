@@ -409,7 +409,7 @@ pub(crate) fn prose(
         carried: None,
         set: None,
         marks: Vec::new(),
-        text: vec![Stretch { text: Arc::from(text), look, link: None, change: None }],
+        text: vec![Stretch { text: Arc::from(text), look, link: None, change: None, foot: None }],
     };
     Some(ed_api::inline::SectionNumbers {
         head: end == "head",

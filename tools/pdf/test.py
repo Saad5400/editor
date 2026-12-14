@@ -42,6 +42,8 @@ check('the cells of the table are there', has('First Party') and has('الطرف
 for number in range(1, pages + 1):
     check(f'page {number} says which page it is', has(f'صفحة {number} من {pages}'), plain[-300:])
 check('underlined Latin text is there', has('Signed in Riyadh'))
+first = ''.join(run('pdftotext', '-f', '1', '-l', '1', pdf, '-').stdout.split())
+check('the note stands at the foot of the first page, under its text', 'Approvedbybothparties.' in first and first.index('Approvedbybothparties.') > first.index('SecondParty'), first[-300:])
 
 # The first page as a picture: ink where the text is, the red of the picture, the lines of the table.
 subprocess.run(['pdftoppm', '-r', '72', '-f', '1', '-l', '1', '-png', pdf, os.path.join(shots, 'pdf')], check=True)

@@ -29,4 +29,4 @@ document's end); what a reader of Word expects of a footnote.
 
 A note too tall for its page going on at the foot of the next (it is set whole, and may reach
 into the margin); notes in the columns of a page set in columns (they are as wide as the page's
-text); the Word file writing them as Word's own footnotes.
+text). The Word file writes them as Word's own footnotes since ADR 0079.

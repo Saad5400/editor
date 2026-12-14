@@ -89,10 +89,15 @@ fn styles(family: Option<&str>, complex: Option<&str>, loose_ends: bool) -> Stri
 
 /// Word reads the file as one of its own day, not as an old one it must stay close to; even pages
 /// have heads and feet of their own where the document says so.
-fn settings(even_pages: bool) -> String {
+fn settings(even_pages: bool, footnotes: bool) -> String {
     let even = if even_pages { "<w:evenAndOddHeaders/>" } else { "" };
+    let feet = if footnotes {
+        r#"<w:footnotePr><w:footnote w:id="0"/><w:footnote w:id="1"/></w:footnotePr>"#
+    } else {
+        ""
+    };
     format!(
-        r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{even}<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>"#
+        r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{even}{feet}<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>"#
     )
 }
 
@@ -128,6 +133,35 @@ fn end(book: &mut Book<'_>, pieces: &[Piece], tag: &str) -> Part {
         part.xml.push_str("<w:p/>");
     }
     let _ = write!(part.xml, "</w:{tag}>");
+    part
+}
+
+/// What is set at the foot of pages, as Word's own footnotes: the line over them, then each note's
+/// words under the number Word counts.
+fn footnotes(book: &mut Book<'_>, prose: &Prose) -> Part {
+    const COUNTED: &str = r#"<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> </w:t></w:r>"#;
+    let mut part = Part::new(false);
+    let _ = write!(
+        part.xml,
+        r#"{XML}<w:footnotes {SPACES}><w:footnote w:type="separator" w:id="0"><w:p><w:r><w:separator/></w:r></w:p></w:footnote><w:footnote w:type="continuationSeparator" w:id="1"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>"#
+    );
+    for (number, words) in prose.footnotes.iter().enumerate() {
+        let mut pieces: Vec<Piece> = words.iter().filter_map(|at| prose.body.get(*at).cloned()).collect();
+        if let Some(Piece::Text(first)) = pieces.first_mut() {
+            first.label = None;
+        }
+        let _ = write!(part.xml, r#"<w:footnote w:id="{}">"#, number.saturating_add(2));
+        let start = part.xml.len();
+        book.pieces(&mut part, &pieces);
+        match part.xml.get(start..).and_then(|xml| xml.find("</w:pPr>")) {
+            Some(at) => part.xml.insert_str(start.saturating_add(at).saturating_add(8), COUNTED),
+            None => {
+                let _ = write!(part.xml, "<w:p>{COUNTED}</w:p>");
+            }
+        }
+        part.xml.push_str("</w:footnote>");
+    }
+    part.xml.push_str("</w:footnotes>");
     part
 }
 
@@ -449,9 +483,17 @@ pub fn export_with_complex_font(prose: &Prose, sources: &Sources<'_>, complex: O
     let _ = write!(body.xml, "{XML}<w:document {SPACES}><w:body>");
     let sections = sections_of(prose);
     let (ends_of, extra) = section_ends(&mut book, prose, &sections);
+    // The words of footnotes are written under their numbers, not where they stand.
+    let feet: std::collections::BTreeSet<usize> = prose.footnotes.iter().flatten().copied().collect();
     for (index, (section, ends)) in sections.iter().zip(&ends_of).enumerate() {
         let to = sections.get(index.saturating_add(1)).map_or(prose.body.len(), |next| next.at);
-        book.pieces(&mut body, prose.body.get(section.at..to).unwrap_or(&[]));
+        let pieces = prose.body.get(section.at..to).unwrap_or(&[]);
+        if feet.is_empty() {
+            book.pieces(&mut body, pieces);
+        } else {
+            let kept = pieces.iter().zip(section.at..).filter(|(_, at)| !feet.contains(at));
+            book.pieces(&mut body, &kept.map(|(piece, _)| piece.clone()).collect::<Vec<_>>());
+        }
         let xml = section_xml(prose, section, ends);
         if index.saturating_add(1) < sections.len() {
             let _ = write!(body.xml, "<w:p><w:pPr>{xml}</w:pPr></w:p>");
@@ -460,6 +502,7 @@ pub fn export_with_complex_font(prose: &Prose, sources: &Sources<'_>, complex: O
         }
     }
     body.xml.push_str("</w:body></w:document>");
+    let feet = (!prose.footnotes.is_empty()).then(|| footnotes(&mut book, prose));
 
     let mut files_extra: Vec<(String, Vec<u8>)> = Vec::new();
     let mut kinds = format!(
@@ -472,6 +515,17 @@ pub fn export_with_complex_font(prose: &Prose, sources: &Sources<'_>, complex: O
         files_extra.push((format!("word/{name}"), part.xml.clone().into_bytes()));
         if !part.links.is_empty() || !part.leads.is_empty() {
             files_extra.push((format!("word/_rels/{name}.rels"), links(part, &[]).into_bytes()));
+        }
+    }
+    if let Some(feet) = &feet {
+        let _ = write!(
+            kinds,
+            r#"<Override PartName="/word/footnotes.xml" ContentType="{KINDS}.footnotes+xml"/>"#
+        );
+        more.push(("rIdFootnotes", "footnotes", "footnotes.xml"));
+        files_extra.push(("word/footnotes.xml".to_owned(), feet.xml.clone().into_bytes()));
+        if !feet.links.is_empty() || !feet.leads.is_empty() {
+            files_extra.push(("word/_rels/footnotes.xml.rels".to_owned(), links(feet, &[]).into_bytes()));
         }
     }
     // The notes, in a part of their own: each under the number its stretch is marked with.
@@ -501,7 +555,10 @@ pub fn export_with_complex_font(prose: &Prose, sources: &Sources<'_>, complex: O
         ("word/document.xml".to_owned(), text(body.xml.clone())),
         ("word/_rels/document.xml.rels".to_owned(), text(links(&body, &more))),
         ("word/styles.xml".to_owned(), text(styles(sources.family, complex, prose.loose_ends))),
-        ("word/settings.xml".to_owned(), text(format!("{XML}{}", settings(prose.even_pages)))),
+        (
+            "word/settings.xml".to_owned(),
+            text(format!("{XML}{}", settings(prose.even_pages, feet.is_some()))),
+        ),
     ];
     if noted {
         all.push(("word/comments.xml".to_owned(), text(part::notes(&prose.notes))));

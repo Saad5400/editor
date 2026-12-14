@@ -175,6 +175,11 @@ struct Walk<'a> {
     /// The blocks sections start at, and where in what is read each was met.
     starts: std::collections::BTreeSet<ed_model::NodeId>,
     met: std::cell::RefCell<Vec<(ed_model::NodeId, usize)>>,
+    /// What is set at the foot of pages: each sign's place, and the blocks of its words, by number.
+    signs: BTreeMap<(ed_model::NodeId, u64), usize>,
+    feet: BTreeMap<ed_model::NodeId, usize>,
+    /// Where in what is read each of those blocks was met.
+    footed: std::cell::RefCell<Vec<(usize, usize)>>,
 }
 
 /// A passage cut to the text from one place to another, counted in UTF-16 units: its label goes
@@ -688,6 +693,8 @@ impl Walk<'_> {
         // ends. Counted in UTF-16 units from the block's start.
         let mut edges: Vec<u64> = cuts.changes.iter().flat_map(|(from, to, ..)| [*from, *to]).collect();
         edges.extend(cuts.marks.iter().map(|(at, ..)| *at));
+        let signs = self.signs.range((node.id(), 0)..=(node.id(), u64::MAX));
+        edges.extend(signs.flat_map(|((_, at), _)| [*at, at.saturating_add(1)]));
         edges.sort_unstable();
         edges.dedup();
         let marks_at = |at: u64, before: usize, marks: &mut Vec<NoteMark>| {
@@ -724,9 +731,14 @@ impl Walk<'_> {
                     }
                     let change = cuts.changes.iter().find(|(start, end, ..)| *start <= from && from < *end);
                     let change = change.map(|(_, _, change, who)| (*change, Arc::clone(who)));
+                    let foot = self.signs.get(&(node.id(), from)).copied();
                     // Where a suggestion's stretch starts or ends is an edge: text is cut there.
-                    let joins =
-                        |last: &Stretch| last.look == look && last.link == link && !edges.contains(&from);
+                    let joins = |last: &Stretch| {
+                        last.look == look
+                            && last.link == link
+                            && !edges.contains(&from)
+                            && last.foot.is_none()
+                    };
                     match found.last_mut() {
                         Some(last) if joins(last) => last.text = Arc::from(format!("{}{piece}", last.text)),
                         _ => found.push(Stretch {
@@ -734,6 +746,7 @@ impl Walk<'_> {
                             look: look.clone(),
                             link: link.clone(),
                             change,
+                            foot,
                         }),
                     }
                     piece.clear();
@@ -816,6 +829,9 @@ impl Walk<'_> {
         }
         if self.starts.contains(&node.id()) {
             self.met.borrow_mut().push((node.id(), found.len()));
+        }
+        if let Some(number) = self.feet.get(&node.id()) {
+            self.footed.borrow_mut().push((*number, found.len()));
         }
         if let Some((text, block)) = self.registry.said().texts.get(&node.kind()) {
             let whole = || Passage { list: listed, ..self.passage(node, text, block, room) };
@@ -990,6 +1006,9 @@ impl Registry {
             under,
             starts: std::collections::BTreeSet::default(),
             met: std::cell::RefCell::default(),
+            signs: BTreeMap::new(),
+            feet: BTreeMap::new(),
+            footed: std::cell::RefCell::default(),
         };
         let mut body = Vec::new();
         // The blocks at the head and the foot of pages are no part of the document's flow: what is
@@ -1030,6 +1049,15 @@ impl Registry {
         let said = self.layouts().sections(doc, sheet);
         let starts =
             said.iter().map(|section| section.node).filter(|node| *node != doc.root().id()).collect();
+        // What is set at the foot of pages, as long as its words are blocks of the document's own.
+        let asides = self.layouts().asides(doc);
+        let own = |node: &Arc<Node>| doc.parent_of(node.id()) == Some(doc.root().id());
+        let mut signs = BTreeMap::new();
+        let mut feet = BTreeMap::new();
+        for (number, aside) in asides.iter().filter(|aside| aside.nodes.iter().all(own)).enumerate() {
+            signs.insert(aside.at, number);
+            feet.extend(aside.nodes.iter().map(|node| (node.id(), number)));
+        }
         let mut walk = Walk {
             pages,
             registry: self,
@@ -1040,6 +1068,9 @@ impl Registry {
             under: BTreeMap::new(),
             starts,
             met: std::cell::RefCell::default(),
+            signs,
+            feet,
+            footed: std::cell::RefCell::default(),
         };
         // In columns, the room a block's lines have is a column's.
         let columns = self.layouts().columns(doc);
@@ -1099,7 +1130,14 @@ impl Registry {
                 }
             }
         }
+        let mut footnotes = vec![Vec::new(); walk.signs.len()];
+        for (number, at) in walk.footed.take() {
+            if let Some(words) = footnotes.get_mut(number) {
+                words.push(at);
+            }
+        }
         Prose {
+            footnotes,
             sheet,
             body,
             notes,

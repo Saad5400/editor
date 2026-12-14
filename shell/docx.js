@@ -558,6 +558,7 @@ class Reader {
                         if (words) {
                             const written = words.replace(/%/g, '%25').replace(/&/g, '%26').replace(/=/g, '%3D');
                             out.push({ object: `insert-note?text=s:${written}`, looks: {} });
+                            this.about.footed ||= piece.localName === 'footnoteReference';
                         }
                     }
                 }
@@ -1026,6 +1027,8 @@ export async function read(file, { without = [] } = {}) {
         titled,
         // The file has a table of contents, its lines named as `view.contents()` names its own.
         contents: listed.length > 0,
+        // Its notes stand at the foot of their pages.
+        footnotes: about.footed === true,
         // What the file has that is not brought in, by name.
         left: [...about.left],
     };

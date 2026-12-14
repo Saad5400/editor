@@ -85,7 +85,13 @@ fn plain(text: &str) -> Passage {
         carried: None,
         set: None,
         marks: Vec::new(),
-        text: vec![Stretch { text: Arc::from(text), look: TextStyle::default(), link: None, change: None }],
+        text: vec![Stretch {
+            text: Arc::from(text),
+            look: TextStyle::default(),
+            link: None,
+            change: None,
+            foot: None,
+        }],
     }
 }
 
@@ -100,6 +106,7 @@ fn prose(body: Vec<Piece>) -> Prose {
         even_pages: false,
         columns: (1, Au::ZERO),
         sections: Vec::new(),
+        footnotes: Vec::new(),
     }
 }
 
@@ -368,7 +375,7 @@ fn text_keeps_its_look() {
         object: None,
     };
     let said = only(Passage {
-        text: vec![Stretch { text: Arc::from("x"), look, link: None, change: None }],
+        text: vec![Stretch { text: Arc::from("x"), look, link: None, change: None, foot: None }],
         ..plain("")
     });
     let run = &said[said.find("<w:r>").unwrap()..];
@@ -388,6 +395,7 @@ fn text_keeps_its_look() {
         look: TextStyle::default(),
         link: Some(Arc::from(address)),
         change: None,
+        foot: None,
     };
     let linked = Passage {
         text: vec![
@@ -421,7 +429,7 @@ fn text_keeps_its_look() {
     // Plain text says only its colour and its size; a colour that cannot be seen is not laid.
     let unseen = TextStyle { highlight: Some(Color(0xFFFF_0000)), ..TextStyle::default() };
     let said = only(Passage {
-        text: vec![Stretch { text: Arc::from("x"), look: unseen, link: None, change: None }],
+        text: vec![Stretch { text: Arc::from("x"), look: unseen, link: None, change: None, foot: None }],
         ..plain("")
     });
     let run = &said[said.find("<w:r>").unwrap()..];
@@ -457,7 +465,8 @@ fn text_above_or_below_its_line_is_words_own_raised_and_lowered_text() {
     // Eight points a third of twelve up: Word is told raised text of twelve points and makes it
     // smaller itself.
     let raised = TextStyle { size: Au::points(8), rise: Au::points(4), ..TextStyle::default() };
-    let stretch = |look: TextStyle| Stretch { text: Arc::from("2"), look, link: None, change: None };
+    let stretch =
+        |look: TextStyle| Stretch { text: Arc::from("2"), look, link: None, change: None, foot: None };
     let said = only(Passage { text: vec![stretch(raised)], ..plain("") });
     assert!(
         said.contains(r#"<w:sz w:val="24"/><w:szCs w:val="24"/><w:vertAlign w:val="superscript"/>"#),
@@ -507,6 +516,7 @@ fn text_is_cut_where_its_direction_turns() {
         look: look.clone(),
         link: None,
         change: None,
+        foot: None,
     };
     let (normal, mixed) =
         (TextStyle::default(), |text: Vec<Stretch>, rtl| Passage { text, rtl, ..plain("") });
@@ -668,6 +678,36 @@ fn items_of_lists_are_word_s_own_lists_that_count_on_and_start_again() {
     let plain_parts = self::parts(&self::prose(vec![Piece::text(plain("no lists"))]));
     assert!(!plain_parts.contains_key("word/numbering.xml"));
     assert!(!plain_parts["[Content_Types].xml"].contains("numbering"));
+}
+
+#[test]
+fn notes_at_the_foot_of_pages_are_word_s_own_footnotes() {
+    let sign = Stretch { text: Arc::from("1"), foot: Some(0), ..plain("").text[0].clone() };
+    let mut noted = plain("The price is fixed");
+    noted.text.push(sign);
+    let words = Passage { label: Some(Arc::from("1")), ..plain("Paid in riyals.") };
+    let prose = Prose {
+        footnotes: vec![vec![2]],
+        ..prose(vec![Piece::text(noted), Piece::text(plain("after")), Piece::text(words)])
+    };
+    let parts = parts(&prose);
+    let document = &parts["word/document.xml"];
+    // Its sign is Word's reference to it; its words are not in the text.
+    assert!(document.contains(r#"<w:footnoteReference w:id="2"/>"#), "{document}");
+    assert!(!document.contains("Paid in riyals.") && document.contains(">after<"), "{document}");
+    // They are under the number Word counts, without the number written as text, after the lines
+    // Word draws over its notes.
+    let feet = &parts["word/footnotes.xml"];
+    assert!(feet.contains(r#"<w:footnote w:type="separator" w:id="0">"#), "{feet}");
+    let note = &feet[feet.find(r#"<w:footnote w:id="2">"#).unwrap()..];
+    assert!(note.find("<w:footnoteRef/>").unwrap() < note.find("Paid in riyals.").unwrap(), "{note}");
+    assert!(!note.contains(">1<"), "{note}");
+    assert!(parts["[Content_Types].xml"].contains(r#"PartName="/word/footnotes.xml""#));
+    assert!(parts["word/_rels/document.xml.rels"].contains(r#"Target="footnotes.xml""#));
+    assert!(parts["word/settings.xml"].contains("<w:footnotePr>"));
+    // A document with none has no such part.
+    let plain_parts = self::parts(&self::prose(vec![Piece::text(plain("no notes"))]));
+    assert!(!plain_parts.contains_key("word/footnotes.xml"));
 }
 
 #[test]
@@ -1005,7 +1045,13 @@ fn object(shown: Shown, float: Option<(Au, Au)>) -> TextStyle {
 
 fn with_objects(look: TextStyle, count: usize) -> Passage {
     Passage {
-        text: vec![Stretch { text: Arc::from("\u{FFFC}".repeat(count)), look, link: None, change: None }],
+        text: vec![Stretch {
+            text: Arc::from("\u{FFFC}".repeat(count)),
+            look,
+            link: None,
+            change: None,
+            foot: None,
+        }],
         ..plain("")
     }
 }
@@ -1211,6 +1257,7 @@ fn what_is_under_review_is_written_as_word_shows_it() {
         look: TextStyle::default(),
         link: None,
         change: change.map(|(change, who)| (change, Arc::from(who))),
+        foot: None,
     };
     let text = vec![
         stretch("The price is ", None),

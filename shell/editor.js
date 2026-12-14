@@ -4874,6 +4874,7 @@ export class EditorView {
         const more = [];
         if (sheet) {
             more.push(['set-page', found.sheet]);
+            more.push(['set-notes-place', found.footnotes && { value: 'foot' }]);
             for (const [into, content] of Object.entries(ends)) {
                 if (content) {
                     more.push(['paste', { ...content, into }]);
