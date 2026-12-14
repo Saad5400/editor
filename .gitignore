@@ -1,3 +1,6 @@
 /target
 /shell/pkg
 /shell/spell-pkg
+/firefox
+/webkit
+/chromium

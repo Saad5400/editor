@@ -1,9 +1,11 @@
 # Editor
 
-A document editor for contracts, written in Rust: pages laid out by the engine itself and drawn on
-canvases in the browser, several people writing one document at a time, Arabic and Latin text in
-either direction, and a server that keeps the documents and hands them out as PDF and Word files.
-It is being built to replace the Tiptap editor in CLM.
+A paged document editor for the browser, written in Rust: pages laid out by the engine itself and
+drawn on canvases, several people writing one document at a time, Arabic and Latin text in either
+direction, and a server that keeps the documents and hands them out as PDF and Word files. It is
+open source (MIT OR Apache-2.0) and general purpose: any application can embed it and pick its own
+set of plugins. Its first application is CLM, a contract-management product, which is why the
+built-in plugins include contract features (fields, clauses) and why `products/clm` exists.
 
 The core names no kind of node. Every feature — paragraphs, titles, lists, tables, pictures,
 fields, clauses, suggestions, comments — is a plugin crate compiled in.
@@ -116,5 +118,9 @@ cargo xtask docx-test   # the Word file read back, and opened with LibreOffice
 
 ## Licence
 
-Not licensed for use outside its owner's projects (`license = "UNLICENSED"` in `Cargo.toml`).
-The fonts in `fixtures/fonts` are under their own open licences.
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT)
+at your option. The spelling dictionaries and test fonts are other people's work under their own
+licences: see [`THIRD-PARTY.md`](THIRD-PARTY.md).
+
+Contributions are welcome: [`CONTRIBUTING.md`](CONTRIBUTING.md). Report a vulnerability privately:
+[`SECURITY.md`](SECURITY.md).
