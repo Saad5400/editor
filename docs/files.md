@@ -76,6 +76,12 @@ Both take the same JSON body (`POST` on the server):
   opening it in LibreOffice; not yet checked in Microsoft Word. It asks for Word 2010's rules, which
   justify lines as the editor does, so Word opens it in compatibility mode
   ([ADR 0084](adr/0084-where-a-line-s-room-goes-and-the-height-word-is-given.md)).
+
+  In Google Docs, the 45-page test booklet printed 47 pages to the editor's 46 (LibreOffice: 46).
+  Mean bad score was 0.173 and ink F 0.835 (LibreOffice: 0.003 and 0.991). Up to page 38 ink F
+  is 0.95; there, one justified Arabic line breaks a word earlier and later pages shift. Saved
+  back from Google Docs and read again, the file printed 46 pages: bad 0.003, ink F 0.993, no
+  words lost. Google drops tab leader dots and the section's right-to-left setting.
 - **HTML**: formatting, headings, lists and tables, without a page around it: for e-mail,
   search indexes or a reader.
 - **Text**: one block per line, table rows with tabs between cells, fields as their value.
