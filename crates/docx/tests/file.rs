@@ -218,6 +218,9 @@ fn a_word_file_is_a_zip_file_of_its_parts() {
     let links = &parts["word/_rels/document.xml.rels"];
     assert!(links.contains(r#"Target="styles.xml""#) && links.contains(r#"Target="settings.xml""#));
     assert_eq!(times(links, "<Relationship "), 2);
+    // Word 2010's rules: from Word 2013 on, Word and LibreOffice shrink the spaces of justified lines.
+    let mode = r#"w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="14""#;
+    assert!(parts["word/settings.xml"].contains(mode), "{}", parts["word/settings.xml"]);
     // Long text is squeezed: the file is far smaller than what it holds.
     let long = prose_of_many();
     let packed = export(
@@ -276,8 +279,9 @@ fn a_block_of_text_is_a_paragraph_set_as_it_says() {
     let said = only(Passage { block, rtl: true, ..plain("x") });
     assert!(said.contains("<w:keepNext/><w:keepLines/><w:pageBreakBefore/><w:pBdr>"), "{said}");
     assert!(said.contains(r#"w:color="112233"/></w:pBdr><w:bidi/>"#), "{said}");
+    // A block that starts a page stands at its top, as the editor sets it; Word 2010's rules keep the room.
     assert!(
-        said.contains(r#"<w:spacing w:before="240" w:after="120" w:line="360" w:lineRule="auto"/>"#),
+        said.contains(r#"<w:spacing w:before="0" w:after="120" w:line="360" w:lineRule="auto"/>"#),
         "{said}"
     );
     assert!(said.contains(r#"<w:ind w:left="720" w:right="360" w:firstLine="180"/>"#), "{said}");

@@ -87,8 +87,8 @@ fn styles(family: Option<&str>, complex: Option<&str>, loose_ends: bool) -> Stri
     out
 }
 
-/// Word reads the file as one of its own day, not as an old one it must stay close to; even pages
-/// have heads and feet of their own where the document says so.
+/// Word reads the file by Word 2010's rules, which justify a line by widening its spaces only, as the
+/// editor does (ADR 0084); even pages have heads and feet of their own where the document says so.
 fn settings(even_pages: bool, footnotes: bool) -> String {
     let even = if even_pages { "<w:evenAndOddHeaders/>" } else { "" };
     let feet = if footnotes {
@@ -97,7 +97,7 @@ fn settings(even_pages: bool, footnotes: bool) -> String {
         ""
     };
     format!(
-        r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{even}{feet}<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>"#
+        r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{even}{feet}<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="14"/></w:compat></w:settings>"#
     )
 }
 

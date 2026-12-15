@@ -743,10 +743,13 @@ impl<'a> Book<'a> {
         if passage.rtl {
             out.push_str("<w:bidi/>");
         }
+        // A block that starts a page stands at its top, as the editor sets it; Word 2010's rules keep its room.
+        let before =
+            if block.rules.keep.break_before { Au::ZERO } else { block.rules.space_before.plus(above) };
         let _ = write!(
             out,
             r#"<w:spacing w:before="{}" w:after="{}""#,
-            twips(block.rules.space_before.plus(above)).max(0),
+            twips(before).max(0),
             twips(block.rules.space_after.plus(below)).max(0)
         );
         leading(out, passage, part.margin.is_some());

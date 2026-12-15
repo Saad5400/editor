@@ -73,7 +73,9 @@ Both take the same JSON body (`POST` on the server):
 - **Word**: paragraphs, headings, lists, tables with merged cells, images, links, sections,
   headers and footers, footnotes, tracked changes (open suggestions) and comments
   ([ADR 0035](adr/0035-the-document-as-a-word-file.md)). Checked by reading it back and by
-  opening it in LibreOffice; not yet checked in Microsoft Word.
+  opening it in LibreOffice; not yet checked in Microsoft Word. It asks for Word 2010's rules, which
+  justify lines as the editor does, so Word opens it in compatibility mode
+  ([ADR 0084](adr/0084-where-a-line-s-room-goes-and-the-height-word-is-given.md)).
 - **HTML**: formatting, headings, lists and tables, without a page around it: for e-mail,
   search indexes or a reader.
 - **Text**: one block per line, table rows with tabs between cells, fields as their value.
