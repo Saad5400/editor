@@ -1,15 +1,32 @@
 # Introduction
 
-**Editor** is a paged document editor for the browser, written in Rust and compiled to
-WebAssembly. It lays out real pages itself (margins, page breaks, headers and footers, page
-numbers) and draws them on canvases, so what you see on screen is what the PDF and Word files
-contain. It handles Arabic and Latin text in either direction, several people writing at once,
-suggestions (tracked changes), comments and saved versions.
+<div class="hero">
+<span class="eyebrow"><b>Open source</b> · Rust and WebAssembly · MIT or Apache-2.0</span>
+<h1>A document editor with <span class="accent">real pages</span>, in the browser</h1>
+<p class="lead">It lays out pages itself, with margins, headers, footers and page numbers, so what you see on screen is what the PDF and Word files contain. Arabic and Latin in either direction, and several people writing at once.</p>
+<div class="actions">
+<a class="btn primary" href="getting-started.html">Get started</a>
+<a class="btn" href="playground/index.html">Try the playground</a>
+<a class="btn" href="https://github.com/Saad5400/editor">Source on GitHub</a>
+</div>
+</div>
+
+<div class="demo">
+<div class="demo-bar"><i></i><i></i><i></i><span>examples/toolbar-item.html</span></div>
+<iframe src="examples/toolbar-item.html" title="A live editor" loading="lazy"></iframe>
+</div>
+
+<div class="features">
+<div class="feature"><div class="icon">▤</div><h3>Pages as printed</h3><p>Page size, margins, sections, headers and footers, page numbers and columns, on screen exactly as in the file.</p></div>
+<div class="feature"><div class="icon">ع</div><h3>Arabic first</h3><p>Arabic and Latin text in either direction, right-to-left pages, and spell checking for both.</p></div>
+<div class="feature"><div class="icon">⇄</div><h3>Writing together</h3><p>One room per document on the server, live cursors, suggestions, comments and saved versions.</p></div>
+<div class="feature"><div class="icon">⎙</div><h3>PDF and Word</h3><p>PDF with searchable text, links and an outline; Word (.docx) in and out, with tracked changes and comments.</p></div>
+<div class="feature"><div class="icon">✎</div><h3>Fields and clauses</h3><p>Optional plugins for contracts: fields that parties fill and sign, numbered clauses, language columns.</p></div>
+<div class="feature"><div class="icon">⚙</div><h3>Every feature a plugin</h3><p>The core names no node type. Choose what your editor offers, and add your own as a Rust plugin.</p></div>
+</div>
 
 It is open source under MIT OR Apache-2.0, and general purpose: any application can embed it,
 choose which features it offers, and add its own.
-
-[Try the playground](playground/index.html) · [Examples](examples.md) · [Source on GitHub](https://github.com/Saad5400/editor)
 
 ## When to use it
 
@@ -73,14 +90,14 @@ contracts and why the default build lives in `products/clm`. Nothing in the core
 
 ## Where to go next
 
-| You want to | Read |
-| --- | --- |
-| put the editor on a page | [Getting started](getting-started.md) |
-| understand the model | [Concepts](concepts.md) |
-| change the toolbar, menus, words or colours | [Customising](customising.md), [Theming](theming.md) |
-| add a node, a mark or a command | [Writing a plugin](plugins.md) |
-| look up a method | [JavaScript API](api.md), [Commands](commands.md) |
-| share documents between users | [Collaboration](collaboration.md) |
-| make PDF and Word files | [Word and PDF](files.md), [editor-cli](cli.md) |
-| work on the editor itself | [Development](development.md), [Maintenance](maintenance.md) |
-| decode a word in the code | [Glossary](glossary.md) |
+<div class="paths">
+<a href="getting-started.html"><b>Put the editor on a page</b><small>Getting started</small></a>
+<a href="concepts.html"><b>Understand the model</b><small>Concepts</small></a>
+<a href="customising.html"><b>Change the toolbar, words or colours</b><small>Customising, Theming</small></a>
+<a href="plugins.html"><b>Add a node, a mark or a command</b><small>Writing a plugin</small></a>
+<a href="api.html"><b>Look up a method</b><small>JavaScript API, Commands</small></a>
+<a href="collaboration.html"><b>Share documents between users</b><small>Collaboration</small></a>
+<a href="files.html"><b>Make PDF and Word files</b><small>Word and PDF, editor-cli</small></a>
+<a href="development.html"><b>Work on the editor itself</b><small>Development, Maintenance</small></a>
+<a href="glossary.html"><b>Decode a word in the code</b><small>Glossary</small></a>
+</div>

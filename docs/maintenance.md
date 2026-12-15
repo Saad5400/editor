@@ -48,11 +48,13 @@ and the plugins, a `cargo xtask release`.
 
 ## The docs site
 
-The site is [mdBook](https://rust-lang.github.io/mdBook/) over `docs/`, plus the playground and
+The site is [mdBook](https://rust-lang.github.io/mdBook/) over `docs/`, in two books: Arabic from
+`docs/ar/` at the root, and English from `docs/` under `en/`. Every guide page has both; a change to
+one is made to the other in the same commit. The decision records are English only. Plus the playground and
 examples from `site/`, plus a built copy of the editor. One command builds all of it:
 
 ```bash
-cargo install mdbook --locked          # once
+cargo install mdbook --version 0.5.4 --locked   # once; the version pages.yml uses
 cargo xtask site                       # → target/site
 python3 -m http.server -d target/site 8000
 ```
@@ -61,8 +63,9 @@ python3 -m http.server -d target/site 8000
 
 1. builds the engine and spell checker (`cargo xtask web`), and runs `wasm-opt -Oz` on them when
    `wasm-opt` is installed (about 20 % smaller);
-2. copies `docs/` into `target/site-src/`, adds every ADR to the book's contents, and runs
-   `mdbook build` with `site/book.toml`;
+2. builds the Arabic book from `docs/ar/` with `site/book.toml`, then the English one from `docs/`
+   with `site/book-en.toml` (adding every ADR to its contents) into `en/`; both share the look in
+   `site/theme/`;
 3. copies `site/playground/`, `site/examples/`, the shell, the fonts and the dictionaries, each
    with its licence file, next to the book.
 

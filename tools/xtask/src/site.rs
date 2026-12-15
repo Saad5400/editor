@@ -17,15 +17,19 @@ pub(crate) fn build() -> Result<(), String> {
             fs::remove_dir_all(dir).map_err(|e| format!("cannot empty {}: {e}", dir.display()))?;
         }
     }
-    copy_tree(&root.join("docs"), &sources.join("src"))?;
-    fs::remove_dir_all(sources.join("src/archive"))
-        .map_err(|e| format!("cannot leave out the archive: {e}"))?;
-    contents(&sources.join("src"))?;
-    fs::copy(root.join("site/book.toml"), sources.join("book.toml"))
-        .map_err(|e| format!("book.toml: {e}"))?;
-    let book = sources.to_string_lossy().into_owned();
-    let dest = out.to_string_lossy().into_owned();
-    crate::run(&mdbook(), &["build", &book, "--dest-dir", &dest])?;
+    let arabic = sources.join("ar");
+    copy_tree(&root.join("docs/ar"), &arabic.join("src"))?;
+    book(&root, &arabic, "site/book.toml", &out)?;
+
+    let english = sources.join("en");
+    copy_tree(&root.join("docs"), &english.join("src"))?;
+    for left_out in ["archive", "ar"] {
+        fs::remove_dir_all(english.join("src").join(left_out))
+            .map_err(|e| format!("cannot leave out {left_out}: {e}"))?;
+    }
+    contents(&english.join("src"))?;
+    one_level_down(&english.join("src"))?;
+    book(&root, &english, "site/book-en.toml", &out.join("en"))?;
 
     copy_tree(&root.join("site/playground"), &out.join("playground"))?;
     copy_tree(&root.join("site/examples"), &out.join("examples"))?;
@@ -50,6 +54,33 @@ pub(crate) fn build() -> Result<(), String> {
     shrink(&shell.join("pkg/ed_clm_wasm_bg.wasm"))?;
     shrink(&shell.join("spell-pkg/ed_spell_wasm_bg.wasm"))?;
     println!("site: {} ({} KB)", out.display(), size(&out) / 1024);
+    Ok(())
+}
+
+/// One book: its sources, the shared theme and its settings, built into `dest`.
+fn book(root: &Path, sources: &Path, settings: &str, dest: &Path) -> Result<(), String> {
+    copy_tree(&root.join("site/theme"), &sources.join("theme"))?;
+    copy_file(&root.join("fixtures/fonts/ReadexPro-Variable.ttf"), &sources.join("src/fonts"))?;
+    fs::copy(root.join(settings), sources.join("book.toml")).map_err(|e| format!("{settings}: {e}"))?;
+    let (book, dest) = (sources.to_string_lossy().into_owned(), dest.to_string_lossy().into_owned());
+    crate::run(&mdbook(), &["build", &book, "--dest-dir", &dest])
+}
+
+/// The English book sits under `en/`: its links to the playground and the examples go up one folder.
+fn one_level_down(src: &Path) -> Result<(), String> {
+    for path in listed(src)? {
+        if path.extension().is_none_or(|ext| ext != "md") {
+            continue;
+        }
+        let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let mut moved = text;
+        for place in ["playground/", "examples/"] {
+            for before in ["](", "src=\"", "href=\""] {
+                moved = moved.replace(&format!("{before}{place}"), &format!("{before}../{place}"));
+            }
+        }
+        fs::write(&path, moved).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
     Ok(())
 }
 
