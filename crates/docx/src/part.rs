@@ -561,8 +561,10 @@ fn leading(out: &mut String, passage: &Passage, in_table: bool) {
                         if object.float.is_some() {
                             return true;
                         }
-                        if !matches!(object.shown, Shown::Boxed { .. }) {
-                            return false;
+                        match &object.shown {
+                            Shown::Boxed { flows: true, .. } => {}
+                            Shown::Boxed { .. } if object.height <= height => {}
+                            _ => return false,
                         }
                     }
                     look.rise == Au::ZERO
@@ -572,6 +574,11 @@ fn leading(out: &mut String, passage: &Passage, in_table: bool) {
             let _ = write!(out, r#" w:line="{}" w:lineRule="{rule}""#, twips(height).clamp(20, 31680));
         }
     }
+}
+
+/// A field's box taller than a line of its text gives its line its height: Word is told its size.
+fn taller_than_its_line(object: &Object, text: &TextStyle) -> bool {
+    object.height.times(2) > text.size.times(3)
 }
 
 /// The room between the sides of a field's box and its text.
@@ -984,7 +991,7 @@ impl<'a> Book<'a> {
             Shown::Boxed { text, fill, flows, .. } => {
                 let inner = TextStyle { object: None, highlight: None, ..look.clone() };
                 let fill = self.fill(Some(*fill));
-                if object.float.is_none() {
+                if object.float.is_none() && (*flows || !taller_than_its_line(object, &inner)) {
                     // A field in its line is its text on its colour; an empty one is room to write in.
                     if text.is_empty() {
                         let third = i64::from(inner.size.0).div_euclid(3).max(1);

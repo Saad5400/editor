@@ -538,10 +538,10 @@ fn text_is_cut_where_its_direction_turns() {
     let said: Vec<(&str, bool)> = cut.iter().map(|(text, rtl)| (text.as_str(), *rtl)).collect();
     assert_eq!(said, [("see ", false), ("عقد ", true), ("البيع", true), (" الجديد", true), (" here", false)]);
     // A field between two Arabic words: the spaces at its sides run as the words do.
-    let field = object(
+    let field = one_line(object(
         Shown::Boxed { text: Arc::from("علي"), fill: Color(0xE4EC_F7FF), flows: false, fits: false },
         None,
-    );
+    ));
     let cut = runs(&only(mixed(
         vec![stretch("السيد ", &normal), stretch("\u{FFFC}", &field), stretch(" المحترم", &normal)],
         false,
@@ -551,10 +551,10 @@ fn text_is_cut_where_its_direction_turns() {
     // from the right, colour and all, and an empty one runs as the words beside it.
     let cut = runs(&only(mixed(vec![stretch("Name: ", &normal), stretch("\u{FFFC}", &field)], false)));
     assert_eq!(cut, [("Name: ".to_owned(), false), ("\u{A0}علي\u{A0}".to_owned(), true)]);
-    let blank = object(
+    let blank = one_line(object(
         Shown::Boxed { text: Arc::from(""), fill: Color(0xFFF1_C2FF), flows: false, fits: false },
         None,
-    );
+    ));
     let cut = runs(&only(mixed(
         vec![stretch("السيد ", &normal), stretch("\u{FFFC}", &blank), stretch(" المحترم", &normal)],
         false,
@@ -1078,6 +1078,14 @@ fn object(shown: Shown, float: Option<(Au, Au)>) -> TextStyle {
     TextStyle { object: Some(object), ..TextStyle::default() }
 }
 
+/// As tall as a line of its text, as a field of one line is.
+fn one_line(mut look: TextStyle) -> TextStyle {
+    if let Some(object) = look.object.as_mut() {
+        object.height = Au::points(17);
+    }
+    look
+}
+
 fn with_objects(look: TextStyle, count: usize) -> Passage {
     Passage {
         text: vec![Stretch {
@@ -1213,7 +1221,7 @@ fn pictures_are_carried_in_the_file() {
 fn a_field_is_its_text_on_its_colour() {
     let (empty, filled) = (Color(0xFFF1_C2FF), Color(0xE4EC_F7FF));
     let boxed = |text: &str, fill| {
-        object(Shown::Boxed { text: Arc::from(text), fill, flows: false, fits: false }, None)
+        one_line(object(Shown::Boxed { text: Arc::from(text), fill, flows: false, fits: false }, None))
     };
     let said = only(with_objects(boxed("Ali", filled), 1));
     assert_eq!(runs(&said), [("\u{A0}Ali\u{A0}".to_owned(), false)], "{said}");
@@ -1222,6 +1230,18 @@ fn a_field_is_its_text_on_its_colour() {
     let said = only(with_objects(boxed("", empty), 1));
     assert_eq!(runs(&said), [("\u{A0}".repeat(30), false)], "{said}");
     assert!(said.contains(r#"w:fill="FFF1C2""#));
+    // One taller than its line is a box in its line as large as it is, and the line is at least as tall.
+    let mut tall = boxed("", empty);
+    tall.object.as_mut().unwrap().height = Au::points(60);
+    let lines = BlockStyle { leading: Leading::OfSize(1500), ..BlockStyle::default() };
+    let said = only(Passage { block: lines, ..with_objects(tall, 1) });
+    assert!(
+        said.contains(
+            r#"<wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="1524000" cy="762000"/>"#
+        ),
+        "{said}"
+    );
+    assert!(said.contains(r#"w:lineRule="atLeast""#) && !said.contains("\u{A0}"), "{said}");
     // The file that is kept leaves the colours that mark fields out, and the text reads as text.
     let clean = |passage: Passage| {
         let prose = prose(vec![Piece::text(passage)]);
@@ -1540,7 +1560,7 @@ fn complex_script_default_does_not_change_the_latin_family() {
 #[test]
 fn a_field_written_as_letters_keeps_the_line_but_a_picture_can_raise_it() {
     let line = |shown| {
-        let mut passage = with_objects(object(shown, None), 1);
+        let mut passage = with_objects(one_line(object(shown, None)), 1);
         passage.block.leading = Leading::OfSize(1500);
         body(&prose(vec![Piece::text(passage)]))
     };
