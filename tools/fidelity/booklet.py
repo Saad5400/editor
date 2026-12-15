@@ -138,9 +138,9 @@ def docx(paragraphs):
 def fallbacks(fonts, used=()):
     """The editor's stand-ins and fallbacks (`stand-ins.txt`, `fallbacks.txt` beside the fonts) told to fontconfig, so that
     a font neither has (of those `used`) is replaced by the same one on both sides."""
-    family = lambda stem: next((subprocess.run(['fc-scan', '--format', '%{family[0]}', str(path)], capture_output=True, text=True).stdout
+    family = lambda stem: next((subprocess.run(['fc-scan', '--format', '%{family[0]}\n', str(path)], capture_output=True, text=True).stdout.split('\n')[0]
                                 for path in Path(fonts).glob(f'{stem}.*') if path.suffix.lower() in ('.ttf', '.otf')), stem)
-    known = {subprocess.run(['fc-scan', '--format', '%{family[0]}', str(path)], capture_output=True, text=True).stdout.lower()
+    known = {subprocess.run(['fc-scan', '--format', '%{family[0]}\n', str(path)], capture_output=True, text=True).stdout.split('\n')[0].lower()
              for path in Path(fonts).iterdir() if path.suffix.lower() in ('.ttf', '.otf')}
     said = ''
     stand_ins = Path(fonts) / 'stand-ins.txt'
@@ -150,10 +150,11 @@ def fallbacks(fonts, used=()):
             said += f'<alias binding="same"><family>{escape(name)}</family><prefer><family>{escape(family(stem))}</family></prefer></alias>'
     named = {line.split('=', 1)[0].strip().lower() for line in stand_ins.read_text().splitlines() if '='in line} if stand_ins.exists() else set()
     listed = Path(fonts) / 'fallbacks.txt'
-    if listed.exists():
-        prefer = ''.join(f'<family>{escape(family(stem.strip()))}</family>' for stem in listed.read_text().split() if stem.strip())
-        for name in sorted({name for name in used if name.lower() not in known | named}):
-            said += f'<alias binding="strong"><family>{escape(name)}</family><prefer>{prefer}</prefer></alias>'
+    # Without a list the editor falls back to the directory's fonts in the order of their file names.
+    stems = listed.read_text().split() if listed.exists() else [path.stem for path in sorted(Path(fonts).iterdir()) if path.suffix.lower() in ('.ttf', '.otf')]
+    prefer = ''.join(f'<family>{escape(family(stem.strip()))}</family>' for stem in stems if stem.strip())
+    for name in sorted({name for name in used if name.lower() not in known | named}):
+        said += f'<alias binding="strong"><family>{escape(name)}</family><prefer>{prefer}</prefer></alias>'
     return said
 
 
