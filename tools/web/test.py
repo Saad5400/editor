@@ -3697,8 +3697,12 @@ def word_contents_and_ends_checks(browser, url):
     for rtl in (False, True):
         bring(word_files.table_sides(rtl))
         sides.append(re.findall(r'<table[^>]*>', page.evaluate('window.editor.html()')))
+    # Put into a document read from the right, a file read from the left keeps its tables' own sides.
+    page.evaluate("async (packed) => { await window.editor.bringWord(Uint8Array.from(atob(packed), (letter) => letter.charCodeAt(0))); }",
+                  base64.b64encode(word_files.table_sides(False)).decode())
+    sides.append(sorted(re.findall(r'<table[^>]*>', page.evaluate('window.editor.html()'))))
     check("a Word table starts at the side it says, and at its page's where it says none",
-          sides == [['<table dir="rtl">', '<table>'], ['<table>', '<table dir="rtl">']], sides)
+          sides == [['<table dir="rtl">', '<table>'], ['<table>', '<table dir="rtl">'], ['<table dir="rtl">'] * 3 + ['<table>']], sides)
     read = bring('watermark-en')
     page.wait_for_timeout(300)
     marked = page.evaluate("""() => {

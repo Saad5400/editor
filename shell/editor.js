@@ -5029,7 +5029,7 @@ export class EditorView {
     async bringWord(file, { sheet = false, left = null } = {}) {
         let found = null;
         try {
-            found = await readWord(file, { without: this.without });
+            found = await readWord(file, { without: this.without, into: sheet ? null : this.sheetNow().rtl });
         } catch {
             // Not a file that can be read as one.
         }

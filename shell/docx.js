@@ -917,8 +917,9 @@ function line(part) {
  * told it; its `sheet` as `set-page` is told it (lengths in 1/64 point, and the side it starts
  * at); the words at the `head` and the `foot` of its pages as `set-header` and `set-footer` are
  * told them. Null where the file is not one; each part null where the file says nothing of it.
+ * With `into` (true for pages that start at the right), its tables take their sides against those pages, not its own.
  */
-export async function read(file, { without = [] } = {}) {
+export async function read(file, { without = [], into = null } = {}) {
     const bytes = new Uint8Array(file instanceof Blob ? await file.arrayBuffer() : file);
     const found = parts(bytes);
     const text = found && (await xml(found, 'word/document.xml'));
@@ -961,7 +962,8 @@ export async function read(file, { without = [] } = {}) {
         head: twentieths(margins, 'header', 720),
         foot: twentieths(margins, 'footer', 720),
     };
-    about.fromRight = on(child(sized, 'bidi'));
+    // The side the pages it goes into start at: its own, or those of the document it is put into.
+    about.fromRight = typeof into === 'boolean' ? into : on(child(sized, 'bidi'));
     const reader = new Reader(found, about, 0);
     await reader.body(body);
     // The lines of the file's table of contents, named as `view.contents()` names its own.
