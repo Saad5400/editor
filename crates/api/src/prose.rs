@@ -163,6 +163,8 @@ struct Cuts {
 
 struct Walk<'a> {
     pages: Option<&'a ed_layout::Paginator>,
+    /// The lines of each block of text as they were set on the pages, for those in cells and at the ends of pages.
+    cells: BTreeMap<ed_model::NodeId, Arc<ed_inline::Para>>,
     registry: &'a Registry,
     labels: Labels,
     rtl: bool,
@@ -469,6 +471,21 @@ fn project_pages(
 // A reader includes the text descender under an inline drawing. Native
 // layout shares that extra height above and below its baseline. Account
 // for the first half in the available gap, leaving the drawing free to grow.
+/// The lines of each block of text on the pages, from the first page it is on.
+fn cell_paras(pages: &ed_layout::Paginator) -> BTreeMap<ed_model::NodeId, Arc<ed_inline::Para>> {
+    let mut found = BTreeMap::new();
+    for page in pages.pages() {
+        for (fragment, _) in ed_layout::boxes_of_page(page) {
+            let piece =
+                fragment.payload.as_ref().and_then(|v| v.as_any().downcast_ref::<ed_inline::TextPiece>());
+            if let Some(piece) = piece {
+                found.entry(fragment.node).or_insert_with(|| Arc::clone(&piece.para));
+            }
+        }
+    }
+    found
+}
+
 fn project_spacing(p: &mut Passage, para: &ed_inline::Para) {
     if !matches!(p.block.leading, ed_inline::Leading::OfSize(_)) {
         return;
@@ -832,7 +849,12 @@ impl Walk<'_> {
             let whole = || Passage { list: listed, ..self.passage(node, text, block, room) };
             match self.only.as_ref().map(|only| only.get(&node.id())) {
                 None => {
-                    let passage = whole();
+                    let mut passage = whole();
+                    if hosts.is_none()
+                        && let Some(para) = self.cells.get(&node.id())
+                    {
+                        project_spacing(&mut passage, para);
+                    }
                     if let Some(hosts) = hosts
                         && passage.marks.is_empty()
                         && (can_host(&passage) || illustration(&passage))
@@ -993,6 +1015,7 @@ impl Registry {
         let cuts = BTreeMap::new();
         let walk = Walk {
             pages: None,
+            cells: BTreeMap::new(),
             registry: self,
             labels,
             rtl: sheet.rtl,
@@ -1047,14 +1070,14 @@ impl Registry {
         // What is set at the foot of pages, as long as its words are blocks of the document's own.
         let asides = self.layouts().asides(doc);
         let own = |node: &Arc<Node>| doc.parent_of(node.id()) == Some(doc.root().id());
-        let mut signs = BTreeMap::new();
-        let mut feet = BTreeMap::new();
+        let (mut signs, mut feet) = (BTreeMap::new(), BTreeMap::new());
         for (number, aside) in asides.iter().filter(|aside| aside.nodes.iter().all(own)).enumerate() {
             signs.insert(aside.at, number);
             feet.extend(aside.nodes.iter().map(|node| (node.id(), number)));
         }
         let mut walk = Walk {
             pages,
+            cells: pages.map(cell_paras).unwrap_or_default(),
             registry: self,
             labels,
             rtl: sheet.rtl,

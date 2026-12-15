@@ -14143,6 +14143,29 @@ fn word_is_given_the_height_of_lines_that_are_all_as_tall() {
 }
 
 #[test]
+fn word_is_given_the_height_of_lines_in_a_cell_that_are_all_as_tall() {
+    use ed_api::inline::{Leading, Piece};
+    let mut world = World::new(sheet(260, 1000));
+    world.write(&["x"]);
+    world.table(0, 1, 1);
+    let cell = (0..world.texts().len()).find(|block| world.texts()[*block].is_empty()).unwrap();
+    world.caret(cell, 0);
+    world.type_text(LATIN);
+    world.run(paragraph::SET_LINE_HEIGHT, &Args::new().with("of-size", int(1000)));
+    world.pick(cell, 0, LATIN.len());
+    world.run(marks::SET_FONT, &Args::new().with("value", word("amiri")));
+    world.run(marks::SET_SIZE, &Args::new().with("value", int(i64::from(pt(12).0))));
+    world.settle();
+    let projected = world.registry.prose_on_pages(world.doc(), &world.pages);
+    let grid =
+        projected.body.iter().find_map(|piece| if let Piece::Grid(grid) = piece { Some(grid) } else { None });
+    let Some(Piece::Text(p)) = grid.and_then(|grid| grid.rows[0].cells[0].pieces.first()) else {
+        panic!("expected a paragraph in a cell")
+    };
+    assert_eq!(p.block.leading, Leading::Exact(pt(12)));
+}
+
+#[test]
 fn word_is_given_the_height_of_larger_uniform_runs_on_a_short_ending() {
     use ed_api::inline::{Leading, Piece};
     for (scale, expected) in [(1300, Leading::Exact(Au(pt(15).0 * 13 / 10))), (1600, Leading::Exact(pt(24)))]
