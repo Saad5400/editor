@@ -531,6 +531,21 @@ fn the_file_to_sign_keeps_the_words_beside_a_field_that_waits() {
     // The words in Arabic beside the second field are on the page both times.
     assert_eq!(all.len() - latin(&all).len(), clean.len() - latin(&clean).len());
     assert!(clean.len() > latin(&clean).len(), "{clean:?}");
+    // So is the Word file to sign: room to write in, as wide as the box.
+    let word =
+        ed_bind_server::Wanted { kind: FileKind::Word, clean: true, ..ed_bind_server::Wanted::default() };
+    let dir = fresh("clean-word");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("file.docx"), print(&doc, &registry, &word).unwrap()).unwrap();
+    let read = std::process::Command::new("unzip")
+        .arg("-p")
+        .arg(dir.join("file.docx"))
+        .arg("word/document.xml")
+        .output();
+    let Ok(read) = read else { return };
+    let said = String::from_utf8_lossy(&read.stdout);
+    assert!(!said.contains("Wanted") && !said.contains("Other") && said.contains("Name:"), "{said}");
+    assert!(said.contains(&"\u{A0}".repeat(20)), "{said}");
 }
 
 /// A family given as one regular file has its bold and italic drawn from that file — heavier,

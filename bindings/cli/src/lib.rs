@@ -458,10 +458,13 @@ pub fn printer(dir: &Path, written: fn(&str) -> Option<Vec<u8>>) -> Result<Arc<P
                 };
                 // Word clips margin artwork positioned relative to a narrow table cell.
                 // Preserve editable prose even when the native layout cannot be made.
-                let prose = match paginate(doc, registry, &fonts) {
+                let mut prose = match paginate(doc, registry, &fonts) {
                     Ok(pages) => registry.prose_on_pages(doc, &pages),
                     Err(_) => registry.prose(doc, a4()),
                 };
+                if wanted.clean {
+                    left_empty(&mut prose.body, &[ed_plugin_field::EMPTY, ed_plugin_field::WAITED_FOR]);
+                }
                 return Ok(ed_docx::export_with_complex_font(&prose, &sources, arabic.as_deref()));
             }
             FileKind::Pdf => {}
@@ -511,6 +514,31 @@ pub fn printer(dir: &Path, written: fn(&str) -> Option<Vec<u8>>) -> Result<Arc<P
         let (sizes, marks) = sized(&mut lists, doc, wanted, &sheets, found, covered);
         ed_pdf::export_sized(&lists, &sizes, &sources, &marks).map_err(|error| format!("{error:?}"))
     }))
+}
+
+/// In the file to sign, as on its pages, a field in its line that waits shows no name: its box is room to write in.
+fn left_empty(pieces: &mut [ed_api::inline::Piece], waiting: &[ed_api::display::Color]) {
+    use ed_api::inline::{Piece, Shown};
+    for piece in pieces {
+        match piece {
+            Piece::Grid(grid) => {
+                for cell in grid.rows.iter_mut().flat_map(|row| &mut row.cells) {
+                    left_empty(&mut cell.pieces, waiting);
+                }
+            }
+            Piece::Text(passage) => {
+                for stretch in &mut passage.text {
+                    if let Some(object) = &mut stretch.look.object
+                        && object.float.is_none()
+                        && let Shown::Boxed { text, fill, .. } = &mut object.shown
+                        && waiting.contains(fill)
+                    {
+                        *text = Arc::from("");
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Lay out a snapshot with the PDF renderer's fonts and geometry, before clean-export
