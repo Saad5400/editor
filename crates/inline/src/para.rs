@@ -110,6 +110,11 @@ pub struct Para {
     /// Stretches of `text`, in order, that each stand for one character of the node's text: the
     /// words of an object that flow with the line. No caret stands inside one.
     stood: Vec<(usize, usize)>,
+    /// Where the text that stands for the node's ends; after it, on lines of their own, objects
+    /// that float on the printed page, set to be read: the byte each line starts at and the place
+    /// of its character in the node's text.
+    own: usize,
+    floated: Vec<(usize, u64)>,
     /// The block's lines start at the right.
     pub rtl: bool,
     /// The room left empty before the text of the first line, from the edge where lines start.
@@ -342,6 +347,8 @@ impl Para {
             height: top,
             inline,
             stood: Vec::new(),
+            own: text.len(),
+            floated: Vec::new(),
             rtl,
             lead,
             ruled: style.ruled,
@@ -356,6 +363,19 @@ impl Para {
     pub(crate) fn standing(mut self, stood: Vec<(usize, usize)>) -> Self {
         self.stood = stood;
         self
+    }
+
+    /// The same text, whose objects from byte `own` on each stand at a place of the node's text.
+    #[must_use]
+    pub(crate) fn floated(mut self, own: usize, floated: Vec<(usize, u64)>) -> Self {
+        self.own = own;
+        self.floated = floated;
+        self
+    }
+
+    /// Whether a row is one of the objects set after the node's own text.
+    fn set_after(&self, row: &Row) -> bool {
+        self.bytes(row).0 > self.own
     }
 
     /// Whether a byte offset is inside a stretch that stands for one character.
@@ -395,6 +415,11 @@ impl Para {
     /// A byte offset of the text as an offset of the node's text in UTF-16 units. Inside a stretch
     /// that stands for one character: the nearer of that character's two sides.
     pub fn units(&self, byte: usize) -> u64 {
+        if byte > self.own
+            && let Some(&(_, units)) = self.floated.iter().rfind(|(start, _)| *start < byte)
+        {
+            return units;
+        }
         let count = |from: usize, to: usize| {
             let part = self.text.get(from..to).unwrap_or_else(|| self.text.get(from..).unwrap_or(""));
             u64::try_from(part.encode_utf16().count()).unwrap_or(u64::MAX)
@@ -438,7 +463,7 @@ impl Para {
             }
             at = end;
         }
-        walk(at, self.text.len(), left).ok().flatten()
+        walk(at, self.own, left).ok().flatten()
     }
 
     /// The bytes of the text a row holds.
@@ -474,7 +499,7 @@ impl Para {
         // Among `stops`, the next one in the direction of the move; past the last, out of the node.
         // No caret stops inside what stands for one character.
         let along = |stops: &[usize], forward: bool| {
-            let mut stops = stops.iter().copied().filter(|stop| !self.inside(*stop));
+            let mut stops = stops.iter().copied().filter(|stop| *stop <= self.own && !self.inside(*stop));
             if forward {
                 let next = stops.find(|stop| *stop > byte);
                 next.map_or(Stepped::After, |stop| Stepped::At(self.units(stop), Affinity::Before))
@@ -485,7 +510,7 @@ impl Para {
         };
         let ends = |mut stops: Vec<usize>| {
             stops.insert(0, 0);
-            stops.push(self.text.len());
+            stops.push(self.own);
             stops
         };
         Some(match step {
@@ -1113,7 +1138,8 @@ impl Payload for TextPiece {
 
     fn lines(&self, at: Rect, lines: &mut Vec<Rect>) {
         let first_top = self.para.rows.get(self.rows.start).map_or(Au::ZERO, |row| row.top);
-        for row in self.para.rows.get(self.rows.clone()).unwrap_or(&[]) {
+        let rows = self.para.rows.get(self.rows.clone()).unwrap_or(&[]);
+        for row in rows.iter().filter(|row| !self.para.set_after(row)) {
             let y = at.y.plus(row.top.minus(first_top));
             lines.push(Rect { x: at.x, y, width: at.width, height: row.height });
         }

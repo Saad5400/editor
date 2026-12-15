@@ -412,6 +412,8 @@ impl TextBlock {
                 .fold(0, u64::saturating_add),
             _ => 0,
         };
+        // Read as one column, what floats on the printed page stands after its paragraph's words.
+        let (after, mut moved) = (looks.reading && worded(node), Vec::new());
         if let Body::Inline(runs) = node.body() {
             let mut last: Option<(&ed_model::Props, TextStyle)> = None;
             for run in runs.iter().filter(|run| run.is_live()) {
@@ -419,6 +421,20 @@ impl TextBlock {
                     Some((props, look)) if props == run.props() => look,
                     _ => self.styles.text(run.props(), &start),
                 };
+                if after && look.object.as_ref().is_some_and(|object| object.float.is_some()) {
+                    let plain = TextStyle { object: None, ..look.clone() };
+                    let shows = stand_ins.map_or(&[][..], |all| &all[..]);
+                    for sign in run.text().chars() {
+                        let next = at.saturating_add(u64::try_from(sign.len_utf16()).unwrap_or(1));
+                        moved.extend((sign == '\u{FFFC}').then(|| (at, look.clone())));
+                        let (sign, seen) =
+                            if sign == '\u{FFFC}' { ('\u{200B}', &plain) } else { (sign, &look) };
+                        stand_in(shows, (at, next >= whole), sign, seen, &mut text, &mut stood, &mut looks);
+                        at = next;
+                    }
+                    last = Some((run.props(), look));
+                    continue;
+                }
                 if let Some(list) = stand_ins
                     && flowing(&look, looks.reading).is_none()
                 {
@@ -457,12 +473,41 @@ impl TextBlock {
                 last = Some((run.props(), look));
             }
         }
+        let (own, floated) = set_after(&mut text, &mut looks, moved);
         if looks.spans.is_empty() {
             looks.push(&start, 0);
         }
         Para::build(&text, &looks.spans, looks.paints, &block, inline, sane(start.size), cx.kept_out())
             .standing(stood)
+            .floated(own, floated)
     }
+}
+
+/// Whether a block holds words besides its objects: only then is what floats set after them to be read.
+fn worded(node: &Node) -> bool {
+    let Body::Inline(runs) = node.body() else { return false };
+    runs.iter().any(|run| run.is_live() && run.text().chars().any(|sign| sign != '\u{FFFC}'))
+}
+
+/// Objects set after a paragraph's text, each on a line of its own: where the text ends, and where each starts.
+fn set_after(
+    text: &mut String,
+    looks: &mut Looks<'_>,
+    moved: Vec<(u64, TextStyle)>,
+) -> (usize, Vec<(usize, u64)>) {
+    let own = text.len();
+    let floated = moved
+        .into_iter()
+        .map(|(units, look)| {
+            let start = text.len();
+            text.push('\n');
+            looks.push(&TextStyle { object: None, ..look.clone() }, text.len());
+            text.push('\u{FFFC}');
+            looks.push(&look, text.len());
+            (start, units)
+        })
+        .collect();
+    (own, floated)
 }
 
 /// One character of a block's text where the view may show other words in place of some of it:

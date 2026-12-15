@@ -6146,7 +6146,7 @@ def main():
         narrow = small.evaluate('window.editor.zoom')
         check('two fingers show the pages larger and smaller', abs(wide - was * 2) < 0.01 and abs(narrow - was * 0.75) < 0.01 and small.evaluate('window.editor.engine.picked_text()') == '', (was, wide, narrow))
         # On the telephone the document is shown to be read: one column as wide as the window, in
-        # letters of their true size; a field that floats on the printed page stands in its line;
+        # letters of their true size; a field that floats on the printed page stands after its paragraph;
         # a tap still puts the caret and typing still writes. The printed pages come back on request.
         small.evaluate("window.editor.setZoom(0.45)")
         small.evaluate("""() => {
@@ -6156,9 +6156,10 @@ def main():
         before = small.evaluate("({ text: window.editor.ask('blocks').map((b) => b.text).join('|'), width: window.editor.sheet.width, field: window.editor.ask('fields').find((f) => f.id === 'floats') })")
         small.evaluate("window.editor.setReading(true)")
         small.wait_for_timeout(200)
-        read = small.evaluate("({ text: window.editor.ask('blocks').map((b) => b.text).join('|'), width: window.editor.sheet.width, zoom: window.editor.zoom, page: document.querySelector('.ed-page').getBoundingClientRect().width, field: window.editor.ask('fields').find((f) => f.id === 'floats'), reading: window.editor.reading })")
+        read = small.evaluate("({ text: window.editor.ask('blocks').map((b) => b.text).join('|'), width: window.editor.sheet.width, zoom: window.editor.zoom, page: document.querySelector('.ed-page').getBoundingClientRect().width, field: window.editor.ask('fields').find((f) => f.id === 'floats'), block: window.editor.ask('blocks')[0].frames[0], reading: window.editor.reading })")
         check('to be read, the document is one column as wide as the window in letters of true size', read['reading'] is True and abs(read['page'] - 400) < 3 and read['zoom'] == 1 and abs(read['width'] - 300) <= 1 and read['text'] == before['text'], read)
         check('a field that floats on the printed page stands inside the column', before['field']['x'] > 300 * 64 and 0 <= read['field']['x'] and read['field']['x'] + read['field']['width'] <= read['width'] * 64, (before['field'], read['field']))
+        check('and stands after the words of its paragraph, though it is at its start', read['field']['y'] >= read['block']['y'] + 10 * 64 and read['field']['y'] + read['field']['height'] <= read['block']['y'] + read['block']['height'] + 64, (read['field'], read['block']))
         column = small.evaluate("(() => { const box = document.querySelector('.ed-page').getBoundingClientRect(); return [box.left, box.top]; })()")
         small.touchscreen.tap(column[0] + 200, column[1] + 300)
         small.wait_for_timeout(200)

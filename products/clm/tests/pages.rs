@@ -10582,13 +10582,15 @@ fn the_document_is_laid_out_to_be_read_on_a_small_screen_and_as_printed_again() 
         texts(&world, 0)
     );
     assert_eq!(pieces(&read[0], &sheet_now)[0].y, pt(8), "the text starts at the top of the column");
-    // What floats on the printed page stands in its line: the line is as tall as its box, and the
-    // box is inside the column.
+    // What floats on the printed page stands on a line of its own under its paragraph's words: the
+    // paragraph is taller by its box, and the box is inside the column.
     let read_line = line_of(&read, &sheet_now);
     assert!(read_line > one_line && read_line >= pt(20), "{read_line:?} {one_line:?}");
     let shown = boxes(&paint(&read[0]));
     assert_eq!(shown.len(), 1);
     assert!(shown[0].1.x >= pt(10) && shown[0].1.x.plus(shown[0].1.width) <= pt(150), "{:?}", shown[0].1);
+    let words = pieces(&read[0], &sheet_now)[1].y;
+    assert!(shown[0].1.y >= words.plus(pt(10)), "{:?} {words:?}", shown[0].1);
     // The document itself is as it was: not a letter, not a setting.
     assert_eq!(world.texts()[1], "sign here\u{FFFC}");
     // As printed again: the document's sheet, its head and foot, the field floating where it did.
