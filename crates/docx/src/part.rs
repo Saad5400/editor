@@ -963,13 +963,22 @@ impl<'a> Book<'a> {
         let (asked, tall) = (object.width.max(least), object.height.max(least));
         match &object.shown {
             Shown::Picture(src) => {
-                let Some(file) = self.file(src) else { return };
-                let id = part.link(&file.name);
                 // A picture keeps its shape in the room it has.
                 let width = asked.min(room);
                 let scaled =
                     i64::from(tall.0).saturating_mul(i64::from(width.0)).div_euclid(i64::from(asked.0));
                 let height = Au(i32::try_from(scaled).unwrap_or(i32::MAX)).max(least);
+                // One there is no file of keeps its room, as on the pages.
+                let Some(file) = self.file(src) else {
+                    let (open, close) = self.shape(object, width, height, passage);
+                    let (cx, cy) = (emu(width), emu(height));
+                    let _ = write!(
+                        part.xml,
+                        r#"<w:r><w:drawing>{open}<a:graphic><a:graphicData uri="{SHAPE}"><wps:wsp><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic>{close}</w:drawing></w:r>"#
+                    );
+                    return;
+                };
+                let id = part.link(&file.name);
                 let inset = file.inset(width, height);
                 let (open, close) = self.shape(object, width, height, passage);
                 let (cx, cy, number) = (emu(width), emu(height), self.shapes);

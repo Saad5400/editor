@@ -1148,10 +1148,13 @@ fn pictures_are_carried_in_the_file() {
     assert!(links.contains(r#"<Relationship Id="rIdPicture1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/>"#), "{links}");
     assert_eq!(times(links, "/image\""), 3);
     let said = body(&prose);
-    // Each one drawn has a number of its own; the two of the same picture share its file.
-    assert_eq!(times(&said, "<w:drawing>"), 4);
+    // Each one drawn has a number of its own; the two of the same picture share its file. One
+    // there is no file of keeps its room, as an empty box as large.
+    assert_eq!(times(&said, "<w:drawing>"), 6);
+    assert_eq!(times(&said, "<pic:pic>"), 4);
+    assert_eq!(times(&said, "<a:noFill/><a:ln><a:noFill/></a:ln>"), 2, "{said}");
     assert_eq!(times(&said, r#"r:embed="rIdPicture1""#), 2);
-    for number in 1..=4 {
+    for number in 1..=6 {
         assert_eq!(times(&said, &format!(r#"<wp:docPr id="{number}" "#)), 1, "{number}");
     }
     // In its line, as large as it says: 120 by 60 points.
