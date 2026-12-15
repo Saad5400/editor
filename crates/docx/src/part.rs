@@ -748,9 +748,13 @@ impl<'a> Book<'a> {
         }
         borders(out, block, passage.rtl);
         tabs(out, &block.tabs);
-        // Where the first line starts, and where the others do.
-        let first = twips(block.indent_start.plus(block.first_line));
-        let rest = twips(block.indent_start.plus(block.hanging));
+        // Where the first line starts, and where the others do: as the editor sets them, always with some room left.
+        let lead = |asked: Au| asked.min(passage.room.minus(ed_inline::KEPT));
+        let first = twips(lead(block.indent_start.plus(block.first_line)));
+        let (rest, rest_lead) = (
+            twips(lead(block.indent_start.plus(block.hanging))),
+            lead(block.indent_start.plus(block.hanging)),
+        );
         // A label stands in the room before the first line, as much of it as a label takes, and the
         // text of that line starts after it at a tab's stop.
         let labelled = passage.label.is_some() || listed.is_some();
@@ -773,7 +777,12 @@ impl<'a> Book<'a> {
         );
         leading(out, passage, part.margin.is_some());
         out.push_str("/>");
-        let _ = write!(out, r#"<w:ind w:left="{left}" w:right="{}""#, twips(block.indent_end));
+        let most = passage.room.minus(rest_lead);
+        let _ = write!(
+            out,
+            r#"<w:ind w:left="{left}" w:right="{}""#,
+            twips(block.indent_end.min(most.minus(ed_inline::KEPT)))
+        );
         match shift {
             0 => {}
             shift if shift > 0 => {

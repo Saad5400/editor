@@ -297,6 +297,11 @@ fn a_block_of_text_is_a_paragraph_set_as_it_says() {
     let said = only(Passage { block, ..plain("x") });
     assert!(said.contains(r#"<w:ind w:left="600" w:right="0" w:hanging="400"/>"#), "{said}");
     assert!(said.contains(r#"w:line="280" w:lineRule="exact""#), "{said}");
+    // However large its indents, a line keeps some room, as the editor keeps it: in a narrow cell they shrink.
+    let narrow =
+        BlockStyle { indent_start: Au::points(24), indent_end: Au::points(10), ..BlockStyle::default() };
+    let cramped = only(Passage { block: narrow, room: Au::points(40), ..plain("x") });
+    assert!(cramped.contains(r#"<w:ind w:left="80" w:right="0"/>"#), "{cramped}");
     assert!(said.contains(r#"<w:jc w:val="right"/>"#));
     // The stops its tabs go to, each with what text does there and whether dots lead up to it.
     let stops = [

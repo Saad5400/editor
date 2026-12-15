@@ -140,7 +140,7 @@ pub const BAR: Au = Au(128);
 pub const LABEL_GAP: Au = Au::points(6);
 
 /// The room indents always leave for text, or the whole box if it is narrower.
-const KEPT: Au = Au::points(36);
+pub const KEPT: Au = Au::points(36);
 
 /// No line is less tall than this, whatever it is asked to be: lines must use up a page.
 const LEAST: Au = Au::points(1);
