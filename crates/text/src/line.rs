@@ -365,9 +365,13 @@ impl Line {
                 descent = descent.max(font.descent(item.size));
             }
         }
-        // A line without text of its own is as large as the first style's.
+        // A line without text of its own is as large as the first style's, and as tall where nothing in it stands.
         if size == Au::ZERO {
             size = shaped.strut_size;
+            if tall == Au::ZERO {
+                ascent = ascent.max(shaped.strut.0);
+                descent = descent.max(shaped.strut.1);
+            }
         }
         Self { start, end, seen, width: pen, ascent, descent, size, tall, dotted }
     }

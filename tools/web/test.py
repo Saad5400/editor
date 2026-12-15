@@ -3689,10 +3689,13 @@ def word_contents_and_ends_checks(browser, url):
     check('a letterhead: the first page has its letterhead from the sheet\'s top, the others the line of words their head has',
           read['pages'] == 3 and near(colour(0, 0.5, 0.02), green) and near(colour(0, 0.02, 0.955), green) and near(colour(1, 0.5, 0.02), white), read)
     check('a band at the foot of every page, at the bottom of the sheet', all(near(colour(n, 0.5, 0.995), green) for n in range(3)))
-    bring(word_files.letterhead(453))
+    # Google Docs counts the band down from the top of its paragraph, which holds nothing else and is one line of its font tall.
+    bring(word_files.letterhead(563))
     page.wait_for_timeout(300)
-    check('a band at the foot counted down from its paragraph, as Google Docs writes it, is at the bottom of the sheet too',
-          all(near(colour(n, 0.5, 0.995), green) for n in range(3)), [colour(n, 0.5, 0.995) for n in range(3)])
+    gold = (200, 160, 40)
+    check('a band at the foot counted down from its paragraph, as Google Docs writes it, is at the bottom of the sheet too, its gold line where the paragraph is one line tall',
+          all(near(colour(n, 0.5, 0.995), green) for n in range(3)) and all(near(colour(n, 0.5, 0.968), gold) for n in (1, 2)),
+          [(colour(n, 0.5, 0.995), colour(n, 0.5, 0.968)) for n in range(3)])
     sides = []
     for rtl in (False, True):
         bring(word_files.table_sides(rtl))

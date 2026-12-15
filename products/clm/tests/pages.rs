@@ -845,6 +845,15 @@ fn an_empty_paragraph_has_one_line_and_a_final_line_break_adds_one() {
     assert_eq!(found[0].fragment.size.block, tall);
     assert_eq!(found[1].fragment.size.block, tall.times(2));
     assert_eq!(found[1].text.para.rows[1].line.seen.len(), 0);
+    // A block that holds only a picture floating from it is as tall as an empty one, as Word sets its mark.
+    let mut floated = World::new(sheet(260, 2000));
+    floated.write(&["", "after"]);
+    floated.caret(0, 0);
+    let far = |points: i32| int(i64::from(pt(points).0));
+    let picture = Args::new().with("src", word("/band.png")).with("width", far(100)).with("height", far(4));
+    floated.run(image::INSERT_IMAGE, &picture.with("x", far(0)).with("y", far(30)));
+    let alone = floated.settle();
+    assert_eq!(pieces(&alone[0], &floated.pages.geometry())[0].fragment.size.block, tall);
     // A line break is no glyph: two letters are drawn for "ab" and its break, four for the last block.
     let drawn: usize = paint(&pages[0])
         .items
