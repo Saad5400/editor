@@ -809,6 +809,35 @@ fn a_table_of_one_cell_is_written_as_a_table() {
     assert!(said.contains(r#"<w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid>"#), "{said}");
     let cell = said.split("<w:tc>").nth(1).unwrap();
     assert!(cell.contains("<w:t>only</w:t>") || cell.contains(">only</w:t>"), "{said}");
+    // The editor sets a cell's first block at its top and its last at its bottom, whatever room they ask.
+    let spaced = |text: &str, before: i32, after: i32| {
+        let rules =
+            Rules { space_before: Au::points(before), space_after: Au::points(after), ..Rules::default() };
+        Piece::text(Passage { block: BlockStyle { rules, ..BlockStyle::default() }, ..plain(text) })
+    };
+    for (pieces, expected) in [
+        (vec![spaced("one", 12, 6)], vec![(0, 0)]),
+        (vec![spaced("one", 12, 6), spaced("two", 4, 8)], vec![(0, 120), (80, 0)]),
+    ] {
+        let mut lone = crate::cell(0, 1, 1, "");
+        lone.pieces = pieces;
+        let grid = Grid {
+            columns: vec![Au::points(100)],
+            ..grid(vec![GridRow { height: None, cells: vec![lone] }])
+        };
+        let said = body(&prose(vec![Piece::Grid(grid)]));
+        let number = |from: &str, name: &str| {
+            let at = from.find(name).unwrap() + name.len();
+            from[at..at + from[at..].find('"').unwrap()].parse::<i32>().unwrap()
+        };
+        let found: Vec<(i32, i32)> = said
+            .split("<w:spacing ")
+            .skip(1)
+            .filter(|spacing| spacing.starts_with("w:before"))
+            .map(|spacing| (number(spacing, r#"w:before=""#), number(spacing, r#"w:after=""#)))
+            .collect();
+        assert_eq!(found, expected, "{said}");
+    }
 }
 
 #[test]

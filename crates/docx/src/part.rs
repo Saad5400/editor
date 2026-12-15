@@ -514,6 +514,18 @@ fn kind(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// What a holder holds as the editor sets it: its first block at its top, its last at its bottom.
+fn held(pieces: &[Piece]) -> Vec<Piece> {
+    let mut held = pieces.to_vec();
+    if let Some(Piece::Text(first)) = held.first_mut() {
+        first.block.rules.space_before = Au::ZERO;
+    }
+    if let Some(Piece::Text(last)) = held.last_mut() {
+        last.block.rules.space_after = Au::ZERO;
+    }
+    held
+}
+
 fn leading(out: &mut String, passage: &Passage, in_table: bool) {
     match passage.block.leading {
         Leading::Font => {}
@@ -1070,12 +1082,13 @@ impl<'a> Book<'a> {
             Stand::Bottom => part.xml.push_str(r#"<w:vAlign w:val="bottom"/>"#),
         }
         part.xml.push_str("</w:tcPr>");
-        if let (Some(pad), [Piece::Text(passage)]) = (inset, cell.pieces.as_slice())
+        let pieces = held(&cell.pieces);
+        if let (Some(pad), [Piece::Text(passage)]) = (inset, pieces.as_slice())
             && simple
         {
             self.passage(part, passage, pad, pad);
         } else {
-            self.spaced_pieces(part, &cell.pieces, inset.unwrap_or(Au::ZERO));
+            self.spaced_pieces(part, &pieces, inset.unwrap_or(Au::ZERO));
         }
         // A cell holds a paragraph at least.
         if cell.pieces.is_empty() {
