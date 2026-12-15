@@ -1282,14 +1282,15 @@ impl Session {
             return Some(Done::Nothing);
         }
         // Lay the document out to be read on a small screen — one column on the sheet given,
-        // without what belongs to print — or, with a flag of no, as it is printed.
+        // without what belongs to print — or, with a flag of no, as it is printed. The document
+        // does not change, as with a zoom.
         let reading = input.flag()?;
         let geometry = sheet(input)?;
         self.view.set_up(|pages| {
             pages.set_reading(reading);
             pages.set_geometry(geometry);
         });
-        Some(Done::Changed)
+        Some(Done::Nothing)
     }
 
     /// One record. `None` if it cannot be read.
