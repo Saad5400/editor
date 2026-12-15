@@ -27,6 +27,7 @@ and endnotes (as notes). Tracked changes come in accepted; Word comments are not
 also takes the page size and margins, sections, and the headers and footers of each section
 (first-page and even-page ones included). A letterhead, watermark or page colour becomes images
 behind the text in the header and footer; Word's table of contents becomes the editor's own.
+Text is kerned only where the file asks for it, as Word does.
 What is not read is listed in [ADR 0046](adr/0046-a-word-file-read-in.md) and
 [ADR 0074](adr/0074-word-letterheads-and-contents.md).
 
@@ -67,7 +68,8 @@ Both take the same JSON body (`POST` on the server):
 - **PDF**: text you can select and search (fonts embedded and subset), links, an outline from
   the headings, the title and author, each page at its own size. Every page is drawn from the
   same display list the browser paints ([ADR 0012](adr/0012-pdf.md),
-  [ADR 0040](adr/0040-links-and-an-outline-in-the-pdf.md)).
+  [ADR 0040](adr/0040-links-and-an-outline-in-the-pdf.md)); a word the font kerns apart is still
+  read as one word ([ADR 0083](adr/0083-kerning-as-the-file-says.md)).
 - **Word**: paragraphs, headings, lists, tables with merged cells, images, links, sections,
   headers and footers, footnotes, tracked changes (open suggestions) and comments
   ([ADR 0035](adr/0035-the-document-as-a-word-file.md)). Checked by reading it back and by

@@ -5,7 +5,9 @@ use std::sync::Arc;
 
 use ed_base::Au;
 use ed_base::Digest;
-use harfrust::{Buffer, BufferFlags, ClusterLevel, Direction, Script, ShapeOptions, ShaperFont};
+use harfrust::{
+    Buffer, BufferFlags, ClusterLevel, Direction, Feature, Script, ShapeOptions, ShaperFont, Tag,
+};
 use icu_segmenter::options::{LineBreakOptions, WordBreakInvariantOptions};
 use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter, WordSegmenter};
 use unicode_bidi::{Level, ParagraphBidiInfo};
@@ -24,6 +26,8 @@ pub struct Style {
     /// How far such an object reaches below the baseline, of its height: nothing for one that stands on
     /// it, half less a little for one centred on the line.
     pub under: Au,
+    /// The font's pairs of letters are set closer or further apart as it says (its `kern` feature).
+    pub kern: bool,
 }
 
 /// A style and the byte offset where it stops applying. Spans follow one another; the last reaches the end
@@ -125,8 +129,8 @@ struct Char {
     script: Script,
     span: usize,
     font: usize,
-    /// The font and size the character is set in: what decides whether two characters shape together.
-    face: (u128, Au),
+    /// The font, size and kerning the character is set in: what decides whether two characters shape together.
+    face: (u128, Au, bool),
 }
 
 fn ignorable(c: char) -> bool {
@@ -198,10 +202,11 @@ fn chars(text: &str, spans: &[Span], levels: &[Level], graphemes: &[usize]) -> V
         let size = spans.get(span).map_or(Au::ZERO, |span| span.style.size);
         // Objects are a stretch of their own, apart from the text of any font on either side.
         let object = spans.get(span).is_some_and(|span| span.style.object.is_some());
+        let kern = spans.get(span).is_none_or(|span| span.style.kern);
         let face = if object {
-            (u128::MAX.saturating_sub(u128::try_from(span).unwrap_or(0)), size)
+            (u128::MAX.saturating_sub(u128::try_from(span).unwrap_or(0)), size, kern)
         } else {
-            (fonts.get(font).map_or(0, |font| font.digest()), size)
+            (fonts.get(font).map_or(0, |font| font.digest()), size, kern)
         };
         for ((at, c), script) in each.by_ref() {
             let level = levels.get(at).map_or(0, Level::number);
@@ -273,7 +278,10 @@ impl Maker<'_> {
             buffer.set_pre_context(self.text.get(..from).unwrap_or(""));
             buffer.set_post_context(self.text.get(to..).unwrap_or(""));
             let shaper = ShaperFont::new(&font.inner);
-            if harfrust::shape(&shaper, buffer, ShapeOptions::new()).is_ok() {
+            let unkerned = [Feature::new(Tag::new(b"kern"), 0, ..)];
+            let kern = style.is_none_or(|style| style.kern);
+            let options = ShapeOptions::new().features(if kern { &[] } else { &unkerned });
+            if harfrust::shape(&shaper, buffer, options).is_ok() {
                 for (info, place) in buffer.glyph_infos().iter().zip(buffer.glyph_positions()) {
                     glyphs.push(Glyph {
                         id: info.glyph_id,

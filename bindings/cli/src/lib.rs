@@ -879,7 +879,12 @@ mod tests {
             y: Au(y),
             glyphs: [x, x + 50].map(|x| ed_api::display::GlyphAt { id: 7, x: Au(x), y: Au(0) }).to_vec(),
         };
-        let text = |item: usize, text: &str| RunText { item, text: Arc::from(text), ranges: Vec::new() };
+        let text = |item: usize, text: &str| RunText {
+            item,
+            text: Arc::from(text),
+            ranges: Vec::new(),
+            whole: Vec::new(),
+        };
         let mut list = List {
             items: vec![
                 words(0, 100),

@@ -11,7 +11,7 @@ use ed_text::Base;
 
 /// How a stretch of text looks. Plugins change the fields their properties stand for.
 #[derive(Clone, PartialEq, Eq, Debug)]
-#[allow(clippy::struct_excessive_bools, reason = "four separate facts about a look, each set on its own")]
+#[allow(clippy::struct_excessive_bools, reason = "separate facts about a look, each set on its own")]
 pub struct TextStyle {
     /// Font families to try, in order, before the fallbacks.
     pub families: Vec<Arc<str>>,
@@ -28,6 +28,8 @@ pub struct TextStyle {
     pub rise: Au,
     /// Each character of the stretch is an object, not a letter.
     pub object: Option<Object>,
+    /// Pairs of letters are set as the font's kerning says; off, as Word sets text it is not asked to kern.
+    pub kern: bool,
 }
 
 /// What stands in a line in place of a character, and how large.
@@ -117,6 +119,7 @@ impl Default for TextStyle {
             highlight: None,
             rise: Au::ZERO,
             object: None,
+            kern: true,
         }
     }
 }

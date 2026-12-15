@@ -180,6 +180,12 @@ impl Font {
     pub fn line_gap(&self, size: Au) -> Au {
         self.scale(self.gap, size)
     }
+
+    /// How far the pen moves after a glyph as its font says, before shaping: its width to a reader of a PDF.
+    pub fn advance(&self, glyph: u32, size: Au) -> Au {
+        let advance = self.inner.glyph_metrics().h_advance_exact(harfrust::GlyphId::new(glyph));
+        self.scale(units(advance.to_bits()), size)
+    }
 }
 
 /// One step of a glyph's outline: the points it names, x then y, in font units with y upwards. A curve

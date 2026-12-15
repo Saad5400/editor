@@ -147,8 +147,13 @@ impl Looks<'_> {
             None => (drawn.width, drawn.height),
         });
         let under = drawn.filter(|drawn| drawn.float.is_none()).map_or(Au::ZERO, |drawn| drawn.under);
-        let style =
-            Arc::new(Style { fonts: fonts.unwrap_or_default(), size: sane(look.size), object, under });
+        let style = Arc::new(Style {
+            fonts: fonts.unwrap_or_default(),
+            size: sane(look.size),
+            object,
+            under,
+            kern: look.kern,
+        });
         self.made.push((look.clone(), Arc::clone(&style)));
         style
     }

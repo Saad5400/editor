@@ -39,6 +39,7 @@ fn style(points: i32) -> Arc<Style> {
         size: Au::points(points),
         object: None,
         under: Au::ZERO,
+        kern: true,
     })
 }
 
@@ -295,6 +296,24 @@ fn each_script_takes_the_first_font_that_has_it() {
     let none = Line::new(&empty, 0, 0);
     assert_eq!((none.ascent, none.descent), (line.ascent, line.descent));
     assert_eq!(none.hit(&empty, Au::points(5)), (0, Affinity::After));
+}
+
+#[test]
+fn kerning_is_the_style_s_to_turn_off_and_parts_a_run_where_it_changes() {
+    let unkerned = |points: i32| Arc::new(Style { kern: false, ..(*style(points)).clone() });
+    let width =
+        |shaped: &Shaped| shaped.clusters.iter().fold(Au::ZERO, |sum, cluster| sum.plus(cluster.advance));
+    // Amiri moves a ز away from the ي after it, and a W towards the A in Crimson.
+    for text in ["وزير", "WAVE"] {
+        let kerned = plain(text, Base::Auto);
+        let plainly = shape(text, &[Span { end: text.len(), style: unkerned(12) }], Base::Auto);
+        assert_ne!(width(&kerned), width(&plainly), "{text}");
+        assert!(plainly.items[0].glyphs.iter().all(|glyph| glyph.dx == Au::ZERO), "{text}");
+    }
+    let text = "وزير وزير";
+    let half = Span { end: "وزير ".len(), style: style(12) };
+    let both = shape(text, &[half, Span { end: text.len(), style: unkerned(12) }], Base::Auto);
+    assert_eq!(both.items.len(), 2, "a change of kerning shapes the text on either side apart");
 }
 
 #[test]

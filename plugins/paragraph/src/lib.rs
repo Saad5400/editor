@@ -159,6 +159,8 @@ pub fn text_size(node: &Node) -> Option<Au> {
     }
 }
 pub const KEEP_NEXT: &str = "keep-next";
+/// The block's letters are set without the font's kerning, as Word sets text its file does not ask to kern.
+pub const NO_KERN: &str = "no-kern";
 pub const KEEP_LINES: &str = "keep-lines";
 pub const PAGE_BREAK: &str = "page-break-before";
 
@@ -695,7 +697,7 @@ fn set_each(
 /// What a block of text may say of how it is set, beside where its lines stand and start: the
 /// names its settings are stored under, for whoever brings blocks with their settings from
 /// elsewhere.
-pub const SETTINGS: [&str; 18] = [
+pub const SETTINGS: [&str; 19] = [
     INDENT_START,
     INDENT_END,
     FIRST_LINE,
@@ -714,6 +716,7 @@ pub const SETTINGS: [&str; 18] = [
     KEEP_NEXT,
     KEEP_LINES,
     PAGE_BREAK,
+    NO_KERN,
 ];
 
 /// Whether a setting of `SETTINGS` may have this value, as the commands that say it would take it.
@@ -731,7 +734,7 @@ pub fn admits(name: &str, value: &AttrValue) -> bool {
         TABS => matches!(value, AttrValue::Str(said) if tabs_of(said).is_some()),
         BLOCK_FILL | EDGE_COLOR => is_color(value),
         BLOCK_EDGES => matches!(value, AttrValue::Str(said) if edges_of(said).is_some()),
-        KEEP_NEXT | KEEP_LINES | PAGE_BREAK => matches!(value, AttrValue::Bool(true)),
+        KEEP_NEXT | KEEP_LINES | PAGE_BREAK | NO_KERN => matches!(value, AttrValue::Bool(true)),
         _ => false,
     }
 }
@@ -814,6 +817,7 @@ impl Plugin for Paragraph {
             if let Some(size) = text_size(node) {
                 style.size = size;
             }
+            style.kern &= !flag(node, NO_KERN);
         });
         let on = || Scope::Only(vec![Name::new(TEXT_BLOCK)]);
         for name in [ALIGN, DIRECTION] {
@@ -823,7 +827,7 @@ impl Plugin for Paragraph {
         {
             r.attr(AttrSpec { name: Name::new(name), value: ValueType::Int, on: on() })?;
         }
-        for name in FLAGS {
+        for name in FLAGS.into_iter().chain([NO_KERN]) {
             r.attr(AttrSpec { name: Name::new(name), value: ValueType::Bool, on: on() })?;
         }
         // A page break before a block is before its first half.

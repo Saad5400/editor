@@ -534,6 +534,7 @@ fn a_paragraph_breaks_where_the_text_engine_breaks() {
         size: pt(12),
         object: None,
         under: Au::ZERO,
+        kern: true,
     });
     for text in [LATIN, ARABIC, MIXED] {
         let mut world = World::new(sheet(260, 2000));
@@ -1077,6 +1078,36 @@ fn the_look_of_text_reaches_the_page() {
     assert_eq!(glyph_runs(&world.drawn()[0])[0], (arabic.digest(), pt(12), Color::BLACK, 10));
     world.run(marks::TOGGLE_BOLD, &Args::new());
     assert_eq!(glyph_runs(&world.drawn()[0])[0], (latin.digest(), pt(12), Color::BLACK, 11));
+}
+
+#[test]
+fn a_block_that_says_so_is_set_without_kerning() {
+    let mut world = World::new(sheet(400, 2000));
+    world.write(&[""]);
+    let blocks = |second: AttrValue| {
+        let text = word("وزير وركا");
+        let said =
+            [("n", int(2)), ("0.n", int(1)), ("0.0.text", text.clone()), ("1.n", int(1)), ("1.0.text", text)];
+        brought(&said).with("1.no-kern", second)
+    };
+    world.run(paste::PASTE, &blocks(AttrValue::Bool(true)));
+    let list = paint(&world.settle()[0]);
+    let runs: Vec<Vec<Au>> = list
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Glyphs { glyphs, .. } => Some(glyphs.iter().map(|glyph| glyph.x).collect()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(runs.len(), 2, "{runs:?}");
+    assert_ne!(runs[0], runs[1], "Amiri's kerning moves letters of the first block, not of the second");
+    assert_eq!(
+        (world.attr(0, paragraph::NO_KERN), world.attr(1, paragraph::NO_KERN)),
+        (None, Some(AttrValue::Bool(true)))
+    );
+    let bad = blocks(AttrValue::Bool(false));
+    assert_eq!(world.try_run(paste::PASTE, &bad), Err(CommandError::BadArg(Arc::from("1.no-kern"))));
 }
 
 #[test]

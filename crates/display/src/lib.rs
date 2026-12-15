@@ -56,6 +56,8 @@ pub struct RunText {
     pub text: Arc<str>,
     /// For each glyph of the run, in the run's order, the bytes of `text` it stands for.
     pub ranges: Vec<(u32, u32)>,
+    /// Glyphs of the run, from and to, of words a gap inside would part for a reader of the page.
+    pub whole: Vec<(u32, u32)>,
 }
 
 /// Everything drawn on one page, in the order it is drawn.
@@ -81,9 +83,9 @@ impl List {
         self.items.push(item);
     }
 
-    /// Add a run of glyphs with the text it stands for.
-    pub fn push_run(&mut self, item: Item, text: &Arc<str>, ranges: Vec<(u32, u32)>) {
-        self.texts.push(RunText { item: self.items.len(), text: Arc::clone(text), ranges });
+    /// Add a run of glyphs with the text it stands for, and the words of it to keep whole.
+    pub fn push_run(&mut self, item: Item, text: &Arc<str>, ranges: Vec<(u32, u32)>, whole: Vec<(u32, u32)>) {
+        self.texts.push(RunText { item: self.items.len(), text: Arc::clone(text), ranges, whole });
         self.items.push(item);
     }
 

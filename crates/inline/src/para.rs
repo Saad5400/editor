@@ -813,6 +813,13 @@ impl Para {
             return;
         };
         if let Some(font) = &item.font {
+            let whole = whole_words(
+                &self.text,
+                &run.ranges,
+                &run.glyphs,
+                |id| font.advance(id, item.size),
+                item.size,
+            );
             let glyphs = Item::Glyphs {
                 font: font.digest(),
                 size: item.size,
@@ -821,9 +828,45 @@ impl Para {
                 y,
                 glyphs: run.glyphs,
             };
-            list.push_run(glyphs, &self.text, run.ranges);
+            list.push_run(glyphs, &self.text, run.ranges, whole);
         }
     }
+}
+
+/// Glyphs of words with a gap a reader of PDF would part them at (a twentieth of the size; kerning opens such gaps).
+fn whole_words(
+    text: &str,
+    ranges: &[(u32, u32)],
+    glyphs: &[GlyphAt],
+    advance: impl Fn(u32) -> Au,
+    size: Au,
+) -> Vec<(u32, u32)> {
+    let wide = Au(size.0.div_euclid(20));
+    let index = |at: usize| u32::try_from(at).unwrap_or(u32::MAX);
+    let parted = |a: (u32, u32), b: (u32, u32)| {
+        let span = usize::try_from(a.0.min(b.0)).ok().zip(usize::try_from(a.1.max(b.1)).ok());
+        let between = span.and_then(|(from, to)| text.get(from..to));
+        let touching = a == b || a.0 == b.1 || a.1 == b.0;
+        !touching || between.is_none_or(|said| said.chars().any(|c| c.is_whitespace() || c.is_control()))
+    };
+    let mut found = Vec::new();
+    let (mut start, mut reach, mut gapped) = (0usize, Au::ZERO, false);
+    for (at, glyph) in glyphs.iter().enumerate() {
+        let pair = at.checked_sub(1).and_then(|last| ranges.get(last).zip(ranges.get(at)));
+        if pair.is_none_or(|(a, b)| parted(*a, *b)) {
+            if gapped {
+                found.push((index(start), index(at)));
+            }
+            (start, reach, gapped) = (at, glyph.x, false);
+        }
+        let width = advance(glyph.id);
+        gapped |= at > start && width > Au::ZERO && glyph.x.minus(reach) > wide;
+        reach = reach.max(glyph.x.plus(width));
+    }
+    if gapped {
+        found.push((index(start), index(glyphs.len())));
+    }
+    found
 }
 
 impl Drawn {

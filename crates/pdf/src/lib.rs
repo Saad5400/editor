@@ -3,7 +3,9 @@
 
 mod ink;
 
-use std::collections::BTreeMap;
+use core::ops::Range;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ed_base::Au;
 use ed_display::{Color, GlyphAt, Item, List};
@@ -138,6 +140,8 @@ struct Writer<'a> {
     sources: &'a Sources<'a>,
     fonts: BTreeMap<u128, Font>,
     images: BTreeMap<String, Option<Image>>,
+    /// Glyphs the file already says the text of: only such a glyph may lead a word told whole.
+    seen: BTreeSet<(u128, u32)>,
 }
 
 impl Writer<'_> {
@@ -156,6 +160,58 @@ impl Writer<'_> {
         let font = font.ok_or(ExportError::Font(digest))?;
         self.fonts.insert(digest, font.clone());
         Ok(font)
+    }
+
+    /// The text of each glyph, a word with a gap inside told as one (`ActualText`) once its glyphs were told before.
+    fn kept_whole<'k>(
+        &mut self,
+        font: u128,
+        glyphs: &[GlyphAt],
+        known: &'k ed_display::RunText,
+    ) -> (Vec<(u32, u32)>, Cow<'k, str>) {
+        let (mut ranges, mut text) = (known.ranges.clone(), Cow::Borrowed(&*known.text));
+        let mut told = 0;
+        for (from, to) in &known.whole {
+            let (from, to) = (usize::try_from(*from).unwrap_or(0), usize::try_from(*to).unwrap_or(0));
+            self.tell(font, glyphs, &ranges, told..from);
+            told = told.max(to);
+            let (Some(word), Some(texts)) = (glyphs.get(from..to), ranges.get_mut(from..to)) else {
+                continue;
+            };
+            // Readers without `ActualText` read each glyph by the text the file told for it before.
+            if !word.iter().all(|glyph| self.seen.contains(&(font, glyph.id))) {
+                told = from;
+                continue;
+            }
+            let start = texts.iter().map(|range| range.0).min().unwrap_or(0);
+            let end = texts.iter().map(|range| range.1).max().unwrap_or(0);
+            let backwards = texts.first().zip(texts.last()).is_some_and(|(first, last)| first.0 > last.0);
+            let said = usize::try_from(start)
+                .ok()
+                .zip(usize::try_from(end).ok())
+                .and_then(|(s, e)| known.text.get(s..e));
+            match said.filter(|_| backwards) {
+                // Readers lay a word's told letters out from the left, as right-to-left glyphs are drawn.
+                Some(said) => {
+                    let from = u32::try_from(text.len()).unwrap_or(u32::MAX);
+                    text.to_mut().extend(backwards_by_letter(said));
+                    texts.fill((from, u32::try_from(text.len()).unwrap_or(u32::MAX)));
+                }
+                None => texts.fill((start, end)),
+            }
+        }
+        self.tell(font, glyphs, &ranges, told..glyphs.len());
+        (ranges, text)
+    }
+
+    /// The glyphs whose text the file tells, being the first of theirs.
+    fn tell(&mut self, font: u128, glyphs: &[GlyphAt], ranges: &[(u32, u32)], which: Range<usize>) {
+        for at in which {
+            let first = at == 0 || ranges.get(at) != ranges.get(at.saturating_sub(1));
+            if let Some(glyph) = glyphs.get(at).filter(|_| first) {
+                self.seen.insert((font, glyph.id));
+            }
+        }
     }
 
     /// A picture by its address; `None` if its file is not at hand or is no picture.
@@ -199,7 +255,14 @@ impl Writer<'_> {
                     let (of, heavy, slanted) = (self.sources.styled)(*font).unwrap_or((*font, false, false));
                     let font = self.font(of)?;
                     let known = list.text_of(index);
-                    let run = placed(glyphs, *size, known.map(|known| known.ranges.as_slice()));
+                    let (ranges, text) = match known {
+                        Some(known) => {
+                            let (ranges, text) = self.kept_whole(of, glyphs, known);
+                            (Some(ranges), text)
+                        }
+                        None => (None, Cow::Borrowed("")),
+                    };
+                    let run = placed(glyphs, *size, ranges.as_deref());
                     let first = glyphs.first().map_or(Au::ZERO, |glyph| glyph.x);
                     let start = Point::from_xy(pt(*x) + pt(first), pt(*y));
                     surface.set_fill(Some(fill(*color)));
@@ -210,14 +273,7 @@ impl Writer<'_> {
                         let lean = Transform::from_row(1.0, 0.0, -SLANT, 1.0, SLANT * pt(*y), 0.0);
                         surface.push_transform(&lean);
                     }
-                    surface.draw_glyphs(
-                        start,
-                        &run,
-                        font,
-                        known.map_or("", |known| &known.text),
-                        pt(*size),
-                        false,
-                    );
+                    surface.draw_glyphs(start, &run, font, &text, pt(*size), false);
                     if slanted {
                         surface.pop();
                     }
@@ -312,6 +368,19 @@ pub fn export_with(
     export_sized(pages, &vec![(width, height); pages.len()], sources, marks)
 }
 
+/// A text's letters last to first, each with the marks set on it.
+fn backwards_by_letter(text: &str) -> impl Iterator<Item = char> + '_ {
+    let starts = text.char_indices().filter(|(_, c)| !marks(*c)).map(|(at, _)| at);
+    let ends = starts.clone().skip(1).chain([text.len()]);
+    let letters: Vec<&str> = starts.zip(ends).filter_map(|(from, to)| text.get(from..to)).collect();
+    letters.into_iter().rev().flat_map(str::chars)
+}
+
+/// Whether a character is a mark set on the letter before it, as the scripts the editor sets have them.
+fn marks(c: char) -> bool {
+    matches!(c, '\u{300}'..='\u{36f}' | '\u{591}'..='\u{5c7}' | '\u{610}'..='\u{61a}' | '\u{64b}'..='\u{65f}' | '\u{670}' | '\u{6d6}'..='\u{6ed}' | '\u{8d3}'..='\u{8ff}' | '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}' | '\u{fe20}'..='\u{fe2f}')
+}
+
 /// As [`export_with`], each page as large as `sizes` says for it — its width and its height;
 /// a page with no size said is as large as the first.
 pub fn export_sized(
@@ -325,7 +394,8 @@ pub fn export_sized(
             sizes.get(number).or_else(|| sizes.first()).copied().ok_or(ExportError::Sheet)?;
         PageSettings::from_wh(pt(width), pt(height)).ok_or(ExportError::Sheet)
     };
-    let mut writer = Writer { sources, fonts: BTreeMap::new(), images: BTreeMap::new() };
+    let mut writer =
+        Writer { sources, fonts: BTreeMap::new(), images: BTreeMap::new(), seen: BTreeSet::new() };
     let mut document = Document::new();
     for (number, list) in pages.iter().enumerate() {
         let mut page = document.start_page_with(sheet(number)?);

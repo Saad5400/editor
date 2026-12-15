@@ -246,7 +246,7 @@ function setOf(element, fromRight) {
 
 /** The settings of a paragraph a page of this editor writes out with it. */
 const SET = ['indent-start', 'indent-end', 'first-line', 'hanging', 'space-before', 'space-after', 'line-percent', 'line-exact', 'line-of-size', 'line-least', 'text-size', 'page-width', 'page-height', 'margin-top', 'margin-bottom', 'margin-start', 'margin-end', 'page-number-start'];
-const FLAGS = ['keep-next', 'keep-lines', 'page-break-before', 'section'];
+const FLAGS = ['keep-next', 'keep-lines', 'page-break-before', 'section', 'no-kern'];
 /** What a block that starts a section says in words (ADR 0068). */
 const SECTION_WORDS = ['page-numbers', 'page-number-digits', 'page-number-text'];
 

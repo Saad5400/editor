@@ -157,9 +157,11 @@ fn look_of(look: &TextStyle, rtl: bool, fill: Option<Color>) -> String {
     // sets smaller itself: its size is said as it was before it was made two thirds as large.
     let raised = look.rise != Au::ZERO;
     let size = halves(if raised { Au(look.size.0.saturating_mul(3).div_euclid(2)) } else { look.size });
+    // Word kerns text from the size `w:kern` says, here from one point; LibreOffice kerns where it is said at all.
+    let kern = if look.kern { r#"<w:kern w:val="2"/>"# } else { "" };
     let _ = write!(
         out,
-        r#"<w:color w:val="{}"/><w:sz w:val="{size}"/><w:szCs w:val="{size}"/>"#,
+        r#"<w:color w:val="{}"/>{kern}<w:sz w:val="{size}"/><w:szCs w:val="{size}"/>"#,
         hex(look.color)
     );
     if look.underline {

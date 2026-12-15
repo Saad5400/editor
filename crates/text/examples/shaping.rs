@@ -25,6 +25,7 @@ fn main() {
         size: Au::points(12),
         object: None,
         under: Au::ZERO,
+        kern: true,
     });
     let arabic = "يلتزم الطرف الثاني بسداد كامل المبلغ المتفق عليه خلال ثلاثين يوماً من تاريخ توقيع هذا العقد. "
         .repeat(3);

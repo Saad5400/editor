@@ -37,6 +37,8 @@ def has(words):
 check('the title can be read', has('عقد تقديم خدمات'), plain[:200])
 check('Arabic words come out whole and in order', has('يلتزم الطرف الثاني') and has('تاريخ النفاذ'), plain[:400])
 check('Latin words inside Arabic text come out', has('Second Party') and has('12,500'))
+words = ''.join(' ' if ord(c) in MARKS else c for c in text).split()
+check('a word whose letters the font kerns apart is still read as one word', 'ريال' in words and 'ويتفق' in words, [w for w in words if 'يال' in w or 'يتفق' in w][:6])
 check('the numbers of the clauses are there', has('1.1') and has('البند الأول'))
 check('the cells of the table are there', has('First Party') and has('الطرف الأول'))
 for number in range(1, pages + 1):

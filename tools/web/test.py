@@ -5579,7 +5579,7 @@ def main():
         # what the file says of every paragraph — indents, room, lines, tabs, the size of the text.
         import io, zipfile
         W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
-        styles = f'''<w:styles {W}><w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="22"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="259" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>
+        styles = f'''<w:styles {W}><w:docDefaults><w:rPrDefault><w:rPr><w:kern w:val="24"/><w:sz w:val="22"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="259" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>
             <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
             <w:style w:type="paragraph" w:styleId="Body"><w:name w:val="Body"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="240" w:line="360" w:lineRule="auto"/><w:ind w:left="720"/><w:tabs><w:tab w:val="left" w:pos="2000"/><w:tab w:val="right" w:leader="dot" w:pos="9000"/></w:tabs></w:pPr><w:rPr><w:sz w:val="28"/><w:b/></w:rPr></w:style>
             <w:style w:type="paragraph" w:styleId="Body2"><w:name w:val="Body 2"/><w:basedOn w:val="Body"/><w:pPr><w:ind w:firstLine="360"/><w:keepNext/><w:tabs><w:tab w:val="clear" w:pos="2000"/></w:tabs></w:pPr></w:style>
@@ -5652,9 +5652,10 @@ def main():
         }""", base64.b64encode(packed_styles.getvalue()).decode())
         first, second, third = (styled['said'] + [{}, {}, {}])[:3]
         expected_first = {'indent-start': 36 * 64, 'first-line': 18 * 64, 'space-after': 12 * 64, 'line-percent': 150, 'keep-next': True, 'tabs': '28800:e:d', 'text-size': 14 * 64}
-        expected_second = {'space-after': 8 * 64, 'line-exact': 14 * 64, 'text-size': 11 * 64}
-        expected_third = {'space-before': 5 * 64, 'space-after': 8 * 64, 'line-least': 15 * 64, 'hanging': 10 * 64, 'page-break-before': True, 'text-size': 11 * 64}
-        check('a Word file\'s paragraphs are set as its styles say', styled['done'] is True and styled['texts'][:3] == ['styled\tloud', 'usual', 'own'] and first.get('attrs') == expected_first and first.get('props', {}).get('bold') is True and second.get('attrs') == expected_second and third.get('attrs') == expected_third and styled['loud'].get('size') == 20 * 64 and styled['loud'].get('italic') is True and styled['loud'].get('bold') is True, styled)
+        # Kerned from 12 points on: the larger text of the first paragraph is, the others' is not.
+        expected_second = {'space-after': 8 * 64, 'line-exact': 14 * 64, 'text-size': 11 * 64, 'no-kern': True}
+        expected_third = {'space-before': 5 * 64, 'space-after': 8 * 64, 'line-least': 15 * 64, 'hanging': 10 * 64, 'page-break-before': True, 'text-size': 11 * 64, 'no-kern': True}
+        check('a Word file\'s paragraphs are set as its styles say, kerned where it asks', styled['done'] is True and styled['texts'][:3] == ['styled\tloud', 'usual', 'own'] and first.get('attrs') == expected_first and first.get('props', {}).get('bold') is True and second.get('attrs') == expected_second and third.get('attrs') == expected_third and styled['loud'].get('size') == 20 * 64 and styled['loud'].get('italic') is True and styled['loud'].get('bold') is True, styled)
         check('and a note of the file is a note here, with its words', styled['notes'] == [[1, 'Said in a note, in two paragraphs & = 100%.']] and any(text == 'noted\ufffc and on' for text in styled['texts']), (styled['notes'], styled['texts'][-4:]))
         check('and what stands at the head and the foot of its pages, the first page\'s own too, with the numbers it counts', styled['ends'] == [['head', False, False, 'Page {page}\nsecond line'], ['head', True, False, 'First only'], ['foot', False, True, 'of {pages}']], styled['ends'])
         table_said = re.sub(r'</?span[^>]*>| dir="ltr"| data-ed-set="[^"]*"', '', styled.get('table', ''))

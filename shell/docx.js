@@ -261,6 +261,11 @@ function settingsOf(sources, runs) {
     if (size >= 2 && size <= 800) {
         set['text-size'] = Math.round(size * 32);
     }
+    // Word kerns text only from the size its `kern` says, in half points too; ten points where none is said.
+    const kern = Number(firstValue(runs, 'kern', 'val'));
+    if (!(kern > 0 && (size >= 2 ? size : 20) >= kern)) {
+        set['no-kern'] = true;
+    }
     return set;
 }
 

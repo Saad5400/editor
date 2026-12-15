@@ -373,6 +373,7 @@ fn text_keeps_its_look() {
         highlight: Some(Color(0xFFFF_00FF)),
         rise: Au::ZERO,
         object: None,
+        kern: false,
     };
     let said = only(Passage {
         text: vec![Stretch { text: Arc::from("x"), look, link: None, change: None, foot: None }],
@@ -426,7 +427,7 @@ fn text_keeps_its_look() {
         parts["word/_rels/header1.xml.rels"].contains(r#"Target="https://h.example" TargetMode="External""#)
     );
     assert!(!parts["word/_rels/document.xml.rels"].contains("hyperlink"));
-    // Plain text says only its colour and its size; a colour that cannot be seen is not laid.
+    // Plain text says only its colour, that it is kerned and its size; a colour that cannot be seen is not laid.
     let unseen = TextStyle { highlight: Some(Color(0xFFFF_0000)), ..TextStyle::default() };
     let said = only(Passage {
         text: vec![Stretch { text: Arc::from("x"), look: unseen, link: None, change: None, foot: None }],
@@ -435,7 +436,7 @@ fn text_keeps_its_look() {
     let run = &said[said.find("<w:r>").unwrap()..];
     assert!(
         run.starts_with(
-            r#"<w:r><w:rPr><w:color w:val="000000"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr>"#
+            r#"<w:r><w:rPr><w:color w:val="000000"/><w:kern w:val="2"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr>"#
         ),
         "{run}"
     );
