@@ -13989,9 +13989,9 @@ fn word_keeps_a_continuation_with_the_next_paragraph_before_a_short_final_sheet(
 }
 
 #[test]
-fn word_projects_uniform_tall_font_lines_without_freezing_mixed_sizes() {
+fn word_projects_a_line_of_a_tall_font_as_tall_as_it_is_set_with_its_sizes_mixed_or_not() {
     use ed_api::inline::{Leading, Piece};
-    for (to, expected) in [(4, Leading::Exact(pt(24))), (2, Leading::OfSize(1500))] {
+    for (to, expected) in [(4, Leading::Exact(pt(24))), (2, Leading::Exact(pt(24)))] {
         let mut world = World::new(sheet(260, 500));
         world.write(&["abcd"]);
         world.run(paragraph::SET_LINE_HEIGHT, &Args::new().with("of-size", int(1500)));
@@ -14124,9 +14124,29 @@ fn word_preserves_the_depth_of_a_wrapped_paragraph_with_a_taller_first_word() {
 }
 
 #[test]
-fn word_uses_the_native_minimum_for_larger_uniform_runs_on_a_short_ending() {
+fn word_is_given_the_height_of_lines_that_are_all_as_tall() {
     use ed_api::inline::{Leading, Piece};
-    for (scale, expected) in [(1300, Leading::OfSize(1625)), (1600, Leading::Exact(pt(24)))] {
+    // Lines of one size, a share of it shorter than its font asks: a reader would set them as its font asks.
+    for (scale, size, rows) in [(1000, 12, LATIN), (1300, 15, LATIN), (1400, 15, "abcd")] {
+        let mut world = World::new(sheet(260, 1000));
+        world.write(&[rows]);
+        world.run(paragraph::SET_LINE_HEIGHT, &Args::new().with("of-size", int(scale)));
+        world.pick(0, 0, rows.len());
+        world.run(marks::SET_FONT, &Args::new().with("value", word("amiri")));
+        world.run(marks::SET_SIZE, &Args::new().with("value", int(i64::from(pt(size).0))));
+        world.settle();
+        let projected = world.registry.prose_on_pages(world.doc(), &world.pages);
+        let Piece::Text(p) = &projected.body[0] else { panic!("expected paragraph") };
+        let tall = Au(i32::try_from(i64::from(pt(size).0) * scale / 1000).unwrap());
+        assert_eq!(p.block.leading, Leading::Exact(tall), "{scale} {size}");
+    }
+}
+
+#[test]
+fn word_is_given_the_height_of_larger_uniform_runs_on_a_short_ending() {
+    use ed_api::inline::{Leading, Piece};
+    for (scale, expected) in [(1300, Leading::Exact(Au(pt(15).0 * 13 / 10))), (1600, Leading::Exact(pt(24)))]
+    {
         let mut world = World::new(sheet(260, 1000));
         world.write(&[LATIN]);
         world.run(paragraph::SET_LINE_HEIGHT, &Args::new().with("of-size", int(scale)));

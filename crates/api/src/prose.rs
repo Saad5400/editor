@@ -470,7 +470,9 @@ fn project_pages(
 // layout shares that extra height above and below its baseline. Account
 // for the first half in the available gap, leaving the drawing free to grow.
 fn project_spacing(p: &mut Passage, para: &ed_inline::Para) {
-    let ed_inline::Leading::OfSize(thousandths) = p.block.leading else { return };
+    if !matches!(p.block.leading, ed_inline::Leading::OfSize(_)) {
+        return;
+    }
     let Some(row) = para.rows.first() else { return };
     let lead = row.height;
     let size = row.line.size;
@@ -487,18 +489,11 @@ fn project_spacing(p: &mut Passage, para: &ed_inline::Para) {
         let below = para.shaped.strut.1;
         p.block.rules.space_before = p.block.rules.space_before.minus(Au(below.0.div_euclid(2)));
     }
-    let Some(first) = p.text.iter().find(|s| s.look.object.is_none()) else { return };
-    // For a uniform font with tall ascenders, an at-least line can grow
-    // past its requested depth. Preserve the actual line height only when
-    // there is 1.5 em of room for every run. Leave mixed typography alone.
-    let nominal = i64::from(p.look.size.0).saturating_mul(i64::from(thousandths)).div_euclid(1000);
-    if i64::from(size.0).saturating_mul(3) > nominal.saturating_mul(2)
-        && thousandths >= 1500
-        && row.line.ascent.plus(row.line.descent) > lead
-        && para.rows.iter().all(|r| r.height == lead && r.line.tall == Au::ZERO && r.line.size == size)
+    // Lines all as tall are written so, exactly: Word would make them as tall as its font's own metrics ask.
+    if para.rows.iter().all(|r| r.height == lead && r.line.tall == Au::ZERO)
         && p.text.iter().all(|s| match &s.look.object {
-            Some(o) => o.float.is_some(),
-            None => s.look.rise == Au::ZERO && s.look.size == size && s.look.families == first.look.families,
+            Some(o) => o.float.is_some() || matches!(o.shown, ed_inline::Shown::Boxed { .. }),
+            None => s.look.rise == Au::ZERO,
         })
     {
         p.block.leading = ed_inline::Leading::Exact(lead);
