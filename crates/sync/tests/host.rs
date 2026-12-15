@@ -122,6 +122,11 @@ fn what_was_saved_is_not_taken_again_and_a_save_drops_what_it_kept() {
     page.submit(&insert(100, 2, 2)).unwrap();
     page.saved(1);
     assert_eq!(page.unsaved().iter().map(|(seq, _)| *seq).collect::<Vec<_>>(), [2]);
+    // The log keeps only what came after the save: a page behind it starts again from the saved document.
+    assert!(page.log_since(0).is_none());
+    assert!(page.log_since(1).is_some_and(|log| log.len() == 1 && log[0].seq == 2));
+    assert!(matches!(page.submit(&insert(100, 1, 1)), Err(SubmitError::Stale)));
+    assert_eq!(page.submit(&insert(100, 2, 2)).unwrap().seq, 2);
     let acked = page.acked();
     let mut next =
         Host::resume(&page.state().snapshot(), 2, 2, 1, acked, Arc::new(AllowAll), Arc::new(Marks)).unwrap();

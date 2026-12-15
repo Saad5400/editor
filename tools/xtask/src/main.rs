@@ -197,8 +197,9 @@ fn main() -> ExitCode {
         "monkey-test" => web().and_then(|()| monkey_test()),
         "pdf-test" => pdf_test(),
         "sync-test" => web().and_then(|()| sync_test()),
+        "peers-test" => peers_test(),
         "docx-test" => docx_test(),
-        _ => Err("usage: cargo xtask <arch-check|ci|all|wasm-test|web|site|web-test|webkit-test|firefox-test|monkey-test|pdf-test|docx-test|sync-test>"
+        _ => Err("usage: cargo xtask <arch-check|ci|all|wasm-test|web|site|web-test|webkit-test|firefox-test|monkey-test|pdf-test|docx-test|sync-test|peers-test>"
             .to_owned()),
     };
     match result {
@@ -231,7 +232,7 @@ fn ci() -> Result<(), String> {
 /// browser pages writing through a server. What a change is held against before it is called done.
 fn all() -> Result<(), String> {
     type Check = (&'static str, fn() -> Result<(), String>);
-    let checks: [Check; 7] = [
+    let checks: [Check; 8] = [
         ("ci", ci),
         ("pdf-test", pdf_test),
         ("docx-test", docx_test),
@@ -239,6 +240,7 @@ fn all() -> Result<(), String> {
         ("webkit-test", webkit_test),
         ("firefox-test", firefox_test),
         ("sync-test", sync_test),
+        ("peers-test", peers_test),
     ];
     for (name, check) in checks {
         println!("==== {name}");
@@ -355,6 +357,12 @@ fn sync_test() -> Result<(), String> {
     let dir = std::env::var("CARGO_TARGET_DIR").unwrap_or_else(|_| "target".to_owned());
     let (server, migrate) = (format!("{dir}/debug/ed-clm-server"), format!("{dir}/debug/ed-clm-migrate"));
     run("uv", &["run", "--with", PLAYWRIGHT, "python3", "tools/web/sync.py", &server, &migrate])
+}
+
+/// Pages writing together with no server, faked around `shell/peers.js`: none speaks, writes or opens a
+/// path as another. Needs `node`.
+fn peers_test() -> Result<(), String> {
+    run("node", &["tools/web/peers.mjs"])
 }
 
 /// Write the contract example as a PDF and check the file with tools from outside: its pages, the text

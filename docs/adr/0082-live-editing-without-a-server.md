@@ -31,6 +31,17 @@ one writer at a time. Supersedes, for an application that runs no server, ADRs 0
    The application's channel also introduces the pages to each other.
 7. **The application's word is the only "saved".** A page drops what it kept of its own only when
    the application says a save took it (`acked`), by its event or by asking.
+8. **A key per page.** Each page makes an ECDSA P-256 key that never leaves it and gives the
+   application its public half at `join`; the application keeps it as that actor's and hands it to
+   any page that asks (`keys`). The page signs every frame, every offer and answer of the direct
+   path (which name its DTLS fingerprint), and every transaction its writer makes. A page takes a
+   frame or an offer only when it is signed by the page it names, a host orders a transaction only
+   when its own writer signed it, and the application replays a save only when every transaction in
+   it is signed by its writer's page, and a writer's lone save only with that writer's own. So no
+   page, the host included, speaks, opens a path, or writes as another.
+9. **The host's log starts at the save.** When the application says it saved commit `n`, the host
+   drops the commits up to `n`: a page behind them starts again from the saved document and takes
+   what came after from the host.
 
 ## Enforced by
 
@@ -39,6 +50,8 @@ one writer at a time. Supersedes, for an application that runs no server, ADRs 0
 | 2 | `a_save_keeps_what_writers_did_drops_what_others_did_and_takes_nothing_twice` (`bindings/cli/tests/standard.rs`), `save_keeps_what_an_editor_wrote_and_drops_what_a_reader_wrote` (`bindings/cli/tests/clm.rs`), `the_application_replaying_what_a_host_made_gets_its_state_and_drops_only_who_may_not_write` |
 | 3 | `two_terms_repair_with_ids_of_their_own`, `a_resumed_host_takes_up_the_repair_counter_the_application_kept` (`crates/sync/tests/host.rs`) |
 | 1, 5 | `a_page_holding_the_lease_orders_writers_and_refuses_who_the_application_said_may_not` (`bindings/wasm/tests/host.rs`); the page's side is `shell/peers.js`, taken by `mount` as `options.peers` |
+| 8 | `cargo xtask peers-test` (`tools/web/peers.mjs`): no page writes, speaks as the host, or opens or closes a path as another |
+| 9 | `what_was_saved_is_not_taken_again_and_a_save_drops_what_it_kept` (`crates/sync/tests/host.rs`) |
 
 The application keeps the term, the lease, the saved sequence number, `acked` and `repair_next`
 with its document, and checks them in the same transaction as it writes the document: a save of a
@@ -46,7 +59,7 @@ term that is over is refused before anything is replayed.
 
 ## Not built yet
 
-A host's log grows for the whole term: nothing checkpoints it. A writer can still write as another
-writer of the same term (the key is the term's, not the writer's). Commits held only by a page that
-left, when neither the writer nor the next host has them, are lost with it; their writer's page
-sends them again until the application says they were saved.
+Commits held only by a page that left, when neither the writer nor the next host has them, are lost
+with it; their writer's page sends them again until the application says they were saved. The host
+is trusted with the order and with what it shows live: the repairs in its commits are its own, and
+only the application's replay of the signed transactions is saved.

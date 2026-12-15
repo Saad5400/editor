@@ -98,8 +98,9 @@ impl Host {
         &self.made
     }
 
-    /// The application saved every commit up to `seq`.
+    /// The application saved every commit up to `seq`: they leave the log, so it never outgrows a save.
     pub fn saved(&mut self, seq: u64) {
         self.made.retain(|(made, _)| *made > seq);
+        self.sequencer.forget_through(seq);
     }
 }

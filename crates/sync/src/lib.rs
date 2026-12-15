@@ -121,6 +121,25 @@ impl Sequencer {
         self
     }
 
+    /// Drop the commits up to `seq` from the log, as a checkpoint does with no store: a client behind
+    /// them starts again from a snapshot, and one of their transactions sent again is stale.
+    pub fn forget_through(&mut self, seq: u64) {
+        let Some(gone) = seq.min(self.seq()).checked_sub(self.base).and_then(|n| usize::try_from(n).ok())
+        else {
+            return;
+        };
+        self.acked = self.all_acked();
+        self.log.drain(..gone);
+        self.base = self.base.saturating_add(u64::try_from(gone).unwrap_or(u64::MAX));
+        self.by_txn = self
+            .log
+            .iter()
+            .enumerate()
+            .filter(|(_, commit)| commit.txn != 0)
+            .map(|(index, commit)| ((commit.actor, commit.txn), index))
+            .collect();
+    }
+
     /// Per actor, the last transaction committed, before the checkpoint or since.
     pub fn all_acked(&self) -> BTreeMap<ActorId, u64> {
         let mut acked = self.acked.clone();
