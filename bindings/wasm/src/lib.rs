@@ -21,6 +21,7 @@
 //! then one word per record: 0 nothing to do, 1 the selection changed, 2 the document changed, 3 refused,
 //! followed by the reason as a string.
 
+pub mod host;
 mod wire;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -2776,6 +2777,84 @@ macro_rules! export {
 
             pub fn seq(&self) -> u64 {
                 self.0.seq()
+            }
+        }
+
+        /// The sequencer of a term the application granted this page (ADR 0082).
+        #[wasm_bindgen]
+        #[derive(Debug)]
+        pub struct Host($crate::host::Sequencing);
+
+        #[wasm_bindgen]
+        impl Host {
+            #[wasm_bindgen(constructor)]
+            #[allow(clippy::too_many_arguments, reason = "each is what the application said")]
+            pub fn resume(
+                snapshot: &[u8],
+                seq: u64,
+                term: u64,
+                repair_next: u64,
+                acked: &str,
+                writers: &str,
+                seats: &str,
+            ) -> Result<Host, JsError> {
+                $crate::host::Sequencing::resume(
+                    &$plugins(),
+                    $seated,
+                    snapshot,
+                    seq,
+                    term,
+                    repair_next,
+                    acked,
+                    writers,
+                    seats,
+                )
+                .map(Host)
+                .map_err(|reason| JsError::new(&reason))
+            }
+
+            pub fn submit(&mut self, txn: &[u8]) -> Vec<u8> {
+                self.0.submit(txn)
+            }
+
+            pub fn log_since(&self, seq: u64) -> Vec<u8> {
+                self.0.log_since(seq)
+            }
+
+            pub fn unsaved(&self) -> Vec<u8> {
+                self.0.unsaved()
+            }
+
+            pub fn saved(&mut self, seq: u64) {
+                self.0.saved(seq);
+            }
+
+            pub fn seq(&self) -> u64 {
+                self.0.seq()
+            }
+
+            pub fn term(&self) -> u64 {
+                self.0.term()
+            }
+
+            pub fn repair_next(&self) -> u64 {
+                self.0.repair_next()
+            }
+
+            pub fn state_hash(&self) -> String {
+                self.0.state_hash()
+            }
+
+            pub fn acked(&self) -> String {
+                self.0.acked()
+            }
+
+            pub fn snapshot(&self) -> Vec<u8> {
+                self.0.snapshot()
+            }
+
+            pub fn carried(commit: &[u8], own: u32) -> Vec<u8> {
+                $crate::host::Sequencing::carried(commit, own)
             }
         }
     };

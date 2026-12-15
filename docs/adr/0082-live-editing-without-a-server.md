@@ -38,7 +38,15 @@ one writer at a time. Supersedes, for an application that runs no server, ADRs 0
 | --- | --- |
 | 2 | `a_save_keeps_what_writers_did_drops_what_others_did_and_takes_nothing_twice` (`bindings/cli/tests/standard.rs`), `save_keeps_what_an_editor_wrote_and_drops_what_a_reader_wrote` (`bindings/cli/tests/clm.rs`), `the_application_replaying_what_a_host_made_gets_its_state_and_drops_only_who_may_not_write` |
 | 3 | `two_terms_repair_with_ids_of_their_own`, `a_resumed_host_takes_up_the_repair_counter_the_application_kept` (`crates/sync/tests/host.rs`) |
+| 1, 5 | `a_page_holding_the_lease_orders_writers_and_refuses_who_the_application_said_may_not` (`bindings/wasm/tests/host.rs`); the page's side is `shell/peers.js`, taken by `mount` as `options.peers` |
+
+The application keeps the term, the lease, the saved sequence number, `acked` and `repair_next`
+with its document, and checks them in the same transaction as it writes the document: a save of a
+term that is over is refused before anything is replayed.
 
 ## Not built yet
 
-See the step list in the design this came from; what is built is listed above.
+A host's log grows for the whole term: nothing checkpoints it. A writer can still write as another
+writer of the same term (the key is the term's, not the writer's). Commits held only by a page that
+left, when neither the writer nor the next host has them, are lost with it; their writer's page
+sends them again until the application says they were saved.

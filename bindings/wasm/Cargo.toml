@@ -13,11 +13,11 @@ ed-engine.workspace = true
 ed-html.workspace = true
 ed-layout.workspace = true
 ed-model.workspace = true
+ed-sync.workspace = true
 ed-text.workspace = true
 
 [dev-dependencies]
 ed-product-clm.workspace = true
-ed-sync.workspace = true
 ed-testkit.workspace = true
 
 [lints]

@@ -1,10 +1,11 @@
 // The editor, put on a page in one call: the engine, its fonts, the page's view, and — for a document
 // the server keeps — the link to its room. What an application imports.
 
-import init, { Engine } from './pkg/ed_clm_wasm.js';
+import init, { Engine, Host } from './pkg/ed_clm_wasm.js';
 import { EditorView } from './editor.js';
 import { Request, answers } from './wire.js';
 import { join } from './sync.js';
+import { peers } from './peers.js';
 
 let started = null;
 /** A window narrower than this, in pixels, is a telephone's. */
@@ -34,6 +35,9 @@ const key = (family) => [...String(family)].filter((sign) => /[\p{L}\p{N}]/u.tes
  * version's snapshot — the page shows `snapshot` read against it: what was taken out since stands
  * in the text again where it was, struck through in red, what was written since has green behind
  * it, and `view.differences()` tells each. Such a page is for reading: its document is nobody's.
+ *
+ * Or, for a document written together with no server, `peers`: what `peers()` of `peers.js` takes
+ * from the application — its requests and its channel (ADR 0082).
  *
  * `who`: the name this user's suggestions are made under. In the seat of a suggester the user
  * suggests from the start; anyone else does once the application says `view.suggest(true, who)`.
@@ -107,7 +111,11 @@ export async function mount(host, options = {}) {
     // The small program, the room and the first fonts are asked for at once, none waiting for another.
     const timing = { start: performance.now() };
     started ??= init();
-    const joining = server ? join(server, doc, pass) : null;
+    const joining = server
+        ? join(server, doc, pass)
+        : options.peers
+          ? peers({ ...options.peers, Host, ready: started, who: options.who })
+          : null;
     const bytes = new Map();
     const fetchFont = (font) => {
         if (!bytes.has(font.url)) {

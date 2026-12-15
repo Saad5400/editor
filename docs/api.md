@@ -13,6 +13,7 @@ The browser side is plain ES modules in `shell/`. Import what you need; nothing 
 | `ruler.js` | `ruler(view, host, { lang, unit: 'cm' \| 'in', words })` → `{ element, refresh, destroy }` |
 | `spell.js` | `speller(view, options)` → `{ check, known, suggest, ignore, wordAt, show, shown, destroy }` |
 | `sync.js` | `join(url, doc, pass)`: the link to a server room (`mount` calls it for you) |
+| `peers.js` | `peers(options)`: writing together with no server, the pages talking to each other and the application granting one the lease and keeping the saves (ADR 0082; `mount` calls it for you with `options.peers`) |
 
 Conventions: lengths are 1/64 point, colours `0xRRGGBBAA`, text offsets UTF-16 units, pages
 counted from 0. Records that describe a place carry `page, x, y, width, height`.

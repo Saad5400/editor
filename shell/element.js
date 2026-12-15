@@ -26,7 +26,8 @@
 // show, in the seat the attribute `seat` names), `against` (with `snapshot`: an earlier version to show
 // it against, what went and what came marked — also where the two share no history) and `askLink` (a function that, given the address a link leads to
 // now, answers the one it should lead to, `''` for none, `null` for never mind — the
-// application's own box in place of the browser's).
+// application's own box in place of the browser's), and `peers` (a document written together with no
+// server: what `peers()` of `peers.js` takes).
 //
 // `tools` (what the bar holds, where names are not enough: as `toolbar()` in `toolbar.js` takes
 // its `items`), `toolWords` (words of the bar to say otherwise, by item name) and `menuOptions`
@@ -79,6 +80,7 @@ class EdEditor extends HTMLElement {
         this.findOptions = null;
         this.menus = null;
         this.opening = null;
+        this.peers = null;
     }
 
     connectedCallback() {
@@ -133,6 +135,7 @@ class EdEditor extends HTMLElement {
         try {
             const { view, link, seat } = await mount(host, {
                 server: said('server'),
+                peers: this.peers ?? undefined,
                 doc: said('doc'),
                 pass,
                 who: said('who') ?? '',
