@@ -487,6 +487,16 @@ fn cell_paras(pages: &ed_layout::Paginator) -> BTreeMap<ed_model::NodeId, Arc<ed
 }
 
 fn project_spacing(p: &mut Passage, para: &ed_inline::Para) {
+    // Word stands an object on the baseline over the text's descent; one centred in its line hangs lower.
+    for stretch in &mut p.text {
+        if let Some(o) = &mut stretch.look.object
+            && o.float.is_none()
+            && o.middle
+        {
+            let under = Au(o.height.0.div_euclid(2).saturating_sub(stretch.look.size.0.div_euclid(4)).max(0));
+            o.height = o.height.minus(under.min(para.shaped.strut.1));
+        }
+    }
     if !matches!(p.block.leading, ed_inline::Leading::OfSize(_)) {
         return;
     }

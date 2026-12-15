@@ -14166,6 +14166,27 @@ fn word_is_given_the_height_of_lines_in_a_cell_that_are_all_as_tall() {
 }
 
 #[test]
+fn word_is_given_a_box_in_the_middle_of_its_line_as_tall_as_it_stands_above_the_text_s_descent() {
+    use ed_api::inline::Piece;
+    // Word stands a box on the baseline under the text's descent; one the editor centres hangs lower.
+    for (kind, lower) in [("signature", true), ("text", false)] {
+        let mut world = World::new(sheet(260, 1000));
+        world.write(&["Sign here: "]);
+        world.caret(0, 11);
+        let length = |points: i32| int(i64::from(pt(points).0));
+        let args = Args::new().with("id", word("s")).with("name", word("Sign")).with("type", word(kind));
+        world.run(field::INSERT_FIELD, &args.with("width", length(80)).with("height", length(40)));
+        world.settle();
+        let projected = world.registry.prose_on_pages(world.doc(), &world.pages);
+        let Piece::Text(p) = &projected.body[0] else { panic!("expected paragraph") };
+        let object = p.text.iter().find_map(|s| s.look.object.as_ref()).unwrap();
+        assert_eq!(object.middle, lower, "{kind}");
+        assert_eq!(object.height < pt(40), lower, "{kind} {object:?}");
+        assert!(object.height > pt(30), "{kind} {object:?}");
+    }
+}
+
+#[test]
 fn word_is_given_the_height_of_larger_uniform_runs_on_a_short_ending() {
     use ed_api::inline::{Leading, Piece};
     for (scale, expected) in [(1300, Leading::Exact(Au(pt(15).0 * 13 / 10))), (1600, Leading::Exact(pt(24)))]
