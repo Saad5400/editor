@@ -20,8 +20,8 @@
 //   writers                     → the name of the writers' seat, as the program's seats name it
 //   ice                         → the ICE servers of the direct path (`[]`: only what needs none)
 //
-// Numbers of actors, terms and commits travel as decimal words. `key` is the term's writers' key in
-// base64, given to writers only: every frame between pages and every commit carries a MAC of it, so
+// Numbers of actors, terms and commits travel as decimal words, documents in base64. `key` is the term's
+// writers' key in base64, given to writers only: every frame between pages and every commit carries a MAC of it, so
 // a reader, or a writer whose term is over, cannot write as a writer through any page.
 // The application tells the link what its own channel says: `link.told('lease', { term, host })`
 // and `link.told('saved', { term, seq, acked })`. The link says `link.onState('live' | 'away')`
@@ -35,7 +35,8 @@ const RENEW_EVERY = 5000;
 const SAVE_AFTER = 1200;
 const LOOK_EVERY = 2000;
 const QUIET = 7000;
-const DIRECT_WAIT = 5000;
+const DIRECT_WAIT = 10000;
+const DIRECT_RETRY = 30000;
 const ALONE_AFTER = 12000;
 const COLOURS = [0xe03131ff, 0x1c7ed6ff, 0x2f9e44ff, 0xe8590cff, 0x9c36b5ff, 0x0c8599ff];
 const encoder = new TextEncoder();
@@ -100,6 +101,22 @@ async function signed(key, frame) {
     return b64(new Uint8Array(await crypto.subtle.sign('HMAC', key, said)).subarray(0, 16));
 }
 
+/** The description once its addresses are gathered, so one whisper carries them all. */
+async function gathered(peer) {
+    if (peer.iceGatheringState !== 'complete') {
+        await new Promise((done) => {
+            const late = setTimeout(done, 2000);
+            peer.addEventListener('icegatheringstatechange', () => {
+                if (peer.iceGatheringState === 'complete') {
+                    clearTimeout(late);
+                    done();
+                }
+            });
+        });
+    }
+    return peer.localDescription.toJSON();
+}
+
 /** Enter a document written together with no server; see the top of this file. */
 export async function peers(options) {
     const { application, channel, writers = 'writer' } = options;
@@ -132,7 +149,6 @@ export async function peers(options) {
         saveTimer: null,
         early: [],
         pending: [],
-        resolvers: [],
         pipes: new Map(),
         parts: new Map(),
         timers: [],
@@ -342,7 +358,7 @@ export async function peers(options) {
                 .filter(([, seat]) => seat !== writers)
                 .map(([actor, seat]) => `${actor}:${seat ?? '-'}`)
                 .join(',');
-            const snapshot = answer.snapshot ?? this.engine.snapshot();
+            const snapshot = answer.snapshot ? unb64(answer.snapshot) : this.engine.snapshot();
             this.sequencer?.free?.();
             this.sequencer = new options.Host(
                 snapshot,
@@ -446,7 +462,7 @@ export async function peers(options) {
             await this.learn(said);
             this.saved = { seq: BigInt(said.saved.seq), acked: said.saved.acked ?? {} };
             this.held = [];
-            this.view.startAgain(said.snapshot, this.saved.seq, this.mineAcked(this.saved.acked));
+            this.view.startAgain(unb64(said.snapshot), this.saved.seq, this.mineAcked(this.saved.acked));
             this.forget();
             if (this.hosting) {
                 return;
@@ -491,9 +507,6 @@ export async function peers(options) {
                 }
             }
             this.onSaved({ unsaved: this.own.size });
-            if (this.own.size === 0) {
-                this.resolvers.splice(0).forEach((done) => done(true));
-            }
         },
         /** Find the host: ask the application, take the lease where it is free, and say hello. */
         async follow() {
@@ -530,6 +543,10 @@ export async function peers(options) {
                 }
             }
             this.reseat(said.seat);
+            // What the application says it saved counts as if its channel had said it.
+            if (said.saved) {
+                this.told('saved', said.saved);
+            }
             return moved;
         },
         /** Ask for the lease: granted, this page hosts, else it follows the holder. */
@@ -574,24 +591,26 @@ export async function peers(options) {
             }
             const id = String(this.host);
             const had = this.pipes.get(id);
-            if (had?.peer && !['failed', 'closed'].includes(had.peer.connectionState)) {
+            if (had?.channel?.readyState === 'open' || (had && Date.now() < had.retry)) {
                 return;
             }
+            had?.peer?.close();
             const peer = new RTCPeerConnection({ iceServers: options.ice ?? [] });
-            const pipe = { peer, channel: peer.createDataChannel('ed', { ordered: true }) };
+            const n = Math.random().toString(36).slice(2);
+            const pipe = { peer, n, retry: Date.now() + DIRECT_RETRY };
+            pipe.channel = peer.createDataChannel('ed', { ordered: true });
             this.pipes.set(id, pipe);
             this.wire(pipe, id);
-            peer.onicecandidate = ({ candidate }) =>
-                candidate && channel.whisper(SIGNAL, { f: mine, o: id, ice: candidate.toJSON() });
             void peer
                 .createOffer()
                 .then((offer) => peer.setLocalDescription(offer))
-                .then(() => channel.whisper(SIGNAL, { f: mine, o: id, sdp: peer.localDescription.toJSON() }))
+                .then(() => gathered(peer))
+                .then((sdp) => channel.whisper(SIGNAL, { f: mine, o: id, n, sdp }))
                 .catch(() => {});
             setTimeout(() => {
-                if (pipe.channel && pipe.channel.readyState !== 'open') {
-                    pipe.channel.close();
+                if (pipe.channel?.readyState !== 'open') {
                     pipe.channel = null;
+                    peer.close();
                 }
             }, DIRECT_WAIT);
         },
@@ -604,29 +623,32 @@ export async function peers(options) {
                 }
             };
         },
+        /** An offer or an answer carries all its addresses, and names the attempt it belongs to. */
         async signal(said) {
-            if (said.o !== mine) {
+            if (said.o !== mine || !said.sdp) {
                 return;
             }
-            let pipe = this.pipes.get(said.f);
-            if (said.sdp?.type === 'offer') {
-                pipe?.peer?.close();
-                const peer = new RTCPeerConnection({ iceServers: options.ice ?? [] });
-                pipe = { peer, channel: null };
-                this.pipes.set(said.f, pipe);
-                peer.ondatachannel = ({ channel: opened }) => {
-                    pipe.channel = opened;
-                    this.wire(pipe, said.f);
-                };
-                peer.onicecandidate = ({ candidate }) =>
-                    candidate && channel.whisper(SIGNAL, { f: mine, o: said.f, ice: candidate.toJSON() });
+            if (said.sdp.type === 'answer') {
+                const pipe = this.pipes.get(said.f);
+                if (pipe?.n === said.n) {
+                    await pipe.peer.setRemoteDescription(said.sdp).catch(() => {});
+                }
+                return;
+            }
+            this.pipes.get(said.f)?.peer?.close();
+            const peer = new RTCPeerConnection({ iceServers: options.ice ?? [] });
+            const pipe = { peer, n: said.n, channel: null };
+            this.pipes.set(said.f, pipe);
+            peer.ondatachannel = ({ channel: opened }) => {
+                pipe.channel = opened;
+                this.wire(pipe, said.f);
+            };
+            try {
                 await peer.setRemoteDescription(said.sdp);
                 await peer.setLocalDescription(await peer.createAnswer());
-                channel.whisper(SIGNAL, { f: mine, o: said.f, sdp: peer.localDescription.toJSON() });
-            } else if (said.sdp?.type === 'answer') {
-                await pipe?.peer?.setRemoteDescription(said.sdp).catch(() => {});
-            } else if (said.ice) {
-                await pipe?.peer?.addIceCandidate(said.ice).catch(() => {});
+                channel.whisper(SIGNAL, { f: mine, o: said.f, n: said.n, sdp: await gathered(peer) });
+            } catch {
+                peer.close();
             }
         },
 
@@ -691,21 +713,24 @@ export async function peers(options) {
         /** Resolves with whether everything written here is saved: the host is asked, or this page saves alone. */
         async saveNow(wait = 15000) {
             await this.flush(true);
-            if (this.own.size === 0) {
-                return true;
+            const until = Date.now() + wait;
+            while (this.own.size > 0 && Date.now() < until && !this.closed) {
+                if (this.hosting) {
+                    await this.save();
+                } else if (this.host !== null && this.writes && this.live) {
+                    await this.say(this.host, 'save', {});
+                } else if (Date.now() > until - wait / 2) {
+                    await this.alone();
+                }
+                if (this.own.size > 0) {
+                    await new Promise((done) => setTimeout(done, 1000));
+                    const said = await application.saved().catch(() => null);
+                    if (said) {
+                        await this.learn(said);
+                    }
+                }
             }
-            if (this.hosting) {
-                await this.save();
-            } else if (this.host !== null && this.writes) {
-                await this.say(this.host, 'save', {});
-            }
-            if (this.own.size === 0) {
-                return true;
-            }
-            return new Promise((done) => {
-                this.resolvers.push(done);
-                setTimeout(() => void this.alone().finally(() => done(this.own.size === 0)), wait / 2);
-            });
+            return this.own.size === 0;
         },
         /** No host answers: what this page wrote is saved alone, put on the saved document as it stands. */
         async alone() {
@@ -773,6 +798,7 @@ export async function peers(options) {
             if (link.sequencer || link.closed) {
                 return;
             }
+            link.connect();
             if (Date.now() - link.heard > QUIET) {
                 link.heard = Date.now();
                 link.state(false);
@@ -785,5 +811,5 @@ export async function peers(options) {
         }, LOOK_EVERY),
     );
     document.addEventListener('visibilitychange', link.shown);
-    return { actor: me, counter: 1n, seq: link.saved.seq, snapshot: joined.snapshot, seat: joined.seat, link };
+    return { actor: me, counter: 1n, seq: link.saved.seq, snapshot: unb64(joined.snapshot), seat: joined.seat, link };
 }
