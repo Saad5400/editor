@@ -144,12 +144,12 @@ def contents(kind):
     return pack(f'<w:body>{body}{section(rtl)}</w:body>')
 
 
-def anchored(rid, x, y, width, height, behind=True, name='Letterhead', relative='page'):
+def anchored(rid, x, y, width, height, behind=True, name='Letterhead', relative='page', across=None):
     """A picture anchored to the page, with no text round it, behind the text or in front of it: lengths in twips."""
     graphic = (f'<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="{name}.png"/><pic:cNvPicPr/></pic:nvPicPr>'
                f'<pic:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{width * EMU}" cy="{height * EMU}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>')
     return (f'<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="114300" distR="114300" simplePos="0" relativeHeight="251658240" behindDoc="{1 if behind else 0}" locked="0" layoutInCell="1" allowOverlap="1">'
-            f'<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="{relative}"><wp:posOffset>{x * EMU}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="{relative}"><wp:posOffset>{y * EMU}</wp:posOffset></wp:positionV>'
+            f'<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="{across or relative}"><wp:posOffset>{x * EMU}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="{relative}"><wp:posOffset>{y * EMU}</wp:posOffset></wp:positionV>'
             f'<wp:extent cx="{width * EMU}" cy="{height * EMU}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/><wp:docPr id="1" name="{name}" descr="{name}"/><wp:cNvGraphicFramePr/>{graphic}</wp:anchor></w:drawing></w:r>')
 
 
@@ -165,17 +165,28 @@ def image_rel(rid, name):
     return f'<Relationship Id="{rid}" Type="{REL}/image" Target="media/{name}"/>'
 
 
-def letterhead():
-    """Arabic, three pages: the first page's head holds a letterhead the size of the sheet behind the text; every other page has a line of words at its head; every page's foot a band at the bottom of the sheet behind its text."""
+def letterhead(down=None):
+    """Arabic, three pages: the first page's head holds a letterhead the size of the sheet behind the text; every other page has a line of words at its head; every page's foot a band at the bottom of the sheet behind its text.
+    With `down`, the band is counted from its paragraph that many twips down and from the margin across, as Google Docs writes it."""
     first = head(f'<w:p><w:pPr><w:pStyle w:val="Header"/><w:bidi/></w:pPr>{anchored("rIdL", 0, 0, 11906, 16838)}</w:p>')
     every = head('<w:p><w:pPr><w:bidi/><w:jc w:val="center"/></w:pPr>' + run('شركة المثال للخدمات', True) + '</w:p>')
-    bottom = foot(f'<w:p><w:pPr><w:bidi/></w:pPr>{anchored("rIdB", 0, 16838 - 567, 11906, 567, name="Band")}</w:p>')
+    band = anchored('rIdB', 0, 16838 - 567, 11906, 567, name='Band') if down is None else anchored('rIdB', -1440, down, 11906, 567, name='Band', relative='paragraph', across='margin')
+    bottom = foot(f'<w:p><w:pPr><w:bidi/></w:pPr>{band}</w:p>')
     parts = [('header1.xml', 'header', every, []), ('header2.xml', 'header', first, [image_rel('rIdL', 'letterhead.png')]), ('footer1.xml', 'footer', bottom, [image_rel('rIdB', 'band.png')])]
     rels = [f'<Relationship Id="rIdH1" Type="{REL}/header" Target="header1.xml"/>', f'<Relationship Id="rIdH2" Type="{REL}/header" Target="header2.xml"/>', f'<Relationship Id="rIdF1" Type="{REL}/footer" Target="footer1.xml"/>']
     refs = '<w:headerReference w:type="default" r:id="rIdH1"/><w:headerReference w:type="first" r:id="rIdH2"/><w:footerReference w:type="default" r:id="rIdF1"/><w:footerReference w:type="first" r:id="rIdF1"/>'
     words = 'يلتزم الطرفان بما ورد في هذا العقد من أحكام وشروط. ' * 8
     body = para('عقد تقديم خدمات', 'Heading1', True, '<w:jc w:val="center"/>') + ''.join(para(words, None, True) + (BREAK if at in (1, 3) else '') for at in range(5))
     return pack(f'<w:body>{body}{section(True, refs + "<w:titlePg/>")}</w:body>', parts, rels, [('letterhead.png', letterhead_png()), ('band.png', band_png())])
+
+
+def table_sides(rtl):
+    """A page read from the right or the left with two tables: the first says it starts at the other side, as Google Docs and Word write it; the second says nothing."""
+    cells = lambda words: '<w:tr>' + ''.join(f'<w:tc><w:tcPr><w:tcW w:w="4500" w:type="dxa"/></w:tcPr>{para(word, None, rtl)}</w:tc>' for word in words) + '</w:tr>'
+    grid = '<w:tblGrid><w:gridCol w:w="4500"/><w:gridCol w:w="4500"/></w:tblGrid>'
+    said = f'<w:tbl><w:tblPr><w:bidiVisual w:val="{0 if rtl else 1}"/><w:tblW w:w="9000" w:type="dxa"/></w:tblPr>{grid}{cells(["one", "two"])}</w:tbl>'
+    plain = f'<w:tbl><w:tblPr><w:tblW w:w="9000" w:type="dxa"/></w:tblPr>{grid}{cells(["three", "four"])}</w:tbl>'
+    return pack(f'<w:body>{para("Tables", None, rtl)}{said}{para("", None, rtl)}{plain}{para("", None, rtl)}{section(rtl)}</w:body>')
 
 
 def watermark():

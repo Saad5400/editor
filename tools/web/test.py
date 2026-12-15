@@ -3656,7 +3656,7 @@ def word_contents_and_ends_checks(browser, url):
             view.send(new window.wire.Request().layout(50));
         }
         return { done, left, lines: view.ask('blocks').filter((block) => block.ref).map((block) => [block.ref, block.text]), pages: view.state.pages };
-    }""", base64.b64encode(word_files.FILES[name]()).decode())
+    }""", base64.b64encode(word_files.FILES[name]() if isinstance(name, str) else name).decode())
     for name, said in [('contents-sdt-ar', 'المادة الأولى: التعريفات'), ('contents-field-en', 'Definitions'), ('contents-simple-en', 'Definitions')]:
         read = bring(name)
         check(f'{name}: the contents are the editor\'s own, a line a title, their pages counted again where Word\'s were stale',
@@ -3675,8 +3675,9 @@ def word_contents_and_ends_checks(browser, url):
     }""")
     check("a title added and the contents asked for again: a line more, for it, in the list that stands where Word's stood",
           len(grown['lines']) == 5 and grown['lines'][-1].startswith('Appendix\t') and grown['before'] == 'Contents' and not any('Right-click' in text for text in grown['texts']), grown)
-    colour = lambda n, x, y: page.evaluate("""([n, x, y]) => {
+    colour = lambda n, x, y: page.evaluate("""async ([n, x, y]) => {
         window.editor.revealPage(n);
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
         const canvas = document.querySelector(`.ed-page[data-page="${n}"] canvas`);
         const at = canvas.getContext('2d').getImageData(Math.round(x * canvas.width), Math.round(y * canvas.height), 1, 1).data;
         return [at[0], at[1], at[2]];
@@ -3688,6 +3689,16 @@ def word_contents_and_ends_checks(browser, url):
     check('a letterhead: the first page has its letterhead from the sheet\'s top, the others the line of words their head has',
           read['pages'] == 3 and near(colour(0, 0.5, 0.02), green) and near(colour(0, 0.02, 0.955), green) and near(colour(1, 0.5, 0.02), white), read)
     check('a band at the foot of every page, at the bottom of the sheet', all(near(colour(n, 0.5, 0.995), green) for n in range(3)))
+    bring(word_files.letterhead(453))
+    page.wait_for_timeout(300)
+    check('a band at the foot counted down from its paragraph, as Google Docs writes it, is at the bottom of the sheet too',
+          all(near(colour(n, 0.5, 0.995), green) for n in range(3)), [colour(n, 0.5, 0.995) for n in range(3)])
+    sides = []
+    for rtl in (False, True):
+        bring(word_files.table_sides(rtl))
+        sides.append(re.findall(r'<table[^>]*>', page.evaluate('window.editor.html()')))
+    check("a Word table starts at the side it says, and at its page's where it says none",
+          sides == [['<table dir="rtl">', '<table>'], ['<table>', '<table dir="rtl">']], sides)
     read = bring('watermark-en')
     page.wait_for_timeout(300)
     marked = page.evaluate("""() => {

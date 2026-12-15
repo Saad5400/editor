@@ -671,6 +671,9 @@ export function said(given, under, args, without = []) {
             if (block.lines) {
                 args[`${here}lines`] = block.lines;
             }
+            if (block.side) {
+                args[`${here}side`] = block.side;
+            }
             block.rows.forEach((cells, row) =>
                 cells.forEach((cell, col) => {
                     said(cell.blocks, `${here}${row}.${col}.`, args);

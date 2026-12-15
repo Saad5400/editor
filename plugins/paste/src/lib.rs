@@ -39,8 +39,8 @@ pub const ID: &str = "paste";
 /// colour behind it (`.fill`) and where what it holds stands (`.stand`: `middle`, `bottom`). A
 /// column that says how wide it is says `0.width.<col>` in 1/64 point, a row the least it is tall
 /// `0.height.<row>`, and the table how many rows at its head are shown again on each page
-/// (`0.header`), the colour of its lines (`0.line-color`) and which are drawn (`0.lines`: `none`,
-/// `between`). A block of text that says `0.block` was
+/// (`0.header`), the colour of its lines (`0.line-color`), which are drawn (`0.lines`: `none`,
+/// `between`) and `0.side` `other` where it starts at the other side than its page. A block of text that says `0.block` was
 /// carried as what its plugin wrote of it — a block of a clause — and is made that again.
 ///
 /// With `into` — `head`, `foot`, `first-head`, `first-foot`, `even-head`, `even-foot` — the
@@ -132,6 +132,8 @@ struct Shape {
     /// The colour of its lines, and which of them are drawn, as `set-table-lines` says them.
     line: Option<AttrValue>,
     lines: Option<AttrValue>,
+    /// Whether its first column stands at the other side than its page starts at.
+    other: bool,
 }
 
 enum Block {
@@ -316,7 +318,8 @@ fn blocks(args: &Args, under: &str, depth: usize) -> Result<Vec<Block>, CommandE
                 Some(_) => return Err(CommandError::BadArg(Arc::from(name))),
             };
             let (line, lines) = lines_of(args, &under)?;
-            found.push(Block::Table(all, Shape { widths, heights, header, whole, line, lines }));
+            let other = one_of(args, &format!("{under}side"), &[table::OTHER])?.is_some();
+            found.push(Block::Table(all, Shape { widths, heights, header, whole, line, lines, other }));
             continue;
         }
         let level = match kind.as_deref() {
@@ -455,6 +458,10 @@ fn widen(tx: &mut Tx<'_>, cells: &[NodeId], across: usize, shape: &Shape) -> Res
             said = said.with("value", lines.clone());
         }
         tx.run(table::SET_TABLE_LINES, &said)?;
+    }
+    if let (true, Some(cell)) = (shape.other, cells.first()) {
+        tx.place_caret(*cell, 0)?;
+        tx.run(table::SET_TABLE_SIDE, &Args::new().with("value", AttrValue::Str(Arc::from(table::OTHER))))?;
     }
     Ok(())
 }

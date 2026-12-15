@@ -417,8 +417,16 @@ class Reader {
                 const length = offset ? (Number(offset.textContent) / 12700) * 64 : null;
                 return this.placed(at?.getAttribute('relativeFrom'), Number.isFinite(length) ? length : null, align, across ? picture.width : picture.height, across);
             };
+            const down = anchor.getElementsByTagNameNS(WP, 'positionV')[0];
+            const below = Number(down?.getElementsByTagNameNS(WP, 'posOffset')[0]?.textContent);
             const [x, y] = [place('positionH', true), place('positionV', false)];
-            if (x !== null && y !== null) {
+            if (this.ends && ['paragraph', 'line'].includes(down?.getAttribute('relativeFrom')) && Number.isFinite(below) && x !== null) {
+                // Counted down from its paragraph's top, and across from where its lines start.
+                const page = this.about.page;
+                const across = this.rtl ? page.width - page.right - x - picture.width : x - page.left;
+                const far = (units) => Math.round(Math.min(Math.max(units, -FAR), FAR));
+                picture.float = { x: far(across), y: far((below / 12700) * 64), behind: true };
+            } else if (x !== null && y !== null) {
                 // What stands at the head or the foot of Word's pages lies under the text.
                 picture.float = { x, y, page: true, behind: Boolean(this.ends) || behind };
             }
@@ -718,6 +726,9 @@ class Reader {
         // How wide the table says its columns are, the least each row is tall, how many rows at
         // its head it shows again on each page, and whether every row stays on one page.
         const widths = children(child(element, 'tblGrid'), 'gridCol').map((column) => twips(value(column, 'w'), 10, 2000));
+        // The side its first column stands at, where it says one: the page's own where it does not.
+        const visual = child(child(element, 'tblPr'), 'bidiVisual');
+        const side = visual && on(visual) !== this.about.fromRight ? 'other' : null;
         const heights = [];
         let header = 0;
         let whole = 0;
@@ -768,7 +779,7 @@ class Reader {
         // A table of more rows than a table is made with is as many tables, one under another.
         for (let from = 0; from < rows.length; from += MOST.rows) {
             const part = squared(rows.slice(from, from + MOST.rows));
-            this.blocks.push(...part.map((table) => ({ ...table, widths, heights: heights.slice(from, from + MOST.rows), header: from ? 0 : Math.min(header, 5), whole: whole > 0 && whole === heights.length })));
+            this.blocks.push(...part.map((table) => ({ ...table, widths, heights: heights.slice(from, from + MOST.rows), header: from ? 0 : Math.min(header, 5), whole: whole > 0 && whole === heights.length, side })));
         }
     }
 
@@ -950,6 +961,7 @@ export async function read(file, { without = [] } = {}) {
         head: twentieths(margins, 'header', 720),
         foot: twentieths(margins, 'footer', 720),
     };
+    about.fromRight = on(child(sized, 'bidi'));
     const reader = new Reader(found, about, 0);
     await reader.body(body);
     // The lines of the file's table of contents, named as `view.contents()` names its own.
