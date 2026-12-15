@@ -236,7 +236,7 @@ impl Setting<'_> {
         let (ascent, descent) = (line.ascent, line.descent);
         let ascent = if ascent.plus(descent) == Au::ZERO { self.size } else { ascent };
         let natural = ascent.plus(descent);
-        let height = match self.style.leading {
+        let asked = match self.style.leading {
             Leading::Font => natural,
             Leading::Percent(hundredths) => scaled(natural, hundredths),
             Leading::Exact(height) => height,
@@ -245,9 +245,19 @@ impl Setting<'_> {
                 Au(i32::try_from(asked).unwrap_or(i32::MAX)).max(line.tall)
             }
         };
-        let height = height.max(LEAST).max(self.style.least);
-        // Room added to a line, or taken from it, is shared equally above and below the text.
-        let baseline = Au(ascent.0.saturating_add(half(height.0.saturating_sub(natural.0))));
+        let height = asked.max(LEAST).max(self.style.least);
+        let raised = height.minus(asked);
+        let baseline = match self.style.leading {
+            // A share's room is under the text, a least height's above it, as Word's lines are set.
+            Leading::Font | Leading::Percent(_) => ascent.plus(raised),
+            // Four fifths of an exact line are above its baseline, as LibreOffice sets Word's.
+            Leading::Exact(_) => {
+                Au(i32::try_from(i64::from(asked.0).saturating_mul(4).div_euclid(5)).unwrap_or(0))
+                    .plus(raised)
+            }
+            // As a web page sets a line: half the room above the text, half below.
+            Leading::OfSize(_) => Au(ascent.0.saturating_add(half(height.0.saturating_sub(natural.0)))),
+        };
         Row { line, top, height, baseline, x: Au(x) }
     }
 }

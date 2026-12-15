@@ -693,8 +693,8 @@ fn line_height_and_spacing_move_what_follows() {
     let tall = Au(natural.0 * 150 / 100);
     assert_eq!(row.height, tall);
     assert_eq!(row.top, tall);
-    // The room added is half above the text and half below.
-    assert_eq!(row.baseline.0, row.line.ascent.0 + (tall.0 - natural.0) / 2);
+    // The room a share adds is under the text, as Word and LibreOffice leave it.
+    assert_eq!(row.baseline, row.line.ascent);
     assert_eq!(found[1].y, pt(10).plus(tall.times(lines)));
 
     // An exact height, smaller than the font asks: lines overlap rather than change their distance.
@@ -703,11 +703,18 @@ fn line_height_and_spacing_move_what_follows() {
     let found = pieces(&pages[0], &geometry);
     let row = &found[0].text.para.rows[1];
     assert_eq!((row.height, row.top), (pt(9), pt(9)));
-    assert_eq!(row.baseline.0, row.line.ascent.0 + (pt(9).0 - natural.0).div_euclid(2));
+    // Four fifths of an exact line stand above its baseline, as LibreOffice sets Word's.
+    assert_eq!(row.baseline.0, pt(9).0 * 4 / 5);
     let node = world.doc().node(world.block(0)).unwrap();
     assert_eq!(node.attr(attr_key(&Name::new(paragraph::LINE_PERCENT))), None);
 
+    // A least height adds its room above the text.
     world.run(paragraph::SET_LINE_HEIGHT, &Args::new());
+    world.run(paragraph::SET_LINE_HEIGHT, &Args::new().with("least", int(i64::from(natural.plus(pt(6)).0))));
+    let pages = world.settle();
+    let row = &pieces(&pages[0], &geometry)[0].text.para.rows[1];
+    assert_eq!(row.baseline, row.line.ascent.plus(pt(6)));
+    world.run(paragraph::SET_LINE_HEIGHT, &Args::new().with("least", AttrValue::Null));
     let args = Args::new().with(paragraph::SPACE_BEFORE, int(i64::from(pt(50).0)));
     world.run(paragraph::SET_SPACING, &args.with(paragraph::SPACE_AFTER, int(i64::from(pt(7).0))));
     let pages = world.settle();
@@ -729,6 +736,10 @@ fn line_height_and_spacing_move_what_follows() {
     };
     assert_eq!(rows(&mut world), vec![pt(24); lines as usize]);
     assert_eq!(world.attr(0, paragraph::LINE_PERCENT), None);
+    // As a web page sets it, half the room is above the text and half below.
+    let pages = world.settle();
+    let row = &pieces(&pages[0], &geometry)[0].text.para.rows[1];
+    assert_eq!(row.baseline.0, row.line.ascent.0 + (pt(24).0 - row.line.ascent.0 - row.line.descent.0) / 2);
     // A line with larger text on it is as much taller: the first line alone.
     world.pick(0, 0, 3);
     world.run(marks::SET_SIZE, &Args::new().with("value", int(i64::from(pt(20).0))));
@@ -1739,7 +1750,7 @@ fn the_drawing_of_a_fixed_document_is_fixed() {
         assert_eq!((&back.items, back.texts.len()), (&list.items, 0));
         assert_ne!(list.texts.len(), 0);
     }
-    assert_eq!(digests, ["f1a5bd227850fd01507f0c357f48190d", "687abbc224c87e870f11b11ba6b3faa8"]);
+    assert_eq!(digests, ["d77b4ba3425e4c8a84630cf65dd5bcc9", "687abbc224c87e870f11b11ba6b3faa8"]);
 }
 
 /// A view of a document of the given paragraphs, the caret at the very start.
